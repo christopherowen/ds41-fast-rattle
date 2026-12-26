@@ -5,7 +5,7 @@
 //! per-group counters (0-ULP identical to `first_*_early` + `down_tiles_16_1152_masked`).
 
 use crate::each;
-use crate::experts::{Four, Packed, Place, array_of, gated};
+use crate::experts::{Four, Packed, Place, array_of, by_twos, gated};
 use crate::tools::*;
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32, DeviceAtomicU32};
 use cuda_device::barrier::nanosleep;
@@ -101,6 +101,41 @@ const _: () = assert!(size_of::<SharedW2>() <= DYN_SHARED_BYTES);
 #[inline(always)]
 fn pick_sf3(sf: [u32; 3], i: usize) -> u32 {
     if i == 0 { sf[0] } else if i == 1 { sf[1] } else { sf[2] }
+}
+
+/// Nine groups of four W2 scales are striped across lanes t=0..3. Only t=0 uses
+/// word 2 as data. Keep base+1 in t=1's spare word so the pending tile still
+/// fits in three words per lane. Zero means the words are already decoded.
+#[inline(always)]
+fn issue_w2_scales(bytes: &[u8], offsets: &[u32], row: usize, t: usize) -> [u32; 3] {
+    if !offsets.is_empty() {
+        let at = offsets[row] as usize;
+        if bytes[at] == 2 {
+            let lo = bytes[at + 1] as u32;
+            let d0 = bytes[at + 2 + t] as u32;
+            let d1 = bytes[at + 6 + t] as u32;
+            let last = if t == 0 { bytes[at + 10] as u32 } else { lo + 1 };
+            return [d0, d1, last];
+        }
+    }
+    // Untagged raw planes, wide rows (tag 0), and legacy one-bit rows (tag 1).
+    let mut words = [0; 3];
+    each!(I in [0 1 2] {
+        let q = 4 * I + t;
+        if q < W2_N {
+            words[I] = four_scales(bytes, offsets, row, q * 4, W2_BLKS);
+        }
+    });
+    words
+}
+
+#[inline(always)]
+fn expand_w2_scales(words: [u32; 3], marker: u32) -> [u32; 3] {
+    if marker == 0 {
+        return words;
+    }
+    let base = (marker - 1) * 0x0101_0101;
+    [by_twos(base, words[0]), by_twos(base, words[1]), by_twos(base, words[2])]
 }
 
 /// Direct-register multiply of `N` 4-block chunks (`9` for W2, `10` for W1/W3) against swizzled
@@ -283,8 +318,6 @@ pub mod split_experts_1152_early {
                 let row = col + g;
                 let w1_mat = w1[eid];
                 let w3_mat = w3[eid];
-                let p1_sc = Packed::begin(s1[eid], array_of(o1, eid), row);
-                let p3_sc = Packed::begin(s3[eid], array_of(o3, eid), row);
                 let w1_base = row * W13_BLKS + q0 * 4 * W13_N;
                 let w3_base = row * W13_BLKS + q1 * 4 * W13_N;
                 let mut j = 0usize;
@@ -293,6 +326,9 @@ pub mod split_experts_1152_early {
                     w3_c[j] = load_16_past_l1(&w3_mat[w3_base + 4 * j + t], first);
                     j += 1;
                 }
+                // Issue both weight quarters before chasing the scale row offsets.
+                let p1_sc = Packed::begin(s1[eid], array_of(o1, eid), row);
+                let p3_sc = Packed::begin(s3[eid], array_of(o3, eid), row);
                 each!(I in [0 1 2] {
                     let q = 4 * I + t;
                     if q < W13_N {
@@ -477,12 +513,7 @@ pub mod split_experts_1152_early {
                     w_out[j] = load_16_past_l1(&w2_mat[w_base + 4 * j + t], first);
                     j += 1;
                 }
-                each!(I in [0 1 2] {
-                    let q = 4 * I + t;
-                    if q < W2_N {
-                        sf_out[I] = four_scales(s2_mat, o2_mat, row, q * 4, W2_BLKS);
-                    }
-                });
+                *sf_out = issue_w2_scales(s2_mat, o2_mat, row, t);
             };
 
             let sm2_p = sm2;
@@ -543,11 +574,14 @@ pub mod split_experts_1152_early {
                     let p0 = unsafe { GROUP_P0[cur_group] } as usize;
                     let g_rows = unsafe { ROWS_AT[p0] } as usize;
                     let col = (cur % W2_TILES) * 32 + warp * 8;
+                    // All lanes participate, including lanes whose group has a wide row.
+                    let marker = warp::shuffle(buf_sf[IDX][2], (g * 4 + 1) as u32);
+                    let sf = expand_w2_scales(buf_sf[IDX], marker);
                     let acc = unsafe {
                         multiply_chunk::<W2_N>(
                             [0.0; 4],
                             &buf_w[IDX],
-                            buf_sf[IDX],
+                            sf,
                             (&raw const (*sm2).rows[half].a[0][0]) as *const Four,
                             (&raw const (*sm2).rows[half].sf[0][0]) as *const u32,
                             W2_BLKS * 2,
@@ -579,5 +613,56 @@ pub mod split_experts_1152_early {
             }
         }
         start_next_kernel(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Emulate both warp shuffles, including the source lane for the ninth word.
+    fn check_warp(bytes: &[u8], offsets: &[u32]) {
+        let issued: [_; 32] = std::array::from_fn(|lane| issue_w2_scales(bytes, offsets, lane / 4, lane % 4));
+        for g in 0..8 {
+            let marker = issued[4 * g + 1][2];
+            for j in 0..W2_N {
+                let lane = 4 * g + (j & 3);
+                let decoded = expand_w2_scales(issued[lane], marker);
+                assert_eq!(pick_sf3(decoded, j >> 2), four_scales(bytes, offsets, g, j * 4, W2_BLKS));
+            }
+        }
+    }
+
+    #[test]
+    fn w2_raw_and_mixed_rows_match_four_scales() {
+        let raw: Vec<_> = (0..8 * W2_BLKS + 1).map(|i| i as u8).collect();
+        check_warp(&raw, &[]);
+        check_warp(&raw[1..], &[]);
+        for delta in 0..=255u8 {
+            let mut bytes = Vec::new();
+            let mut offsets = Vec::new();
+            for g in 0..8u8 {
+                offsets.push(bytes.len() as u32);
+                match g {
+                    0 | 5 => {
+                        bytes.push(0);
+                        bytes.extend((0..36).map(|i| delta.wrapping_add(i)));
+                    }
+                    1 | 4 => bytes.extend_from_slice(&[1, 254, delta, !delta, delta, !delta, delta & 15]),
+                    _ => {
+                        let base = if g == 7 {
+                            255
+                        } else if g == 6 {
+                            252
+                        } else {
+                            0
+                        };
+                        bytes.extend_from_slice(&[2, base]);
+                        bytes.extend((0..9).map(|i| if base == 255 { 0 } else { delta.wrapping_add(i) }));
+                    }
+                }
+            }
+            check_warp(&bytes, &offsets);
+        }
     }
 }
