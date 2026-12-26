@@ -315,6 +315,10 @@ struct ExpbHeader {
 }
 
 impl ExpbHeader {
+    fn ranked_boot(&self) -> bool {
+        self.flags & EXPB_FLAG_SORTED != 0
+    }
+
     fn is_compact(&self) -> bool {
         (self.flags & EXPB_FLAG_COMPACT) != 0
     }
@@ -988,6 +992,12 @@ impl ExpertFile {
 
     pub fn has_external_experts(&self) -> bool {
         self.external.is_some()
+    }
+
+    /// Only the custom DS41EXPB ordering carries an explicit disk-slot priority.
+    /// The default packer writes expert IDs in numeric order.
+    pub(crate) fn ranked_boot(&self) -> bool {
+        self.external.as_ref().is_some_and(|expb| expb.header.ranked_boot())
     }
 
     /// Older monolithic rank packs have no separate disk ordering.
@@ -1664,6 +1674,7 @@ mod tests {
         f.write_all_at(&buf, 0).unwrap();
         let mut expb = ExpbFile::open(&path, 0, 2).unwrap();
         assert!(expb.is_compact());
+        assert!(!expb.header.ranked_boot());
         assert_eq!(expb.blob_stride(), 9_048_064);
         assert_eq!(expb.boot_experts(0, 2).unwrap(), [0, 1]);
         assert!(expb.boot_experts(0, 3).is_err());
@@ -1701,8 +1712,14 @@ mod tests {
         let entries = &buf[EXPB_HEADER..EXPB_HEADER + 2 * EXPB_ENTRY];
         f.write_all_at(&entries[EXPB_ENTRY + 16..], first + 16).unwrap();
         f.write_all_at(&entries[16..EXPB_ENTRY], second + 16).unwrap();
+        f.write_all_at(
+            &(EXPB_FLAG_ROLE_MAJOR | EXPB_FLAG_COMPACT | EXPB_FLAG_SORTED).to_le_bytes(),
+            20,
+        )
+        .unwrap();
         let mut swapped = ExpbFile::open(&path, 0, 2).unwrap();
         swapped.set_verify_sha256(true);
+        assert!(swapped.header.ranked_boot());
         assert_eq!(swapped.boot_experts(0, 1).unwrap(), [1]);
         assert_eq!(swapped.boot_experts(0, 2).unwrap(), [1, 0]);
         assert_eq!(swapped.read_weights(0, 0).unwrap(), w);

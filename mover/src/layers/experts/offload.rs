@@ -158,6 +158,9 @@ pub enum PromotionPlan {
 /// [`OffloadState::record_gpu_loaded`] or [`OffloadState::commit_in_place_promotions`].
 pub struct OffloadState {
     mode: ResidencyMode,
+    /// A sorted pack lists the strongest boot choices first. This prior only
+    /// resolves ties between still untouched slots in the agreed base prefix.
+    ranked_boot: bool,
     /// Keep prompt histograms out of decode eviction, prediction and loan statistics.
     prefill_seed_only: bool,
     gpu_doorbell: bool,
@@ -174,8 +177,7 @@ pub struct OffloadState {
     /// Global timestamps of this layer's last four observed decode requests.
     seed_protected: [[u64; 4]; LAYERS],
     last_used: Vec<[u64; EXPERTS]>,
-    /// Saturating pure-integer access frequency `[layer][expert]` protecting genuinely hot domain
-    /// experts against one-shot eviction noise while preserving `corouted-next` as primary signal.
+    /// Saturating access counts for LFU and the legacy TP1 policy.
     freq: Vec<[u32; EXPERTS]>,
     /// Observed cold misses per layer (pure-integer lockstep) driving adaptive `WS_LOAN` allocation.
     layer_misses: [u64; LAYERS],
@@ -356,6 +358,7 @@ impl OffloadState {
             .collect();
         Ok(Self {
             mode,
+            ranked_boot: false,
             prefill_seed_only: mode == ResidencyMode::Tp2Offload
                 && std::env::var("DS41_TP2_PREFILL_SEED_ONLY").as_deref() == Ok("1"),
             gpu_doorbell: gpu_doorbell && mode.uses_nvme_offload(),
@@ -387,6 +390,31 @@ impl OffloadState {
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
     pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
 
+    pub(super) fn set_ranked_boot(&mut self, ranked: bool) {
+        self.ranked_boot = self.mode == ResidencyMode::Tp2Offload && ranked;
+    }
+
+    /// Apply one victim order in decode, prefill seeding and loan reclaim.
+    /// Co-routing already includes usage in its keep score. An extra LFU
+    /// tier can preserve a stale expert ahead of a more recent one.
+    fn victim_key(&self, layer: usize, slot: usize, eid: u32, keep: i64) -> (i64, u32, u64, usize, usize) {
+        let used = self.last_used[layer][slot];
+        let tp2 = self.mode == ResidencyMode::Tp2Offload;
+        let tier = if !tp2 || self.eviction_policy == EvictionPolicy::DecayingLfu {
+            (self.freq[layer][eid as usize] >> 1).min(16)
+        } else {
+            0
+        };
+        let tie = if self.ranked_boot && used == 0 && slot < self.base_caps[layer] as usize {
+            EXPERTS - 1 - slot
+        } else if tp2 && used != 0 {
+            eid as usize
+        } else {
+            slot
+        };
+        (keep, tier, used, tie, slot)
+    }
+
     /// Same initial slots can still diverge on the first seed or promotion.
     /// Use the loaded policy plus the effective seed limit, never local caps.
     pub(super) fn promotion_policy(&self, seed: bool, max_seed: usize) -> u16 {
@@ -395,6 +423,9 @@ impl OffloadState {
             | (u16::from(self.prefill_seed_only) << 2)
             | (u16::from(seed) << 3)
             | ((limit as u16) << 4)
+            | (u16::from(self.ranked_boot) << 13)
+            // Reject mixed binaries before they disagree on a promotion.
+            | (u16::from(self.mode == ResidencyMode::Tp2Offload) << 14)
     }
 
     /// Encode the agreed resident prefix in physical slot order. A pack may put a frequent
@@ -600,33 +631,27 @@ impl OffloadState {
             [0i64; EXPERTS]
         };
 
-        // Collect all evictable slots in 0..cap (empty slots first, then unpinned non-active slots
-        // ordered by lowest `corouted-next` keep_score -> lowest frequency tier -> oldest `last_used`
-        // -> ascending `slot`).
-        let mut candidates: Vec<(u8, i64, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
-        for s in 0..cap {
-            if self.inflight_pins[layer][s] > 0 {
+        // Empty places precede every occupied one, including unused loan slots.
+        let mut candidates = Vec::with_capacity(cap);
+        for slot in 0..cap {
+            if self.inflight_pins[layer][slot] > 0 {
                 continue;
             }
-            match self.slot_owner[layer][s] {
-                None => candidates.push((0, i64::MIN, 0, 0, s, None)),
-                Some(owner) if !active_mask[owner as usize] => {
-                    let freq_tier = (self.freq[layer][owner as usize] >> 1).min(16);
-                    candidates.push((1, keep_scores[owner as usize], freq_tier, self.last_used[layer][s], s, Some(owner)));
-                }
-                Some(_) => {}
+            let old = self.slot_owner[layer][slot];
+            if old.is_some_and(|eid| active_mask[eid as usize]) {
+                continue;
             }
+            let key = old.map(|eid| self.victim_key(layer, slot, eid, keep_scores[eid as usize]));
+            candidates.push((key, slot, old));
         }
         if candidates.len() < cold.len() {
             return Ok(PromotionPlan::StagingFallback(tel));
         }
-        candidates.sort_unstable_by_key(|&(empty_rank, keep, f_tier, used, slot, _)| {
-            (empty_rank, keep, f_tier, used, slot)
-        });
+        candidates.sort_unstable_by_key(|&(key, slot, _)| (key, slot));
         let replacements = cold
             .into_iter()
-            .zip(candidates.into_iter())
-            .map(|(new_eid, (_, _, _, _, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
+            .zip(candidates)
+            .map(|(new_eid, (_, slot, old_eid))| SlotReplacement { slot, old_eid, new_eid })
             .collect();
         Ok(PromotionPlan::PromoteInPlace { replacements, telemetry: tel })
     }
@@ -743,55 +768,40 @@ impl OffloadState {
         } else {
             [0i64; EXPERTS]
         };
-        let mut victims: Vec<(u8, u32, i64, u32, u64, usize, Option<u32>)> = Vec::with_capacity(cap);
-        for s in 0..cap {
-            if self.inflight_pins[layer][s] > 0 {
+        let mut victims = Vec::with_capacity(cap);
+        for slot in 0..cap {
+            if self.inflight_pins[layer][slot] > 0 {
                 continue;
             }
-            match self.slot_owner[layer][s] {
-                None => victims.push((0, 0, i64::MIN, 0, 0, s, None)),
-                Some(owner) => {
-                    let freq_tier = (self.freq[layer][owner as usize] >> 1).min(16);
-                    victims.push((
-                        1,
-                        counts[owner as usize],
-                        keep_scores[owner as usize],
-                        freq_tier,
-                        self.last_used[layer][s],
-                        s,
-                        Some(owner),
-                    ));
-                }
-            }
+            let old = self.slot_owner[layer][slot];
+            let count = old.map_or(0, |eid| counts[eid as usize]);
+            let key = old.map(|eid| self.victim_key(layer, slot, eid, keep_scores[eid as usize]));
+            victims.push((count, key, slot, old));
         }
         if self.prefill_seed_only && use_corouted {
-            // A prompt count gates admission. Among eligible slots preserve
-            // decode value, even when the best victim occurs in this prompt.
-            // Protect recent steps per layer, despite interleaved layer clocks.
-            victims.retain(|&(_, _, _, _, used, _, _)| used == 0 || !self.seed_protected[layer].contains(&used));
+            // The prompt gates admission. Rank eligible victims by decode value.
+            victims.retain(|&(_, _, slot, _)| {
+                let used = self.last_used[layer][slot];
+                used == 0 || !self.seed_protected[layer].contains(&used)
+            });
             let mut replacements = Vec::new();
             for (cold_cnt, new_eid) in cold_candidates {
                 let best = victims.iter().enumerate()
-                    .filter(|(_, v)| v.1 < cold_cnt)
-                    .min_by_key(|(_, v)| (v.0, v.2, v.4, v.6, v.5))
+                    .filter(|(_, v)| v.0 < cold_cnt)
+                    .min_by_key(|(_, v)| (v.1, v.2))
                     .map(|(idx, _)| idx);
                 // All subsequent candidates have equal or lower prompt counts.
                 let Some(idx) = best else { break };
-                let (_, _, _, _, _, slot, old_eid) = victims.swap_remove(idx);
+                let (_, _, slot, old_eid) = victims.swap_remove(idx);
                 replacements.push(SlotReplacement { slot, old_eid, new_eid });
             }
             return Ok(replacements);
         }
-        victims.sort_unstable_by_key(|&(empty_rank, cnt, keep, f_tier, used, slot, _)| {
-            (empty_rank, cnt, keep, f_tier, used, slot)
-        });
+        victims.sort_unstable_by_key(|&(cnt, key, slot, _)| (key.is_some(), cnt, key, slot));
 
         let mut replacements = Vec::new();
-        for ((cold_cnt, new_eid), (empty_rank, vic_cnt, _, _, _, slot, old_eid)) in
-            cold_candidates.into_iter().zip(victims.into_iter())
-        {
-            // Only replace an occupied slot if the prompt's cold expert is strictly hotter than the victim.
-            if empty_rank == 1 && cold_cnt <= vic_cnt {
+        for ((cold_cnt, new_eid), (vic_cnt, _, slot, old_eid)) in cold_candidates.into_iter().zip(victims) {
+            if old_eid.is_some() && cold_cnt <= vic_cnt {
                 break;
             }
             replacements.push(SlotReplacement { slot, old_eid, new_eid });
@@ -909,17 +919,17 @@ impl OffloadState {
             } else {
                 [0i64; EXPERTS]
             };
-            let mut occupied: Vec<(i64, u32, u64, usize, u32)> = Vec::with_capacity(eff);
+            let mut occupied = Vec::with_capacity(eff);
             for s in 0..eff {
                 if let Some(eid) = self.slot_owner[l][s] {
-                    let freq_tier = (self.freq[l][eid as usize] >> 1).min(16);
-                    occupied.push((keep_scores[eid as usize], freq_tier, self.last_used[l][s], s, eid));
+                    let key = self.victim_key(l, s, eid, keep_scores[eid as usize]);
+                    occupied.push((key, s, eid));
                 }
             }
             if occupied.len() > base {
-                occupied.sort_unstable_by_key(|&(keep, f_tier, used, s, _)| (keep, f_tier, used, s));
+                occupied.sort_unstable_by_key(|&(key, _, _)| key);
                 let drop_n = occupied.len() - base;
-                for &(_, _, _, s, eid) in &occupied[..drop_n] {
+                for &(_, s, eid) in &occupied[..drop_n] {
                     self.hot_slots[l][eid as usize] = None;
                     self.slot_owner[l][s] = None;
                     self.last_used[l][s] = 0;
@@ -1008,6 +1018,90 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boot_cache(ranked: bool) -> OffloadState {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [192; LAYERS], true, false).unwrap();
+        state.eviction_policy = EvictionPolicy::CoRoutedNext;
+        state.set_ranked_boot(ranked);
+        for slot in 0..192 {
+            // Deliberately permute the resident IDs. Rank belongs to the
+            // disk slot, independent of the expert number and file offset.
+            state.record_gpu_loaded(0, (slot * 73 + 13) % 192, slot as u16).unwrap();
+        }
+        state.mark_layer_materialized(0).unwrap();
+        state
+    }
+
+    #[test]
+    fn boot_prior_only_breaks_untouched_ties_and_skips_protected_slots() {
+        let mut state = boot_cache(true);
+        let hot = state.slot_owner[0][191].unwrap();
+        state.inflight_pins[0][190] = 1;
+        let active = [hot, 207, 208];
+        let PromotionPlan::PromoteInPlace { replacements, .. } = state.plan_in_place_promotions(0, &active).unwrap()
+        else {
+            panic!("missing promotions")
+        };
+        assert_eq!(replacements.iter().map(|r| r.slot).collect::<Vec<_>>(), [189, 188]);
+        state.commit_in_place_promotions(0, &active, &replacements).unwrap();
+        assert_eq!(state.hot_slots[0][207], Some(189));
+        assert!(state.last_used[0][189] != 0);
+
+        let mut ordinary = boot_cache(false);
+        let PromotionPlan::PromoteInPlace { replacements, .. } = ordinary.plan_in_place_promotions(0, &[300]).unwrap()
+        else {
+            panic!("missing promotion")
+        };
+        assert_eq!(replacements[0].slot, 0);
+        assert_ne!(state.promotion_policy(true, 16), ordinary.promotion_policy(true, 16));
+    }
+
+    #[test]
+    fn tp2_corouted_and_lru_consult_recency_before_stale_frequency() {
+        let mut state = boot_cache(true);
+        state.last_used[0].fill(20);
+        let a = state.slot_owner[0][177].unwrap();
+        let b = state.slot_owner[0][0].unwrap();
+        state.last_used[0][177] = 5;
+        state.freq[0][a as usize] = 4095;
+        for policy in [
+            EvictionPolicy::CoRoutedNext,
+            EvictionPolicy::CoRouted,
+            EvictionPolicy::Lru,
+        ] {
+            state.eviction_policy = policy;
+            let PromotionPlan::PromoteInPlace { replacements, .. } = state.plan_in_place_promotions(0, &[333]).unwrap()
+            else {
+                panic!("missing promotion")
+            };
+            assert_eq!(replacements[0].old_eid, Some(a));
+            assert!(state.victim_key(0, 177, a, 1) > state.victim_key(0, 0, b, 0));
+        }
+        state.eviction_policy = EvictionPolicy::DecayingLfu;
+        assert!(state.victim_key(0, 177, a, 0) > state.victim_key(0, 0, b, 0));
+    }
+
+    #[test]
+    fn ranked_seed_and_workspace_reclaim_use_the_same_cold_end() {
+        for only in [false, true] {
+            let mut state = boot_cache(true);
+            state.prefill_seed_only = only;
+            let seeds = state.plan_prefill_seed(0, &[(300, 10), (301, 20)], 2).unwrap();
+            assert_eq!(seeds.iter().map(|r| r.slot).collect::<Vec<_>>(), [191, 190]);
+        }
+        let mut state = boot_cache(true);
+        let cold = state.slot_owner[0][191].unwrap();
+        assert!(state.activate_ws_loan(384) > 0);
+        let PromotionPlan::PromoteInPlace { replacements, .. } = state.plan_in_place_promotions(0, &[301]).unwrap()
+        else {
+            panic!("missing loan slot")
+        };
+        assert_eq!(replacements[0].slot, 192);
+        state.commit_in_place_promotions(0, &[301], &replacements).unwrap();
+        let (_, evicted) = state.reclaim_ws_loan_keep_hot().unwrap();
+        assert_eq!(evicted[0], [cold]);
+        assert_eq!(state.hot_slots[0][301], Some(191));
+    }
 
     #[test]
     fn warm_distinguishes_all_effective_eviction_and_seed_policies() {

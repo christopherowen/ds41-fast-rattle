@@ -27,6 +27,10 @@ impl ExpertPool {
         self.file.boot_experts(layer, cap)
     }
 
+    pub(crate) fn ranked_boot(&self) -> bool {
+        self.file.ranked_boot()
+    }
+
     #[cfg(all(test, feature = "parallel-expert-reads"))]
     pub(crate) fn file_for_test(&self) -> &ExpertFile {
         &self.file

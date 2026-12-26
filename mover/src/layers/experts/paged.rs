@@ -4541,6 +4541,17 @@ impl Experts<Paged> {
             matches!(inner, 576 | 768 | 1152 | 2304),
             "unsupported TP inner width {inner}"
         );
+        if world_size == 2 {
+            let sorted = pool.ranked_boot();
+            let ranked = match std::env::var("DS41_TP2_BOOT_RANK").as_deref() {
+                Ok("0") => false,
+                Ok("1") => true,
+                _ => sorted,
+            };
+            offload.set_ranked_boot(ranked);
+            let eviction = offload.eviction_policy();
+            eprintln!("TP2_EVICTION rank={rank} policy={eviction:?} sorted={sorted} ranked_boot={ranked}");
+        }
         let route_trace = if world_size == 2
             && let Some(path) = std::env::var_os("DS41_TP2_ROUTE_TRACE")
         {
