@@ -907,8 +907,7 @@ impl OffloadState {
             return Ok(Vec::new());
         }
         // Highest prompt token count first, canonical ascending eid tie-break.
-        cold_candidates.sort_unstable_by(|&(c1, e1), &(c2, e2)| c2.cmp(&c1).then_with(|| e1.cmp(&e2)));
-        cold_candidates.truncate(max_seed);
+        mover_paging::prefill_reads::direct::retain_seeds(&mut cold_candidates, max_seed);
 
         // Require a strictly smaller prompt count, then use the decode victim order.
         let use_corouted = matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext);

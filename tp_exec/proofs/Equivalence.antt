@@ -1030,3 +1030,19 @@ pub tp2-strip-reuse-tile : (a s q v j : ℕ)
     → (a * 320 + q * 80 + v < 2560) × (s * 40 + q * 10 + j < 320)
 tp2-strip-reuse-tile a s q v j ha hs hq hv hj =
     (omega only (ha, hq, hv), omega only (hs, hq, hj))
+
+-- A TP2 FP4 plane has 184320 sixteen-byte vectors per expert. A
+-- completed bank may have unused guesses between two directly read
+-- slots. The last vector of the earlier slot still precedes the later.
+pub tp2-direct-slot-vector : (a b done v : ℕ)
+    → a < b → b < done → v < 184320
+    → (a * 184320 + v < b * 184320)
+      × (b * 184320 + v < done * 184320)
+tp2-direct-slot-vector a b done v ha hb hv =
+    (omega only (ha, hv), omega only (hb, hv))
+
+-- A deferred seed may require a repeated hit. In a count-descending
+-- list this removes a suffix of singletons, never an earlier candidate.
+pub tp2-direct-seed-prefix : (earlier later : ℕ)
+    → later ≤ earlier → 1 < later → 1 < earlier
+tp2-direct-seed-prefix earlier later h r = omega only (h, r)

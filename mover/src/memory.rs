@@ -1258,6 +1258,51 @@ impl MatrixSlots {
         })
     }
 
+    /// Temporarily publish resident addresses plus directly mapped cold VMM
+    /// addresses. The staging data allocation is untouched.
+    ///
+    /// # Safety
+    /// The caller owns the aligned, GPU-readable capacity * bytes at base
+    /// until all indirect reads drain on this stream. No capture, caching
+    /// or side-stream reads. Retire the table even on partial failure.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn bind_prefill_vmm(
+        &mut self,
+        stream: &Stream,
+        resident: &MatrixSlots,
+        pinned: &mut Pinned<[u64; 2]>,
+        base: u64,
+        bytes: usize,
+        capacity: usize,
+        slots: &[(u32, usize)],
+    ) -> Result<()> {
+        check!(
+            resident.ready && bytes == self.bytes && bytes == resident.bytes
+                && self.addresses.len() == resident.host_addresses.len(),
+            "incompatible direct tail resident table"
+        );
+        let mut words = resident.host_addresses.clone();
+        for &(id, slot) in slots {
+            let (ptr, _) = slot_slice_ptr(base, slot, bytes, capacity, id)?;
+            let entry = words.get_mut(id as usize).ok_or_else(|| crate::error::Error(format!("no expert {id}")))?;
+            check!(*entry == nowhere_words(), "direct tail expert {id} already resident");
+            *entry = slice_ptr_to_words(ptr);
+        }
+        self.ready = false;
+        pinned.rewrite(stream, ..words.len())?.copy_from_slice(&words);
+        stream.put(&mut self.addresses, 0, pinned, ..words.len())?;
+        self.host_addresses = words;
+        self.ready = true;
+        Ok(())
+    }
+
+    pub(crate) fn retire_prefill_vmm(&mut self, drained: bool) {
+        self.ready = false;
+        if drained {
+            self.host_addresses.fill(nowhere_words());
+        }
+    }
+
     /// Starts a multi-chunk upload into `MatrixSlots`. Leaves `self.ready = false` until
     /// `finish_put` publishes the complete device pointer table.
     pub(crate) fn begin_put(&mut self) -> MatrixSlotsPut {

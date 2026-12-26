@@ -6,6 +6,7 @@
 //!   `WS_LOAN` reclaim guards before prefill workspace use, and batched rows beyond `m <= 3`.
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
+mod direct_tail;
 mod hits;
 mod paired_delta;
 mod preclamp;
@@ -5458,6 +5459,8 @@ impl Experts<Paged> {
         let use_prefill_w2_1152 = prefill_fast_kernels_env() && self.few.inner == 1152 && count >= 32;
 
         let mut pending_upload: Option<(Option<PrefillStreamBank>, HashMap<u32, [Vec<u8>; 3]>)> = None;
+        let mut direct_bank = None;
+        let mut direct_seed = None;
         let mut hot_first_w1w3_done = false;
         let (use_resident_layer, telemetry) = if gpu_hit_fast_path {
             check!(
@@ -6188,7 +6191,31 @@ impl Experts<Paged> {
                                     runs(&upload),
                                 );
                             }
+                            if self.few.tp2_prefill
+                                && self.few.world_size == 2
+                                && direct_tail::enabled(layer, count)
+                                && use_prefill_w2_1152
+                                && materialized && !loan_active && !device.recording()
+                                && deferred_shared.is_none() && owner.is_none()
+                                && (!use_prefill_w1w3_tma || split.is_some())
+                                && !cold_ids.is_empty()
+                                && self.few.addr_stage.is_some()
+                                && streamed_bank.as_ref().is_some_and(direct_tail::can_map)
+                            {
+                                let bank = streamed_bank.take().unwrap();
+                                direct_bank = Some(direct_tail::Lease::new(stream, bank, &upload, &stream_pos)?);
+                                if let Some(rank) = trace_rank {
+                                    eprintln!("TP2_PREFILL_DIRECT_TAIL rank={rank} layer={layer} experts={}", upload.len());
+                                }
+                            }
                             let upload_res: Result<()> = (|| {
+                                if let Some(lease) = &direct_bank {
+                                    return lease.bind(
+                                        &mut self.few.matrices,
+                                        &self.few.resident_layers[layer],
+                                        self.few.addr_stage.as_mut().unwrap(),
+                                    );
+                                }
                                 for plane in 0..3 {
                                     if plane == 2
                                         && let Some(bank) = &mut streamed_bank
@@ -6229,24 +6256,35 @@ impl Experts<Paged> {
                                 Ok(())
                             })();
                             if let Err(err) = upload_res {
-                                let _ = stream.finish();
+                                if let Some(lease) = direct_bank.take() {
+                                    lease.finish(&mut self.few.matrices, None)?;
+                                } else {
+                                    let _ = stream.finish();
+                                }
                                 return Err(err);
                             }
-                            if let Err(err) = stream.record(&self.few.upload_done) {
+                            if direct_bank.is_none() && let Err(err) = stream.record(&self.few.upload_done) {
                                 let _ = stream.finish();
                                 return Err(err);
                             }
                             self.few.timeline.mark(stream, layer, "upload");
-                            pending_upload = Some((streamed_bank, fallback_batch));
                             let mut cold_staging_slot = [usize::MAX; EXPERTS];
-                            for (slot_idx, &eid) in upload.iter().enumerate() {
-                                cold_staging_slot[eid as usize] = slot_idx;
+                            if direct_bank.is_some() {
+                                // Only exact routes may reference this bank. No cross-layer cache.
+                                for &eid in &upload {
+                                    cold_staging_slot[eid as usize] = stream_pos[eid as usize];
+                                }
+                            } else {
+                                pending_upload = Some((streamed_bank, fallback_batch));
+                                for (slot_idx, &eid) in upload.iter().enumerate() {
+                                    cold_staging_slot[eid as usize] = slot_idx;
+                                }
+                                self.few.staged_cache = Some(StagedLayerCache {
+                                    layer,
+                                    slot_of: cold_staging_slot,
+                                    used_slots: upload.len(),
+                                });
                             }
-                            self.few.staged_cache = Some(StagedLayerCache {
-                                layer,
-                                slot_of: cold_staging_slot,
-                                used_slots: upload.len(),
-                            });
                             if !cold_ids.is_empty() && self.few.shared.is_some() && prefill_seed_enabled_env() {
                                 let mut max_seed = prefill_seed_max_env();
                                 if short_prefill {
@@ -6257,12 +6295,17 @@ impl Experts<Paged> {
                                     );
                                 }
                                 if max_seed > 0 {
-                                    self.few.pending_seed = Some(PendingPrefillSeed {
+                                    let seed = Some(PendingPrefillSeed {
                                         layer,
                                         max_seed,
                                         active_counts: paired_counts.unwrap_or_else(|| active_counts.clone()),
                                         cold_staging_slot,
                                     });
+                                    if direct_bank.is_some() {
+                                        direct_seed = seed;
+                                    } else {
+                                        self.few.pending_seed = seed;
+                                    }
                                 }
                             }
                             if !hot_first_w1w3_done && let Some((mask, hot_n)) = split {
@@ -6270,7 +6313,11 @@ impl Experts<Paged> {
                                     on, p, rows, experts, layer, count, &active, &active_counts, &mask,
                                     PrefillSubset::Staged(hot_n),
                                 ) {
-                                    let _ = stream.finish();
+                                    if let Some(lease) = direct_bank.take() {
+                                        lease.finish(&mut self.few.matrices, None)?;
+                                    } else {
+                                        let _ = stream.finish();
+                                    }
                                     return Err(err);
                                 }
                                 hot_first_w1w3_done = true;
@@ -7232,6 +7279,23 @@ impl Experts<Paged> {
         // the next distinct layer enters `StagingFallback` (so `2×16K L0..L19` Layer-Major Chunk 1
         // reuses ALL 384 experts of `layer` at `0.00 ms` NVMe & DMA!).
         self.few.timeline.mark(stream, layer, "down_and_direct");
+        if let Some(lease) = direct_bank {
+            // Keep only potential deferred seed sources. All device work,
+            // including partial failures, must drain before bank recycling.
+            let pending = if launch_res.is_ok() {
+                direct_seed.as_mut().map(|seed| (&self.few.resident_layers[layer], seed))
+            } else {
+                None
+            };
+            let bank = lease.finish(&mut self.few.matrices, pending)?;
+            let result = launch_res?;
+            self.few.timeline.mark(stream, layer, "tail_drain");
+            self.few.pending_seed = direct_seed;
+            if let Some(pf) = &mut self.few.prefill_stream {
+                pf.kick_after(layer, bank);
+            }
+            return Ok(result);
+        }
         let seed_res: Result<()> = if launch_res.is_ok() && layer + 1 == LAYERS {
             self.few.flush_pending_seed(stream)
         } else {
