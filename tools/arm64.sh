@@ -13,6 +13,7 @@ claim=$program/claim/$name
 bazel() { command bazel ${BAZEL_ROOT:+--output_user_root="$BAZEL_ROOT"} "$@" --override_module=rattle="$rattle" \
   --incompatible_strict_action_env --symlink_prefix="$here/build/bazel-"; }
 
+rm -f "$output"
 cd "$here"
 bazel build "//$program"
 bin=$(bazel info bazel-bin)
@@ -45,4 +46,6 @@ for cache in "${caches[@]}"; do
   copies+=("$work/caches/${#copies[@]}-${cache##*/}")
   cp -rL --no-preserve=mode --reflink=auto "$cache" "${copies[-1]}"
 done
-RATTLE=$rattle WORK=$work/recheck "$theories/bootstrap/recheck/recheck.sh" "$claim" "$output" "${copies[@]}"
+RATTLE=$rattle WORK=$work/recheck "$theories/bootstrap/recheck/recheck.sh" "$claim" "$work/program" "${copies[@]}"
+tools/nothing_left_out.sh "$work/recheck"
+mv "$work/program" "$output"
