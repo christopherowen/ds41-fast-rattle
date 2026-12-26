@@ -211,7 +211,9 @@ pub fn in_slab(slab: &Slab, map: Option<&Map>) -> Option<String> {
             })
         };
         if let Some(said) = say(me, &parts.unwrap_or_default(), map) {
-            return Some(format!("operation {seq}: {said}"));
+            return Some(format!(
+                "operation {seq}: {said} (op={op} items={items} width={width} extra={extra} begun={begun})"
+            ));
         }
     }
     None
@@ -271,6 +273,7 @@ mod tests {
             slot.phase[0].0.store(seq, Relaxed);
             slot.came[0][0].0.store(seq, Relaxed);
             let partial = in_slab(&slab, None).unwrap();
+            assert!(partial.contains(&format!("items=2097152 width=4 extra=0 begun={}", seq + 2)));
             assert!(partial.contains(&format!("only a part came from rank {}", 1 - me)));
             assert!(!partial.contains("rank 2") && !partial.contains("rank 3"));
             slab.control().both_rails.store(0, Relaxed);

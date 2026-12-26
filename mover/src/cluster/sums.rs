@@ -136,7 +136,7 @@ impl Cluster {
     fn wait_for_four_waves(&self, on: &Stream, rows: usize, hints: &Hints) -> Result<()> {
         let (Parts { control, state, .. }, nothing) = (self.parts()?, on.nothing()?);
         let ([first, second, _], cursor) = (parts_of(hints, &nothing), on.nothing::<Cursor>()?);
-        match (hints.any(), rows <= EARLY) {
+        match (hints.any(), rows <= EARLY && !crate::decode_timing::eager(on)) {
             (false, false) => launch!(self, on, 1 x 32, wait_for_four_waves.prepare_wait_for_four_waves,
                 wait_for_four_waves(&control, &state, 0, LOOKS)),
             (false, true) => launch!(self, on, 1 x 32, wait_for_four_waves_early.prepare_wait_for_four_waves_early,
@@ -255,7 +255,9 @@ impl Cluster {
             Sent::Placed { .. } if rows <= EARLY => self.wait_for_placed_early(on, rows * HIDDEN, sent),
             Sent::Placed { .. } => self.wait_for_placed(on, rows * HIDDEN, sent),
             Sent::Waves { .. } => self.wait_for_four_waves(on, rows, &self.ahead.take()),
-            Sent::TwoWaves => self.wait_for_two_waves(on, rows, rows <= EARLY, &self.ahead.take()),
+            Sent::TwoWaves => self.wait_for_two_waves(
+                on, rows, rows <= EARLY && !crate::decode_timing::eager(on), &self.ahead.take(),
+            ),
         }
     }
 
