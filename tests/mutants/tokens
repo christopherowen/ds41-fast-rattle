@@ -309,3 +309,17 @@ before.places[at] = Known { word: copy, tokens: Vec::new() };
         while places.len() < size {
 =>
         while places.len() < size {
+----
+        self.special(&THINK_END)
+=>
+        Some(END_ID)
+----
+            if let Name::Text(bytes) = name {
+                word.extend_from_copies(bytes);
+            }
+            out.push(word);
+=>
+            if let Name::Text(bytes) = name {
+                word.extend_from_copies(bytes);
+                out.push(word);
+            }

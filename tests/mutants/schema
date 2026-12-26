@@ -92,7 +92,7 @@ others: None
 ----
     let from = if least == 0 { 1 } else { 1 + from_of(nodes.as_slice(), items) };
 =>
-    let from = 1 + from_of(nodes.as_slice(), items);
+    let from = if least == 0 { 2 } else { 1 + from_of(nodes.as_slice(), items) };
 ----
     if which >= MOST_NODES {
 =>
@@ -103,11 +103,8 @@ let from = if name.required { from_of(nodes, name.value) } else { 0 };
 let from = from_of(nodes, name.value);
 ----
     if from_of(nodes.as_slice(), root) > DEEPEST {
-        return None;
-    }
-
 =>
-
+    if from_of(nodes.as_slice(), root) > DEEPEST + 1 {
 ----
     let tree = read(schema, DEEPEST + 1)?;
 =>
@@ -179,8 +176,16 @@ is_exact && !past { b'0' }
 ----
     if range.some_number(fractions) { Numbers::Within { fractions, range } } else { Numbers::Never }
 =>
-    Numbers::Within { fractions, range }
+    if range.some_number(true) { Numbers::Within { fractions, range } } else { Numbers::Never }
 ----
 (types.number || number.is_whole()) && limits.within(&number)
 =>
 types.number || number.is_whole()
+----
+Some(Some(Form { grammar, said: to_json(schema, false) }))
+=>
+Some(Some(Form { grammar, said: to_json(schema, true) }))
+----
+Some(Some(Form { grammar, said: to_json(schema, false) }))
+=>
+Some(Some(Form { grammar, said: Vec::new() }))

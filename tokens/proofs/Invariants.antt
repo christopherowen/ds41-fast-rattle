@@ -12,7 +12,7 @@ from Rattle.tokens.specs.BuiltIn use bytes_listed
 from Rattle.tokens.specs.Decode use all_tokens as joined_steps, marked, said_from
 from Rattle.tokens.specs.Kinds use kind, line_end, runs, space
 from Rattle.tokens.specs.Merge use encoded, joined, rank
-from Rattle.tokens.specs.Prompt use many, placed, places, prompt_tokens, with_images
+from Rattle.tokens.specs.Prompt use many, placed, places, prompt_tokens, with_images, words_in
 from Rattle.tokens.specs.Split use run, split, upto_last
 from Rattle.tokens.specs.Table use found
 from Rattle.tokens.specs.Tree use Sound as SoundTree, leaves, size
@@ -371,6 +371,11 @@ prompt-impl-Vocabulary-placed = record {
           ≡ with_images now.self.now now.parts.now now.sizes.now)
       × Knows now.self.now now.before;
   loop-at-measure = λ now. length now.parts - now.at;
+}
+
+abbrev pub prompt-impl-Vocabulary-words {𝓁} : given.prompt-impl-Vocabulary-words-given {𝓁, _}
+prompt-impl-Vocabulary-words = record {
+  loop-name = λ now. now.out ++ words_in now.name-iterator ≡ words_in now.self.now.names;
 }
 
 abbrev pub prompt-push_image {𝓁} : given.prompt-push_image-given {𝓁, _}

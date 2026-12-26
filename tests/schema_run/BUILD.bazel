@@ -5,6 +5,7 @@ rattle_binary(
     name = "schema_run",
     deps = [
         "//grammar",
+        "//json",
         "//masks",
         "//schema",
         "@rattle//library/std",

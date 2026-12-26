@@ -133,6 +133,7 @@ def compare(name, options):
             text = done.stdout.decode(errors='replace').strip()
             if done.returncode: break
         sha = hashlib.sha256(open(program, 'rb').read()).hexdigest()[:12] if os.path.exists(program) else ''
+        if options.texts: (options.texts / f'{name}.txt').write_text(text)
         lines = [line for line in text.split('\n') if line.strip()]
         return name, 'FAILED' if done.returncode else 'ok', sha, time.time() - start, '\n    '.join(lines[-(12 if done.returncode else 3):])
 
@@ -141,6 +142,7 @@ def main():
     ask = argparse.ArgumentParser(usage=__doc__)
     ask.add_argument('ds41', type=pathlib.Path); ask.add_argument('bin', type=pathlib.Path); ask.add_argument('names', nargs='*')
     ask.add_argument('--more', type=int, default=1); ask.add_argument('--seed', type=int, default=1); ask.add_argument('--jobs', type=int, default=2)
+    ask.add_argument('--texts', type=pathlib.Path)  # a folder for all that each comparison says
     options = ask.parse_intermixed_args()  # names may come after the options
     known = [*CPP, *CHECKS, *CU, *NAMED, *PUT, *LINKED, *ENDS, *OTHERS]
     # Each comparison has to be in one of the lists.

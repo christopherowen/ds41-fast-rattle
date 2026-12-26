@@ -727,3 +727,15 @@ staged-impl-Staged-known-loop-i-preserved known =
         → count_known (row ∷ rows) ≡ count_known rows
     counts-not none _ _ = refl
     counts-not (some _) _ never = absurd (grind_qf only never)
+
+-- ## One token alone
+
+pub row-only-returns-clause-same : goal.row-only-returns-clause-same-goal
+row-only-returns-clause-same known other =
+    let width = known.args.width in
+    let was : known.as_mut_slice.result.old ≡ zeros width = known.as_mut_slice.ensures.before ∙ known.zeros-row.ensures.value in
+    let long : length known.as_mut_slice.result.old ≡ width = ap length was ∙ length-replicate {A = ℕ} width 0 in
+    let none : allows known.as_mut_slice.result.old other ≡ false = ap (λ row. allows row other) was ∙ nothing-in width other in
+    ap (λ row. allows row other) (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ known.allow.ensures.adds other
+      ∙ ap (λ it. it || (inside (length known.as_mut_slice.result.old) other && eqb other known.args.token)) none
+      ∙ ap (λ count. inside count other && eqb other known.args.token) long

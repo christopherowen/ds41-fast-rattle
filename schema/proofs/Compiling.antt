@@ -8,7 +8,8 @@ from Rattle.grammar.types use node-Grammar as Grammar, node-Node as Node
 from Rattle.schema.specs use Allows, GoodTable, Links, Proper, any_node, count_schemas, read
 from Rattle.schema.specs.Lemmas.Compiled use allowed-texts, first-table, good-grammar, no-texts, not-refused, proper-read
 from Rattle.schema.specs.Lemmas.Tables use length-more, same-some
-from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from Rattle.json.types use Json
+from Rattle.schema.types use tree-Schema as Schema
 from native.List use length
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌

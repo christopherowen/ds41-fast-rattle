@@ -9,8 +9,8 @@ from Rattle.schema.specs.Lemmas.Tables use look-is, same-some
 from Rattle.schema.specs.Table use AreLinked, Links, any_node, list_node, node_of, object_node
 from Rattle.schema.specs.Tree use Follows, Simple, any_plain, item_in, list_in, numbered, object_in, object_of, plain_in, value_at, value_in
 from Rattle.schema.types use
-    tree-Plain as Plains, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
-    tree-Property-list-view, tree-Schema as Schema
+    tree-Plain as Plains, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons,
+    tree-Property-list-nil, tree-Property-list-view, tree-Schema as Schema
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌

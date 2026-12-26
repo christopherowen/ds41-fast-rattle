@@ -22,7 +22,7 @@ use masks::session::{Advance, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
 use schema::format::{for_chat, for_response};
-use schema::json::{Entry, Json};
+use json::{Entry, Json};
 use std::io;
 use std::vec::Vec;
 
@@ -84,13 +84,13 @@ fn answer(vocabulary: &Vocabulary, input: &Vec<u8>, at: &mut usize, output: &mut
 }
 
 fn grammar_of(kind: u32, value: &Json) -> Option<Option<Grammar>> {
-    if kind == 1 {
-        return for_chat(value);
-    }
-    if kind == 2 {
-        return for_response(value);
-    }
-    Some(Some(compile(value)?))
+    let form = match kind {
+        1 => for_chat(value)?,
+        2 => for_response(value)?,
+        _ => return Some(Some(compile(value)?)),
+    };
+    let Some(form) = form else { return Some(None) };
+    Some(Some(form.grammar))
 }
 
 fn step(

@@ -2,6 +2,7 @@
 
 ghost { from native.List use length };
 
+use grammar::node::Grammar;
 use orders::Sample;
 use crate::pictures::Picture;
 use std::vec::Vec;
@@ -19,6 +20,15 @@ pub struct Request {
     pub salt: u64,
     /// The pictures in the prompt, in the order of their rows.
     pub pictures: Vec<Picture>,
+    /// What its answer has to follow, if anything.
+    pub held: Option<Held>,
+}
+
+/// The answer, or what comes after a token of it, is a text of this grammar.
+#[derive(Drop)]
+pub struct Held {
+    pub grammar: Grammar,
+    pub until: Option<u32>,
 }
 
 /// A request that has no slot yet.
@@ -58,6 +68,8 @@ pub enum End {
     Refused,
     /// A row of its text gave numbers that aren't any.
     Fault,
+    /// Its text can't go on as its grammar wants it.
+    Stuck,
 }
 
 /// Tokens for a request, and whether they are its last ones.

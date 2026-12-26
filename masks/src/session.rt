@@ -4,10 +4,12 @@
 
 ghost {
     from Rattle.masks.specs use
-        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, committed, decision_fault, follows, drafted, is_it, is_over, one_draft,
+        AdvanceRight, RowIs, RowsAre, RowsRight, SeenRight, advanced, begin, committed, decision_fault, fitting, follows, drafted, is_it,
+        is_over, one_draft,
         read_word
 };
 ghost { from Rattle.grammar.specs use run_from };
+ghost { from native.List use length };
 ghost { from Rattle.masks.types use session-Advance as NextOf };
 
 use super::fault::{classify, Fault};
@@ -137,6 +139,26 @@ impl Session {
         let Some(next) = self.drafted(vocabulary, state, token) else { return (None, None) };
         let Some(row) = vocabulary.row_seen(&self.grammar, seen, &next, width) else { return (None, None) };
         (Some(next), Some(row))
+    }
+
+    /// How many of these drafts may come one after the other. One that ends the answer doesn't count.
+    #[total]
+    pub fn fitting(&self, vocabulary: &Vocabulary, drafts: &[u32]) -> usize
+        ensures { result ≡ fitting vocabulary.now.words vocabulary.now.end self.now self.now.state drafts.now }
+    {
+        self.fitting_from(vocabulary, copy(&self.state), drafts)
+    }
+
+    #[total]
+    fn fitting_from(&self, vocabulary: &Vocabulary, state: Option<State>, drafts: &[u32]) -> usize
+        ensures { result ≡ fitting vocabulary.now.words vocabulary.now.end self.now state drafts.now }
+        ensures few { result ≤ length drafts.now }
+    {
+        let [draft, rest @ ..] = drafts else { return 0 };
+        match self.drafted(vocabulary, state, *draft) {
+            None => 0,
+            Some(next) => self.fitting_from(vocabulary, next, rest) + 1,
+        }
     }
 
     /// Where a draft leads to, unless it ends the answer.

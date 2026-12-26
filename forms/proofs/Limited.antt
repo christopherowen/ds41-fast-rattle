@@ -1,0 +1,79 @@
+-- The masks of a request.
+from RattleGenerated.Prelude use ThisTarget
+mod Limited {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.forms.specs use IsOnly, Limit, LimitAt, all_masks, mask_at, numbers, place_after
+from Rattle.grammar.types use state-State as State
+from Rattle.masks.specs use RowFor, RowIs, RowsAre, after_drafts, drafted, if_any, may_come, one_draft, some_below
+from Rattle.masks.types use session-Session as Session
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub numbers-more : (first count : ℕ) → numbers first (count + 1) ≡ numbers first count ++ [ first + count ]
+numbers-more first count = ap (numbers first) (plus count) ∙ go first count
+  where
+    plus : (count : ℕ) → count + 1 ≡ suc count
+    plus count = omega
+    go : (first count : ℕ) → numbers first (suc count) ≡ numbers first count ++ [ first + count ]
+    go first zero = ap (λ it. [ it ]) omega
+    go first (suc count) = ap (λ it. first ∷ it) (go (suc first) count ∙ ap (λ it. numbers (suc first) count ++ [ it ]) omega)
+
+pub masks-more : (mine : List (List ℕ)) (last : List ℕ) → all_masks (mine ++ [ last ]) ≡ all_masks mine ++ last
+masks-more [] last = append-nil last
+masks-more (mask ∷ rest) last = ap (λ it. mask ++ it) (masks-more rest last) ∙ sym (append_assoc mask (all_masks rest) last)
+
+mod _ (words : List (List ℕ)) (end width : ℕ) (session : Session) where
+  abbrev Placed : Option (Option State) → Type 0
+  Placed None = Unit {0}
+  Placed (Some state) = some_below (32 * width) (may_come session.grammar words end state) ≡ true
+
+  -- Where a request is, some token may come.
+  any-placed : (it : Option (Option State)) → Placed (if_any words end width session it)
+  any-placed None = tt
+  any-placed (Some state) = go (some_below (32 * width) (may_come session.grammar words end state)) refl
+    where
+      go : (any : Bool) → any ≡ some_below (32 * width) (may_come session.grammar words end state) → Placed (cond any (Some state) None)
+      go true is = sym is
+      go false _ = tt
+
+  one-placed : (it : Option (Option State)) (draft : ℕ) → Placed (one_draft words end width session it draft)
+  one-placed None draft = tt
+  one-placed (Some state) draft = any-placed (drafted words end session state draft)
+
+  all-placed : (it : Option (Option State)) (drafts : List ℕ) → Placed it → Placed (after_drafts words end width session it drafts)
+  all-placed it [] is = is
+  all-placed it (draft ∷ drafts) _ = all-placed (one_draft words end width session it draft) drafts (one-placed it draft)
+
+  none-after : (drafts : List ℕ) → after_drafts words end width session None drafts ≡ None
+  none-after [] = refl
+  none-after (_ ∷ drafts) = none-after drafts
+
+  abbrev pub Is : (row : Option (List ℕ)) → (mask : List ℕ) → Type 0
+  Is None mask = IsOnly end width mask
+  Is (Some row) mask = mask ≡ row
+
+  row-limits : (place : Option (Option State)) (row : Option (List ℕ)) (mask : List ℕ) → Placed place → RowIs words end width session place row
+      → Is row mask → LimitAt words end width session place mask
+  row-limits None None mask _ _ only = only
+  row-limits None (Some _) mask _ never _ = absurd (grind_qf only never)
+  row-limits (Some state) None mask some none _ = absurd (grind_qf only (some, none))
+  row-limits (Some state) (Some row) mask _ right is =
+      subst (λ it. RowFor (may_come session.grammar words end state) width (Some it)) (sym is) right
+
+  pub limited : (drafts : List ℕ) (rows : Option (List (Option (List ℕ)))) → RowsAre words end session drafts width rows
+      → (r : ℕ) → r ≤ length drafts → (mask : List ℕ) → Is (mask_at rows r) mask → Limit words end width session (take r drafts) mask
+  limited drafts None nothing r _ mask is =
+      subst (λ place. LimitAt words end width session place mask)
+        (sym (ap (λ any. after_drafts words end width session (cond any (Some session.state) None) (take r drafts)) nothing
+          ∙ none-after (take r drafts))) is
+  limited drafts (Some rows) (any, _, each) r few mask is =
+      let begin : Some session.state ≡ if_any words end width session (Some session.state) =
+          ap (λ any. cond any (Some session.state) None) (sym any) in
+      row-limits (place_after words end width session (take r drafts)) (get_or rows r None) mask
+        (all-placed (if_any words end width session (Some session.state)) (take r drafts) (any-placed (Some session.state)))
+        (subst (λ it. RowIs words end width session (after_drafts words end width session it (take r drafts)) (get_or rows r None)) begin
+          (each r few))
+        is

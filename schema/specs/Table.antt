@@ -7,8 +7,8 @@ from Rattle.grammar.types use
 from Rattle.schema.specs.Tree use any_plain
 from Rattle.schema.specs.Words use written
 from Rattle.schema.types use
-    tree-Plain as Plain, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
-    tree-Schema as Schema
+    tree-Plain as Plain, tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons,
+    tree-Property-list-nil, tree-Schema as Schema
 from native.Bool use eqb
 from native.List use get_elem?, length
 from std.Bool use Bool, cond, true

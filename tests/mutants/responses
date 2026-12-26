@@ -165,3 +165,39 @@
     push_quoted(&mut body, id);
 =>
     body.extend_from_copies(id);
+----
+            Reason::Value,
+            b"text.format",
+=>
+            Reason::Value,
+            b"text",
+----
+            if is_advice && formed {
+=>
+            if formed {
+----
+                return Err(no_force(b"named"));
+=>
+                return Err(no_force(b"required"));
+----
+json_or(format_in(&root), b"{\"type\":\"text\"}");
+=>
+json_or(format_in(&root), b"null");
+----
+read_choice(given(&root, b"tool_choice"), &tools, form.is_some())
+=>
+read_choice(given(&root, b"tool_choice"), &tools, false)
+----
+wrong_request(&root, keeps, form.is_some())
+=>
+wrong_request(&root, keeps, true)
+----
+    given(given(root, b"text")?, b"format")
+=>
+    given(given(root, b"text")?, b"form")
+----
+        Some(format) => for_response(format),
+        None => Some(None),
+=>
+        Some(format) => for_response(format),
+        None => None,

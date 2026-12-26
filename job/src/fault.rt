@@ -20,6 +20,8 @@ pub enum Fault {
     Cancelled,
     /// The model's numbers for it aren't any.
     Numbers,
+    /// Its text can't go on as its form wants it.
+    Form,
     /// It is longer than the server can count.
     Long,
     /// The engine never has room for it.
@@ -36,6 +38,7 @@ pub fn code_of(fault: Fault) -> &'static [u8]
         Fault::Late => b"timeout",
         Fault::Cancelled => b"cancelled",
         Fault::Numbers => b"numerical_fault",
+        Fault::Form => b"grammar_fault",
         Fault::Long => b"too_long",
         Fault::Refused => b"refused",
         Fault::Gone => b"engine_error",
@@ -50,6 +53,9 @@ pub fn message_of(fault: Fault) -> &'static [u8]
         Fault::Late => b"generation timed out before completion",
         Fault::Cancelled => b"generation cancelled",
         Fault::Numbers => b"numerical fault: non-finite values in this request's state; the request was stopped",
+        Fault::Form => {
+            b"grammar fault: constrained decoding failed or hit an empty token mask; the request was stopped"
+        }
         Fault::Long => b"the answer is too long; the request was stopped",
         Fault::Refused => b"the engine has no room for this request",
         Fault::Gone => b"engine step failed (rc=-6)",
@@ -107,6 +113,7 @@ fn body_of(kind: Kind, fault: Fault) -> Json
     match kind {
         Kind::Chat => match fault {
             Fault::Numbers => open_failure(b"server_error", code, message),
+            Fault::Form => open_failure(b"server_error", code, message),
             _ => plain_failure(message),
         },
         Kind::Message => other_failure(b"api_error", message),

@@ -15,9 +15,9 @@
 #[cfg(test)]
 mod compares {
     use super::*;
-    use crate::requests::Random;
+    use crate::requests::{is_wrong_form, Random};
     use crate::response_store::StoreLimits;
-    use crate::scripts::{answer, Script};
+    use crate::scripts::{answer, end_of, Script};
     use crate::talks::body;
     use crate::{StepBatch, StepResult};
     use std::collections::{BTreeMap, HashMap};
@@ -87,6 +87,7 @@ mod compares {
         said: String,
         expected: Vec<u8>,
         asked: Option<(ffi::Ds41ReqParams, Vec<i32>, ffi::Ds41SubmitOpts)>,
+        held: [u32; 2],
         has_seed: bool,
         // The clients whose names it has.
         earlier: Vec<usize>,
@@ -155,7 +156,7 @@ mod compares {
     fn steps_of(random: &mut Random) -> Steps {
         let thinks = !random.rarely(4);
         let tokens = answer(random, thinks);
-        let last = random.pick(&[1u8, 1, 1, 1, 1, 2, 3, 4]);
+        let last = random.pick(&[1u8, 1, 1, 1, 1, 1, 2, 3, 4, 5]);
         let mut steps: Steps = Vec::new();
         let mut rest = &tokens[..];
         let most = random.pick(&[1, 3, 8, 40]);
@@ -186,9 +187,9 @@ mod compares {
                     request_id: 1,
                     token_id: *token,
                     is_finished: ends as u8,
-                    finish_reason: if ends { *code } else { 0 },
+                    finish_reason: if ends { end_of(*code).0 } else { 0 },
                     from_sam: 0,
-                    reserved: 0,
+                    reserved: if ends { end_of(*code).1 } else { 0 },
                 }
             });
             Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
@@ -352,7 +353,7 @@ mod compares {
         let other = serve(&engine, tokenizer, store, false, theirs.clone(), &mut expected, &|| false);
         assert!(other.is_none());
         let Noting { out: expected, last: before } = expected;
-        let asked = engine.asked.lock().unwrap().take();
+        let (asked, held) = (engine.asked.lock().unwrap().take(), engine.holds());
         let leaves = asked.is_some() && !refused && many && r.rarely(12);
         let takes_all = leaves && r.is();
         if leaves {
@@ -364,7 +365,7 @@ mod compares {
         let mut later = Vec::new();
         if asked.is_some() && !refused {
             for (at, (step, code)) in steps.iter().enumerate().rev() {
-                let end = if *code == 4 { 5 } else { *code as u32 };
+                let end = if *code > 3 { *code as u32 + 1 } else { *code as u32 };
                 let cached = if at == 0 { cached } else { r.below(9) as u32 };
                 let mut news = vec![5, 0, 1, key, end, cached, step.len() as u32];
                 news.extend(step.iter().map(|token| *token as u32));
@@ -396,7 +397,7 @@ mod compares {
         let has_seed = parse_json(theirs.split_once("\r\n\r\n").unwrap().1)
             .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
         let said = format!("{req}\nas {theirs}\nsteps {steps:?}\nrefused {refused}, cached {cached}, leaves {leaves}");
-        Client { said, expected, asked, has_seed, earlier, later, news, leaves, takes_all, broken, before }
+        Client { said, expected, asked, held, has_seed, earlier, later, news, leaves, takes_all, broken, before }
     }
 
     fn play(step: &[u32], input: &mut Vec<u8>) {
@@ -515,7 +516,7 @@ mod compares {
         closed: u32,
         cancelled: u32,
         text: Vec<u8>,
-        asked: Option<(Vec<i32>, [u32; 6])>,
+        asked: Option<(Vec<i32>, [u32; 8])>,
     }
 
     fn got(rest: &mut &[u8]) -> Got {
@@ -526,7 +527,7 @@ mod compares {
         let asked = (next(rest) == 1).then(|| {
             let count = next(rest);
             let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
-            (prompt, [next(rest), next(rest), next(rest), next(rest), next(rest), next(rest)])
+            (prompt, [(); 8].map(|_| next(rest)))
         });
         Got { closed, cancelled, text: text.to_vec(), asked }
     }
@@ -558,7 +559,7 @@ mod compares {
             if got.cancelled != 1 {
                 return Some(format!("left, and cancelled {} times", got.cancelled));
             }
-        } else if ours != theirs && !fails_sooner(client, ours, theirs) {
+        } else if ours != theirs && !fails_sooner(client, ours, theirs) && !is_wrong_form(ours, theirs) {
             return Some("other bytes".into());
         } else if got.cancelled > 1 {
             return Some(format!("cancelled {} times", got.cancelled));
@@ -573,6 +574,8 @@ mod compares {
             params.temperature.to_bits(),
             params.top_p.to_bits(),
             params.top_k as u32,
+            client.held[0],
+            client.held[1],
         ];
         let is_same = got.asked == Some((prompt.clone(), expected));
         (!is_same).then(|| format!("{:?} is not {prompt:?}, {expected:?}", got.asked))
@@ -580,6 +583,7 @@ mod compares {
 
     #[test]
     fn compares() {
+        let _on = json_schema::TestJsonSchemaGuard::set(true);
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
         let (count, mut random) = (number("COUNT"), Random(number("SEED")));
         let program = std::env::var("PROGRAM").unwrap();

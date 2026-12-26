@@ -1,20 +1,22 @@
 -- Requests for a response.
 
 from Prim.Native.Nat use ℕ
-from Rattle.ask.specs use has_tools_on
+from Rattle.ask.specs use has_tools_on, with_form
 from Rattle.ask.types use Fault, Params
 from Rattle.chat.specs.Prompt use encoded
 from Rattle.core.specs.Numbers.Decimal use of_natural
-from Rattle.intake.specs.Draft use IsOpen, room
+from Rattle.intake.specs.Draft use IsOpen, room, said_of
 from Rattle.intake.specs.Refuse use Or, and_then, by_open, wrong_said
 from Rattle.intake.specs.Turns use messages_of
 from Rattle.intake.types use Draft, Fresh, Go, Goal, Reply, Say, Talk-Type as Talk, Task, Wanted
 from Rattle.json.specs use ascii
 from Rattle.json.types use Json
 from Rattle.respond.specs use json_all, wish_of
-from Rattle.responses.specs use heard, read, refused
+from Rattle.schema.specs use IsForm
+from Rattle.schema.types use format-Form as Form
+from Rattle.responses.specs use form_wanted, heard, read, refused
 from Rattle.responses.types use Long, Reason, Value, talk-Heard as Heard, want-Want as Want
-from RattleGenerated.Prelude use Err, None, Ok, Result, Some, cond
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use ltb
 from native.List use length
 from std.Bool use Bool, false
@@ -24,13 +26,18 @@ from std.Path use ◌≡◌
 abbrev pub with_params : Want → Params → Or Talk
 with_params want params = Ok (record { want = want; params = params; })
 
--- The first thing that is wrong is told: the fields and the tools, or the numbers for the drawing of tokens.
-abbrev pub IsTalk : Json → (keeps : Bool) → Or Talk → Type 0
-IsTalk root keeps talk = elim (read root keeps) [
+-- The first thing that is wrong is told: the fields and the tools, or the numbers for the drawing of tokens. `form` is what
+-- the request wants for its answer.
+abbrev pub IsTalkWith : Json → (keeps : Bool) (form : Option (Option Form)) → Or Talk → Type 0
+IsTalkWith root keeps form talk = elim (read root keeps form) [
   | Err wrong ↦ talk ≡ Err (refused wrong)
   | Ok want ↦ (params : Result Params Fault) × IsOpen want.chat params
       × (talk ≡ and_then (by_open params) (with_params want))
 ]
+
+abbrev pub IsTalk : Json → (keeps : Bool) → Or Talk → Type 0
+IsTalk root keeps talk =
+    (form : Option (Option Form)) × IsForm (form_wanted root) form × IsTalkWith root keeps form talk
 
 abbrev pub input_wrong : Reason → (message : List ℕ) → List ℕ
 input_wrong reason message = refused (record { reason = reason; param = ascii "input"; message = message; })
@@ -55,7 +62,7 @@ reply_goal talk items space fresh heard = Goal.Response (record {
 
 abbrev pub reply_written : Talk → Goal → Heard → Or Draft
 reply_written talk goal heard =
-    let messages = messages_of heard.messages in
+    let messages = messages_of (with_form (said_of talk.want.form) heard.messages) in
     elim (encoded messages (ltb 0 talk.params.effort) talk.params.effort) [
       | Ok parts ↦ Ok (record {
           goal = goal; parts = parts; pictures = heard.seen.pictures; shown = heard.shown; })
@@ -70,8 +77,8 @@ reply_draft talk before space fresh sees =
       | Ok heard ↦ reply_written talk (reply_goal talk (json_all talk.want.input) space fresh heard) heard
     ]
 
-abbrev pub reply_ask : Reply → (prompt starts : List ℕ) (thinks : Bool) (most : ℕ) → Task
-reply_ask reply prompt starts thinks most = elim (room most (length prompt) reply.params.max_tokens) [
+abbrev pub reply_ask : Reply → (prompt starts : List ℕ) (thinks : Bool) (until : Option ℕ) (most : ℕ) → Task
+reply_ask reply prompt starts thinks until most = elim (room most (length prompt) reply.params.max_tokens) [
   | None ↦ Say (too_long (length prompt) most)
   | Some count ↦ Go (record {
       prompt = prompt;
@@ -90,5 +97,7 @@ reply_ask reply prompt starts thinks most = elim (room most (length prompt) repl
         thinks = thinks;
         tools = has_tools_on reply.want.chat;
       }));
+      form = reply.want.form;
+      until = until;
     })
 ]

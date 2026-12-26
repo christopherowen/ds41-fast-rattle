@@ -128,3 +128,11 @@
                 all.append(&mut events);
 =>
                 *all = events;
+----
+        Fault::Form => b"grammar_fault",
+=>
+        Fault::Form => b"numerical_fault",
+----
+            Fault::Form => open_failure(b"server_error", code, message),
+=>
+            Fault::Form => open_failure(b"api_error", code, message),

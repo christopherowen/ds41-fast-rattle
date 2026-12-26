@@ -1,16 +1,16 @@
 //! Which schema a request asks for.
 
-ghost { from Rattle.grammar.specs use Accepts, GoodGrammar };
 ghost {
     from Rattle.schema.specs use
-        Allows, NoFormat, any_object, chat_format, fields_fine, find_last, inline_format, is_flag, is_null, is_words,
+        IsForm, any_object, chat_format, fields_fine, find_last, inline_format, is_flag, is_null, is_words,
         may_have, only, text_of, wrapped
 };
 
 use crate::compile::compile;
-use crate::json::{Entry, Json};
 use crate::words::{copy, is};
 use grammar::node::Grammar;
+use json::write::to_json;
+use json::{Entry, Json};
 use std::vec::Vec;
 
 /// The value under a name. The last one counts.
@@ -127,17 +127,28 @@ fn wrapped<'a>(entries: &'a [Entry], inline: bool) -> Option<&'a Json>
     if is_right { find_last(entries, b"schema") } else { None }
 }
 
-/// The grammar for `response_format` of a chat. There is nothing if it is wrong, and no grammar if any text is right.
+/// What an answer has to follow.
+#[derive(Drop)]
+pub struct Form {
+    pub grammar: Grammar,
+    /// The schema, as the model is told it.
+    pub said: Vec<u8>,
+}
+
+/// The form for this schema, or nothing if there is no grammar for it.
+#[total]
+fn form_of(schema: &Json) -> Option<Option<Form>>
+    ensures { IsForm (Some (Some schema.now)) result }
+{
+    let grammar = compile(schema)?;
+    Some(Some(Form { grammar, said: to_json(schema, false) }))
+}
+
+/// The form for `response_format` of a chat. There is nothing if it is wrong, and no form if any text is right.
 /// `compile_chat_response_format`
 #[total]
-pub fn for_chat(format: &Json) -> Option<Option<Grammar>>
-    ensures refused { result ≡ None ↔ NoFormat (chat_format format.now) }
-    ensures text { result ≡ Some None ↔ chat_format format.now ≡ Some None }
-    ensures right {
-        (g : _) → result ≡ Some (Some g)
-            → GoodGrammar g × (schema : _) × (chat_format format.now ≡ Some (Some schema))
-              × ((text : _) → Accepts g text ↔ Allows schema text)
-    }
+pub fn for_chat(format: &Json) -> Option<Option<Form>>
+    ensures { IsForm (chat_format format.now) result }
 {
     let Json::Obj(entries) = format else { return None };
     let kind = text_of(find_last(entries, b"type"));
@@ -145,26 +156,20 @@ pub fn for_chat(format: &Json) -> Option<Option<Grammar>>
         return if only(entries, false) { Some(None) } else { None };
     }
     if is(kind, b"json_object") {
-        return if only(entries, false) { Some(Some(compile(&any_object())?)) } else { None };
+        return if only(entries, false) { form_of(&any_object()) } else { None };
     }
     if !is(kind, b"json_schema") || !only(entries, true) {
         return None;
     }
     let Some(Json::Obj(inside)) = find_last(entries, b"json_schema") else { return None };
-    Some(Some(compile(wrapped(inside, false)?)?))
+    form_of(wrapped(inside, false)?)
 }
 
-/// The grammar for `text.format` of a response, where the schema and its name stand beside the type.
+/// The form for `text.format` of a response, where the schema and its name stand beside the type.
 /// `compile_responses_text_format`
 #[total]
-pub fn for_response(format: &Json) -> Option<Option<Grammar>>
-    ensures refused { result ≡ None ↔ NoFormat (inline_format format.now) }
-    ensures text { result ≡ Some None ↔ inline_format format.now ≡ Some None }
-    ensures right {
-        (g : _) → result ≡ Some (Some g)
-            → GoodGrammar g × (schema : _) × (inline_format format.now ≡ Some (Some schema))
-              × ((text : _) → Accepts g text ↔ Allows schema text)
-    }
+pub fn for_response(format: &Json) -> Option<Option<Form>>
+    ensures { IsForm (inline_format format.now) result }
 {
     let Json::Obj(entries) = format else { return None };
     let kind = text_of(find_last(entries, b"type"));
@@ -172,10 +177,10 @@ pub fn for_response(format: &Json) -> Option<Option<Grammar>>
         return if only(entries, false) { Some(None) } else { None };
     }
     if is(kind, b"json_object") {
-        return if only(entries, false) { Some(Some(compile(&any_object())?)) } else { None };
+        return if only(entries, false) { form_of(&any_object()) } else { None };
     }
     if !is(kind, b"json_schema") {
         return None;
     }
-    Some(Some(compile(wrapped(entries, true)?)?))
+    form_of(wrapped(entries, true)?)
 }

@@ -16,7 +16,7 @@ mod compares {
     use super::*;
     use crate::requests::Random;
     use crate::response_store::StoreLimits;
-    use crate::scripts::{add, answer, words, Script};
+    use crate::scripts::{add, answer, end_of, words, Script};
     use crate::{StepBatch, StepResult};
     use std::collections::BTreeMap;
     use std::process::{Command, Stdio};
@@ -158,8 +158,10 @@ mod compares {
         let body = body(r, streams, stores);
         let thinks = !body.contains("\"none\"}") && !r.rarely(9);
         let tokens = reply(r, thinks);
-        // 5 stands for an engine that is gone after the last step, and 6 for one that takes no request.
-        let last = r.pick(&[1u8, 1, 1, 1, 1, 2, 2, 3, 4, 5, 6]);
+        // 5 stands for an engine that is gone after the last step, 6 for one that takes no request, and 7 for a schema that
+        // can't go on.
+        let last = r.pick(&[1u8, 1, 1, 1, 1, 2, 2, 3, 4, 5, 6, 7]);
+        let (code, reserved) = end_of(if last == 7 { 5 } else { last });
         let mut steps: Vec<Vec<i32>> = Vec::new();
         let mut rest = &tokens[..];
         let most = r.pick(&[1, 3, 8, 40]);
@@ -181,14 +183,14 @@ mod compares {
         let count = steps.len();
         let results = steps.iter().enumerate().map(|(at, step)| {
             let records = step.iter().enumerate().map(|(place, token)| {
-                let ends = at + 1 == count && place + 1 == step.len() && last < 5;
+                let ends = at + 1 == count && place + 1 == step.len() && last != 5 && last != 6;
                 ffi::Ds41StepToken {
                     request_id: 1,
                     token_id: *token,
                     is_finished: ends as u8,
-                    finish_reason: if ends { last } else { 0 },
+                    finish_reason: if ends { code } else { 0 },
                     from_sam: 0,
-                    reserved: 0,
+                    reserved: if ends { reserved } else { 0 },
                 }
             });
             Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
@@ -241,11 +243,12 @@ mod compares {
                 (_, true, 3) => 258,
                 (_, true, 4) => 257,
                 (_, true, 5) => 0,
+                (_, true, 7) => 261,
                 (_, true, code) => code as usize,
                 _ => 0,
             });
         }
-        if last > 4 {
+        if last == 5 || last == 6 {
             put(input, 0);
             put(input, if last == 6 { 260 } else if late.is_some() { 256 } else { 259 });
         }

@@ -1,6 +1,7 @@
 -- What holds between the parts of `Drive`.
 
 pub mod Counts
+pub mod Limits
 pub mod Pictures
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌

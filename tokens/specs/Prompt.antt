@@ -64,6 +64,15 @@ if_any (Special _) = None
 abbrev pub bytes_for_grammar : Vocabulary → (id : ℕ) → Option (List ℕ)
 bytes_for_grammar vocabulary id = cond (eqb id 1) None (if_any (known vocabulary.names id))
 
+-- The bytes of each token. A token that has none gets an empty list.
+abbrev pub or_empty : Option (List ℕ) → List ℕ
+or_empty None = []
+or_empty (Some bytes) = bytes
+
+abbrev pub words_in : List Name → List (List ℕ)
+words_in [] = []
+words_in (name ∷ rest) = or_empty (if_any name) ∷ words_in rest
+
 -- ## Prompts
 
 abbrev pub or_text : Vocabulary → (text : List ℕ) → Option ℕ → List ℕ

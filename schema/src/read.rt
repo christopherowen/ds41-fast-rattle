@@ -12,7 +12,7 @@ ghost {
 ghost { from native.List use length };
 
 use crate::bounds::Limits;
-use crate::json::{Entry, Json};
+use json::{Entry, Json};
 use crate::number::{read_number, Number};
 use crate::tree::{Plain, Property, Schema};
 use crate::words::{characters, copy, is, is_text, written};

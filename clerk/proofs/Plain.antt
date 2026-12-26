@@ -33,11 +33,11 @@ is_simple (Task.Look _) = true
 is_simple (Task.Go _) = true
 is_simple _ = false
 
-settle_goal-simple : (goal : Goal) (made : _) (thinks : Bool) (pictures most : ℕ)
-    → is_simple (settle_goal goal made thinks pictures most) ≡ true
-settle_goal-simple Goal.Count _ _ _ _ = refl
-settle_goal-simple (Goal.Answer _ _) _ _ _ _ = grind
-settle_goal-simple (Goal.Response _) _ _ _ _ = grind
+settle_goal-simple : (goal : Goal) (made : _) (thinks : Bool) (until : Option ℕ) (pictures most : ℕ)
+    → is_simple (settle_goal goal made thinks until pictures most) ≡ true
+settle_goal-simple Goal.Count _ _ _ _ _ = refl
+settle_goal-simple (Goal.Answer _ _) _ _ _ _ _ = grind
+settle_goal-simple (Goal.Response _) _ _ _ _ _ = grind
 
 settled-simple : (vocabulary : Vocabulary) (draft : Draft) (sizes : List ℕ) (most : ℕ)
     → is_simple (settled vocabulary draft sizes most) ≡ true

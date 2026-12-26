@@ -15,6 +15,7 @@ pace ../../pace
 intake ../../intake
 respond ../../respond
 responses ../../responses
+schema ../../schema
 replies ../../replies
 job ../../job
 chat ../../chat
@@ -32,6 +33,7 @@ misses ../../misses
 earns ../../earns
 alone ../../alone
 forwards ../../forwards
+forms ../../forms
 drafts ../../drafts
 shares ../../shares
 habits ../../habits

@@ -1,28 +1,10 @@
 -- How large a tree is, so that what goes through it comes to an end.
 
 from Prim.Native.Nat use suc, ℕ, ◌+◌
+pub from Rattle.json.specs.Size use size, size_entries, size_entry, size_items
 from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Json as Json,
-    json-Json-list as Values, json-Json-list-cons, json-Json-list-nil, tree-Property as Property,
-    tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
+    tree-Property as Property, tree-Property-list as Properties, tree-Property-list-cons, tree-Property-list-nil,
     tree-Schema as Schema
-
-abbrev mutual
-  pub size : Json → ℕ
-  size (Json.Arr items) = suc (size_items items)
-  size (Json.Obj entries) = suc (size_entries entries)
-  size _ = 1
-
-  pub size_items : Values → ℕ
-  size_items json-Json-list-nil = 0
-  size_items (json-Json-list-cons first rest) = suc (size first + size_items rest)
-
-  pub size_entry : Entry → ℕ
-  size_entry (Entry.make _ value) = suc (size value)
-
-  pub size_entries : Entries → ℕ
-  size_entries json-Entry-list-nil = 0
-  size_entries (json-Entry-list-cons first rest) = suc (size_entry first + size_entries rest)
 
 abbrev mutual
   pub size_schema : Schema → ℕ

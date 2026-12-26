@@ -264,3 +264,33 @@ blocks_of(value, false, false, sees, LEVELS, &mut pictures)?
 if self.order.len() >= MOST_SALTS {
 =>
 if self.order.len() > MOST_SALTS {
+----
+        if let Block::Format(_) = &block {
+            continue;
+=>
+        if let Block::Text(_) = &block {
+            continue;
+----
+    plain_message(b"system", blocks)
+=>
+    plain_message(b"user", blocks)
+----
+            if is_same(&message.role, b"system") {
+                message.blocks.push(Block::Format(form));
+=>
+            if is_same(&message.role, b"user") {
+                message.blocks.push(Block::Format(form));
+----
+        let mut message = unformed(message);
+=>
+        let mut message = message;
+----
+    if let Some(form) = form {
+        out.push(form_message(form));
+    }
+    out
+=>
+    if let Some(form) = form {
+        out.push(plain_message(&form, Vec::new()));
+    }
+    out

@@ -63,7 +63,7 @@ fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
 }
 
 fn put_asking(asking: Asking, output: &mut Vec<u8>) {
-    let Asking { prompt, starts, most, params, options, wish } = asking;
+    let Asking { prompt, starts, most, params, options, wish, form, until } = asking;
     let Params { seed, temperature, top_p, top_k, effort, .. } = params;
     let Options { salt, ignore_eos } = options;
     let Wanted::Answer(Wish { kind, streams, tools, stops, .. }) = wish else {
@@ -96,6 +96,10 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
             put(code as u32, output);
         }
     }
+    // Without a form nobody asks after which token the answer comes.
+    let until = if form.is_none() { None } else { until };
+    put(if form.is_none() { 0 } else if until.is_none() { 1 } else { 2 }, output);
+    put(until.unwrap_or(0), output);
 }
 
 fn put_text(text: &[u8], output: &mut Vec<u8>) {

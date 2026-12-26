@@ -69,20 +69,18 @@ books-impl-Books-pass-invariant_of-books it =
     let known = it.sent.ensures.size it.args.self.settings.slots (lent.size.0 ∙ was.known.0, lent.size.1 ∙ was.known.1) in
     record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = known }
 
+pub books-impl-Books-land-tell-requires-clause-knows : goal.books-impl-Books-land-tell-requires-clause-knows-goal
+books-impl-Books-land-tell-requires-clause-knows it =
+    still-knows {others = it.args.self.old.others} {before = it.args.run.step.pass.engine} {after = it.take-stepper.result.0.inner.engine}
+      (passed it.take-stepper.ensures.passed) it.requires.knows
+
 pub books-impl-Books-land-tidy-requires-clause-knows : goal.books-impl-Books-land-tidy-requires-clause-knows-goal
 books-impl-Books-land-tidy-requires-clause-knows it =
-    let keeps = passed it.take-stepper.ensures.passed in
-    let before = it.args.run.step.pass.engine in
-    let after = it.take-stepper.result.0.inner.engine in
-    let old = it.args.self.old.others in
-    both {others = old} {engine = after} it.blame.ensures.others refl
-      (still-knows {others = old} {before = before} {after = after} keeps it.requires.knows)
+    both {others = it.borrow-tell-3.new.others} {engine = it.borrow-tell.new.inner.engine} it.blame.ensures.others refl
+      it.tell.ensures.knows
 
 pub books-impl-Books-land-returns-clause-knows : goal.books-impl-Books-land-returns-clause-knows-goal
 books-impl-Books-land-returns-clause-knows it stepper is =
-    let before = it.args.run.step.pass.engine in
-    let after = it.take-stepper.result.0.inner.engine in
-    let old = it.args.self.old.others in
     let same : stepper ≡ it.if-len-gt0-2.stepper = grind only is in
     let others : it.args.self.new.others ≡ it.if-len-gt0-2.self.others = grind only it.end-self in
     elim it.if-len-gt0-2.branch [
@@ -91,9 +89,7 @@ books-impl-Books-land-returns-clause-knows it stepper is =
             (others ∙ ap (λ (books : Books). books.others) way.self-is)
             (ap (λ (stepper : Stepper). stepper.inner.engine) (same ∙ way.stepper-is)) way.tidy.ensures.knows
       | inr way ↦
-          let keeps = passed it.take-stepper.ensures.passed in
-          both {others = old} {engine = after}
+          both {others = it.borrow-tell-3.new.others} {engine = it.borrow-tell.new.inner.engine}
             (others ∙ ap (λ (books : Books). books.others) way.self-is ∙ it.blame.ensures.others)
-            (ap (λ (stepper : Stepper). stepper.inner.engine) (same ∙ way.stepper-is))
-            (still-knows {others = old} {before = before} {after = after} keeps it.requires.knows)
+            (ap (λ (stepper : Stepper). stepper.inner.engine) (same ∙ way.stepper-is)) it.tell.ensures.knows
     ]

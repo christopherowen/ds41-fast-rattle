@@ -54,7 +54,8 @@ fn is_kept(status: &Status) -> bool
 pub fn broken(fault: Fault) -> Status
     ensures { result ≡ specs.broken fault }
 {
-    Status::Failed(words(b"server_error"), words(message_of(fault)))
+    let code = if let Fault::Form = fault { code_of(fault) } else { b"server_error" };
+    Status::Failed(words(code), words(message_of(fault)))
 }
 
 /// What a client gets that waits for the whole answer, or that has nothing yet.

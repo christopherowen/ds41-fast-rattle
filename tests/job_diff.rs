@@ -13,7 +13,7 @@
 mod compares {
     use super::*;
     use requests::Random;
-    use scripts::{add, answer, timeless, words, Script};
+    use scripts::{add, answer, end_of, timeless, words, Script};
     use std::process::{Command, Stdio};
 
     fn put(input: &mut Vec<u8>, number: u32) {
@@ -46,8 +46,8 @@ mod compares {
             .map(|_| random.pick(&["stop", "END", "ab", "é", "\n\n", "🦀1", "word", "<"]).to_string())
             .collect();
         let tokens = answer(random, thinks);
-        // 5 stands for an engine that is gone after the last step.
-        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4, 5]);
+        // 5 is for a schema that can't go on, and 6 stands for an engine that is gone after the last step.
+        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4, 5, 6]);
         // The steps, and after which one it is too late.
         let mut steps: Vec<Vec<i32>> = Vec::new();
         let mut rest = &tokens[..];
@@ -70,20 +70,20 @@ mod compares {
         let count = steps.len();
         let results = steps.iter().enumerate().map(|(at, step)| {
             let records = step.iter().enumerate().map(|(place, token)| {
-                let ends = at + 1 == count && place + 1 == step.len() && last != 5;
+                let ends = at + 1 == count && place + 1 == step.len() && last != 6;
                 ffi::Ds41StepToken {
                     request_id: 1,
                     token_id: *token,
                     is_finished: ends as u8,
-                    finish_reason: if ends { last } else { 0 },
+                    finish_reason: if ends { end_of(last).0 } else { 0 },
                     from_sam: 0,
-                    reserved: 0,
+                    reserved: if ends { end_of(last).1 } else { 0 },
                 }
             });
             Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
         });
         let mut results: Vec<StepResult> = results.collect();
-        if last == 5 {
+        if last == 6 {
             results.push(Err(ffi::DS41_ERR_INTERNAL));
         }
         let engine = Script::new(results, random.below(9) as u32);
@@ -157,19 +157,20 @@ mod compares {
         stops.iter().for_each(|stop| put_text(input, stop));
         put_text(input, &echo_text);
         put_tokens(input, &echo_tokens);
-        put(input, count as u32 + (last == 5) as u32);
+        put(input, count as u32 + (last == 6) as u32);
         for (at, step) in steps.iter().enumerate() {
             put_tokens(input, step);
             put(input, match (late.is_some_and(|late| late <= at), at + 1 == count, last) {
                 (true, _, _) => 256,
                 (_, true, 3) => 258,
                 (_, true, 4) => 257,
-                (_, true, 5) => 0,
+                (_, true, 5) => 260,
+                (_, true, 6) => 0,
                 (_, true, code) => code as u32,
                 _ => 0,
             });
         }
-        if last == 5 {
+        if last == 6 {
             put_tokens(input, &[]);
             put(input, if late.is_some() { 256 } else { 259 });
         }

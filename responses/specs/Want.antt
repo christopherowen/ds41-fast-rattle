@@ -6,6 +6,8 @@ from Rattle.answers.specs use quoted
 from Rattle.ask.specs use entry_in, field_of, given, python_number, text_in, unless_null
 from Rattle.json.specs use ascii, written
 from Rattle.json.types use Bool as Truth, Entry, Entry-list-back, Entry-list-view, Json, Num, Obj, make
+from Rattle.schema.specs use inline_format
+from Rattle.schema.types use format-Form as Form
 from Rattle.responses.specs.Fields use ignored_in, wrong_request
 from Rattle.responses.specs.Talk use items_of
 from Rattle.responses.specs.Tools use
@@ -58,8 +60,15 @@ abbrev pub input_of : Json → List Json
 input_of (Obj entries) = items_of (entry_in (ascii "input") (Entry-list-view entries))
 input_of _ = []
 
-abbrev pub want_with : Json → (keeps : Bool) → List Tool → Choice → Want
-want_with root keeps tools choice = record {
+abbrev pub format_in : Json → Option Json
+format_in root = elim (given "text" root) [ Some text ↦ given "format" text | None ↦ None ]
+
+-- The schema that the answer has to follow. There is nothing if what is said is wrong, and `Some None` if any text is right.
+abbrev pub form_wanted : Json → Option (Option Json)
+form_wanted root = elim (format_in root) [ Some format ↦ inline_format format | None ↦ Some None ]
+
+abbrev pub want_with : Json → (keeps : Bool) → List Tool → Choice → Option Form → Want
+want_with root keeps tools choice form = record {
   chat = chat_of root (shown_tools tools) choice.shown;
   input = input_of root;
   instructions = text_said root (ascii "instructions");
@@ -74,19 +83,29 @@ want_with root keeps tools choice = record {
   top_p = number_said (given "top_p" root);
   choice = json_or (given "tool_choice" root) (ascii "\"auto\"");
   tools = written false (echoes tools);
+  format = json_or (format_in root) (ascii "{\"type\":\"text\"}");
+  form = form;
   ignored = ignored_in root ++ ignored_tools 0 tools;
   advisory = advised tools choice;
 }
 
--- `keeps` says that this server stores responses.
-abbrev pub read : Json → (keeps : Bool) → Said Want
-read root keeps = elim (wrong_request root keeps) [
+abbrev pub is_there : {A : Type 0} → Option A → Bool
+is_there (Some _) = true
+is_there None = false
+
+abbrev pub flat : Option (Option Form) → Option Form
+flat (Some form) = form
+flat None = None
+
+-- `keeps` says that this server stores responses, and `form` is what `form_wanted` asks for.
+abbrev pub read : Json → (keeps : Bool) → (form : Option (Option Form)) → Said Want
+read root keeps form = elim (wrong_request root keeps (is_there form)) [
   | Some wrong ↦ Err wrong
   | None ↦ elim (read_tools (given "tools" root)) [
     | Err wrong ↦ Err wrong
-    | Ok tools ↦ elim (read_choice (given "tool_choice" root) tools) [
+    | Ok tools ↦ elim (read_choice (given "tool_choice" root) tools (is_there (flat form))) [
       | Err wrong ↦ Err wrong
-      | Ok choice ↦ Ok (want_with root keeps tools choice)
+      | Ok choice ↦ Ok (want_with root keeps tools choice (flat form))
     ]
   ]
 ]

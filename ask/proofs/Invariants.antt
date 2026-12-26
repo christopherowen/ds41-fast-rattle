@@ -267,6 +267,21 @@ message-with_tools = record {
     ];
 }
 
+abbrev pub message-unformed {𝓁} : given.message-unformed-given {𝓁, _}
+message-unformed = record {
+  loop-block = λ now. now.blocks ++ specs.without_form now.block-iterator ≡ specs.without_form now.args.message.blocks;
+}
+
+abbrev pub message-with_form {𝓁} : given.message-with_form-given {𝓁, _}
+message-with_form = record {
+  loop-message = λ now. elim now.form [
+      | Some form ↦ (now.out ≡ []) × (specs.first_formed (Some form) (specs.all_unformed now.message-iterator)
+        ≡ specs.with_form (elim now.args.form [ Some form ↦ Some form.now | None ↦ None ]) now.args.messages)
+      | None ↦ now.out ++ specs.all_unformed now.message-iterator
+        ≡ specs.with_form (elim now.args.form [ Some form ↦ Some form.now | None ↦ None ]) now.args.messages
+    ];
+}
+
 abbrev pub message-talk_of {𝓁} : given.message-talk_of-given {𝓁, _}
 message-talk_of = record {
   loop-item = λ now. specs.messages_from now.sees now.item-iterator (Ok ((now.done, now.last), now.pictures))

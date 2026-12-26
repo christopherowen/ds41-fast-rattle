@@ -106,6 +106,7 @@ impl Wish {
             top_p,
             choice,
             tools: shown,
+            format,
             ignored,
             advisory,
             ..
@@ -120,7 +121,7 @@ impl Wish {
             previous: lined(quoted_or_null(previous)),
             effort: lined(effort),
             temperature: lined(temperature),
-            text_format: words(b"{\"type\":\"text\"}"),
+            text_format: lined(format),
             tool_choice: lined(choice),
             tools: lined(shown),
             top_p: lined(top_p),

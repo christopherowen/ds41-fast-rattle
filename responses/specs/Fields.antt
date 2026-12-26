@@ -146,21 +146,17 @@ wrong_reasoning key value = or_else (other_field key value Group.Reasoning)
 abbrev pub is_text : Option Json → (text : List ℕ) → Bool
 is_text value text = elim (text_in value) [ Some found ↦ is_same found text | None ↦ false ]
 
-abbrev pub is_plain : Option Json → Bool
-is_plain None = true
-is_plain (Some form) = is_text (field_of "type" form) (ascii "text")
-
 abbrev pub is_medium : Option Json → Bool
 is_medium None = true
 is_medium (Some value) = is_text (Some value) (ascii "medium")
 
-abbrev pub wrong_text : (key : List ℕ) → Json → Option Wrong
-wrong_text key value = or_else (other_field key value Group.Text) (
-    cond (is_plain (given "format" value))
+abbrev pub wrong_text : (key : List ℕ) → Json → (right : Bool) → Option Wrong
+wrong_text key value right = or_else (other_field key value Group.Text) (
+    cond right
       (cond (is_medium (given "verbosity" value)) None
         (Some (told Unsupported (ascii "text.verbosity") "Only the default verbosity 'medium' is supported")))
-      (Some (told Unsupported (ascii "text.format")
-        "Only the 'text' format is supported unless DS41_JSON_SCHEMA=1 is enabled")))
+      (Some (told Value (ascii "text.format")
+        "Expected 'text', 'json_object', or 'json_schema' with a name and a schema that this server can hold an answer to")))
 
 abbrev pub wrong_included : List Json → Option Wrong
 wrong_included [] = None
@@ -190,45 +186,46 @@ no_store stores = cond stores None (Some (ascii "Response storage is disabled on
 abbrev pub unless : (is : Bool) → Wrong → Option Wrong
 unless is wrong = cond is None (Some wrong)
 
--- What is wrong with a field that isn't null. `stores` says that this server keeps responses.
-abbrev pub wrong_as : Field → (key : List ℕ) → Json → (stores : Bool) → Option Wrong
-wrong_as Field.Word key value _ = wrong_word key value
-wrong_as Field.Input _ value _ = wrong_input value
-wrong_as Field.YesNo key value _ = wrong_truth key value None
-wrong_as Field.Store key value stores = wrong_truth key value (no_store stores)
-wrong_as Field.Background key value _ =
+-- What is wrong with a field that isn't null. `stores` says that this server keeps responses, and `right` that the form
+-- that the request wants for its answer is one.
+abbrev pub wrong_as : Field → (key : List ℕ) → Json → (stores right : Bool) → Option Wrong
+wrong_as Field.Word key value _ _ = wrong_word key value
+wrong_as Field.Input _ value _ _ = wrong_input value
+wrong_as Field.YesNo key value _ _ = wrong_truth key value None
+wrong_as Field.Store key value stores _ = wrong_truth key value (no_store stores)
+wrong_as Field.Background key value _ _ =
     wrong_truth key value (Some (ascii "Background mode is not supported; use stream=true"))
-wrong_as Field.Most key value _ = unless (is_count value) (told Value key "Expected an integer >= 1")
-wrong_as Field.Metadata key value _ = wrong_metadata key value
-wrong_as Field.Reasoning key value _ = wrong_reasoning key value
-wrong_as Field.Text key value _ = wrong_text key value
-wrong_as Field.Truncation key value _ =
+wrong_as Field.Most key value _ _ = unless (is_count value) (told Value key "Expected an integer >= 1")
+wrong_as Field.Metadata key value _ _ = wrong_metadata key value
+wrong_as Field.Reasoning key value _ _ = wrong_reasoning key value
+wrong_as Field.Text key value _ right = wrong_text key value right
+wrong_as Field.Truncation key value _ _ =
     unless (is_text (Some value) (ascii "disabled"))
       (told Unsupported key "Only truncation='disabled' is supported; the server never drops input")
-wrong_as Field.Include _ value _ = wrong_include value
-wrong_as Field.Tier key value _ =
+wrong_as Field.Include _ value _ _ = wrong_include value
+wrong_as Field.Tier key value _ _ =
     unless (is_text (Some value) (ascii "auto") || is_text (Some value) (ascii "default"))
       (told Unsupported key "Only service_tier 'auto' and 'default' are supported")
-wrong_as Field.StreamOptions key value _ = other_field key value Group.StreamOptions
-wrong_as Field.Odds key value _ =
+wrong_as Field.StreamOptions key value _ _ = other_field key value Group.StreamOptions
+wrong_as Field.Odds key value _ _ =
     unless (is_zero value) (told Unsupported key "Log probabilities are not supported")
-wrong_as Field.Later _ _ _ = None
-wrong_as Field.Unused _ _ _ = None
-wrong_as Field.Refused key _ _ = Some (wrong Unsupported key (not_here key))
-wrong_as Field.Unknown key _ _ = Some (wrong Unknown key (ascii "Unknown parameter: '" ++ (key ++ ascii "'.")))
+wrong_as Field.Later _ _ _ _ = None
+wrong_as Field.Unused _ _ _ _ = None
+wrong_as Field.Refused key _ _ _ = Some (wrong Unsupported key (not_here key))
+wrong_as Field.Unknown key _ _ _ = Some (wrong Unknown key (ascii "Unknown parameter: '" ++ (key ++ ascii "'.")))
 
-abbrev pub wrong_field : (key : List ℕ) → Json → (stores : Bool) → Option Wrong
-wrong_field key value stores = wrong_as (field_named key) key value stores
+abbrev pub wrong_field : (key : List ℕ) → Json → (stores right : Bool) → Option Wrong
+wrong_field key value stores right = wrong_as (field_named key) key value stores right
 
 -- The first field that is wrong.
-abbrev pub wrong_in : List Entry → (stores : Bool) → Option Wrong
-wrong_in [] _ = None
-wrong_in (make key value ∷ rest) stores =
-    cond (is_null value) (wrong_in rest stores) (or_else (wrong_field key value stores) (wrong_in rest stores))
+abbrev pub wrong_in : List Entry → (stores right : Bool) → Option Wrong
+wrong_in [] _ _ = None
+wrong_in (make key value ∷ rest) stores right =
+    cond (is_null value) (wrong_in rest stores right) (or_else (wrong_field key value stores right) (wrong_in rest stores right))
 
-abbrev pub wrong_request : Json → (stores : Bool) → Option Wrong
-wrong_request (Obj entries) stores = wrong_in (Entry-list-view entries) stores
-wrong_request _ _ = Some (told Value (ascii "body") "Expected a JSON object")
+abbrev pub wrong_request : Json → (stores right : Bool) → Option Wrong
+wrong_request (Obj entries) stores right = wrong_in (Entry-list-view entries) stores right
+wrong_request _ _ _ = Some (told Value (ascii "body") "Expected a JSON object")
 
 -- ---- What does nothing here
 

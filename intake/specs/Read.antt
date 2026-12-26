@@ -5,7 +5,8 @@ from Rattle.ask.types use Fault, Params
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.http.specs use access_of, answer, is_same, path_of
 from Rattle.http.types use Bare, Elsewhere, Fine, Forbidden, Head, JsonText, NoHost, NotFound, Open, Request
-from Rattle.intake.specs.Draft use IsOpen, IsOther, IsText, Thinks, chat_draft, count_draft, message_draft
+from Rattle.intake.specs.Draft use
+    IsOpen, IsOther, IsText, Thinks, chat_draft, chat_wanted, count_draft, message_draft
 from Rattle.intake.specs.Plain use joined, split, text_task
 from Rattle.intake.specs.Refuse use Or, open_wrong, other_wrong
 from Rattle.intake.specs.Reply use IsTalk
@@ -16,8 +17,10 @@ from Rattle.job.specs use plain_failure
 from Rattle.json.specs use ascii, document, message, written
 from Rattle.json.types use Json, Wrong
 from Rattle.responses.specs use no_json as no_json_in
+from Rattle.schema.specs use IsForm
+from Rattle.schema.types use format-Form as Form
 from Rattle.tokens.specs.Words use Vocabulary
-from RattleGenerated.Prelude use Err, None, Ok, Result, Some, cond
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from std.Bool use Bool, false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
@@ -86,7 +89,8 @@ ordered (Err said) = Say said
 -- What a request with this JSON wants.
 abbrev pub Wants : Vocabulary → (most : ℕ) (sees keeps : Bool) → Route → Json → Task → Type 0
 Wants _ _ sees _ Route.Chat root task =
-    (params : Result Params Fault) × IsOpen root params × (task ≡ looked (chat_draft root sees params))
+    (params : Result Params Fault) × (form : Option (Option Form)) × IsOpen root params × IsForm (chat_wanted root) form
+      × (task ≡ looked (chat_draft root sees params form))
 Wants _ _ sees _ Route.Message root task =
     (params : Result Params Fault) × IsOther root params × (task ≡ looked (message_draft root sees params))
 Wants _ _ sees _ Route.Count root task =

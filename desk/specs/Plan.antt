@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.answers.types use Head
 from Rattle.ask.specs use Kept, asked
 from Rattle.desk.types use plan-Facts as Facts, plan-Plan as Plan
-from Rattle.drive.types use request-Request as Request
+from Rattle.drive.types use request-Held as Held, request-Request as Request
 from Rattle.http.specs use answer, other_failure
 from Rattle.http.types use JsonText, Overloaded, Status, Unavailable
 from Rattle.intake.types use Asking, Task, Wanted
@@ -14,6 +14,7 @@ from Rattle.json.specs use ascii, written
 from Rattle.json.types use Json
 from Rattle.orders.types use Sample
 from Rattle.respond.specs use run_of, told_fault
+from Rattle.schema.types use format-Form as Form
 from Rattle.seat.specs use unwell, well
 from Rattle.seat.types use Answer, Fresh, Probe, Response, Work
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -46,6 +47,7 @@ probe = record {
   sample = record { seed = 1; temperature = 0; top_p = 1065353216; top_k = 0; };
   salt = 0;
   pictures = [];
+  held = None;
 }
 
 -- Requests without a salt have the number 0, which no salt gets.
@@ -57,6 +59,11 @@ abbrev pub work_for : Wanted → (prompt : ℕ) → Facts → Work
 work_for (Wanted.Answer wish) prompt facts =
     Fresh (job_for (record { id = facts.number; created = facts.created; }) wish prompt)
 work_for (Wanted.Response wish) prompt _ = Response (run_of wish prompt)
+
+-- The answer has to follow the grammar, from the token after `until` on if there is one.
+abbrev pub held_for : Option Form → (until : Option ℕ) → Option Held
+held_for None _ = None
+held_for (Some form) until = Some (record { grammar = form.grammar; until = until; })
 
 abbrev pub request_for : Asking → (salt : ℕ) → Facts → Plan
 request_for asking salt facts = Plan.Ask
@@ -73,6 +80,7 @@ request_for asking salt facts = Plan.Ask
     };
     salt = salt;
     pictures = [];
+    held = held_for asking.form asking.until;
   })
 
 abbrev pub planned : Task → Facts → Kept → Plan × Kept

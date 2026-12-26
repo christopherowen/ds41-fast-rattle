@@ -1,0 +1,158 @@
+-- What the clients get whose answers have to follow a grammar.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.accept.types use Reason
+from Rattle.forms.types use End, Form, Told
+from Rattle.grammar.specs use Accepts, Begun, GoodGrammar
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs use IsAt, RowFor, SeenRight, advanced, after_drafts, allows, answer, begin, if_any, inside, is_begun, may_come
+pub from Rattle.masks.types use session-Advance as NextOf
+from Rattle.masks.types use session-Session as Session
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- ## Who has a grammar
+
+abbrev pub form_of : (id : ℕ) → List Form → Option Form
+form_of _ [] = None
+form_of id (form ∷ rest) = cond (eqb form.id id) (Some form) (form_of id rest)
+
+abbrev pub without : (id : ℕ) → List Form → List Form
+without _ [] = []
+without id (form ∷ rest) = cond (eqb form.id id) (without id rest) (form ∷ without id rest)
+
+abbrev pub session_in : Option Form → Option Session
+session_in None = None
+session_in (Some form) = Some form.session
+
+-- Where the answer of this request is.
+abbrev pub session_of : (id : ℕ) → List Form → Option Session
+session_of id all = session_in (form_of id all)
+
+-- A request before its first token.
+abbrev pub fresh : (id : ℕ) → Grammar → (until : Option ℕ) → Form
+fresh id grammar until = record { id = id; session = begin grammar until; seen = record { width = 0; rows = [] } }
+
+-- The rows that were made already are those of the request's own grammar.
+abbrev pub Right : (words : List (List ℕ)) → (end : ℕ) → List Form → Type 0
+Right _ _ [] = Unit {0}
+Right words end (form ∷ rest) = SeenRight form.session.grammar words end form.seen × Right words end rest
+
+-- ## What comes of the tokens
+
+abbrev pub then : (token : ℕ) → List ℕ × NextOf → List ℕ × NextOf
+then token (tokens, after) = (token ∷ tokens, after)
+
+abbrev pub more : (got : List ℕ) → List ℕ × NextOf → List ℕ × NextOf
+more got (tokens, after) = (got ++ tokens, after)
+
+-- The tokens that may come one after the other, and what the last one leads to.
+abbrev pub goes : (words : List (List ℕ)) → (end : ℕ) → Session → List ℕ → List ℕ × NextOf
+goes _ _ session [] = ([], NextOf.Continue session)
+goes words end session (token ∷ rest) = elim (advanced words end session token) [
+    | NextOf.Continue next ↦ then token (goes words end next rest)
+    | NextOf.Complete ↦ ([ token ], NextOf.Complete)
+    | NextOf.DeadEnd ↦ ([], NextOf.DeadEnd)
+  ]
+
+abbrev pub plain_end : Option Reason → Option End
+plain_end None = None
+plain_end (Some Reason.End) = Some End.Stop
+plain_end (Some Reason.Length) = Some End.Length
+plain_end (Some Reason.Fault) = Some End.Fault
+
+abbrev pub held_end : Reason → End
+held_end Reason.End = End.Stuck
+held_end Reason.Length = End.Length
+held_end Reason.Fault = End.Fault
+
+abbrev pub end_after : NextOf → Option Reason → Option End
+end_after NextOf.Complete _ = Some End.Stop
+end_after NextOf.DeadEnd _ = Some End.Stuck
+end_after (NextOf.Continue _) None = None
+end_after (NextOf.Continue _) (Some reason) = Some (held_end reason)
+
+abbrev pub left_after : NextOf → Option Reason → Option Session
+left_after (NextOf.Continue next) None = Some next
+left_after _ _ = None
+
+-- What a client gets of these tokens. A request without a grammar gets all of them.
+abbrev pub told : (words : List (List ℕ)) → (end : ℕ) → Option Session → (tokens : List ℕ) → Option Reason → Told
+told _ _ None tokens reason = record { tokens = tokens; end = plain_end reason }
+told words end (Some session) tokens reason =
+    record { tokens = (goes words end session tokens).0; end = end_after (goes words end session tokens).1 reason }
+
+abbrev pub kept : (words : List (List ℕ)) → (end : ℕ) → Option Session → (tokens : List ℕ) → Option Reason → Option Session
+kept _ _ None _ _ = None
+kept words end (Some session) tokens reason = left_after (goes words end session tokens).1 reason
+
+-- ## What that means
+
+-- The token that says that the text has ended has no part in it.
+abbrev pub but_end : (end : ℕ) → List ℕ → List ℕ
+but_end _ [] = []
+but_end end (token ∷ rest) = cond (eqb token end) [] (token ∷ but_end end rest)
+
+-- The text that a client has with these tokens, if it had `text` before.
+abbrev pub text_with : (words : List (List ℕ)) → (end : ℕ) → Session → (text : List ℕ) → (tokens : List ℕ) → List ℕ
+text_with words end session text tokens = answer words session.until (is_begun session.state) text (but_end end tokens)
+
+-- Whether a request that has got all of its text has ended for that reason.
+abbrev pub is_whole : Option End → Bool
+is_whole (Some End.Stop) = true
+is_whole _ = false
+
+abbrev pub Goes_on : Grammar → (left : Option Session) → (text : List ℕ) → Type 0
+Goes_on g None _ = Unit {0}
+Goes_on g (Some next) text = (next.grammar ≡ g) × IsAt g next.state text
+
+-- Whatever the GPU has given: if `text` is the answer so far, then what the client gets makes the beginning of a right text of
+-- it, and a right text if the request ends as one that has all of it.
+abbrev pub IsRight : (words : List (List ℕ)) → (end : ℕ) → Session → (left : Option Session) → Told → Type 0
+IsRight words end session left it =
+    GoodGrammar session.grammar → (text : List ℕ) → IsAt session.grammar session.state text
+    → let after = text_with words end session text it.tokens in
+      (Begun session.grammar text → Begun session.grammar after) × (is_whole it.end ≡ true → Accepts session.grammar after)
+        × Goes_on session.grammar left after
+
+-- ## Masks
+
+-- A mask that has only this token.
+abbrev pub IsOnly : (token width : ℕ) → List ℕ → Type 0
+IsOnly token width row =
+    (length row ≡ width) × ((other : ℕ) → allows row other ≡ (inside width other && eqb other token))
+
+-- Where the answer is after these drafts, if they may come and some token may come after them.
+abbrev pub place_after : (words : List (List ℕ)) → (end width : ℕ) → Session → (drafts : List ℕ) → Option (Option State)
+place_after words end width session drafts =
+    after_drafts words end width session (if_any words end width session (Some session.state)) drafts
+
+-- All that may come, or only the end where nothing may.
+abbrev pub LimitAt : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → (mask : List ℕ) → Type 0
+LimitAt words end width session None mask = IsOnly end width mask
+LimitAt words end width session (Some state) mask = RowFor (may_come session.grammar words end state) width (Some mask)
+
+-- The mask for the token after these drafts.
+abbrev pub Limit : (words : List (List ℕ)) → (end width : ℕ) → Session → (drafts : List ℕ) → (mask : List ℕ) → Type 0
+Limit words end width session drafts mask = LimitAt words end width session (place_after words end width session drafts) mask
+
+abbrev pub Limits : (words : List (List ℕ)) → (end width : ℕ) → Session → (drafts : List ℕ) → (masks : List (List ℕ)) → Type 0
+Limits words end width session drafts masks =
+    (length masks ≡ length drafts + 1)
+      × ((at : ℕ) → at ≤ length drafts → Limit words end width session (take at drafts) (get_or masks at []))
+
+abbrev pub all_masks : List (List ℕ) → List ℕ
+all_masks [] = []
+all_masks (mask ∷ rest) = mask ++ all_masks rest
+
+abbrev pub numbers : (first count : ℕ) → List ℕ
+numbers _ zero = []
+numbers first (suc count) = first ∷ numbers (suc first) count
+
+abbrev pub mask_at : Option (List (Option (List ℕ))) → (at : ℕ) → Option (List ℕ)
+mask_at None _ = None
+mask_at (Some rows) at = get_or rows at None

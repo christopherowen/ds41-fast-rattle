@@ -15,8 +15,8 @@
 
 ghost {
     from Rattle.stage.specs use
-        ahead, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
-        fresh, give, goes_on, half_takes, has_memory, has_point, in_fork, is_branch, is_half, is_in, is_whole, join,
+        ahead, all_below, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork, fork_takes,
+        fresh, give, goes_on, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in, is_whole, join,
         join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_choose, may_draft,
         may_follow, may_run, once, pages_for, pages_mapped, part_known, part_one, part_takes, point_of,
         prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
@@ -134,6 +134,8 @@ pub struct Stage {
     pub routed: u32,
     /// How many drafts the last `Draft` was for, if `Follow` may go on from them, or 0.
     pub drafted: u32,
+    /// The rows of the next pass or choice that have a mask.
+    pub masked: Vec<u32>,
     ghost some: { 0 < slab },
 }
 
@@ -154,7 +156,8 @@ impl Stage {
             slots.push(fresh());
             left -= 1;
         }
-        Stage { most, pages, slab, mapped, slots, points: Vec::new(), half: None, forked: None, routed: 0, drafted: 0 }
+        let (points, masked) = (Vec::new(), Vec::new());
+        Stage { most, pages, slab, mapped, slots, points, half: None, forked: None, routed: 0, drafted: 0, masked }
     }
 
     /// What the mover knows after an order, or nothing if it mustn't get this one now. For a pass there is `run`.
@@ -174,8 +177,10 @@ impl Stage {
             }
             _ => {}
         }
-        // All others use what the drafter has left.
+        // All others use what the drafter has left, and the masks.
         this.drafted = 0;
+        let masked = this.masked;
+        this.masked = Vec::new();
         match order {
             Order::Draft { count, slots } => {
                 if !this.may_draft(slots.as_slice()) {
@@ -193,12 +198,19 @@ impl Stage {
             Order::Forget { numbers } => this.forget(numbers.as_slice()),
             Order::Reset { slots } => this.reset(slots.as_slice()),
             Order::Replay { slot, from, kept } => this.replay(*slot, *from, *kept),
-            Order::Choose { slots } => if this.may_choose(slots.as_slice()) { Some(this) } else { None },
+            Order::Choose { slots } => {
+                let may = this.may_choose(slots.as_slice()) && all_below(slots.len() as u64, masked.as_slice());
+                if may { Some(this) } else { None }
+            }
             Order::Ahead { slot, from, tokens } => this.ahead(*slot, *from, tokens.len()),
             // What pictures there are, and where, is in `shown`.
             Order::Look { .. } => Some(this),
             Order::Place { slot, from: _, number: _ } => if this.is_whole(*slot) { Some(this) } else { None },
             Order::Discard { .. } => Some(this),
+            Order::Mask { rows, words: _ } => {
+                this.masked.extend_from_copies(rows.as_slice());
+                Some(this)
+            }
             Order::Stop => Some(this),
             _ => None,
         }
@@ -235,6 +247,7 @@ impl Stage {
         let parts = work.parts.as_slice();
         let mut this = self;
         this.drafted = 0;
+        this.masked = Vec::new();
         this.slots = without_rows(this.slots.as_slice());
         let rows = rows_in(parts);
         this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
@@ -645,7 +658,7 @@ impl Stage {
     {
         self.asked_well(asked, work) && half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
             && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
-            && self.copies_there(work.copies.as_slice())
+            && self.copies_there(work.copies.as_slice()) && all_below(heads_of(work), self.masked.as_slice())
     }
 
     /// What doesn't depend on any slot. The mover can stop before some other layers too. Before 14 the rows of the
@@ -853,6 +866,33 @@ fn tokens_fit(tokens: &[u32]) -> bool
 {
     for &token in tokens {
         if token >= VOCABULARY {
+            return false;
+        }
+    }
+    true
+}
+
+/// How many rows of a pass get a token: all if the slots write, and else the last one of each part, if the pass has a
+/// prompt's end and goes on to the last layer.
+#[total]
+fn heads_of(work: &Work) -> u64
+    ensures { result ≡ heads_of work.now }
+{
+    if work.kind == DECODE {
+        rows_in(work.parts.as_slice())
+    } else if work.kind == PROMPT_END && work.to == LAYERS {
+        work.parts.len() as u64
+    } else {
+        0
+    }
+}
+
+#[total]
+fn all_below(most: u64, rows: &[u32]) -> bool
+    ensures { result ≡ all_below most rows.now }
+{
+    for &row in rows {
+        if row as u64 >= most {
             return false;
         }
     }

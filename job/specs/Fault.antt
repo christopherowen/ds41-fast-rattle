@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.http.specs use answer, event_text, failed, one, open_failure, other_failure
 from Rattle.http.types use Internal, JsonText, Status, Unavailable
 from Rattle.job.types use
-    Cancelled, Gone, Late, Long, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
+    Cancelled, Form, Gone, Late, Long, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
 from Rattle.json.specs use ascii, written
 from Rattle.json.types use Entry-list-cons, Entry-list-nil, Json, Obj, Str, make
 from std.Bool use Bool, false, true
@@ -14,6 +14,7 @@ abbrev pub code_of : Fault → List ℕ
 code_of Late = ascii "timeout"
 code_of Cancelled = ascii "cancelled"
 code_of Numbers = ascii "numerical_fault"
+code_of Form = ascii "grammar_fault"
 code_of Long = ascii "too_long"
 code_of Refused = ascii "refused"
 code_of Gone = ascii "engine_error"
@@ -22,6 +23,8 @@ abbrev pub message_of : Fault → List ℕ
 message_of Late = ascii "generation timed out before completion"
 message_of Cancelled = ascii "generation cancelled"
 message_of Numbers = ascii "numerical fault: non-finite values in this request's state; the request was stopped"
+message_of Form =
+    ascii "grammar fault: constrained decoding failed or hit an empty token mask; the request was stopped"
 message_of Long = ascii "the answer is too long; the request was stopped"
 message_of Refused = ascii "the engine has no room for this request"
 message_of Gone = ascii "engine step failed (rc=-6)"
@@ -39,6 +42,7 @@ text_failure code message =
 
 abbrev pub fault_body : Kind → Fault → Json
 fault_body Kind.Chat Numbers = open_failure (ascii "server_error") (code_of Numbers) (message_of Numbers)
+fault_body Kind.Chat Form = open_failure (ascii "server_error") (code_of Form) (message_of Form)
 fault_body Kind.Chat fault = plain_failure (message_of fault)
 fault_body Kind.Message fault = other_failure (ascii "api_error") (message_of fault)
 fault_body Kind.Text fault = text_failure (code_of fault) (message_of fault)

@@ -218,23 +218,29 @@ is_of_kind _ None = false
 is_of_kind true (Some is) = is
 is_of_kind false (Some is) = not is
 
-abbrev pub named_choice : (choice : Json) → List Tool → Said Choice
-named_choice choice tools =
+abbrev pub no_force : (how : List ℕ) → Wrong
+no_force how =
+    wrong Value (ascii "tool_choice") (how ++ ascii " tool_choice conflicts with constrained text.format (json_schema / json_object)")
+
+abbrev pub named_choice : (choice : Json) → List Tool → (formed : Bool) → Said Choice
+named_choice choice tools formed =
     let kind = or_empty (text_of "type" choice) in let name = or_empty (text_of "name" choice) in
     cond (is_kind choice "custom" || is_kind choice "function")
-      (cond (is_of_kind (is_kind choice "custom") (kind_in name tools)) (Ok (made_choice (choice_for name) true))
-        (Err (wrong Value (ascii "tool_choice") (ascii "Tool choice '" ++ (name
-          ++ (ascii "' does not match a declared " ++ (kind ++ ascii " tool")))))))
+      (cond formed (Err (no_force (ascii "named")))
+        (cond (is_of_kind (is_kind choice "custom") (kind_in name tools)) (Ok (made_choice (choice_for name) true))
+          (Err (wrong Value (ascii "tool_choice") (ascii "Tool choice '" ++ (name
+            ++ (ascii "' does not match a declared " ++ (kind ++ ascii " tool"))))))))
       (Err (wrong Unsupported (ascii "tool_choice")
         (ascii "tool_choice type '" ++ (kind ++ ascii "' is not supported"))))
 
-abbrev pub read_choice : Option Json → List Tool → Said Choice
-read_choice None _ = Ok (made_choice (Str (ascii "auto")) false)
-read_choice (Some (Str text)) _ =
-    cond (is_same text (ascii "required") || (is_same text (ascii "auto") || is_same text (ascii "none")))
-      (Ok (made_choice (Str text) (is_same text (ascii "required")))) no_choice
-read_choice (Some (Obj entries)) tools = named_choice (Obj entries) tools
-read_choice (Some _) _ = no_choice
+-- `formed` says that the answer has to have a form.
+abbrev pub read_choice : Option Json → List Tool → (formed : Bool) → Said Choice
+read_choice None _ _ = Ok (made_choice (Str (ascii "auto")) false)
+read_choice (Some (Str text)) _ formed =
+    cond (is_same text (ascii "required") && formed) (Err (no_force (ascii "required"))) (cond (is_same text (ascii "required") || (is_same text (ascii "auto") || is_same text (ascii "none")))
+      (Ok (made_choice (Str text) (is_same text (ascii "required")))) no_choice)
+read_choice (Some (Obj entries)) tools formed = named_choice (Obj entries) tools formed
+read_choice (Some _) _ _ = no_choice
 
 -- ---- What the model gets, and what the answer says
 

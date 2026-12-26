@@ -294,3 +294,27 @@ one[i] <= other[i]
             longest = words[i].len();
 =>
             longest = words[i].len() / 2;
+----
+    let mut row = zeros(width);
+    allow(row.as_mut_slice(), token);
+    row
+}
+=>
+    let mut row = zeros(width);
+    allow(row.as_mut_slice(), 0);
+    row
+}
+----
+            Some(next) => self.fitting_from(vocabulary, next, rest) + 1,
+=>
+            Some(_) => self.fitting_from(vocabulary, None, rest) + 1,
+----
+        self.fitting_from(vocabulary, copy(&self.state), drafts)
+=>
+        self.fitting_from(vocabulary, None, drafts)
+----
+            None => 0,
+            Some(next) => self.fitting_from
+=>
+            None => rest.len(),
+            Some(next) => self.fitting_from

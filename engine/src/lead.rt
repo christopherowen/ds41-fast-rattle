@@ -14,11 +14,13 @@ use decimal::fixed::push_number;
 use desk::Hall;
 use door::{Asked, Door, Eyes};
 use drive::{Drive, Fault, Next};
+use forms::Forms;
 use links::clock::{self, SECOND};
 use links::star::Links;
 use links::wait::{ready, Interest, READABLE};
 use lists::message::message_of;
-use orders::{Answer, Order};
+use masks::vocabulary::Vocabulary as Words;
+use orders::{Answer, Order, MASK};
 use ranks::guide::{Gave, Guide, Now};
 use ranks::start::SLAB_BYTES;
 use settings::Settings;
@@ -26,6 +28,7 @@ use std::mem;
 use std::vec::Vec;
 use step::Times;
 use together::Together;
+use tokens::prompt::END_ID;
 use tokens::vocabulary::Vocabulary;
 
 /// How long rank 0's own mover may need for an order. A pass takes a few seconds at most, so its GPU hangs if this is over,
@@ -59,7 +62,8 @@ pub fn lead(settings: &Settings, links: Links) -> u8
         return 1;
     };
     let rows = rows_for(settings);
-    let drive = Drive::new(usual::settings(settings, rows), usual::rules(rows), rows);
+    let forms = Forms::new(Words::new(vocabulary.words(), END_ID), MASK as usize);
+    let drive = Drive::new(usual::settings(settings, rows), usual::rules(rows), rows, forms);
     let mut guide = Guide::new(links, PIPES, SLAB_BYTES, settings.floor as u64, MESSAGE);
     let load = Order::Load { rank: 0, rows, pages: drive.pages(), slab: usual::SLAB, checks: false, pack: copy(settings.pack.as_slice()) };
     if !does(&mut guide, load, LOADING, LOADING, u64::MAX, STOP) {

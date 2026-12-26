@@ -65,9 +65,9 @@ text: Some(characters(text))
     if flags.scores_prompt {
         if flags.streams {
 ----
-reads = Reads { thinks: false, usage: flags.usage,
+reads = Reads { thinks: false, until: None, usage: flags.usage,
 =>
-reads = Reads { thinks: false, usage: false,
+reads = Reads { thinks: false, until: None, usage: false,
 ----
         Ok(start) => start.unwrap_or(true),
 =>
@@ -101,9 +101,9 @@ Ok(Written { parts, pictures: talk.pictures, shown: Vec::new() })
 =>
 
 ----
-Reads { thinks: opens_thinking(parts), usage: false,
+let (thinks, until) = (opens_thinking(parts), until_of(vocabulary, parts));
 =>
-Reads { thinks: true, usage: false,
+let (thinks, until) = (true, until_of(vocabulary, parts));
 ----
             Asked::Image(at) => out.push(Piece::Image(*at)),
 =>
@@ -122,9 +122,9 @@ is_text: true,
 =>
         goes_on: false,
 ----
-reply.ask(tokens, starts, opens_thinking(&parts), most),
+reply.ask(tokens, starts, thinks, until, most)
 =>
-reply.ask(tokens, starts, true, most),
+reply.ask(tokens, starts, true, until, most)
 ----
         Route::Count => looked(draft::count(&root, sees)),
 =>
@@ -253,3 +253,55 @@ push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
 =>
         if token == IMAGE_ID {
             return false;
+----
+    if stops > 0 {
+=>
+    if stops > 1 {
+----
+        return Err(refusal(b"response_format", message, b"invalid_value"));
+=>
+        return Err(refusal(b"stop", message, b"invalid_value"));
+----
+        Some(format) => for_chat(format),
+        None => Some(None),
+=>
+        Some(format) => for_chat(format),
+        None => None,
+----
+    if must_call(root) {
+=>
+    if must_call(root) && stops > 0 {
+----
+        Some(form) => Some(&form.said),
+        None => None,
+=>
+        Some(_) => None,
+        None => None,
+----
+    if opens_thinking(parts) { vocabulary.thought_end() } else { None }
+=>
+    if opens_thinking(parts) { None } else { vocabulary.thought_end() }
+----
+Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form });
+=>
+Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form: None });
+----
+with_form(said_of(form), talk.messages)
+=>
+with_form(None, talk.messages)
+----
+with_form(said_of(&want.form), messages)
+=>
+with_form(None, messages)
+----
+        Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until })
+    }
+=>
+        Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until: None })
+    }
+----
+    Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until })
+}
+=>
+    Task::Go(Asking { prompt, starts, most: count, params, options, wish, form: None, until })
+}

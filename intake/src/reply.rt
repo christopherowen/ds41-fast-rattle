@@ -9,10 +9,11 @@ ghost { from Rattle.intake.types use Go };
 ghost { from RattleGenerated.Prelude use ⊤ };
 ghost { from native.List use length };
 
-use crate::draft::room;
+use crate::draft::{room, said_of};
 use crate::refuse::{open, wrong_said};
 use crate::turns::messages_of;
 use crate::{Asking, Draft, Fresh, Goal, Reply, Talk, Task, Wanted};
+use ask::message::with_form;
 use ask::params::open_params;
 use ask::tool::has_tools_on;
 use ask::Options;
@@ -85,7 +86,7 @@ impl Talk {
         if asks_detail {
             want.ignored.push(words(b"input_image.detail"));
         }
-        let messages = messages_of(messages);
+        let messages = messages_of(with_form(said_of(&want.form), messages));
         let parts = match encode(&messages, params.effort > 0, params.effort) {
             Ok(parts) => parts,
             Err(wrong) => return Err(input_wrong(Reason::Value, wrong_said(wrong, &messages))),
@@ -96,20 +97,22 @@ impl Talk {
 }
 
 impl Reply {
-    /// The request for the engine, if the prompt leaves room for an answer. `most` is what the engine has room for.
+    /// The request for the engine, if the prompt leaves room for an answer. `most` is what the engine has room for. The
+    /// answer comes after the token `until`, if there is one.
     #[total]
-    pub fn ask(self, prompt: Vec<u32>, starts: Vec<usize>, thinks: bool, most: u32) -> Task
-        ensures { result ≡ reply_ask self prompt starts thinks most }
+    pub fn ask(self, prompt: Vec<u32>, starts: Vec<usize>, thinks: bool, until: Option<u32>, most: u32) -> Task
+        ensures { result ≡ reply_ask self prompt starts thinks until most }
         ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
     {
-        let Reply { want, params, fresh: Fresh { id, seed, created }, items, space, .. } = self;
+        let Reply { mut want, params, fresh: Fresh { id, seed, created }, items, space, .. } = self;
         let Some(count) = room(most, prompt.len(), params.max_tokens) else {
             return Task::Say(too_long(prompt.len(), most));
         };
         let tools = has_tools_on(&want.chat);
         let start = Start { id, seed, created, items, room: space, most: count, effort: params.effort, thinks, tools };
         let options = Options { salt: None, ignore_eos: false };
+        let form = want.form.take();
         let wish = Wanted::Response(Wish::new(want, start));
-        Task::Go(Asking { prompt, starts, most: count, params, options, wish })
+        Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until })
     }
 }

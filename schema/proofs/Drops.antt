@@ -3,22 +3,16 @@ mod Drops {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.schema.crate.needs {𝓁} as goal
 from Rattle.schema.specs use size, size_entries, size_entry, size_items, size_properties, size_property, size_schema
-from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list-back, json-Json as Json, json-Json-list-back, tree-Property as Property, tree-Property-list-back
+from Rattle.json.types use Entry, Entry-list-back, Json, Json-list-back
+from Rattle.schema.types use tree-Property as Property, tree-Property-list-back
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 -- A value ends its drop, since what is in it is smaller.
-pub item-smaller : (items : List Json) (at : ℕ) (item : Json) → get_elem? items at ≡ Some item
-    → size item < suc (size_items (json-Json-list-back items))
-item-smaller [] _ _ never = absurd (grind only never)
-item-smaller (_ ∷ _) zero _ found = grind only found
-item-smaller (_ ∷ rest) (suc at) item found = omega only (item-smaller rest at item found)
-
 pub entry-smaller : (entries : List Entry) (at : ℕ) (entry : Entry) → get_elem? entries at ≡ Some entry
-    → size_entry entry < suc (size_entries (json-Entry-list-back entries))
+    → size_entry entry < suc (size_entries (Entry-list-back entries))
 entry-smaller [] _ _ never = absurd (grind only never)
 entry-smaller (_ ∷ _) zero _ found = grind only found
 entry-smaller (_ ∷ rest) (suc at) entry found = omega only (entry-smaller rest at entry found)
@@ -28,16 +22,6 @@ pub property-smaller : (names : List Property) (at : ℕ) (name : Property) → 
 property-smaller [] _ _ never = absurd (grind only never)
 property-smaller (_ ∷ _) zero _ found = grind only found
 property-smaller (_ ∷ rest) (suc at) name found = omega only (property-smaller rest at name found)
-
-pub json-Json-impl-Drop-drop-drop-value-field-0-ends : goal.json-Json-impl-Drop-drop-drop-value-field-0-ends-goal
-json-Json-impl-Drop-drop-drop-value-field-0-ends it _ limit within =
-    ((λ at item found. (record {}, omega only (item-smaller it.in-Arr.field-0 at item found, ap size it.in-Arr.is, within))),
-      ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)
-
-pub json-Json-impl-Drop-drop-drop-value-field-0-ends-2 : goal.json-Json-impl-Drop-drop-drop-value-field-0-ends-2-goal
-json-Json-impl-Drop-drop-drop-value-field-0-ends-2 it _ limit within =
-    ((λ at item found. (record {}, omega only (entry-smaller it.in-Obj.field-0 at item found, ap size it.in-Obj.is, within))),
-      ((λ _ _ _. tt), ((λ _ _ _ _. tt), ((λ _ _ _. tt), ((λ _ _ _ _ _. tt), tt)))), λ _. tt)
 
 pub tree-Schema-impl-Drop-drop-drop-value-names-ends : goal.tree-Schema-impl-Drop-drop-drop-value-names-ends-goal
 tree-Schema-impl-Drop-drop-drop-value-names-ends it _ limit within =

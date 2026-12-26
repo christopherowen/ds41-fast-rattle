@@ -75,3 +75,9 @@ talk-wrong_answers-loop-item-preserved it =
     let taken : before ++ [ item ] ≡ take it.at.result all = grind only (next.0, one-more) in
     (grind only (next.1.0, one-more), (omega only (next.1.1, one-more), (subst (Called more) taken step.1,
       grind (step.0, taken, size))))
+
+pub want-form_in-returns : goal.want-form_in-returns-goal
+want-form_in-returns it = elim it.match-format_in.branch [
+    | inl way ↦ grind
+    | inr way ↦ grind
+  ]

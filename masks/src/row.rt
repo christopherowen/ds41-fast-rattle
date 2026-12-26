@@ -1,6 +1,7 @@
 //! A row of bits, 32 in each word. Token `t` is bit `t % 32` of word `t / 32`.
 
 ghost { from Rattle.masks.specs use allows, inside, width_of, zeros };
+ghost { from native.Bool use eqb };
 
 use std::vec::Vec;
 
@@ -62,4 +63,15 @@ pub(crate) fn resized(row: &[u32], width: usize) -> Vec<u32>
     copied.extend_from_copies(row.split_at(count).0);
     copied.resize_with_copies(width, 0);
     copied
+}
+
+/// The row that has only this token, if there is room for it.
+#[total]
+pub fn only(token: usize, width: usize) -> Vec<u32>
+    ensures length { length result ≡ width }
+    ensures same { (other : ℕ) → allows result other ≡ (inside width other && eqb other token) }
+{
+    let mut row = zeros(width);
+    allow(row.as_mut_slice(), token);
+    row
 }

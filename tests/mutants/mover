@@ -170,3 +170,71 @@ launch!(on, tiles + 1, 256, vision_shapes.prepare_unfold
         if part + 1 == PARTS { self.finish(on, model, size, to) }
 =>
         if part == 0 { self.finish(on, model, size, to) }
+----
+        limited.fill(0);
+=>
+
+----
+            limited[row as usize] = 1;
+=>
+            limited[row as usize] = 0;
+----
+            allowed[row as usize * MASK..][..MASK].copy_from_slice(mask);
+=>
+            allowed[(end - 1 - row as usize) * MASK..][..MASK].copy_from_slice(mask);
+----
+        if end > FEW {
+=>
+        if end >= FEW {
+----
+        for together in rows.chunk_by(|row, next| row + 1 == *next) {
+=>
+        for together in rows.chunk_by(|row, next| row < next) {
+----
+        self.end.take().map(|end| Masked { end })
+=>
+        self.end.map(|end| Masked { end })
+----
+        self.end = Some(end).filter(|&end| end > 0);
+=>
+        self.end = Some(rows.len()).filter(|&end| end > 0);
+----
+Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }
+=>
+Order::Map { .. } | Order::Unmap { .. } | Order::Follow { .. }
+----
+        let chooses = end == LAYERS && masked.is_none();
+=>
+        let chooses = end == LAYERS;
+----
+engram: engram.way(first), chooses };
+=>
+engram: engram.way(first), chooses: end == LAYERS };
+----
+COMPARED.contains(&rows) && masked.is_none();
+=>
+COMPARED.contains(&rows);
+----
+        if bad.get(at) == Some(&true) || first_fault
+=>
+        if first_fault
+----
+            &*stream.read(&masks.limited, ..masked.end)?,
+=>
+            &*stream.read(&masks.limited, ..masked.end - 1)?,
+----
+        let product = if count <= 16 { products::plain_few } else { products::plain };
+=>
+        let product = if count <= 17 { products::plain_few } else { products::plain };
+----
+            Kind::Prompt | Kind::PromptEnd => 0,
+        })?;
+    }
+=>
+            Kind::Prompt | Kind::PromptEnd => work.parts.len(),
+        })?;
+    }
+----
+    masked.map_or(Ok(()), |masked| masked.check(count))?;
+=>
+

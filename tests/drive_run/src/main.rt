@@ -12,14 +12,18 @@
 //! - for `resume` the most rows of a chunk, and from how many rows on the ranks share it, two halves of it take turns,
 //!   and the wide kernels run;
 //! - the most rows of a pass, the pages of a slab, and how many MiB each rank always keeps free;
-//! - for `begin` how many parked slots a conversation may have, and the memory of checkpoints in MiB.
+//! - for `begin` how many parked slots a conversation may have, and the memory of checkpoints in MiB;
+//! - for `forms` the token that ends a text and how many tokens there are, and then those that have bytes: a count, and
+//!   for each its number and a list with its bytes.
 //!
 //! The answer to it is empty. Later messages begin with their kind. An order is its message, as the mover gets it.
 //!
 //! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
 //!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. Then its pictures: a count, and for each its
 //!   first row, how many rows it has, its two sides in patches, a number that stands for its file, and a list with the
-//!   patches. The answer is 1 and its number (64 bits), or 0 if it could never run.
+//!   patches. Then 0, or 1 if its answer has to follow a schema: after that 1 and the token after which it begins, or 0
+//!   and 0, and a list with the bytes of the schema. The answer is 1 and its number (64 bits), 0 if it could never run,
+//!   or 9 if the schema isn't one.
 //! - 1, a request's number (64 bits): nobody wants it any more. The answer is empty.
 //! - 2, what comes next, with the time (64 bits), the time until a token is late, whether the server says so, and the
 //!   least memory that any rank has in MiB (64 bits). The answer is 0 if there is nothing to do, 1 and a list with the
@@ -31,7 +35,7 @@
 //! bytes the patches of pictures have that have no place yet (64 bits), and what the
 //! requests got since the last time: a count, and for each its number (64 bits), 0 or
 //! why it ends, how many tokens of its prompt didn't have to run, and a list of tokens. 1 is for the token that ends a text, 2 for its length, 3 if nobody wants it any
-//! more, 4 if it is refused, and 5 if a row had numbers that aren't any. After a 2 there is nothing of this, and the
+//! more, 4 if it is refused, 5 if a row had numbers that aren't any, and 6 if its schema can't go on. After a 2 there is nothing of this, and the
 //! program ends.
 
 #![targets("x86_64-linux")]
@@ -40,13 +44,17 @@ use begin::limits;
 use cut::Config;
 use drive::books::Settings;
 use drive::pictures::Picture;
-use drive::request::{End, Request};
+use drive::request::{End, Held, Request};
 use drive::{Drive, Fault, Next};
+use forms::Forms;
 use gallery::key::Key;
 use gallery::prefix_image::Mark;
+use json::read::parse_json;
+use masks::vocabulary::Vocabulary;
 use order::{Order as Rule, Shape};
-use orders::{message, take, Sample, Taken};
+use orders::{message, take, Sample, Taken, MASK};
 use resume::Engine as Rules;
+use schema::compile::compile;
 use slabs::usual;
 use std::io;
 use std::vec::Vec;
@@ -75,7 +83,9 @@ fn main() -> u8 {
     if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
         return 2;
     }
-    let mut drive = Drive::new(Settings { slots, pages, longest, rule, turn, cuts, slab, memory, parked }, rules, most);
+    let forms = Forms::new(read_vocabulary(&first, &mut at), MASK as usize);
+    let settings = Settings { slots, pages, longest, rule, turn, cuts, slab, memory, parked };
+    let mut drive = Drive::new(settings, rules, most, forms);
     if !write_message(&Vec::new()) {
         return 3;
     }
@@ -87,12 +97,15 @@ fn main() -> u8 {
         let mut answer = Vec::new();
         let kind = next(&message, &mut at);
         if kind == 0 {
-            match drive.enter(read_request(&message, &mut at)) {
-                Some(id) => {
-                    answer.push(1);
-                    push_wide(&mut answer, id);
-                }
-                None => answer.push(0),
+            match read_request(&message, &mut at) {
+                None => answer.push(9),
+                Some(request) => match drive.enter(request) {
+                    Some(id) => {
+                        answer.push(1);
+                        push_wide(&mut answer, id);
+                    }
+                    None => answer.push(0),
+                },
             }
         } else if kind == 1 {
             drive.cancel(next_wide(&message, &mut at));
@@ -176,7 +189,44 @@ fn number_of(fault: Fault) -> u32 {
     }
 }
 
-fn read_request(text: &Vec<u32>, at: &mut usize) -> Request {
+fn read_vocabulary(text: &Vec<u32>, at: &mut usize) -> Vocabulary {
+    let (end, mut size, mut left) = (next(text, at), next(text, at), next(text, at));
+    let mut words: Vec<Vec<u8>> = Vec::new();
+    while size > 0 {
+        words.push(Vec::new());
+        size -= 1;
+    }
+    while left > 0 && *at < text.len() {
+        let token = next(text, at) as usize;
+        let word = read_bytes(text, at);
+        if token < words.len() {
+            words[token] = word;
+        }
+        left -= 1;
+    }
+    Vocabulary::new(words, end)
+}
+
+// Nothing if the schema isn't one.
+fn read_held(text: &Vec<u32>, at: &mut usize) -> Option<Option<Held>> {
+    if next(text, at) == 0 {
+        return Some(None);
+    }
+    let (waits, until) = (next(text, at), next(text, at));
+    let Ok(schema) = parse_json(read_bytes(text, at).as_slice()) else { return None };
+    let grammar = compile(&schema)?;
+    Some(Some(Held { grammar, until: if waits == 0 { None } else { Some(until) } }))
+}
+
+fn read_bytes(text: &Vec<u32>, at: &mut usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in read_list(text, at) {
+        bytes.push((word % 256) as u8);
+    }
+    bytes
+}
+
+fn read_request(text: &Vec<u32>, at: &mut usize) -> Option<Request> {
     let most = next(text, at);
     let (has_stop, stop) = (next(text, at), next(text, at));
     let seed = next_wide(text, at);
@@ -192,7 +242,8 @@ fn read_request(text: &Vec<u32>, at: &mut usize) -> Request {
         pictures.push(Picture { mark: Mark { start, count, rows, columns, key }, patches: read_list(text, at) });
         left -= 1;
     }
-    Request { prompt, most, stop, sample, salt, pictures }
+    let held = read_held(text, at)?;
+    Some(Request { prompt, most, stop, sample, salt, pictures, held })
 }
 
 fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
@@ -209,6 +260,7 @@ fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {
             Some(End::Cancelled) => 3,
             Some(End::Refused) => 4,
             Some(End::Fault) => 5,
+            Some(End::Stuck) => 6,
         });
         answer.push(one.cached);
         write_list(answer, one.tokens.as_slice());

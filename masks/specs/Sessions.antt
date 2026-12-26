@@ -74,6 +74,12 @@ drafted_from words session (some state) token = not_over (read_word session.gram
 abbrev pub drafted : (words : List (List ℕ)) → (end : ℕ) → Session → Option State → (token : ℕ) → Option (Option State)
 drafted words end session state token = cond (is_token token && not (eqb token end)) (drafted_from words session state token) none
 
+-- How many drafts may come one after the other, without one that ends the answer.
+abbrev pub fitting : (words : List (List ℕ)) → (end : ℕ) → Session → Option State → (drafts : List ℕ) → ℕ
+fitting _ _ _ _ [] = 0
+fitting words end session state (draft ∷ rest) =
+    elim (drafted words end session state draft) [ none ↦ 0 | some next ↦ fitting words end session next rest + 1 ]
+
 -- Only if some token has a bit in the row.
 abbrev pub if_any : (words : List (List ℕ)) → (end width : ℕ) → Session → Option (Option State) → Option (Option State)
 if_any _ _ _ _ none = none

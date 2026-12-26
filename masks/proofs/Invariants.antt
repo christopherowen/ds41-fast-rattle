@@ -150,6 +150,9 @@ vocabulary-longest = record {
   loop-i-measure = λ now. length now.words - now.i;
 }
 
+abbrev pub session-impl-Session-fitting_from-size {𝓁} : given.session-impl-Session-fitting_from-size-type {𝓁}
+session-impl-Session-fitting_from-size self vocabulary state drafts = length drafts.now
+
 abbrev pub pass-ready-size {𝓁} : given.pass-ready-size-type {𝓁}
 pass-ready-size size drafts words = length drafts.now
 

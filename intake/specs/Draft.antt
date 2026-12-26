@@ -2,10 +2,10 @@
 
 from Prim.Native.Nat use ℕ, ◌-◌
 from Rattle.ask.specs use
-    IsFloat, field_at, field_of, has_tools_on, in_field, open_params, open_stops, options_of, other_effort,
-    other_options, other_params, other_stops, talk_of
+    IsFloat, field_at, given, field_of, has_tools_on, in_field, open_params, open_stops, options_of, other_effort,
+    must_call, other_options, other_params, other_stops, talk_of, with_form
 from Rattle.ask.types use Fault, Float, Options, Params, Talk
-from Rattle.chat.specs.Prompt use encoded
+from Rattle.chat.specs.Prompt use encoded, ends_thinking
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.http.specs use answer
 from Rattle.http.types use Fine, JsonText
@@ -16,6 +16,12 @@ from Rattle.intake.types use Aim, Asking, Draft, Go, Goal, Reads, Say, Task, Wan
 from Rattle.job.types use shape-Kind as Kind
 from Rattle.json.specs use ascii
 from Rattle.json.types use Bool as Truth, Json
+from Rattle.schema.specs use chat_format
+from Rattle.schema.types use format-Form as Form
+from Rattle.tokens.specs.Decode use think_end
+from Rattle.tokens.specs.Vocabulary use find
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.tokens.types use prompt-Part as Part
 from Rattle.tokens.specs.Utf8 use nothing, read
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use ltb
@@ -64,18 +70,48 @@ abbrev pub chars_of : List (List ℕ) → List (List ℕ)
 chars_of [] = []
 chars_of (text ∷ rest) = read text ∷ chars_of rest
 
+-- ---- The form of the answer
+
+-- The schema that the answer has to follow. There is nothing if what is said is wrong, and `Some None` if any text is right.
+abbrev pub chat_wanted : Json → Option (Option Json)
+chat_wanted root = elim (given "response_format" root) [ Some format ↦ chat_format format | None ↦ Some None ]
+
+abbrev pub can_have : Json → Form → (stops : ℕ) → Or (Option Form)
+can_have root form stops =
+    cond (ltb 0 stops)
+      (Err (refusal (ascii "stop")
+        (ascii "stop sequences are not supported with constrained response_format (json_schema / json_object)")
+        (ascii "invalid_value")))
+      (cond (must_call root)
+        (Err (refusal (ascii "tool_choice")
+          (ascii "required, any, or named tool_choice conflicts with constrained response_format (json_schema / json_object)")
+          (ascii "invalid_value")))
+        (Ok (Some form)))
+
+-- `form` is what `chat_wanted` asks for.
+abbrev pub held_to : Json → (form : Option (Option Form)) → (stops : ℕ) → Or (Option Form)
+held_to _ None _ = Err (refusal (ascii "response_format")
+  (ascii "Expected 'text', 'json_object', or 'json_schema' with a name and a schema that this server can hold an answer to")
+  (ascii "invalid_value"))
+held_to _ (Some None) _ = Ok None
+held_to root (Some (Some form)) stops = can_have root form stops
+
+abbrev pub said_of : Option Form → Option (List ℕ)
+said_of None = None
+said_of (Some form) = Some form.said
+
 -- ---- The prompt
 
-abbrev pub write_talk : (effort : ℕ) → Talk → Or Written
-write_talk effort talk =
-    let messages = messages_of talk.messages in
+abbrev pub write_talk : (effort : ℕ) (form : Option (List ℕ)) → Talk → Or Written
+write_talk effort form talk =
+    let messages = messages_of (with_form form talk.messages) in
     elim (encoded messages (ltb 0 effort) effort) [
       | Ok parts ↦ Ok (record { parts = parts; pictures = talk.pictures; shown = talk.shown; })
       | Err wrong ↦ Err (wrong_said wrong messages)
     ]
 
-abbrev pub write : Json → (sees : Bool) (effort : ℕ) → Or Written
-write root sees effort = and_then (talk_of sees root) (write_talk effort)
+abbrev pub write : Json → (sees : Bool) (effort : ℕ) (form : Option (List ℕ)) → Or Written
+write root sees effort form = and_then (talk_of sees root) (write_talk effort form)
 
 abbrev pub draft_of : Goal → Written → Draft
 draft_of goal written = record {
@@ -86,22 +122,26 @@ abbrev pub drafted : (said : List ℕ → List ℕ) → Goal → Or Written → 
 drafted _ goal (Ok written) = Ok (draft_of goal written)
 drafted said _ (Err message) = Err (said message)
 
-abbrev pub aim_of : Json → Params → Options → (stops : List (List ℕ)) → Aim
-aim_of root params options stops = record {
+abbrev pub aim_of : Json → Params → Options → (stops : List (List ℕ)) → Option Form → Aim
+aim_of root params options stops form = record {
   params = params;
   options = options;
   streams = is_set root (ascii "stream");
   tools = has_tools_on root;
   stops = chars_of stops;
+  form = form;
 }
 
--- The first thing that is wrong is told: the texts that end an answer, the options, the parameters or the messages.
-abbrev pub chat_draft : Json → (sees : Bool) → Result Params Fault → Or Draft
-chat_draft root sees params =
+-- The first thing that is wrong is told: the texts that end an answer, the options, the parameters, the form of the answer
+-- or the messages.
+abbrev pub chat_draft : Json → (sees : Bool) → Result Params Fault → (form : Option (Option Form)) → Or Draft
+chat_draft root sees params form =
     and_then (by_open (open_stops root)) (λ stops.
     and_then (by_open (options_of root)) (λ options.
     and_then (by_open params) (λ params.
-    drafted open_wrong (Goal.Answer Kind.Chat (aim_of root params options stops)) (write root sees params.effort))))
+    and_then (held_to root form (length stops)) (λ form.
+    drafted open_wrong (Goal.Answer Kind.Chat (aim_of root params options stops form))
+      (write root sees params.effort (said_of form))))))
 
 abbrev pub or_fault : Option Fault → Or Bool
 or_fault None = Ok false
@@ -113,11 +153,11 @@ message_draft root sees params =
     and_then (or_fault (other_options root)) (λ _.
     and_then (by_other params) (λ params.
     drafted other_wrong
-      (Goal.Answer Kind.Message (aim_of root params (record { salt = None; ignore_eos = false; }) stops))
-      (write root sees params.effort))))
+      (Goal.Answer Kind.Message (aim_of root params (record { salt = None; ignore_eos = false; }) stops None))
+      (write root sees params.effort None))))
 
 abbrev pub count_draft : Json → (sees : Bool) (effort : ℕ) → Or Draft
-count_draft root sees effort = drafted other_wrong Goal.Count (write root sees effort)
+count_draft root sees effort = drafted other_wrong Goal.Count (write root sees effort None)
 
 -- ---- The request for the engine
 
@@ -154,6 +194,8 @@ asking_of kind prompt starts aim reads most = record {
     kind = kind; streams = aim.streams; thinks = reads.thinks; tools = aim.tools; stops = aim.stops;
     usage = reads.usage; echo = reads.echo; decoder = reads.decoder;
   });
+  form = aim.form;
+  until = reads.until;
 }
 
 abbrev pub ask_for : Kind → (prompt starts : List ℕ) → Aim → Reads → (most : ℕ) → Task
@@ -162,5 +204,9 @@ ask_for kind prompt starts aim reads most = elim (room most (length prompt) aim.
   | Some count ↦ Go (asking_of kind prompt starts aim reads count)
 ]
 
-abbrev pub reads_after : (thinks : Bool) → Reads
-reads_after thinks = record { thinks = thinks; usage = false; echo = []; decoder = record { started = nothing; }; }
+-- The token after which the answer comes, if the prompt has begun the thinking.
+abbrev pub until_of : Vocabulary → List Part → Option ℕ
+until_of vocabulary parts = cond (ends_thinking parts) (find vocabulary.specials think_end) None
+
+abbrev pub reads_after : (thinks : Bool) (until : Option ℕ) → Reads
+reads_after thinks until = record { thinks = thinks; until = until; usage = false; echo = []; decoder = record { started = nothing; }; }

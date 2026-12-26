@@ -9,7 +9,8 @@ from Rattle.schema.specs.Numbers use
     read_power, read_size, starts_with
 from Rattle.schema.specs.Read use and_then, find, limit_in, limits_in, limit_of
 from Rattle.schema.specs.Words use ascii
-from Rattle.schema.types use bounds-Limits as Limits, json-Entry as Entry, json-Json as Json, number-Number as Number
+from Rattle.json.types use Entry, Json
+from Rattle.schema.types use bounds-Limits as Limits, number-Number as Number
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Option use Option, none, some

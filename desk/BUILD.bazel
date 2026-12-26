@@ -17,6 +17,7 @@ rattle_library(
         "//pace",
         "//replies",
         "//respond",
+        "//schema",
         "//seat",
         "//tokens",
         "@rattle//library/std",

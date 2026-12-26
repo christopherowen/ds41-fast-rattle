@@ -13,9 +13,10 @@ from Rattle.schema.specs use
     allowed, and_then, ascii, each, find, first_property, has_key, is_there, items_in, joined, keys_fine, made, made_with, may_nest, name_fine,
     names_fine, note_fine, properties, properties_in, read, require_at, size, size_entries, size_entry, types_in
 from Rattle.schema.specs.Lemmas.Numbers use take-one
-from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-back, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
-    json-Entry-list-view-back, json-Json as Json, read-Types as Types, tree-Property as Property, tree-Schema as Schema
+from Rattle.json.types use
+    Entry, Entry-list as Entries, Entry-list-back, Entry-list-cons, Entry-list-nil, Entry-list-view, Entry-list-view-back,
+    Json
+from Rattle.schema.types use read-Types as Types, tree-Property as Property, tree-Schema as Schema
 from Rattle.core.specs.Traits.Cmp use list_eq, nat_cmp, text_eq
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, length, set, take
@@ -129,45 +130,45 @@ read-need-returns-in-Some known =
 -- ## What is inside
 
 pub properties-found : (entries : Entries) (room : ℕ) → properties_in entries room
-    ≡ elim (find (ascii "properties") (json-Entry-list-view entries)) [ none ↦ some [] | some value ↦ properties value room ]
-properties-found json-Entry-list-nil _ = refl
-properties-found (json-Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "properties")) (properties-found rest room)
+    ≡ elim (find (ascii "properties") (Entry-list-view entries)) [ none ↦ some [] | some value ↦ properties value room ]
+properties-found Entry-list-nil _ = refl
+properties-found (Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "properties")) (properties-found rest room)
   where
     go : (is : Bool)
-        → properties_in rest room ≡ elim (find (ascii "properties") (json-Entry-list-view rest)) [ none ↦ some [] | some value ↦ properties value room ]
+        → properties_in rest room ≡ elim (find (ascii "properties") (Entry-list-view rest)) [ none ↦ some [] | some value ↦ properties value room ]
         → cond is (properties value room) (properties_in rest room)
-          ≡ elim (cond is (some value) (find (ascii "properties") (json-Entry-list-view rest))) [ none ↦ some [] | some value ↦ properties value room ]
+          ≡ elim (cond is (some value) (find (ascii "properties") (Entry-list-view rest))) [ none ↦ some [] | some value ↦ properties value room ]
     go true _ = refl
     go false is = is
 
 pub items-found : (entries : Entries) (room : ℕ) → items_in entries room
-    ≡ elim (find (ascii "items") (json-Entry-list-view entries)) [ none ↦ some Schema.Any | some value ↦ read value room ]
-items-found json-Entry-list-nil _ = refl
-items-found (json-Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "items")) (items-found rest room)
+    ≡ elim (find (ascii "items") (Entry-list-view entries)) [ none ↦ some Schema.Any | some value ↦ read value room ]
+items-found Entry-list-nil _ = refl
+items-found (Entry-list-cons (Entry.make key value) rest) room = go (text_eq key (ascii "items")) (items-found rest room)
   where
     go : (is : Bool)
-        → items_in rest room ≡ elim (find (ascii "items") (json-Entry-list-view rest)) [ none ↦ some Schema.Any | some value ↦ read value room ]
+        → items_in rest room ≡ elim (find (ascii "items") (Entry-list-view rest)) [ none ↦ some Schema.Any | some value ↦ read value room ]
         → cond is (read value room) (items_in rest room)
-          ≡ elim (cond is (some value) (find (ascii "items") (json-Entry-list-view rest))) [ none ↦ some Schema.Any | some value ↦ read value room ]
+          ≡ elim (cond is (some value) (find (ascii "items") (Entry-list-view rest))) [ none ↦ some Schema.Any | some value ↦ read value room ]
     go true _ = refl
     go false is = is
 
 pub found-smaller : (name : List ℕ) (entries : List Entry) (value : Json) → find name entries ≡ some value
-    → size value < size (Json.Obj (json-Entry-list-back entries))
+    → size value < size (Json.Obj (Entry-list-back entries))
 found-smaller _ [] _ never = absurd (grind_qf only never)
 found-smaller name (Entry.make key it ∷ rest) value is = go (text_eq key name) is (found-smaller name rest value)
   where
     go : (here : Bool) → cond here (some it) (find name rest) ≡ some value
-        → (find name rest ≡ some value → size value < size (Json.Obj (json-Entry-list-back rest)))
-        → size value < size (Json.Obj (json-Entry-list-back (Entry.make key it ∷ rest)))
+        → (find name rest ≡ some value → size value < size (Json.Obj (Entry-list-back rest)))
+        → size value < size (Json.Obj (Entry-list-back (Entry.make key it ∷ rest)))
     go true same _ = let is : size it ≡ size value = ap size (inside same) in omega only is
       where
         inside : {a b : Json} → some a ≡ some b → a ≡ b
         inside it = grind_qf only it
     go false later smaller = let less = smaller later in omega only less
 
-inner : (entries : List Entry) → json-Entry-list-view (json-Entry-list-back entries) ≡ entries
-inner = json-Entry-list-view-back
+inner : (entries : List Entry) → Entry-list-view (Entry-list-back entries) ≡ entries
+inner = Entry-list-view-back
 
 pub read-read-properties-names-smaller : goal.read-read-properties-names-smaller-goal
 read-read-properties-names-smaller known _ =
@@ -185,19 +186,19 @@ read-read-read-items-smaller known _ =
     let whole = ap size known.in-Obj.is in
     omega only (less, whole)
 
-in-object : (schema : Json) (entries : List Entry) (room : ℕ) → schema ≡ Json.Obj (json-Entry-list-back entries)
+in-object : (schema : Json) (entries : List Entry) (room : ℕ) → schema ≡ Json.Obj (Entry-list-back entries)
     → read schema room ≡ made_with room entries (types_in (find (ascii "type") entries))
         (elim (find (ascii "properties") entries) [ none ↦ some [] | some value ↦ properties value (room - 1) ])
         (elim (find (ascii "items") entries) [ none ↦ some Schema.Any | some value ↦ read value (room - 1) ])
 in-object schema entries room is =
     ap (λ it. read it room) is
-      ∙ ap (λ it. made_with room it (types_in (find (ascii "type") it)) (properties_in (json-Entry-list-back entries) (room - 1))
-            (items_in (json-Entry-list-back entries) (room - 1))) (inner entries)
-      ∙ ap (λ names. made_with room entries (types_in (find (ascii "type") entries)) names (items_in (json-Entry-list-back entries) (room - 1)))
-          (properties-found (json-Entry-list-back entries) (room - 1)
+      ∙ ap (λ it. made_with room it (types_in (find (ascii "type") it)) (properties_in (Entry-list-back entries) (room - 1))
+            (items_in (Entry-list-back entries) (room - 1))) (inner entries)
+      ∙ ap (λ names. made_with room entries (types_in (find (ascii "type") entries)) names (items_in (Entry-list-back entries) (room - 1)))
+          (properties-found (Entry-list-back entries) (room - 1)
             ∙ ap (λ it. elim (find (ascii "properties") it) [ none ↦ some [] | some value ↦ properties value (room - 1) ]) (inner entries))
       ∙ ap (made_with room entries (types_in (find (ascii "type") entries)) _)
-          (items-found (json-Entry-list-back entries) (room - 1)
+          (items-found (Entry-list-back entries) (room - 1)
             ∙ ap (λ it. elim (find (ascii "items") it) [ none ↦ some Schema.Any | some value ↦ read value (room - 1) ]) (inner entries))
 
 pub read-read-returns-in_err-names : goal.read-read-returns-in_err-names-goal

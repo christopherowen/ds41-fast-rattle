@@ -4,7 +4,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.chat.specs.Prompt use ends_thinking
 from Rattle.http.specs use answer, other_failure
 from Rattle.http.types use JsonText, Overloaded, Unavailable
-from Rattle.intake.specs.Draft use ask_for, count_said, reads_after, unfit
+from Rattle.intake.specs.Draft use ask_for, count_said, reads_after, unfit, until_of
 from Rattle.intake.specs.Refuse use misfit_said, open_wrong, other_wrong, refusal
 from Rattle.intake.specs.Reply use input_wrong, reply_ask
 from Rattle.intake.types use Aim, Draft, Goal, Say, Task
@@ -16,7 +16,7 @@ from Rattle.responses.types use Value
 from Rattle.tokens.specs.Prompt use with_images
 from Rattle.tokens.specs.Words use Vocabulary
 from Rattle.tokens.types use prompt-WithImages as WithImages
-from RattleGenerated.Prelude use Err, None, Ok, Some
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
 from native.List use get_elem?, length
 from std.Bool use Bool, false, true
 from std.List use List
@@ -47,20 +47,20 @@ picture_wrong (Goal.Answer _ _) _ message true =
     answer Unavailable JsonText (written false (plain_failure message))
 picture_wrong goal _ message false = wrong_in goal message
 
-abbrev pub settle_aim : Kind → Aim → WithImages → (thinks : Bool) (pictures most : ℕ) → Task
-settle_aim kind aim made thinks pictures most = elim (unfit aim.options pictures) [
+abbrev pub settle_aim : Kind → Aim → WithImages → (thinks : Bool) (until : Option ℕ) (pictures most : ℕ) → Task
+settle_aim kind aim made thinks until pictures most = elim (unfit aim.options pictures) [
   | Some name ↦ Say (refusal name (ascii "cache_salt and ignore_eos are not supported on multimodal requests")
       (ascii "invalid_parameter"))
-  | None ↦ ask_for kind made.tokens made.starts aim (reads_after thinks) most
+  | None ↦ ask_for kind made.tokens made.starts aim (reads_after thinks until) most
 ]
 
-abbrev pub settle_goal : Goal → WithImages → (thinks : Bool) (pictures most : ℕ) → Task
-settle_goal Goal.Count made _ _ _ = Say (count_said (length made.tokens))
-settle_goal (Goal.Answer kind aim) made thinks pictures most = settle_aim kind aim made thinks pictures most
-settle_goal (Goal.Response reply) made thinks _ most = reply_ask reply made.tokens made.starts thinks most
+abbrev pub settle_goal : Goal → WithImages → (thinks : Bool) (until : Option ℕ) (pictures most : ℕ) → Task
+settle_goal Goal.Count made _ _ _ _ = Say (count_said (length made.tokens))
+settle_goal (Goal.Answer kind aim) made thinks until pictures most = settle_aim kind aim made thinks until pictures most
+settle_goal (Goal.Response reply) made thinks until _ most = reply_ask reply made.tokens made.starts thinks until most
 
 abbrev pub settled : Vocabulary → Draft → (sizes : List ℕ) (most : ℕ) → Task
 settled vocabulary draft sizes most = elim (with_images vocabulary draft.parts sizes) [
   | Err misfit ↦ Say (wrong_in draft.goal (misfit_said misfit (length sizes)))
-  | Ok made ↦ settle_goal draft.goal made (ends_thinking draft.parts) (length sizes) most
+  | Ok made ↦ settle_goal draft.goal made (ends_thinking draft.parts) (until_of vocabulary draft.parts) (length sizes) most
 ]

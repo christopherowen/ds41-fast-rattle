@@ -1,0 +1,147 @@
+-- What a client gets is right, whatever the GPU gave.
+from RattleGenerated.Prelude use ThisTarget
+mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.accept.types use Reason
+from Rattle.forms.specs use Goes_on, IsRight, NextOf, but_end, end_after, goes, is_whole, left_after, text_with, then, told
+from Rattle.forms.types use End
+from Rattle.grammar.specs use Accepts, Begun, GoodGrammar, complete, start
+from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
+from Rattle.masks.specs use
+    Advances, Fits, FitsAs, IsAt, advanced, advanced_from, after_word, answer, at, first_state, is_begun, is_it, is_over, is_token, may_follow,
+    read_word, size_of, some_below, word_of
+from Rattle.masks.specs.Lemmas.Answers use advance-right
+from Rattle.masks.types use session-Session as Session
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the last token leads to, if this is the text with all of them.
+abbrev Lands : Grammar → NextOf → (after : List ℕ) → Type 0
+Lands g (NextOf.Continue next) after = (next.grammar ≡ g) × IsAt g next.state after
+Lands g NextOf.Complete after = Accepts g after
+Lands g NextOf.DeadEnd after = Unit {0}
+
+mod _ (words : List (List ℕ)) (end : ℕ) where
+  -- The answer has begun if it had, or if this is the token before it.
+  next-begun : (session : Session) (token : ℕ) (next : Session) → advanced words end session token ≡ NextOf.Continue next
+      → is_begun next.state ≡ cond (is_begun session.state) true (is_it session.until token)
+  next-begun session token next = go (is_token token) session.state
+    where
+      from-none : (last : Bool) → cond last NextOf.DeadEnd (NextOf.Continue (at session (first_state session token))) ≡ NextOf.Continue next
+          → is_begun next.state ≡ is_it session.until token
+      from-none true never = absurd (grind_qf only never)
+      from-none false is =
+          let same : at session (first_state session token) ≡ next = grind only is in
+          subst (λ it. is_begun it.state ≡ is_it session.until token) same (first (is_it session.until token))
+        where
+          first : (it : Bool) → is_begun (cond it (Some (start session.grammar)) None) ≡ it
+          first true = refl
+          first false = refl
+      goes-on : (state : State) (over any : Bool)
+          → cond over NextOf.Complete (cond any (NextOf.Continue (at session (Some state))) NextOf.DeadEnd) ≡ NextOf.Continue next
+          → is_begun next.state ≡ true
+      goes-on state true _ never = absurd (grind_qf only never)
+      goes-on state false false never = absurd (grind_qf only never)
+      goes-on state false true is =
+          let same : at session (Some state) ≡ next = grind only is in subst (λ it. is_begun it.state ≡ true) same refl
+      from-some : (last done : Bool) (read : Option State)
+          → cond last (cond done NextOf.Complete NextOf.DeadEnd) (after_word words end session read) ≡ NextOf.Continue next
+          → is_begun next.state ≡ true
+      from-some true true _ never = absurd (grind_qf only never)
+      from-some true false _ never = absurd (grind_qf only never)
+      from-some false _ None never = absurd (grind_qf only never)
+      from-some false _ (Some state) is =
+          goes-on state (is_over state) (some_below (size_of words end) (may_follow session.grammar words end state)) is
+      go : (small : Bool) (state : Option State)
+          → cond small (advanced_from words end session state token) NextOf.DeadEnd ≡ NextOf.Continue next
+          → is_begun next.state ≡ cond (is_begun state) true (is_it session.until token)
+      go false _ never = absurd (grind_qf only never)
+      go true None is = from-none (eqb token end) is
+      go true (Some state) is =
+          from-some (eqb token end) (complete session.grammar state) (read_word session.grammar state (word_of words token)) is
+
+  one-more : (until : Option ℕ) (begun : Bool) (text : List ℕ) (token : ℕ) (rest : List ℕ)
+      → answer words until (cond begun true (is_it until token)) (answer words until begun text [ token ]) rest
+        ≡ answer words until begun text (token ∷ rest)
+  one-more until true text token rest = refl
+  one-more until false text token rest = refl
+
+  abbrev Goal : (session : Session) (text : List ℕ) → List ℕ × NextOf → Type 0
+  Goal session text all = (Begun session.grammar text → Begun session.grammar (text_with words end session text all.0))
+      × Lands session.grammar all.1 (text_with words end session text all.0)
+
+  pub goes-right : (session : Session) (tokens : List ℕ) (text : List ℕ) → GoodGrammar session.grammar → IsAt session.grammar session.state text
+      → let it = goes words end session tokens in
+        let after = text_with words end session text it.0 in
+        (Begun session.grammar text → Begun session.grammar after) × Lands session.grammar it.1 after
+  goes-right session [] text good is = (λ it. it, (refl, is))
+  goes-right session (token ∷ rest) text good is =
+      go (advanced words end session token) refl (λ next now good is. goes-right next rest now good is)
+    where
+      right : Advances words end session token text (advanced words end session token)
+      right = advance-right words end session token good text is
+      go : (it : NextOf) → it ≡ advanced words end session token
+          → ((next : Session) (now : List ℕ) → GoodGrammar next.grammar → IsAt next.grammar next.state now
+            → (Begun next.grammar now → Begun next.grammar (text_with words end next now (goes words end next rest).0))
+              × Lands next.grammar (goes words end next rest).1 (text_with words end next now (goes words end next rest).0))
+          → Goal session text (elim it [
+              | NextOf.Continue next ↦ then token (goes words end next rest)
+              | NextOf.Complete ↦ ([ token ], NextOf.Complete)
+              | NextOf.DeadEnd ↦ ([], NextOf.DeadEnd)
+            ])
+      go NextOf.DeadEnd _ _ = (λ it. it, tt)
+      go NextOf.Complete which _ =
+          let (begun, _, done) = subst (Advances words end session token text) (sym which) right in
+          let whole = subst (Accepts session.grammar) (last begun (eqb token end) refl) done in
+          (λ _. ([], subst (Accepts session.grammar) (sym (append-nil _)) whole), whole)
+        where
+          last : is_begun session.state ≡ true → (it : Bool) → it ≡ eqb token end
+              → cond it text (text ++ word_of words token) ≡ answer words session.until (is_begun session.state) text (cond it [] [ token ])
+          last begun true _ = refl
+          last begun false _ = ap (λ it. answer words session.until it text [ token ]) (sym begun)
+      go (NextOf.Continue next) which later =
+          let (grammar, until, other, fits, there) = subst (Advances words end session token text) (sym which) right in
+          let now = answer words session.until (is_begun session.state) text [ token ] in
+          let more = later next now (subst GoodGrammar (sym grammar) good)
+              (subst (λ g. IsAt g next.state now) (sym grammar) there) in
+          let tokens = (goes words end next rest).0 in
+          let same : text_with words end next now tokens ≡ text_with words end session text (token ∷ tokens) =
+              ap (λ it. answer words it (is_begun next.state) now (but_end end tokens)) until
+                ∙ ap (λ it. answer words session.until it now (but_end end tokens)) (next-begun session token next (sym which))
+                ∙ one-more session.until (is_begun session.state) text token (but_end end tokens)
+                ∙ ap (λ it. answer words session.until (is_begun session.state) text (cond it [] (token ∷ but_end end tokens))) (sym other) in
+          let start : Begun session.grammar text → Begun session.grammar now = begins (is_begun session.state) refl other fits in
+          subst (λ after. (Begun session.grammar text → Begun session.grammar after) × Lands session.grammar (goes words end next rest).1 after) same
+            (subst (λ g. (Begun session.grammar text → Begun g (text_with words end next now tokens))
+                × Lands g (goes words end next rest).1 (text_with words end next now tokens)) grammar
+              (λ it. more.0 (subst (λ g. Begun g now) (sym grammar) (start it)), more.1))
+        where
+          begins : (begun : Bool) → begun ≡ is_begun session.state → eqb token end ≡ false
+              → (is_begun session.state ≡ true → Fits session.grammar words end text token)
+              → Begun session.grammar text → Begun session.grammar (answer words session.until begun text [ token ])
+          begins true is-begun other fits _ = (subst (FitsAs session.grammar words text token) other (fits (sym is-begun))).1
+          begins false _ _ _ it = it
+
+  pub told-right : (session : Session) (tokens : List ℕ) (reason : Option Reason)
+      → IsRight words end session (left_after (goes words end session tokens).1 reason) (told words end (Some session) tokens reason)
+  told-right session tokens reason good text is =
+      let (begun, lands) = goes-right session tokens text good is in
+      let after = text_with words end session text (goes words end session tokens).0 in
+      (begun, whole after (goes words end session tokens).1 reason lands, on after (goes words end session tokens).1 reason lands)
+    where
+      whole : (after : List ℕ) (it : NextOf) (reason : Option Reason) → Lands session.grammar it after → is_whole (end_after it reason) ≡ true
+          → Accepts session.grammar after
+      whole _ NextOf.Complete _ right _ = right
+      whole _ NextOf.DeadEnd _ _ never = absurd (grind_qf only never)
+      whole _ (NextOf.Continue _) None _ never = absurd (grind_qf only never)
+      whole _ (NextOf.Continue _) (Some Reason.End) _ never = absurd (grind_qf only never)
+      whole _ (NextOf.Continue _) (Some Reason.Length) _ never = absurd (grind_qf only never)
+      whole _ (NextOf.Continue _) (Some Reason.Fault) _ never = absurd (grind_qf only never)
+      on : (after : List ℕ) (it : NextOf) (reason : Option Reason) → Lands session.grammar it after → Goes_on session.grammar (left_after it reason) after
+      on _ (NextOf.Continue _) None right = right
+      on _ (NextOf.Continue _) (Some _) _ = tt
+      on _ NextOf.Complete _ _ = tt
+      on _ NextOf.DeadEnd _ _ = tt

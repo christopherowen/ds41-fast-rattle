@@ -245,6 +245,34 @@ with_tools (Some _) [] = []
 with_tools (Some tools) (m ∷ rest) =
     cond (is_role "system" m.role) (armed tools m ∷ rest) (armed tools (plain_message (ascii "system") []) ∷ m ∷ rest)
 
+abbrev pub without_form : List Block → List Block
+without_form [] = []
+without_form (Format _ ∷ rest) = without_form rest
+without_form (block ∷ rest) = block ∷ without_form rest
+
+abbrev pub unformed : Message → Message
+unformed m = record m { blocks = without_form m.blocks; }
+
+abbrev pub all_unformed : List Message → List Message
+all_unformed [] = []
+all_unformed (m ∷ rest) = unformed m ∷ all_unformed rest
+
+abbrev pub with_block : Block → Message → Message
+with_block block m = record m { blocks = m.blocks ++ [ block ]; }
+
+-- The first message, which has to be a system message, says which form the answer has.
+abbrev pub first_formed : Option (List ℕ) → List Message → List Message
+first_formed None messages = messages
+first_formed (Some form) [] = [ with_block (Format form) (plain_message (ascii "system") []) ]
+first_formed (Some form) (m ∷ rest) =
+    cond (is_role "system" m.role) (with_block (Format form) m ∷ rest)
+      (with_block (Format form) (plain_message (ascii "system") []) ∷ m ∷ rest)
+
+-- If the answer is held to a form, the messages say nothing else about it.
+abbrev pub with_form : Option (List ℕ) → List Message → List Message
+with_form None messages = messages
+with_form (Some form) messages = first_formed (Some form) (all_unformed messages)
+
 abbrev pub talk_with : (messages : List Message) (pictures : List (List ℕ)) → Made → Said Talk
 talk_with _ _ (Err wrong) = Err wrong
 talk_with messages pictures (Ok tools) =

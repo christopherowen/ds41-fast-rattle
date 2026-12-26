@@ -335,22 +335,20 @@ pub fn is_text(value: Option<&Json>, text: &[u8]) -> bool
     }
 }
 
-/// `text`: there is no form for the answer yet, and it is as long as it is.
+/// `text`: the answer may have a form if that is `right`, and it is as long as it is.
 #[total]
-fn wrong_text(key: &[u8], value: &Json) -> Option<Wrong>
-    ensures { result ≡ wrong_text key.now value.now }
+fn wrong_text(key: &[u8], value: &Json, right: bool) -> Option<Wrong>
+    ensures { result ≡ wrong_text key.now value.now right }
 {
     if let Some(other) = other_field(key, value, Group::Text) {
         return Some(other);
     }
-    if let Some(form) = given(value, b"format") {
-        if !is_text(form.get(b"type"), b"text") {
-            return Some(wrong(
-                Reason::Unsupported,
-                b"text.format",
-                b"Only the 'text' format is supported unless DS41_JSON_SCHEMA=1 is enabled",
-            ));
-        }
+    if !right {
+        return Some(wrong(
+            Reason::Value,
+            b"text.format",
+            b"Expected 'text', 'json_object', or 'json_schema' with a name and a schema that this server can hold an answer to",
+        ));
     }
     let verbosity = given(value, b"verbosity");
     if verbosity.is_some() && !is_text(verbosity, b"medium") {
@@ -395,10 +393,11 @@ fn is_zero(value: &Json) -> bool
     }
 }
 
-/// What is wrong with a field that isn't null. `stores` says that this server keeps responses.
+/// What is wrong with a field that isn't null. `stores` says that this server keeps responses, and `right` that the
+/// form that the request wants for its answer is one.
 #[total]
-pub fn wrong_field(key: &[u8], value: &Json, stores: bool) -> Option<Wrong>
-    ensures { result ≡ wrong_field key.now value.now stores }
+pub fn wrong_field(key: &[u8], value: &Json, stores: bool, right: bool) -> Option<Wrong>
+    ensures { result ≡ wrong_field key.now value.now stores right }
 {
     match field_named(key) {
         Field::Word => wrong_word(key, value),
@@ -420,7 +419,7 @@ pub fn wrong_field(key: &[u8], value: &Json, stores: bool) -> Option<Wrong>
         }
         Field::Metadata => wrong_metadata(key, value),
         Field::Reasoning => wrong_reasoning(key, value),
-        Field::Text => wrong_text(key, value),
+        Field::Text => wrong_text(key, value, right),
         Field::Truncation => {
             if is_text(Some(value), b"disabled") {
                 return None;
@@ -468,8 +467,8 @@ fn is_null(value: &Json) -> bool
 
 /// The first field that is wrong. `parse_request` up to the tools.
 #[total]
-pub fn wrong_request(root: &Json, stores: bool) -> Option<Wrong>
-    ensures { result ≡ wrong_request root.now stores }
+pub fn wrong_request(root: &Json, stores: bool, right: bool) -> Option<Wrong>
+    ensures { result ≡ wrong_request root.now stores right }
 {
     let Json::Obj(entries) = root else {
         return Some(wrong(Reason::Value, b"body", b"Expected a JSON object"));
@@ -478,7 +477,7 @@ pub fn wrong_request(root: &Json, stores: bool) -> Option<Wrong>
         if is_null(&entry.value) {
             continue;
         }
-        if let Some(found) = wrong_field(&entry.key, &entry.value, stores) {
+        if let Some(found) = wrong_field(&entry.key, &entry.value, stores, right) {
             return Some(found);
         }
     }

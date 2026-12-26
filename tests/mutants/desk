@@ -341,3 +341,15 @@ room, sees, !replies.is_on(), remote);
         Wanted::Response(wish) => Work::Response(Run::new(wish, prompt)),
 =>
         Wanted::Response(wish) => Work::Response(Run::new(wish, 0)),
+----
+        Some(form) => Some(Held { grammar: form.grammar, until }),
+=>
+        Some(form) => Some(Held { grammar: form.grammar, until: None }),
+----
+pictures: Vec::new(), held: held_for(form, until) })
+=>
+pictures: Vec::new(), held: held_for(None, until) })
+----
+                    End::Stuck => Done::Fails(Fault::Form),
+=>
+                    End::Stuck => Done::Fails(Fault::Numbers),

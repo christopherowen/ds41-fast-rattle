@@ -220,6 +220,43 @@ You MUST strictly follow the above defined tool name and parameter schemas to in
 '''
 
 
+def told_form(schema):
+    """What a prompt says about the form of the answer."""
+    return ('\n\n## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n'
+            + json.dumps(schema, separators=(',', ':'), ensure_ascii=False))
+
+
+def follows(value, schema):
+    """Whether a value is one that the schema allows, for the few kinds of schemas here."""
+    if 'enum' in schema: return any(type(value) is type(one) and value == one for one in schema['enum'])
+    kind = schema.get('type')
+    if kind == 'object':
+        parts = schema.get('properties', {})
+        return (isinstance(value, dict) and all(name in value for name in schema.get('required', []))
+                and all(follows(one, parts[name]) if name in parts else schema.get('additionalProperties', True)
+                        for name, one in value.items()))
+    if kind == 'array':
+        return (isinstance(value, list) and schema.get('minItems', 0) <= len(value) <= schema.get('maxItems', 1 << 30)
+                and all(follows(one, schema.get('items', {})) for one in value))
+    if kind == 'string': return isinstance(value, str) and len(value) <= schema.get('maxLength', 1 << 30)
+    if kind == 'integer': return isinstance(value, int) and not isinstance(value, bool)
+    return kind is None or kind == 'boolean' and isinstance(value, bool)
+
+
+def some_schema(dice, depth=2):
+    """A schema whose texts end soon, whatever the toy says."""
+    kind = dice.choice(['enum', 'boolean', 'string'] + ['object', 'object', 'array'] * (depth > 0))
+    if kind == 'enum': return {'enum': dice.sample(['yes', 'no', 'über', 7, 77, None, True, 'yes, "but"'], dice.randint(1, 5))}
+    if kind == 'boolean': return {'type': 'boolean'}
+    if kind == 'string': return {'type': 'string', 'maxLength': dice.randint(0, 9)}
+    if kind == 'array':
+        least = dice.randint(0, 2)
+        return {'type': 'array', 'items': some_schema(dice, depth - 1), 'minItems': least, 'maxItems': least + dice.randint(0, 3)}
+    names = dice.sample(['a', 'name', 'naïve', 'x y', 'names'], dice.randint(1, 4))
+    return {'type': 'object', 'properties': {name: some_schema(dice, depth - 1) for name in names},
+            'required': [name for name in names if dice.random() < 0.7], 'additionalProperties': False}
+
+
 class Model:
     """The toy model, one token at a time."""
 
@@ -858,6 +895,109 @@ class Whole(unittest.TestCase):
         self.ask(dice, 'text', False, prompt=[START, *tokens_of('numbers')], most=30)
         self.ask(dice, 'chat', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
         self.ask(dice, 'message', True, prompt=[('system', 'be kind'), ('user', 'yes?')], most=30)
+        self.stop()
+
+    SCHEMA = {'type': 'object', 'properties': {'name': {'type': 'string', 'maxLength': 30}, 'id': {'type': 'integer'}},
+              'required': ['name', 'id'], 'additionalProperties': False}
+
+    def held(self, kind, asks, schema, thinks, streams, most=2000):
+        """A path and a body whose answer has to follow a schema."""
+        body = {'model': 'toy', 'stream': streams, 'temperature': 0.0}
+        form = {'name': 'it', 'schema': schema, 'strict': True}
+        if kind == 'chat':
+            body.update(max_tokens=most, messages=[{'role': 'user', 'content': asks}],
+                        reasoning_effort='high' if thinks else 'none',
+                        response_format={'type': 'json_schema', 'json_schema': form})
+            if streams: body['stream_options'] = {'include_usage': True}
+            return '/v1/chat/completions', body
+        body.update(max_output_tokens=most, input=asks, reasoning={'effort': 'high' if thinks else 'none'},
+                    text={'format': {'type': 'json_schema', **form}})
+        return '/v1/responses', body
+
+    def got(self, kind, answer, streams):
+        """The text, the thoughts, whether the answer is whole, and how many tokens it took."""
+        self.assertEqual(answer.status, 200, answer.bytes)
+        if kind == 'chat':
+            text, thought, why, usage = getattr(self, f'chat_{"stream" if streams else "whole"}')(answer)
+            return text, thought, why == 'stop', usage['written']
+        if streams:
+            last = answer.events()[-1][1]['response']
+            self.assertIn(last['status'], ('completed', 'incomplete'), answer.bytes)
+        else: last = json.loads(answer.bytes)
+        found = {'message': '', 'reasoning': ''}
+        for item in last['output']:
+            found[item['type']] += ''.join(part['text'] for part in item.get('content') or item.get('summary') or [])
+        return found['message'], found['reasoning'], last['status'] == 'completed', last['usage']['output_tokens']
+
+    def test_answers_with_a_schema(self):
+        """The toy wants to say something that fits, or something else. What comes has to fit in any case."""
+        self.shifted()
+        def prompt(asks, thinks):
+            effort = 75 if thinks else None
+            whole, plain = talk(self.marks, [('user', asks)], effort), talk(self.marks, [('user', asks)])
+            # The system message says it, after how much to think.
+            start = whole[:len(whole) - len(plain) + 1] if thinks else [START, self.marks['<｜System｜>']]
+            return [*start, *tokens_of(told_form(self.SCHEMA)), *whole[len(start) if thinks else 1:]]
+        fits = '{"name": "an \\"übel\\" \\u00e9", "id": -42}'
+        self.start(told=[
+            (prompt('one', False), tokens_of(fits)), (prompt('two', False), tokens_of('Sure! Here you go: {"name": 1}')),
+            (prompt('one', True), [*tokens_of('{"no": 1} is not it.'), self.marks['</think>'], *tokens_of(fits)]),
+            (prompt('two', True), [*tokens_of('Hm.'), self.marks['</think>'], *tokens_of('\n\nSure!'), END])])
+        for kind in 'chat', 'response':
+            for streams in False, True:
+                for thinks in False, True:
+                    for asks in 'one', 'two':
+                        with self.subTest(kind=kind, streams=streams, thinks=thinks, asks=asks):
+                            path, body = self.held(kind, asks, self.SCHEMA, thinks, streams)
+                            text, thought, whole, used = self.got(kind, Answer(path, body).whole(), streams)
+                            self.assertTrue(whole)
+                            self.assertEqual(thought, '' if not thinks else '{"no": 1} is not it.' if asks == 'one' else 'Hm.')
+                            self.assertTrue(follows(json.loads(text), self.SCHEMA), text)
+                            if asks == 'one':
+                                # Nothing more may come after the last brace, so no token ends the text.
+                                self.assertEqual(text, fits)
+                                self.assertEqual(used, len(fits.encode()) + (len(thought) + 1 if thinks else 0))
+        # Any object, and what can't be.
+        for form, stop, tool in (({'type': 'json_schema', 'json_schema': {'name': 'it', 'schema': {'type': 'text'}}}, None, None),
+                                 ({'type': 'json_object'}, 'x', None), ({'type': 'json_object'}, None, 'required')):
+            path, body = self.held('chat', 'one', {}, False, False)
+            body['response_format'] = form
+            if stop: body['stop'] = stop
+            if tool: body.update(tool_choice=tool, tools=[{'type': 'function', 'function': {'name': 'f', 'parameters': {}}}])
+            answer = Answer(path, body).whole()
+            self.assertEqual(answer.status, 400, answer.bytes)
+        self.works()
+        self.stop()
+
+    def test_schemas_at_once(self):
+        """Clients with schemas and without at the same time. All of the first get what their schema allows."""
+        self.start(right=60, missing=10)
+        failures, counts = [], {'whole': 0, 'cut': 0}
+
+        def client(number):
+            dice = random.Random(900 + number)
+            for turn in range(8):
+                schema, streams, thinks = some_schema(dice), dice.random() < 0.5, dice.random() < 0.2
+                kind, most = dice.choice(['chat', 'response']), dice.choice([3, 30, 400, 400, 400])
+                try:
+                    path, body = self.held(kind, words(dice, dice.choice([1, 40, 1500])), schema, thinks, streams, most)
+                    text, _, whole, used = self.got(kind, Answer(path, body).whole(), streams)
+                    if used > most: raise AssertionError(f'{used} tokens, and not {most}')
+                    if whole and not follows(json.loads(text), schema): raise AssertionError(f'{text} for {schema}')
+                    if not whole and used < most: raise AssertionError(f'{text} for {schema} ends too soon')
+                    counts['whole' if whole else 'cut'] += 1
+                except Exception as wrong:
+                    failures.append(f'client {number}, turn {turn}, {kind}: {type(wrong).__name__} {wrong}'[:600])
+
+        threads = [threading.Thread(target=client, args=(number,)) for number in range(8)]
+        for one in threads: one.start()
+        self.at_once(6, 5)
+        for one in threads: one.join()
+        self.assertEqual(failures, [], self.logs())
+        print(counts, file=sys.stderr)
+        self.assertGreater(counts['whole'], 20)
+        self.assertGreater(counts['cut'], 5)
+        self.works()
         self.stop()
 
     def response(self, answer, streams):

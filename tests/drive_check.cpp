@@ -1,7 +1,7 @@
 // Plays the clients and the movers of four ranks for the engine's main loop, and checks what each request gets.
 //
 //   g++ -std=c++17 -O2 drive_check.cpp -o drive_check
-//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown]
+//   ./drive_check SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown|mask]
 //       ./drive_run
 //
 // `play/mover.hpp` has the movers. They get the words of the engine's orders, as they would come through the pipes, and
@@ -22,6 +22,11 @@
 // Some prompts have pictures. All rows of all pictures have the same token, so a prompt often is like another one but for
 // a picture, or has the same one elsewhere. The movers may have little memory for them. The kernels of a long chunk are
 // others if it has a picture, and a request may only have entries of those that it would have had alone.
+//
+// Some answers have to follow a schema, all of them or what comes after a certain token. The tokens have bytes for that, a
+// few of them at least, and the movers say what a mask lets them. `play/forms.hpp` says which tokens may come at each
+// place, and each mask has to have just these. Sometimes no token fits, since the vocabulary lacks some byte, and the
+// request has to end there.
 //
 // With the path of `play/process.cpp`'s program in MOVER, four processes get the same orders through pipes, and have to
 // answer the same.
@@ -102,6 +107,7 @@ struct Settings {
     u32 image;  // one token in so many is that of an image's rows, or none
     u32 shown;  // one prompt in so many gets pictures, or none
     u32 shots, album;  // how many different ones there are, and for how many of their rows the movers have memory
+    u32 forms;  // one answer in so many has to follow a schema, or none
     u32 kind;
 };
 
@@ -162,6 +168,7 @@ static Settings choose(Rng &rng) {
     one.shown = rng.once_in(2) ? rng.within(1, 6) : 0;
     one.shots = rng.within(1, 8);
     one.album = rng.once_in(3) ? rng.within(4, one.kind == 0 ? 200 : 2000) : ~0u;
+    one.forms = rng.below(2) ? rng.within(1, 4) : 0;
     one.line = 4;
     one.mib = 256;
     if (rng.below(2)) {
@@ -185,6 +192,8 @@ struct Request {
     std::vector<Placed> pictures;
     std::vector<u64> sums;   // what all ranks say about each of the tokens that it should get
     std::vector<u64> texts;  // the hash of each front of the prompt and what comes after it
+    std::optional<Held> held;       // what its answer has to follow
+    std::vector<u64> masks;         // then the mask for each of these tokens, as one number
     Sample sample{};
     u32 most = 0, stop = 0, reason = 0;
     u64 salt = 0, id = 0;
@@ -200,7 +209,23 @@ struct Request {
     u64 unwanted = 0;        // how many orders there had been when nobody wanted it any more
 };
 
-static void compute(Request &one, const std::vector<Shot> &shots, u32 words, u32 image) {
+// The next token of an answer that has to follow a schema. Nothing if none may come.
+static std::optional<u32> say(Request &one, Held &held, const Letters &letters, u32 best) {
+    const u64 sum = one.sums.back();
+    if (held.waits) {
+        one.masks.push_back(letters.free);
+        if (letters.is_free(best)) return best;
+        const u32 token = which_of(sum, letters.size - 1);
+        return token < letters.end ? token : token + 1;
+    }
+    std::vector<u32> all = held.next(letters);
+    const List mask = mask_of(all.empty() ? std::vector<u32>{letters.end} : all);
+    one.masks.push_back(mask_hash(mask.data()));
+    if (all.empty()) return std::nullopt;
+    return say_one_of(sum, best, mask.data());
+}
+
+static void compute(Request &one, const std::vector<Shot> &shots, u32 words, u32 image, const Letters &letters) {
     Alone alone;
     one.texts.assign(1, kStart);
     auto add = [&](u32 token) { alone.add(token); one.texts.push_back(text_with(one.texts.back(), token)); };
@@ -213,13 +238,27 @@ static void compute(Request &one, const std::vector<Shot> &shots, u32 words, u32
         alone.add(kImage, hash, row);
         one.texts.push_back(text_with(one.texts.back(), hash, row));
     }
+    std::optional<Held> held = one.held;
     while (true) {
         one.sums.push_back(alone.sum(one.sample));
-        const u32 token = token_of(one.sums.back(), words, image);
+        u32 token = token_of(one.sums.back(), words, image);
+        if (held) {
+            const auto said = say(one, *held, letters, token);
+            if (!said) { one.reason = 6; return; }
+            token = *said;
+        }
+        // The text of the schema ends where nothing more may come, or with a token of its own. No other one may end it.
+        const bool says = held && !held->waits && token != letters.end;
+        if (says) held->text += letters.words.at(token);
+        const bool over = held && !held->waits && (!says || Reader(held->text).read(held->form).over);
+        // If the text needs more and no token fits, the last one doesn't come either.
+        if (says && !over && held->next(letters).empty()) { one.reason = 6; return; }
         one.wanted.push_back(token);
-        if (one.has_stop && token == one.stop) one.reason = 1;
+        if (over) one.reason = 1;
+        else if (one.has_stop && token == one.stop) one.reason = held ? 6 : 1;
         else if (one.wanted.size() == one.most) one.reason = 2;
         if (one.reason) return;
+        if (held && held->waits) held->waits = token != *held->until;
         add(token);
     }
 }
@@ -236,7 +275,10 @@ struct Counts {
     // Parts of decode passes, the drafts in them, and how many of those are right up to there; how often the drafter
     // was asked, and gave an answer that doesn't fit, or none at all.
     u64 parts = 0, drafts = 0, right = 0, asked = 0, odd = 0, broken = 0;
-    u64 ends[6] = {};
+    u64 ends[7] = {};
+    // Answers with a schema, those of them that are whole, their tokens, and the masks for them. Also drafts that were
+    // right there.
+    u64 held = 0, held_whole = 0, held_tokens = 0, masks = 0, held_right = 0;
     double most_orders = 0;
     u64 between = 0;
     // How often the movers were told what a prompt's next chunk is, and how many rows of it ran then; the same for the
@@ -283,6 +325,7 @@ public:
         Mover &first = ring_.ranks[0];
         first.watch = [this](const Seen &seen) { look(seen); };
         first.told = [this](u32 which, u32 after, u64 sum, bool bad) { hear(which, after, sum, bad); };
+        first.limited = [this](u32 which, u32 after, const u32 *mask) { compare_mask(which, after, mask); };
         first.is_shown = [this](u32 which, u32 row) { return is_shown(request(which), row); };
         // Rounding differs between kernels, so a request may only use entries of those that would have run for it too.
         first.is_usual = [&s](const Work &work, const Part &part) {
@@ -293,9 +336,16 @@ public:
             for (u32 from : {s.parallel, s.paired, s.wide}) alike &= (rows >= from) == (s.chunk >= from);
             return alike;
         };
-        engine_.send({s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
+        if (s.forms) some_letters();
+        List first_message{s.slots, s.pages, s.longest, s.shortest_first, s.max_turns, s.shorts, s.max_short, s.chunk,
             s.min_rows, s.grace,
-                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.slab, s.floor, s.line, s.mib});
+                      s.chunk, s.parallel, s.paired, s.wide, s.most, s.slab, s.floor, s.line, s.mib,
+                      letters_.end, letters_.size, (u32)letters_.words.size()};
+        for (const auto &[token, word] : letters_.words) {
+            first_message.push_back(token);
+            put(first_message, bytes_of(word));
+        }
+        engine_.send(first_message);
         engine_.receive();
         ring_.memory.slab = s.cost;
         ring_.memory.floor = s.floor;
@@ -434,6 +484,7 @@ private:
     Counts &counts_;
     std::vector<Request> bases_;
     std::vector<Shot> shots_;
+    Letters letters_;
     bool no_look_ = false;  // whether the movers had no memory for the last picture
     std::vector<Request> all_;
     std::map<u64, u32> ids_;
@@ -473,6 +524,80 @@ private:
         const u32 kinds = rng_.once_in(3) ? 2 : kImage;
         for (u32 &token : made) token = rng_.below(kinds);
         return made;
+    }
+
+    // ---- Schemas
+
+    static List bytes_of(const std::string &text) {
+        List all;
+        for (unsigned char one : text) all.push_back(one);
+        return all;
+    }
+    // Tokens with some bytes, most of them among those that the model likes. Now and then one is missing.
+    void some_letters() {
+        static const char *single = "\"{}[],:-.0123456789 \nabceEtrufalsn+\xc3\xa9";
+        static const std::vector<std::string> more = {"true", "false", "null", "{\"", "\"}", "\":", "\",\"", "[]", "{}", "ab",
+            "\"ab\"", "\"a", ", ", "]]", "12", "00", "-1", "ca", "        ", "\xc3\xa9", "a\xc3", "\xa9\"", "tr", "ue",
+            "\":\"", "}]", "1,", "\"", "a", "[[", "},{", "true,", "\\", "\t", "nullx", "1.5", "e3", "[\"ab\",\"abc\"]",
+            "\\u", "\\ud8", "dc", "DBF", "00e9"};
+        const u32 sizes[] = {kVocabulary, kVocabulary, rng_.within(150, 5000)};
+        Letters &all = letters_;
+        all.size = sizes[rng_.below(3)];
+        const auto place = [&] {
+            while (true) {
+                const u32 token = rng_.below(10) < 8 ? rng_.below(100) : rng_.below(5) ? rng_.below(all.size) : all.size - 1;
+                if (token != kImage && token != all.end && token != all.until && !all.words.count(token)) return token;
+            }
+        };
+        all.end = all.until = ~0u;
+        all.end = place();
+        all.until = place();
+        const u32 lacks = rng_.once_in(3) ? rng_.within(2, 12) : 0;
+        for (const char *one = single; *one; ++one) if (!lacks || !rng_.once_in(lacks)) all.words[place()] = std::string(1, *one);
+        for (const std::string &one : more) if (rng_.below(3)) all.words[place()] = one;
+        // Nobody asks what these mean.
+        if (rng_.once_in(3)) all.words[all.end] = "a";
+        if (rng_.once_in(3)) all.words[all.until] = "{";
+        List free(kMaskWords);
+        for (u32 token = 0; token < all.size; ++token) if (all.is_free(token)) free[token / 32] |= 1u << token % 32;
+        all.free = mask_hash(free.data());
+    }
+    Form some_form(u32 depth) {
+        static const std::vector<std::string> words = {"\"ab\"", "\"a\"", "\"abc\"", "\"\"", "true", "false", "null", "1", "12",
+            "-3", "\"\xc3\xa9\"", "0.5"}, names = {"a", "ab", "b", "\xc3\xa9", "t"};
+        const auto some = [&](const std::vector<std::string> &of, u32 most) {
+            std::vector<std::string> all;
+            const u32 count = rng_.within(1, most);
+            while (all.size() < count) {
+                const std::string &one = of[rng_.below(of.size())];
+                if (std::find(all.begin(), all.end(), one) == all.end()) all.push_back(one);
+            }
+            return all;
+        };
+        Form one;
+        const u32 kind = rng_.below(depth > 0 ? 7 : 3);
+        one.kind = kind == 0 ? Form::kWords : kind == 1 ? Form::kText : kind == 2 ? Form::kNumber : kind < 5 ? Form::kList
+            : Form::kObject;
+        one.least = rng_.below(4);
+        one.most = one.least + rng_.below(4);
+        one.fractions = rng_.below(2);
+        if (kind == 0) one.words = some(words, 5);
+        if (one.kind == Form::kList) one.parts.push_back(some_form(depth - 1));
+        if (one.kind == Form::kObject) one.names = some(names, 4);
+        for (size_t at = 0; at < one.names.size(); ++at) {
+            one.parts.push_back(some_form(depth - 1));
+            one.required.push_back(rng_.below(3) > 0);
+        }
+        return one;
+    }
+    // The engine's server asks for the token that ends the text. Others may ask for none, or for another one.
+    void hold(Request &one, u32 left) {
+        one.held = Held{some_form(rng_.within(0, 3)), std::nullopt, "", false};
+        if (rng_.once_in(3)) { one.held->until = rng_.once_in(5) ? rng_.below(letters_.size) : letters_.until; one.held->waits = true; }
+        if (one.held->until == letters_.end) one.held->until = letters_.until;
+        one.has_stop = !rng_.once_in(20);
+        if (!rng_.once_in(20)) one.stop = letters_.end;
+        if (one.most > 0 && left > 0) one.most = std::min(left, rng_.once_in(3) ? one.most : rng_.within(1, 80));
     }
 
     // ---- Pictures
@@ -639,6 +764,7 @@ private:
         if (rng_.below(2)) { one.sample[2] = as_word(0.7f); one.sample[3] = as_word(0.9f);
             one.sample[4] = rng_.below(50); }
         if (one.salt == 0 || rng_.once_in(5)) one.salt = rng_.below(s.salts) * 0x100000001ull;
+        if (s.forms && rng_.once_in(s.forms)) hold(one, left);
         ++made_;
         show_pictures(one);
         // What a request goes on from may have the token of an image's rows. Nobody may send it elsewhere, but most should
@@ -675,9 +801,17 @@ private:
                 how == 4 ? shot.rows - 1 : shot.rows, how == 5 ? 0 : shot.high, how == 6 ? kSide + 1 : shot.wide, shot.key});
             put(event, patches);
         }
+        event.push_back(one.held.has_value());
+        if (one.held) {
+            event.insert(event.end(), {one.held->until.has_value(), one.held->until.value_or(0)});
+            put(event, bytes_of(one.held->form.schema()));
+        }
         engine_.send(event);
         const List heard = engine_.receive();
         const bool taken = heard.at(0) == 1;
+        fail_unless(heard.at(0) != 9, "the schema isn't one: " + (one.held ? one.held->form.schema() : ""));
+        if (loud && one.held) printf("its answer follows %s%s\n", one.held->form.schema().c_str(),
+            one.held->until ? (" after token " + std::to_string(*one.held->until)).c_str() : "");
         if (loud) printf("request %zu: %zu tokens and %u more, stop %d, salt %u: %s\n", all_.size() + 1,
             one.prompt.size(), one.most, one.has_stop ? (int)one.stop : -1, (u32)one.salt, taken ? "taken" : "refused");
         fail_unless(taken == possible, taken ? "a request that can never run was taken"
@@ -690,7 +824,8 @@ private:
             break;
         }
         if (!taken) { ++counts_.refused; news(heard, 1); return; }
-        compute(one, shots_, s.words, s.image);
+        compute(one, shots_, s.words, s.image, letters_);
+        counts_.held += one.held.has_value();
         one.entered = true;
         one.id = heard.at(1) | (u64)heard.at(2) << 32;
         fail_unless(ids_.emplace(one.id, all_.size() + 1).second, "two requests with a number");
@@ -1007,13 +1142,14 @@ private:
                 counts_.images += token == kImage;
             }
             counts_.tokens += tokens.size();
-            if (end == 0 || end == 1 || end == 2 || end == 5) fail_unless(one.ran + cached == one.prompt.size(),
+            if (one.held) counts_.held_tokens += tokens.size();
+            if (end == 0 || end == 1 || end == 2 || end == 5 || end == 6) fail_unless(one.ran + cached == one.prompt.size(),
                 text("request %u has %zu tokens, %u of them ran, and %u are said not to", which, one.prompt.size(),
                 one.ran, cached));
             if (end == 0) continue;
             if (loud) printf("request %u ends with %u after %zu tokens\n", which, end, one.given.size());
             const bool all = one.given.size() == one.wanted.size();
-            if (end == 1 || end == 2) fail_unless(all && one.reason == end,
+            if (end == 1 || end == 2 || end == 6) fail_unless(all && one.reason == end,
                 text("request %u ends with %u after %zu tokens, and should with %u after %zu", which, end,
                 one.given.size(), one.reason, one.wanted.size()));
             else if (end == 3) fail_unless(one.cancelled, text("request %u ends as if nobody wanted it", which));
@@ -1022,7 +1158,8 @@ private:
             else if (end == 4 && no_album(one)) ++counts_.no_album;
             else if (end == 4) { check_refused(one, which); ++counts_.no_memory; }
             else throw Failure{text("request %u ends with %u", which, end)};
-            fail_unless(end >= 3 || !one.bad, text("request %u goes on after a row without numbers",
+            counts_.held_whole += one.held && end == 1;
+            fail_unless((3 <= end && end <= 5) || !one.bad, text("request %u goes on after a row without numbers",
                 which));
             one.done = true;
             one.over = orders_;
@@ -1057,6 +1194,43 @@ private:
         const size_t place = after - one.prompt.size();
         fail_unless(after >= one.prompt.size() && place < one.sums.size() && one.sums[place] == sum,
             text("request %u has another state after %u tokens than it should", which, after));
+    }
+
+    // Compares the tokens that a row may say. They have to be right after a draft too, if it is right itself.
+    void compare_mask(u32 which, u32 after, const u32 *mask) {
+        Request &one = request(which);
+        if (after > one.right) return;
+        const size_t place = after - one.prompt.size();
+        fail_unless((mask != nullptr) == one.held.has_value(), text("request %u %s after %u tokens", which,
+            mask ? "has no schema, and a mask" : "has a schema, and no mask", after));
+        if (!mask) return;
+        ++counts_.masks;
+        counts_.held_right += after > one.prompt.size() + one.given.size();
+        fail_unless(place < one.masks.size() && one.masks[place] == mask_hash(mask), text("request %u has a wrong mask after %u "
+            "tokens", which, after) + unlike(one, place, mask));
+    }
+
+    // Which tokens a mask has that it shouldn't, and which it lacks.
+    std::string unlike(const Request &one, size_t place, const u32 *mask) const {
+        Held held = *one.held;
+        for (size_t at = 0; at < place && at < one.wanted.size(); ++at) {
+            if (held.waits) held.waits = one.wanted[at] != *held.until;
+            else held.text += letters_.words.count(one.wanted[at]) ? letters_.words.at(one.wanted[at]) : "?";
+        }
+        std::string said = held.waits ? ", and the text hasn't begun" : ", and the text is `" + held.text + "`";
+        said += " for " + held.form.schema() + text("; token %u ends it:", letters_.end);
+        const std::vector<u32> all = held.waits ? std::vector<u32>{} : held.next(letters_);
+        const List right = mask_of(all);
+        u32 shown = 0;
+        for (u32 token = 0; token < 32 * kMaskWords && shown < 12; ++token) {
+            const bool has = may_say(mask, token), should = held.waits ? letters_.is_free(token) : may_say(right.data(), token);
+            if (has == should) continue;
+            const auto word = letters_.words.find(token);
+            said += (has ? " has " : " lacks ") + std::to_string(token)
+                + (word == letters_.words.end() ? "" : " `" + word->second + "`");
+            ++shown;
+        }
+        return said;
     }
 
     // A request has ended with an error. Nobody can begin with its entries from now on, nor with those of the requests
@@ -1220,7 +1394,7 @@ private:
 
 int main(int count, char **words) {
     if (count < 5) {
-        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown] "
+        fprintf(stderr, "%s SCHEDULES REQUESTS SEED [copy|entry|checkpoint|reset|answer|word|cut|draft|picture|shown|mask] "
             "./drive_run\n",
             words[0]);
         return 2;
@@ -1276,6 +1450,7 @@ int main(int count, char **words) {
         } catch (const Failure &failure) {
             ++reasons[failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"
+                : failure.why.find("mask") != std::string::npos ? "a mask for other tokens"
                 : failure.why.find("gets") != std::string::npos ? "wrong tokens" : "something else"];
         }
     }
@@ -1315,6 +1490,9 @@ int main(int count, char **words) {
         "%" PRIu64 " places, %" PRIu64 " went, %" PRIu64 " times there was no memory, and %" PRIu64 " requests were refused for "
         "it; %" PRIu64 " chunks had one, and %" PRIu64 " ran like these\n", counts.pictured, counts.unlike, counts.looks,
         counts.places, counts.drops, counts.no_look, counts.no_album, counts.shows, counts.like_shows);
+    printf("%" PRIu64 " answers have to follow a schema, %" PRIu64 " are whole and %" PRIu64 " end where no token fits; "
+        "%" PRIu64 " of their tokens came, with %" PRIu64 " masks, %" PRIu64 " of them after right drafts\n", counts.held,
+        counts.held_whole, counts.ends[6], counts.held_tokens, counts.masks, counts.held_right);
     printf("at most %.2f of the orders that are allowed, and %" PRIu64 " between two passes\n", counts.most_orders,
            counts.between);
     if (!broken.empty()) {

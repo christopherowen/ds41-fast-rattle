@@ -1,16 +1,20 @@
 -- What a request says of the form of its answer.
 
-from Rattle.schema.specs.Allow use Refused
+from Rattle.grammar.specs use Accepts, GoodGrammar
+from Rattle.json.specs use written
+from Rattle.schema.specs.Allow use Allows, Refused
 from Rattle.schema.specs.Numbers use is_empty
 from Rattle.schema.specs.Read use and_then, is
 from Rattle.schema.specs.Words use ascii
-from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list-back, json-Entry-list-view, json-Json as Json
+from Rattle.json.types use Entry, Entry-list-back, Entry-list-view, Json
+from Rattle.schema.types use format-Form as Form
 from Rattle.core.specs.Traits.Cmp use text_eq
 from Prim.Native.Nat use ℕ
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 abbrev pub or_else : {A : Type 0} → Option A → Option A → Option A
 or_else none other = other
@@ -26,7 +30,7 @@ is_null Json.Null = true
 is_null _ = false
 
 abbrev pub any_object : Json
-any_object = Json.Obj (json-Entry-list-back [ Entry.make (ascii "type") (Json.Str (ascii "object")) ])
+any_object = Json.Obj (Entry-list-back [ Entry.make (ascii "type") (Json.Str (ascii "object")) ])
 
 abbrev pub text_of : Option Json → List ℕ
 text_of (some (Json.Str text)) = text
@@ -77,22 +81,31 @@ plain_or kind entries other =
       (cond (is kind "json_object") (cond (only false entries) (some (some any_object)) none) (cond (is kind "json_schema") other none))
 
 abbrev pub inside_of : Option Json → Option (Option Json)
-inside_of (some (Json.Obj entries)) = asked (wrapped false (json-Entry-list-view entries))
+inside_of (some (Json.Obj entries)) = asked (wrapped false (Entry-list-view entries))
 inside_of _ = none
 
 abbrev pub chat_format : Json → Option (Option Json)
 chat_format (Json.Obj entries) =
-    plain_or (text_of (find_last (ascii "type") (json-Entry-list-view entries))) (json-Entry-list-view entries)
-      (cond (only true (json-Entry-list-view entries)) (inside_of (find_last (ascii "json_schema") (json-Entry-list-view entries))) none)
+    plain_or (text_of (find_last (ascii "type") (Entry-list-view entries))) (Entry-list-view entries)
+      (cond (only true (Entry-list-view entries)) (inside_of (find_last (ascii "json_schema") (Entry-list-view entries))) none)
 chat_format _ = none
 
 abbrev pub inline_format : Json → Option (Option Json)
 inline_format (Json.Obj entries) =
-    plain_or (text_of (find_last (ascii "type") (json-Entry-list-view entries))) (json-Entry-list-view entries)
-      (asked (wrapped true (json-Entry-list-view entries)))
+    plain_or (text_of (find_last (ascii "type") (Entry-list-view entries))) (Entry-list-view entries)
+      (asked (wrapped true (Entry-list-view entries)))
 inline_format _ = none
 
 abbrev pub NoFormat : Option (Option Json) → Type 0
 NoFormat none = Unit {0}
 NoFormat (some none) = ⊥
 NoFormat (some (some schema)) = Refused schema
+
+-- What comes of what is asked for. A form has a grammar for just the texts that the schema allows, and the model is told that
+-- very schema.
+abbrev pub IsForm : (wanted : Option (Option Json)) → Option (Option Form) → Type 0
+IsForm wanted result =
+    (result ≡ none ↔ NoFormat wanted) × (result ≡ some none ↔ wanted ≡ some none)
+      × ((form : Form) → result ≡ some (some form)
+        → GoodGrammar form.grammar × (schema : Json) × (wanted ≡ some (some schema)) × (form.said ≡ written false schema)
+          × ((text : List ℕ) → Accepts form.grammar text ↔ Allows schema text))

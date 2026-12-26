@@ -16,7 +16,7 @@
 
 #pragma once
 
-#include "model.hpp"
+#include "forms.hpp"
 
 #include <algorithm>
 #include <cstdarg>
@@ -36,7 +36,7 @@ constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kRemembe
 
 enum Kind : u32 {
     kLoad = 1, kMap, kUnmap, kWarm, kRun, kDraft, kCut, kBranchOff, kJoin, kKeep, kRestore, kForget, kReset, kReplay,
-    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop,
+    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49,
 };
 enum Heard : u32 { kDone = 1, kFull, kTokens, kDrafts, kFailed, kExpertsOf = 32 };
 enum Pass : u32 { kPrompt, kPromptEnd, kDecode };
@@ -308,6 +308,8 @@ public:
     // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
     // ranks say about it, and whether the row had no numbers.
     std::function<void(u32, u32, u64, bool)> told;
+    // For the same tokens, and as the first two of these: which ones the row may say, or nothing if it may say any.
+    std::function<void(u32, u32, const u32 *)> limited;
     // How many slabs have memory, and whether this one has.
     u32 slabs() const { return mapped_; }
     // The rows of all pictures, how many pictures there are, and how many of these are in no text now.
@@ -324,7 +326,7 @@ public:
     u32 first_page(u32 slot) const { return slots_[slot].tables[3].empty() ? ~0u : slots_[slot].tables[3][0]; }
     // Counts for whoever wants to know what happened.
     u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0;
-    u64 looks = 0, places = 0, drops = 0, with_one = 0, like_one = 0;
+    u64 looks = 0, places = 0, drops = 0, with_one = 0, like_one = 0, masks = 0;
 
     std::vector<u64> obey(const List &order) {
         need(order.size() >= 2 && order[1] == order.size() - 2, "an order whose length isn't right");
@@ -336,6 +338,9 @@ public:
         answer_ = message(kDone, {});
         rounds_ = 0;
         std::vector<u64> shares;
+        // Masks are for the next tokens. Only orders about memory and experts may come between.
+        limits_.clear();
+        if (kind != kMap && kind != kUnmap && kind != kExperts) limits_.swap(masks_);
         switch (kind) {
             case kLoad: load(from); break;
             case kMap: map(from); break;
@@ -358,9 +363,12 @@ public:
             case kLook: look(from); break;
             case kPlace: place(from); break;
             case kDrop: drop(from); break;
+            case kMask: mask(from); break;
             default: throw Refused{text("order %u isn't one", kind)};
         }
         from.end();
+        PLAY_NEED(limits_.empty() || limits_.rbegin()->first < shares.size(), "a mask for row %u, and %zu rows have a token",
+            limits_.rbegin()->first, shares.size());
         return shares;
     }
 
@@ -368,9 +376,12 @@ public:
         if (rounds_ > 0) return draft_on(sums);
         List tokens;
         for (size_t at = 0; at < sums.size(); ++at) {
-            tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at]));
+            const u32 *mask = limit(at);
+            tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at], mask));
             if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
+            if (rank_ == 0 && limited) limited(asked_[at], asked_at_[at], mask);
         }
+        if (rank_ == 0 && breaker_) say_anything(tokens, sums);
         if (rank_ == 0 && breaker_ && !tokens.empty()) { wrong_row(tokens); agree(tokens); }
         List words;
         put(words, tokens);
@@ -402,9 +413,28 @@ private:
     std::map<u32, State> old_;  // what slots had before they started over, if that is to go wrong
     List answer_;
     std::map<u64, u32> says_;  // tokens that the model is to say, by the sums of all ranks
-    u32 token_for(u64 sum) const {
+    u32 token_for(u64 sum, const u32 *mask = nullptr) const {
         const auto told = says_.find(sum);
-        return told == says_.end() ? token_of(sum, words_, image_) : told->second;
+        const u32 best = told == says_.end() ? token_of(sum, words_, image_) : told->second;
+        return mask ? *say_one_of(sum, best, mask) : best;
+    }
+    // The masks for the next tokens, by the row that gives each, and those for the tokens of this order.
+    std::map<u32, List> masks_, limits_;
+    const u32 *limit(size_t row) const {
+        const auto found = limits_.find(row);
+        return found == limits_.end() ? nullptr : found->second.data();
+    }
+    void mask(Words &from) {
+        const List rows = from.list(), words = from.list();
+        PLAY_NEED(!rows.empty() && words.size() == rows.size() * kMaskWords, "%zu words for the masks of %zu rows", words.size(),
+            rows.size());
+        for (size_t at = 0; at < rows.size(); ++at) {
+            PLAY_NEED(at == 0 || rows[at - 1] < rows[at], "the mask of row %u isn't in order", rows[at]);
+            const List mask(words.begin() + at * kMaskWords, words.begin() + (at + 1) * kMaskWords);
+            PLAY_NEED(std::any_of(mask.begin(), mask.end(), [](u32 word) { return word != 0; }), "row %u may say nothing", rows[at]);
+            masks_[rows[at]] = mask;
+        }
+        masks += rows.size();
     }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
@@ -1361,6 +1391,18 @@ private:
             if (drafted_[at] == kAbsent || tokens[at] == drafted_[at]) continue;
             if (tokens[at] != kAbsent && breaker_->now("draft")) { tokens[at] = drafted_[at]; return; }
             while (at + 1 < tokens.size() && drafted_[at] != kAbsent) ++at;
+        }
+    }
+    // A row says what it wants, and not what it may. What comes after a wrong draft doesn't matter.
+    void say_anything(List &tokens, const std::vector<u64> &sums) {
+        bool right = true;
+        for (size_t at = 0; at < tokens.size(); ++at) {
+            const u32 *mask = limit(at);
+            if (right && mask && tokens[at] != kAbsent && !may_say(mask, token_for(sums[at])) && breaker_->now("mask")) {
+                tokens[at] = token_for(sums[at]);
+                return;
+            }
+            right = drafted_[at] == kAbsent || (right && tokens[at] == drafted_[at]);
         }
     }
     // One part gets the first token of another one, if that is another token. What comes after drafts may not matter.

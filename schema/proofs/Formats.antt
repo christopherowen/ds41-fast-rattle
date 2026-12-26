@@ -7,7 +7,7 @@ from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.grammar.specs use Accepts, GoodGrammar
 from Rattle.grammar.types use node-Grammar as Grammar
 from Rattle.schema.specs use Allows, chat_format, find_last, inline_format, or_else
-from Rattle.schema.types use json-Entry as Entry, json-Entry-list-view-back, json-Json as Json
+from Rattle.json.types use Entry, Entry-list-view-back, Json
 from native.List use drop, get_elem?
 from std.Bool use cond, false, true
 from std.List use List, [], ◌∷◌
@@ -31,38 +31,14 @@ format-find_last-returns-then-is known =
       (grind only (known.is.ensures.value, known.if-is.is, known.deref.ensures.value))
       (ap (λ at. find_last known.args.name.now (drop at known.args.entries.now)) next ∙ known.loop-at.invariant.1))
 
--- What is known of the grammar of a schema holds for the one that is given back.
-handed : (asked : Option (Option Json)) (schema : Json) (made g : Grammar) → asked ≡ some (some schema)
-    → some (some made) ≡ some (some g)
-    → GoodGrammar made × ((text : List ℕ) → Accepts made text ↔ Allows schema text)
-    → GoodGrammar g × (schema : Json) × (asked ≡ some (some schema)) × ((text : List ℕ) → Accepts g text ↔ Allows schema text)
-handed asked schema made g is same good =
-    subst (λ g. GoodGrammar g × (schema : Json) × (asked ≡ some (some schema)) × ((text : List ℕ) → Accepts g text ↔ Allows schema text))
-      (inside same) (good.0, schema, is, good.1)
-  where
-    inside : some (some made) ≡ some (some g) → made ≡ g
-    inside it = grind_qf only it
-
-pub format-for_chat-returns-then-is-2-clause-right : goal.format-for_chat-returns-then-is-2-clause-right-goal
-format-for_chat-returns-then-is-2-clause-right known g is = elim known.if-only-then-is.branch [
-  | inl way ↦ handed (chat_format known.args.format.now) way.any_object.result way.in_ok-compile.field-0 g (grind (json-Entry-list-view-back))
-      (sym way.value-is ∙ is) (way.compile.ensures.right way.in_ok-compile.field-0 way.in_ok-compile.is)
-  | inr way ↦ absurd (grind_qf only (way.value-is, is))
+pub format-for_chat-returns-then-is-2 : goal.format-for_chat-returns-then-is-2-goal
+format-for_chat-returns-then-is-2 known = elim known.if-only-then-is.branch [
+  | inl way ↦ grind (Entry-list-view-back)
+  | inr way ↦ grind (Entry-list-view-back)
 ]
 
-pub format-for_chat-returns-clause-right : goal.format-for_chat-returns-clause-right-goal
-format-for_chat-returns-clause-right known g is =
-    handed (chat_format known.args.format.now) known.in_ok-wrapped.field-0.now known.in_ok-compile-2.field-0 g (grind (json-Entry-list-view-back)) is
-      (known.compile-2.ensures.right known.in_ok-compile-2.field-0 known.in_ok-compile-2.is)
-
-pub format-for_response-returns-then-is-2-clause-right : goal.format-for_response-returns-then-is-2-clause-right-goal
-format-for_response-returns-then-is-2-clause-right known g is = elim known.if-only-then-is.branch [
-  | inl way ↦ handed (inline_format known.args.format.now) way.any_object.result way.in_ok-compile.field-0 g (grind (json-Entry-list-view-back))
-      (sym way.value-is ∙ is) (way.compile.ensures.right way.in_ok-compile.field-0 way.in_ok-compile.is)
-  | inr way ↦ absurd (grind_qf only (way.value-is, is))
+pub format-for_response-returns-then-is-2 : goal.format-for_response-returns-then-is-2-goal
+format-for_response-returns-then-is-2 known = elim known.if-only-then-is.branch [
+  | inl way ↦ grind (Entry-list-view-back)
+  | inr way ↦ grind (Entry-list-view-back)
 ]
-
-pub format-for_response-returns-clause-right : goal.format-for_response-returns-clause-right-goal
-format-for_response-returns-clause-right known g is =
-    handed (inline_format known.args.format.now) known.in_ok-wrapped.field-0.now known.in_ok-compile-2.field-0 g (grind (json-Entry-list-view-back)) is
-      (known.compile-2.ensures.right known.in_ok-compile-2.field-0 known.in_ok-compile-2.is)

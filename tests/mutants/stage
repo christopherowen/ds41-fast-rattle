@@ -141,11 +141,11 @@ this.drafted = if slots.len() == 1 { *count } else { 0 };
 =>
 this.drafted = *count;
 ----
-        // All others use what the drafter has left.
+        // All others use what the drafter has left, and the masks.
         this.drafted = 0;
 
 =>
-        // All others use what the drafter has left.
+        // All others use what the drafter has left, and the masks.
 
 ----
 one.position < known.length && known.length - one.position == 1
@@ -344,3 +344,32 @@ self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST
 self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
 =>
 self.is_whole(slot) && self.known(slot).length <= from + count as u32 && from <= LONGEST && count <= (LONGEST - from) as usize
+----
+this.may_choose(slots.as_slice()) && all_below(slots.len() as u64, masked.as_slice());
+=>
+this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
+----
+                this.masked.extend_from_copies(rows.as_slice());
+=>
+                this.masked.extend_from_copies(rows.as_slice());
+                this.masked.push(0);
+----
+    } else if work.kind == PROMPT_END && work.to == LAYERS {
+        work.parts.len() as u64
+=>
+    } else if work.kind == PROMPT_END || work.to == LAYERS {
+        work.parts.len() as u64
+----
+        rows_in(work.parts.as_slice())
+    } else if work.kind == PROMPT_END
+=>
+        work.parts.len() as u64
+    } else if work.kind == PROMPT_END
+----
+        if row as u64 >= most {
+=>
+        if row as u64 > most {
+----
+&& all_below(heads_of(work), self.masked.as_slice())
+=>
+&& all_below(heads_of(work) + 1, self.masked.as_slice())

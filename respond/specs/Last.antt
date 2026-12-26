@@ -34,6 +34,7 @@ is_kept Status.Incomplete = true
 is_kept _ = false
 
 abbrev pub broken : Fault → Status
+broken Fault.Form = Status.Failed (code_of Fault.Form) (message_of Fault.Form)
 broken fault = Status.Failed (ascii "server_error") (message_of fault)
 
 abbrev pub told_fault : Fault → List ℕ

@@ -21,9 +21,10 @@ from Rattle.schema.specs.Read use
     types_in, types_or_all, words_in, words_of
 from Rattle.schema.specs.Tree use AreProper, GoodProperties, IsNamed, Proper
 from Rattle.schema.specs.Words use ascii, escapes, written
+from Rattle.json.types use
+    Entry, Entry-list as Entries, Entry-list-cons, Entry-list-nil, Entry-list-view, Json, Json-list-view
 from Rattle.schema.types use
-    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
-    json-Json as Json, json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    bounds-Limits as Limits, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words,
     tree-Property as Property, tree-Property-list-back, tree-Property-list-view-back, tree-Schema as Schema
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
@@ -229,19 +230,19 @@ words-good types least most limits (some (Json.Bool _)) _ never = absurd (grind_
 words-good types least most limits (some (Json.Num _)) _ never = absurd (grind_qf only never)
 words-good types least most limits (some (Json.Str _)) _ never = absurd (grind_qf only never)
 words-good types least most limits (some (Json.Obj _)) _ never = absurd (grind_qf only never)
-words-good types least most limits (some (Json.Arr items)) words is = go (words_of types least most limits (json-Json-list-view items)) refl is
+words-good types least most limits (some (Json.Arr items)) words is = go (words_of types least most limits (Json-list-view items)) refl is
   where
-    go : (it : Option Words) → words_of types least most limits (json-Json-list-view items) ≡ it → and_then it (λ words. some (some words)) ≡ some words
+    go : (it : Option Words) → words_of types least most limits (Json-list-view items) ≡ it → and_then it (λ words. some (some words)) ≡ some words
         → MayGood words
     go none _ never = absurd (grind_qf only never)
     go (some it) found is =
         subst MayGood (same-some is)
-          (inside (is_empty (json-Json-list-view items) || ltb 4096 (length (json-Json-list-view items))) found)
+          (inside (is_empty (Json-list-view items) || ltb 4096 (length (Json-list-view items))) found)
       where
-        inside : (a : Bool) → cond a none (take_words types least most limits (some no_words) (json-Json-list-view items)) ≡ some it → GoodWords it
+        inside : (a : Bool) → cond a none (take_words types least most limits (some no_words) (Json-list-view items)) ≡ some it → GoodWords it
         inside true never = absurd (grind_qf only never)
         inside false is =
-            keeps-words types least most limits (json-Json-list-view items) no_words it
+            keeps-words types least most limits (Json-list-view items) no_words it
               ((λ _ _ never. absurd (grind_qf only never)), (λ _ _ never. absurd (grind_qf only never))) is
 
 written-long : (text : List ℕ) → ¬ (written text ≡ [])
@@ -429,11 +430,11 @@ required-in-fine (some (Json.Bool _)) = tt
 required-in-fine (some (Json.Num _)) = tt
 required-in-fine (some (Json.Str _)) = tt
 required-in-fine (some (Json.Obj _)) = tt
-required-in-fine (some (Json.Arr items)) = go (ltb 128 (length (json-Json-list-view items)))
+required-in-fine (some (Json.Arr items)) = go (ltb 128 (length (Json-list-view items)))
   where
-    go : (is : Bool) → MayFine (cond is none (required [] (json-Json-list-view items)))
+    go : (is : Bool) → MayFine (cond is none (required [] (Json-list-view items)))
     go true = tt
-    go false = required-fine [] (json-Json-list-view items) tt
+    go false = required-fine [] (Json-list-view items) tt
 
 names-part-good : (room : ℕ) (entries : List Entry) (names : List Property) (more : Bool) → GoodNamed names → MayNamed (names_part room entries names more)
 names-part-good room entries names more good = go (required_in (find (ascii "required") entries)) (required-in-fine (find (ascii "required") entries))
@@ -552,20 +553,20 @@ mutual
   read-proper (Json.Str _) _ = tt
   read-proper (Json.Arr _) _ = tt
   read-proper (Json.Obj entries) room =
-      go (types_in (find (ascii "type") (json-Entry-list-view entries))) (properties_in entries (room - 1)) (properties-in-proper entries (room - 1))
+      go (types_in (find (ascii "type") (Entry-list-view entries))) (properties_in entries (room - 1)) (properties-in-proper entries (room - 1))
         (items_in entries (room - 1)) (items-proper entries (room - 1))
     where
       go : (types : Option (Option Types)) (names : Option (List Property)) → MayAll names → (items : Option Schema) → MayProper items
-          → MayProper (made_with room (json-Entry-list-view entries) types names items)
+          → MayProper (made_with room (Entry-list-view entries) types names items)
       go none _ _ _ _ = tt
-      go (some types) names good items proper = inside (keys_fine types [] (json-Entry-list-view entries) && may_nest types room) names good items proper
+      go (some types) names good items proper = inside (keys_fine types [] (Entry-list-view entries) && may_nest types room) names good items proper
         where
           inside : (is : Bool) (names : Option (List Property)) → MayAll names → (items : Option Schema) → MayProper items
-              → MayProper (cond is (and_then names λ names. and_then items λ items. made room (json-Entry-list-view entries) types names items) none)
+              → MayProper (cond is (and_then names λ names. and_then items λ items. made room (Entry-list-view entries) types names items) none)
           inside false _ _ _ _ = tt
           inside true none _ _ _ = tt
           inside true (some _) _ none _ = tt
-          inside true (some names) good (some items) proper = made-good room (json-Entry-list-view entries) types names items good proper
+          inside true (some names) good (some items) proper = made-good room (Entry-list-view entries) types names items good proper
 
   properties-proper : (json : Json) (room : ℕ) → MayAll (properties json room)
   properties-proper Json.Null _ = tt
@@ -574,48 +575,48 @@ mutual
   properties-proper (Json.Str _) _ = tt
   properties-proper (Json.Arr _) _ = tt
   properties-proper (Json.Obj entries) room =
-      go (ltb 128 (length (json-Entry-list-view entries))) refl (names_fine [] (json-Entry-list-view entries)) refl (each entries room)
+      go (ltb 128 (length (Entry-list-view entries))) refl (names_fine [] (Entry-list-view entries)) refl (each entries room)
         (each-proper entries room)
     where
-      go : (many : Bool) → ltb 128 (length (json-Entry-list-view entries)) ≡ many → (fine : Bool) → names_fine [] (json-Entry-list-view entries) ≡ fine
-          → (names : Option (List Property)) → FromKeys names (json-Entry-list-view entries) → MayAll (cond (many || not fine) none names)
+      go : (many : Bool) → ltb 128 (length (Entry-list-view entries)) ≡ many → (fine : Bool) → names_fine [] (Entry-list-view entries) ≡ fine
+          → (names : Option (List Property)) → FromKeys names (Entry-list-view entries) → MayAll (cond (many || not fine) none names)
       go true _ _ _ _ _ = tt
       go false _ false _ _ _ = tt
       go false _ true _ none _ = tt
       go false few true fine (some names) (same, all, keys) =
-          ((let short : length (json-Entry-list-view entries) ≤ 128 = grind_qf only few in omega only (short, same),
+          ((let short : length (Entry-list-view entries) ≤ 128 = grind_qf only few in omega only (short, same),
               (λ i j name one other.
                 let (a, at-i) = keys i name one in
                 let (b, at-j) = keys j name other in
-                keys-apart [] (json-Entry-list-view entries) fine i j name a b at-i at-j),
+                keys-apart [] (Entry-list-view entries) fine i j name a b at-i at-j),
               (λ i name it.
                 let (value, at) = keys i name it in
-                let (is, _) = fine-key [] (json-Entry-list-view entries) fine i name value at in
+                let (is, _) = fine-key [] (Entry-list-view entries) fine i name value at in
                 grind_qf only is)),
             all)
 
-  each-proper : (entries : Entries) (room : ℕ) → FromKeys (each entries room) (json-Entry-list-view entries)
-  each-proper json-Entry-list-nil _ = (refl, tt, λ _ _ (_, _, never). absurd (grind_qf only never))
-  each-proper (json-Entry-list-cons (Entry.make name value) rest) room =
+  each-proper : (entries : Entries) (room : ℕ) → FromKeys (each entries room) (Entry-list-view entries)
+  each-proper Entry-list-nil _ = (refl, tt, λ _ _ (_, _, never). absurd (grind_qf only never))
+  each-proper (Entry-list-cons (Entry.make name value) rest) room =
       go (read value room) (read-proper value room) (each rest room) (each-proper rest room)
     where
-      go : (it : Option Schema) → MayProper it → (names : Option (List Property)) → FromKeys names (json-Entry-list-view rest)
-          → FromKeys (first_property name it names) (Entry.make name value ∷ json-Entry-list-view rest)
+      go : (it : Option Schema) → MayProper it → (names : Option (List Property)) → FromKeys names (Entry-list-view rest)
+          → FromKeys (first_property name it names) (Entry.make name value ∷ Entry-list-view rest)
       go none _ _ _ = tt
       go (some _) _ none _ = tt
       go (some schema) proper (some names) (same, all, keys) = (ap suc same, (proper, all), λ i it named. key i it named)
         where
           key : (i : ℕ) (it : List ℕ) → IsNamed (Property.make name false schema ∷ names) i it
-              → (found : Json) × (get_elem? (Entry.make name value ∷ json-Entry-list-view rest) i ≡ some (Entry.make it found))
+              → (found : Json) × (get_elem? (Entry.make name value ∷ Entry-list-view rest) i ≡ some (Entry.make it found))
           key zero it (_, _, is) = (value, let one : name ≡ it = grind_qf only is in ap (λ name. some (Entry.make name value)) one)
           key (suc i) it named = keys i it named
 
   properties-in-proper : (entries : Entries) (room : ℕ) → MayAll (properties_in entries room)
-  properties-in-proper json-Entry-list-nil _ = none-there
+  properties-in-proper Entry-list-nil _ = none-there
     where
       none-there : GoodNamed []
       none-there = ((omega, (λ _ _ _ (_, _, never) _. absurd (grind_qf only never)), (λ _ _ (_, _, never). absurd (grind_qf only never))), tt)
-  properties-in-proper (json-Entry-list-cons (Entry.make key value) rest) room =
+  properties-in-proper (Entry-list-cons (Entry.make key value) rest) room =
       go (text_eq key (ascii "properties")) (properties-proper value room) (properties-in-proper rest room)
     where
       go : (is : Bool) → MayAll (properties value room) → MayAll (properties_in rest room)
@@ -624,8 +625,8 @@ mutual
       go false _ it = it
 
   items-proper : (entries : Entries) (room : ℕ) → MayProper (items_in entries room)
-  items-proper json-Entry-list-nil _ = tt
-  items-proper (json-Entry-list-cons (Entry.make key value) rest) room =
+  items-proper Entry-list-nil _ = tt
+  items-proper (Entry-list-cons (Entry.make key value) rest) room =
       go (text_eq key (ascii "items")) (read-proper value room) (items-proper rest room)
     where
       go : (is : Bool) → MayProper (read value room) → MayProper (items_in rest room) → MayProper (cond is (read value room) (items_in rest room))

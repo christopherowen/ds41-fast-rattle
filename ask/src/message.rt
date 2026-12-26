@@ -3,8 +3,10 @@
 ghost {
     from Rattle.ask.specs use
         Below, all_of, armed, begun, content_of, is_truth, join, join_tool, join_user, message_of_item,
-        own_blocks, plain_message, reasoning_of, talk_of, thoughts_from, with_tools, with_tools_block
+        own_blocks, plain_message, reasoning_of, talk_of, thoughts_from, unformed, with_block, with_form, with_tools,
+        with_tools_block
 };
+ghost { from Rattle.ask.types use Format };
 ghost { from Rattle.json.specs use ascii };
 
 use crate::block::{blocks_of, list_in, push_all, text_or_empty, LEVELS};
@@ -329,6 +331,57 @@ pub fn with_tools(tools: Option<Block>, messages: Vec<Message>) -> Vec<Message>
             }
             None => out.push(message),
         }
+    }
+    out
+}
+
+/// A message without what it says about the form of the answer.
+#[total]
+fn unformed(message: Message) -> Message
+    ensures { result ≡ unformed message }
+{
+    let mut blocks = Vec::new();
+    for block in message.blocks {
+        if let Block::Format(_) = &block {
+            continue;
+        }
+        blocks.push(block);
+    }
+    Message { blocks, ..message }
+}
+
+/// A new system message that only says which form the answer has.
+#[total]
+fn form_message(form: Vec<u8>) -> Message
+    ensures { result ≡ with_block (Format form) (plain_message (ascii "system") []) }
+{
+    let mut blocks = Vec::new();
+    blocks.push(Block::Format(form));
+    plain_message(b"system", blocks)
+}
+
+/// The first message says at its end which form the answer has, and no other one says anything about it. If the first
+/// one isn't a system message, there is a new one before it.
+#[total]
+pub fn with_form(form: Option<&Vec<u8>>, messages: Vec<Message>) -> Vec<Message>
+    ensures { result ≡ with_form (elim form [ Some form ↦ Some form.now | None ↦ None ]) messages }
+{
+    let Some(form) = form else { return messages };
+    let mut out = Vec::new();
+    let mut form = Some(words(form));
+    for message in messages {
+        let mut message = unformed(message);
+        if let Some(form) = form.take() {
+            if is_same(&message.role, b"system") {
+                message.blocks.push(Block::Format(form));
+            } else {
+                out.push(form_message(form));
+            }
+        }
+        out.push(message);
+    }
+    if let Some(form) = form {
+        out.push(form_message(form));
     }
     out
 }

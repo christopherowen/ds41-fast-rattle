@@ -4,9 +4,10 @@ use Rattle.schema.crate.given as given
 use Rattle.schema.specs as specs
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.json.types use Entry, Entry-list-back, Json
 from Rattle.schema.types use
-    json-Entry as Entry, json-Entry-list-back, json-Json as Json, read-Kept as Kept, read-Types as Types, read-Words as Words,
-    tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
+    read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Property as Property, tree-Property-list-back,
+    tree-Schema as Schema
 from Rattle.grammar.types use node-Node as Node
 from Rattle.grammar.specs use names_from, reps
 from RattleOwnership.References use MutValue, RefValue
@@ -16,10 +17,6 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
 
-abbrev pub json-Json-impl-Drop-drop-size {𝓁} : given.json-Json-impl-Drop-drop-size-type {𝓁}
-json-Json-impl-Drop-drop-size = specs.size
-abbrev pub json-Entry-impl-Drop-drop-size {𝓁} : given.json-Entry-impl-Drop-drop-size-type {𝓁}
-json-Entry-impl-Drop-drop-size = specs.size_entry
 abbrev pub tree-Schema-impl-Drop-drop-size {𝓁} : given.tree-Schema-impl-Drop-drop-size-type {𝓁}
 tree-Schema-impl-Drop-drop-size = specs.size_schema
 abbrev pub tree-Property-impl-Drop-drop-size {𝓁} : given.tree-Property-impl-Drop-drop-size-type {𝓁}
@@ -127,8 +124,8 @@ read-properties-size value _ = specs.size value.now
 abbrev pub read-properties {𝓁} : given.read-properties-given {𝓁, _}
 read-properties = record {
   loop-entry = λ now.
-      (specs.joined now.names (specs.each (json-Entry-list-back now.entry-iterator) now.room) ≡ specs.each (json-Entry-list-back now.entries.now) now.room)
-      × (specs.size_entries (json-Entry-list-back now.entry-iterator) ≤ specs.size_entries (json-Entry-list-back now.entries.now));
+      (specs.joined now.names (specs.each (Entry-list-back now.entry-iterator) now.room) ≡ specs.each (Entry-list-back now.entries.now) now.room)
+      × (specs.size_entries (Entry-list-back now.entry-iterator) ≤ specs.size_entries (Entry-list-back now.entries.now));
 }
 
 abbrev pub table-names_from {𝓁} : given.table-names_from-given {𝓁, _}

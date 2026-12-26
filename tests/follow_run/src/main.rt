@@ -11,7 +11,7 @@ use masks::reduced::checked;
 use masks::session::{Decision, Session};
 use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
-use schema::json::{Entry, Json};
+use json::{Entry, Json};
 use serve::{Engine, Want};
 use std::io;
 use std::vec::Vec;

@@ -322,8 +322,8 @@ fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8
         return Ok(Task::Say(full(Kind::Text)));
     };
     let (echo, decoder) = echo_of(vocabulary, flags.echo, &tokens, text);
-    let aim = Aim { params, options, streams: flags.streams, tools: false, stops: chars_of(stops) };
-    let reads = Reads { thinks: false, usage: flags.usage, echo, decoder };
+    let aim = Aim { params, options, streams: flags.streams, tools: false, stops: chars_of(stops), form: None };
+    let reads = Reads { thinks: false, until: None, usage: flags.usage, echo, decoder };
     Ok(ask_for(Kind::Text, tokens, Vec::new(), aim, reads, most))
 }
 

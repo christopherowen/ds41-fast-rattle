@@ -2,9 +2,10 @@
 
 ghost { from Rattle.answers.specs use quoted, quoted_or_null };
 ghost { from Rattle.json.specs use written };
+ghost { from Rattle.schema.specs use IsForm };
 ghost {
     from Rattle.responses.specs use
-        chat_of, effort_said, if_there, number_said, read, says, text_said, want_with
+        chat_of, effort_said, form_wanted, if_there, number_said, read, says, text_said, want_with
 };
 
 use crate::fields::{ignored_in, wrong_request};
@@ -18,6 +19,7 @@ use ask::python::number_text;
 use ask::tool::picked_out;
 use json::write::to_json;
 use json::{Entry, Json};
+use schema::format::{for_response, Form};
 use std::vec::Vec;
 
 /// What a request wants. The values that the answer repeats are JSON already.
@@ -41,6 +43,10 @@ pub struct Want {
     pub top_p: Vec<u8>,
     pub choice: Vec<u8>,
     pub tools: Vec<u8>,
+    /// What the request says about the form of its answer.
+    pub format: Vec<u8>,
+    /// The form that its answer has to have, if any.
+    pub form: Option<Form>,
     /// What does nothing here, and what the model only gets as advice.
     pub ignored: Vec<Vec<u8>>,
     pub advisory: Vec<Vec<u8>>,
@@ -135,17 +141,39 @@ fn json_or(value: Option<&Json>, usual: &[u8]) -> Vec<u8>
     }
 }
 
+#[total]
+fn format_in(root: &Json) -> Option<&Json>
+    ensures {
+        elim result [ Some value ↦ Some value.now | None ↦ None ] ≡ specs.format_in root.now
+    }
+{
+    given(given(root, b"text")?, b"format")
+}
+
+/// The form that a request wants for its answer. There is nothing if it is wrong, and no form if any text is right.
+#[total]
+fn form_in(root: &Json) -> Option<Option<Form>>
+    ensures { IsForm (form_wanted root.now) result }
+{
+    match format_in(root) {
+        Some(format) => for_response(format),
+        None => Some(None),
+    }
+}
+
 /// `parse_request`: what a request wants, or the first thing that is wrong with it. `keeps` says that this server
 /// stores responses.
 #[total]
 pub fn read(root: Json, keeps: bool) -> Result<Want, Wrong>
-    ensures { result ≡ read root keeps }
+    ensures { (form : _) × IsForm (form_wanted root) form × (result ≡ read root keeps form) }
 {
-    if let Some(wrong) = wrong_request(&root, keeps) {
+    let form = form_in(&root);
+    if let Some(wrong) = wrong_request(&root, keeps, form.is_some()) {
         return Err(wrong);
     }
+    let form = form.unwrap_or(None);
     let tools = read_tools(given(&root, b"tools"))?;
-    let choice = read_choice(given(&root, b"tool_choice"), &tools)?;
+    let choice = read_choice(given(&root, b"tool_choice"), &tools, form.is_some())?;
     let mut ignored = ignored_in(&root);
     push_ignored(&mut ignored, &tools.list);
     let advisory = advised(&tools.list, &choice);
@@ -160,6 +188,7 @@ pub fn read(root: Json, keeps: bool) -> Result<Want, Wrong>
     let (temperature, top_p) = (number_said(given(&root, b"temperature")), number_said(given(&root, b"top_p")));
     let said = json_or(given(&root, b"tool_choice"), b"\"auto\"");
     let tools = to_json(&echo, false);
+    let format = json_or(format_in(&root), b"{\"type\":\"text\"}");
     let input = match root {
         Json::Obj(entries) => items_of(picked_out(b"input", entries).0),
         _ => Vec::new(),
@@ -179,6 +208,8 @@ pub fn read(root: Json, keeps: bool) -> Result<Want, Wrong>
         top_p,
         choice: said,
         tools,
+        format,
+        form,
         ignored,
         advisory,
     })

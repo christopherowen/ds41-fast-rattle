@@ -189,6 +189,10 @@ order_again (Order.Follow _ _ _) _ = refl
 order_again (Order.Look number high wide patches) _ = ap (Order.Look number high wide) (all_of patches)
 order_again (Order.Place _ _ _) _ = refl
 order_again (Order.Discard numbers) _ = ap Order.Discard (all_of numbers)
+order_again (Order.Mask rows words) _ =
+    let (first, rest) = list_again rows (list_words words) in
+    let second : read_list (list_rest (list_words rows ++ list_words words)) ≡ words = ap read_list rest ∙ all_of words in
+    grind only (first, second)
 
 -- ## Answers
 

@@ -207,9 +207,9 @@ text_asked vocabulary most flags options stops prompt params =
     let (echo, decoder) = echo_of vocabulary flags.echo prompt.tokens prompt.text in
     ask_for Kind.Text prompt.tokens []
       (record {
-        params = params; options = options; streams = flags.streams; tools = false; stops = chars_of stops;
+        params = params; options = options; streams = flags.streams; tools = false; stops = chars_of stops; form = None;
       })
-      (record { thinks = false; usage = flags.usage; echo = echo; decoder = decoder; })
+      (record { thinks = false; until = None; usage = flags.usage; echo = echo; decoder = decoder; })
       most
 
 abbrev pub text_aimed : Vocabulary → Json → (most : ℕ) → Result Params Fault → Or Task

@@ -5,7 +5,7 @@
 
 ghost {
     from Rattle.responses.specs use
-        advised, Agrees, chat_tool, choice_for, custom_names, custom_schema, echo_of, echoes, ignored_tools,
+        advised, no_force, Agrees, chat_tool, choice_for, custom_names, custom_schema, echo_of, echoes, ignored_tools,
         is_strict, kind_and_name, plain_entry, read_choice, read_tools, shown_description, shown_tools, text_entry,
         tool_of, without_strict
 };
@@ -270,12 +270,21 @@ fn choice_for(name: &[u8]) -> Json
     Json::Obj(out)
 }
 
-/// The second half of `parse_tools`: which tools the model should call.
+/// An answer that has to have a form can't be a call, so the client can't ask for both.
 #[total]
-pub fn read_choice(choice: Option<&Json>, tools: &Tools) -> Result<Choice, Wrong>
+fn no_force(how: &[u8]) -> Wrong
+    ensures { result ≡ no_force how.now }
+{
+    let message = joined(b"", how, b" tool_choice conflicts with constrained text.format (json_schema / json_object)");
+    wrong(Reason::Value, b"tool_choice", &message)
+}
+
+/// The second half of `parse_tools`: which tools the model should call. `formed` says that the answer has to have a form.
+#[total]
+pub fn read_choice(choice: Option<&Json>, tools: &Tools, formed: bool) -> Result<Choice, Wrong>
     requires { Agrees tools.now.list (entries tools.now.kinds) }
     ensures {
-        result ≡ read_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) tools.now.list
+        result ≡ read_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) tools.now.list formed
     }
 {
     let Some(choice) = choice else {
@@ -284,6 +293,9 @@ pub fn read_choice(choice: Option<&Json>, tools: &Tools) -> Result<Choice, Wrong
     match choice {
         Json::Str(text) => {
             let is_advice = is_same(text, b"required");
+            if is_advice && formed {
+                return Err(no_force(b"required"));
+            }
             if is_advice || is_same(text, b"auto") || is_same(text, b"none") {
                 return Ok(Choice { shown: Json::Str(words(text)), is_advice });
             }
@@ -294,6 +306,9 @@ pub fn read_choice(choice: Option<&Json>, tools: &Tools) -> Result<Choice, Wrong
             if !is_custom && !is_same(&kind, b"function") {
                 let message = joined(b"tool_choice type '", &kind, b"' is not supported");
                 return Err(wrong(Reason::Unsupported, b"tool_choice", &message));
+            }
+            if formed {
+                return Err(no_force(b"named"));
             }
             let name = text_or_empty(choice, b"name");
             let is_there = match tools.kinds.get(&name) {

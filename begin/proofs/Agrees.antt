@@ -12,7 +12,7 @@ from Rattle.begin.specs.Mover use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order, Sampling
 from Rattle.stage.specs use
-    ahead, each, forget, fresh, give, has_all, has_point, in_fork, is_half, is_whole, keep, known_of, lesser, many,
+    ahead, all_below, each, forget, fresh, give, has_all, has_point, in_fork, is_half, is_whole, keep, known_of, lesser, many,
     may_choose, is_shared, point_of, put, ran_of, replay, reset, restore_point, used, without
 from Rattle.stage.specs use start as start_stage
 from Rattle.stage.types use Half, Known, Point, Stage
@@ -210,6 +210,7 @@ agrees-put {slot} {world} {after} {stage} known small agrees others sure place r
         }
   ];
   distinct = agrees.distinct;
+  clear = agrees.clear;
   points = λ number.
     subst (λ checks. Same_point (checks number) (point_of number stage.points)) (sym others.checks)
       (agrees.points number);
@@ -267,6 +268,7 @@ forget-agrees number {world} {stage} some_there agrees =
       slots = λ slot below. let its = agrees.slots slot below in
         record { closed = its.closed; place = its.place; ready = its.ready };
       distinct = distinct-removed stage.points number agrees.distinct;
+      clear = agrees.clear;
       points = λ other. elim (same_or_not other number) [
         | inl same ↦ subst (λ other. Same_point (at number None world.checks other)
               (point_of other (without number stage.points))) (sym same)
@@ -350,6 +352,7 @@ mod _ {slot long number : ℕ} {world : World} {stage : Stage} (may : May (Order
           slots = λ slot below. let its = agrees.slots slot below in
             record { closed = its.closed; place = its.place; ready = its.ready };
           distinct = distinct-added stage.points one agrees.distinct free;
+          clear = agrees.clear;
           points = λ other. elim (same_or_not other number) [
             | inl same ↦ subst (λ other. Same_point (at number made world.checks other)
                   (point_of other (stage.points ++ [ one ]))) (sym same)
@@ -529,7 +532,7 @@ may-choose (one ∷ rest) {world} {stage} ((whole, tokens, has, count, ready), o
 
 used-agrees : {world : World} {stage : Stage} → Agrees world stage → Agrees world (used stage)
 used-agrees agrees = record {
-  size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points;
+  size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = refl;
   slots = λ slot below. let its = agrees.slots slot below in
     record { closed = its.closed; place = its.place; ready = its.ready };
 }
@@ -543,7 +546,8 @@ one-taken (Order.Reset slots) (_, may) agrees = resets-agree slots may (used-agr
 one-taken (Order.Replay slot from_ until) may agrees = replay-agrees may (used-agrees agrees)
 one-taken (Order.Ahead slot from_ told) may agrees = ahead-agrees may (used-agrees agrees)
 one-taken (Order.Choose slots) {world} {stage} may agrees =
-    if-so {after = world} (may-choose slots {stage = used stage} may (used-agrees agrees)) (used-agrees agrees)
+    let none_masked : all_below (length slots) stage.masked ≡ true = ap (all_below (length slots)) agrees.clear in
+    if-so {after = world} (conj (may-choose slots {stage = stage} may agrees) none_masked) (used-agrees agrees)
 one-taken (Order.Load _ _ _ _ _ _) never _ = absurd never
 one-taken (Order.Map _) never _ = absurd never
 one-taken (Order.Unmap _) never _ = absurd never
@@ -560,6 +564,7 @@ one-taken (Order.Follow _ _ _) never _ = absurd never
 one-taken (Order.Look _ _ _ _) never _ = absurd never
 one-taken (Order.Place _ _ _) never _ = absurd never
 one-taken (Order.Discard _) never _ = absurd never
+one-taken (Order.Mask _ _) never _ = absurd never
 
 -- All slots are fresh at the start, and `known_of` says the same of a slot that isn't there.
 all-fresh : (count slot : ℕ) → get_or (many count fresh) slot fresh ≡ fresh
@@ -571,7 +576,7 @@ all-fresh (suc count) (suc slot) = all-fresh count slot
 pub start-agrees : (most pages slab slabs : ℕ) {world : World} → Untouched world
     → Agrees world (start_stage most pages slab slabs)
 start-agrees most pages slab slabs {world} (each_slot, no_checks) = record {
-  size = refl; forked = refl; distinct = _;
+  size = refl; forked = refl; distinct = _; clear = refl;
   slots = λ slot _.
     let is = all-fresh 64 slot in
     let (empty, _, unready) = each_slot slot in

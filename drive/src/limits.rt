@@ -1,0 +1,144 @@
+//! Which rows of a pass give a token that has to follow a grammar, and the masks for them.
+//!
+//! In ds41-fast this is the first part of `install_step_grammar_masks` in `src/engine/12_step_tp4.cuh`.
+
+ghost { from Rattle.drive.specs.Limits use Masked, first_in, heads_in, limited_in, limited_rows, limits_whom, sessions_in };
+ghost { from Rattle.forms.specs use numbers };
+ghost { from native.List use length };
+ghost { from std.List use List, ◌++◌ };
+
+use forms::{Forms, Masks};
+use forwards::{DECODE, PROMPT_END};
+use lead::Span;
+use serve::{Engine, Part};
+use stage::LAYERS;
+use std::vec::Vec;
+
+/// A part of a pass that gives tokens of a request with a grammar.
+#[derive(Clone, Copy, Drop)]
+pub struct Limited {
+    /// The request.
+    pub id: u64,
+    /// The first of its rows that gives a token. One more follows for each draft.
+    pub row: u32,
+    /// Which part it is.
+    pub at: usize,
+}
+
+/// Those of a pass with these parts. Nothing if a part isn't there, or if there are more rows than any pass has.
+#[total]
+pub fn limited(forms: &Forms, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Vec<Limited>>
+    ensures { (all : _) → result ≡ Some all → all ≡ limited_in forms.now.all engine.now span.now parts.now which.now }
+{
+    let writes = span.kind == DECODE;
+    if !writes && !(span.kind == PROMPT_END && span.to == LAYERS) {
+        return Some(Vec::new());
+    }
+    let (mut all, mut row): (Vec<Limited>, u32) = (Vec::new(), 0);
+    for &at in which {
+        if at >= parts.len() || parts[at].slot >= engine.memory().count() {
+            return None;
+        }
+        let part = &parts[at];
+        let (first, heads) = (first_in(writes, part), heads_in(writes, part));
+        if heads > (4294967295 - row) as usize || first > (4294967295 - row) as usize {
+            return None;
+        }
+        if let Some(id) = whom(forms, engine, part) {
+            all.push(Limited { id, row: row + first as u32, at });
+        }
+        row += heads as u32;
+    }
+    Some(all)
+}
+
+/// Whose token comes after the text of this part, if it has a grammar.
+#[total]
+fn whom(forms: &Forms, engine: &Engine, part: &Part) -> Option<u64>
+    requires { part.now.slot < engine.now.memory.count }
+    ensures { result ≡ limits_whom forms.now.all engine.now part.now }
+{
+    if part.from as usize + part.tokens.len() != engine.text(part.slot).len() {
+        return None;
+    }
+    let job = engine.job(part.slot)?;
+    if forms.has(job.id) { Some(job.id) } else { None }
+}
+
+/// How many rows of the part may give a token.
+#[total]
+fn heads_in(writes: bool, part: &Part) -> usize
+    ensures { result ≡ heads_in writes part.now }
+{
+    if writes { part.tokens.len() + part.drafts.len() } else { 1 }
+}
+
+/// The first one that does.
+#[total]
+fn first_in(writes: bool, part: &Part) -> usize
+    ensures { result ≡ first_in writes part.now }
+{
+    if writes { less_one(part.tokens.len()) } else { 0 }
+}
+
+#[total]
+fn less_one(count: usize) -> usize
+    ensures { result ≡ count - 1 }
+{
+    if count == 0 { 0 } else { count - 1 }
+}
+
+/// Adds the masks for these parts. Nothing is right if it is false.
+#[total]
+pub fn add_masks(forms: &mut Forms, limited: &[Limited], parts: &[Part], masks: &mut Masks) -> bool
+    ensures {
+        result ≡ true
+        → (words : List ℕ) × (masks.new.rows ≡ masks.old.rows ++ limited_rows limited.now parts.now)
+            × (masks.new.words ≡ masks.old.words ++ words)
+            × Masked forms.old.vocabulary.words forms.old.vocabulary.end forms.old.width (sessions_in forms.old.all)
+                limited.now parts.now words
+    }
+    ensures sessions { (id : ℕ) → sessions_in forms.new.all id ≡ sessions_in forms.old.all id }
+    ensures same { (forms.new.vocabulary ≡ forms.old.vocabulary) × (forms.new.width ≡ forms.old.width) }
+{
+    let [one, rest @ ..] = limited else { return true };
+    if one.at >= parts.len() || !forms.has(one.id) {
+        return false;
+    }
+    let drafts = parts[one.at].drafts.as_slice();
+    if drafts.len() > (4294967295 - one.row) as usize {
+        return false;
+    }
+    forms.mask(one.id, drafts, one.row, masks);
+    add_masks(forms, rest, parts, masks)
+}
+
+/// Whether the mover has masks for just the rows that need one.
+#[total]
+pub fn are_masked(limited: &[Limited], parts: &[Part], masked: &[u32]) -> bool
+    ensures { result ≡ true → masked.now ≡ limited_rows limited.now parts.now }
+{
+    let [one, rest @ ..] = limited else { return masked.len() == 0 };
+    if one.at >= parts.len() {
+        return false;
+    }
+    match behind(one.row, parts[one.at].drafts.len() + 1, masked) {
+        Some(left) => are_masked(rest, parts, left),
+        None => false,
+    }
+}
+
+/// What comes after so many numbers, of which each is one more than the last.
+#[total]
+fn behind(first: u32, count: usize, all: &[u32]) -> Option<&[u32]>
+    ensures { (left : _) → result ≡ Some left → all.now ≡ numbers first count ++ left.now }
+{
+    if count == 0 {
+        return Some(all);
+    }
+    let [one, rest @ ..] = all else { return None };
+    if *one != first || first == 4294967295 {
+        return None;
+    }
+    behind(first + 1, count - 1, rest)
+}

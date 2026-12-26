@@ -11,10 +11,11 @@ from Rattle.grammar.types use node-Numbers as Numbers, node-Texts as Texts, rang
 from Rattle.schema.specs.Bounds use is_open, range_of, within
 from Rattle.schema.specs.Numbers use is_empty, is_whole, natural_of, read_number
 from Rattle.schema.specs.Words use ascii, characters, written
+from Rattle.json.types use
+    Entry, Entry-list as Entries, Entry-list-cons, Entry-list-nil, Entry-list-view, Json, Json-list-view
 from Rattle.schema.types use
-    bounds-Limits as Limits, json-Entry as Entry, json-Entry-list as Entries, json-Entry-list-cons, json-Entry-list-nil, json-Entry-list-view,
-    json-Json as Json, json-Json-list-view, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words, tree-Plain as Plain,
-    tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
+    bounds-Limits as Limits, number-Number as Number, read-Kept as Kept, read-Types as Types, read-Words as Words,
+    tree-Plain as Plain, tree-Property as Property, tree-Property-list-back, tree-Schema as Schema
 from RattleGenerated.Prelude use leb
 from native.Bool use eqb, ltb
 from native.List use length
@@ -118,7 +119,7 @@ add_types (some _) (_ ∷ _) = none
 abbrev pub types_of : Json → Option Types
 types_of (Json.Str name) = add_type no_types name
 types_of (Json.Arr items) =
-    cond (is_empty (json-Json-list-view items)) none (add_types (some no_types) (json-Json-list-view items))
+    cond (is_empty (Json-list-view items)) none (add_types (some no_types) (Json-list-view items))
 types_of _ = none
 
 abbrev pub just : Option Types → Option (Option Types)
@@ -161,7 +162,7 @@ required _ (_ ∷ _) = none
 abbrev pub required_in : Option Json → Option (List (List ℕ))
 required_in none = some []
 required_in (some (Json.Arr items)) =
-    cond (ltb 128 (length (json-Json-list-view items))) none (required [] (json-Json-list-view items))
+    cond (ltb 128 (length (Json-list-view items))) none (required [] (Json-list-view items))
 required_in (some _) = none
 
 abbrev pub open_in : Option Json → Option Bool
@@ -270,7 +271,7 @@ words_of types least most limits items =
 abbrev pub words_in : Types → (least : ℕ) → (most : Option ℕ) → Limits → Option Json → Option (Option Words)
 words_in _ _ _ _ none = some none
 words_in types least most limits (some (Json.Arr items)) =
-    and_then (words_of types least most limits (json-Json-list-view items)) λ words. some (some words)
+    and_then (words_of types least most limits (Json-list-view items)) λ words. some (some words)
 words_in _ _ _ _ (some _) = none
 
 -- ## All of it
@@ -341,25 +342,25 @@ abbrev mutual
   -- `room` is how many objects and lists may still be inside of each other, and one more. It is 0 if no value gets here.
   pub read : Json → (room : ℕ) → Option Schema
   read (Json.Obj entries) room =
-      made_with room (json-Entry-list-view entries) (types_in (find (ascii "type") (json-Entry-list-view entries)))
+      made_with room (Entry-list-view entries) (types_in (find (ascii "type") (Entry-list-view entries)))
         (properties_in entries (room - 1)) (items_in entries (room - 1))
   read _ _ = none
 
   pub properties : Json → (room : ℕ) → Option (List Property)
   properties (Json.Obj entries) room =
-      cond (ltb 128 (length (json-Entry-list-view entries)) || not (names_fine [] (json-Entry-list-view entries))) none (each entries room)
+      cond (ltb 128 (length (Entry-list-view entries)) || not (names_fine [] (Entry-list-view entries))) none (each entries room)
   properties _ _ = none
 
   pub each : Entries → (room : ℕ) → Option (List Property)
-  each json-Entry-list-nil _ = some []
-  each (json-Entry-list-cons (Entry.make name value) rest) room = first_property name (read value room) (each rest room)
+  each Entry-list-nil _ = some []
+  each (Entry-list-cons (Entry.make name value) rest) room = first_property name (read value room) (each rest room)
 
   pub properties_in : Entries → (room : ℕ) → Option (List Property)
-  properties_in json-Entry-list-nil _ = some []
-  properties_in (json-Entry-list-cons (Entry.make key value) rest) room =
+  properties_in Entry-list-nil _ = some []
+  properties_in (Entry-list-cons (Entry.make key value) rest) room =
       cond (text_eq key (ascii "properties")) (properties value room) (properties_in rest room)
 
   pub items_in : Entries → (room : ℕ) → Option Schema
-  items_in json-Entry-list-nil _ = some Schema.Any
-  items_in (json-Entry-list-cons (Entry.make key value) rest) room =
+  items_in Entry-list-nil _ = some Schema.Any
+  items_in (Entry-list-cons (Entry.make key value) rest) room =
       cond (text_eq key (ascii "items")) (read value room) (items_in rest room)

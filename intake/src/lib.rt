@@ -2,9 +2,10 @@
 //!
 //! `read` finds the thing that a request is for, reads its JSON and checks its fields. Then there is an answer at once,
 //! or a request for the engine. A conversation stops halfway: its pictures have to be read before the prompt has its
-//! tokens (`Draft::settle`). Later a form for the answer can wait there too.
+//! tokens (`Draft::settle`).
 //!
-//! Until then `response_format` is only told to the model, as the original does unless `DS41_JSON_SCHEMA` is 1.
+//! `response_format` and `text.format` can ask for a form of the answer. Then the engine holds the model to it, as the
+//! original does if `DS41_JSON_SCHEMA` is 1.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -28,6 +29,7 @@ use json::{Json, Wrong};
 use refuse::{fine, nowhere, open_wrong, other_wrong};
 use responses::want::Want;
 use route::{find, Route};
+use schema::format::Form;
 use std::vec::Vec;
 use stored::Order;
 use tokens::decode::Decoder;
@@ -44,6 +46,8 @@ pub struct Aim {
     pub tools: bool,
     /// Texts that end the answer.
     pub stops: Vec<Vec<char>>,
+    /// The form that the answer has to have, if any.
+    pub form: Option<Form>,
 }
 
 /// What the prompt means for reading the answer.
@@ -51,6 +55,8 @@ pub struct Aim {
 pub struct Reads {
     /// The prompt already began the thinking.
     pub thinks: bool,
+    /// Then the token that ends the thinking. The answer comes after it.
+    pub until: Option<u32>,
     pub usage: bool,
     pub echo: Vec<char>,
     pub decoder: Decoder,
@@ -127,6 +133,10 @@ pub struct Asking {
     pub params: Params,
     pub options: Options,
     pub wish: Wanted,
+    /// The form that the answer has to have, if any.
+    pub form: Option<Form>,
+    /// The answer comes after this token. Without one, all that the model says is the answer.
+    pub until: Option<u32>,
     ghost short: { length prompt + most < 2 ^ 32 },
 }
 

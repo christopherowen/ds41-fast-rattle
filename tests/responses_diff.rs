@@ -13,7 +13,7 @@
 #[cfg(test)]
 mod compares {
     use super::*;
-    use crate::requests::Random;
+    use crate::requests::{is_wrong_form, Random};
     use crate::talks::{body, item};
     use std::collections::HashMap;
     use std::ffi::{c_int, c_uchar};
@@ -240,7 +240,11 @@ mod compares {
                 return if wanted == said { Ok("broken pictures") } else { Err(format!("{wanted}\n{said}")) };
             }
             Theirs::Says(said) => {
-                let same = code == 0 && reader.frame() == said.as_bytes();
+                let ours = if code == 0 { reader.frame() } else { b"" };
+                if is_wrong_form(&String::from_utf8_lossy(ours), &said) {
+                    return Ok("wrong forms");
+                }
+                let same = ours == said.as_bytes();
                 let kind = if said.contains("previous_response_id") { "refused for earlier items" } else { "refused" };
                 return if same { Ok(kind) } else { Err(said) };
             }
@@ -292,6 +296,9 @@ mod compares {
         put_text(&mut out, &request.tools.to_json_string());
         put_texts(&mut out, request.ignored.iter());
         put_texts(&mut out, request.advisory.iter());
+        put_text(&mut out, &request.text_format.to_json_string());
+        // What the model is told of the schema. `schema_diff.rs` compares what it allows.
+        put_optional(&mut out, &request.compiled_schema.as_ref().map(|schema| schema.prompt_repr().to_string()));
         let read = reader.0;
         if !read.starts_with(&out) {
             return Err(format!("request: {}", String::from_utf8_lossy(&out)));
@@ -308,6 +315,7 @@ mod compares {
             return Err(format!("fields: {theirs:?}\n  and not {ours:?}"));
         }
         Ok(match (talk.images.len(), earlier.len()) {
+            _ if request.compiled_schema.is_some() => "read with a schema",
             (0, 0) => "read",
             (0, _) => "read with earlier items",
             _ => "read with pictures",
@@ -365,6 +373,7 @@ mod compares {
 
     #[test]
     fn compares() {
+        let _on = json_schema::TestJsonSchemaGuard::set(true);
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
         let (count, mut random) = (number("COUNT"), Random(number("SEED")));
         let (r, program) = (&mut random, std::env::var("PROGRAM").unwrap());

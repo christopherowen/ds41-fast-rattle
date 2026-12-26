@@ -6,7 +6,6 @@
 pub mod bounds;
 pub mod compile;
 pub mod format;
-pub mod json;
 pub mod number;
 pub mod read;
 mod table;

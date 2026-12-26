@@ -1,0 +1,97 @@
+-- Which rows of a pass give a token that has to follow a grammar, and what the masks for them are.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Rattle.accept.types use Reason
+from Rattle.drive.types use limits-Limited as Limited, request-End as End, request-News as News
+from Rattle.forms.specs use Limits, all_masks, kept, numbers, session_of, told
+from Rattle.forms.types use Form, End as FormEnd
+from Rattle.lead.specs use nobody
+from Rattle.lead.types use Span
+from Rattle.masks.types use session-Session as Session
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Answer, Engine, Part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- Where the answer of each request is.
+abbrev pub sessions_in : List Form → (id : ℕ) → Option Session
+sessions_in all id = session_of id all
+
+abbrev pub has_one : Option Session → Bool
+has_one None = false
+has_one (Some _) = true
+
+-- Whose token comes after the text of this part, if it has a grammar. Nobody's comes if the text of the slot goes on.
+abbrev pub limits_whom : List Form → Engine → Part → Option ℕ
+limits_whom forms engine part =
+    cond (eqb (part.from + length part.tokens) (length (text_of part.slot engine)))
+      (elim (job_of part.slot engine) [ None ↦ None | Some job ↦ cond (has_one (session_of job.id forms)) (Some job.id) None ])
+      None
+
+-- How many rows of a part may give a token, and which one is the first that does. If slots write, each row may.
+abbrev pub heads_in : (writes : Bool) → Part → ℕ
+heads_in writes part = cond writes (length part.tokens + length part.drafts) 1
+
+abbrev pub first_in : (writes : Bool) → Part → ℕ
+first_in writes part = cond writes (length part.tokens - 1) 0
+
+abbrev pub limited_from : List Form → Engine → (writes : Bool) → List Part → (which : List ℕ) → (row : ℕ) → List Limited
+limited_from _ _ _ _ [] _ = []
+limited_from forms engine writes parts (at ∷ rest) row =
+    let part = get_or parts at nobody in
+    let later = limited_from forms engine writes parts rest (row + heads_in writes part) in
+    elim (limits_whom forms engine part) [
+      | None ↦ later
+      | Some id ↦ record { id = id; row = row + first_in writes part; at = at } ∷ later
+    ]
+
+-- Whether any row of a pass gives a token.
+abbrev pub with_heads : Span → Bool
+with_heads span = eqb span.kind 1 && eqb span.to 40
+
+-- The parts of a pass that give a token of a request with a grammar.
+abbrev pub limited_in : List Form → Engine → Span → List Part → (which : List ℕ) → List Limited
+limited_in forms engine span parts which =
+    cond (eqb span.kind 2) (limited_from forms engine true parts which 0)
+      (cond (with_heads span) (limited_from forms engine false parts which 0) [])
+
+-- Their rows that do.
+abbrev pub limited_rows : List Limited → List Part → List ℕ
+limited_rows [] _ = []
+limited_rows (one ∷ rest) parts =
+    numbers one.row (length (get_or parts one.at nobody).drafts + 1) ++ limited_rows rest parts
+
+-- For each of these parts there are the masks for the token after its text, and after each of its drafts.
+abbrev pub Masked : (words : List (List ℕ)) → (end width : ℕ) → (sessions : ℕ → Option Session) → List Limited → List Part
+    → (masks : List ℕ) → Type 0
+Masked _ _ _ _ [] _ masks = masks ≡ []
+Masked words end width sessions (one ∷ rest) parts masks =
+    (session : Session) × (mine : List (List ℕ)) × (later : List ℕ) × (sessions one.id ≡ Some session)
+      × Limits words end width session (get_or parts one.at nobody).drafts mine
+      × (masks ≡ all_masks mine ++ later) × Masked words end width sessions rest parts later
+
+-- ## What comes back
+
+abbrev pub end_as : Option FormEnd → Option End
+end_as None = None
+end_as (Some FormEnd.Stop) = Some End.Stop
+end_as (Some FormEnd.Length) = Some End.Length
+end_as (Some FormEnd.Fault) = Some End.Fault
+end_as (Some FormEnd.Stuck) = Some End.Stuck
+
+-- What these requests get, one after the other: just what `told` lets through, and `told` begins where the last one ended.
+abbrev pub Heard : (words : List (List ℕ)) → (end : ℕ) → (before after : ℕ → Option Session) → List Answer → List News → Type 0
+Heard _ _ before after [] news = (news ≡ []) × ((id : ℕ) → after id ≡ before id)
+Heard words end before after (answer ∷ rest) news =
+    let it = told words end (before answer.id) answer.tokens answer.reason in
+    (one : News) × (later : List News) × (next : ℕ → Option Session) × (news ≡ one ∷ later)
+      × ((one.id ≡ answer.id) × (one.tokens ≡ it.tokens) × (one.end ≡ end_as it.end))
+      × (next answer.id ≡ kept words end (before answer.id) answer.tokens answer.reason)
+      × ((other : ℕ) → other ≢ answer.id → next other ≡ before other)
+      × Heard words end next after rest later

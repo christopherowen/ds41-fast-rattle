@@ -158,7 +158,8 @@ fn some_news(input: &[u8], at: &mut usize) -> News {
         2 => Some(End::Length),
         3 => Some(End::Cancelled),
         4 => Some(End::Refused),
-        _ => Some(End::Fault),
+        5 => Some(End::Fault),
+        _ => Some(End::Stuck),
     };
     let cached = next(input, at);
     let mut tokens = Vec::new();
@@ -350,7 +351,7 @@ fn client(game: &mut Game, key: u64) -> Option<&mut Client> {
 }
 
 fn put_request(request: Request, output: &mut Vec<u8>) {
-    let Request { prompt, most, stop, sample, .. } = request;
+    let Request { prompt, most, stop, sample, held, .. } = request;
     put(1, output);
     put(small(prompt.len()), output);
     for &token in &prompt {
@@ -362,6 +363,17 @@ fn put_request(request: Request, output: &mut Vec<u8>) {
     put(sample.temperature, output);
     put(sample.top_p, output);
     put(sample.top_k, output);
+    let until = match held {
+        None => {
+            put(0, output);
+            None
+        }
+        Some(held) => {
+            put(if held.until.is_none() { 1 } else { 2 }, output);
+            held.until
+        }
+    };
+    put(until.unwrap_or(0), output);
 }
 
 fn put_text(text: &[u8], output: &mut Vec<u8>) {

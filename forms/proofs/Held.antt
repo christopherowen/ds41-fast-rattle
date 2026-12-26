@@ -1,0 +1,72 @@
+-- Who has a grammar after some went and some came.
+from RattleGenerated.Prelude use ThisTarget
+mod Held {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.forms.specs use Right, form_of, session_of, without
+from Rattle.forms.types use Form
+from Rattle.masks.specs use SeenRight
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub gone : (id : ℕ) (all : List Form) → form_of id (without id all) ≡ None
+gone id [] = refl
+gone id (form ∷ rest) = go (eqb form.id id) refl (gone id rest)
+  where
+    go : (it : Bool) → it ≡ eqb form.id id → form_of id (without id rest) ≡ None → form_of id (cond it (without id rest) (form ∷ without id rest)) ≡ None
+    go true _ later = later
+    go false other later = grind only (other, later)
+
+pub others-stay : (id other : ℕ) (all : List Form) → other ≢ id → form_of other (without id all) ≡ form_of other all
+others-stay id other [] _ = refl
+others-stay id other (form ∷ rest) apart = go (eqb form.id id) refl (others-stay id other rest apart)
+  where
+    go : (it : Bool) → it ≡ eqb form.id id → form_of other (without id rest) ≡ form_of other rest
+        → form_of other (cond it (without id rest) (form ∷ without id rest)) ≡ cond (eqb form.id other) (Some form) (form_of other rest)
+    go true same later = grind (same, apart, later)
+    go false _ later = grind only (later)
+
+pub added : (id : ℕ) (all : List Form) (last : Form)
+    → form_of id (all ++ [ last ]) ≡ elim (form_of id all) [ None ↦ cond (eqb last.id id) (Some last) None | Some form ↦ Some form ]
+added id [] last = refl
+added id (form ∷ rest) last = go (eqb form.id id) (added id rest last)
+  where
+    go : (it : Bool) → form_of id (rest ++ [ last ]) ≡ elim (form_of id rest) [ None ↦ cond (eqb last.id id) (Some last) None | Some form ↦ Some form ]
+        → cond it (Some form) (form_of id (rest ++ [ last ]))
+        ≡ elim (cond it (Some form) (form_of id rest)) [ None ↦ cond (eqb last.id id) (Some last) None | Some form ↦ Some form ]
+    go true _ = refl
+    go false later = later
+
+pub right-more : (words : List (List ℕ)) (end : ℕ) (all : List Form) (last : Form) → Right words end all
+    → SeenRight last.session.grammar words end last.seen → Right words end (all ++ [ last ])
+right-more words end [] last _ right = (right, tt)
+right-more words end (form ∷ rest) last all right = (all.0, right-more words end rest last all.1 right)
+
+-- A request that has gone and come again with the same session, or that wasn't there.
+pub same-sessions : (id other : ℕ) (all : List Form) (form last : Form) → form_of id all ≡ Some form → last.id ≡ id
+    → last.session ≡ form.session → session_of other (without id all ++ [ last ]) ≡ session_of other all
+same-sessions id other all form last there number session = go (eqb other id) refl
+  where
+    go : (it : Bool) → it ≡ eqb other id → session_of other (without id all ++ [ last ]) ≡ session_of other all
+    go true same = grind (same, there, number, session, gone id all, added id (without id all) last)
+    go false apart = grind (apart, number, others-stay id other all (grind (apart)), added other (without id all) last)
+
+pub none-gone : (id other : ℕ) (all : List Form) → form_of id all ≡ None → session_of other (without id all) ≡ session_of other all
+none-gone id other all none = go (eqb other id) refl
+  where
+    go : (it : Bool) → it ≡ eqb other id → session_of other (without id all) ≡ session_of other all
+    go true same = grind (same, none, gone id all)
+    go false apart = grind (apart, others-stay id other all (grind (apart)))
+
+-- ## One request after the other
+
+pub goes-out : (id : ℕ) (form : Form) (later : List Form) → form.id ≡ id
+    → (without id (form ∷ later) ≡ without id later) × (form_of id (form ∷ later) ≡ Some form)
+goes-out id form later same = grind (same)
+
+pub stays-in : (id : ℕ) (form : Form) (later : List Form) → (form.id ≡ id → ⊥)
+    → (without id (form ∷ later) ≡ form ∷ without id later) × (form_of id (form ∷ later) ≡ form_of id later)
+stays-in id form later other = grind (other)

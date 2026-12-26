@@ -65,25 +65,25 @@ slots-length rules engine (part ∷ rest) alone slots =
 
 pub books-impl-Books-land-ran-orders-requires-clause-inside : goal.books-impl-Books-land-ran-orders-requires-clause-inside-goal
 books-impl-Books-land-ran-orders-requires-clause-inside it at part is =
-    let same = it.as_slice-7.ensures.value ∙ it.copy_parts-parts.ensures.value in
+    let same = it.as_slice-9.ensures.value ∙ it.copy_parts-parts.ensures.value in
     let (there, few) = it.parts.ensures.inside at part (sym (ap (λ parts. get_elem? parts at) same) ∙ is) in
-    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value
-      ∙ it.take-stepper.ensures.passed.same_size.0 in
+    let count = ap (λ (engine : Engine). engine.memory.count) it.engine-3.ensures.value ∙ it.tell.ensures.size
+      ∙ ap (λ (books : Books). books.settings.slots) it.tell.ensures.same ∙ sym it.requires.size in
     (omega only (there, count), omega only few)
 
 pub books-impl-Books-land-invariant_of-self : goal.books-impl-Books-land-invariant_of-self-goal
 books-impl-Books-land-invariant_of-self it =
     let goes = it.ran-orders.ensures.goes_by in
-    let old = it.args.self.old in
-    let slots = it.ranges.self-invariant.sizes in
+    let old = it.borrow-tell-3.new in
+    let slots = it.ranges-returned-self.self-invariant.sizes in
     record {
       sizes = goes.sweeps.0
-        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-7.result.now it.as_slice-8.result.now old.pasts.slots ∙ slots;
-      limited = it.ranges.self-invariant.limited;
-      bounded = it.ranges.self-invariant.bounded;
-      some = it.ranges.self-invariant.some;
-      right = it.ranges.self-invariant.right;
-      known = it.ranges.self-invariant.known;
+        ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-9.result.now it.as_slice-10.result.now old.pasts.slots ∙ slots;
+      limited = it.ranges-returned-self.self-invariant.limited;
+      bounded = it.ranges-returned-self.self-invariant.bounded;
+      some = it.ranges-returned-self.self-invariant.some;
+      right = it.ranges-returned-self.self-invariant.right;
+      known = it.ranges-returned-self.self-invariant.known;
     }
 
 -- The same after the parked slots that are too many were emptied.
@@ -96,39 +96,39 @@ limits_of books = length books.limits ≡ books.settings.slots
 pub books-impl-Books-land-invariant_of-self-2 : goal.books-impl-Books-land-invariant_of-self-2-goal
 books-impl-Books-land-invariant_of-self-2 it =
     let goes = it.ran-orders.ensures.goes_by in
-    let old = it.args.self.old in
-    let slots = it.ranges.self-invariant.sizes in
+    let old = it.borrow-tell-3.new in
+    let slots = it.ranges-returned-self.self-invariant.sizes in
     let Bounded : Books → Type 0 = λ books. (books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31) in
     let Some_pages : Books → Type 0 = λ books. 0 < books.settings.slab in
     elim it.if-len-gt0-2.branch [
       | inl way ↦ record {
-          sizes = subst sizes_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.sizes;
-          limited = subst limits_of (sym way.self-is) way.ranges-returned-self-2.self-invariant.limited;
-          bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-2.self-invariant.bounded;
-          some = subst Some_pages (sym way.self-is) way.ranges-returned-self-2.self-invariant.some;
-          right = it.loop-answer.invariant;
+          sizes = subst sizes_of (sym way.self-is) way.ranges-returned-self-3.self-invariant.sizes;
+          limited = subst limits_of (sym way.self-is) way.ranges-returned-self-3.self-invariant.limited;
+          bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-3.self-invariant.bounded;
+          some = subst Some_pages (sym way.self-is) way.ranges-returned-self-3.self-invariant.some;
+          right = it.loop-one.invariant;
           known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
-            way.ranges-returned-self-2.self-invariant.known;
+            way.ranges-returned-self-3.self-invariant.known;
         }
       | inr way ↦
           let same = it.blame.ensures.same in
           record {
             sizes = subst sizes_of (sym way.self-is)
               (ap length it.blame.ensures.slots ∙ goes.sweeps.0
-                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-7.result.now it.as_slice-8.result.now old.pasts.slots
+                ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-9.result.now it.as_slice-10.result.now old.pasts.slots
                 ∙ slots ∙ sym (ap (λ (settings : Settings). settings.slots) same));
             limited = subst limits_of (sym way.self-is)
-              (ap length it.blame.ensures.limits ∙ it.ranges.self-invariant.limited
+              (ap length it.blame.ensures.limits ∙ it.ranges-returned-self.self-invariant.limited
                 ∙ sym (ap (λ (settings : Settings). settings.slots) same));
             bounded = subst Bounded (sym way.self-is)
               (subst (λ (settings : Settings). (settings.slots ≤ 64) × (settings.pages < 2 ^ 31)) (sym same)
-                it.ranges.self-invariant.bounded);
+                it.ranges-returned-self.self-invariant.bounded);
             some = subst Some_pages (sym way.self-is)
-              (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges.self-invariant.some);
-            right = it.loop-answer.invariant;
+              (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges-returned-self.self-invariant.some);
+            right = it.loop-one.invariant;
             known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
               (subst (Sized it.borrow-blame.new.others) (sym (ap (λ (settings : Settings). settings.slots) same))
-                (subst (λ others. Sized others old.settings.slots) (sym it.blame.ensures.others) it.ranges.self-invariant.known));
+                (subst (λ others. Sized others old.settings.slots) (sym it.blame.ensures.others) it.ranges-returned-self.self-invariant.known));
           }
     ]
 

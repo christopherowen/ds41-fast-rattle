@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, spans_in
+from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
 from Rattle.drive.crate.proofs.Owed use SoFar
@@ -248,4 +249,25 @@ abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
 writing-that_write = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.parts.now; }
 
 abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}
-books-impl-Books-land = record { loop-answer = λ now. Right now.self.old.guesses; }
+books-impl-Books-land = record { loop-one = λ now. Right now.self.old.guesses; }
+
+-- ## Grammars
+
+abbrev pub books-impl-Books-tell-size {𝓁} : given.books-impl-Books-tell-size-type {𝓁}
+books-impl-Books-tell-size self stepper parts answers told = length answers.now
+
+abbrev pub limits-add_masks-size {𝓁} : given.limits-add_masks-size-type {𝓁}
+limits-add_masks-size forms limited parts masks = length limited.now
+
+abbrev pub limits-are_masked-size {𝓁} : given.limits-are_masked-size-type {𝓁}
+limits-are_masked-size limited parts masked = length limited.now
+
+abbrev pub limits-behind-size {𝓁} : given.limits-behind-size-type {𝓁}
+limits-behind-size first count all = count
+
+abbrev pub limits-limited {𝓁} : given.limits-limited-given {𝓁, _}
+limits-limited = record {
+  loop-at = λ now.
+      now.all ++ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.at-iterator now.row
+        ≡ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.which.now 0;
+}

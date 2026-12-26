@@ -1,0 +1,309 @@
+//! The requests whose answers have to follow a grammar, and where each is in its answer.
+//!
+//! Before a pass such a request gets masks: one for the token after its text, and one for the token after each of its
+//! drafts. The GPU then only chooses among the tokens that may come. But nothing here trusts it. Whatever token comes
+//! back goes through the grammar before the client gets it, and one that may not come ends the request without it. So a
+//! client only ever has the beginning of a right text, and all of one if the request ends with `End::Stop`. That is
+//! `right` of `Forms::heard`.
+//!
+//! In ds41-fast this is `StepGrammar` and the calls of `advance_committed` in `src/engine/12_step_tp4.cuh`. There a pass
+//! also checks the drafts that the grammar forbids, and here `fitting` leaves them out. The tokens are the same.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.forms.specs use
+        IsRight, Limits, Right, all_masks, fresh, form_of, goes, kept, more, numbers, session_of, told, without
+};
+ghost { from Rattle.masks.specs use SeenRight, fitting };
+ghost { from native.List use length };
+ghost { from std.List use ◌++◌, ◌∷◌ };
+
+use accept::Reason;
+use grammar::node::Grammar;
+use masks::row::only;
+use masks::seen::Seen;
+use masks::session::{Advance, Session};
+use masks::vocabulary::Vocabulary;
+use std::mem;
+use std::vec::Vec;
+
+/// The answer of one request.
+#[derive(Drop)]
+pub struct Form {
+    pub id: u64,
+    pub session: Session,
+    pub seen: Seen,
+}
+
+#[derive(Drop)]
+pub struct Forms {
+    pub vocabulary: Vocabulary,
+    /// The words of a mask.
+    pub width: usize,
+    pub all: Vec<Form>,
+    ghost right: { Right vocabulary.words vocabulary.end all },
+}
+
+/// Why a request gets no more tokens.
+#[derive(Clone, Copy, Drop)]
+pub enum End {
+    /// The token that ends its text has come, or its grammar has all of it.
+    Stop,
+    /// It has as many tokens as it may get.
+    Length,
+    /// A row gave numbers that aren't any.
+    Fault,
+    /// Its grammar can't go on: the token may not come, or nothing may come after it.
+    Stuck,
+}
+
+/// What a client gets.
+#[derive(Drop)]
+pub struct Told {
+    pub tokens: Vec<u32>,
+    pub end: Option<End>,
+}
+
+/// The masks of a pass, one after the other, and the row that each is for.
+#[derive(Drop)]
+pub struct Masks {
+    pub rows: Vec<u32>,
+    pub words: Vec<u32>,
+}
+
+impl Forms {
+    #[total]
+    pub fn new(vocabulary: Vocabulary, width: usize) -> Forms
+        ensures { (result.vocabulary ≡ vocabulary) × (result.width ≡ width) × (result.all ≡ []) }
+    {
+        Forms { vocabulary, width, all: Vec::new() }
+    }
+
+    /// The answer of this request has to follow the grammar from now on, or once the token `until` has come.
+    #[total]
+    pub fn begins(&mut self, id: u64, grammar: Grammar, until: Option<u32>)
+        ensures {
+            self.new.all ≡ without id self.old.all ++ fresh id grammar until ∷ []
+        }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        self.take(id);
+        self.all.push(Form { id, session: Session::new(grammar, until), seen: Seen::new() });
+    }
+
+    /// Takes a request out, if it has a grammar.
+    #[total]
+    fn take(&mut self, id: u64) -> Option<Form>
+        ensures { (self.new.all ≡ without id self.old.all) × (result ≡ form_of id self.old.all) }
+        ensures right { (form : _) → result ≡ Some form → SeenRight form.session.grammar self.old.vocabulary.words self.old.vocabulary.end form.seen }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        let mut found = None;
+        let mut rest = Vec::new();
+        for form in mem::replace(&mut self.all, Vec::new()) {
+            if form.id != id {
+                rest.push(form);
+            } else if let None = found {
+                found = Some(form);
+            }
+        }
+        self.all = rest;
+        found
+    }
+
+    /// The request has ended.
+    #[total]
+    pub fn ends(&mut self, id: u64)
+        ensures { self.new.all ≡ without id self.old.all }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        self.take(id);
+    }
+
+    #[total]
+    fn find(&self, id: u64) -> Option<&Form>
+        ensures { form_of id self.now.all ≡ elim result [ None ↦ None | Some form ↦ Some form.now ] }
+    {
+        for form in self.all.as_slice() {
+            if form.id == id {
+                return Some(form);
+            }
+        }
+        None
+    }
+
+    /// Whether the request has a grammar.
+    #[total]
+    pub fn has(&self, id: u64) -> bool
+        ensures { result ≡ elim (session_of id self.now.all) [ None ↦ false | Some _ ↦ true ] }
+    {
+        if let Some(_) = self.find(id) { true } else { false }
+    }
+
+    /// How many of these drafts may come one after the other, without one that has all of the text. The others are of
+    /// no use: the mask before them forbids them, or no token comes after them.
+    #[total]
+    pub fn fitting(&self, id: u64, drafts: &[u32]) -> usize
+        ensures {
+            result ≡ elim (session_of id self.now.all) [
+                None ↦ length drafts.now
+              | Some session ↦ fitting self.now.vocabulary.words self.now.vocabulary.end session session.state drafts.now
+            ]
+        }
+    {
+        match self.find(id) {
+            None => drafts.len(),
+            Some(form) => form.session.fitting(&self.vocabulary, drafts),
+        }
+    }
+
+    /// Adds the masks of a request to those of a pass. The first one is for the token after its text, and belongs to
+    /// this row. Those for the tokens after its drafts are for the rows behind it.
+    #[total]
+    pub fn mask(&mut self, id: u64, drafts: &[u32], row: u32, masks: &mut Masks)
+        requires few { row + length drafts.now < 2 ^ 32 }
+        ensures {
+            elim (session_of id self.old.all) [
+              | None ↦ masks.new ≡ masks.old
+              | Some session ↦
+                  (mine : _) × Limits self.old.vocabulary.words self.old.vocabulary.end self.old.width session drafts.now mine
+                    × (masks.new.rows ≡ masks.old.rows ++ numbers row (length drafts.now + 1))
+                    × (masks.new.words ≡ masks.old.words ++ all_masks mine)
+            ]
+        }
+        ensures sessions { (other : ℕ) → session_of other self.new.all ≡ session_of other self.old.all }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        let Some(form) = self.take(id) else { return };
+        let Form { id: _, session, seen } = form;
+        let mut seen = seen;
+        let rows = session.rows(&self.vocabulary, &mut seen, drafts, self.width);
+        let count = drafts.len() + 1;
+        let mut at = 0;
+        while at < count {
+            masks.rows.push(row + at as u32);
+            match mask_at(&rows, at) {
+                Some(mask) => masks.words.extend_from_copies(mask),
+                // Nothing may come. The end isn't right here either, so the request will end without a token.
+                None => masks.words.extend_from_copies(only(self.vocabulary.end() as usize, self.width).as_slice()),
+            }
+            at += 1;
+        }
+        self.all.push(Form { id, session, seen });
+    }
+
+    /// These tokens have come for a request, and `reason` says why it gets no more, if that is so. This is what its client
+    /// gets of them. A request that ends is forgotten.
+    #[total]
+    pub fn heard(&mut self, id: u64, tokens: Vec<u32>, reason: Option<Reason>) -> Told
+        ensures goes { result.end ≡ None → reason ≡ None }
+        ensures { result ≡ told self.old.vocabulary.words self.old.vocabulary.end (session_of id self.old.all) tokens reason }
+        ensures next {
+            session_of id self.new.all
+              ≡ kept self.old.vocabulary.words self.old.vocabulary.end (session_of id self.old.all) tokens reason
+        }
+        ensures others { (other : ℕ) → other ≢ id → session_of other self.new.all ≡ session_of other self.old.all }
+        ensures right {
+            (session : _) → session_of id self.old.all ≡ Some session
+            → IsRight self.old.vocabulary.words self.old.vocabulary.end session (session_of id self.new.all) result
+        }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        self.hears(id, tokens, reason)
+    }
+
+    #[total]
+    fn hears(&mut self, id: u64, tokens: Vec<u32>, reason: Option<Reason>) -> Told
+        ensures { result ≡ told self.old.vocabulary.words self.old.vocabulary.end (session_of id self.old.all) tokens reason }
+        ensures next {
+            session_of id self.new.all
+              ≡ kept self.old.vocabulary.words self.old.vocabulary.end (session_of id self.old.all) tokens reason
+        }
+        ensures others { (other : ℕ) → other ≢ id → session_of other self.new.all ≡ session_of other self.old.all }
+        ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+    {
+        let Some(form) = self.take(id) else {
+            return Told { tokens, end: plain_end(reason) };
+        };
+        let Form { id: _, session, seen } = form;
+        let (tokens, after) = goes(&self.vocabulary, session, tokens.as_slice(), Vec::new());
+        let end = match after {
+            Advance::Complete => Some(End::Stop),
+            Advance::DeadEnd => Some(End::Stuck),
+            Advance::Continue(session) => match reason {
+                None => {
+                    self.all.push(Form { id, session, seen });
+                    None
+                }
+                Some(reason) => Some(held_end(reason)),
+            },
+        };
+        Told { tokens, end }
+    }
+}
+
+/// The mask at this place, if there is one.
+#[total]
+fn mask_at(rows: &Option<Vec<Option<Vec<u32>>>>, at: usize) -> Option<&[u32]>
+    ensures { elim result [ None ↦ None | Some mask ↦ Some mask.now ] ≡ specs.mask_at rows.now at }
+{
+    let Some(rows) = rows else { return None };
+    if at >= rows.len() {
+        return None;
+    }
+    match &rows[at] {
+        None => None,
+        Some(mask) => Some(mask.as_slice()),
+    }
+}
+
+/// Goes on with one token after the other, as long as they may come. `got` has those before them.
+#[total]
+fn goes(vocabulary: &Vocabulary, session: Session, tokens: &[u32], got: Vec<u32>) -> (Vec<u32>, Advance)
+    ensures { result ≡ more got (goes vocabulary.now.words vocabulary.now.end session tokens.now) }
+    ensures grammar {
+        (next : _) → result.1 ≡ specs.NextOf.Continue next → next.grammar ≡ session.grammar
+    }
+{
+    let mut got = got;
+    let [token, rest @ ..] = tokens else { return (got, Advance::Continue(session)) };
+    match session.advance(vocabulary, *token) {
+        Advance::Continue(next) => {
+            got.push(*token);
+            goes(vocabulary, next, rest, got)
+        }
+        Advance::Complete => {
+            got.push(*token);
+            (got, Advance::Complete)
+        }
+        Advance::DeadEnd => (got, Advance::DeadEnd),
+    }
+}
+
+/// Why a request without a grammar has ended.
+#[total]
+fn plain_end(reason: Option<Reason>) -> Option<End>
+    ensures { result ≡ specs.plain_end reason }
+{
+    match reason {
+        None => None,
+        Some(Reason::End) => Some(End::Stop),
+        Some(Reason::Length) => Some(End::Length),
+        Some(Reason::Fault) => Some(End::Fault),
+    }
+}
+
+/// Why a request has ended whose grammar wants more. The token that ends the text can't be the reason: the grammar has all
+/// of it then, or doesn't take the token.
+#[total]
+fn held_end(reason: Reason) -> End
+    ensures { result ≡ specs.held_end reason }
+{
+    match reason {
+        Reason::End => End::Stuck,
+        Reason::Length => End::Length,
+        Reason::Fault => End::Fault,
+    }
+}

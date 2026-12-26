@@ -46,6 +46,8 @@ pub const PATCH: u32 = 588;
 pub const LONGEST_SIDE: u32 = 3072;
 /// The most rows of a prompt that a picture fills.
 pub const MOST_ROWS: u32 = 1024;
+/// A bit for each token.
+pub const MASK: u32 = 4040;
 /// What stands for none.
 const NO_EXPERT: u32 = 65_535;
 
@@ -167,6 +169,10 @@ pub enum Order {
     Place { slot: u32, from: u32, number: u32 },
     /// Nobody needs these pictures any more.
     Discard { numbers: Vec<u32> },
+    /// Which tokens may come in these rows of the next order, if that is `Run` or `Choose`. After any other it holds no
+    /// more. A row is a row of the pass if the slots write, else a part, or a slot of `Choose`. `words` has `MASK` words
+    /// for each, one after the other. Token `n` may come if bit `n % 32` of word `n / 32` is 1.
+    Mask { rows: Vec<u32>, words: Vec<u32> },
 }
 
 #[derive(Drop)]
@@ -635,6 +641,10 @@ fn order_fits(order: &Order) -> bool
         Order::Discard { numbers } => {
             short(numbers.len()) && 0 < numbers.len() && distinct(numbers.as_slice())
         }
+        Order::Mask { rows, words } => {
+            short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
+                && words.len() == MASK as usize * rows.len()
+        }
     }
 }
 
@@ -668,6 +678,7 @@ fn kind(order: &Order) -> u32
         Order::Look { .. } => 40,
         Order::Place { .. } => 41,
         Order::Discard { .. } => 42,
+        Order::Mask { .. } => 49,
     }
 }
 
@@ -835,6 +846,10 @@ fn body(order: &Order) -> Vec<u32>
         }
         Order::Place { slot, from, number } => words.extend_from_copies(&[*slot, *from, *number]),
         Order::Discard { numbers } => push_list(&mut words, numbers.as_slice()),
+        Order::Mask { rows, words: masks } => {
+            push_list(&mut words, rows.as_slice());
+            push_list(&mut words, masks.as_slice());
+        }
     }
     words
 }
@@ -1005,6 +1020,7 @@ fn read_order(kind: u32, words: &[u32]) -> Order
             let rest = after(words, 2);
             Order::RunScored { how: read_how(one), asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 6, two)) }
         }
+        49 => Order::Mask { rows: read_list(words), words: read_list(list_rest(words)) },
         56 => Order::Follow { before: one, token: two, wanted: three },
         _ => Order::Stop,
     }

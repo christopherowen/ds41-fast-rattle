@@ -9,6 +9,7 @@
 
 #![targets("x86_64-linux")]
 
+use ask::message::with_form;
 use ask::params::open_params;
 use ask::{Block, Message};
 use frames::{put_frame, put_number, write_output, Input};
@@ -122,6 +123,14 @@ fn put_want(output: &mut Vec<u8>, want: &Want) {
     put_frame(output, &want.tools);
     put_texts(output, &want.ignored);
     put_texts(output, &want.advisory);
+    put_frame(output, &want.format);
+    match &want.form {
+        Some(form) => {
+            put_number(output, 1);
+            put_frame(output, &form.said);
+        }
+        None => put_number(output, 0),
+    }
     put_frame(output, &to_json(&want.chat, false));
 }
 
@@ -157,6 +166,12 @@ fn answer(sees: bool, keeps: bool, earlier: Vec<Vec<u8>>, body: &[u8]) -> Vec<u8
     items.append(&mut want.input);
     match heard(&items, known, want.instructions.as_ref(), &want.chat, sees) {
         Ok(heard) => {
+            // `intake` does this before it writes the prompt.
+            let said = match &want.form {
+                Some(form) => Some(&form.said),
+                None => None,
+            };
+            let heard = Heard { messages: with_form(said, heard.messages), ..heard };
             put_number(&mut output, 1);
             put_heard(&mut output, &heard);
             put_want(&mut output, &want);

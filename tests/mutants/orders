@@ -262,3 +262,25 @@ Order::Run { .. } => true,
 Answer::Scored { words } => scored_rows(words.as_slice()),
 =>
 Answer::Scored { words } => true,
+----
+                && words.len() == MASK as usize * rows.len()
+=>
+                && words.len() >= MASK as usize * rows.len()
+----
+        Order::Mask { .. } => 49,
+=>
+        Order::Mask { .. } => 48,
+----
+            push_list(&mut words, rows.as_slice());
+            push_list(&mut words, masks.as_slice());
+=>
+            push_list(&mut words, masks.as_slice());
+            push_list(&mut words, rows.as_slice());
+----
+        49 => Order::Mask { rows: read_list(words), words: read_list(list_rest(words)) },
+=>
+        49 => Order::Mask { rows: read_list(words), words: read_list(words) },
+----
+            short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
+=>
+            short(rows.len()) && 1 < rows.len() && above(0, rows.as_slice()) && short(words.len())

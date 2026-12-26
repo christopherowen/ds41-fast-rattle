@@ -3,7 +3,7 @@
 ghost { from Rattle.grammar.specs use Accepts, GoodGrammar };
 ghost { from Rattle.schema.specs use Allows, Refused };
 
-use crate::json::Json;
+use json::Json;
 use crate::read::read;
 use crate::table::{add, any_node, from_of};
 use grammar::node::{DEEPEST, Grammar};

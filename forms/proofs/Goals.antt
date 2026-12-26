@@ -1,0 +1,285 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.forms.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.forms.crate.proofs.Answers {𝓁} use told-right
+from Rattle.forms.crate.proofs.Held {𝓁} use added, goes-out, gone, none-gone, others-stay, right-more, same-sessions, stays-in
+from Rattle.forms.crate.proofs.Limited {𝓁} use Is, limited, masks-more, numbers-more
+from Rattle.forms.specs use IsOnly, NextOf, IsRight, Limit, Right, all_masks, form_of, goes, kept, left_after, mask_at, numbers, session_in, session_of, told, without
+from Rattle.forms.types use Form
+from Rattle.masks.specs use RowsAre, SeenRight
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, get_or-append, get_or-eq_default, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Who has a grammar
+
+pub impl-Forms-take-loop-form-preserved : goal.impl-Forms-take-loop-form-preserved-goal
+impl-Forms-take-loop-form-preserved it =
+    let id = it.args.id in
+    let old = it.args.self.old in
+    let words = old.vocabulary.words in
+    let end = old.vocabulary.end in
+    let form = it.in-Some.field-0 in
+    let later = it.borrow-next.new in
+    let rest = it.loop-form.rest in
+    let cons : it.loop-form.form-iterator ≡ form ∷ later = grind only (it.next.ensures.value, it.in-Some.is) in
+    let (out, first, right, left, got) = it.loop-form.invariant in
+    let left : Right words end (form ∷ later) = subst (Right words end) cons left in
+    elim it.if-id-id.branch [
+      | inl way ↦
+          let (stays, looks) = stays-in id form later way.if-id-id.is in
+          let now : it.if-id-id.rest ≡ rest ++ [ form ] = way.rest-is ∙ way.push.ensures.value in
+          (ap (λ it. it ++ without id later) now ∙ append_assoc rest [ form ] (without id later) ∙ ap (λ it. rest ++ it) (sym stays)
+              ∙ ap (λ all. rest ++ without id all) (sym cons) ∙ out,
+            grind only (way.found-is, cons, looks, first),
+            subst (Right words end) (sym now) (right-more words end rest form right left.0),
+            left.1,
+            λ one is. got one (sym way.found-is ∙ is))
+      | inr way ↦
+          let (goes, found) = goes-out id form later way.if-id-id.is in
+          let rest-is = way.rest-is in
+          (ap (λ it. it ++ without id later) rest-is ∙ ap (λ it. rest ++ it) (sym goes) ∙ ap (λ all. rest ++ without id all) (sym cons) ∙ out,
+            elim way.after-match-found.branch [
+              | inl none ↦ grind only (way.found-is, none.found-is, none.in-None.is, cons, found, first)
+              | inr some ↦ grind only (way.found-is, some.found-is, some.in-Some-found.is, first)
+            ],
+            subst (Right words end) (sym rest-is) right,
+            left.1,
+            elim way.after-match-found.branch [
+              | inl none ↦ λ one is.
+                  let same : form ≡ one = grind only (way.found-is, none.found-is, is) in
+                  subst (λ it. SeenRight it.session.grammar words end it.seen) same left.0
+              | inr some ↦ λ one is. got one (sym some.found-is ∙ sym way.found-is ∙ is)
+            ])
+    ]
+
+pub impl-Forms-begins-invariant_of-self : goal.impl-Forms-begins-invariant_of-self-goal
+impl-Forms-begins-invariant_of-self it = record {
+  right =
+    let vocabulary = it.borrow-take.new.vocabulary in
+    let last : Form = record { id = it.args.id; session = it.new.result; seen = it.new-2.result; } in
+    subst (Right vocabulary.words vocabulary.end) (sym it.push.ensures.value)
+      (right-more vocabulary.words vocabulary.end it.borrow-take.new.all last it.ranges-returned-self.self-invariant.right
+        (subst (SeenRight last.session.grammar vocabulary.words vocabulary.end) (sym it.new-2.ensures.value) (λ at kept there. absurd (grind only there))));
+}
+
+-- ## Masks
+
+pub mask_at-returns-then-at-len : goal.mask_at-returns-then-at-len-goal
+mask_at-returns-then-at-len it =
+    sym (ap (λ rows. mask_at rows it.args.at) it.in-Some.is
+      ∙ get_or-eq_default it.in-Some.field-0 None {n = it.args.at} (omega only (it.if-at-len.is, it.len.ensures.value)))
+
+pub mask_at-returns : goal.mask_at-returns-goal
+mask_at-returns it =
+    let there : get_elem? it.in-Some.field-0 it.args.at ≡ Some it.element-value.value = grind only (it.deref.ensures.value, it.element-value.is) in
+    let is : mask_at it.args.rows.now it.args.at ≡ it.element-value.value =
+        ap (λ rows. mask_at rows it.args.at) it.in-Some.is ∙ found it.in-Some.field-0 it.args.at it.element-value.value there in
+    elim it.match-deref.branch [
+      | inl way ↦ grind only (is, way.value-is, way.in-None-deref.is)
+      | inr way ↦ grind only (is, way.value-is, way.in-Some-deref.is, way.as_slice.ensures.value)
+    ]
+  where
+    found : (rows : List (Option (List ℕ))) (at : ℕ) (row : Option (List ℕ)) → get_elem? rows at ≡ Some row → get_or rows at None ≡ row
+    found [] at row there = absurd (grind_qf only there)
+    found (one ∷ rest) zero row there = grind_qf only there
+    found (one ∷ rest) (suc at) row there = found rest at row there
+
+-- One more row, and its mask.
+pub impl-Forms-mask-loop-at-preserved : goal.impl-Forms-mask-loop-at-preserved-goal
+impl-Forms-mask-loop-at-preserved it =
+    let old = it.args.self.old in
+    let words = old.vocabulary.words in
+    let end = old.vocabulary.end in
+    let session = it.in-Some.field-0.session in
+    let drafts = it.args.drafts.now in
+    let at = it.loop-at.at in
+    let (few, so-far) = it.loop-at.invariant in
+    let (mine, long, each, rows-are, words-are) = so-far in
+    let next : it.at.result ≡ at + 1 = it.at.is in
+    let fits : at ≤ length drafts = omega only (it.loop-at-test.is, it.count.is, it.len.ensures.value) in
+    let same = it.take-form.ensures.same in
+    let made : RowsAre words end session drafts old.width it.rows-rows.result =
+        subst (λ width. RowsAre words end session drafts width it.rows-rows.result) same.1
+          (subst (λ v. RowsAre v.words v.end session drafts it.borrow-take.new.width it.rows-rows.result) same.0 it.rows-rows.ensures.value) in
+    let (mask, more, is) : (mask : List ℕ) × (it.match-mask_at.masks-words ≡ it.loop-at.masks-words ++ mask) × Is words end old.width session (mask_at it.rows-rows.result at) mask =
+        elim it.match-mask_at.branch [
+          | inl way ↦
+              let mask = way.in-Some-mask_at.field-0.now in
+              let there : Some mask ≡ mask_at it.rows-rows.result at = grind only (it.mask_at.ensures.value, way.in-Some-mask_at.is) in
+              (mask, way.masks-words-is ∙ way.extend_from_copies.ensures.value, subst (λ row. Is words end old.width session row mask) there refl)
+          | inr way ↦
+              let mask = way.only.result in
+              let nothing : None ≡ mask_at it.rows-rows.result at = grind only (it.mask_at.ensures.value, way.in-None-mask_at.is) in
+              let ends : way.end.result ≡ end = way.end.ensures.value ∙ ap (λ v. v.end) same.0 in
+              (mask, way.masks-words-is ∙ way.extend_from_copies-in-None.ensures.value ∙ ap (λ row. it.loop-at.masks-words ++ row) way.as_slice.ensures.value,
+                subst (λ row. Is words end old.width session row mask) nothing
+                  (subst (λ width. IsOnly end width mask) same.1
+                    (subst (λ token. IsOnly token it.borrow-take.new.width mask) ends (way.only.ensures.length, way.only.ensures.same))))
+        ] in
+    let limit : Limit words end old.width session (take at drafts) mask = limited words end old.width session drafts it.rows-rows.result made at fits mask is in
+    (omega only (next, it.loop-at-test.is), (mine ++ [ mask ], grind only (length-append mine [ mask ], long, next),
+      (λ r few.
+        elim (last-or-before r at (omega only (few, next))) [
+          | inl last ↦
+              subst (λ r. Limit words end old.width session (take r drafts) (get_or (mine ++ [ mask ]) r [])) (sym last)
+                (subst (Limit words end old.width session (take at drafts)) (sym (ap (λ r. get_or (mine ++ [ mask ]) r []) (sym long) ∙ the-last mine mask)) limit)
+          | inr before ↦
+              subst (Limit words end old.width session (take r drafts)) (sym (get_or-append mine [ mask ] [] r (omega only (before, long)))) (each r before)
+        ]),
+      it.push.ensures.value ∙ ap (λ all. all ++ [ it.args.row + at ]) rows-are ∙ append_assoc it.args.masks.old.rows (numbers it.args.row at) [ it.args.row + at ]
+        ∙ ap (λ all. it.args.masks.old.rows ++ all) (sym (numbers-more it.args.row at) ∙ ap (numbers it.args.row) (sym next)),
+      more ∙ ap (λ all. all ++ mask) words-are ∙ append_assoc it.args.masks.old.words (all_masks mine) mask
+        ∙ ap (λ all. it.args.masks.old.words ++ all) (sym (masks-more mine mask))))
+  where
+    last-or-before : (r at : ℕ) → r < at + 1 → (r ≡ at) ⊎ (r < at)
+    last-or-before r at few = omega
+    the-last : (rows : List (List ℕ)) (row : List ℕ) → get_or (rows ++ [ row ]) (length rows) [] ≡ row
+    the-last [] _ = refl
+    the-last (_ ∷ rest) row = the-last rest row
+
+pub impl-Forms-mask-returns-else-take-clause-sessions : goal.impl-Forms-mask-returns-else-take-clause-sessions-goal
+impl-Forms-mask-returns-else-take-clause-sessions it other =
+    ap (λ forms. session_of other forms.all) it.end-self
+      ∙ ap (session_of other) it.take-form.ensures.value.0
+      ∙ none-gone it.args.id other it.args.self.old.all (sym it.take-form.ensures.value.1 ∙ it.in-None.is)
+
+pub impl-Forms-mask-returns-clause-sessions : goal.impl-Forms-mask-returns-clause-sessions-goal
+impl-Forms-mask-returns-clause-sessions it other =
+    let form = it.in-Some.field-0 in
+    let last : Form = record { id = it.args.id; session = form.session; seen = it.borrow-rows.new; } in
+    ap (λ forms. session_of other forms.all) it.end-self
+      ∙ ap (session_of other) (it.push-2.ensures.value ∙ ap (λ all. all ++ [ last ]) it.take-form.ensures.value.0)
+      ∙ same-sessions it.args.id other it.args.self.old.all form last (sym it.take-form.ensures.value.1 ∙ it.in-Some.is) refl refl
+
+pub impl-Forms-mask-invariant_of-self : goal.impl-Forms-mask-invariant_of-self-goal
+impl-Forms-mask-invariant_of-self it = record {
+  right =
+    let vocabulary = it.borrow-take.new.vocabulary in
+    let last : Form = record { id = it.args.id; session = it.in-Some.field-0.session; seen = it.borrow-rows.new; } in
+    subst (Right vocabulary.words vocabulary.end) (sym it.push-2.ensures.value)
+      (right-more vocabulary.words vocabulary.end it.borrow-take.new.all last it.ranges-returned-self.self-invariant.right
+        it.rows-rows.ensures.seen);
+}
+
+-- ## Tokens
+
+pub impl-Forms-hears-returns-else-take-clause-next : goal.impl-Forms-hears-returns-else-take-clause-next-goal
+impl-Forms-hears-returns-else-take-clause-next it =
+    let old = it.args.self.old in
+    let words = old.vocabulary.words in
+    let end = old.vocabulary.end in
+    let none : form_of it.args.id old.all ≡ None = sym it.take-form.ensures.value.1 ∙ it.in-None.is in
+    ap (λ forms. session_of it.args.id forms.all) it.end-self
+      ∙ ap (session_of it.args.id) it.take-form.ensures.value.0
+      ∙ ap session_in (gone it.args.id old.all)
+      ∙ sym (ap (λ form. kept words end (session_in form) it.args.tokens it.args.reason) none)
+
+pub impl-Forms-hears-returns-else-take-clause-others : goal.impl-Forms-hears-returns-else-take-clause-others-goal
+impl-Forms-hears-returns-else-take-clause-others it other apart =
+    ap (λ forms. session_of other forms.all) it.end-self
+      ∙ ap (session_of other) it.take-form.ensures.value.0
+      ∙ ap session_in (others-stay it.args.id other it.args.self.old.all apart)
+
+pub impl-Forms-hears-invariant_of-self : goal.impl-Forms-hears-invariant_of-self-goal
+impl-Forms-hears-invariant_of-self it = record {
+  right =
+    let vocabulary = it.borrow-take.new.vocabulary in
+    let words = vocabulary.words in
+    let end = vocabulary.end in
+    let fine = it.ranges-returned-self.self-invariant.right in
+    elim it.match-after.branch [
+      | inl way ↦ subst (Right words end) (sym way.self-all-is) fine
+      | inr (inl way) ↦ subst (Right words end) (sym way.self-all-is) fine
+      | inr (inr way) ↦ subst (Right words end) (sym way.self-all-is) (elim way.match-reason.branch [
+          | inl none ↦
+              let form = it.in-Some.field-0 in
+              let next = way.in-Continue.field-0 in
+              let last : Form = record { id = it.args.id; session = next; seen = form.seen; } in
+              let grammar : next.grammar ≡ form.session.grammar = it.goes-tokens.ensures.grammar next way.in-Continue.is in
+              let seen : SeenRight form.session.grammar words end form.seen =
+                  subst (λ v. SeenRight form.session.grammar v.words v.end form.seen) (sym it.take-form.ensures.same.0)
+                    (it.take-form.ensures.right form it.in-Some.is) in
+              subst (Right words end) (sym (none.self-all-is ∙ none.push.ensures.value))
+                (right-more words end it.borrow-take.new.all last fine (subst (λ g. SeenRight g words end form.seen) (sym grammar) seen))
+          | inr some ↦ subst (Right words end) (sym some.self-all-is) fine
+        ])
+    ];
+}
+
+pub impl-Forms-hears-returns-clause-next : goal.impl-Forms-hears-returns-clause-next-goal
+impl-Forms-hears-returns-clause-next it =
+    let old = it.args.self.old in
+    let words = old.vocabulary.words in
+    let end = old.vocabulary.end in
+    let id = it.args.id in
+    let form = it.in-Some.field-0 in
+    let reason = it.args.reason in
+    let there : form_of id old.all ≡ Some form = sym it.take-form.ensures.value.1 ∙ it.in-Some.is in
+    let after : it.goes-tokens.result.1 ≡ (goes words end form.session it.args.tokens).1 =
+        ap (λ it. it.1) it.goes-tokens.ensures.value
+          ∙ ap (λ v. (goes v.words v.end form.session it.as_slice.result.now).1) it.take-form.ensures.same.0
+          ∙ ap (λ tokens. (goes words end form.session tokens).1) it.as_slice.ensures.value in
+    let empty : session_of id it.borrow-take.new.all ≡ None =
+        ap (session_of id) it.take-form.ensures.value.0 ∙ ap session_in (gone id old.all) in
+    let right : kept words end (session_of id old.all) it.args.tokens reason ≡ left_after it.goes-tokens.result.1 reason =
+        ap (λ form. kept words end (session_in form) it.args.tokens reason) there ∙ ap (λ it. left_after it reason) (sym after) in
+    ap (λ forms. session_of id forms.all) it.end-self ∙ elim it.match-after.branch [
+      | inl way ↦ ap (session_of id) way.self-all-is ∙ empty ∙ sym (right ∙ ap (λ it. left_after it reason) way.in-Complete.is)
+      | inr (inl way) ↦ ap (session_of id) way.self-all-is ∙ empty ∙ sym (right ∙ ap (λ it. left_after it reason) way.in-DeadEnd.is)
+      | inr (inr way) ↦ ap (session_of id) way.self-all-is ∙ elim way.match-reason.branch [
+          | inl none ↦
+              let last : Form = record { id = id; session = way.in-Continue.field-0; seen = form.seen; } in
+              ap (session_of id) (none.self-all-is ∙ none.push.ensures.value ∙ ap (λ all. all ++ [ last ]) it.take-form.ensures.value.0)
+                ∙ just id old.all last refl
+                ∙ sym (right ∙ ap (λ it. left_after it reason) way.in-Continue.is
+                  ∙ ap (left_after (NextOf.Continue way.in-Continue.field-0)) none.in-None-reason.is)
+          | inr some ↦
+              ap (session_of id) some.self-all-is ∙ empty
+                ∙ sym (right ∙ ap (λ it. left_after it reason) way.in-Continue.is
+                  ∙ ap (left_after (NextOf.Continue way.in-Continue.field-0)) some.in-Some-reason.is)
+        ]
+    ]
+  where
+    just : (id : ℕ) (all : List Form) (last : Form) → last.id ≡ id → session_of id (without id all ++ [ last ]) ≡ Some last.session
+    just id all last same = grind (same, gone id all, added id (without id all) last)
+
+pub impl-Forms-hears-returns-clause-others : goal.impl-Forms-hears-returns-clause-others-goal
+impl-Forms-hears-returns-clause-others it other apart =
+    let old = it.args.self.old in
+    let id = it.args.id in
+    let stays : session_of other it.borrow-take.new.all ≡ session_of other old.all =
+        ap (session_of other) it.take-form.ensures.value.0 ∙ ap session_in (others-stay id other old.all apart) in
+    ap (λ forms. session_of other forms.all) it.end-self ∙ elim it.match-after.branch [
+      | inl way ↦ ap (session_of other) way.self-all-is ∙ stays
+      | inr (inl way) ↦ ap (session_of other) way.self-all-is ∙ stays
+      | inr (inr way) ↦ ap (session_of other) way.self-all-is ∙ elim way.match-reason.branch [
+          | inl none ↦
+              let last : Form = record { id = id; session = way.in-Continue.field-0; seen = it.in-Some.field-0.seen; } in
+              ap (session_of other) (none.self-all-is ∙ none.push.ensures.value) ∙ ap session_in (not-it it.borrow-take.new.all other last apart) ∙ stays
+          | inr some ↦ ap (session_of other) some.self-all-is ∙ stays
+        ]
+    ]
+  where
+    not-it : (all : List Form) (other : ℕ) (last : Form) → other ≢ last.id → form_of other (all ++ [ last ]) ≡ form_of other all
+    not-it all other last apart = grind (apart, added other all last)
+
+pub impl-Forms-heard-returns-clause-right : goal.impl-Forms-heard-returns-clause-right-goal
+impl-Forms-heard-returns-clause-right it session is =
+    let old = it.args.self.old in
+    let words = old.vocabulary.words in
+    let end = old.vocabulary.end in
+    let tokens = it.args.tokens in
+    let reason = it.args.reason in
+    let gets : it.hears.result ≡ told words end (Some session) tokens reason =
+        it.hears.ensures.value ∙ ap (λ it. told words end it tokens reason) is in
+    let stays : session_of it.args.id it.args.self.new.all ≡ left_after (goes words end session tokens).1 reason =
+        it.hears.ensures.next ∙ ap (λ it. kept words end it tokens reason) is in
+    subst (λ left. IsRight words end session left it.hears.result) (sym stays)
+      (subst (IsRight words end session (left_after (goes words end session tokens).1 reason)) (sym gets)
+        (told-right words end session tokens reason))

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "forms",
+    deps = [
+        "//accept",
+        "//grammar",
+        "//masks",
+        "@rattle//library/std",
+    ],
+)

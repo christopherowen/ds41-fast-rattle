@@ -5,7 +5,7 @@ ghost { from Rattle.desk.specs use health, no_room, planned, request_for };
 
 use answers::Head;
 use ask::salts::Salts;
-use drive::request::Request;
+use drive::request::{Held, Request};
 use http::answer::push_answer;
 use http::failure::other_failure;
 use http::{Kind as Body, Status};
@@ -19,6 +19,7 @@ use json::Json;
 use orders::Sample;
 use respond::last::told_fault;
 use respond::Run;
+use schema::format::Form;
 use seat::said::{unwell, well};
 use seat::Work;
 use std::vec::Vec;
@@ -106,7 +107,7 @@ fn probe() -> Request
     prompt.push(42);
     // The bits of an `f32` that is 1.
     let sample = Sample { seed: 1, temperature: 0, top_p: 1_065_353_216, top_k: 0 };
-    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0, pictures: Vec::new() }
+    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0, pictures: Vec::new(), held: None }
 }
 
 /// The number that keeps the prompts of requests with another salt apart. Without a salt it is 0.
@@ -136,12 +137,23 @@ fn work_for(wish: Wanted, prompt: u32, facts: &Facts) -> Work
     }
 }
 
+/// What the engine holds an answer to. It comes after the token `until`, if there is one.
+#[total]
+fn held_for(form: Option<Form>, until: Option<u32>) -> Option<Held>
+    ensures { result ≡ specs.held_for form until }
+{
+    match form {
+        Some(form) => Some(Held { grammar: form.grammar, until }),
+        None => None,
+    }
+}
+
 /// The request for the engine, and what makes its tokens an answer.
 #[total]
 fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
     ensures { result ≡ request_for asking salt facts.now }
 {
-    let Asking { prompt, most, params, options, wish, .. } = asking;
+    let Asking { prompt, most, params, options, wish, form, until, .. } = asking;
     let seed = match params.seed {
         Some(seed) => seed,
         None => facts.seed,
@@ -149,7 +161,7 @@ fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
     let sample = Sample { seed, temperature: params.temperature, top_p: params.top_p, top_k: params.top_k };
     let work = work_for(wish, prompt.len() as u32, facts);
     let stop = if options.ignore_eos { None } else { Some(END_ID) };
-    Plan::Ask(work, Request { prompt, most, stop, sample, salt, pictures: Vec::new() })
+    Plan::Ask(work, Request { prompt, most, stop, sample, salt, pictures: Vec::new(), held: held_for(form, until) })
 }
 
 /// What is done for a request that wants this.

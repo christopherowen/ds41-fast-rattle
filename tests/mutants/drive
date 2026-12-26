@@ -43,10 +43,10 @@ token == IMAGE
             if stepper.has_waited(slot) {
 ----
         None => None,
-        Some(Reason::End) => Some(End::Stop),
+        Some(Ending::Stop) => Some(End::Stop),
 =>
         None => None,
-        Some(Reason::End) => None,
+        Some(Ending::Stop) => None,
 ----
         while at < parts.len() && at < answers.len() {
             if let Some(Reason::Fault) = answers[at].reason {
@@ -215,3 +215,71 @@ Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches }
 
 =>
             self.held.push(Held { number: 0, ..one });
+----
+    if !writes && !(span.kind == PROMPT_END && span.to == LAYERS) {
+=>
+    if !writes && !(span.kind == PROMPT_END || span.to == LAYERS) {
+----
+            all.push(Limited { id, row: row + first as u32, at });
+=>
+            all.push(Limited { id, row, at });
+----
+    if part.from as usize + part.tokens.len() != engine.text(part.slot).len() {
+=>
+    if part.from as usize + part.tokens.len() > engine.text(part.slot).len() {
+----
+    if writes { part.tokens.len() + part.drafts.len() } else { 1 }
+=>
+    if writes { part.tokens.len() } else { 1 }
+----
+    if writes { less_one(part.tokens.len()) } else { 0 }
+=>
+    if writes { less_one(part.tokens.len()) } else { less_one(part.tokens.len()) }
+----
+    forms.mask(one.id, drafts, one.row, masks);
+=>
+    forms.mask(one.id, &[], one.row, masks);
+----
+    if one.at >= parts.len() || !forms.has(one.id) {
+=>
+    if one.at >= parts.len() {
+----
+    match behind(one.row, parts[one.at].drafts.len() + 1, masked) {
+=>
+    match behind(one.row, parts[one.at].drafts.len(), masked) {
+----
+return masked.len() == 0 };
+=>
+return masked.len() <= 1 };
+----
+    if *one != first || first == 4294967295 {
+=>
+    if *one > first || first == 4294967295 {
+----
+        if !are_masked(those.as_slice(), parts, stage.masked.as_slice()) {
+=>
+        if stage.masked.len() > 0 && !are_masked(those.as_slice(), parts, stage.masked.as_slice()) {
+----
+        if !add_masks(&mut self.forms, those.as_slice(), parts, &mut masks) {
+=>
+        if !add_masks(&mut self.forms, &[], parts, &mut masks) {
+----
+        let Given { tokens, end } = self.forms.heard(answer.id, tokens, answer.reason);
+=>
+        let Given { tokens, end } = self.forms.heard(answer.id, tokens, None);
+----
+        told.push(News { id: answer.id, tokens, end: end_of(end), cached });
+=>
+        told.push(News { id: answer.id, tokens, end: None, cached });
+----
+        Some(Ending::Stuck) => Some(End::Stuck),
+=>
+        Some(Ending::Stuck) => Some(End::Stop),
+----
+        let [answer, answers @ ..] = answers else { return parts.len() == 0 };
+=>
+        let [answer, answers @ ..] = answers else { return true };
+----
+                if !stepper.cancel(part.slot, false) {
+=>
+                if !stepper.cancel(part.slot + 1, false) {

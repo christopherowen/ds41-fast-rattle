@@ -185,3 +185,7 @@ now.saturating_sub(began) / 1_000
             tools: lined(shown),
 =>
             tools: shown,
+----
+    let code = if let Fault::Form = fault { code_of(fault) } else { b"server_error" };
+=>
+    let code = if let Fault::Numbers = fault { code_of(fault) } else { b"server_error" };

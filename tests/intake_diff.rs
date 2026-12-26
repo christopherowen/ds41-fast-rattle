@@ -11,13 +11,14 @@
 #[cfg(test)]
 mod compares {
     use super::*;
-    use requests::{request, Random};
+    use requests::{is_wrong_form, request, Random};
     use std::process::{Command, Stdio};
 
     // An engine that notes what it is asked and says no.
     struct Notes {
         most: usize,
         asked: Mutex<Option<(ffi::Ds41ReqParams, Vec<i32>, ffi::Ds41SubmitOpts)>>,
+        held: Mutex<Option<Option<u32>>>,
     }
 
     const NO: i32 = -77;
@@ -25,6 +26,22 @@ mod compares {
     impl EngineBackend for Notes {
         fn max_model_len(&self) -> usize {
             self.most
+        }
+        fn grammar_enabled(&self) -> bool {
+            true
+        }
+        fn submit_request_full_cancellable<'a>(
+            &'a self,
+            params: &ffi::Ds41ReqParams,
+            prompt: Vec<i32>,
+            _: Vec<vision::PreparedImage>,
+            opts: ffi::Ds41SubmitOpts,
+            grammar: Option<Arc<json_schema::SchemaMask>>,
+            _: Duration,
+            _: &dyn Fn() -> bool,
+        ) -> Result<StepRecv<'a>, GenerationError> {
+            *self.held.lock().unwrap() = grammar.map(|mask| mask.defer_until());
+            self.submit_request_ex(params, prompt, opts).map_err(GenerationError::EngineError)
         }
         fn submit_request<'a>(&'a self, params: &ffi::Ds41ReqParams, prompt: Vec<i32>) -> Result<StepRecv<'a>, i32> {
             self.submit_request_ex(params, prompt, ffi::Ds41SubmitOpts::default())
@@ -78,7 +95,7 @@ mod compares {
         remote: bool,
         req: &str,
     ) -> (Vec<u8>, &'static str) {
-        let engine = Notes { most, asked: Mutex::new(None) };
+        let engine = Notes { most, asked: Mutex::new(None), held: Mutex::new(None) };
         let said = serve(&engine, tokenizer, remote, req);
         let mut out = Vec::new();
         for (path, code) in [("/health", 2), ("/health_generate", 3), ("/metrics", 4)] {
@@ -123,7 +140,10 @@ mod compares {
             put(&mut out, stop.chars().count() as u32);
             stop.chars().for_each(|c| put(&mut out, c as u32));
         }
-        (out, "requests")
+        let held = *engine.held.lock().unwrap();
+        put(&mut out, match held { None => 0, Some(None) => 1, Some(Some(_)) => 2 });
+        put(&mut out, held.flatten().unwrap_or(0));
+        (out, if held.is_some() { "requests with a schema" } else { "requests" })
     }
 
     // `intake` never gives the probabilities of a prompt's tokens, and says so before it looks at what else is wrong in
@@ -141,8 +161,16 @@ mod compares {
         (asks && refused && rest.starts_with(&ours)).then_some(ours.len())
     }
 
+    // How much of `rest` says that the form isn't right, if both say so.
+    fn misformed(said: &[u8], rest: &[u8]) -> Option<usize> {
+        let size = 8 + u32::from_le_bytes(rest.get(4..8)?.try_into().unwrap()) as usize;
+        let (ours, theirs) = (std::str::from_utf8(rest.get(8..size)?).ok()?, std::str::from_utf8(said.get(8..)?).ok()?);
+        (rest[..4] == [0; 4] && is_wrong_form(ours, theirs)).then_some(size)
+    }
+
     #[test]
     fn compares() {
+        let _on = json_schema::TestJsonSchemaGuard::set(true);
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
         let (count, mut random) = (number("COUNT"), Random(number("SEED")));
         let program = std::env::var("PROGRAM").unwrap();
@@ -180,10 +208,21 @@ mod compares {
                     rest = &rest[size..];
                     continue;
                 }
+                if let Some(size) = misformed(said, rest) {
+                    *seen.entry("wrong forms").or_default() += 1;
+                    rest = &rest[size..];
+                    continue;
+                }
                 differ += 1;
                 let shown = &rest[..rest.len().min(said.len() + 60)];
+                let at = said.iter().zip(shown).take_while(|(a, b)| a == b).count() / 4 * 4;
+                let near = |all: &[u8]| -> Vec<u32> {
+                    let near = &all[at.saturating_sub(80).min(all.len())..(at + 60).min(all.len())];
+                    near.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
+                };
                 println!("{req}\nmost {most}\nours:\n{}", String::from_utf8_lossy(shown));
-                println!("theirs:\n{}\n{said:?}\n{shown:?}", String::from_utf8_lossy(said));
+                println!("theirs:\n{}", String::from_utf8_lossy(said));
+                println!("from byte {}, ours: {:?}, theirs: {:?}", at.saturating_sub(80), near(shown), near(said));
                 break;
             }
             if differ > 0 {

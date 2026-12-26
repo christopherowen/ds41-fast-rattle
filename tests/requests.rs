@@ -151,7 +151,7 @@ mod requests {
     // The fields that say how the answer is made.
     fn choices(r: &mut Random, fields: &mut Vec<String>) {
         let flags = ["true", "false", "null"];
-        let all: [(&str, &[&str]); 23] = [
+        let all: [(&str, &[&str]); 22] = [
             ("stream", &["true", "true", "false", "null"]),
             ("temperature", &["0", "1", "0.7", "null", "0.0"]),
             ("top_p", &["1", "1.0", "0.9", "null"]),
@@ -172,7 +172,6 @@ mod requests {
             ("tools", &["[{\"type\":\"function\",\"function\":{\"name\":\"go\",\"parameters\":{}}}]", "[]", "null"]),
             ("tool_choice", &["\"auto\"", "\"none\"", "\"required\"", "{\"type\":\"any\"}"]),
             ("system", &["\"Be kind.\"", "[{\"type\":\"text\",\"text\":\"Hm\"}]"]),
-            ("response_format", &["{\"type\":\"json_object\"}", "null"]),
             ("n", &["1", "1", "null", "2"]),
             ("best_of", &["1", "1", "null", "2"]),
         ];
@@ -180,6 +179,80 @@ mod requests {
             let (name, often) = all[r.below(all.len() as u64) as usize];
             add(r, fields, name, often);
         }
+        if r.rarely(4) {
+            let value = if r.rarely(12) { anything(r, 1) } else { chat_format(r) };
+            fields.push(format!("\"response_format\":{value}"));
+        }
+    }
+
+    // A schema that both can read, but for a few. `schema_diff.rs` has all kinds, and compares what they allow.
+    fn schema(r: &mut Random, depth: u64) -> String {
+        if r.rarely(60) {
+            return r.pick(&["7", "[]", "{\"type\":\"text\"}", "{\"pattern\":\"a\"}", "{\"type\":\"string\",\"x\":1}", "true"]).into();
+        }
+        match r.below(if depth > 2 { 5 } else { 9 }) {
+            0 => "{}".into(),
+            1 => "{\"type\":\"string\",\"maxLength\":9}".into(),
+            2 => "{\"type\":[\"integer\",\"null\"],\"description\":\"é \\\"n\\\" \\n<think>\"}".into(),
+            3 => "{\"enum\":[\"a\",\"b\\u00e9\",1,null]}".into(),
+            4 => "{\"type\":\"boolean\",\"title\":\"<｜User｜>\"}".into(),
+            5 | 6 => format!("{{\"type\":\"array\",\"items\":{},\"minItems\":{}}}", schema(r, depth + 1), r.below(3)),
+            _ => {
+                let names = ["a", "né", "type", "x y"];
+                let count = r.below(4) as usize;
+                let parts: Vec<String> =
+                    names[..count].iter().map(|name| format!("\"{name}\":{}", schema(r, depth + 1))).collect();
+                let wanted: Vec<String> = names[..count].iter().filter(|_| r.is()).map(|name| quoted(name)).collect();
+                let more = r.pick(&["", ",\"additionalProperties\":false", ",\"additionalProperties\":true"]);
+                let parts = parts.join(",");
+                format!("{{\"type\":\"object\",\"properties\":{{{parts}}},\"required\":[{}]{more}}}", wanted.join(","))
+            }
+        }
+    }
+
+    // What says so in `/v1/chat/completions`, and in `text.format` of `/v1/responses`.
+    pub fn chat_format(r: &mut Random) -> String {
+        match r.below(12) {
+            0 => "null".into(),
+            1 | 2 => "{\"type\":\"text\"}".into(),
+            3 | 4 => "{\"type\":\"json_object\"}".into(),
+            5 if r.is() => format!("{{\"type\":\"json_schema\",{}}}", inside(r)),
+            _ => format!("{{\"type\":\"json_schema\",\"json_schema\":{{{}}}}}", inside(r)),
+        }
+    }
+    pub fn talk_format(r: &mut Random) -> String {
+        match r.below(12) {
+            0 => "null".into(),
+            1 | 2 => "{\"type\":\"text\"}".into(),
+            3 | 4 => "{\"type\":\"json_object\"}".into(),
+            5 if r.is() => format!("{{\"type\":\"json_schema\",\"json_schema\":{{{}}}}}", inside(r)),
+            _ => format!("{{\"type\":\"json_schema\",{}}}", inside(r)),
+        }
+    }
+    fn inside(r: &mut Random) -> String {
+        let mut fields = vec![format!("\"schema\":{}", schema(r, 0))];
+        if !r.rarely(25) {
+            fields.insert(0, format!("\"name\":{}", r.pick(&["\"it\"", "\"it\"", "\"a-b_9\"", "\"it\"", "\"\"", "7"])));
+        }
+        for (name, values) in [("strict", ["true", "false", "null", "1"]), ("description", ["\"d\"", "\"\"", "null", "2"])] {
+            if r.rarely(4) {
+                let most = if r.rarely(9) { 4 } else { 3 };
+                fields.push(format!("\"{name}\":{}", values[r.below(most) as usize]));
+            }
+        }
+        if r.rarely(60) {
+            fields.push("\"more\":1".into());
+        }
+        fields.join(",")
+    }
+
+    // Whether the original says what is wrong with a schema or a format, and ours that it is wrong. The original has some
+    // sixty reasons for that.
+    pub fn is_wrong_form(ours: &str, theirs: &str) -> bool {
+        const OURS: &str = "Expected 'text', 'json_object', or 'json_schema' with a name and a schema that this server can hold an answer to";
+        ["\"param\":\"response_format\"", "\"param\":\"text.format\""].iter().any(|param| {
+            [ours, theirs].iter().all(|said| said.starts_with("HTTP/1.1 400 ") && said.contains(param)) && ours.contains(OURS)
+        })
     }
 
     // The body for a path. Now and then it isn't JSON.
@@ -256,7 +329,7 @@ mod requests {
 // Random requests for `/v1/responses`.
 #[cfg(test)]
 mod talks {
-    use super::requests::{anything, Random};
+    use super::requests::{anything, talk_format, Random};
 
     const TEXTS: [&str; 14] = [
         "", "a", "Hello.", "é\u{1F600}", "a\\n\\\"b", "</think>", "<｜User｜>", " x ", "\\u0000", "{}", "<｜DSML｜ calls>",
@@ -527,6 +600,10 @@ mod talks {
             let (name, values) = r.pick(&ALL);
             fields.push((name, r.pick(values).into()));
         }
+        if r.rarely(4) {
+            let format = if r.rarely(12) { anything(r, 1) } else { talk_format(r) };
+            fields.push(("text", format!("{{\"format\":{format}}}")));
+        }
         let names = ["go", "look", "é b", "patch", "go"];
         let most = if r.rarely(15) { 6 } else { 5 };
         let many = r.below(most);
@@ -580,6 +657,8 @@ mod scripts {
         pub steps: Mutex<Vec<StepResult>>,
         pub cached: u32,
         pub asked: Mutex<Option<(ffi::Ds41ReqParams, Vec<i32>, ffi::Ds41SubmitOpts)>>,
+        // If the answer has to follow a schema: after which token, or at once.
+        pub held: Mutex<Option<Option<u32>>>,
         // What it says instead of taking a request.
         pub refuses: Option<i32>,
         pub healthy: bool,
@@ -592,6 +671,22 @@ mod scripts {
         }
         fn is_healthy(&self) -> bool {
             self.healthy
+        }
+        fn grammar_enabled(&self) -> bool {
+            true
+        }
+        fn submit_request_full_cancellable<'a>(
+            &'a self,
+            params: &ffi::Ds41ReqParams,
+            prompt: Vec<i32>,
+            _: Vec<vision::PreparedImage>,
+            opts: ffi::Ds41SubmitOpts,
+            grammar: Option<Arc<json_schema::SchemaMask>>,
+            _: Duration,
+            _: &dyn Fn() -> bool,
+        ) -> Result<StepRecv<'a>, GenerationError> {
+            *self.held.lock().unwrap() = grammar.map(|mask| mask.defer_until());
+            self.submit_request_ex(params, prompt, opts).map_err(GenerationError::EngineError)
         }
         fn submit_request<'a>(&'a self, params: &ffi::Ds41ReqParams, prompt: Vec<i32>) -> Result<StepRecv<'a>, i32> {
             self.submit_request_ex(params, prompt, ffi::Ds41SubmitOpts::default())
@@ -629,9 +724,23 @@ mod scripts {
     impl Script {
         pub fn new(steps: Vec<StepResult>, cached: u32) -> Script {
             Script {
-                steps: Mutex::new(steps), cached, asked: Mutex::new(None), refuses: None, healthy: true, most: 1 << 20,
+                steps: Mutex::new(steps), cached, asked: Mutex::new(None), held: Mutex::new(None), refuses: None, healthy: true,
+                most: 1 << 20,
             }
         }
+        // As two numbers: 0, 1 if the answer follows a schema from the start, or 2 and the token before it.
+        pub fn holds(&self) -> [u32; 2] {
+            match *self.held.lock().unwrap() {
+                None => [0, 0],
+                Some(None) => [1, 0],
+                Some(Some(token)) => [2, token],
+            }
+        }
+    }
+
+    // The end of an answer in the original's records, and what is reserved there: 5 is for a schema that can't go on.
+    pub fn end_of(code: u8) -> (u8, u8) {
+        if code == 5 { (4, FAULT_CAUSE_GRAMMAR) } else { (code, 0) }
     }
 
     const SCRAPS: [&str; 26] = [

@@ -12,7 +12,8 @@ from Rattle.schema.specs.Lemmas.Tables use
     from-low, length-more, linked-more, linked-one, linked-there, links-more, links-there, names-low, node-new, node-same, there-more, at-end,
     table-more
 from Rattle.schema.types use
-    tree-Property as Property, tree-Property-list-back, tree-Property-list-view, tree-Property-list-view-back, tree-Schema as Schema
+    tree-Property as Property, tree-Property-list-back, tree-Property-list-view, tree-Property-list-view-back,
+    tree-Schema as Schema
 from native.Bool use eqb
 from native.List use get_elem?, length, length-append
 from std.Bool use Bool, cond, false, true

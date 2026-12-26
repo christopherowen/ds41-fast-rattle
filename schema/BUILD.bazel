@@ -4,6 +4,7 @@ rattle_library(
     name = "schema",
     deps = [
         "//grammar",
+        "//json",
         "@rattle//library/std",
     ],
 )

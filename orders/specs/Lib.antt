@@ -195,6 +195,10 @@ order_fits (Order.Follow before token wanted) =
 order_fits (Order.Look _ high wide patches) = short (length patches) && picture_fits high wide patches
 order_fits (Order.Place slot from_ _) = slot_fits slot && ltb from_ 1048576
 order_fits (Order.Discard numbers) = short (length numbers) && (ltb 0 (length numbers) && distinct numbers)
+-- 4040 words have a bit for each token.
+order_fits (Order.Mask rows words) =
+    short (length rows) && (ltb 0 (length rows) && (above 0 rows
+      && (short (length words) && eqb (length words) (4040 * length rows))))
 
 -- ## Their words
 
@@ -222,6 +226,7 @@ kind (Order.Follow _ _ _) = 56
 kind (Order.Look _ _ _ _) = 40
 kind (Order.Place _ _ _) = 41
 kind (Order.Discard _) = 42
+kind (Order.Mask _ _) = 49
 
 abbrev pub sample_words : Sample → List ℕ
 sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
@@ -272,6 +277,7 @@ body (Order.Follow before token wanted) = [ before, token, wanted ]
 body (Order.Look number high wide patches) = [ number, high, wide ] ++ list_words patches
 body (Order.Place slot from_ number) = [ slot, from_, number ]
 body (Order.Discard numbers) = list_words numbers
+body (Order.Mask rows words) = list_words rows ++ list_words words
 
 abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
@@ -344,8 +350,9 @@ read_order kind words =
     (cond (eqb kind 48)
       (Order.RunScored (read_how one) (read_each read_asked 6 two (drop 2 words))
         (read_list (each_rest 6 two (drop 2 words))))
+    (cond (eqb kind 49) (Order.Mask (read_list words) (read_list (list_rest words)))
     (cond (eqb kind 56) (Order.Follow one two three)
-      Order.Stop)))))))))))))))))))))
+      Order.Stop))))))))))))))))))))))
 
 -- ## Answers
 

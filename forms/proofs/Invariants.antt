@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.forms.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.forms.specs use Limit, Right, all_masks, form_of, numbers, without
+from Rattle.masks.specs use SeenRight
+from RattleGenerated.Prelude use None, Some
+from native.List use get_or, length, take
+from std.List use List, [], ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub goes-size {𝓁} : given.goes-size-type {𝓁}
+goes-size vocabulary session tokens got = length tokens.now
+
+-- What is out already, and what is still to be looked at.
+abbrev pub impl-Forms-take {𝓁} : given.impl-Forms-take-given {𝓁, _}
+impl-Forms-take = record {
+  loop-form = λ now.
+      let old = now.args.self.old in
+      (now.rest ++ without now.id now.form-iterator ≡ without now.id old.all)
+        × ((elim now.found [ None ↦ form_of now.id now.form-iterator | Some form ↦ Some form ]) ≡ form_of now.id old.all)
+        × Right old.vocabulary.words old.vocabulary.end now.rest
+        × Right old.vocabulary.words old.vocabulary.end now.form-iterator
+        × ((form : _) → now.found ≡ Some form → SeenRight form.session.grammar old.vocabulary.words old.vocabulary.end form.seen);
+}
+
+abbrev pub impl-Forms-find {𝓁} : given.impl-Forms-find-given {𝓁, _}
+impl-Forms-find = record {
+  loop-form = λ now. form_of now.id now.form-iterator ≡ form_of now.id now.self.now.all;
+}
+
+-- The masks so far.
+abbrev pub impl-Forms-mask {𝓁} : given.impl-Forms-mask-given {𝓁, _}
+impl-Forms-mask = record {
+  loop-at = λ now.
+      let old = now.args.self.old in
+      (now.at ≤ now.count) × ((mine : List (List ℕ)) × (length mine ≡ now.at)
+        × ((r : ℕ) → r < now.at
+          → Limit old.vocabulary.words old.vocabulary.end old.width now.session (take r now.drafts.now) (get_or mine r []))
+        × (now.masks.old.rows ≡ now.args.masks.old.rows ++ numbers now.row now.at)
+        × (now.masks.old.words ≡ now.args.masks.old.words ++ all_masks mine));
+  loop-at-measure = λ now. now.count - now.at;
+}

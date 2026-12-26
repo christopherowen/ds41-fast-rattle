@@ -15,8 +15,8 @@
 #[cfg(test)]
 mod compares {
     use super::*;
-    use requests::{request, Random};
-    use scripts::{answer, timeless, Script};
+    use requests::{is_wrong_form, request, Random};
+    use scripts::{answer, end_of, timeless, Script};
     use std::process::{Command, Stdio};
 
     type Asked = (ffi::Ds41ReqParams, Vec<i32>, ffi::Ds41SubmitOpts);
@@ -26,6 +26,7 @@ mod compares {
         request: String,
         expected: Vec<u8>,
         asked: Option<Asked>,
+        held: [u32; 2],
         has_seed: bool,
         later: Vec<Vec<u32>>,
         leaves: bool,
@@ -66,7 +67,7 @@ mod compares {
     fn steps_of(random: &mut Random) -> Vec<(Vec<i32>, u8)> {
         let thinks = random.is();
         let tokens = answer(random, thinks);
-        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4]);
+        let last = random.pick(&[1u8, 1, 1, 2, 2, 3, 4, 5]);
         let mut steps: Vec<(Vec<i32>, u8)> = Vec::new();
         let mut rest = &tokens[..];
         let most = random.pick(&[1, 3, 8, 40]);
@@ -97,9 +98,9 @@ mod compares {
                     request_id: 1,
                     token_id: *token,
                     is_finished: ends as u8,
-                    finish_reason: if ends { *code } else { 0 },
+                    finish_reason: if ends { end_of(*code).0 } else { 0 },
                     from_sam: 0,
-                    reserved: 0,
+                    reserved: if ends { end_of(*code).1 } else { 0 },
                 }
             });
             Ok(StepBatch::from_slice(&records.collect::<Vec<_>>()))
@@ -166,9 +167,9 @@ mod compares {
             TEST_MAX_STEPS_OVERRIDE.with(|cell| cell.set(Some(1 << 20)));
             let expected = serve(&engine, tokenizer, &req);
             let asked = engine.asked.lock().unwrap().take();
-            (expected, asked)
+            (expected, asked, engine.holds())
         };
-        let (expected, asked) = given(false);
+        let (expected, asked, held) = given(false);
         // The answer is over before the last step, and the engine has to be told.
         let has_more = first.is_none() && steps.len() + breaks as usize > 1;
         let is_early = asked.is_some() && !refused && has_more && timeless(&given(true).0) == timeless(&expected);
@@ -178,7 +179,7 @@ mod compares {
         if asked.is_some() && !refused {
             for (at, (step, code)) in steps.iter().enumerate().rev() {
                 let end = match code {
-                    4 => 5,
+                    4 | 5 => *code as u32 + 1,
                     code => *code as u32,
                 };
                 // The number counts in the first news only.
@@ -204,7 +205,7 @@ mod compares {
         let has_seed = parse_json(req.split_once("\r\n\r\n").unwrap().1)
             .is_ok_and(|root| root.get("seed").is_some_and(|value| !matches!(value, JsonVal::Null)));
         let said = format!("steps {steps:?}\nrefused {refused}, breaks {breaks}, cached {cached}");
-        Client { request: req, expected, asked, has_seed, later, leaves: random.rarely(12), said, breaks, is_early }
+        Client { request: req, expected, asked, held, has_seed, later, leaves: random.rarely(12), said, breaks, is_early }
     }
 
     fn play(step: &[u32], input: &mut Vec<u8>) {
@@ -291,6 +292,14 @@ mod compares {
     // an error after a broken call, and a request for the probabilities of the prompt's tokens.
     fn is_known(client: &Client, got: &[u8]) -> bool {
         let (ours, theirs) = (String::from_utf8_lossy(got), String::from_utf8_lossy(&client.expected));
+        if is_wrong_form(&ours, &theirs) {
+            return true;
+        }
+        // One that leaves may only have the start of ours, which says nothing about the form yet.
+        let head = "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: ";
+        if client.leaves && theirs.contains("\"param\":\"response_format\"") && theirs.starts_with(head) && ours.starts_with(head) {
+            return true;
+        }
         if theirs.starts_with("HTTP/1.1 400") {
             return ours.starts_with("HTTP/1.1 501") && ours.ends_with("does not support prompt logprobs\"}}");
         }
@@ -310,7 +319,7 @@ mod compares {
         if next(rest) == 1 {
             let count = next(rest);
             let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
-            asked = Some((prompt, [next(rest), next(rest), next(rest), next(rest), next(rest), next(rest)]));
+            asked = Some((prompt, [(); 8].map(|_| next(rest))));
         }
         if closed != 1 {
             return Some(format!("closed {closed} times, got {}", String::from_utf8_lossy(got)));
@@ -337,12 +346,15 @@ mod compares {
             params.temperature.to_bits(),
             params.top_p.to_bits(),
             params.top_k as u32,
+            client.held[0],
+            client.held[1],
         ];
         (asked != Some((prompt.clone(), expected))).then(|| format!("{asked:?} is not {prompt:?}, {expected:?}"))
     }
 
     #[test]
     fn compares() {
+        let _on = json_schema::TestJsonSchemaGuard::set(true);
         let number = |name: &str| std::env::var(name).unwrap().parse::<u64>().unwrap();
         let (count, mut random) = (number("COUNT"), Random(number("SEED")));
         let program = std::env::var("PROGRAM").unwrap();

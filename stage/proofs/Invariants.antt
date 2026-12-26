@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Some, cond
 from native.List use get_or, length
 from std.Bool use false, true, ◌&&◌
-from std.List use ◌++◌
+from std.List use [], ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Stage-new {𝓁} : given.impl-Stage-new-given {𝓁, _}
@@ -29,7 +29,7 @@ impl-Stage-run_if = record {
         (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
         now.work.now.parts
         (Some (record now.args.self {
-          slots = specs.without_rows now.args.self.slots; drafted = 0; routed = specs.routed_by now.work.now; })));
+          slots = specs.without_rows now.args.self.slots; drafted = 0; masked = []; routed = specs.routed_by now.work.now; })));
 }
 
 abbrev pub impl-Stage-map {𝓁} : given.impl-Stage-map-given {𝓁, _}
@@ -140,6 +140,9 @@ without = record {
 
 abbrev pub tokens_fit {𝓁} : given.tokens_fit-given {𝓁, _}
 tokens_fit = record { loop-token = λ now. specs.tokens_fit now.token-iterator ≡ specs.tokens_fit now.tokens.now; }
+
+abbrev pub all_below {𝓁} : given.all_below-given {𝓁, _}
+all_below = record { loop-row = λ now. specs.all_below now.most now.row-iterator ≡ specs.all_below now.most now.rows.now; }
 
 abbrev pub rows_in {𝓁} : given.rows_in-given {𝓁, _}
 rows_in = record {

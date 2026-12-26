@@ -1,0 +1,40 @@
+-- The masks of a pass, and what comes back.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Limits {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌≤◌
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Limits use Heard, Masked, limited_rows, sessions_in
+from Rattle.drive.types use limits-Limited as Limited, request-News as News
+from Rattle.masks.types use session-Session as Session
+from Rattle.serve.types use Answer, Part
+from Rattle.forms.types use Masks
+from native.List use length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Only where the answers are counts.
+masked-same : {words : List (List ℕ)} {end width : ℕ} {f g : ℕ → Option Session} → ((id : ℕ) → g id ≡ f id)
+    → (all : List Limited) (parts : List Part) (masks : List ℕ)
+    → Masked words end width g all parts masks → Masked words end width f all parts masks
+masked-same same [] parts masks is = is
+masked-same same (one ∷ rest) parts masks (session, mine, later, has, limits, all, others) =
+    (session, mine, later, sym (same one.id) ∙ has, limits, all, masked-same same rest parts later others)
+
+nothing : {A : Type 0} (all : List A) → length all ≤ 0 → all ≡ []
+nothing [] _ = refl
+nothing (_ ∷ _) some = absurd (omega only some)
+
+pub limits-add_masks-returns-else-len-ge1 : goal.limits-add_masks-returns-else-len-ge1-goal
+limits-add_masks-returns-else-len-ge1 it = λ _.
+    let old = it.args.masks.old in
+    let forms = it.args.forms.old in
+    let parts = it.args.parts.now in
+    subst
+      (λ all.
+        (words : List ℕ) × (it.args.masks.new.rows ≡ old.rows ++ limited_rows all parts) × (it.args.masks.new.words ≡ old.words ++ words)
+          × Masked forms.vocabulary.words forms.vocabulary.end forms.width (sessions_in forms.all) all parts words)
+      (sym (nothing it.args.limited.now (omega only it.if-len-ge1.is)))
+      ([], ap (λ (masks : Masks). masks.rows) it.end-masks ∙ sym (append-nil old.rows),
+        ap (λ (masks : Masks). masks.words) it.end-masks ∙ sym (append-nil old.words), refl)

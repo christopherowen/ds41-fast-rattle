@@ -5,7 +5,8 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.schema.specs.Read use read
 from Rattle.schema.specs.Tree use Right, count_schemas
-from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from Rattle.json.types use Json
+from Rattle.schema.types use tree-Schema as Schema
 from std.List use List
 from std.Logic use ◌⊎◌
 from std.Option use some

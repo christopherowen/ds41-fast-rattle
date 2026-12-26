@@ -13,7 +13,8 @@ from Rattle.schema.specs.Allow use Allows, Refused
 from Rattle.schema.specs.Read use read
 from Rattle.schema.specs.Table use GoodTable, Links, Within, any_node
 from Rattle.schema.specs.Tree use Follows, Proper, Right, count_schemas
-from Rattle.schema.types use json-Json as Json, tree-Schema as Schema
+from Rattle.json.types use Json
+from Rattle.schema.types use tree-Schema as Schema
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌

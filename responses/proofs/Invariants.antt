@@ -48,7 +48,8 @@ fields-wrong_include =
 
 abbrev pub fields-wrong_request {𝓁} : given.fields-wrong_request-given {𝓁, _}
 fields-wrong_request = record {
-  loop-entry = λ now. specs.wrong_in now.entry-iterator now.stores ≡ specs.wrong_in now.entries.now now.stores;
+  loop-entry = λ now. specs.wrong_in now.entry-iterator now.stores now.right
+    ≡ specs.wrong_in now.entries.now now.stores now.right;
 }
 
 abbrev pub fields-push_ignored {𝓁} : given.fields-push_ignored-given {𝓁, _}

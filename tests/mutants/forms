@@ -1,0 +1,121 @@
+            if form.id != id {
+=>
+            if form.id > id {
+----
+self.all.push(Form { id, session: Session::new(grammar, until), seen: Seen::new() });
+=>
+self.all.push(Form { id, session: Session::new(grammar, None), seen: Seen::new() });
+----
+        self.take(id);
+        self.all.push(Form { id, session: Session::new
+=>
+        self.take(0);
+        self.all.push(Form { id, session: Session::new
+----
+        self.take(id);
+    }
+
+    #[total]
+    fn find
+=>
+        self.take(0);
+    }
+
+    #[total]
+    fn find
+----
+            if form.id == id {
+                return Some(form);
+=>
+            if form.id >= id {
+                return Some(form);
+----
+            None => drafts.len(),
+=>
+            None => 0,
+----
+        let count = drafts.len() + 1;
+=>
+        let count = drafts.len();
+----
+            masks.rows.push(row + at as u32);
+=>
+            masks.rows.push(row);
+----
+            match mask_at(&rows, at) {
+=>
+            match mask_at(&rows, 0) {
+----
+only(self.vocabulary.end() as usize, self.width)
+=>
+only(0, self.width)
+----
+            at += 1;
+        }
+        self.all.push(Form { id, session, seen });
+=>
+            at += 1;
+        }
+        self.all.push(Form { id: 0, session, seen });
+----
+            Advance::Complete => Some(End::Stop),
+=>
+            Advance::Complete => Some(End::Length),
+----
+            Advance::DeadEnd => Some(End::Stuck),
+=>
+            Advance::DeadEnd => Some(End::Stop),
+----
+                Some(reason) => Some(held_end(reason)),
+=>
+                Some(reason) => plain_end(Some(reason)),
+----
+        Advance::Continue(next) => {
+            got.push(*token);
+=>
+        Advance::Continue(next) => {
+            got.push(0);
+----
+        Advance::Complete => {
+            got.push(*token);
+            (got, Advance::Complete)
+=>
+        Advance::Complete => {
+            got.push(0);
+            (got, Advance::Complete)
+----
+            got.push(*token);
+            (got, Advance::Complete)
+=>
+            got.push(*token);
+            (got, Advance::DeadEnd)
+----
+        Advance::DeadEnd => (got, Advance::DeadEnd),
+=>
+        Advance::DeadEnd => (got, Advance::Complete),
+----
+        Some(Reason::Length) => Some(End::Length),
+=>
+        Some(Reason::Length) => Some(End::Stop),
+----
+        Reason::End => End::Stuck,
+=>
+        Reason::End => End::Stop,
+----
+        Reason::Fault => End::Fault,
+=>
+        Reason::Fault => End::Stuck,
+----
+    if at >= rows.len() {
+        return None;
+=>
+    if at > rows.len() {
+        return None;
+----
+                None => {
+                    self.all.push(Form { id, session, seen });
+                    None
+=>
+                None => {
+                    self.all.push(Form { id: 0, session, seen });
+                    None

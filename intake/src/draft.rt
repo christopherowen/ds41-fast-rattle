@@ -3,9 +3,10 @@
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from Rattle.ask.types use Fault, Params };
 ghost { from Rattle.intake.types use Go, Goal };
+ghost { from Rattle.schema.specs use IsForm };
 ghost {
     from Rattle.intake.specs use
-        IsOpen, IsOther, Thinks, chars_of, chat_draft, count_draft, count_said, message_draft, picture_wrong, room, settled
+        IsOpen, IsOther, Thinks, chars_of, chat_draft, chat_wanted, count_draft, count_said, message_draft, picture_wrong, room, settled
 };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
@@ -15,10 +16,10 @@ use crate::reply::input_wrong;
 use crate::refuse::{failed, fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
 use crate::turns::messages_of;
 use crate::{Aim, Asking, Draft, Goal, Reads, Task, Wanted};
-use ask::message::talk_of;
-use ask::params::{effort_in, open_params, options_of, other_options, other_params};
+use ask::message::{talk_of, with_form};
+use ask::params::{effort_in, given, open_params, options_of, other_options, other_params};
 use ask::stops::{open_stops, other_stops};
-use ask::tool::has_tools_on;
+use ask::tool::{has_tools_on, must_call};
 use ask::Options;
 use chat::prompt::{encode, opens_thinking};
 use http::failure::other_failure;
@@ -31,6 +32,7 @@ use json::Json;
 use responses::said::{refused, said};
 use responses::words::words;
 use responses::{Reason, Wrong};
+use schema::format::{for_chat, Form};
 use std::vec::Vec;
 use tokens::decode::Decoder;
 use tokens::prompt::{Part, WithImages};
@@ -81,13 +83,59 @@ pub fn chars_of(texts: Vec<Vec<u8>>) -> Vec<Vec<char>>
     out
 }
 
-/// The prompt that the messages of a request make, or what is wrong with them.
+/// The form that a request wants for its answer. There is nothing if it is wrong, and no form if any text is right.
 #[total]
-fn write(root: &Json, sees: bool, effort: u32) -> Result<Written, Vec<u8>>
-    ensures { result ≡ specs.write root.now sees effort }
+fn wanted_form(root: &Json) -> Option<Option<Form>>
+    ensures { IsForm (chat_wanted root.now) result }
+{
+    match given(root, b"response_format") {
+        Some(format) => for_chat(format),
+        None => Some(None),
+    }
+}
+
+/// That form if the request can have it. Then nothing else can end the answer or stand in for it.
+#[total]
+fn held_to(root: &Json, form: Option<Option<Form>>, stops: usize) -> Result<Option<Form>, Vec<u8>>
+    ensures { result ≡ specs.held_to root.now form stops }
+{
+    let Some(form) = form else {
+        let message = b"Expected 'text', 'json_object', or 'json_schema' with a name and a schema that this server can hold an answer to";
+        return Err(refusal(b"response_format", message, b"invalid_value"));
+    };
+    if form.is_none() {
+        return Ok(None);
+    }
+    if stops > 0 {
+        let message = b"stop sequences are not supported with constrained response_format (json_schema / json_object)";
+        return Err(refusal(b"stop", message, b"invalid_value"));
+    }
+    if must_call(root) {
+        let message = b"required, any, or named tool_choice conflicts with constrained response_format (json_schema / json_object)";
+        return Err(refusal(b"tool_choice", message, b"invalid_value"));
+    }
+    Ok(form)
+}
+
+/// What the model is told of a form.
+#[total]
+pub fn said_of<'a>(form: &'a Option<Form>) -> Option<&'a Vec<u8>>
+    ensures { elim result [ Some said ↦ Some said.now | None ↦ None ] ≡ specs.said_of form.now }
+{
+    match form {
+        Some(form) => Some(&form.said),
+        None => None,
+    }
+}
+
+/// The prompt that the messages of a request make, or what is wrong with them. The first message says which form the
+/// answer has.
+#[total]
+fn write(root: &Json, sees: bool, effort: u32, form: &Option<Form>) -> Result<Written, Vec<u8>>
+    ensures { result ≡ specs.write root.now sees effort (specs.said_of form.now) }
 {
     let talk = talk_of(sees, root)?;
-    let messages = messages_of(talk.messages);
+    let messages = messages_of(with_form(said_of(form), talk.messages));
     match encode(&messages, effort > 0, effort) {
         Ok(parts) => Ok(Written { parts, pictures: talk.pictures, shown: talk.shown }),
         Err(wrong) => Err(wrong_said(wrong, &messages)),
@@ -99,19 +147,24 @@ fn write(root: &Json, sees: bool, effort: u32) -> Result<Written, Vec<u8>>
 /// `params` are those that `open_params` gives.
 #[total]
 pub fn chat(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
-    ensures { (params : Result Params Fault) × IsOpen root.now params × (result ≡ chat_draft root.now sees params) }
+    ensures {
+        (params : Result Params Fault) × (form : _) × IsOpen root.now params × IsForm (chat_wanted root.now) form
+          × (result ≡ chat_draft root.now sees params form)
+    }
 {
     let params = open_params(root);
+    let wanted = wanted_form(root);
     let stops = open(open_stops(root))?;
     let options = open(options_of(root))?;
     let params = open(params)?;
-    let written = match write(root, sees, params.effort) {
+    let form = held_to(root, wanted, stops.len())?;
+    let written = match write(root, sees, params.effort, &form) {
         Ok(written) => written,
         Err(message) => return Err(open_wrong(&message)),
     };
     let Written { parts, pictures, shown } = written;
     let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
-    let goal = Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops });
+    let goal = Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form });
     Ok(Draft { goal, parts, pictures, shown })
 }
 
@@ -126,14 +179,14 @@ pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
         return other(Err(fault));
     }
     let params = other(params)?;
-    let written = match write(root, sees, params.effort) {
+    let written = match write(root, sees, params.effort, &None) {
         Ok(written) => written,
         Err(message) => return Err(other_wrong(&message)),
     };
     let Written { parts, pictures, shown } = written;
     let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
     let options = Options { salt: None, ignore_eos: false };
-    let goal = Goal::Answer(Kind::Message, Aim { params, options, streams, tools, stops });
+    let goal = Goal::Answer(Kind::Message, Aim { params, options, streams, tools, stops, form: None });
     Ok(Draft { goal, parts, pictures, shown })
 }
 
@@ -143,7 +196,7 @@ pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
 pub fn count(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
     ensures { (effort : ℕ) × Thinks root.now effort × (result ≡ count_draft root.now sees effort) }
 {
-    match write(root, sees, effort_in(root)) {
+    match write(root, sees, effort_in(root), &None) {
         Ok(Written { parts, pictures, shown }) => Ok(Draft { goal: Goal::Count, parts, pictures, shown }),
         Err(message) => Err(other_wrong(&message)),
     }
@@ -204,13 +257,21 @@ pub fn ask_for(kind: Kind, prompt: Vec<u32>, starts: Vec<usize>, aim: Aim, reads
     ensures { result ≡ specs.ask_for kind prompt starts aim reads most }
     ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
 {
-    let Aim { params, options, streams, tools, stops } = aim;
-    let Reads { thinks, usage, echo, decoder } = reads;
+    let Aim { params, options, streams, tools, stops, form } = aim;
+    let Reads { thinks, until, usage, echo, decoder } = reads;
     let Some(count) = room(most, prompt.len(), params.max_tokens) else {
         return Task::Say(full(kind));
     };
     let wish = Wanted::Answer(Wish { kind, streams, thinks, tools, stops, usage, echo, decoder });
-    Task::Go(Asking { prompt, starts, most: count, params, options, wish })
+    Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until })
+}
+
+/// The token after which the answer comes, if the prompt has begun the thinking.
+#[total]
+fn until_of(vocabulary: &Vocabulary, parts: &[Part]) -> Option<u32>
+    ensures { result ≡ specs.until_of vocabulary.now parts.now }
+{
+    if opens_thinking(parts) { vocabulary.thought_end() } else { None }
 }
 
 /// The request for the engine for a client that wants an answer. The tokens end as soon as it is certain that they
@@ -234,7 +295,8 @@ fn answer(vocabulary: &Vocabulary, kind: Kind, aim: Aim, parts: &[Part], sizes: 
     let Some(WithImages { tokens, starts }) = made else {
         return Task::Say(full(kind));
     };
-    let reads = Reads { thinks: opens_thinking(parts), usage: false, echo: Vec::new(), decoder: Decoder::new() };
+    let (thinks, until) = (opens_thinking(parts), until_of(vocabulary, parts));
+    let reads = Reads { thinks, until, usage: false, echo: Vec::new(), decoder: Decoder::new() };
     ask_for(kind, tokens, starts, aim, reads, most)
 }
 
@@ -287,7 +349,10 @@ impl Draft {
                 Err(misfit) => Task::Say(other_wrong(&misfit_said(misfit, sizes.len()))),
             },
             Goal::Response(reply) => match vocabulary.encode_with_images(&parts, sizes) {
-                Ok(WithImages { tokens, starts }) => reply.ask(tokens, starts, opens_thinking(&parts), most),
+                Ok(WithImages { tokens, starts }) => {
+                    let (thinks, until) = (opens_thinking(&parts), until_of(vocabulary, &parts));
+                    reply.ask(tokens, starts, thinks, until, most)
+                }
                 Err(misfit) => Task::Say(input_wrong(Reason::Value, misfit_said(misfit, sizes.len()))),
             },
         }

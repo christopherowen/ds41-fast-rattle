@@ -16,6 +16,7 @@ mod ahead;
 pub mod books;
 pub mod counts;
 pub mod flying;
+pub mod limits;
 pub mod pictures;
 pub mod request;
 pub mod writing;
@@ -24,6 +25,7 @@ use crate::ahead::ahead;
 use crate::books::{load_of, number, Books, Now, Settings};
 use crate::counts::Counts;
 use crate::flying::shapes_of;
+use forms::Forms;
 use forwards::flight::Flight;
 use forwards::{PROMPT, PROMPT_END};
 use lead::Span;
@@ -101,15 +103,17 @@ impl Drive {
     ///
     /// `settings.cuts.min_rows` should be 640 or more: only chunks of so many rows can stop between two layers. With less,
     /// `next` can give `Fault::Order`.
+    ///
+    /// `forms` has no request yet.
     #[total]
-    pub fn new(settings: Settings, rules: Rules, most: u32) -> Drive
+    pub fn new(settings: Settings, rules: Rules, most: u32, forms: Forms) -> Drive
         requires some { 0 < settings.slab }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
     {
         let (slab, stepper) = (settings.slab, Stepper::bare(settings.slots, settings.pages, settings.slab, settings.cuts));
         let backing = stepper.engine().memory().backing();
-        let mut books = Books::new(settings, rules);
+        let mut books = Books::new(settings, rules, forms);
         books.open(&stepper);
         let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
         Drive { books, doing: Doing::Rests(stepper), stage, shown: Shown::new(), sent: Sent::Nothing }
@@ -353,7 +357,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     }
 }
 
-/// The next pass of a turn.
+/// The next pass of a turn, or the masks for it, if some of its tokens have to follow a grammar.
 #[total]
 fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Next
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
@@ -368,6 +372,16 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     };
     let span = Span { kind: forward.kind, from, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
+    let mut books = books;
+    if stage.masked.len() == 0 {
+        let Some(masks) = books.masks(run.engine(), &span, parts, which) else {
+            return Next::Fault(Fault::Order);
+        };
+        if masks.rows.len() > 0 {
+            let order = Order::Mask { rows: masks.rows, words: masks.words };
+            return say(books, Doing::Turn(run, flight, us), stage, shown, order);
+        }
+    }
     match books.pass(run.engine(), &span, forward.as_many, parts, which, stage, shown) {
         Some((books, stage, shown, order)) => {
             Next::Order(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run }, order)
