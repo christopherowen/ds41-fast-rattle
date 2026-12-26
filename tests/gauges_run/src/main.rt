@@ -56,6 +56,7 @@ fn answer(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
             provenance: long(input, at),
             small: long(input, at),
             cold: long(input, at),
+            other: long(input, at),
         },
         images: images(input, at),
     };

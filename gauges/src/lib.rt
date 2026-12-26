@@ -94,8 +94,7 @@ pub struct Prefix {
     /// `shared_adoptions`: the requests that copied the rows of a checkpoint, so that the kept slot stayed as it was.
     pub shared: u64,
     /// `gate_not_prompt_end`: this one and the next three count how often the longest checkpoint was refused, by the
-    /// reason. A refusal because of an image counts in none of them. Here the checkpoint had the whole prompt, but was
-    /// made at the end of an answer.
+    /// reason. Here the checkpoint had the whole prompt, but was made at the end of an answer.
     pub not_prompt_end: u64,
     /// `gate_provenance`: not all rows below its end came from full chunks of a prompt.
     pub provenance: u64,
@@ -103,6 +102,8 @@ pub struct Prefix {
     pub small: u64,
     /// `gate_cold_final_chunk`: without the checkpoint, the prompt's last chunk would have been too small.
     pub cold: u64,
+    /// `gate_redirects` without the ones of the other four. These are the refusals because of an image.
+    pub other: u64,
 }
 
 /// `Counters` of `FeatureCache`, and what the cache has.
@@ -287,6 +288,7 @@ fn push_prefix(out: &mut Vec<u8>, prefix: &Prefix)
     push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"provenance_below_hit\"}", prefix.provenance);
     push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"small_continuation\"}", prefix.small);
     push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"cold_final_chunk_class\"}", prefix.cold);
+    push_count(out, b"ds41_prefix_gate_redirects_total{reason=\"other\"}", prefix.other);
 }
 
 /// `FeatureCache::prometheus`.

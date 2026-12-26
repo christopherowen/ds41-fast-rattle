@@ -176,6 +176,10 @@ fn page(random: &mut Random, input: &mut Vec<Piece>) -> String {
     NUMERICAL_FAULTS.store(faults, Ordering::Relaxed);
     let limits = EngineLimits { queue_depth: queued, max_slots: slots as u32, kv_pool_tokens: pool as u32 };
     let all: Vec<u64> = (0..13).map(|_| n(input)).collect();
+    // The original takes the four reasons from all refusals.
+    let four = all[9..].iter().fold(0u64, |sum, &one| sum.wrapping_add(one));
+    let others = number(random).min(u64::MAX - four);
+    input.push(Two(others));
     let prefixes = ffi::Ds41PrefixStats {
         exact_hits: all[0],
         ckpt_hits: all[1],
@@ -186,7 +190,7 @@ fn page(random: &mut Random, input: &mut Vec<Piece>) -> String {
         cancel_parks: all[6],
         cancel_parks_resume_only: all[7],
         shared_adoptions: all[8],
-        gate_redirects: 7,
+        gate_redirects: four + others,
         gate_not_prompt_end: all[9],
         gate_provenance: all[10],
         gate_small_continuation: all[11],

@@ -241,7 +241,8 @@ prefix_rows prefix =
         Count (ascii "ds41_prefix_gate_redirects_total{reason=\"exact_hit_not_prompt_end\"}") prefix.not_prompt_end,
         Count (ascii "ds41_prefix_gate_redirects_total{reason=\"provenance_below_hit\"}") prefix.provenance,
         Count (ascii "ds41_prefix_gate_redirects_total{reason=\"small_continuation\"}") prefix.small,
-        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"cold_final_chunk_class\"}") prefix.cold
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"cold_final_chunk_class\"}") prefix.cold,
+        Count (ascii "ds41_prefix_gate_redirects_total{reason=\"other\"}") prefix.other
       ])))))))))))
 
 abbrev pub vision_rows : Vision → List Row

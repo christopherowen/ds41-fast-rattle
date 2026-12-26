@@ -38,6 +38,7 @@ pub fn engine(drive: &Drive, settings: &Settings) -> Engine {
             provenance: 0,
             small: 0,
             cold: 0,
+            other: 0,
         },
         images: None,
     }
