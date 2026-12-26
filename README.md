@@ -371,7 +371,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 27 of 27 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 73 of 73 | |
+| `desk` | 77 of 77 | |
 | `job` | 33 of 33 | |
 | `intake` | 67 of 67 | |
 | `errands` | 17 of 17 | |
@@ -389,7 +389,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `images` | 54 of 54 | |
 | `gallery` | 65 of 65 | |
 | `gauges` | 27 of 27 | |
-| `digest` | 24 of 24, older rule | |
+| `digest` | 24 of 24 | |
 | `tokens` | 65 of 65 | |
 | `chat` | 23 of 23 | |
 | `shelf` | 30 of 30, older rule | |

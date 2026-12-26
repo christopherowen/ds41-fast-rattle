@@ -1,0 +1,158 @@
+-- Without tokens, news and anything that is due, all connections stay as they are, and so does what is counted.
+
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.desk.specs.Apart use fewer-fine, share-fewer
+from Rattle.desk.specs.State use IsApart, Spot, State, rising
+from Rattle.desk.specs.Step use
+    IsKnown, become, each_tally, find, hear, is_due, share_all, share_gets, share_one, share_outcome, share_tally, tick,
+    tick_all, tick_one, tick_outcome, tick_tally, works_after
+from Rattle.desk.specs.Tally use asked_at, goes, is_known
+from Rattle.desk.types use tally-Run as Run, tally-Tally as Tally
+from Rattle.desk.crate.proofs.Known use share-known
+from Rattle.gauges.types use Outcome
+from Rattle.pace.specs use after_all, given
+from Rattle.seat.specs use Place as Seated, due as due_of, is_before, number_in, on, works
+from Rattle.seat.specs.Line use Flow
+from Rattle.seat.specs.Meaning use true_or_not
+from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Stage, Whole
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, ⊤
+from native.Bool use eqb
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌≡◌, ◌∙◌
+
+-- ## What is counted
+
+unasked : (number : ℕ) (runs : List Run) → is_known number runs ≡ false → asked_at number runs ≡ None
+unasked _ [] _ = refl
+unasked number (run ∷ rest) is = elim (true_or_not (eqb run.number number)) [
+  | inl here ↦ grind only (here, is)
+  | inr other ↦ grind only (other, is, unasked number rest (grind only (other, is)))
+]
+
+-- Nothing happens to any of them.
+abbrev Still : (to : Seated → Option Seated × Option ℕ) (gets : Seated → Bool) → List Spot → Type 0
+Still _ _ [] = ⊤
+Still to gets (spot ∷ rest) = (to spot.place ≡ on spot.place) × (gets spot.place ≡ false) × Still to gets rest
+
+-- Whoever waits for the engine goes on to do so, and nobody else is known.
+same-tally : (to : Seated → Option Seated × Option ℕ) (gets : Seated → Bool) (outcome : Seated → Outcome)
+    → (now from next : ℕ) (spots : List Spot) (tally : Tally) → rising from next spots ≡ true → Still to gets spots
+    → ((one : ℕ) → from ≤ one → is_known one tally.runs ≡ works_after (find one spots))
+    → each_tally to gets outcome now spots tally ≡ tally
+same-tally _ _ _ _ _ _ [] _ _ _ _ = refl
+same-tally to gets outcome now from next (spot ∷ rest) tally rises (stays, none, still) known =
+    ap (each_tally to gets outcome now rest) (here (true_or_not (works spot.place.stage)))
+      ∙ same-tally to gets outcome now (suc spot.number) next rest tally (grind only rises) still later
+  where
+    own : is_known spot.number tally.runs ≡ works spot.place.stage
+    own = grind only (known spot.number (grind only rises))
+    here : (works spot.place.stage ≡ true) ⊎ (works spot.place.stage ≡ false)
+        → goes spot.number false (gets spot.place) (works_after (to spot.place).0) (outcome spot.place) now tally
+          ≡ tally
+    here (inl waits) = grind only (stays, none, waits)
+    here (inr over) = grind only (stays, none, over, unasked spot.number tally.runs (grind only (own, over)))
+    later : (one : ℕ) → suc spot.number ≤ one → is_known one tally.runs ≡ works_after (find one rest)
+    later one more =
+        let other : eqb spot.number one ≡ false = grind only more in
+        grind only (known one (omega only (more, low)), other)
+      where
+        low : from ≤ spot.number
+        low = grind only rises
+
+-- ## Tokens and news
+
+no-share : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (place : Seated)
+    → share_one vocabulary limits now [] [] place ≡ on place
+no-share vocabulary limits now place = by (number_in place.stage) refl
+  where
+    by : (id : Option ℕ) → number_in place.stage ≡ id → share_one vocabulary limits now [] [] place ≡ on place
+    by None is = grind only is
+    by (Some _) is = grind only is
+
+none-still : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot)
+    → Still (share_one vocabulary limits now [] []) (share_gets []) spots
+none-still _ _ _ [] = tt
+none-still vocabulary limits now (spot ∷ rest) =
+    (no-share vocabulary limits now spot.place, gets (number_in spot.place.stage) refl,
+      none-still vocabulary limits now rest)
+  where
+    gets : (id : Option ℕ) → number_in spot.place.stage ≡ id → share_gets [] spot.place ≡ false
+    gets None is = grind only is
+    gets (Some _) is = grind only is
+
+all-share : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot)
+    → share_all vocabulary limits now [] [] spots ≡ (spots, [])
+all-share _ _ _ [] = refl
+all-share vocabulary limits now (spot ∷ rest) =
+    by (number_in spot.place.stage) refl (all-share vocabulary limits now rest)
+  where
+    by : (id : Option ℕ) → number_in spot.place.stage ≡ id
+        → share_all vocabulary limits now [] [] rest ≡ (rest, [])
+        → share_all vocabulary limits now [] [] (spot ∷ rest) ≡ (spot ∷ rest, [])
+    by None is more = grind only (is, more)
+    by (Some _) is more = grind only (is, more)
+
+-- What the desk makes of no tokens and no news.
+pub nothing-shared : (now : ℕ) (state : State) → rising 0 state.next state.spots ≡ true
+    → IsKnown state.tally.runs state.spots
+    → become (record state {
+          tally = share_tally state.vocabulary state.hall.limits now [] [] state.spots state.tally;
+        }) (share_all state.vocabulary state.hall.limits now [] [] state.spots) ≡ state
+nothing-shared now state rises known =
+    let tally = same-tally (share_one state.vocabulary state.hall.limits now [] []) (share_gets [])
+          (share_outcome state.hall.limits []) now 0 state.next state.spots state.tally rises
+          (none-still state.vocabulary state.hall.limits now state.spots) (λ one _. known one) in
+    grind only (tally, all-share state.vocabulary state.hall.limits now state.spots, append-nil state.acts)
+
+-- ## Time
+
+early-one : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (stage : Stage) (line : Flow) (until : ℕ)
+    → is_before now (due_of (record { stage = stage; line = line; until = until; })) ≡ true
+    → tick_one vocabulary limits now (record { stage = stage; line = line; until = until; })
+      ≡ on (record { stage = stage; line = line; until = until; })
+early-one _ _ _ (Reads _ _) _ _ early = grind early
+early-one _ _ _ (Whole _) _ _ early = grind early
+early-one _ _ _ Open _ _ early = grind early
+early-one _ _ _ (Looks _) _ _ early = grind early
+early-one _ _ _ (Asks _) _ _ early = grind early
+early-one _ _ _ (Runs _ _) _ _ early = grind early
+early-one _ _ _ Ends _ _ early = grind early
+
+early-still : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot) → is_due now spots ≡ false
+    → Still (tick_one vocabulary limits now) (λ _. false) spots
+early-still _ _ _ [] _ = tt
+early-still vocabulary limits now (spot ∷ rest) early =
+    (early-one vocabulary limits now spot.place.stage spot.place.line spot.place.until (grind only early), refl,
+      early-still vocabulary limits now rest (grind only early))
+
+all-early : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (spots : List Spot) → is_due now spots ≡ false
+    → tick_all vocabulary limits now spots ≡ (spots, [])
+all-early _ _ _ [] _ = refl
+all-early vocabulary limits now (spot ∷ rest) early =
+    grind only
+      (early-one vocabulary limits now spot.place.stage spot.place.line spot.place.until (grind only early),
+        all-early vocabulary limits now rest (grind only early))
+
+-- What the desk makes of a time at which nothing is due.
+pub nothing-due : (now : ℕ) (state : State) → rising 0 state.next state.spots ≡ true
+    → IsKnown state.tally.runs state.spots → is_due now state.spots ≡ false
+    → become (record state {
+          tally = tick_tally state.vocabulary state.hall.limits now state.spots state.tally;
+        }) (tick_all state.vocabulary state.hall.limits now state.spots) ≡ state
+nothing-due now state rises known early =
+    let tally = same-tally (tick_one state.vocabulary state.hall.limits now) (λ _. false) (tick_outcome now) now 0
+          state.next state.spots state.tally rises
+          (early-still state.vocabulary state.hall.limits now state.spots early) (λ one _. known one) in
+    grind only (tally, all-early state.vocabulary state.hall.limits now state.spots early, append-nil state.acts)
+
+-- The same after the tokens that `pace` lets go.
+pub tick-idle : (now : ℕ) (state : State) → IsApart state.next state.spots → IsKnown state.tally.runs state.spots
+    → is_due now (hear [] now state).spots ≡ false → tick now state ≡ hear [] now state
+tick-idle now state fine known =
+    let sent = given state.pace.rule now (after_all now [] state.pace.streams) in
+    let fewer = share-fewer state.vocabulary state.hall.limits now sent [] state.spots in
+    nothing-due now (hear [] now state) (fewer-fine fewer state.next fine).0
+      (share-known state.vocabulary state.hall.limits now sent [] state.next state.spots state.tally fine.0 known)

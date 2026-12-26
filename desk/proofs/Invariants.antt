@@ -30,6 +30,13 @@ is_used = record {
   loop-place = λ now. specs.is_used now.id now.places.now ≡ specs.is_used now.id now.place-iterator;
 }
 
+abbrev pub is_due {𝓁} : given.is_due-given {𝓁, _}
+is_due = record {
+  loop-place = λ here.
+      specs.is_due here.now (specs.view_places here.place-iterator)
+        ≡ specs.is_due here.now (specs.view_places here.places.now);
+}
+
 abbrev pub last_ones {𝓁} : given.last_ones-given {𝓁, _}
 last_ones = record {
   loop-place = λ now.

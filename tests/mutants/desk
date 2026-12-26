@@ -105,6 +105,7 @@ over: false }
         self.news(&[], now);
 
 =>
+        self.news(&[], 0);
 
 ----
                 first = sooner(first, seat.due());
@@ -363,3 +364,25 @@ if seat.is_open() {
         Some(told_fault(Fault::Gone))
 =>
         Some(told_fault(Fault::Late))
+----
+        if !sent.is_empty() || !news.is_empty() {
+=>
+        if !sent.is_empty() || !sent.is_empty() {
+----
+        if !sent.is_empty() || !news.is_empty() {
+=>
+        if !news.is_empty() || !news.is_empty() {
+----
+                if time <= now {
+                    return true;
+=>
+                if time < now {
+                    return true;
+----
+        if is_due(self.places.as_slice(), now) {
+            self.ticks(now);
+        }
+=>
+        if is_due(self.places.as_slice(), 0) {
+            self.ticks(now);
+        }

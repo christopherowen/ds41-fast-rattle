@@ -370,6 +370,23 @@ fn settle(number: u64, after: After, places: &mut Vec<Place>, acts: &mut Vec<Act
     }
 }
 
+/// Whether anything happens to a connection just because it is so late.
+#[total]
+fn is_due(places: &[Place], now: u64) -> bool
+    ensures { result ≡ specs.is_due now (view_places places.now) }
+{
+    for place in places {
+        if let Some(seat) = &place.seat {
+            if let Some(time) = seat.due() {
+                if time <= now {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The requests of the engine, as `pace` learns that they are over.
 #[total]
 fn last_ones(places: &[Place]) -> Vec<Paced>
@@ -710,7 +727,10 @@ impl Desk {
     {
         let mut sent = Vec::new();
         self.pace.step(paced, now, &mut sent);
-        self.shares(sent.as_slice(), news, now);
+        // Mostly there is nothing, and then each connection would only be moved about.
+        if !sent.is_empty() || !news.is_empty() {
+            self.shares(sent.as_slice(), news, now);
+        }
     }
 
     /// The engine is gone. Who waits for it gets the tokens that `pace` has held, and then an error.
@@ -734,7 +754,9 @@ impl Desk {
         ensures { view_desk self.new ≡ specs.tick now (view_desk self.old) }
     {
         self.news(&[], now);
-        self.ticks(now);
+        if is_due(self.places.as_slice(), now) {
+            self.ticks(now);
+        }
     }
 
     /// When `tick` has to come, if nothing else happens before.

@@ -3,15 +3,16 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.desk.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, ◌+◌
 from Rattle.desk.specs use
-    IsApart, IsKnown, Spot, after_one, asked_of, asks_in, break_all, break_tally, cancel_after, find, first_whole,
-    gone_tally, has_seat, keep_after, place_of, read_ones, share_all, share_tally, tick_all, tick_tally, told,
-    told_tally, view_desk, view_places, whole_one, without
+    IsApart, IsKnown, Spot, after_one, asked_of, asks_in, break_all, break_tally, become, cancel_after, find,
+    first_whole, gone_tally, has_seat, keep_after, place_of, read_ones, share_all, share_tally, tick_all, tick_tally,
+    told, told_tally, view_desk, view_places, whole_one, without
 from Rattle.desk.specs.Apart use
     add-apart, add-rises, break-fewer, fewer-fine, reading-fewer, share-fewer, tick-fewer, without-fewer
 from Rattle.desk.specs.Views use none-is, seated-more, view-more, whole-none
 from Rattle.desk.crate.proofs.Known use
     break-known, break-quiet, come-known, drafted-works, gone-known, moved-known, reading-known, requested-works,
     share-known, tick-known, told-known
+from Rattle.desk.crate.proofs.Still use nothing-shared, tick-idle
 from Rattle.desk.crate.proofs.Places use
     Gone, Moves, Tells, asked-is, asked-nobody, asked-one, drafted-is, drafted-none, drafted-same, finds-nobody,
     finds-one, first-moves, first-one, gone-nobody, gone-one, moves-one, moves-sound, never-empty,
@@ -19,13 +20,17 @@ from Rattle.desk.crate.proofs.Places use
     view-length, whole-both, whole-in, whole-is, whole-seated, writes
 from Rattle.desk.types use Act, Place
 from Rattle.intake.types use Task
+from Rattle.drive.types use request-News as News
+from Rattle.pace.specs use after_all, given, left
+from Rattle.pace.types use stream-Sent as Sent
 from Rattle.seat.specs use Place as Seated, drafted, looks, moment, number_in, requested, view, view_after, works
 from RattleGenerated.Prelude use None, Some
-from native.List use get_elem?, set
+from native.Bool use eqb
+from native.List use get_elem?, length, set
 from std.Bool use false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 
 pub impl-Desk-tell-returns-else-place_of : goal.impl-Desk-tell-returns-else-place_of-goal
 impl-Desk-tell-returns-else-place_of it =
@@ -1034,3 +1039,48 @@ impl-Desk-fails-loop-place-preserved-2 it =
     grind
       (seated, same, places, acts, tally, append_assoc (view_places it.loop-place.self-places) one.0 more.0,
         append_assoc it.loop-place.self-acts one.1 more.1)
+
+-- ## When nothing happens
+
+is_nothing : {A : Type 0} (list : List A) → eqb (length list) 0 ≡ true → list ≡ []
+is_nothing [] _ = refl
+is_nothing (_ ∷ _) is = absurd (grind only is)
+
+pub impl-Desk-passes-returns : goal.impl-Desk-passes-returns-goal
+impl-Desk-passes-returns it = elim it.after-if-not-is_empty.branch [
+  | inl way ↦ grind (it.end-self, way.self-is, way.shares.ensures.value, way.as_slice.ensures.value, it.step.ensures)
+  | inr way ↦
+      let sent = is_nothing it.borrow-step.new (grind only (way.if-not-is_empty.is, it.is_empty.ensures.value)) in
+      let news = is_nothing it.args.news.now
+            (grind only (way.if-not-is_empty-else-not-is_empty.is, way.is_empty-else-not-is_empty.ensures.value)) in
+      let self = it.ranges.self-invariant in
+      let old = view_desk it.args.self.old in
+      let rule = old.pace.rule in
+      let all = after_all it.args.now it.args.paced.now old.pace.streams in
+      let now = record old { pace = record { rule = rule; streams = left rule it.args.now all; }; } in
+      let share = λ (sent : List Sent) (news : List News). become (record now {
+            tally = share_tally old.vocabulary old.hall.limits it.args.now sent news old.spots old.tally;
+          }) (share_all old.vocabulary old.hall.limits it.args.now sent news old.spots) in
+      let gone : given rule it.args.now all ≡ [] =
+              grind only (sent, it.step.ensures.sent, it.new-sent.ensures.value)
+      in
+      let same : share (given rule it.args.now all) it.args.news.now ≡ now =
+              ap (λ sent. share sent it.args.news.now) gone ∙ ap (share []) news
+                ∙ nothing-shared it.args.now now self.sound.1.0 self.known
+      in
+      let is : view_desk it.args.self.new ≡ now =
+              grind only (it.end-self, way.self-is, it.step.ensures.streams, it.step.ensures.rule)
+      in
+      is ∙ sym same
+]
+
+pub impl-Desk-tick-returns : goal.impl-Desk-tick-returns-goal
+impl-Desk-tick-returns it = elim it.if-is_due.branch [
+  | inl way ↦ grind (it.news.ensures.value, way.ticks.ensures.value)
+  | inr way ↦
+      let self = it.ranges.self-invariant in
+      let same = tick-idle it.args.now (view_desk it.args.self.old) self.sound.1 self.known
+            (grind only (it.news.ensures.value, way.if-is_due.is, it.is_due.ensures.value,
+              it.as_slice.ensures.value)) in
+      grind only (it.news.ensures.value, way.end-self, same)
+]

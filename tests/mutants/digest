@@ -58,7 +58,7 @@ while left.len() > BLOCK {
 ----
 self.count = self.count.wrapping_add(more.len() as u64);
 =>
-self.count = more.len() as u64;
+self.count = self.count.wrapping_add(more.len() as u64 / 2);
 ----
 left.len() < BLOCK - held {
 =>
@@ -78,7 +78,7 @@ left.len() <= BLOCK - held {
 ----
 self.rest.extend_from_copies(left.split_at(left.len() / BLOCK * BLOCK).1);
 =>
-self.rest.extend_from_copies(left);
+self.rest.extend_from_copies(left.split_at(left.len() / BLOCK * BLOCK).0);
 ----
 (119 - last.len() % BLOCK) % BLOCK
 =>
@@ -94,11 +94,11 @@ last.push(1);
 ----
 &count.wrapping_mul(8).to_be_bytes()
 =>
-&count.wrapping_mul(8).to_le_bytes()
+&count.wrapping_mul(4).to_be_bytes()
 ----
 &count.wrapping_mul(8).to_be_bytes()
 =>
-&count.to_be_bytes()
+&(count.wrapping_mul(8) & 0xffff_ffff).to_be_bytes()
 ----
         g[0], g[1], g[2], g[3], h[0],
 =>

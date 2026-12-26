@@ -3,9 +3,9 @@
 from Prim.Native.Nat use suc, ℕ, ◌≤◌
 from Rattle.desk.specs.State use Spot, rising
 from Rattle.desk.specs.Step use
-    IsKnown, break_all, break_one, break_tally, each_tally, find, gone_tally, is_ask, is_owed_after, is_quiet, moved, read_ones,
-    share_all, share_gets, share_one, share_outcome, share_tally, spot_after, tick_all, tick_one, tick_outcome,
-    tick_tally, told, told_tally, without, works_after
+    IsKnown, break_all, break_one, break_tally, each_tally, find, gone_tally, is_ask, is_owed_after, is_quiet, moved,
+    read_ones, share_all, share_gets, share_one, share_outcome, share_tally, spot_after, tick_all, tick_one,
+    tick_outcome, tick_tally, told, told_tally, without, works_after
 from Rattle.desk.specs.Tally use
     all_but, asked_at, asks_for, awaited, begins, ends, goes, is_known, with_token
 from Rattle.desk.types use tally-Run as Run, tally-Tally as Tally

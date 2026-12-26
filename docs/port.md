@@ -587,7 +587,7 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   times say nothing about a Spark. Under QEMU's user mode an older one took 32 times as much CPU time to read the tokenizer, 23
   times for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Five ARM64 engines were counted on 26 December,
+  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Six ARM64 engines were counted on 26 December,
   each with one change more, in millions of instructions, in the middle of all passes (`DS41_KV_TOKENS=20971520`, 300 tokens for
   each stream, 32 slots, toy movers):
 
@@ -598,28 +598,31 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   4. cb95117b… turns the words of an order into bytes, and compares texts, sixteen words at a time. It also reads its tables of
      constants where they lie. Before, each look at one copied all of it.
   5. 5f0256fa… comes from a better backend. Most locals of a function are read and written by one instruction, where it took two or more.
+  6. 1c90b3ae… doesn't go through all connections any more when no token goes out and nothing is due. The others did so twice for
+     each message, and moved each connection's state several times.
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
   | Messages in a pass, on average, in the first engine | 5.6 | 3.0 | 3.0 |
-  | In the others | 2.6 to 3.2 | 2.0 | 2.0 |
+  | In the others | 2.6 to 3.3 | 2.0 | 2.0 |
   | Rank 0, from each answer of its mover to its mover having the next message, all of a pass together. The GPUs wait for this. 1 | 6.2 | 12.0 | 22.0 |
   | 2 | 5.0 | 11.1 | 20.6 |
   | 3 | 4.8 | 10.3 | 18.9 |
   | 4 | 4.4 | 9.3 | 16.6 |
   | 5 | 3.1 | 6.4 | 11.2 |
-  | Of these before the pass itself, in the fifth | 1.7 | 3.1 | 5.2 |
-  | Rank 0 after the messages, in the fifth: text, JSON and sockets, while the GPUs work | 0.5 | 2.2 | 4.7 |
+  | 6 | 3.0 | 5.4 | 9.4 |
+  | Of these before the pass itself, in the sixth | 1.7 | 2.6 | 4.2 |
+  | Rank 0 after the messages, in the sixth: text, JSON and sockets, while the GPUs work | 0.6 | 2.0 | 4.2 |
 
   A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
 
-  So 70 % of a pass or more is on the path that the GPUs wait for, 2.7 million and 0.5 for each stream. With 32 streams that would
-  be about 20 million. Rank 1 took another 1.1 million from an order's arrival to its mover having it, with the older backend and
+  So 70 % of a pass or more is on the path that the GPUs wait for, 2.6 million and 0.4 for each stream. With 32 streams that would
+  be about 16 million. Rank 1 took another 1.1 million from an order's arrival to its mover having it, with the older backend and
   before the orders went over the network cards. Twice a second the look at the slabs added 3.2 million on rank 0 with that backend.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
   for text (see below). That was code of the older backend. At the same
-  speed the GPUs would wait 2.3 to 4.7 milliseconds in each pass with 16 streams. No text for a
+  speed the GPUs would wait 2.0 to 3.9 milliseconds in each pass with 16 streams. No text for a
   client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
   up the other streams only with what follows its reading.
 
