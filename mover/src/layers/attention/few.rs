@@ -53,6 +53,8 @@ const SPLIT: usize = 2048;
 /// after so many nanoseconds. `p20b_attn_window_l2pf_kernel`.
 const AHEAD: usize = 12;
 const PAUSE: u32 = 128;
+/// Cap on `wo_b` packed-panel L2 prefetch (`evict_normal`) during the attention window so it fits cleanly beside `wo_a`.
+const WO_B_PREFETCH_BYTES: usize = 4 << 20;
 /// And up to so many, the ring's kernel reads the first bytes of the matrix that makes the queries while it waits.
 const WAITS: usize = 16;
 const WAITS_BYTES: usize = 8 << 20;
@@ -275,11 +277,21 @@ impl Attention {
             let start = shard.join_group_start * group_bytes;
             let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
             let (program, beside) = (&kernels.moe.beside, &side.aux);
+            let wob_words = if attn_wob_l2pf_enabled() {
+                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
+            } else {
+                0
+            };
+            let wob_span = if wob_words > 0 {
+                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+            } else {
+                beside.nothing()?
+            };
             program.prefetch_two(
                 beside,
                 &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
                 &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*beside.nothing()?,
+                &*wob_span,
                 PAUSE,
                 false,
                 false,
@@ -344,11 +356,21 @@ impl Attention {
             let start = shard.join_group_start * group_bytes;
             let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
             let (program, beside) = (&kernels.moe.beside, &side.aux);
+            let wob_words = if attn_wob_l2pf_enabled() {
+                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
+            } else {
+                0
+            };
+            let wob_span = if wob_words > 0 {
+                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+            } else {
+                beside.nothing()?
+            };
             program.prefetch_two(
                 beside,
                 &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
                 &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*beside.nothing()?,
+                &*wob_span,
                 PAUSE,
                 false,
                 false,
@@ -618,7 +640,7 @@ impl Attention {
         // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once.
         let heads = match (m, source.is_some()) {
             (13.., _) if own_heads % 16 == 0 => 16,
-            (..=4, true) | (2..=8, false) => 4,
+            (..=4, true) | (1..=8, false) => 4,
             (5..=7, true) if !alike.some_far => 4,
             _ => 8,
         };
@@ -998,6 +1020,18 @@ fn attn_fused_qkv_pdl_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         !matches!(
             std::env::var("DS41_ATTN_FUSED_QKV_PDL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
+
+/// Enable `wo_b` packed-panel L2 prefetch (`evict_normal`, 4 MiB) as the second span of `prefetch_two`
+/// during the decode attention window (default ON; set `DS41_ATTN_WOB_L2PF=0` to disable).
+fn attn_wob_l2pf_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_ATTN_WOB_L2PF").ok().as_deref().map(str::trim),
             Some("0" | "false" | "FALSE" | "no" | "NO")
         )
     })
