@@ -728,3 +728,31 @@ fn gb10_auto_routed_budget_hits_267_parity_and_lockstep_min_agrees() {
     assert!((10_400..=10_900).contains(&total_agreed), "agreed total={total_agreed}");
     assert!(agreed.iter().all(|&c| (192..=384).contains(&c)));
 }
+
+#[test]
+fn fast_warmup_lookahead_gates_cold_start_and_activates_within_few_verified_hits() {
+    let res = ExpertResidency::new(ResidencyConfig::default_for_world(WorldSize::Two)).unwrap();
+    let cold1: Vec<u16> = (0..EXPERTS as u16).filter(|&e| !res.layer(1).is_resident(e)).take(2).collect();
+    assert_eq!(cold1.len(), 2);
+    let mut pred = NextLayerPredictor::new();
+    let mut bm0 = [0u64; BITMAP_WORDS];
+    bm0[0] = 0b11_1111;
+    let mut bm1 = [0u64; BITMAP_WORDS];
+    for &e in &cold1 {
+        bm1[(e as usize) >> 6] |= 1u64 << ((e as usize) & 63);
+    }
+    // Cold start must NOT prefetch blindly before any verified hits.
+    let first = pred.on_request(0, &bm0, &[], &res, LOOKAHEAD_MAX_EXPERTS);
+    assert_eq!(first.count, 0, "cold start must never prefetch blindly");
+    // Within 6 verified transitions (instead of 45+), fast EMA warmup must unlock lookahead!
+    let mut unlocked = false;
+    for _ in 0..6 {
+        let p = pred.on_request(0, &bm0, &[], &res, LOOKAHEAD_MAX_EXPERTS);
+        if p.count > 0 {
+            assert!(p.eids[..p.count].iter().all(|e| cold1.contains(e)));
+            unlocked = true;
+        }
+        pred.on_request(1, &bm1, &cold1, &res, LOOKAHEAD_MAX_EXPERTS);
+    }
+    assert!(unlocked, "fast warmup EMA must unlock lookahead within <= 6 verified transitions");
+}
