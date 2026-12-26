@@ -4,6 +4,8 @@ ring add_floats_of_ranks 2bc6909113a1e68e f6877d45
 ring add_floats_to_bf16 633699863d30d82c f6877d45
 ring add_four 7556c22685f4852c f6877d45
 ring add_four_send_bf16 af60aff42074a448 f6877d45
+ring add_pairs_to_rows 98602de2c93ac2f3 4d52d463
+ring add_partner b66b3ceb9b21f5f9 4d52d463
 ring add_quarter_to_rows 4a8b8e4d55690f8c f6877d45
 ring add_quarter_to_rows_of_band 0335e6a117c375c4 f6877d45
 ring add_quarters ce0f75b890086f4c f6877d45
@@ -66,6 +68,7 @@ ring wait_for_four_waves dccb15cda138285f f6877d45
 ring wait_for_four_waves_and_fetch 64d9ecae9c3fba52 f6877d45
 ring wait_for_four_waves_early eb7aa4ef49e2fd8b f6877d45
 ring wait_for_four_waves_early_and_fetch 75a4b9301657c702 f6877d45
+ring wait_for_partner 6243795dbaddd29a 4d52d463
 ring wait_for_peer 357f8abfb8c69855 f6877d45
 ring wait_for_peers abeaa70babee720b f6877d45
 ring wait_for_peers_and_fetch 50fef6516eea9a32 f6877d45
@@ -387,7 +390,7 @@ draft_body best_token_8 93bd06527fc72554 f6877d45
 draft_body best_two 1443bfbbba6cf205 f6877d45
 draft_body bounds_to_sums 7d25b2d7dc0e07a3 f6877d45
 draft_body check_carry b7e51edd5ff4041c f6877d45
-draft_body choose_drafts ac0a9babd8b1a177 f6877d45
+draft_body choose_drafts b0a4174dff7caabb 4d52d463
 draft_body combine c0a799b31e61b8f5 f6877d45
 draft_body combine_scales f47ee64720817e19 f6877d45
 draft_body confidence 8fc27b9c7a291e5c f6877d45
@@ -477,7 +480,7 @@ draft_head best_of_tile 55b54756cf8f280d f6877d45
 draft_head best_of_tiles 747117bef23adf6b f6877d45
 draft_head build_int4 b03ff8245e0f2598 f6877d45
 draft_head build_int4_split 27acde86023daff0 f6877d45
-draft_head choose_from_lists d9a106bc9e6040d4 f6877d45
+draft_head choose_from_lists 10970e9e57c71191 4d52d463
 draft_head choose_listed 1f6363590df3956f f6877d45
 draft_head choose_scales e80ae58c316097e9 f6877d45
 draft_head context_of e313422276537820 f6877d45
