@@ -131,6 +131,7 @@ impl StepControl {
             let twins = dspark_twins_enabled();
             let one_ag = !twins && dspark_1ag_enabled();
             let g16_int8 = std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
+            let offload_embed = std::env::var("DS41_OFFLOAD_EMBED").as_deref() == Ok("1");
             let compact_scales = std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
             // This switch selects GPU collectives for thresholds and winners or a host gather.
             let head_gpu_reduce = mover::passes::paged_decode::head_gpu_reduce_enabled();
@@ -165,6 +166,7 @@ impl StepControl {
                 ("shared_g16", shared_g16 as u64),
                 ("head_gpu_reduce", head_gpu_reduce as u64),
                 ("g16_int8", g16_int8 as u64),
+                ("offload_embed", offload_embed as u64),
                 ("compact_scales", compact_scales as u64),
                 ("replay_layers", replay_layers as u64),
                 ("replay", args.speedbench_replay.map_or(u64::MAX, |i| i as u64)),
@@ -213,7 +215,7 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} preclamp={preclamp} chain={} tree={} replay={:?} speedbench_eos={} \
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} offload_embed={offload_embed} compact_scales={compact_scales} preclamp={preclamp} chain={} tree={} replay={:?} speedbench_eos={} \
                  neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} c1_joint={joint} joint_cap={joint_cap} twins={twins} one_ag={one_ag} \
                  shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,

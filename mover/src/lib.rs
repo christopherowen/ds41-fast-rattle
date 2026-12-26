@@ -12,6 +12,7 @@ pub mod device;
 pub mod digests;
 pub mod drafter;
 mod driver;
+mod embed;
 pub mod engram;
 pub mod error;
 pub mod experts;

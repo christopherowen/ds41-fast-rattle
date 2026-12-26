@@ -21,6 +21,7 @@ use crate::tiles::Tile;
 use std::path::Path;
 
 mod compact;
+pub use crate::embed::Embedding;
 
 /// A matrix in fp8, with a scale for each 32 x 32 of it.
 pub struct Fp8 {
@@ -267,7 +268,7 @@ pub struct ImageModel {
 pub struct Weights<E = Experts> {
     pub rank: usize,
     pub ranks: usize,
-    pub embed: Fixed<u16>,
+    pub embed: Embedding,
     pub norm: Fixed<u16>,
     pub head: Fixed<u16>,
     pub layers: Vec<Layer<E>>,
@@ -280,7 +281,7 @@ pub struct Weights<E = Experts> {
 impl Weights {
     /// For passes of up to `most` rows. `bind_from_pack` and `build_lmhead_g16_from_bf16`.
     pub fn bind(pack: &Pack, kernels: &Kernels, most: usize) -> Result<Self> {
-        let bound = Self::bind_with(pack, kernels, bind_experts)?;
+        let bound = Self::bind_with(pack, kernels, None, bind_experts)?;
         if let Some(plain) = bound.layers.iter().position(|layer| layer.forward.experts.narrow_tiles.is_none()) {
             check!(most < PIPED, "passes of {PIPED} rows need experts with coded scales, and layer {plain} has others. \
                                   Load it for fewer rows than that");
@@ -304,11 +305,11 @@ impl Weights<PagedExperts> {
         check!(inner_for_world(ranks).is_some(), "unsupported world size {ranks}");
         let file = ExpertFile::open(path, rank, ranks)?;
         file.whole()?;
-        let (pack, mut file) = Pack::resident_from(device, file)?;
+        let (pack, mut file, staged) = crate::embed::paged_pack(device, file, ranks)?;
         let weights = if file.has_external_experts() {
             let compact = ranks == 2 && std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
             let mut storage = compact::Storage::default();
-            let bound = Self::bind_with_mut(&pack, kernels, |pack, layer, count, inner| {
+            let bound = Self::bind_with_mut(&pack, kernels, staged, |pack, layer, count, inner| {
                 if compact {
                     compact::bind(pack.device(), &mut file, layer, count, inner, &mut storage)
                 } else {
@@ -320,7 +321,7 @@ impl Weights<PagedExperts> {
             }
             bound
         } else {
-            Self::bind_with(&pack, kernels, bind_scales)?
+            Self::bind_with(&pack, kernels, staged, bind_scales)?
         };
         Ok((weights, file))
     }
@@ -329,20 +330,24 @@ impl Weights<PagedExperts> {
 type Bind<E> = fn(&Pack, &str, usize, usize) -> Result<E>;
 
 impl<E> Weights<E> {
-    fn bind_with(pack: &Pack, kernels: &Kernels, bind: Bind<E>) -> Result<Self> {
-        Self::bind_with_mut(pack, kernels, |pack, layer, count, inner| {
+    fn bind_with(pack: &Pack, kernels: &Kernels, staged: Option<Embedding>, bind: Bind<E>) -> Result<Self> {
+        Self::bind_with_mut(pack, kernels, staged, |pack, layer, count, inner| {
             bind(pack, &format!("layers.{layer}.ffn.experts."), count, inner)
         })
     }
 
     fn bind_with_mut(
-        pack: &Pack, kernels: &Kernels, mut bind: impl FnMut(&Pack, usize, usize, usize) -> Result<E>,
+        pack: &Pack, kernels: &Kernels, staged: Option<Embedding>,
+        mut bind: impl FnMut(&Pack, usize, usize, usize) -> Result<E>,
     ) -> Result<Self> {
         let inner = inner_for_world(pack.ranks)
             .ok_or_else(|| crate::error::Error(format!("the pack is for {} ranks, expected 1..={RANKS}", pack.ranks)))?;
         let head_rows = head_rows_for_world(pack.rank, pack.ranks)
             .ok_or_else(|| crate::error::Error(format!("invalid rank {} for {} ranks", pack.rank, pack.ranks)))?;
-        let embed = pack.tensor("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?;
+        let embed = match staged {
+            None => pack.tensor::<u16>("embed.weight", Kind::Bf16, &[VOCABULARY, HIDDEN])?.into(),
+            Some(staged) => staged,
+        };
         let norm = pack.tensor("norm.weight", Kind::Bf16, &[HIDDEN])?;
         let head = pack.tensor("head.weight", Kind::Bf16, &[head_rows, HIDDEN])?;
         let layers = (0..LAYERS)

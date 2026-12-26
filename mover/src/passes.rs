@@ -124,17 +124,18 @@ pub fn embed_into<E>(
 ) -> Result<()> {
     let On { kernels, stream, .. } = on;
     let (count, program) = (pass.rows(), &kernels.core.small);
+    let source = weights.embed.source();
     program.embed_tokens(
         stream,
         &*kernels.two([4 * HIDDEN / 256, count], [256, 1], |shape| program.prepare_embed_tokens(shape))?,
-        &*pass.read(stream, Part::Tokens)?,
+        &*source.ids(stream, pass.read(stream, Part::Tokens)?, 0)?,
         &*stream.nothing()?,
-        &*stream.read(&weights.embed, ..)?,
+        &*source.table(stream)?,
         &mut *stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?,
         &mut *stream.write(&mut rows.weighed, ..count * 4)?,
         &mut *stream.write(&mut attention.chosen, ..count)?,
         &mut *stream.write(&mut attention.candidates, ..count)?,
-        VOCABULARY as u32,
+        source.vocabulary(),
     )?;
     rows.show_embedded(on, count)
 }

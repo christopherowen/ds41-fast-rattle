@@ -1046,3 +1046,18 @@ tp2-direct-slot-vector a b done v ha hb hv =
 pub tp2-direct-seed-prefix : (earlier later : ℕ)
     → later ≤ earlier → 1 < later → 1 < earlier
 tp2-direct-seed-prefix earlier later h r = omega only (h, r)
+
+-- The paired input lookup stages A then B in rank-local order even when
+-- the destination streams are swapped. Both ID slices fit one fixed cache.
+pub tp2-embed-paired : (half i j : ℕ)
+    → half ≤ 8192 → i < half → j < half
+    → (i < half + j) × (half + j < 16384)
+tp2-embed-paired half i j h hi hj = (omega only hi, omega only (h, hj))
+
+-- Main attention reads BF16 words and draft reads vectors of eight.
+-- Both address the same word of a verified, remapped row.
+pub tp2-embed-word : (slot vec lane : ℕ)
+    → slot < 16384 → vec < 640 → lane < 8
+    → ((slot * 640 + vec) * 8 + lane ≡ slot * 5120 + vec * 8 + lane)
+      × (slot * 5120 + vec * 8 + lane < 16384 * 5120)
+tp2-embed-word slot vec lane hs hv hl = (omega, omega only (hs, hv, hl))

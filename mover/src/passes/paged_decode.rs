@@ -144,6 +144,10 @@ impl PagedDecode {
         check!(work.parts.iter().all(|part| part.len() <= UNSURE), "too many speculative rows for one slot");
 
         let all_resident_hit = resident.all_resident();
+        resident.weights().embed.stage(on, pass.rows(), |ids| {
+            ids.copy_from_slice(&pass.embedding_ids()?);
+            Ok(())
+        })?;
         resident.before_pass(m as u32, false, false)?;
         let paging_elig = resident.graph_eligibility(all_resident_hit);
         let gate = GraphGate::from_contracts(&on.ring.capabilities(), &paging_elig);
@@ -533,6 +537,14 @@ impl PagedPrefill {
         let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
         let c1_stream_own = (1 - rank) * sp_own_len..(2 - rank) * sp_own_len;
 
+        // Logical order of the two input slices is independent of which
+        // physical output half belongs to each chunk on this rank.
+        resident.weights().embed.stage(on, 2 * sp_own_len, |ids| {
+            let a = pass0.embedding_ids()?;
+            let b = pass1.embedding_ids()?;
+            crate::embed::paired(ids, &a, &b, sp_own.clone());
+            Ok(())
+        })?;
         let engram_active = engram.is_present();
         if engram_active {
             let mut combined = Vec::with_capacity(fours0.len() + fours1.len());
@@ -549,26 +561,27 @@ impl PagedPrefill {
         // (`0 MiB` extra `streams` VRAM, `0` copies!).
         {
             let weights = resident.weights();
-            let mut embed_slice = |pass: &Pass, stream_own: std::ops::Range<usize>| -> Result<()> {
+            let source = weights.embed.source();
+            let mut embed_slice = |pass: &Pass, offset: usize, stream_own: std::ops::Range<usize>| -> Result<()> {
                 let program = &on.kernels.core.small;
                 program.embed_tokens(
                     on.stream,
                     &*on.kernels.two([4 * HIDDEN / 256, sp_own.len()], [256, 1], |shape| {
                         program.prepare_embed_tokens(shape)
                     })?,
-                    &*pass.read_rows(on.stream, Part::Tokens, sp_own.clone())?,
+                    &*source.ids(on.stream, pass.read_rows(on.stream, Part::Tokens, sp_own.clone())?, offset)?,
                     &*on.stream.nothing()?,
-                    &*on.stream.read(&weights.embed, ..)?,
+                    &*source.table(on.stream)?,
                     &mut *on.stream.write(&mut rows.streams, stream_own.start * 4 * HIDDEN..stream_own.end * 4 * HIDDEN)?,
                     &mut *on.stream.write(&mut rows.weighed, stream_own.start * 4..stream_own.end * 4)?,
                     &mut *on.stream.write(&mut attention.chosen, sp_own.clone())?,
                     &mut *on.stream.write(&mut attention.candidates, sp_own.clone())?,
-                    crate::model::VOCABULARY as u32,
+                    source.vocabulary(),
                 )?;
                 Ok(())
             };
-            embed_slice(pass0, sp_own.clone())?;
-            embed_slice(&pass1, c1_stream_own.clone())?;
+            embed_slice(pass0, 0, sp_own.clone())?;
+            embed_slice(&pass1, sp_own_len, c1_stream_own.clone())?;
         }
 
         let mut attn_c1 = attention.new_layer_major_state(device)?;
@@ -904,6 +917,10 @@ impl PagedPrefill {
         };
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
+        resident.weights().embed.stage(on, pass.rows(), |ids| {
+            ids.copy_from_slice(&pass.embedding_ids()?);
+            Ok(())
+        })?;
         // Let cold L1 reads run during WS_LOAN reclaim and first-touch of the
         // prefill banks, as in the paired encoder. Engram owns separate buffers.
         let early_engram = world_size == 2 && rows_count >= 512 && engram.is_present();

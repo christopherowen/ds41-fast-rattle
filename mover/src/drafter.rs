@@ -224,6 +224,7 @@ impl Drafter {
             .as_mut()
             .ok_or_else(|| crate::error::Error::new("Drafter::draft_for_world requires non-TP4 DraftScratch"))?;
         batch.fill(on.stream, shape, &known)?;
+        weights.embed.stage(on, shape.once(), |ids| batch.embedding_ids(ids))?;
         rollout.prepare(on, head, shape)?;
         let after = shape.after_for(allow_twins);
         crate::decode_timing::mark(on.kernels, on.stream, 0, "draft_setup")?;

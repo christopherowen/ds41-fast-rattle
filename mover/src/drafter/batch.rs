@@ -148,6 +148,16 @@ impl Batch {
         Ok(())
     }
 
+    /// Mirror tokens_once exactly, including the one shared noise token.
+    pub(super) fn embedding_ids(&self, ids: &mut [u32]) -> Result<()> {
+        let here = self.here.values(..)?;
+        check!(ids.len() <= here[0].tokens_once.len(), "missing draft embedding IDs");
+        for (out, &token) in ids.iter_mut().zip(&here[0].tokens_once) {
+            *out = token as u32;
+        }
+        Ok(())
+    }
+
     /// Puts another token in front of the guesses of the first slot.
     pub fn begin_with(&mut self, on: &Stream, token: u32) -> Result<()> {
         self.first.rewrite(on, ..1)?[0] = token as i32;

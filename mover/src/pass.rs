@@ -276,6 +276,12 @@ impl Pass {
         if self.is_few { &self.few } else { &self.many }
     }
 
+    /// Exactly the unmodified IDs sent to Part::Tokens for this pass.
+    pub(crate) fn embedding_ids(&self) -> Result<crate::memory::Values<'_, u32>> {
+        let block = self.block();
+        block.here.values(Part::Tokens.words(block.most, self.rows))
+    }
+
     pub fn read(&self, stream: &Stream, part: Part) -> Result<Read<'_, u32>> {
         let block = self.block();
         stream.read(&block.memory, part.words(block.most, self.rows))

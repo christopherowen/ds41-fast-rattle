@@ -236,12 +236,13 @@ impl Body {
     fn start<E>(&mut self, on: On<'_>, with: &mut With<'_, E>, shape: Shape) -> Result<()> {
         let (On { kernels, stream, .. }, With { weights, rows, batch, .. }, count) = (on, with, shape.once());
         let program = &kernels.draft_body.start_streams;
+        let source = weights.embed.source();
         program.start_streams(
             stream,
             &*kernels.one(count, 256, |shape| program.prepare_start_streams(shape))?,
-            &*stream.read(&batch.tokens_once, ..count)?,
+            &*source.ids(stream, stream.read(&batch.tokens_once, ..count)?.of()?, 0)?.of()?,
             &*stream.nothing()?,
-            &*stream.read(&weights.embed, ..)?.of()?,
+            &*source.table(stream)?.of()?,
             &*stream.nothing()?,
             &*stream.read(&weights.draft.layers[0].attention_mix.norm, ..)?.of()?,
             &mut *stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?.of()?,

@@ -1330,9 +1330,49 @@ impl Pack {
         Self::resident_from(device, ExpertFile::open(path, rank, ranks)?)
     }
 
-    pub(crate) fn resident_from(device: &Device, mut file: ExpertFile) -> Result<(Self, ExpertFile)> {
+    pub(crate) fn resident_from(device: &Device, file: ExpertFile) -> Result<(Self, ExpertFile)> {
+        Self::resident_with_embed(device, file, None)
+    }
+
+    pub(crate) fn resident_with_embed(
+        device: &Device, mut file: ExpertFile,
+        offload: Option<&mut dyn FnMut(&File, u64, u64, usize, &[u8]) -> Result<()>>,
+    ) -> Result<(Self, ExpertFile)> {
+        use crate::model::{HIDDEN, VOCABULARY};
         let (rank, ranks) = (file.header.rank, file.header.ranks);
-        let (kept, size) = file.resident()?;
+        // Check the complete directory before removing any resident tensor.
+        let (mut kept, mut size) = file.resident()?;
+        if let Some(absorb) = offload {
+            check!(ranks == 2, "embedding offload requires TP2");
+            let index = kept.iter().position(|e| e.name == "embed.weight")
+                .ok_or_else(|| Error::new("missing embed.weight"))?;
+            let target = kept.remove(index);
+            let source = &file.entries[&target.name];
+            check!(
+                source.kind == Kind::Bf16 && source.shape == [VOCABULARY, HIDDEN]
+                    && source.bytes == VOCABULARY * HIDDEN * 2 && source.bytes.is_multiple_of(256),
+                "invalid embed.weight type, shape or length"
+            );
+            check!(file.entries.values().all(|e| {
+                e.name == source.name || e.bytes == 0 || e.start + e.bytes <= source.start
+                    || source.start + source.bytes <= e.start
+            }), "cannot offload aliased embed.weight");
+            let fd = file.file.try_clone().during("retain embedding file")?;
+            let (start, end) = ((file.header.data + source.start) as u64, file.header.end as u64);
+            // Build the index from the exact bytes authenticated by copy_resident.
+            file.copy_resident(std::slice::from_ref(&target), |at, data| {
+                absorb(&fd, start, end, at - target.start, data)
+            })?;
+            // place() aligns to 256 bytes. Removing this multiple preserves every
+            // later alignment, gap and alias. Source offsets are never changed.
+            for entry in &mut kept {
+                if entry.start > target.start {
+                    entry.start -= target.bytes;
+                }
+            }
+            size -= target.bytes;
+            eprintln!("TP2_EMBED rank={rank} removed_bytes={} cache_rows=16384 pack_bytes={size}", target.bytes);
+        }
         let mut bytes = device.zeros::<u8>("pack", size)?;
         file.copy_resident(&kept, |at, data| device.put_now(&mut bytes, at, data))?;
         // The staging window can be much larger than a single expert read.

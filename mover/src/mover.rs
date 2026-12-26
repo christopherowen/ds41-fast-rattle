@@ -326,6 +326,10 @@ impl PagedLoaded {
             false,
             exchange,
         )?;
+        check!(
+            !resident.weights().embed.offloaded() || most <= crate::embed::ROWS,
+            "DS41_OFFLOAD_EMBED requires at most {} rows per pass", crate::embed::ROWS
+        );
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         // Claim the cache before workspaces, cuBLAS warmup and the draft head
         // can drive MemAvailable below the Engram allocator's 512 MiB floor.
@@ -438,7 +442,7 @@ impl PagedLoaded {
                 self.slots.pages.count() as u64,
                 self.slots.pages.slab() as u64,
                 self.rows.large.chosen(),
-                draft,
+                draft | (u64::from(self.resident.weights().embed.offloaded()) << 63),
             ];
             let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
             let said = self.gpu.ring.gather_host(&bytes)?;
@@ -446,7 +450,7 @@ impl PagedLoaded {
             for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
                 check!(
                     theirs == bytes,
-                    "rank {rank} disagrees on rows, pages, cuBLASLt or loaded draft head, local={own:?}"
+                    "rank {rank} disagrees on rows, pages, cuBLASLt, loaded draft head or embedding offload, local={own:?}"
                 );
             }
             // Exchange per-layer resident capacities across ranks and clamp to exact element-wise
