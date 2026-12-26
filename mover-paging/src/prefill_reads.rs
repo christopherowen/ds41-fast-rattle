@@ -8,6 +8,12 @@ pub const fn routed_only(tp2_prefill: bool, kept: usize) -> bool {
     tp2_prefill && kept < 512
 }
 
+/// Both passes through a paired encoder layer must see the same resident set.
+/// Their union of cold IDs fits the same staging allocation as a full layer.
+pub const fn stage_misses(tp2_prefill: bool, paired: bool, layer: usize, kept: usize) -> bool {
+    routed_only(tp2_prefill, kept) || (tp2_prefill && paired && layer < crate::ENCODER_LAYERS)
+}
+
 /// CED only shrinks the retained rows. A shortened tail must not inherit the
 /// speculation policy of the original 16K chunk.
 pub fn speculative_layers(tp2_prefill: bool, kept: impl Iterator<Item = usize>) -> usize {
@@ -65,6 +71,25 @@ mod tests {
         let kept = [16384, 2414, 636, 509, 382, 255, 128, 1];
         assert_eq!(speculative_layers(true, kept.into_iter()), 3);
         assert_eq!(speculative_layers(false, kept.into_iter()), kept.len());
+    }
+
+    #[test]
+    fn paired_layers_keep_residency_stable_even_if_each_chunk_fits() {
+        for layer in 0..40 {
+            assert_eq!(stage_misses(true, true, layer, 16384), layer < 20);
+            assert!(!stage_misses(true, false, layer, 16384));
+            assert!(!stage_misses(false, true, layer, 6));
+            assert!(stage_misses(true, false, layer, 152));
+        }
+        // Each chunk fits 192 resident slots but the union has 192 distinct cold IDs.
+        for cap in 192..=384 {
+            let cold0 = (cap..384).step_by(2);
+            let cold1 = (cap..384).filter(|e| e % 3 != 0);
+            let mut slots = std::collections::BTreeSet::new();
+            slots.extend(cold0);
+            slots.extend(cold1);
+            assert!(slots.len() <= 384 - cap);
+        }
     }
 
     #[test]

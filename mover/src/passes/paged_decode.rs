@@ -432,7 +432,7 @@ impl PagedPrefill {
         }
 
         let all_resident_hit = resident.all_resident();
-        resident.before_prefill(rows0 as u32, &halves1)?;
+        resident.before_prefill(rows0 as u32, &halves1, true)?;
 
         // Embed ONLY each chunk's `sp_own` rows directly into disjoint halves of `rows.streams`
         // (`0 MiB` extra `streams` VRAM, `0` copies!).
@@ -764,7 +764,7 @@ impl PagedPrefill {
         };
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
-        resident.before_prefill(rows_count as u32, &halves)?;
+        resident.before_prefill(rows_count as u32, &halves, false)?;
         // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
         // uses in-place `rt_mhc_p21b_128t_kernel` (`start_layer` / `between_halves` / `end_layer` /
         // `update_twice`) + 3-stage warp-specialized TMA `tiles::sum_kept`, reusing `rows.next` as
@@ -1335,9 +1335,7 @@ fn ring_wait_l2pf_enabled() -> bool {
     })
 }
 
-/// Enable 2×16K `L0..L19` Layer-Major Prefill (`DS41_TP2_PREFILL_LAYER_MAJOR=1`, default OFF until
-/// `paged.rs` same-layer staging cache is active), halving `L0..L19` cold SSD reads on `32K` with
-/// `0 MiB` extra `streams` VRAM (`16.06 MiB` transient `found`/`chosen` swap).
+/// Keep sequential ping-pong as the default until paired SP collectives are benchmarked.
 fn tp2_layer_major_prefill_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {

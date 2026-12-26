@@ -433,16 +433,6 @@ fn warmup_prompt_for_round(args: &Args, round: usize) -> Vec<u32> {
     }
 }
 
-/// Whether TP2 multi-chunk prompts (`24K`/`32K`/`64K`/`128K`) pair adjacent equal-sized chunks
-/// through `Mover::run_prefill_pair` (`L0..L19` Layer-Major, `DS41_TP2_PREFILL_LAYER_MAJOR=1` default ON,
-/// `=0` opt-out fallback to sequential chunks).
-fn tp2_prefill_layer_major_enabled() -> bool {
-    !matches!(
-        std::env::var("DS41_TP2_PREFILL_LAYER_MAJOR").ok().as_deref().map(str::trim),
-        Some("0" | "false" | "FALSE" | "no" | "NO")
-    )
-}
-
 fn parse_num<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T> {
     raw.parse::<T>().map_err(|_| Error(format!("invalid integer for {flag}: {raw:?}")))
 }
@@ -1278,7 +1268,7 @@ fn run() -> Result<()> {
         let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
         let mut slot_tables: [Vec<u32>; 4] = Default::default();
         let mut first_tok_local: Option<u32> = None;
-        let lm_eligible = tp2_prefill_layer_major_enabled()
+        let lm_eligible = PagedPrefill::layer_major_enabled()
             && args.world_size == 2
             && mover_exec::prefill::plan_tp2_layer_major_pair(
                 mover_exec::WorldSize::Two,

@@ -31,7 +31,7 @@ use mover_paging::budget::{
     compute_layer_caps_for_total_slots, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
-use mover_paging::prefill_reads::{PrefillRoutes, routed_only, speculative_layers};
+use mover_paging::prefill_reads::{PrefillRoutes, routed_only, speculative_layers, stage_misses};
 use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
@@ -1832,6 +1832,7 @@ pub struct PassPagingStats {
     pub resumed_bytes: u64,
     pub prefill_seeded: u32,
     pub prefill_pruned: usize,
+    pub staged_hits: u32,
     pub loan_slots: u32,
     pub doorbell_layers: u32,
     pub nvme_us: u64,
@@ -1852,6 +1853,7 @@ struct AtomicPassPagingStats {
     prefetch_hits: AtomicU32,
     resumed_bytes: AtomicU64,
     prefill_seeded: AtomicU32,
+    staged_hits: AtomicU32,
     loan_slots: AtomicU32,
     doorbell_layers: AtomicU32,
     nvme_us: AtomicU64,
@@ -1871,6 +1873,7 @@ impl AtomicPassPagingStats {
         self.prefetch_hits.store(0, Ordering::Relaxed);
         self.resumed_bytes.store(0, Ordering::Relaxed);
         self.prefill_seeded.store(0, Ordering::Relaxed);
+        self.staged_hits.store(0, Ordering::Relaxed);
         self.loan_slots.store(loan_slots, Ordering::Relaxed);
         self.doorbell_layers.store(0, Ordering::Relaxed);
         self.nvme_us.store(0, Ordering::Relaxed);
@@ -1899,6 +1902,7 @@ impl AtomicPassPagingStats {
             resumed_bytes: self.resumed_bytes.load(Ordering::Relaxed),
             prefill_seeded: self.prefill_seeded.load(Ordering::Relaxed),
             prefill_pruned: 0,
+            staged_hits: self.staged_hits.load(Ordering::Relaxed),
             loan_slots: self.loan_slots.load(Ordering::Relaxed),
             doorbell_layers,
             nvme_us: self.nvme_us.load(Ordering::Relaxed),
@@ -2770,6 +2774,7 @@ pub(super) struct Paged {
     /// Background zero-alloc `O_DIRECT` next-layer cold prefetcher (`DS41_PREFILL_STREAM=1`).
     prefill_stream: Option<PrefillStreamWorker>,
     tp2_prefill: bool,
+    paired_prefill: bool,
     /// Event recorded right after prefill cold-expert uploads (`replace_slots`/`put_merged`) so
     /// layer `L` GPU MoE launches IMMEDIATELY without `stream.finish()`, and host waits ONLY on
     /// `upload_done` before returning `PrefillStreamBank` to `PrefillStreamWorker` for layer `L+1`!
@@ -3020,13 +3025,15 @@ impl PagedResident {
     /// decode passes (`rows <= DOORBELL_MAX_ROWS`), drains any prior doorbell pass, and resets stats.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
         self.experts.few.tp2_prefill = false;
+        self.experts.few.paired_prefill = false;
         self.before_pass_layers(rows, split, sliced, LAYERS)
     }
 
     /// Pass kind is explicit: a short prompt must reclaim WS_LOAN just like a long one.
-    pub fn before_prefill(&mut self, rows: u32, halves: &[Halves]) -> Result<()> {
+    pub fn before_prefill(&mut self, rows: u32, halves: &[Halves], paired: bool) -> Result<()> {
         let tp2 = self.experts.few.world_size == 2;
         self.experts.few.tp2_prefill = tp2;
+        self.experts.few.paired_prefill = paired;
         let limit = speculative_layers(tp2, halves.iter().map(|h| h.kept()));
         self.before_pass_layers(rows, false, false, limit)
     }
@@ -3269,7 +3276,7 @@ impl PagedResident {
             let ws = self.experts.few.world_size;
             eprintln!(
                 "[tp{ws}_paging] pass#{idx} rows={} doorbell={} loan={} hit_layers={}/{LAYERS} \
-                 promoted={} fallback={} seeded={} pruned={} cold={} pf_hits={} nvme_ms={:.2} bg_nvme_ms={:.2} put_ms={:.2}",
+                 promoted={} fallback={} seeded={} pruned={} staged_hits={} cold={} pf_hits={} nvme_ms={:.2} bg_nvme_ms={:.2} put_ms={:.2}",
                 s.rows,
                 s.doorbell_layers,
                 s.loan_slots,
@@ -3278,6 +3285,7 @@ impl PagedResident {
                 s.staging_fallback_layers,
                 s.prefill_seeded,
                 s.prefill_pruned,
+                s.staged_hits,
                 s.cold_experts,
                 s.prefetch_hits,
                 s.nvme_us as f64 / 1000.0,
@@ -3397,6 +3405,7 @@ impl Experts<Paged> {
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream: None,
                 tp2_prefill: false,
+                paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 staged_cache: None,
                 pending_seed: None,
@@ -3594,6 +3603,7 @@ impl Experts<Paged> {
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream,
                 tp2_prefill: false,
+                paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 staged_cache: None,
                 pending_seed: None,
@@ -3850,7 +3860,10 @@ impl Experts<Paged> {
                                 .set_host_addresses(g.host_addrs[layer][plane].clone());
                         }
                     }
-                    let plan = if short_prefill && materialized {
+                    // Changing resident slots between paired chunks invalidates the
+                    // merged addresses and forces a second round of promotions.
+                    let stage = stage_misses(self.few.tp2_prefill, self.few.paired_prefill, layer, count);
+                    let plan = if stage && materialized {
                         // A prompt may touch hundreds of experts only once. Keep the decode
                         // directory, frequency counters and victim order completely unchanged.
                         check!(!loan_active, "prefill staging aliases a live workspace loan");
@@ -4125,6 +4138,11 @@ impl Experts<Paged> {
                                 .collect();
                             (miss, cache.used_slots)
                         };
+                        let capacity = self.few.matrices[0].raw_device_ptrs().2;
+                        check!(start_slot + missing_cold.len() <= capacity, "paired staging union exceeds capacity");
+                        self.few.atomic_stats.staged_hits.fetch_add(
+                            (cold_ids.len() - missing_cold.len()) as u32, Ordering::Relaxed,
+                        );
                         let mut nvme_us = 0u64;
                         let mut put_us = 0u64;
                         if !missing_cold.is_empty() {
