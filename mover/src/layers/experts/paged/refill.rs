@@ -16,6 +16,63 @@ pub(super) enum Read {
     FinishDown(usize),
 }
 
+/// DS41_PREFILL_URING=refill + DS41_TP2_PREFILL_FIXED=1. Keep the ordinary
+/// worker ring usable even when a kernel rejects long-term pins on CUDA VMM.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Fixed {
+    Off,
+    Requested,
+    Active,
+}
+
+impl Fixed {
+    pub(super) fn requested(world_size: u8, setting: Option<&str>) -> Self {
+        if world_size == 2 && setting == Some("1") {
+            Self::Requested
+        } else {
+            Self::Off
+        }
+    }
+
+    fn prepare(&mut self, bank: &mut PrefillStreamBank, read: &Read) {
+        if *self == Self::Off {
+            bank.fixed = None;
+            return;
+        }
+        let result = if !matches!(read, Read::Full) {
+            Err(Error::new("split bank"))
+        } else if bank.fixed.is_some() {
+            return;
+        } else {
+            bank.register_planes()
+        };
+        match result {
+            Ok(()) if *self == Self::Requested => {
+                *self = Self::Active;
+                eprintln!("TP2_PREFILL_FIXED active=true");
+            }
+            Ok(()) => {}
+            Err(e) => {
+                // A memlock limit or unsupported mapping should cost at most
+                // one failed setup. Never retry a submitted read on this path.
+                bank.fixed = None;
+                *self = Self::Off;
+                eprintln!("TP2_PREFILL_FIXED active=false reason={e}");
+            }
+        }
+    }
+}
+
+fn registerable(address: usize, len: usize) -> bool {
+    // Linux io_uring limits each registered iovec to 1 GiB. TP2 planes
+    // are multiples of 64 KiB, including on 64 KiB page kernels.
+    address != 0
+        && address.is_multiple_of(PrefillStreamBank::ALIGN)
+        && (1..=1 << 30).contains(&len)
+        && len.is_multiple_of(PrefillStreamBank::ALIGN)
+        && address.checked_add(len).is_some()
+}
+
 /// The read worker owns the entire third allocation, including the immutable
 /// prefix. No consumer can borrow it until all W2 CQEs have been validated.
 pub(super) struct PendingW2 {
@@ -26,12 +83,31 @@ pub(super) struct PendingW2 {
 }
 
 impl PrefillStreamBank {
+    fn register_planes(&mut self) -> Result<()> {
+        let [PrefillPlaneBuf::Vmm(w1), PrefillPlaneBuf::Vmm(w3), PrefillPlaneBuf::Vmm(w2)] = &self.planes else {
+            return Err(Error::new("requires three VMM planes"));
+        };
+        let buffers: [&dyn Memory; 3] = [w1, w3, w2];
+        check!(
+            self.offsets == [0; 3] && buffers.iter().all(|p| registerable(p.start() as usize, p.len())),
+            "unsupported prefill bank offsets or capacities"
+        );
+        let ring = Uring::new(1024).map_err(|e| Error(format!("bank ring setup: {e}")))?;
+        // SAFETY: fixed precedes planes in drop order, and all reallocations,
+        // release and W2 detachment drop it first. Flight drains or quarantines
+        // the entire bank before returning access to any plane.
+        unsafe { ring.register(&buffers) }.map_err(|e| Error(format!("bank registration: {e}")))?;
+        self.fixed = Some(ring);
+        Ok(())
+    }
+
     pub(super) fn defer_w2(
         &mut self,
         layer: usize,
         suffix: usize,
     ) -> (Self, mpsc::Sender<Result<(PrefillPlaneBuf, u64)>>) {
         debug_assert!(self.pending_w2.is_none());
+        self.fixed = None;
         let (tx, rx) = mpsc::channel();
         let mut third = Self::new(self.ctx.clone(), self.w_bytes);
         third.offsets[2] = self.offsets[2];
@@ -90,6 +166,7 @@ impl Drop for Flight<'_> {
             // quarantine DMA targets until process exit instead of returning
             // them to the consumer or allocator while the kernel can write.
             self.engine.faulted = true;
+            self.bank.fixed = None;
             let empty = PrefillStreamBank::new(None, PLANE);
             std::mem::forget(std::mem::replace(self.bank, empty));
             std::mem::forget(self.pads.take());
@@ -106,25 +183,27 @@ impl Flight<'_> {
         planes: Planes,
     ) -> Result<()> {
         let u = &mut *self.engine;
+        let fixed = self.bank.fixed.is_some();
+        let ring = self.bank.fixed.as_mut().unwrap_or(&mut u.uring);
         let n = planes.sqes(slots.len(), u.large);
         let pad = planes.padding(slots.len());
         check!(
-            self.pending + n <= u.uring.entries() as usize && u.uring.waiting() == 0,
+            self.pending + n <= ring.entries() as usize && ring.waiting() == 0,
             "prefill refill SQ capacity"
         );
         check!(self.pad_used + pad <= PAD_PAGES, "prefill refill padding exhausted");
         // All offsets and slots are validated before the first submission.
         // No plane slice is borrowed again before the final CQE.
-        let mut push = |from: u64, to: *mut u8, len: usize| -> Result<()> {
+        let mut push = |from: u64, to: *mut u8, len: usize, buffer: Option<u16>| -> Result<()> {
             let read = Work::Read {
                 file: u.io.fd,
                 from,
                 to,
                 len: len as u32,
-                buffer: None,
+                buffer,
             };
             // SAFETY: distinct destinations, kept alive through drain by Flight.
-            let ok = unsafe { u.uring.push(read, len as u64) };
+            let ok = unsafe { ring.push(read, len as u64) };
             check!(ok, "prefill refill SQ full");
             Ok(())
         };
@@ -138,33 +217,35 @@ impl Flight<'_> {
                         base + off as u64,
                         dest.wrapping_add(slot * PLANE + off),
                         stripe.min(PLANE - off),
+                        fixed.then_some(plane as u16),
                     )?;
                 }
             }
         }
         let pages = self.pads.as_ref().unwrap().start();
         for _ in 0..pad {
-            push(0, pages.wrapping_add(self.pad_used * ALIGN), ALIGN)?;
+            push(0, pages.wrapping_add(self.pad_used * ALIGN), ALIGN, None)?;
             self.pad_used += 1;
         }
-        check!(u.uring.waiting() as usize == n, "prefill refill SQ count");
+        check!(ring.waiting() as usize == n, "prefill refill SQ count");
         self.pending += n;
-        let result = submit_uring_all(&mut u.uring, n, &mut u.faulted);
+        let result = submit_uring_all(ring, n, &mut u.faulted);
         if result.is_err() {
             // A failed enter may still have consumed part of this submission.
-            self.pending -= (u.uring.waiting() as usize).min(n);
-            u.uring.take_back();
+            self.pending -= (ring.waiting() as usize).min(n);
+            ring.take_back();
         }
         result
     }
 
     fn reap(&mut self, count: usize) -> Result<()> {
         let u = &mut *self.engine;
+        let ring = self.bank.fixed.as_mut().unwrap_or(&mut u.uring);
         let spin = Instant::now() + URING_CQ_SPIN_DURATION;
         let mut remaining = count;
         let mut failed = None;
         while remaining != 0 {
-            if let Some(ans) = u.uring.next_answer() {
+            if let Some(ans) = ring.next_answer() {
                 self.pending -= 1;
                 remaining -= 1;
                 if u64::from(ans.got) != ans.name && failed.is_none() {
@@ -179,7 +260,7 @@ impl Flight<'_> {
             } else if Instant::now() < spin {
                 std::hint::spin_loop();
             } else {
-                match u.uring.enter(0, 1, false, URING_ENTER_TIMEOUT) {
+                match ring.enter(0, 1, false, URING_ENTER_TIMEOUT) {
                     Ok(_) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(e) => return Err(Error(format!("prefill refill wait failed: {e}"))),
@@ -262,6 +343,7 @@ impl PrefillUring {
                 .ok_or_else(|| Error::new("misaligned or out-of-bounds prefill read"))?;
         }
         let mut window = Window::default();
+        self.fixed.prepare(bank, &read);
         let down_only = matches!(read, Read::FinishDown(_));
         let planes = if let Read::FinishDown(start) = read {
             check!(start < cold.len() && routes.is_none(), "invalid prefill W2 suffix");
@@ -311,7 +393,7 @@ impl PrefillUring {
                     };
                     if let Err(error) = flight.submit(slots, cold, &bases, planes) {
                         flight.engine.faulted = true;
-                        flight.engine.uring.take_back();
+                        flight.bank.fixed.as_mut().unwrap_or(&mut flight.engine.uring).take_back();
                         flight.reap(flight.pending)?;
                         return Err(error);
                     }
@@ -342,6 +424,126 @@ impl PrefillUring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_requires_explicit_tp2_and_a_registerable_plane() {
+        assert_eq!(Fixed::requested(2, Some("1")), Fixed::Requested);
+        for rank_count in [1, 3, 4] {
+            assert_eq!(Fixed::requested(rank_count, Some("1")), Fixed::Off);
+        }
+        for setting in [None, Some("0"), Some("true")] {
+            assert_eq!(Fixed::requested(2, setting), Fixed::Off);
+        }
+        let start = PrefillStreamBank::ALIGN;
+        for n in 1..=EXPERTS {
+            assert_eq!(registerable(start, n * PLANE), n * PLANE <= 1 << 30);
+        }
+        assert!(registerable(start, 1 << 30));
+        assert!(!registerable(start, (1 << 30) + start));
+        assert!(!registerable(0, PLANE));
+        assert!(!registerable(start + 1, PLANE));
+        assert!(!registerable(start, 0));
+        assert!(!registerable(start, PLANE - 1));
+        assert!(!registerable(usize::MAX - start + 1, PLANE));
+    }
+
+    #[test]
+    fn fixed_falls_back_before_submit_without_changing_bank() {
+        let mut bank = PrefillStreamBank::new(None, ALIGN);
+        bank.ensure_experts(2).unwrap();
+        let pointers = bank.aligned_slices_mut(2).map(|s| s.as_mut_ptr());
+        for mode in [Read::Full, Read::SplitUp, Read::FinishDown(1)] {
+            let mut state = Fixed::Requested;
+            state.prepare(&mut bank, &mode);
+            assert_eq!(state, Fixed::Off);
+            assert!(bank.fixed.is_none());
+            assert_eq!(pointers, bank.aligned_slices_mut(2).map(|s| s.as_mut_ptr()));
+        }
+    }
+
+    // CPU-only stand-in: same ring, plane indices and IRQ padding, backed by
+    // ordinary Pages. Requires a Linux sandbox allowing uring and >8 MiB memlock.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fixed_reuses_bank_ring_and_drains_short_reads() {
+        use std::mem::ManuallyDrop;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::fs::FileExt;
+
+        let (Ok(uring), Ok(registered)) = (Uring::new(1024), Uring::new(1024)) else {
+            return;
+        };
+        let data = [0; 3].map(|_| Pages::new(PLANE, 0xff).unwrap());
+        // SAFETY: on success, keep the targets even on unwind. Release them
+        // only after the last CQE and bank ring destruction.
+        if unsafe { registered.register(&[&data[0], &data[1], &data[2]]) }.is_err() {
+            return;
+        }
+        let data = ManuallyDrop::new(data);
+        let mut bank = PrefillStreamBank::new(None, PLANE);
+        bank.fixed = Some(registered);
+        // SAFETY: valid name and flags, ownership of a new fd on success.
+        let fd = unsafe { libc::memfd_create(c"prefill-test".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0);
+        // SAFETY: the new descriptor has exactly one owner.
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        file.set_len((3 * PLANE) as u64).unwrap();
+        let bases = [[0, PLANE as u64, (2 * PLANE) as u64]];
+        let mut engine = PrefillUring {
+            uring,
+            fixed: Fixed::Active,
+            pad_buf: Pages::new(ALIGN, 0).unwrap(),
+            w2_scratch: Pages::new(ALIGN, 0).unwrap(),
+            io: ExpbIoInfo {
+                fd: file.as_raw_fd(),
+                w_bytes: PLANE,
+                off_w1: 0,
+                off_w3: PLANE,
+                off_w2: 2 * PLANE,
+                total_file_bytes: (3 * PLANE) as u64,
+                verify_sha256: false,
+            },
+            w2_max_aligned: PLANE,
+            max_batch: 12,
+            large: false,
+            last_io: Instant::now(),
+            faulted: false,
+        };
+        for (large, short) in [(false, false), (true, false), (false, true)] {
+            engine.large = large;
+            engine.fixed.prepare(&mut bank, &Read::Full);
+            assert!(bank.fixed.is_some());
+            for (i, from) in bases[0].iter().enumerate() {
+                file.write_all_at(&[i as u8 + 1 + large as u8], *from).unwrap();
+            }
+            if short {
+                file.set_len((2 * PLANE) as u64).unwrap();
+            }
+            let mut flight = Flight {
+                engine: &mut engine,
+                bank: &mut bank,
+                planes: data.each_ref().map(Memory::start),
+                pads: Some(Pages::new(PAD_PAGES * ALIGN, 0).unwrap()),
+                pad_used: 0,
+                pending: 0,
+            };
+            flight.submit(0..1, &[0], &bases, Planes::All).unwrap();
+            assert_eq!(flight.pending, Planes::All.sqes(1, large));
+            assert_eq!(flight.reap(flight.pending).is_err(), short);
+            assert_eq!(flight.pending, 0);
+            drop(flight);
+            if !short {
+                for (i, plane) in data.iter().enumerate() {
+                    // SAFETY: all reads have been answered, no further writes during inspection.
+                    let first = unsafe { disk_bytes(plane, 0..1) };
+                    assert_eq!(first, &[i as u8 + 1 + large as u8]);
+                }
+            }
+        }
+        bank.release();
+        assert!(bank.fixed.is_none());
+        drop(ManuallyDrop::into_inner(data));
+    }
 
     #[test]
     fn detached_down_keeps_prefix_and_cannot_be_resized() {

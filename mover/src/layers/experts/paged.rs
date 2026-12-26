@@ -1195,6 +1195,8 @@ impl PrefillPlaneBuf {
 /// and upload via hardware `cuMemcpyDtoDAsync_v2` at `~200 GB/s` (eliminating pageable bounce!).
 struct PrefillStreamBank {
     ctx: Option<Arc<CudaContext>>,
+    // Registered ring drops BEFORE its planes, including on worker shutdown.
+    fixed: Option<Uring>,
     planes: [PrefillPlaneBuf; 3],
     offsets: [usize; 3],
     w_bytes: usize,
@@ -1207,6 +1209,7 @@ impl PrefillStreamBank {
     fn new(ctx: Option<Arc<CudaContext>>, w_bytes: usize) -> Self {
         Self {
             ctx,
+            fixed: None,
             planes: [PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty],
             offsets: [0; 3],
             w_bytes,
@@ -1252,6 +1255,7 @@ impl PrefillStreamBank {
             if have >= need {
                 continue;
             }
+            self.fixed = None; // Never move or free a registered plane.
             if keep_bytes == 0 {
                 // Drop old allocation first when nothing needs preserving so peak RAM never doubles.
                 *plane = PrefillPlaneBuf::Empty;
@@ -1303,6 +1307,7 @@ impl PrefillStreamBank {
     /// Releases the ~1.05 GiB flat prefill bank back to the OS (`cuMemUnmap`/`cuMemRelease` or
     /// `Vec` free) when switching to decode passes so steady-state decode keeps maximum free RAM!
     fn release(&mut self) {
+        self.fixed = None;
         for plane in &mut self.planes {
             *plane = PrefillPlaneBuf::Empty;
         }
@@ -1372,6 +1377,7 @@ fn prefill_uring_enabled_env() -> bool {
 /// Keep the existing sub-batch cap, including the unaligned W2 scratch space.
 struct PrefillUring {
     uring: Uring,
+    fixed: refill::Fixed,
     pad_buf: Pages,
     w2_scratch: Pages,
     io: ExpbIoInfo,
@@ -1400,6 +1406,7 @@ impl PrefillUring {
         let w2_scratch = Pages::new(w2_scratch_bytes, 0).ok()?;
         Some(Self {
             uring,
+            fixed: refill::Fixed::requested(world_size, std::env::var("DS41_TP2_PREFILL_FIXED").ok().as_deref()),
             pad_buf,
             w2_scratch,
             io,
