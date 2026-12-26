@@ -349,3 +349,7 @@ return masked.len() <= 1 };
             all.push(cut_of(engine, part));
             at += 1;
         }
+----
+        let most = if free == 0 { STEPS } else { STEPS / free + 1 };
+=>
+        let most = if free == 0 { STEPS } else { STEPS / free + 2 };

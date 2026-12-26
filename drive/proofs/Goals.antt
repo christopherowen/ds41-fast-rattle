@@ -2,7 +2,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.accept.specs use ends, reason
 from Rattle.accept.types use Stop
 from Rattle.begin.specs use has_job, nobody, past_after, slots_after
@@ -12,7 +12,7 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.lead.specs use Knows, Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
 from Rattle.orders.types use Asked, Cut, Order
-from Rattle.pool.types use Backing
+from Rattle.pool.types use Backing, slots-Slots as Slots
 from Rattle.resume.types use Engine as Rules
 from Rattle.drive.crate.proofs.Known use still-knows, unmoved
 from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
@@ -23,6 +23,7 @@ from Rattle.serve.types use Engine, Part
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
+from native.Nat use div-mul-le_self, mul-le-mul_right
 from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -168,7 +169,7 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
@@ -196,7 +197,9 @@ books-impl-Books-shrink-loop-slabs-preserved it =
                 (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym grown)
               (subst (λ (stepper : Stepper). So (slab ∷ it.loop-slabs.slabs) stepper.inner.engine)
-                (sym way.stepper-is) more))
+                (sym way.stepper-is) more),
+            subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym grown)
+              (omega only (it.if-len-most.is, it.len-2.ensures.value)))
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -206,7 +209,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
           (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) same ∙ count,
             subst They (sym same) knows,
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym way.slabs-is)
-              (subst (λ (stepper : Stepper). So it.loop-slabs.slabs stepper.inner.engine) (sym same) so_far))
+              (subst (λ (stepper : Stepper). So it.loop-slabs.slabs stepper.inner.engine) (sym same) so_far),
+            subst (λ gone. length gone ≤ it.if-free-eq0.most) (sym way.slabs-is) fewer)
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs
@@ -216,6 +220,12 @@ some-unmapped (_ ∷ _) _ = refl
 none-unmapped : (slabs : List ℕ) → length slabs ≤ 0 → unmaps slabs ≡ []
 none-unmapped [] _ = refl
 none-unmapped (_ ∷ _) some = absurd (omega only some)
+
+-- So many walks through all free pages are few steps.
+few-steps : (gone free : ℕ) → gone ≤ 500000 / free + 1 → gone * free ≤ 500000 + free
+few-steps gone free few =
+    let most : gone * free ≤ (500000 / free + 1) * free = mul-le-mul_right free few in
+    omega only (most, div-mul-le_self 500000 free)
 
 pub books-impl-Books-shrink-returns-clause-loses : goal.books-impl-Books-shrink-returns-clause-loses-goal
 books-impl-Books-shrink-returns-clause-loses it =
@@ -229,7 +239,20 @@ books-impl-Books-shrink-returns-clause-loses it =
             ∙ ap (it.args.self.old.orders ++◌)
                 (sym (none-unmapped gone (omega only (way.if-len-gt0-2.is, it.len-3.ensures.value))))
       ] in
-    rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-slabs.invariant.2)
+    let pages : it.free_pages-free.result ≡ length it.args.stepper.old.inner.engine.memory.slots.pool.free =
+      it.free_pages-free.ensures.counts
+        ∙ ap (λ (slots : Slots). length slots.pool.free) it.slots.ensures.is
+        ∙ ap (λ (memory : Memory). length memory.slots.pool.free) it.memory-3.ensures.value
+        ∙ ap (λ (engine : Engine). length engine.memory.slots.pool.free) it.engine-4.ensures.value in
+    let none : length gone * 0 ≤ 500000 + 0 = omega only (it.free_pages-free.range) in
+    let walks : length gone * it.free_pages-free.result ≤ 500000 + it.free_pages-free.result =
+      elim it.if-free-eq0.branch [
+        | inl way ↦ subst (λ free. length gone * free ≤ 500000 + free) (sym way.if-free-eq0.is) none
+        | inr way ↦ few-steps (length gone) it.free_pages-free.result
+            (omega only (it.loop-slabs.invariant.3, way.most-is, way.most.is))
+      ] in
+    let few = subst (λ free. length gone * free ≤ 500000 + free) pages walks in
+    rw (it.end-self, it.end-stepper) (gone, orders, refl, loses it.loop-slabs.invariant.2, few)
 
 -- ## Pictures
 

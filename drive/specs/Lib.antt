@@ -5,7 +5,7 @@ pub mod Counts
 pub mod Limits
 pub mod Pictures
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use Model
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
@@ -169,6 +169,11 @@ Loses owed gone before after =
     (model : Model) (rows : Rows ℕ) (real real' later : Cells ℕ) → Right model rows later before → Owes owed real later
     → Besides gone before.memory.slots.pool.backing.slab real real'
     → (later' : Cells ℕ) × Owes owed real' later' × Right model rows later' after
+
+-- Each of these slabs takes a walk through all free pages, which are at most half a million steps together. A single slab
+-- may take more.
+abbrev pub Few : (gone free : List ℕ) → Type 0
+Few gone free = length gone * length free ≤ 500000 + length free
 
 -- What is in the books for each slot, and that the sizes are possible ones.
 abbrev pub Whole : Books → Type 0

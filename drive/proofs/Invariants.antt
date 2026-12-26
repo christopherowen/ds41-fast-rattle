@@ -80,7 +80,8 @@ books-impl-Books-shrink = record {
   loop-slabs = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
     × Knows now.args.self.old.others now.stepper.old.inner.engine
-    × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+    × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+    × (length now.slabs ≤ now.most);
   loop-slabs-measure = λ now. length now.left;
 }
 
