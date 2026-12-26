@@ -195,6 +195,33 @@ class Switch(whole.Whole):
         print(f'{count} passes had a wrong draft', file=sys.stderr, flush=True)
         return count
 
+    def without_drafts(self):
+        """In how many passes a slot had no drafts, and another one had some. `Cut` or `Join` has to name both: the drafter
+        waits for the rows of all slots of such a pass."""
+        count, waits = 0, set()
+        for _, (kind, rest), _, _ in self.said(0):
+            name = ORDERS.get(kind)
+            if name == 'Cut': waits -= set(rest[1::3])
+            if name == 'Join': waits.discard(rest[0])
+            if name in ('Run', 'Draft'): self.assertEqual(waits, set(), 'the drafter never got the last rows of these slots')
+            if name != 'Run': continue
+            # What each part wants, the kind of the pass, its layers, the copies and the parts.
+            at = 3 + 6 * rest[1]
+            if rest[at] != 2: continue
+            copies, parts = rest[at + 3], rest[at + 4]
+            at += 5 + 2 * copies
+            drafts = {}
+            for _ in range(parts):
+                slot, tokens = rest[at], rest[at + 2]
+                at += 3 + tokens
+                drafts[slot] = rest[at]
+                at += 1 + rest[at]
+                for _ in range(4): at += 2 + rest[at + 1]
+            self.assertEqual(at, len(rest), 'an order of another form')
+            if any(drafts.values()): waits, count = set(drafts), count + (0 in drafts.values())
+        print(f'{count} passes had a slot without drafts, and one with some', file=sys.stderr, flush=True)
+        return count
+
     # ---- The start, and what a client gets
 
     def start(self, expect=0, **settings):
@@ -295,7 +322,9 @@ class Switch(whole.Whole):
         # The numbers of single bytes.
         def again(at): return [*range(at, at + 12), 0, *range(at + 20, at + 32), *range(at, at + 12)]
         self.ask(again(50), 6, 'alone, with a wrong copy')
-        for prompts in ('one', 'the other one'), (again(100), again(150)):
+        # The drafter's guesses all have a chance of 0 here, so only copies of the text are left as drafts. In the last pair
+        # one has some, and the other one none.
+        for prompts in ('one', 'the other one'), (again(100), again(150)), ('one more', again(200)):
             both = [Answer('/v1/completions', self.body(prompt, 12), limit=1500) for prompt in prompts]
             for answer in both: self.gets(answer, 12, 'one of two')
         self.stop()
@@ -304,6 +333,7 @@ class Switch(whole.Whole):
         if 'Draft' not in self.given(): self.skipTest('this engine orders no drafts')
         self.went('Draft', 'Cut')
         self.assertGreater(self.taken_back(), 0)
+        self.assertGreater(self.without_drafts(), 0)
 
     def test_a_dead_mover(self):
         """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end. Who
