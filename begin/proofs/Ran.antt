@@ -13,18 +13,18 @@ from Rattle.begin.crate.proofs.Orders use after-both, obeys-both
 from Rattle.begin.crate.proofs.Slots use fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use after-forget, check-beyond, clean-swept, obeys-sweep, one-swept, without
 from Rattle.begin.specs use
-    Fits, Fits_slot, Numbered, all_bare, all_orders_after, forget, has_job, is_kept, is_used, left_over, nobody, orders_after,
+    Fits, Fits_slot, Numbered, Stopped, Stops_some, all_bare, all_orders_after, forget, has_job, is_kept, is_used, left_over, nobody, orders_after,
     past_after, past_at, slots_after
-from Rattle.begin.specs.Mover use Is_taken, Obeys, Passes, World, after
+from Rattle.begin.specs.Mover use Is_taken, Obeys, Passes, Place, World, after
 from Rattle.begin.types use Past, Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.specs use Passed, Planned, held_by, job_of, nothing
+from Rattle.serve.specs use Passed, Planned, Untouched, held_by, job_of, nothing, text_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use ltb
-from native.List use drop, get_elem?, get_or, length, set
+from native.List use drop, get_elem?, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -185,22 +185,32 @@ bare-slot (_ ∷ _) [] never _ _ _ = absurd (grind only never)
 bare-slot (one ∷ _) (other ∷ _) same zero part found = (other, refl, grind only (same, found))
 bare-slot (_ ∷ rest) (_ ∷ others) same (suc at) part found = bare-slot rest others (grind only same) at part found
 
+one-after-other : {slot : ℕ} {before middle after : Engine} → Untouched slot before middle → Untouched slot middle after
+    → Untouched slot before after
+one-after-other first then = record {
+  text = then.text ∙ first.text; job = then.job ∙ first.job;
+  tables = λ table is. then.tables table is ∙ first.tables table is;
+  entries = λ table is. then.entries table is ∙ first.entries table is;
+  parked = then.parked ∙ first.parked;
+}
+
 -- How it is after the pass, before any order.
-at-first : {old : Pasts} {before engine : Engine} {world world' : World} {parts : List Part} {alone : List Bool}
+at-first : {old : Pasts} {before middle engine : Engine} {world world' : World} {parts : List Part} {alone : List Bool}
     {keep : Bool}
     {given : List (List (Option ℕ))} {answers : List Answer} → Fits old before world → Planned before parts
-    → Passed keep parts given answers before engine → Passes parts alone before engine world world'
+    → Passed keep parts given answers before middle → Stops_some parts middle engine
+    → Passes parts alone before middle world world'
     → length old.slots ≡ engine.memory.count
     → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → part.slot < engine.memory.count)
     → ((slot : ℕ) → is_kept slot engine ≡ true → job_of slot engine ≡ None)
     → Comes old.rules before engine world parts alone old.slots world'
-at-first {old} {before} {engine} {world} {world'} {parts} {alone} {given}
-    {answers} fits planned passed passes size inside ended =
+at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {given}
+    {answers} fits planned passed stops passes size inside ended =
     record {
       size = size;
       done = λ slot below beside.
-        let same = passed.rest slot beside in
-        let was = fits.slots slot (omega only (below, passed.same_size.0)) in
+        let same = one-after-other (passed.rest slot beside) (stops.others slot beside) in
+        let was = fits.slots slot (omega only (below, count)) in
         let held : held_by slot engine ≡ held_by slot before = same.entries (4 * slot + 3) omega in
         let kept : is_kept slot engine ≡ is_kept slot before =
           ap (λ test. test && ltb 0 (held_by slot engine)) same.parked
@@ -229,24 +239,50 @@ at-first {old} {before} {engine} {world} {world'} {parts} {alone} {given}
         let below = inside at part found in
         let (piece, runs, is_piece) = passes.ran at part found in
         (below, record {
-          small = omega only (below, passed.same_size.0, fits.size.1);
-          was = fits.slots part.slot (omega only (below, passed.same_size.0));
+          small = omega only (below, count, fits.size.1);
+          was = fits.slots part.slot (omega only (below, count));
           is_part = planned.each at part found;
           keep = _; given = get_or given at []; answer = get_or answers at nothing;
-          took = passed.took at part found;
-          place = passes.place at part found;
+          middle = middle; took = passed.took at part found; stopped = stops.those at part found;
+          place = λ some. place part (stops.those at part found) (passes.place at part found) some;
           piece = piece; runs = runs; was_piece = is_piece;
-          closed = passes.closed at part found; ready = passes.ready at part found;
+          closed = passes.closed at part found;
+          ready = λ job is inside all.
+            passes.ready at part found job is inside (whole part job (stops.those at part found) all);
           salts = (passes.same part.slot).1; checks = (passes.same part.slot).0;
           ended = ended part.slot;
         });
       apart = planned.ordered;
       others = λ number later.
-        (passes.same number).0 ∙ fits.others number (omega only (later, passed.same_size.0));
+        (passes.same number).0 ∙ fits.others number (omega only (later, count));
     }
+  where
+    count : engine.memory.count ≡ before.memory.count
+    count = stops.same_size.0 ∙ passed.same_size.0
+
+    place : (part : Part) → Stopped part.slot middle engine
+        → (0 < held_by part.slot middle
+          → world'.places part.slot ≡ Place.Has (take (held_by part.slot middle) (text_of part.slot middle)))
+        → 0 < held_by part.slot engine
+        → world'.places part.slot ≡ Place.Has (take (held_by part.slot engine) (text_of part.slot engine))
+    place part stopped was some = elim stopped.left [
+      | inl (same, _) ↦
+          was (omega only (same, some))
+            ∙ ap (λ held. Place.Has (take held (text_of part.slot middle))) (sym same)
+            ∙ ap (λ text. Place.Has (take (held_by part.slot engine) text)) (sym stopped.text)
+      | inr (empty, _) ↦ absurd (omega only (empty, some))
+    ]
+
+    whole : (part : Part) (job : Job) → Stopped part.slot middle engine → job.prompt ≤ held_by part.slot engine
+        → job.prompt ≤ held_by part.slot middle
+    whole part job stopped all = elim stopped.left [
+      | inl (same, _) ↦ omega only (same, all)
+      | inr (empty, _) ↦ omega only (empty, all)
+    ]
 
 pub impl-Pasts-ran-returns-clause-right : goal.impl-Pasts-ran-returns-clause-right-goal
-impl-Pasts-ran-returns-clause-right it before world world' keep as_ran given answers fits same_parts planned passed passes =
+impl-Pasts-ran-returns-clause-right it before stopping world world' keep as_ran given answers fits same_parts planned
+    passed stops passes =
     let engine = it.args.engine.now in
     let old = it.args.self.old in
     let new = it.args.self.new in
@@ -269,9 +305,9 @@ impl-Pasts-ran-returns-clause-right it before world world' keep as_ran given ans
     let (obeys, its, others) = subst (λ slots. Done_so old.rules engine slots orders world') slots_so
      (subst (λ orders. Done_so old.rules engine (slots_after old.rules engine as_ran alone old.slots) orders world') orders_so
      (all-parts as_ran alone old.slots world'
-      (at-first {old = old} {before = before} {engine = engine} {world = world} {world' = world'} {parts = as_ran}
+      (at-first {old = old} {before = before} {middle = stopping} {engine = engine} {world = world} {world' = world'} {parts = as_ran}
           {alone = alone}
-        {keep = keep} {given = given} {answers = answers} fits planned passed passes it.requires.size
+        {keep = keep} {given = given} {answers = answers} fits planned passed stops passes it.requires.size
         (λ at part found.
           let (other, is, same) = bare-slot as_ran parts same_parts at part found in
           subst (λ slot. slot < engine.memory.count) same (it.requires.inside at other is).0)
@@ -285,7 +321,7 @@ impl-Pasts-ran-returns-clause-right it before world world' keep as_ran given ans
         (obeys-both orders (forget gone) world' obeys (obeys-sweep slots engine None middle numbers))
     , subst (Fits new engine) (sym (ap (λ orders. after orders world') goes_by.gives ∙ ends)) (record {
         size = (goes_by.sweeps.0 ∙ long-after old.rules engine parts alone old.slots ∙ it.requires.size,
-          omega only (fits.size.1, passed.same_size.0));
+          omega only (fits.size.1, passed.same_size.0, stops.same_size.0));
         slots = λ slot below. subst (λ rules. Fits_slot rules slot (past_at slot new) engine last) (sym goes_by.rules)
           (one-swept {rules = old.rules} {slots = slots} {now = new.slots} {engine = engine} {new = None}
               {world = middle}

@@ -23,7 +23,7 @@ from Rattle.resume.specs.Donor use Picked, case_of, common
 from Rattle.resume.types use
     Engine as Rules, Neither, Now, Later, Piece, Plan, Ready, Taken, checkpoint-Continuation as Continuation,
     donor-Choice as Choice, donor-Donor as Donor, donor-Parked as Baseline
-from Rattle.serve.specs use held_by, job_of, starts_same, text_of
+from Rattle.serve.specs use Same_size, Untouched, held_by, job_of, starts_same, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.turn.types use Hold
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
@@ -511,6 +511,23 @@ whole_for origins prompt (Some offer) = Some (record {
 })
 
 -- ## A pass
+
+-- What may have happened to a slot after its part ran: nothing, or its request was stopped. Then its pages are kept for others,
+-- or the slot is empty.
+pub record Stopped (slot : ℕ) (before after : Engine) : Type 0 where
+  pub text : text_of slot after ≡ text_of slot before
+  pub left :
+      ((held_by slot after ≡ held_by slot before)
+        × ((job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job))
+      ⊎ ((held_by slot after ≡ 0) × (job_of slot after ≡ None))
+
+-- Some requests of a turn were stopped before `ran` hears of it: their texts have a stop text of theirs, or a token that their
+-- grammar doesn't allow. Nothing else has changed.
+pub record Stops_some (parts : List Part) (before after : Engine) : Type 0 where
+  pub those : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Stopped part.slot before after
+  pub others : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+      → Untouched slot before after
+  pub same_size : Same_size before after
 
 -- How many tokens the next chunk of each slot may add at most, or 0 if it is a whole one.
 abbrev pub firsts_of : Pasts → Engine → (count : ℕ) → List ℕ

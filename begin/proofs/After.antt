@@ -11,7 +11,7 @@ from Rattle.begin.crate.proofs.Orders use after-both, at-other, at-same, obeys-b
 from Rattle.begin.crate.proofs.Slots use Same_world
 from Rattle.begin.crate.proofs.Sweep use no-number, some-number
 from Rattle.begin.specs use
-    Fits_slot, Numbered, Of_slot, Placed, forget, has_job, is_full, is_kept, is_used, known_next, least_of, max_of,
+    Fits_slot, Numbered, Of_slot, Placed, Stopped, forget, has_job, is_full, is_kept, is_used, known_next, least_of, max_of,
     orders_after,
     past_after, piece_for, still_full
 from Rattle.begin.specs.Mover use Check, Obeys, Place, Was, World, after, begins_at, check_of
@@ -140,61 +140,15 @@ none-or (Some _) = inr (λ is. not-none is)
 
 -- ## One part
 
--- What is there before what is remembered of a part's slot changes. `first` is how the mover was before the pass, and
--- `world` how it is now.
-pub record Ready (rules : Rules) (before engine : Engine) (first : World) (alone : Bool) (part : Part) (past : Past)
-    (world : World) : Type 0 where
-  pub small : part.slot < 64
-  pub was : Fits_slot rules part.slot past before first
-  pub is_part : IsPart before part
-  pub keep : Bool
-  pub given : List (Option ℕ)
-  pub answer : Answer
-  pub took : Took keep part given answer before engine
-  pub place : 0 < held_by part.slot engine
-      → world.places part.slot ≡ Place.Has (take (held_by part.slot engine) (text_of part.slot engine))
-  pub piece : Piece
-  pub runs : world.runs part.slot ≡ piece ∷ first.runs part.slot
-  pub was_piece : (job : Job) → job_of part.slot before ≡ Some job
-      → Was alone job.prompt (first.places part.slot) part piece
-  pub closed : world.opens part.slot ≡ false
-  pub ready : (job : Job) → job_of part.slot before ≡ Some job → part.from < job.prompt
-      → job.prompt ≤ held_by part.slot engine → world.ready part.slot ≡ true
-  pub salts : world.salts part.slot ≡ first.salts part.slot
-  pub checks : world.checks part.slot ≡ first.checks part.slot
-  pub ended : is_kept part.slot engine ≡ true → job_of part.slot engine ≡ None
-
-pub ready-on : {rules : Rules} {before engine : Engine} {first : World} {alone alone' : Bool} {part : Part}
-    {past past' : Past}
-    {world world' : World} → Ready rules before engine first alone part past world → alone' ≡ alone → past' ≡ past
-    → Same_world part.slot world world' → world'.opens part.slot ≡ world.opens part.slot
-    → world'.ready part.slot ≡ world.ready part.slot → Ready rules before engine first alone' part past' world'
-ready-on {rules} {before} {engine} {first} {part} ready alone_is past_is same opens readies = record {
-  small = ready.small;
-  was = subst (λ past. Fits_slot rules part.slot past before first) (sym past_is) ready.was;
-  is_part = ready.is_part; keep = ready.keep; given = ready.given; answer = ready.answer; took = ready.took;
-  place = λ some. same.places ∙ ready.place some;
-  piece = ready.piece;
-  runs = same.runs ∙ ready.runs;
-  was_piece = λ job is.
-    subst (λ alone. Was alone job.prompt (first.places part.slot) part ready.piece) (sym alone_is)
-        (ready.was_piece job is);
-  closed = opens ∙ ready.closed;
-  ready = λ job is inside all. readies ∙ ready.ready job is inside all;
-  salts = same.salts ∙ ready.salts;
-  checks = same.checks ∙ ready.checks;
-  ended = ready.ended;
-}
-
 -- Which slot it is, and what its part left.
-data Left (held held' : ℕ) (part : Part) (one : Job) (before engine : Engine) (more : List ℕ) : Type 0 where
+pub data Left (held held' : ℕ) (part : Part) (one : Job) (before engine : Engine) (more : List ℕ) : Type 0 where
   -- It has the rows of its part, and maybe drafts after them.
   stays : (held + length part.tokens ≤ held') → (held' ≤ length (text_of part.slot before ++ more))
       → ((job : Job) → job_of part.slot engine ≡ Some job → one ≡ job) → Left held held' part one before engine more
   -- Its request has ended, and it is empty.
   leaves : held' ≡ 0 → is_used part.slot engine ≡ false → Left held held' part one before engine more
 
-what-left : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before engine : Engine} → IsPart before part
+pub what-left : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before engine : Engine} → IsPart before part
     → (took : Took keep part given answer before engine)
     → Left part.from (held_by part.slot engine) part took.one before engine answer.tokens
 what-left {part} {answer} {before} {engine} is_part took = elim (none-or answer.reason) [
@@ -220,6 +174,90 @@ what-left {part} {answer} {before} {engine} is_part took = elim (none-or answer.
     on : (test : Bool) → test && ltb 0 0 ≡ false
     on true = grind
     on false = refl
+
+-- The same if the request was stopped after that.
+pub left-stopped : {held : ℕ} {part : Part} {one : Job} {before middle engine : Engine} {more : List ℕ}
+    → Stopped part.slot middle engine → Left held (held_by part.slot middle) part one before middle more
+    → Left held (held_by part.slot engine) part one before engine more
+left-stopped {held} {part} {one} {before} {middle} {engine} {more} stopped left = on stopped.left left
+  where
+    never : (test : Bool) → test && ltb 0 0 ≡ false
+    never true = grind
+    never false = refl
+
+    unused : held_by part.slot engine ≡ 0 → job_of part.slot engine ≡ None → is_used part.slot engine ≡ false
+    unused empty nobody =
+        ap (λ job. has_job job || is_kept part.slot engine) nobody
+          ∙ ap (λ n. is_parked part.slot engine.memory.parked && ltb 0 n) empty
+          ∙ never (is_parked part.slot engine.memory.parked)
+
+    no-job : (job : Option Job) → job_of part.slot engine ≡ job
+        → ((job : Job) → job_of part.slot engine ≡ Some job → job_of part.slot middle ≡ Some job)
+        → is_used part.slot middle ≡ false → job_of part.slot engine ≡ None
+    no-job None is _ _ = is
+    no-job (Some job) is jobs isnt =
+        absurd (grind only (isnt, ap (λ job. has_job job || is_kept part.slot middle) (jobs job is)))
+
+    on : ((held_by part.slot engine ≡ held_by part.slot middle)
+          × ((job : Job) → job_of part.slot engine ≡ Some job → job_of part.slot middle ≡ Some job))
+        ⊎ ((held_by part.slot engine ≡ 0) × (job_of part.slot engine ≡ None))
+        → Left held (held_by part.slot middle) part one before middle more
+        → Left held (held_by part.slot engine) part one before engine more
+    on (inr (empty, nobody)) _ = leaves empty (unused empty nobody)
+    on (inl (same, jobs)) (stays more_rows fits_in own) =
+        stays (omega only (same, more_rows)) (omega only (same, fits_in)) (λ job is. own job (jobs job is))
+    on (inl (same, jobs)) (leaves empty isnt) =
+        leaves (same ∙ empty) (unused (same ∙ empty) (no-job (job_of part.slot engine) refl jobs isnt))
+
+-- What is there before what is remembered of a part's slot changes. `first` is how the mover was before the pass, and
+-- `world` how it is now.
+pub record Ready (rules : Rules) (before engine : Engine) (first : World) (alone : Bool) (part : Part) (past : Past)
+    (world : World) : Type 0 where
+  pub small : part.slot < 64
+  pub was : Fits_slot rules part.slot past before first
+  pub is_part : IsPart before part
+  pub keep : Bool
+  pub given : List (Option ℕ)
+  pub answer : Answer
+  -- After the pass, before some requests were stopped.
+  pub middle : Engine
+  pub took : Took keep part given answer before middle
+  pub stopped : Stopped part.slot middle engine
+  pub place : 0 < held_by part.slot engine
+      → world.places part.slot ≡ Place.Has (take (held_by part.slot engine) (text_of part.slot engine))
+  pub piece : Piece
+  pub runs : world.runs part.slot ≡ piece ∷ first.runs part.slot
+  pub was_piece : (job : Job) → job_of part.slot before ≡ Some job
+      → Was alone job.prompt (first.places part.slot) part piece
+  pub closed : world.opens part.slot ≡ false
+  pub ready : (job : Job) → job_of part.slot before ≡ Some job → part.from < job.prompt
+      → job.prompt ≤ held_by part.slot engine → world.ready part.slot ≡ true
+  pub salts : world.salts part.slot ≡ first.salts part.slot
+  pub checks : world.checks part.slot ≡ first.checks part.slot
+  pub ended : is_kept part.slot engine ≡ true → job_of part.slot engine ≡ None
+
+pub ready-on : {rules : Rules} {before engine : Engine} {first : World} {alone alone' : Bool} {part : Part}
+    {past past' : Past}
+    {world world' : World} → Ready rules before engine first alone part past world → alone' ≡ alone → past' ≡ past
+    → Same_world part.slot world world' → world'.opens part.slot ≡ world.opens part.slot
+    → world'.ready part.slot ≡ world.ready part.slot → Ready rules before engine first alone' part past' world'
+ready-on {rules} {before} {engine} {first} {part} ready alone_is past_is same opens readies = record {
+  small = ready.small;
+  was = subst (λ past. Fits_slot rules part.slot past before first) (sym past_is) ready.was;
+  is_part = ready.is_part; keep = ready.keep; given = ready.given; answer = ready.answer;
+  middle = ready.middle; took = ready.took; stopped = ready.stopped;
+  place = λ some. same.places ∙ ready.place some;
+  piece = ready.piece;
+  runs = same.runs ∙ ready.runs;
+  was_piece = λ job is.
+    subst (λ alone. Was alone job.prompt (first.places part.slot) part ready.piece) (sym alone_is)
+        (ready.was_piece job is);
+  closed = opens ∙ ready.closed;
+  ready = λ job is inside all. readies ∙ ready.ready job is inside all;
+  salts = same.salts ∙ ready.salts;
+  checks = same.checks ∙ ready.checks;
+  ended = ready.ended;
+}
 
 -- ## What the mover's state says of the next chunk
 
@@ -275,6 +313,9 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
       × (past.reads ≡ cond (ltb (held_by slot before) one.prompt) one.prompt 0)
       × ((past.until ≡ 0) ⊎ ((held_by slot before < past.until) × (past.until ≤ one.prompt)))
   goes = its.place one ready.took.is_job
+
+  text_so : text ≡ text_of slot before ++ ready.answer.tokens
+  text_so = ready.stopped.text ∙ ready.took.text
 
   from_ : part.from ≡ held_by slot before
   from_ = ready.is_part.from
@@ -336,7 +377,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
     some = omega only (more, ready.is_part.some)
 
     long : held ≤ length text
-    long = omega only (fits_in, ap length ready.took.text)
+    long = omega only (fits_in, ap length text_so)
 
     -- What of the mover's state doesn't change with checkpoints.
     record Else (world' : World) : Type 0 where
@@ -376,7 +417,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
     old_check : (it : Check) → world.checks slot ≡ Some it → (it.tokens ≡ take past.kept text) × (it.salt ≡ past.salt)
     old_check it there =
         let (tokens, salt) = its.check it (sym ready.checks ∙ there) in
-        (tokens ∙ sym (ap (take past.kept) ready.took.text
+        (tokens ∙ sym (ap (take past.kept) text_so
           ∙ take-within past.kept (text_of slot before) ready.answer.tokens
             (omega only (its.kept, from_, ready.is_part.fits))), salt)
 
@@ -605,7 +646,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
 
   -- The mover takes the orders for this slot, and then it is as remembered.
   pub part-fits : Fits_after orders next
-  part-fits = on (what-left ready.is_part ready.took)
+  part-fits = on (left-stopped ready.stopped (what-left ready.is_part ready.took))
     where
       on : Left part.from held part one before engine ready.answer.tokens → Fits_after orders next
       on (leaves none unused) = when_empty none unused
