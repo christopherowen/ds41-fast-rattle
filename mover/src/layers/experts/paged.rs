@@ -12,6 +12,7 @@ mod refill;
 mod route_trace;
 mod timing;
 mod up_pipe;
+mod waves;
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
@@ -1252,6 +1253,15 @@ impl PrefillStreamBank {
         self.ensure_experts_preserving(0, count)
     }
 
+    // A decoder bank left by the preceding pass may be much larger than a
+    // wave. Retire it before allocating the other half of the pair.
+    fn limit_for_waves(&mut self) {
+        let room = waves::BANK * self.w_bytes + Self::ALIGN;
+        if self.planes.iter().any(|plane| plane.len() > room) {
+            self.release();
+        }
+    }
+
     /// Ensures each plane holds at least `count` experts while preserving the first
     /// `keep_experts` already-read experts if the buffer must grow.
     fn ensure_experts_preserving(&mut self, keep_experts: usize, count: usize) -> Result<()> {
@@ -1418,7 +1428,7 @@ impl PrefillUring {
             return None;
         }
         let uring = Uring::new(1024).ok()?;
-        let pad_buf = Pages::new(4096, 0).ok()?;
+        let pad_buf = Pages::new(7 * 4096, 0).ok()?;
         let w2_max_aligned = (io.w_bytes + 4096).next_multiple_of(4096);
         let sqes_per_expert = 2 * io.w_bytes.div_ceil(URING_MDTS_BYTES) + w2_max_aligned.div_ceil(URING_MDTS_BYTES);
         let max_batch = (960 / sqes_per_expert.max(1)).clamp(1, 12);
@@ -1537,10 +1547,17 @@ impl PrefillUring {
                 }
             }
             let pad_needed = irq_padding(commands);
-            for _ in 0..pad_needed {
+            for pad in 0..pad_needed {
+                // Mod-8 padding needs at most seven disjoint destinations.
                 let ok = unsafe {
                     self.uring.push(
-                        Work::Read { file: fd, from: 0, to: self.pad_buf.start(), len: 4096, buffer: None },
+                        Work::Read {
+                            file: fd,
+                            from: 0,
+                            to: self.pad_buf.start().add(pad * 4096),
+                            len: 4096,
+                            buffer: None,
+                        },
                         URING_PAD_TAG,
                     )
                 };
@@ -1599,6 +1616,8 @@ struct PrefillStreamWorker {
     routes: Option<Arc<PrefillRoutes>>,
     pruned: usize,
     staging_seen: bool,
+    wave_layers: usize,
+    double_until: usize,
     plan: Vec<Vec<u32>>,
     w_bytes: usize,
 }
@@ -1797,6 +1816,8 @@ impl PrefillStreamWorker {
             routes: None,
             pruned: 0,
             staging_seen: false,
+            wave_layers: 0,
+            double_until: 0,
             plan: Vec::new(),
             w_bytes,
         })
@@ -1841,6 +1862,8 @@ impl PrefillStreamWorker {
         }
         self.cancel.store(false, Ordering::Release);
         self.staging_seen = false;
+        self.wave_layers = 0;
+        self.double_until = 0;
         self.plan.clear();
         self.routes = None;
         if let Some(guess) = &mut self.guess {
@@ -1862,18 +1885,34 @@ impl PrefillStreamWorker {
         }
     }
 
-    fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>) {
+    fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>, waves_enabled: bool) {
         self.drain();
-        let max_cold = cold_by_layer.iter().map(Vec::len).max().unwrap_or(0);
+        let mut max_cold = cold_by_layer.iter().map(Vec::len).max().unwrap_or(0);
+        if waves_enabled && max_cold > 0 {
+            self.wave_layers = mover_paging::ENCODER_LAYERS.min(cold_by_layer.len());
+            max_cold = max_cold.min(waves::BANK);
+        }
         self.plan = cold_by_layer;
         self.staging_seen = false;
+        // Two small banks are required for encoder waves. Do not silently
+        // grow both into full decoder banks on memory-constrained ranks.
+        self.double_until = if prefill_double_bank_enabled() {
+            self.plan.len()
+        } else {
+            self.wave_layers
+        };
         let mut bank = self
             .bank
             .take()
             .unwrap_or_else(|| PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
-        // Pre-size `bank` ONCE to `max_cold` so `HostNumaVmm` avoids 6-8 mid-prefill hugepage reallocs!
+        if self.wave_layers != 0 {
+            bank.limit_for_waves();
+            if let Some(spare) = self.spare_bank.as_mut() {
+                spare.limit_for_waves();
+            }
+        }
         let _ = bank.ensure_experts(max_cold);
-        if prefill_double_bank_enabled() && max_cold > 0 {
+        if self.double_until > 0 && max_cold > 0 {
             let mut spare = self
                 .spare_bank
                 .take()
@@ -1890,9 +1929,17 @@ impl PrefillStreamWorker {
     fn kick_from(&mut self, start_layer: usize, bank: PrefillStreamBank) {
         for next_l in start_layer..self.plan.len() {
             if !self.plan[next_l].is_empty() {
+                if next_l >= self.double_until {
+                    self.spare_bank = None;
+                }
                 if let Some(tx) = &self.tx {
                     self.cancel.store(false, Ordering::Release);
-                    let cold_ids = self.plan[next_l].clone();
+                    let mut cold_ids = self.plan[next_l].clone();
+                    if next_l < self.wave_layers {
+                        // Bound the speculative window. Continuations are exact
+                        // and take priority over guesses for the following layer.
+                        cold_ids.truncate(waves::BANK);
+                    }
                     self.routes = self.guess.as_mut()
                         .and_then(|g| g.next.take())
                         .filter(|(layer, _)| *layer == next_l)
@@ -1927,8 +1974,10 @@ impl PrefillStreamWorker {
     /// `bank` parks cleanly as the next `spare_bank`; in 1-bank mode it immediately kicks `L+1`.
     fn kick_after(&mut self, completed_layer: usize, bank: PrefillStreamBank) {
         self.staging_seen = true;
-        if self.in_flight_layer.is_some() {
-            self.spare_bank = Some(bank);
+        if let Some(next) = self.in_flight_layer {
+            if next < self.double_until {
+                self.spare_bank = Some(bank);
+            }
         } else if completed_layer + 1 >= self.plan.len() {
             if self.bank.is_none() {
                 self.bank = Some(bank);
@@ -1965,7 +2014,7 @@ impl PrefillStreamWorker {
         let mut before = ready.before_exact;
         let useful = if let Some(routes) = &self.routes {
             routes.useful(&ready.cold_ids[..before])
-        } else if ready.layer >= self.plan.len() {
+        } else if ready.layer >= self.plan.len() || ready.layer < self.wave_layers {
             // A routed-only job has an exact list at submission.
             before = 0;
             Some(0)
@@ -1997,6 +2046,16 @@ impl PrefillStreamWorker {
         cancel_spec: bool,
         early_up: bool,
     ) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
+        self.receive_layer(layer, cancel_spec, early_up, true)
+    }
+
+    fn receive_layer(
+        &mut self,
+        layer: usize,
+        cancel_spec: bool,
+        early_up: bool,
+        advance: bool,
+    ) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
         self.staging_seen = true;
         while let Some(in_flight) = self.in_flight_layer {
             if in_flight > layer {
@@ -2019,7 +2078,7 @@ impl PrefillStreamWorker {
                     self.bank = Some(ready.bank);
                     return Err(err);
                 }
-                if let Some(spare) = self.spare_bank.take() {
+                if advance && let Some(spare) = self.spare_bank.take() {
                     self.kick_from(layer + 1, spare);
                 }
                 let (ssd, wait) = if early_up {
@@ -3864,6 +3923,7 @@ impl PagedResident {
             | (u32::from(tails) << 2)
             | (u32::from(ordered) << 3)
             | (u32::from(proxy.is_some()) << 4)
+            | (u32::from(waves::enabled()) << 5)
             | (read_mode << 8)
             | (u32::from(promotion) << 16)
     }
@@ -4171,7 +4231,8 @@ impl PagedResident {
         }
         if let Some(pf) = &mut self.experts.few.prefill_stream {
             if let Some(plan) = prefill_plan {
-                pf.begin_prefill(plan);
+                let wave = waves::eligible(self.experts.few.tp2_prefill, waves::enabled(), 0, rows as usize);
+                pf.begin_prefill(plan, wave);
             } else if !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS {
                 // Release the ~1.05 GiB flat prefill bank + delta scratch back to Linux during decode!
                 pf.release_bank_if_idle();
@@ -5091,6 +5152,7 @@ impl Experts<Paged> {
                     // merged addresses and forces a second round of promotions.
                     // Seed-only prefill must bypass in-place planning, which records decode demand.
                     let stage = stage_misses(self.few.tp2_prefill, self.few.paired_prefill, layer, count)
+                        || waves::eligible(self.few.tp2_prefill, waves::enabled(), layer, count)
                         || (self.few.tp2_prefill && g.offload.prefill_seed_only());
                     let plan = if stage && materialized {
                         // A prompt may touch hundreds of experts only once. Keep the decode
@@ -5540,6 +5602,26 @@ impl Experts<Paged> {
                             .fetch_add(missing_cold.len() as u32, Ordering::Relaxed);
                         self.few.atomic_stats.nvme_us.fetch_add(nvme_us, Ordering::Relaxed);
                         self.few.atomic_stats.gpu_put_us.fetch_add(put_us, Ordering::Relaxed);
+                        (false, tel)
+                    } else if can_split
+                        && !cold_ids.is_empty()
+                        && self.few.prefill_stream.as_ref().is_some_and(|pf| pf.can_wave(layer))
+                        && waves::eligible(self.few.tp2_prefill, waves::enabled(), layer, count)
+                    {
+                        self.few.prefill_waves(
+                            on,
+                            p,
+                            rows,
+                            experts,
+                            layer,
+                            count,
+                            &active,
+                            &active_counts,
+                            &cold_ids,
+                            paired_counts,
+                            tel.layer_hits,
+                        )?;
+                        hot_first_w1w3_done = true;
                         (false, tel)
                     } else {
                         // Moving to a new layer: flush prior layer's deferred GPU-to-GPU D2D seed

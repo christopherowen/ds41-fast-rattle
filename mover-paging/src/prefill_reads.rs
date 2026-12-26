@@ -1,6 +1,7 @@
 //! Routing is published once per background read, after the GPU returns its active expert list.
 //! The worker owns the bank and may only compact the part it has not submitted yet.
 pub mod refill;
+pub mod waves;
 
 use crate::{BITMAP_WORDS, EXPERTS};
 use std::ops::Range;

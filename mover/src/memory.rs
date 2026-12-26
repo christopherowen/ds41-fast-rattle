@@ -1758,12 +1758,27 @@ impl MatrixSlots {
         cold_items: impl Iterator<Item = (u32, &'a [u8])>,
         src_is_vmm: bool,
     ) -> Result<()> {
+        self.put_prefill_wave(stream, resident, 0, cold_items, src_is_vmm)
+    }
+
+    /// Append a completed bank without recopying earlier planes. The caller
+    /// waits on upload_done before recycling the bank or replacing this table.
+    pub(crate) fn put_prefill_wave<'a>(
+        &mut self,
+        stream: &Stream,
+        resident: &MatrixSlots,
+        start_slot: usize,
+        cold_items: impl Iterator<Item = (u32, &'a [u8])>,
+        src_is_vmm: bool,
+    ) -> Result<()> {
         check!(resident.ready, "cannot merge from uninitialized resident MatrixSlots");
         check!(self.bytes == resident.bytes, "mismatched MatrixSlots byte stride");
+        check!(start_slot == 0 || self.ready, "missing first prefill wave");
+        let prior = if start_slot == 0 { resident } else { &*self };
+        let mut words = prior.host_addresses.clone();
         self.ready = false;
         let capacity = self.data.len() / self.bytes;
         let base = self.data.memory.raw.cu_deviceptr();
-        let mut words = resident.host_addresses.clone();
         // Coalesce contiguous runs of `(dst_at, host_ptr, len)` to issue bulk async copies on `stream`.
         let mut run: Option<(usize, *const u8, usize)> = None;
         let flush = |stream: &Stream, data: &mut Buffer<u8>, run: Option<(usize, *const u8, usize)>| -> Result<()> {
@@ -1786,8 +1801,11 @@ impl MatrixSlots {
             }
             Ok(())
         };
-        for (slot, (id, data)) in cold_items.enumerate() {
+        for (index, (id, data)) in cold_items.enumerate() {
             check!(data.len() == self.bytes, "wrong matrix size for cold expert {id}");
+            let slot = start_slot
+                .checked_add(index)
+                .ok_or_else(|| crate::error::Error::new("wave slot overflow"))?;
             let (slice_ptr, at) = slot_slice_ptr(base, slot, self.bytes, capacity, id)?;
             let place =
                 words.get_mut(id as usize).ok_or_else(|| crate::error::Error(format!("no expert {id}")))?;
