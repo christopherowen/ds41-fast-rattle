@@ -7,6 +7,7 @@ pub mod Lemmas
 pub mod Mover
 pub mod Runs
 pub mod Shown
+pub mod Told
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use is_parked, start_at
 from Rattle.admit.types use

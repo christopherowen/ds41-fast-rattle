@@ -583,7 +583,7 @@ used-agrees agrees = record {
     };
 }
 
-one-taken : (order : Order) {world : World} {stage : Stage} → May order world → Agrees world stage
+pub one-taken : (order : Order) {world : World} {stage : Stage} → May order world → Agrees world stage
     → Gives (give order stage) (does order world)
 one-taken (Order.Keep slot long number) may agrees = keep-agrees may (used-agrees agrees)
 one-taken (Order.Restore slot long number) may agrees = restore-agrees may (used-agrees agrees)

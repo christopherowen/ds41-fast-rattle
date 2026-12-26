@@ -1,0 +1,40 @@
+-- What the driver says to the mover between two passes, and what the mover has after it. `Obeys` in `Mover.antt` is about the
+-- orders of this package alone. Here others are between them, requests get their slots, and cuts close what was open.
+
+from Prim.Native.Nat use ℕ
+from Rattle.admit.types use memory-Start as Start
+from Rattle.begin.specs.Mover use May, World, admitted, does
+from Rattle.begin.specs.Runs use Cut_well, shorter
+from Rattle.orders.types use Cut, Order, Sampling
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌∷◌
+
+-- These change nothing that `World` has. Whether the mover takes them, `stage` says.
+abbrev pub Neutral : Order → Type 0
+Neutral (Order.Map _) = ⊤
+Neutral (Order.Unmap _) = ⊤
+Neutral Order.Warm = ⊤
+Neutral (Order.Draft _ _) = ⊤
+Neutral (Order.Choose _) = ⊤
+Neutral Order.Experts = ⊤
+Neutral (Order.Follow _ _ _) = ⊤
+Neutral (Order.Look _ _ _ _) = ⊤
+Neutral (Order.Place _ _ _) = ⊤
+Neutral (Order.Discard _) = ⊤
+Neutral _ = ⊥
+
+-- After these orders, one after the other, the mover has the second world in place of the first one.
+pub data Told : List Order → (before after : World) → Type 0 where
+  nothing_more : {world : World} → Told [] world world
+  neutral : {rest : List Order} {before after : World} (order : Order) → Neutral order → Told rest before after
+      → Told (order ∷ rest) before after
+  obeyed : {rest : List Order} {before after : World} (order : Order) → May order before → Told rest (does order before) after
+      → Told (order ∷ rest) before after
+  -- A mask is for the next choice, and for nothing after it.
+  masked : {rest : List Order} {before after : World} (rows words : List ℕ) (slots : List Sampling) → Told rest before after
+      → Told (Order.Mask rows words ∷ Order.Choose slots ∷ rest) before after
+  shortened : {rest : List Order} {before after : World} (cuts : List Cut) → Cut_well cuts before
+      → Told rest (shorter cuts before) after → Told (Order.Shorten cuts ∷ rest) before after
+  -- A request gets this slot. No order says so.
+  gets : {orders : List Order} {before after : World} (start : Start) (slot salt : ℕ)
+      → Told orders (admitted start slot salt before) after → Told orders before after
