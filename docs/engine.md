@@ -263,8 +263,23 @@ slot that a request has is open then, other than that of a chunk that has stoppe
 A request may only end while no other order waits, or `stage` would give the wrong length for its slot. `prepare` keeps to that,
 and its proof needs it (`agreed-again` in `drive/proofs/Preparing.antt`).
 
-Not proved: these theorems aren't joined to one about the whole time that the engine runs. That would need the `World` as a part
-of `Drive`, and what it is while a turn is on its way.
+These theorems are joined to one about the whole time that the engine runs: `Steps` in `drive/specs/Steps.antt`. It is a part of
+`Drive` itself (`ghost steps`), so there can be no driver for which it doesn't hold. `Drive::new` proves it for a mover that has
+only loaded, and `next` and `heard` prove it again for each order and for each answer. It says that some `World` fits what is
+remembered, and that `stage` agrees with it, whatever the driver is doing:
+
+| What it is doing | What holds |
+| :--- | :--- |
+| Nothing (`Rests`), or a chunk that may stop between two layers (`Layers`) | The orders that wait lead from what the mover has now to what is remembered (`Settled` in `begin/specs/Settled.antt`). While an order for memory has no answer yet, `stage` agrees already, so the slabs can be given back |
+| The passes of a turn (`Turn`) | What was remembered fitted when the turn began, and `stage` has seen the `Run`s of its first passes since, each once and in turn. Only the masks for the next pass come between them, and what the Engram is to read before the first one |
+| The pass of a turn with branches (`Tries`) | The `Fork` waits, or it has gone out, and the `Run` behind it has the same branches |
+| The question for the experts (`Asks`) | All passes of the turn have run, and nothing but this question comes before the turn ends |
+
+What it doesn't say:
+
+- That the driver never stops with an error. If `stage` doesn't take an order, the engine ends. The theorem is about the orders
+  that it takes.
+- That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |
