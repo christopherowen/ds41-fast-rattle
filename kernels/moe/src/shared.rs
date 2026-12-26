@@ -2,14 +2,17 @@
 //! src/runtime/15_moe_exact_shared.cuh has them for prefill. The lines below are of that file. The weights are e4m3
 //! with a scale for 32 x 32 of them.
 
+use crate::ring::{Control, Slab, State};
+use crate::span::Word;
 use crate::tools::*;
+use crate::wire::{Out, Waves};
 use crate::{each, gated_unit};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
     DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
 };
-use ds41_common::{Grid, HIDDEN, inverse, put};
+use ds41_common::{Grid, HIDDEN, Quad, inverse, put};
 
 /// Blocks of 32 inner elements.
 const BLOCKS: usize = HIDDEN / 32;
@@ -397,5 +400,52 @@ pub mod shared {
             }
         });
         put!(y, to, whole(sum));
+    }
+
+    /// Direct-MR `Sent::Placed` variant of `add_experts`: sums each row's 6 routed experts onto
+    /// `shared` in exact canonical 0-ULP order AND stores FP32 results straight into the ring's
+    /// RDMA TX slab (`st.global.cg.v4.b32`), ringing the RDMA doorbell from the last CTA via
+    /// `wire::Out::done` — eliminating 40 `stage_floats` launches + 40 full-hidden HBM round-trips
+    /// per decode step!
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        pairs.len() == 1280 * count, pairs_of.len() == 6 * m, 5 <= grid.x, m <= grid.y,
+    ))]
+    pub fn add_experts_direct(
+        pairs: &[u128],
+        pairs_of: &[u32],
+        shared: &[u128],
+        m: u32,
+        count: u32,
+        control: &[Control],
+        state: &[State],
+        waves: &[Waves],
+        slab: &[Word<u8>],
+        op_code: u32,
+        flags: u32,
+    ) {
+        let _ = launch;
+        let out = Out::new(control, state, waves, slab, 0, op_code, flags, true);
+        out.wait();
+        let row = thread::blockIdx_y() as usize;
+        let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        if row < m as usize && column < 1280 && !state.is_empty() && state[0].failed.get() == 0 {
+            let to = row * 1280 + column;
+            let mut sum = if to < shared.len() { words(shared[to]) } else { [0; 4] };
+            each!(K in [0 1 2 3 4 5] {
+                let pair = pairs_of[row * 6 + K];
+                if pair < count {
+                    let its = words(pairs[pair as usize * 1280 + column]);
+                    each!(E in [0 1 2 3] {
+                        sum[E] = (f32::from_bits(sum[E]) + f32::from_bits(its[E])).to_bits();
+                    });
+                }
+            });
+            let slot = state[0].slot_of(state[0].seq.get().wrapping_add(1));
+            let send = Slab(slab).at(state[0].send[slot].get()).cast::<Quad>();
+            send.store(to, Quad(sum[0], sum[1], sum[2], sum[3]));
+        }
+        out.done(0, m as usize, HIDDEN, thread::threadIdx_x() as usize);
     }
 }
