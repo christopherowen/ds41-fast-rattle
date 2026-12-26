@@ -130,8 +130,9 @@ struct Breaker {
     u32 who = 0;                    // whose token it was, or the first that ran there from then on: the low half of a seed
     u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft
     bool gone = false;              // whether that draft was taken back, on all ranks
+    bool same = false;              // whether all that an order says otherwise is a copy of what was there already
     u32 beside = kSlots;            // the slot of a branch, if only that one has it
-    std::string what;               // what is missing after a copy that didn't happen
+    std::string what;               // what is missing after a copy that didn't happen, or which word changed
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
@@ -295,6 +296,8 @@ struct Work {
     bool as_many = false, as_shown = false;
     u32 kind = 0, from = 0, to = 0;
     std::vector<std::pair<u32, u32>> copies;
+    u32 wrong = ~0u;                // a copy that was changed on purpose, and what it was
+    std::pair<u32, u32> meant;
     std::vector<Part> parts;
     u32 rows() const { u32 all = 0; for (const Part &part : parts) all += part.rows(); return all; }
 };
@@ -336,6 +339,12 @@ public:
     std::function<void(u32, u32, const u32 *)> limited;
     // How many slabs have memory, and whether this one has.
     u32 slabs() const { return mapped_; }
+    // The pages that a slot had in its last pass.
+    List pages_of(u32 slot) const {
+        List all;
+        for (const List &table : slots_[slot].tables) all.insert(all.end(), table.begin(), table.end());
+        return all;
+    }
     // The rows of all pictures, how many pictures there are, and how many of these are in no text now.
     u64 rows_shown() const { u64 all = 0; for (const auto &[number, one] : pictures_) all += one.rows; return all; }
     u32 pictures() const { return pictures_.size(); }
@@ -867,10 +876,14 @@ private:
         List words = from.list();
         // A bit changes on the way from rank 0 to another one.
         size_t changed = ~size_t{0};
+        u32 was = 0;
         if (rank_ != 0 && breaker_ && breaker_->now("word", words.at(4) == 1 ? words.at(5 + 2 * words[3]) : kSlots)) {
             const u64 which = mix(breaker_->which, 8);
             changed = which % words.size();
+            was = words[changed];
             words[changed] ^= 1u << (which >> 32) % 32;
+            breaker_->what = text("word %zu of %zu is %u and was %u, in a pass of %u parts with %u copies", changed, words.size(),
+                words[changed], was, words[4], words[3]);
         }
         Words in(words);
         work.kind = in.one();
@@ -879,6 +892,11 @@ private:
         const u32 copies = in.one(), parts = in.one();
         PLAY_NEED(copies <= words.size() && parts <= kSlots, "%u copies and %u parts", copies, parts);
         for (u32 at = 0; at < copies; ++at) { const u32 of = in.one(); work.copies.push_back({of, in.one()}); }
+        if (changed >= 5 && changed < in.at) {
+            work.wrong = (changed - 5) / 2;
+            work.meant = work.copies[work.wrong];
+            (changed % 2 ? work.meant.first : work.meant.second) = was;
+        }
         for (u32 at = 0; at < parts; ++at) {
             Part part;
             part.slot = in.one();
@@ -1069,8 +1087,19 @@ private:
         check(work);
         ++passes;
         std::set<u32> written;
-        for (const auto &[of, to] : work.copies) {
+        for (u32 number = 0; number < work.copies.size(); ++number) {
+            const auto [of, to] = work.copies[number];
             PLAY_NEED(of != to, "a copy of page %u to itself", of);
+            // The copy that was meant may have been one of entries that are there already.
+            if (number == work.wrong && written.count(work.meant.first) == 0) {
+                const u32 meant = work.meant.second;
+                if (is_missed(work, page(work.meant.first, "copy"), page(meant, "copy to"), meant)) {
+                    breaker_->page = meant;
+                    breaker_->beside = missed_;
+                } else {
+                    breaker_->same = true;
+                }
+            }
             // What was in such a page is gone, even if its slab has memory again. The real mover can't see that. But a
             // copy before this one may have written it: they are made in their order.
             PLAY_NEED(lost_.count(of / slab_) == 0 || written.count(of),
@@ -1080,7 +1109,8 @@ private:
             Page &next = page(to, "copy to");
             ++copies;
             if (breaker_) breaker_->reads(to, ~0u);  // nobody has read what was missing there
-            if (breaker_ && !breaker_->done && is_missed(work, old, next, to) && breaker_->now("copy")) {
+            if (breaker_ && breaker_->kind == "copy" && !breaker_->done && is_missed(work, old, next, to)
+                && breaker_->now("copy")) {
                 breaker_->page = to;
                 breaker_->beside = missed_;
                 continue;
@@ -1154,9 +1184,14 @@ private:
             one.tokens = other.tokens;
             one.tokens.resize(one.tokens.size() - (other.rows - own->depth - 1));
             for (const Part &all : work.parts) if (all.slot == trunk) of = &all;
-            // Its own pages have what was there before the pass.
-            for (int source = 0; source < kSources; ++source) find(part, source, entries_of(source, branched_->base),
-                trunk, nullptr);
+            // Its own pages have what was there before the pass: the same entries as those of the slot. They must not only be
+            // whole, since what an older draft left there is whole too.
+            for (int source = 0; source < kSources; ++source) {
+                const u32 count = entries_of(source, branched_->base);
+                const Found mine = find(part, source, count, trunk, nullptr), its = find(*of, source, count, trunk, nullptr);
+                PLAY_NEED(mine.end == its.end && mine.sum == its.sum,
+                    "the branch in slot %u reads entries of source %d that slot %u doesn't have", part.slot, source, trunk);
+            }
         }
         // The slot begins anew, but with the rows of its old text.
         if (length == 0 && work.from == 0 && old_.count(part.slot)) {

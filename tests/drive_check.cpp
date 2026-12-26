@@ -422,31 +422,35 @@ public:
         done();
     }
 
-    // By hand: request 3 goes on from the pages of request 2, and some of them are only to be copied for it at the start
-    // of the next pass. Before that pass request 4 gets the slot of request 2, and is cancelled. So these pages are in no
-    // slot any more, and each slab is a single page. Now memory is short, and all slabs go that nobody needs. Then
-    // request 5 needs so much that they get memory again. If the pages to copy were among them, the copies have nothing
-    // to take, no order says so, and request 3 would go on from whatever is there. Request 1 runs all the time.
+    // By hand: a request, the heir, goes on from the pages of another one, the elder, and some of them are only to be
+    // copied for it at the start of the next pass. Before that pass a third one gets the elder's slot, and is cancelled while
+    // the drafter works for the pass. So these pages are in no slot any more, and each slab is a single page. Now memory is
+    // short, and all slabs go that nobody needs. Then the last request needs so much that they get memory again. If the pages
+    // to copy were among them, the copies have nothing to take, no order says so, and the heir would go on from whatever is
+    // there. The first request runs all the time.
+    //
+    // The engine takes the highest slabs first. So if it takes one that is lower than all of the elder's, it came by those.
     void lose_a_page() {
+        enum : u32 { kFirst, kLow, kElder, kHeir, kThird, kLast };
         set_ = Settings{};
         Settings &s = set_;
-        s.slots = 3; s.longest = 2000; s.pages = 4000;
+        s.slots = 4; s.longest = 2000; s.pages = 5000;
         s.max_short = 1; s.chunk = 1000; s.min_rows = 640; s.few = 639;
         s.parallel = 640; s.paired = 7168; s.wide = 14336; s.most = 8192;
         s.all = ((5 * s.pages + 1) / 2 + kPage - 1) / kPage + 4 * s.slots;
         s.slab = 1; s.cost = 1; s.line = 4; s.mib = 256; s.words = 60; s.salts = 1;
         begin();
         for (int rank = 0; rank < kRanks; ++rank) change_memory(rank);
-        // The engine hears that no memory is free.
-        blind_ = ~0ull;
+        blind_ = 0;
         hurry_ = calm_ = ~0u / 4;
-        const auto ask = [&](u32 most, List prompt) {
+        const auto ask = [&](u32 which, u32 most, List prompt) {
+            fail_unless(which == all_.size(), "by hand: another request");
             Request one;
             one.prompt = std::move(prompt);
             one.most = most;
             one.has_stop = false;
             one.stop = 0;
-            one.sample = {(u32)all_.size() + 1, 1, 0, as_word(1.0f), 0};
+            one.sample = {which + 1, 1, 0, as_word(1.0f), 0};
             one.salt = 0;
             submit(std::move(one));
         };
@@ -458,28 +462,45 @@ public:
             from.one();
             return from.list();
         };
-        ask(100, some_tokens(100));
-        while (all_[0].given.size() < 3) obey(next());
-        const List prompt = some_tokens(300);
-        ask(1, prompt);
-        while (!all_[1].done) obey(next());
-        ask(20, prompt);
-        // Its first token comes from the checkpoint of request 2. Then its slot begins, and that of request 4, which needs more
-        // memory. If it didn't, the pass would come in the same message.
-        while (all_[2].given.empty()) obey(next());
-        ask(20, some_tokens(700));
-        const auto has = [](const List &order, u32 kind) {
-            for (const List &one : in_a_row(order)) if (one[0] == kind) return true;
+        // Whether a message has an order of this kind, and if it isn't `kAbsent`, one that names this slot.
+        const auto has = [](const List &order, u32 kind, u32 slot = kAbsent) {
+            for (const List &one : in_a_row(order)) {
+                if (one[0] == kind && (slot == kAbsent || std::count(one.begin() + 3, one.end(), slot) > 0)) return true;
+            }
             return false;
         };
-        bool lost = false;
+        for (const u32 which : {kFirst, kLow}) {
+            ask(which, 100, some_tokens(100));
+            while (all_[which].given.size() < 3) obey(next());
+        }
+        const List prompt = some_tokens(300);
+        ask(kElder, 1, prompt);
+        while (!all_[kElder].done) obey(next());
+        const u32 slot = std::find(in_slots_.begin(), in_slots_.end(), all_[kElder].sample[0]) - in_slots_.begin();
+        fail_unless(slot < kSlots, "by hand: the elder has no slot any more");
+        const List pages = ring_.ranks[0].pages_of(slot);
+        fail_unless(!pages.empty(), "by hand: the elder had no pages");
+        const u32 lowest = *std::min_element(pages.begin(), pages.end());
+        // The heir's first token comes from the elder's checkpoint. Then its slot begins, and that of the third.
+        ask(kHeir, 20, prompt);
+        while (all_[kHeir].given.empty()) obey(next());
+        ask(kThird, 20, some_tokens(700));
+        bool emptied = false, passed = false;
         List order = next();
         for (; !has(order, kRun); order = next()) {
-            if (has(order, kReset) && !all_[3].cancelled) drop(3);
-            if (order[0] == kUnmap && !lost) { lost = true; ask(20, some_tokens(1500)); }
+            emptied |= has(order, kReset, slot);
+            if (emptied && has(order, kDraft) && !all_[kThird].cancelled) {
+                for (const u32 which : {kLow, kThird}) drop(which);
+                // From now on the engine hears that no memory is free.
+                blind_ = ~0ull;
+            }
+            if (order[0] == kUnmap && all_[kThird].cancelled && !passed) {
+                passed = *std::min_element(order.begin() + 2, order.end()) < lowest;
+                if (passed) ask(kLast, 20, some_tokens(1500));
+            }
             obey(order);
         }
-        fail_unless(lost, "by hand: no slab lost its memory before the pass");
+        fail_unless(passed, "by hand: the slabs of the elder's pages were not looked at before the pass");
         const u64 copies = ring_.ranks[0].copies;
         obey(order);
         fail_unless(ring_.ranks[0].copies > copies, "by hand: nothing had to be copied");
@@ -1572,13 +1593,14 @@ int main(int count, char **words) {
             Schedule again(at, requests, path, &breaker, others);
             again.play();
             const bool whole = again.hurt_whole();
-            if (whole && !breaker.gone) {
+            if (whole && !breaker.gone && !breaker.same) {
                 printf("nobody noticed the one in schedule %" PRIu64 ": slot %u, page %d, request %u %s\n", at,
                     breaker.slot, (int)breaker.page, breaker.who, breaker.what.c_str());
             }
             // A draft that all ranks take back leaves nothing, whatever it was, and neither does a branch that isn't taken.
             ++reasons[!whole ? "nothing was left to compare"
-                : breaker.gone ? "a draft or a branch that was taken back anyway" : "nobody noticed"];
+                : breaker.gone ? "a draft or a branch that was taken back anyway"
+                : breaker.same ? "a copy of what was there already" : "nobody noticed"];
         } catch (const Failure &failure) {
             const std::string how = failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"

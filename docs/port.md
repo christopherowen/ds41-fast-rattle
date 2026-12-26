@@ -692,14 +692,6 @@ That they stay within their buffers (`no_oob_idx`) can't be proved alone either.
 ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no trap, and then cuda-oxide wants the proof of
 `disjoint_writes` as well. So the check stays in these kernels, and stops one that would write past the end.
 
-## After the first start
-
-- **`tests/drive_check.cpp`: schedules with more cancelled requests while memory is short.** A page once lost its memory
-  before it was copied. The movers of this test would have noticed the wrong entries, but no random schedule came by it in
-  hours, and `lose_a_page` had to play it by hand. It takes three things in a row between two passes: a request goes on from
-  another one's pages, that one's slot is emptied, and slabs lose their memory and get it again. A kind of schedule that
-  prefers these would find such faults by itself.
-
 ## What v0.18.0 adds
 
 The port began with v0.15.0, and does what [v0.19.0](#what-v0190-changes) does now. This is what v0.18.0 (`45a2f1b`, 24 December

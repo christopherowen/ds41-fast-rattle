@@ -300,24 +300,26 @@ of 40 requests. In some of them there was nothing of that kind to break.
 
 | What goes wrong in a mover | How often | Noticed | How |
 |---|---|---|---|
-| A page isn't copied before a slot writes to it | 120 | 109 | a mover refuses 107 times to read what nobody wrote there, twice another state |
-| An entry in a slot's pages changes | 217 | 205 | another state |
-| A slot gets the rows of another checkpoint | 43 | 41 | another state |
-| A slot that starts over keeps what it had in its window | 214 | 196 | another state |
-| Two answers of a pass are swapped | 95 | 95 | wrong tokens 78 times, 17 times an answer that can't be |
-| A bit of an order changes on its way to a rank | 220 | 215 | a mover refuses it 192 times, 23 times another state |
-| An answer agrees with a wrong draft | 181 | 181 | wrong tokens |
-| One rank doesn't take back what a wrong draft left | 196 | 165 | another state |
-| A slot doesn't get the rows of a branch that was taken | 75 | 72 | a mover refuses to read what nobody wrote there |
-| A bit of a mask changes | 113 | 112 | the test has another mask |
-| A picture's rows change | 53 | 49 | another state 28 times, 4 times a mover refuses, 17 times another answer |
-| A chunk with a picture runs as one without | 5 | 5 | the rows aren't those that the request would have had alone |
+| A page isn't copied before a slot writes to it | 122 | 121 | a mover refuses to read what nobody wrote there |
+| An entry in a slot's pages changes | 212 | 205 | another state 201 times, 4 times a mover refuses |
+| A slot gets the rows of another checkpoint | 44 | 43 | another state |
+| A slot that starts over keeps what it had in its window | 207 | 191 | another state |
+| Two answers of a pass are swapped | 90 | 90 | wrong tokens 78 times, 12 times an answer that can't be |
+| A bit of an order changes on its way to a rank | 214 | 212 | a mover refuses it 182 times, 30 times another state |
+| An answer agrees with a wrong draft | 190 | 190 | wrong tokens |
+| One rank doesn't take back what a wrong draft left | 199 | 172 | another state |
+| A slot doesn't get the rows of a branch that was taken | 60 | 55 | a mover refuses to read what nobody wrote there |
+| A bit of a mask changes | 94 | 94 | the test has another mask 91 times, 3 times wrong tokens |
+| A picture's rows change | 50 | 44 | another state 31 times, 3 times a mover refuses, 10 times another answer |
+| A chunk with a picture runs as one without | 9 | 9 | the rows aren't those that the request would have had alone |
 
-"Another state" means that what the ranks say about a token shows it, also if the token itself is right. Of the other 87
-faults 76 left nothing to compare. Either no request got all its tokens from that slot, because it was cancelled or had a row
+"Another state" means that what the ranks say about a token shows it, also if the token itself is right. The other 65 faults
+left nothing to compare. Either no request got all its tokens from that slot, because it was cancelled or had a row
 without numbers. Or the damage was gone before anything used it: the slot started over, or a checkpoint replaced its window.
-9 were in a draft or a branch that was wrong anyway, and was taken back on all ranks. The last two were in branches that
-read a wrong entry and still got the right token by chance, since the text has only two or three different ones.
+
+This table is from 26 December, with a stricter test than before. The older one had missed two faults: a changed bit made a
+branch read the entries of an older draft. The movers looked only at whether a branch's own pages were whole. Now they
+have to say the same as the pages of the slot that it left.
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come

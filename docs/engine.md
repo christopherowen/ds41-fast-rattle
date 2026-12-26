@@ -407,9 +407,12 @@ slot has what `serve` counts on. `Others::copy` keeps that promise when a reques
 
 One thing would break it: a slab that loses its memory while a copy has yet to read a page of it, or to write one. The
 mover refuses to copy a page without memory. But if the slab got memory again before the pass, nobody would notice,
-and the request would go on from pages with anything in them. (`lose_a_page` in `tests/drive_check.cpp` plays that.) So `shrink` leaves such slabs alone (`Others::owes`),
+and the request would go on from pages with anything in them. So `shrink` leaves such slabs alone (`Others::owes`),
 and its contract says that every slot still gets what it must, whatever the pages of the slabs that it takes hold
 afterwards. A copy also runs if its request was cancelled meanwhile: a later copy may read what it writes.
+
+`lose_a_page` in `tests/drive_check.cpp` plays this by hand, and an engine whose `shrink` takes such slabs fails there.
+Random schedules don't come by it: 600 of them didn't, though some were made to prefer it.
 
 Not proved yet: that the pages of a copy that waits have memory when it is made. `shrink` never takes it, and the pool
 gives out no page without it, but `drive`'s contracts don't carry that from one event to the next. `stage` looks at it
