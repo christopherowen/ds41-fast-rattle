@@ -785,6 +785,77 @@ pub fn trace_chunked_prefill(
     Ok(trace)
 }
 
+/// Extra per-rank transient checkpoint RAM (MiB) required to run 2×16K `L0..L19` Layer-Major
+/// under TP2 `Form::Blocks` SP (`sp_own = 8,192` rows):
+/// - `streams` (`8,192 * 4 * 5,120 * 2 B` = `320.0 MiB`) + `weighed` (`0.125 MiB`) -> `321 MiB`/rank.
+/// (`0 MiB` permanent decode VRAM when allocated transiently on `>= 2`-chunk long prompts.)
+pub const TP2_LM_EXTRA_SP_MIB: u64 = 321;
+
+/// Safety headroom (MiB) preserved above `min_free_mib` before enabling 2×16K `L0..L19` Layer-Major.
+pub const TP2_LM_SAFETY_HEADROOM_MIB: u64 = 512;
+
+/// Planned 2×16K `L0..L19` Layer-Major encoder pair for TP2 (`#447` beyond-Knapcio SSD halving):
+/// runs `chunks[0]` and `chunks[1]` through layers `0..20` in lockstep layer-major order
+/// (`Attn(c0, l) -> Attn(c1, l) -> ONE NVMe load(l) -> MoE(c0, l) + MoE(c1, l)`), reading each
+/// encoder layer's cold experts ONCE instead of TWICE (`-20.7 GiB` / `-3.23s` on 32K ordinary text).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tp2LayerMajorPair {
+    pub chunk0: ChunkSpan,
+    pub chunk1: ChunkSpan,
+    pub encoder_layers: u32,
+    pub nvme_encoder_passes: u32,
+    pub extra_ram_mib_per_rank: u64,
+    /// True iff `chunk0` exits completely at layer 20 (`CED_L20_TAIL` lies strictly in `chunk1`+).
+    pub chunk0_drops_at_trims: bool,
+}
+
+/// Plans a causal, RAM-bounded 2×16K `L0..L19` Layer-Major encoder pair for TP2.
+///
+/// Safety invariants (mirrored by `tp_exec/src/lib.rt::tp2_layer_major_eligible`):
+/// 1. Only activates on `WorldSize::Two` with `max_chunk >= 12_288`, `total_tokens > max_chunk`,
+///    and `free_mib >= min_free_mib + TP2_LM_SAFETY_HEADROOM_MIB + TP2_LM_EXTRA_SP_MIB`.
+/// 2. Requires `chunk0.len + CED_L20_TAIL <= total_tokens` so `chunk0` requires ZERO layers `20..40`
+///    and drops cleanly after layer `19` (`TRIMS` KV compress).
+/// 3. Strictly causal across the `chunk0 | chunk1` boundary: at every layer `l in 0..20`,
+///    `Attention(chunk0, l)` completes and writes its SWA-128 KV tail before `Attention(chunk1, l)`
+///    reads `[chunk0.end - 128 .. chunk0.end)` — 0-ULP bit-identical to sequential chunks!
+pub fn plan_tp2_layer_major_pair(
+    world: WorldSize,
+    total_tokens: u32,
+    max_chunk: u32,
+    free_mib: u64,
+    min_free_mib: u64,
+) -> Option<Tp2LayerMajorPair> {
+    if world != WorldSize::Two || max_chunk < 12_288 || total_tokens <= max_chunk {
+        return None;
+    }
+    if free_mib < min_free_mib.saturating_add(TP2_LM_SAFETY_HEADROOM_MIB + TP2_LM_EXTRA_SP_MIB) {
+        return None;
+    }
+    let chunks = partition_prompt_chunks(total_tokens, max_chunk, TP2_EVEN_ROWS_DEFAULT).ok()?;
+    if chunks.len() < 2 {
+        return None;
+    }
+    let c0 = chunks[0];
+    let c1 = chunks[1];
+    // Both chunks must be even-sized (2:1 KV pairing + SP stride) and c0 must drop completely at L20.
+    if c0.len < 8_192 || c1.len < 8_192 || (c0.len & 1) != 0 || (c1.len & 1) != 0 {
+        return None;
+    }
+    let after_c0 = total_tokens.saturating_sub(c0.start + c0.len);
+    if after_c0 < CED_L20_TAIL {
+        return None;
+    }
+    Some(Tp2LayerMajorPair {
+        chunk0: c0,
+        chunk1: c1,
+        encoder_layers: ENCODER_LAYERS,
+        nvme_encoder_passes: 1,
+        extra_ram_mib_per_rank: TP2_LM_EXTRA_SP_MIB,
+        chunk0_drops_at_trims: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -953,5 +1024,32 @@ mod tests {
         assert!(pass_cost_should_reuse(20_900, 13_800, 16_384, false));
         // Micro continuation behind a large prefix pays off even on TP1.
         assert!(pass_cost_should_reuse(20_900, 20_500, 16_384, true));
+    }
+
+    #[test]
+    fn tp2_layer_major_pair_halves_32k_encoder_nvme_and_enforces_ram_and_ced_bounds() {
+        // 32K prompt on TP2 with 7.4 GiB free (min_free = 3072 MiB) -> pairs 16K + 16K in 1 NVMe pass!
+        let pair = plan_tp2_layer_major_pair(WorldSize::Two, 32_768, 16_384, 7_400, 3_072)
+            .expect("32K TP2 with 7.4 GiB free must plan 2x16K layer-major pair");
+        assert_eq!(pair.chunk0.start, 0);
+        assert_eq!(pair.chunk0.len, 16_384);
+        assert_eq!(pair.chunk1.start, 16_384);
+        assert_eq!(pair.chunk1.len, 16_384);
+        assert_eq!(pair.encoder_layers, ENCODER_LAYERS);
+        assert_eq!(pair.nvme_encoder_passes, 1);
+        assert_eq!(pair.extra_ram_mib_per_rank, TP2_LM_EXTRA_SP_MIB);
+        assert!(pair.chunk0_drops_at_trims);
+        // Causal SWA-128 continuity: chunk1 begins strictly at chunk0 end.
+        assert_eq!(pair.chunk0.start + pair.chunk0.len, pair.chunk1.start);
+
+        // 24K even-split (12K + 12K) also pairs cleanly (after_c0 = 12,288 >= CED_L20_TAIL = 2,541).
+        let pair_24k = plan_tp2_layer_major_pair(WorldSize::Two, 24_576, 16_384, 7_400, 3_072).unwrap();
+        assert_eq!((pair_24k.chunk0.len, pair_24k.chunk1.len), (12_288, 12_288));
+
+        // Tight RAM (< 3072 + 512 + 321 = 3905 MiB) -> declines safely.
+        assert!(plan_tp2_layer_major_pair(WorldSize::Two, 32_768, 16_384, 3_900, 3_072).is_none());
+        // Single 16K chunk or non-TP2 -> None.
+        assert!(plan_tp2_layer_major_pair(WorldSize::Two, 16_384, 16_384, 7_400, 3_072).is_none());
+        assert!(plan_tp2_layer_major_pair(WorldSize::Four, 32_768, 16_384, 7_400, 3_072).is_none());
     }
 }

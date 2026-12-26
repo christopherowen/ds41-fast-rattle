@@ -70,6 +70,7 @@ enum Preset {
     Prose,
     Code,
     Mixed,
+    Repeated,
 }
 
 impl Preset {
@@ -80,7 +81,10 @@ impl Preset {
             "prose" => Ok(Self::Prose),
             "code" => Ok(Self::Code),
             "mixed" => Ok(Self::Mixed),
-            other => Err(Error(format!("invalid --preset {other:?} (expected none|golden|prose|code|mixed)"))),
+            "repeated" => Ok(Self::Repeated),
+            other => Err(Error(format!(
+                "invalid --preset {other:?} (expected none|golden|prose|code|mixed|repeated)"
+            ))),
         }
     }
 
@@ -91,6 +95,7 @@ impl Preset {
             Self::Prose => "prose",
             Self::Code => "code",
             Self::Mixed => "mixed",
+            Self::Repeated => "repeated",
         }
     }
 }
@@ -302,7 +307,7 @@ impl Args {
         }
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
-            Preset::None | Preset::Golden => {
+            Preset::None | Preset::Golden | Preset::Repeated => {
                 if eval_suite || speedbench_30 {
                     160
                 } else {
@@ -448,13 +453,13 @@ fn parse_verbs(spec: &str) -> Result<Cards> {
 
 fn write_words(stream: &mut TcpStream, words: &[u32]) -> Result<()> {
     let len = u32::try_from(words.len()).map_err(|_| Error::new("control frame too large"))?;
-    stream.write_all(&len.to_le_bytes()).map_err(|e| Error(format!("tcp write len failed: {e}")))?;
-    let mut bytes = Vec::with_capacity(words.len() * 4);
+    // Coalesce 4-byte length prefix + payload into a single TCP write (1 segment under TCP_NODELAY).
+    let mut bytes = Vec::with_capacity(4 + words.len() * 4);
+    bytes.extend_from_slice(&len.to_le_bytes());
     for &w in words {
         bytes.extend_from_slice(&w.to_le_bytes());
     }
-    stream.write_all(&bytes).map_err(|e| Error(format!("tcp write body failed: {e}")))?;
-    stream.flush().map_err(|e| Error(format!("tcp flush failed: {e}")))?;
+    stream.write_all(&bytes).map_err(|e| Error(format!("tcp write frame failed: {e}")))?;
     Ok(())
 }
 
@@ -686,6 +691,22 @@ fn code_prompt(slot: usize, seed: u64, target_len: usize) -> Vec<u32> {
     out
 }
 
+/// Synthetic repeated benchmark prompt (`--preset repeated`, matching Knapcio `sparkDash`
+/// repeated-text 8K/32K/64K/128K cold prefill benchmarks for apples-to-apples comparisons).
+fn repeated_prompt(slot: usize, target_len: usize) -> Vec<u32> {
+    let mut motif = Vec::with_capacity(32);
+    motif.extend_from_slice(&GOLDEN_FRANCE_PROMPT[1..]);
+    motif.extend_from_slice(&GOLDEN_FRANCE_TOKENS[..27]);
+    let len = target_len.max(32);
+    let mut out = Vec::with_capacity(len);
+    out.push(0); // BOS
+    let shift = (slot * 7) % motif.len();
+    for i in 1..len {
+        out.push(motif[(i + shift) % motif.len()]);
+    }
+    out
+}
+
 fn prompt_for_slot(args: &Args, slot: usize) -> Vec<u32> {
     if let Some(custom) = &args.prompt_tokens {
         if slot == 0 {
@@ -703,6 +724,7 @@ fn prompt_for_slot(args: &Args, slot: usize) -> Vec<u32> {
         Preset::Golden => GOLDEN_FRANCE_PROMPT.to_vec(),
         Preset::Prose => prose_prompt(slot, args.prefill_len),
         Preset::Code => code_prompt(slot, args.seed, args.prefill_len),
+        Preset::Repeated => repeated_prompt(slot, args.prefill_len),
         Preset::Mixed => {
             if slot % 2 == 0 {
                 prose_prompt(slot / 2, args.prefill_len)
@@ -1126,10 +1148,10 @@ fn run() -> Result<()> {
                     }
                     other => return Err(Error(format!("unexpected warmup decode answer: {other:?}"))),
                 };
-                let ps = mover.last_paging_stats().unwrap_or_default();
-                frame.push(ps.hot_experts);
-                frame.push(ps.cold_experts);
                 let synced = if args.rank == 0 {
+                    let ps = mover.last_paging_stats().unwrap_or_default();
+                    frame.push(ps.hot_experts);
+                    frame.push(ps.cold_experts);
                     ctrl.broadcast_words(&frame)?
                 } else {
                     ctrl.broadcast_words(&[])?
@@ -1226,6 +1248,16 @@ fn run() -> Result<()> {
             None
         };
 
+        struct PrefillChunkStat {
+            len: u32,
+            wall_ms: f64,
+            gpu_ms: f64,
+            nvme_ms: f64,
+            put_ms: f64,
+            cold: u32,
+            pf_hits: u32,
+        }
+        let mut prefill_chunk_stats: Vec<PrefillChunkStat> = Vec::new();
         let mut total_prefill_tokens = 0usize;
         let mut slots: Vec<SlotState> = Vec::with_capacity(case_concurrency);
         let t_prefill = Instant::now();
@@ -1253,12 +1285,27 @@ fn run() -> Result<()> {
             };
             let chunk_words = tables.write(&chunk_work);
             tables.follow(&chunk_words)?;
+            let t_chunk = Instant::now();
             let ans = mover.obey(Order::Run {
                 as_many: false,
                 as_shown: false,
                 asked: vec![Asked { prompt: prompt.len() as u32, sample }],
                 work: chunk_words,
             })?;
+            let chunk_wall_ms = t_chunk.elapsed().as_secs_f64() * 1000.0;
+            let cps = mover.last_paging_stats().unwrap_or_default();
+            let chunk_nvme_ms = cps.nvme_us as f64 / 1000.0;
+            let chunk_put_ms = cps.gpu_put_us as f64 / 1000.0;
+            let chunk_gpu_ms = (chunk_wall_ms - chunk_nvme_ms - chunk_put_ms).max(0.0);
+            prefill_chunk_stats.push(PrefillChunkStat {
+                len: span.len,
+                wall_ms: chunk_wall_ms,
+                gpu_ms: chunk_gpu_ms,
+                nvme_ms: chunk_nvme_ms,
+                put_ms: chunk_put_ms,
+                cold: cps.cold_experts,
+                pf_hits: cps.prefetch_hits,
+            });
             if span.is_last {
                 first_tok_local = match ans {
                     Answer::Tokens(toks) => toks.first().copied().flatten(),
@@ -1665,12 +1712,14 @@ fn run() -> Result<()> {
         };
         // Piggyback rank-0 per-step `[hot_experts, cold_experts, nvme_us, gpu_put_us]` onto the winner
         // broadcast frame so all ranks feed identical live `DYNAMIC_K` telemetry with zero extra RTT.
-        let pstats = mover.last_paging_stats().unwrap_or_default();
-        local_frame.push(pstats.hot_experts);
-        local_frame.push(pstats.cold_experts);
-        local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
-        local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
+        // Only rank 0 queries `last_paging_stats()` so follower ranks never contend on `DoorbellProxy`'s
+        // `ProxyShared` mutex between `Order::Run` and `Order::Draft`.
         let synced_frame = if args.rank == 0 {
+            let pstats = mover.last_paging_stats().unwrap_or_default();
+            local_frame.push(pstats.hot_experts);
+            local_frame.push(pstats.cold_experts);
+            local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
+            local_frame.push(pstats.gpu_put_us.min(u64::from(u32::MAX)) as u32);
             ctrl.broadcast_words(&local_frame)?
         } else {
             ctrl.broadcast_words(&[])?
@@ -1916,8 +1965,8 @@ fn run() -> Result<()> {
             (sorted[sorted.len() / 2], mean, sorted[0], *sorted.last().unwrap())
         };
         let (p50_ms, mean_ms, min_ms, max_ms) = stats_of(&step_ms);
-        let (draft_p50_ms, draft_mean_ms, _, _) = stats_of(&draft_ms);
-        let (draft_gpu_p50_ms, _, _, _) = stats_of(&draft_gpu_ms);
+        let (draft_p50_ms, draft_mean_ms, _, draft_max_ms) = stats_of(&draft_ms);
+        let (draft_gpu_p50_ms, draft_gpu_mean_ms, _, draft_gpu_max_ms) = stats_of(&draft_gpu_ms);
         let (verify_p50_ms, verify_mean_ms, _, _) = stats_of(&verify_ms);
         let (_, cut_mean_ms, _, _) = stats_of(&cut_ms);
         let batches_f = timed_batches.max(1) as f64;
@@ -1931,13 +1980,41 @@ fn run() -> Result<()> {
         let p_cold_ewma_q16 = slots[0].pld_ctrl.p_cold_ewma_q16();
         let (dg_c, dg_r, dg_cap, dg_e) = gstats.decode;
         let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
+        let prefill_gpu_ms_sum: f64 = prefill_chunk_stats.iter().map(|c| c.gpu_ms).sum();
+        let prefill_nvme_ms_sum: f64 = prefill_chunk_stats.iter().map(|c| c.nvme_ms).sum();
+        let prefill_put_ms_sum: f64 = prefill_chunk_stats.iter().map(|c| c.put_ms).sum();
+        let prefill_cold_sum: u64 = prefill_chunk_stats.iter().map(|c| u64::from(c.cold)).sum();
+        let prefill_pf_hits_sum: u64 = prefill_chunk_stats.iter().map(|c| u64::from(c.pf_hits)).sum();
+        let chunks_detail: Vec<String> = prefill_chunk_stats
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    "c{i}:len={},ms={:.1},gpu={:.1},nvme={:.1},put={:.1},cold={}",
+                    c.len, c.wall_ms, c.gpu_ms, c.nvme_ms, c.put_ms, c.cold
+                )
+            })
+            .collect();
+        println!(
+            "PREFILL_BREAKDOWN preset={} chunks={} total_ms={:.1} gpu_ms={:.1} nvme_ms={:.1} put_ms={:.1} cold={} pf_hits={} [{}]",
+            eval_case.label,
+            prefill_chunk_stats.len(),
+            prefill_secs * 1000.0,
+            prefill_gpu_ms_sum,
+            prefill_nvme_ms_sum,
+            prefill_put_ms_sum,
+            prefill_cold_sum,
+            prefill_pf_hits_sum,
+            chunks_detail.join("; ")
+        );
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
+             prefill_gpu_ms={:.1} prefill_nvme_ms={:.1} prefill_put_ms={:.1} \
              warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} corpus={}/{} c1_tree={}/{}/{} \
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
-             draft_ms_mean={:.2} draft_ms_p50={:.2} draft_gpu_p50={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
+             draft_ms_mean={:.2} draft_ms_p50={:.2} draft_ms_max={:.2} draft_gpu_mean={:.2} draft_gpu_p50={:.2} draft_gpu_max={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
              avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
              p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
@@ -1947,6 +2024,9 @@ fn run() -> Result<()> {
             total_prefill_tokens,
             prefill_secs,
             prefill_tok_s,
+            prefill_gpu_ms_sum,
+            prefill_nvme_ms_sum,
+            prefill_put_ms_sum,
             args.warmup_steps,
             timed_emitted,
             case_spec_k,
@@ -1974,7 +2054,10 @@ fn run() -> Result<()> {
             max_ms,
             draft_mean_ms,
             draft_p50_ms,
+            draft_max_ms,
+            draft_gpu_mean_ms,
             draft_gpu_p50_ms,
+            draft_gpu_max_ms,
             verify_mean_ms,
             verify_p50_ms,
             cut_mean_ms,

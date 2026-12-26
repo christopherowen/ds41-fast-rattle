@@ -870,3 +870,31 @@ pub fn subpass_slices(active_slots: u32, max_per_pass: u32) -> Vec<ChunkSpan>
     }
     out
 }
+
+/// TP2 2×16K `L0..L19` Layer-Major Prefill eligibility gate (`#447`):
+/// ensures 2-chunk encoder pairing activates ONLY on `world_size == 2`, with `chunk0` dropping
+/// completely before layer 20 (`chunk0_len + CED_L20_TAIL <= total_tokens`) and transient SP
+/// checkpoint RAM (`321 MiB`) fitting strictly above `min_free_mib + 512`.
+#[total]
+pub fn tp2_layer_major_eligible(
+    world_size: u32,
+    chunk0_len: u32,
+    chunk1_len: u32,
+    total_tokens: u32,
+    free_mib: u32,
+    min_free_mib: u32,
+) -> bool
+    requires no_overflow_tok { chunk0_len + 2541 < 2 ^ 32 }
+    requires no_overflow_ram { min_free_mib + 833 < 2 ^ 32 }
+    ensures only_tp2 { result ≡ true → world_size ≡ 2 }
+    ensures chunk0_drops_at_l20 { result ≡ true → chunk0_len + 2541 ≤ total_tokens }
+    ensures ram_safe { result ≡ true → min_free_mib + 833 ≤ free_mib }
+{
+    world_size == 2
+        && chunk0_len >= 8192
+        && chunk1_len >= 8192
+        && chunk0_len % 2 == 0
+        && chunk1_len % 2 == 0
+        && chunk0_len + 2541 <= total_tokens
+        && min_free_mib + 833 <= free_mib
+}

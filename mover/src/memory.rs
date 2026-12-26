@@ -1575,6 +1575,75 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// Post-MoE stream-ordered GPU-to-GPU in-place slot replacement directly from `staging`
+    /// (`cuMemcpyDtoDAsync_v2`, ZERO NVMe re-reads and ZERO host `stream.finish()`!).
+    /// Each tuple is `(dst_resident_slot, old_eid, new_eid, src_staging_slot)`.
+    /// Ordered strictly after MoE reads on `stream` and strictly before layer `L+1` overwrites `staging`.
+    pub(crate) fn replace_slots_from_staging_on_stream(
+        &mut self,
+        stream: &Stream,
+        staging: &MatrixSlots,
+        addr_stage: Option<&mut Pinned<[u64; 2]>>,
+        replacements: &[(usize, Option<u32>, u32, usize)],
+    ) -> Result<()> {
+        check!(self.ready, "cannot replace_slots_from_staging_on_stream on uninitialized resident MatrixSlots");
+        check!(staging.ready, "cannot replace_slots_from_staging_on_stream from uninitialized staging MatrixSlots");
+        check!(self.bytes == staging.bytes, "mismatched MatrixSlots byte stride for post-MoE seed");
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let capacity = self.data.len() / self.bytes;
+        let staging_capacity = staging.data.len() / staging.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        let meta: Vec<(usize, Option<u32>, u32)> =
+            replacements.iter().map(|&(slot, old, new, _)| (slot, old, new)).collect();
+        let mut next_host = self.host_addresses.clone();
+        let dst_offsets = apply_slot_replacements(&mut next_host, base, self.bytes, capacity, &meta)?;
+        for (&(_, _, new_eid, src_slot), dst_at) in replacements.iter().zip(dst_offsets) {
+            check!(
+                src_slot < staging_capacity,
+                "post-MoE seed src staging slot {src_slot} out of bounds ({staging_capacity}) for expert {new_eid}"
+            );
+            let src_at = src_slot * self.bytes;
+            let src_view = stream.read(&staging.data, src_at..src_at + self.bytes)?;
+            let dst_view = stream.write(&mut self.data, dst_at..dst_at + self.bytes)?;
+            // SAFETY: `src_view` and `dst_view` are valid device allocations tracked on `stream`.
+            unsafe {
+                sys::cuMemcpyDtoDAsync_v2(
+                    dst_view.cu_deviceptr(),
+                    src_view.cu_deviceptr(),
+                    self.bytes,
+                    stream.raw(),
+                )
+            }
+            .result()
+            .during("MatrixSlots post-MoE staging->resident D2D copy")?;
+        }
+        self.host_addresses = next_host;
+        if let Some(pinned) = addr_stage {
+            let n = self.host_addresses.len();
+            {
+                let mut dst = pinned.rewrite(stream, ..n)?;
+                dst.copy_from_slice(&self.host_addresses);
+            }
+            stream.put(&mut self.addresses, 0, pinned, ..n)?;
+        } else {
+            let addr_view = stream.write(&mut self.addresses, 0..self.host_addresses.len())?;
+            // SAFETY: `self.host_addresses` stays live inside `self` until the next layer's `stream.finish()`.
+            unsafe {
+                sys::cuMemcpyHtoDAsync_v2(
+                    addr_view.cu_deviceptr(),
+                    self.host_addresses.as_ptr().cast(),
+                    self.host_addresses.len() * size_of::<[u64; 2]>(),
+                    stream.raw(),
+                )
+            }
+            .result()
+            .during("MatrixSlots post-MoE seed addr copy")?;
+        }
+        Ok(())
+    }
+
     /// Uploads ONLY the `cold_items` into `self.data` (`staging`) and publishes a merged device
     /// pointer table inheriting every resident expert pointer from `resident` (3.2x less NVMe/GPU I/O
     /// on wide prefill `StagingFallback` — never re-reads or re-uploads already-resident experts!).

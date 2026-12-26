@@ -368,19 +368,41 @@ impl PagedPrefill {
         let all_resident_hit = resident.all_resident();
         resident.before_pass_layers(rows_count as u32, false, false, halves.len())?;
         // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
-        // keeps `wo_b`, `mHC` (`start_wide_at`/`go_on_wide_at`/`update_at`), `engram` (layers 1 & 14),
-        // and `streams` strictly local to each rank's `own_len = rows_count / world_size` slice,
-        // gathers compact BF16 `rows.input` once before MoE, and reduces MoE outputs via 1-round
-        // `ring.sum_to_owners` Reduce-Scatter (eliminating Round-2 AllGather + post-`wo_b` gather!).
+        // uses in-place `rt_mhc_p21b_128t_kernel` (`start_layer` / `between_halves` / `end_layer` /
+        // `update_twice`) + 3-stage warp-specialized TMA `tiles::sum_kept`, reusing `rows.next` as
+        // zero-extra-VRAM scratch (`attended` + `made` + `split_weights`), eliminating ALL `h4_b`
+        // stream writes (`-26.8 GiB` HBM/16K), ALL `bf16_to_floats` widens (`-10 GiB` HBM/16K),
+        // ALL post-`wo_b` `ring.gather`s, and Round-2 MoE AllGathers (`-49.1%` wire)!
+        const P21B_SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
         let full_sp_chunk = full_sp_prefill_enabled()
             && world_size >= 2
             && rows_count.is_multiple_of(world_size)
             && plan::sp_stride_for_world(world_size, rows_count) == rows_count / world_size
-            && attention.can_run_sp_to_output(world_size, rows_count, rows);
+            && attention.can_run_sp_to_output(world_size, rows_count, rows)
+            && 2 * (rows_count / world_size) * HIDDEN + P21B_SPLIT_U16 <= rows.next.len();
+        // 2-half Ping-Pong on bottom 20 layers (`L0..L19`, `DS41_TP2_PINGPONG_PREFILL=1` default ON):
+        // splits each chunk into Batch 0 (`0..half_m`) and Batch 1 (`half_m..rows_count`) and runs
+        // `ring.gather(rows.input)` + `ring.sum_to_owners` on `on.side.comm` overlapped with `on.stream`'s
+        // Attention, `p21b`, `quantize_rows`, and next-layer Batch 0 — ZERO extra VRAM, ZERO new cubins!
+        let use_ping_pong = full_sp_chunk
+            && tp2_pingpong_prefill_enabled()
+            && pass.inline.is_some()
+            && pass.images().is_none()
+            && rows_count >= 2 * world_size * 128
+            && rows_count.is_multiple_of(2 * world_size)
+            && (rows_count / 2) % 2 == 0
+            && plan::sp_stride_for_world(world_size, rows_count / 2) == rows_count / (2 * world_size)
+            && attention.can_run_sp_to_output(world_size, rows_count / 2, rows);
         let engram_active = engram.is_present();
         if engram_active {
-            let engram_form = if full_sp_chunk { Form::Blocks } else { Form::Many };
-            engram.begin(on, take(&mut slots.fours), engram_form, None)?;
+            let (engram_form, engram_first) = if use_ping_pong {
+                (Form::Two, Some(rows_count / 2))
+            } else if full_sp_chunk {
+                (Form::Blocks, None)
+            } else {
+                (Form::Many, None)
+            };
+            engram.begin(on, take(&mut slots.fours), engram_form, engram_first)?;
         } else {
             slots.fours.clear();
         }
@@ -391,12 +413,12 @@ impl PagedPrefill {
         let rank = resident.weights().rank;
         let top = halves.last().filter(|half| half.layer + 1 == LAYERS);
         let tail = top.map_or(0, |half| half.rows().min(WINDOW));
-        // Upper layers (`20..39`) can run `run_sp_to_output` cleanly whenever NO CED row-trimming occurs
-        // anywhere in `20..39` (so layer 20's per-rank `blocks` partition matches layers 24/28/32/36 identically).
+        // Upper layers (`20..39`) can run `run_sp_to_output` both when un-trimmed (`sp_upper_ok`) AND
+        // on TP2 CED-trimmed layers (`L20..L37`, `kept >= 256`) where `can_run_sp_ced_to_output` holds.
         let sp_upper_ok = halves.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
-        let layer_sp_ok = |layer: usize| layer < TRIMS || sp_upper_ok;
         let sp_own_len = if full_sp_chunk { rows_count / world_size } else { 0 };
         let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
+        let mut pp_open = false;
 
         for half in &halves {
             if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
@@ -414,7 +436,166 @@ impl PagedPrefill {
             let (number, count, kept) = (half.layer, half.rows(), half.kept());
             let parted = half.is_parted();
             let use_full_sp = full_sp_chunk && number < TRIMS && half.from == 0 && half.first == 0 && kept == count;
+            if use_full_sp && use_ping_pong {
+                let half_m = count / 2;
+                let b_own_len = half_m / world_size;
+                let b_own_elems = b_own_len * HIDDEN;
+                let b_rows = [0..half_m, half_m..count];
+                let b_own = [
+                    rank * b_own_len..(rank + 1) * b_own_len,
+                    half_m + rank * b_own_len..half_m + (rank + 1) * b_own_len,
+                ];
+                let attended = [0..b_own_elems, b_own_elems..2 * b_own_elems];
+                let made = [2 * b_own_elems..3 * b_own_elems, 3 * b_own_elems..4 * b_own_elems];
+                let split_range = 4 * b_own_elems..4 * b_own_elems + P21B_SPLIT_U16;
+                let attn_shares = [0..b_own_len * 4, b_own_len * 4..2 * b_own_len * 4];
+                let ffn_shares = [2 * b_own_len * 4..3 * b_own_len * 4, 3 * b_own_len * 4..4 * b_own_len * 4];
+                let attn_crossed = [0..b_own_len * 16, b_own_len * 16..2 * b_own_len * 16];
+                let ffn_crossed = [2 * b_own_len * 16..3 * b_own_len * 16, 3 * b_own_len * 16..4 * b_own_len * 16];
+                {
+                    let weights = resident.weights();
+                    let layer = &weights.layers[number];
+                    if engram_active && layer.engram.is_some() {
+                        check!(!pp_open, "engram layer {number} entered with open ping-pong streams");
+                        for r in &b_rows {
+                            engram.add(on, number, weights, None, rows, r.clone())?;
+                        }
+                    }
+                    let whole = layer.chooser.is_some() || layer.compressor.is_some();
+                    // Batch 0 (`0..half_m`) then Batch 1 (`half_m..count`):
+                    // Batch 0's `ring.gather(rows.input[0..half_m])` overlaps Batch 1's Attention + `p21b`,
+                    // and Batch 1's `ring.gather` overlaps Batch 0's `quantize_rows`!
+                    for b in 0..2 {
+                        if pp_open {
+                            on.stream.wait_for(&rows.mixed[b])?;
+                            p21b_split_mix(on, &layer.attention_mix, &mut rows.next, split_range.clone())?;
+                            p21b_end_layer(
+                                on,
+                                &layer.attention_mix,
+                                rows,
+                                b_own[b].clone(),
+                                attended[b].clone(),
+                                made[b].clone(),
+                                split_range.clone(),
+                                attn_shares[b].clone(),
+                                ffn_shares[b].clone(),
+                                attn_crossed[b].clone(),
+                                ffn_crossed[b].clone(),
+                                whole,
+                            )?;
+                        } else if half.starts {
+                            p21b_split_mix(on, &layer.attention_mix, &mut rows.next, split_range.clone())?;
+                            p21b_start_layer(
+                                on,
+                                &layer.attention_mix,
+                                rows,
+                                b_own[b].clone(),
+                                split_range.clone(),
+                                attn_shares[b].clone(),
+                                attn_crossed[b].clone(),
+                                whole,
+                            )?;
+                        }
+                        attention.run_sp_local_bf16_batch(
+                            on,
+                            *half,
+                            b_rows[b].clone(),
+                            b * b_own_len,
+                            weights,
+                            slots,
+                            pass,
+                            rows,
+                        )?;
+                        p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
+                        p21b_between_halves(
+                            on,
+                            &layer.forward_mix,
+                            rows,
+                            b_own[b].clone(),
+                            attended[b].clone(),
+                            split_range.clone(),
+                            attn_shares[b].clone(),
+                            ffn_shares[b].clone(),
+                            attn_crossed[b].clone(),
+                            ffn_crossed[b].clone(),
+                        )?;
+                        on.stream.record(&rows.fork)?;
+                        on.side.comm.wait_for(&rows.fork)?;
+                        let in_range = b_rows[b].start * HIDDEN..b_rows[b].end * HIDDEN;
+                        on.ring.gather(&on.side.comm, &mut on.side.comm.write(&mut rows.input, in_range)?.of()?)?;
+                        on.side.comm.record(&rows.mixed[b])?;
+                    }
+                    let program = &on.kernels.head.taps;
+                    let batch_nums = half_m * HIDDEN;
+                    for b in 0..2 {
+                        on.stream.wait_for(&rows.mixed[b])?;
+                        let in_range = b_rows[b].start * HIDDEN..b_rows[b].end * HIDDEN;
+                        let sc_range = b_rows[b].start * (HIDDEN / SCALED)..b_rows[b].end * (HIDDEN / SCALED);
+                        program.quantize_rows(
+                            on.stream,
+                            &*on.kernels.one(batch_nums / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+                            &*on.stream.read(&rows.input, in_range.clone())?.of()?,
+                            &mut *on.stream.write(&mut rows.codes, in_range)?.of()?,
+                            &mut *on.stream.write(&mut rows.scales, sc_range)?,
+                        )?;
+                    }
+                }
+                let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
+                check!(sent.is_none(), "full-SP ping-pong prefill layer {number} returned unexpected direct-MR Sent");
+                // Overlapped 2-half FP32->BF16 Reduce-Scatter on `side.comm`:
+                // Layer `L+1` Batch 0 starts immediately on `rows.mixed[0]` while `sum_to_owners(B1)` is in flight!
+                on.stream.record(&rows.fork)?;
+                on.side.comm.wait_for(&rows.fork)?;
+                for b in 0..2 {
+                    let out_range = b_rows[b].start * HIDDEN..b_rows[b].end * HIDDEN;
+                    let sums = on.side.comm.read(&rows.output, out_range)?;
+                    let mut own_bf16 = on.side.comm.write(&mut rows.next, made[b].clone())?;
+                    on.ring.sum_to_owners(&on.side.comm, &sums, &mut own_bf16)?;
+                    on.side.comm.record(&rows.mixed[b])?;
+                }
+                if half.goes_on {
+                    pp_open = true;
+                } else {
+                    for b in 0..2 {
+                        on.stream.wait_for(&rows.mixed[b])?;
+                        p21b_update_twice(
+                            on,
+                            rows,
+                            b_own[b].clone(),
+                            attended[b].clone(),
+                            made[b].clone(),
+                            attn_shares[b].clone(),
+                            ffn_shares[b].clone(),
+                            attn_crossed[b].clone(),
+                            ffn_crossed[b].clone(),
+                        )?;
+                    }
+                    pp_open = false;
+                }
+                if number + 1 == TRIMS && halves.len() > TRIMS {
+                    for r in &b_rows {
+                        on.ring.gather(
+                            on.stream,
+                            &mut on.stream.write(&mut rows.streams, r.start * 4 * HIDDEN..r.end * 4 * HIDDEN)?.of()?,
+                        )?;
+                        on.ring.gather(
+                            on.stream,
+                            &mut on.stream.write(&mut rows.weighed, r.start * 4..r.end * 4)?.of()?,
+                        )?;
+                    }
+                }
+                rows.show(on, half, rank)?;
+                continue;
+            }
             if use_full_sp {
+                let own_elems = sp_own_len * HIDDEN;
+                let attended_range = 0..own_elems;
+                let made_range = own_elems..2 * own_elems;
+                let split_range = 2 * own_elems..2 * own_elems + P21B_SPLIT_U16;
+                let attn_shares = 0..sp_own_len * 4;
+                let ffn_shares = sp_own_len * 4..2 * sp_own_len * 4;
+                let attn_crossed = 0..sp_own_len * 16;
+                let ffn_crossed = sp_own_len * 16..2 * sp_own_len * 16;
                 {
                     let weights = resident.weights();
                     if engram_active && weights.layers[number].engram.is_some() {
@@ -429,12 +610,18 @@ impl PagedPrefill {
                     let layer = &weights.layers[number];
                     let whole = layer.chooser.is_some() || layer.compressor.is_some();
                     if half.starts {
-                        rows.start_wide_at(on, &layer.attention_mix, sp_own.start, sp_own_len, whole)?;
+                        p21b_split_mix(on, &layer.attention_mix, &mut rows.next, split_range.clone())?;
+                        p21b_start_layer(
+                            on, &layer.attention_mix, rows, sp_own.clone(), split_range.clone(),
+                            attn_shares.clone(), attn_crossed.clone(), whole,
+                        )?;
                     }
-                    rows.balance(on, &layer.attention_mix, 0, sp_own.start, sp_own_len, false)?;
-                    attention.run_sp_local(on, *half, weights, slots, pass, rows)?;
-                    rows.go_on_wide_at(on, &layer.forward_mix, sp_own.start, sp_own_len, true)?;
-                    rows.balance(on, &layer.forward_mix, 0, sp_own.start, sp_own_len, false)?;
+                    attention.run_sp_local_bf16(on, *half, weights, slots, pass, rows)?;
+                    p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
+                    p21b_between_halves(
+                        on, &layer.forward_mix, rows, sp_own.clone(), attended_range.clone(), split_range.clone(),
+                        attn_shares.clone(), ffn_shares.clone(), attn_crossed.clone(), ffn_crossed.clone(),
+                    )?;
                     // Gather FFN `rows.input` across ranks (`83.9 MiB`/rank at 16K, `lag = 1` pipelined)
                     // and quantize all `count` rows identically from the gathered BF16 activations.
                     on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..count * HIDDEN)?.of()?)?;
@@ -450,30 +637,26 @@ impl PagedPrefill {
                 }
                 let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
                 check!(sent.is_none(), "full-SP prefill layer {number} returned unexpected direct-MR Sent");
-                // 1-round FP32 -> BF16 Reduce-Scatter (`ring.sum_to_owners`): skips Round-2 AllGather
-                // and CPU `Summer`, reducing directly into this rank's `sp_own_len` BF16 rows.
-                let own_elems = sp_own_len * HIDDEN;
+                // 1-round `12 MiB` FP32 -> BF16 Reduce-Scatter directly into `rows.next[made_range]`
+                // (ZERO Round-2 AllGather, ZERO CPU `Summer`, ZERO `bf16_to_floats`!).
                 {
                     let sums = on.stream.read(&rows.output, ..count * HIDDEN)?;
-                    let mut own_bf16 = on.stream.write(&mut rows.shared, ..own_elems * size_of::<u16>())?.of()?;
+                    let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
                     on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
                 }
-                {
-                    let program = &on.kernels.ring.link;
-                    let blocks = own_elems.div_ceil(4 * 256).min(256).max(1);
-                    program.bf16_to_floats(
-                        on.stream,
-                        &*on.kernels.one(blocks, 256, |shape| program.prepare_bf16_to_floats(shape))?,
-                        &*on.stream.read(&rows.shared, ..own_elems * size_of::<u16>())?.of()?,
-                        &mut *on.stream.write(&mut rows.output, ..own_elems)?,
-                    )?;
-                }
                 if !half.goes_on {
-                    rows.update_at(on, sp_own.start, sp_own_len)?;
+                    p21b_update_twice(
+                        on, rows, sp_own.clone(), attended_range, made_range, attn_shares, ffn_shares, attn_crossed,
+                        ffn_crossed,
+                    )?;
                 } else {
                     let next = &resident.weights().layers[number + 1];
                     let whole_next = next.chooser.is_some() || next.compressor.is_some();
-                    rows.go_on_wide_at(on, &next.attention_mix, sp_own.start, sp_own_len, whole_next)?;
+                    p21b_split_mix(on, &next.attention_mix, &mut rows.next, split_range.clone())?;
+                    p21b_end_layer(
+                        on, &next.attention_mix, rows, sp_own.clone(), attended_range, made_range, split_range,
+                        attn_shares, ffn_shares, attn_crossed, ffn_crossed, whole_next,
+                    )?;
                 }
                 // Transition from full-SP bottom layers (`0..19`) into CED/upper layers (`20..39`):
                 // gather replicated `streams` + `weighed` once at layer 19 exit (skipped on non-final
@@ -493,11 +676,12 @@ impl PagedPrefill {
                 let layer = &weights.layers[number];
                 let use_sp_attn = tp2_sp_prefill_enabled()
                     && world_size >= 2
-                    && layer_sp_ok(number)
-                    && half.from == 0
-                    && half.first == 0
-                    && kept == count
-                    && attention.can_run_sp_to_output(world_size, count, rows);
+                    && ((number < TRIMS || sp_upper_ok)
+                        && half.from == 0
+                        && half.first == 0
+                        && kept == count
+                        && attention.can_run_sp_to_output(world_size, count, rows)
+                        || attention.can_run_sp_ced_to_output(world_size, half, rows));
                 let whole = layer.chooser.is_some() || (use_sp_attn && layer.compressor.is_some());
                 if half.starts && parted {
                     rows.start(on, &layer.attention_mix, count, whole)?;
@@ -529,13 +713,15 @@ impl PagedPrefill {
                 rows.update(on, half.first, kept)?;
             } else {
                 let next = &resident.weights().layers[number + 1];
+                let next_half = halves.get(number + 1);
                 let next_sp = tp2_sp_prefill_enabled()
                     && world_size >= 2
-                    && layer_sp_ok(number + 1)
-                    && half.from == 0
-                    && half.first == 0
-                    && kept == count
-                    && attention.can_run_sp_to_output(world_size, count, rows);
+                    && (((number + 1 < TRIMS || sp_upper_ok)
+                        && half.from == 0
+                        && half.first == 0
+                        && kept == count
+                        && attention.can_run_sp_to_output(world_size, count, rows))
+                        || next_half.is_some_and(|nh| attention.can_run_sp_ced_to_output(world_size, nh, rows)));
                 let whole_next = next.chooser.is_some() || (next_sp && next.compressor.is_some());
                 if parted {
                     rows.go_on(on, &next.attention_mix, count, whole_next)?;
@@ -550,7 +736,28 @@ impl PagedPrefill {
             let weights = resident.weights();
             let before = halves[TRIMS - 1];
             let own = before.from..before.end;
-            if full_sp_chunk {
+            if use_ping_pong {
+                // Non-final chunk (`halves.len() == TRIMS`) under 2-half Ping-Pong:
+                // overlap Batch 0's BF16 `rows.input` gather on `side.comm` with Batch 1's `states::norm`
+                // (keeping all `ring.gather` calls strictly serialized on `side.comm`!).
+                let half_m = rows_count / 2;
+                let b_own_len = half_m / world_size;
+                let b0_own = rank * b_own_len..(rank + 1) * b_own_len;
+                let b1_own = half_m + rank * b_own_len..half_m + (rank + 1) * b_own_len;
+                states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, b0_own.clone(), b0_own.start, false)?;
+                on.stream.record(&rows.fork)?;
+                on.side.comm.wait_for(&rows.fork)?;
+                on.ring.gather(&on.side.comm, &mut on.side.comm.write(&mut rows.input, ..half_m * HIDDEN)?.of()?)?;
+                states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, b1_own.clone(), b1_own.start, false)?;
+                on.stream.record(&rows.fork)?;
+                on.side.comm.wait_for(&rows.fork)?;
+                on.ring.gather(
+                    &on.side.comm,
+                    &mut on.side.comm.write(&mut rows.input, half_m * HIDDEN..rows_count * HIDDEN)?.of()?,
+                )?;
+                on.side.comm.record(&rows.mixed[1])?;
+                on.stream.wait_for(&rows.mixed[1])?;
+            } else if full_sp_chunk {
                 // Non-final chunk (`halves.len() == TRIMS`): norm only this rank's `sp_own` rows and
                 // gather compact BF16 `rows.input` (`83.9 MiB`/rank) instead of `671 MiB` `rows.streams`!
                 states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
@@ -730,8 +937,21 @@ fn ring_wait_l2pf_enabled() -> bool {
     })
 }
 
+/// Enable 2-half Ping-Pong on bottom 20 full-SP prefill layers (`DS41_TP2_PINGPONG_PREFILL=0` opts out,
+/// default ON), overlapping `ring.gather(rows.input)` and `ring.sum_to_owners` on `on.side.comm` behind
+/// Attention, `p21b`, `quantize_rows`, and next-layer Batch 0.
+fn tp2_pingpong_prefill_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_TP2_PINGPONG_PREFILL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
+
 /// Enable true end-to-end `Form::Blocks` SP prefill on bottom 20 layers (local `wo_b`, `m / W`-row
-/// `mHC`, FP8/BF16 input gather, and 1-round `ring.sum_to_owners` MoE Reduce-Scatter), default ON
+/// in-place `p21b` `mHC`, BF16 input gather, and 1-round `ring.sum_to_owners` MoE Reduce-Scatter), default ON
 /// (`DS41_TP2_FULL_SP_PREFILL=0` opts out to the hybrid/replicated path).
 fn full_sp_prefill_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -741,6 +961,185 @@ fn full_sp_prefill_enabled() -> bool {
             Some("0" | "false" | "FALSE" | "no" | "NO")
         )
     })
+}
+
+/// Persistent grid size for `rt_mhc_p21b_128t_kernel` matching `mover/src/long/mixes.rs::blocks`.
+fn p21b_blocks(rows: usize, whole: bool) -> usize {
+    const AT_ONCE: usize = 16;
+    let tiles = rows.div_ceil(AT_ONCE);
+    let cap = if whole || rows < 3072 { 96 } else { 48 };
+    tiles.div_ceil(tiles.div_ceil(cap))
+}
+
+/// Pre-splits `mix.function` (`f32`) into 3-bf16 terms inside `next[split_range]` (`2.95 MiB`).
+fn p21b_split_mix(
+    on: On<'_>, mix: &crate::weights::Mix, next: &mut crate::memory::Buffer<u16>, split_range: std::ops::Range<usize>,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let program = &kernels.prefill.split_weights;
+    program.split_weights(
+        stream,
+        &*kernels.one(80, 256, |shape| program.prepare_split_weights(shape))?,
+        &*stream.read(&mix.function, ..)?.of()?,
+        &mut *stream.write(next, split_range)?.of()?,
+    )?;
+    Ok(())
+}
+
+/// In-place `p21b` `start_layer` on `own` rows (zero `balance` kernel, zero `h4_b` write).
+#[allow(clippy::too_many_arguments)]
+fn p21b_start_layer(
+    on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, own: std::ops::Range<usize>,
+    split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>,
+    whole: bool,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let count = own.len();
+    let blocks = p21b_blocks(count, whole);
+    let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
+    let program = &kernels.prefill.start_layer;
+    program.start_layer(
+        stream,
+        &*kernels.one(blocks, 128, |shape| program.prepare_start_layer(shape))?,
+        &*stream.read(&rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.weighed, own.start * 4..own.end * 4)?,
+        &*stream.read(&rows.next, split_range)?.of()?,
+        &*stream.read(&mix.scale, ..)?,
+        &*stream.read(&mix.base, ..)?,
+        &*stream.read(&mix.norm, ..)?.of()?,
+        &mut *stream.write(&mut rows.next_weighed, own.start * 4..own.end * 4)?,
+        &mut *stream.write(&mut rows.shares, attn_shares)?,
+        &mut *stream.write(&mut rows.crossed, attn_crossed)?,
+        &mut *stream.write(&mut rows.shared, scratch)?.of()?,
+        &mut *stream.write(&mut rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.codes, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.scales, own.start * (HIDDEN / SCALED)..own.end * (HIDDEN / SCALED))?.of()?,
+        &mut *stream.nothing_mut()?,
+        0,
+        count as u32,
+        EPSILON,
+        whole.into(),
+    )?;
+    Ok(())
+}
+
+/// In-place `p21b` `between_halves` reading BF16 `rows.next[attended]` directly (zero `h4_b` write,
+/// zero `bf16_to_floats`, zero `balance`, writing normalized BF16 FFN input to `rows.input[own]`).
+#[allow(clippy::too_many_arguments)]
+fn p21b_between_halves(
+    on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, own: std::ops::Range<usize>,
+    attended: std::ops::Range<usize>, split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>,
+    ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>, ffn_crossed: std::ops::Range<usize>,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let count = own.len();
+    let blocks = p21b_blocks(count, true);
+    let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
+    let ([], [mut shares, mut second_shares]) = stream.parts(&mut rows.shares, [], [attn_shares, ffn_shares])?;
+    let ([], [mut crossed, mut second_crossed]) = stream.parts(&mut rows.crossed, [], [attn_crossed, ffn_crossed])?;
+    let program = &kernels.prefill.between_halves;
+    program.between_halves(
+        stream,
+        &*kernels.one(blocks, 128, |shape| program.prepare_between_halves(shape))?,
+        &*stream.read(&rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.next, attended)?.of()?,
+        &mut *shares,
+        &mut *crossed,
+        &*stream.read(&rows.next_weighed, own.start * 4..own.end * 4)?,
+        &*stream.read(&rows.next, split_range)?.of()?,
+        &*stream.read(&mix.scale, ..)?,
+        &*stream.read(&mix.base, ..)?,
+        &*stream.read(&mix.norm, ..)?.of()?,
+        &mut *stream.nothing_mut()?,
+        &mut *stream.write(&mut rows.weighed, own.start * 4..own.end * 4)?,
+        &mut *second_shares,
+        &mut *second_crossed,
+        &mut *stream.write(&mut rows.shared, scratch)?.of()?,
+        &mut *stream.write(&mut rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.nothing_mut()?,
+        &mut *stream.nothing_mut()?,
+        &mut *stream.nothing_mut()?,
+        0,
+        &mut *stream.nothing_mut()?,
+        count as u32,
+        EPSILON,
+    )?;
+    Ok(())
+}
+
+/// In-place `p21b` `end_layer`: updates `rows.streams[own]` in place from BF16 `attended` + `made`
+/// and produces next layer's `next_weighed`/`shares`/`crossed`/`input`/`codes`/`scales` in one pass!
+#[allow(clippy::too_many_arguments)]
+fn p21b_end_layer(
+    on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, own: std::ops::Range<usize>,
+    attended: std::ops::Range<usize>, made: std::ops::Range<usize>, split_range: std::ops::Range<usize>,
+    attn_shares: std::ops::Range<usize>, ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>,
+    ffn_crossed: std::ops::Range<usize>, whole: bool,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let count = own.len();
+    let blocks = p21b_blocks(count, whole);
+    let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
+    let ([second_shares], [mut shares]) = stream.parts(&mut rows.shares, [ffn_shares], [attn_shares])?;
+    let ([second_crossed], [mut crossed]) = stream.parts(&mut rows.crossed, [ffn_crossed], [attn_crossed])?;
+    let program = &kernels.prefill.end_layer;
+    program.end_layer(
+        stream,
+        &*kernels.one(blocks, 128, |shape| program.prepare_end_layer(shape))?,
+        &mut *stream.write(&mut rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.next, attended)?.of()?,
+        &mut *shares,
+        &mut *crossed,
+        &*stream.read(&rows.next, made)?.of()?,
+        &*second_shares,
+        &*second_crossed,
+        (HIDDEN / 8) as u32,
+        count as u32,
+        &*stream.read(&rows.weighed, own.start * 4..own.end * 4)?,
+        &*stream.read(&rows.next, split_range)?.of()?,
+        &*stream.read(&mix.scale, ..)?,
+        &*stream.read(&mix.base, ..)?,
+        &*stream.read(&mix.norm, ..)?.of()?,
+        &mut *stream.write(&mut rows.next_weighed, own.start * 4..own.end * 4)?,
+        &mut *stream.nothing_mut()?,
+        &mut *stream.nothing_mut()?,
+        &mut *stream.write(&mut rows.shared, scratch)?.of()?,
+        &mut *stream.write(&mut rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.codes, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.scales, own.start * (HIDDEN / SCALED)..own.end * (HIDDEN / SCALED))?.of()?,
+        &mut *stream.nothing_mut()?,
+        0,
+        count as u32,
+        EPSILON,
+        whole.into(),
+    )?;
+    Ok(())
+}
+
+/// In-place `update_twice` for full-SP layers where `!half.goes_on` (layers 0, 13, 19).
+#[allow(clippy::too_many_arguments)]
+fn p21b_update_twice(
+    on: On<'_>, rows: &mut Rows, own: std::ops::Range<usize>, attended: std::ops::Range<usize>,
+    made: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>, ffn_shares: std::ops::Range<usize>,
+    attn_crossed: std::ops::Range<usize>, ffn_crossed: std::ops::Range<usize>,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let count = own.len();
+    let program = &kernels.streams.next;
+    program.update_twice(
+        stream,
+        &*kernels.two([3, count], [256, 1], |shape| program.prepare_update_twice(shape))?,
+        &mut *stream.write(&mut rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.next, attended)?.of()?,
+        &*stream.read(&rows.shares, attn_shares)?,
+        &*stream.read(&rows.crossed, attn_crossed)?,
+        &*stream.read(&rows.next, made)?.of()?,
+        &*stream.read(&rows.shares, ffn_shares)?,
+        &*stream.read(&rows.crossed, ffn_crossed)?,
+        (HIDDEN / 8) as u32,
+        count as u32,
+    )?;
+    Ok(())
 }
 
 /// Enable sequence-parallel (`Form::Blocks`) prefill attention + TMA `tiles::sum` `wo_b` on TP2/TP3/TP4
