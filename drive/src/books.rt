@@ -226,13 +226,7 @@ impl Books {
             self.end_one(stepper, stage, shown, id, End::Cancelled);
         }
         self.tidy(stepper, &[]);
-        let (count, mut slot) = (stepper.engine().memory().count(), 0);
-        while slot < count {
-            if stepper.has_waited(slot) {
-                self.restart(stepper, slot);
-            }
-            slot += 1;
-        }
+        self.go_on(stepper);
         self.admit(stepper);
         // Whoever can't have its pictures makes room for the next one, so each request may be looked at once.
         let mut tries = self.waiting.len().saturating_add(self.album.owing.len()).saturating_add(1);
@@ -247,10 +241,30 @@ impl Books {
                 Step::Refuse(id) => {
                     self.end_one(stepper, stage, shown, id, End::Refused);
                     if self.orders.len() == 0 {
+                        // Whoever waited for this one begins again before the next pass, which would forget the wait.
+                        self.go_on(stepper);
                         self.admit(stepper);
                     }
                 }
             }
+        }
+    }
+
+    /// Those that have waited for another request begin again, now that it has got far enough or is gone.
+    #[total]
+    fn go_on(&mut self, stepper: &mut Stepper)
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Knows self.old.others stepper.old.inner.engine }
+        ensures knows { Knows self.new.others stepper.new.inner.engine }
+    {
+        let (count, mut slot) = (stepper.engine().memory().count(), 0);
+        while slot < count {
+            if stepper.has_waited(slot) {
+                self.restart(stepper, slot);
+            }
+            slot += 1;
         }
     }
 
@@ -559,10 +573,11 @@ impl Books {
         let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
         let (mut orders, hold) = (begun.orders, begun.hold);
         self.orders.append(&mut orders);
-        self.album.begins_anew(slot, got.slot, job.id, is_some(hold), had);
-        if let Some(hold) = hold {
-            stepper.wait(got.slot, hold);
-        }
+        let waits = match hold {
+            Some(hold) => stepper.wait(got.slot, hold),
+            None => false,
+        };
+        self.album.begins_anew(slot, got.slot, job.id, waits, had);
     }
 
     /// Gives slots to those that wait, in their order, as long as there is room. If pages need memory first, they get it,
@@ -641,10 +656,11 @@ impl Books {
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
             let (mut orders, hold) = (begun.orders, begun.hold);
             self.orders.append(&mut orders);
-            self.album.begins(got.slot, id, is_some(hold), kept, pictures);
-            if let Some(hold) = hold {
-                stepper.wait(got.slot, hold);
-            }
+            let waits = match hold {
+                Some(hold) => stepper.wait(got.slot, hold),
+                None => false,
+            };
+            self.album.begins(got.slot, id, waits, kept, pictures);
         }
     }
 
@@ -913,11 +929,6 @@ fn ended_in(parts: &[Part], answers: &[Answer]) -> Vec<u32> {
         at += 1;
     }
     ended
-}
-
-#[total]
-fn is_some(hold: Option<Hold>) -> bool {
-    if let Some(_) = hold { true } else { false }
 }
 
 #[total]
