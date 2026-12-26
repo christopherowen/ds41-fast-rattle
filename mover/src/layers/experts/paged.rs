@@ -6676,6 +6676,59 @@ mod tests {
     }
 
     #[test]
+    fn paired_ready_and_delta_preserve_every_full_width_csr_tile() {
+        // A sparse first pass stages some bank-only experts too. The next pass
+        // uses a different, interleaved CSR order and needs an exact suffix.
+        let resident = |e: u16| e % 3 != 0;
+        let mut positions = [usize::MAX; EXPERTS];
+        let mut first = Vec::new();
+        for eid in (0..EXPERTS).step_by(3) {
+            if eid % 5 != 0 {
+                positions[eid] = EXPERTS - 1 - eid;
+                if eid % 7 != 0 {
+                    first.push(eid as u32);
+                }
+            }
+        }
+        let staged = staging_order(&first, &positions, Some(EXPERTS / 3), resident);
+        assert!(staged.len() > first.len());
+        let missing = |eid: u32| !resident(eid as u16) && !staged.contains(&eid);
+        let active: Vec<_> = (0..EXPERTS).map(|i| ((i * 137) % EXPERTS) as u32).collect();
+        for rows in [8192, 12_288, 16_384] {
+            let mut histogram: Vec<_> = active.iter().map(|&e| (e, 0u32)).collect();
+            for row in 0..rows {
+                for k in 0..CHOSEN {
+                    // Three popular experts and three changing experts per row.
+                    let nth = if k < 3 { k } else { 3 + (row * 3 + k) % (EXPERTS - 3) };
+                    histogram[nth].1 += 1;
+                }
+            }
+            let mut tasks = Vec::new();
+            let ready = build_up_tasks_for_subset(&active, &histogram, |e| !missing(e), 6, 3, TASKS, &mut tasks);
+            let delta = build_up_tasks_for_subset(&active, &histogram, missing, 6, 3, TASKS, &mut tasks);
+            let expected = histogram
+                .iter()
+                .map(|&(_, n)| n.div_ceil(288) as usize * 6)
+                .sum::<usize>();
+            assert!(ready > 0 && delta > 0);
+            assert_eq!(ready + delta, expected);
+            let mut covered: Vec<_> = histogram.iter().map(|&(_, n)| vec![0u8; n as usize]).collect();
+            for (i, t) in tasks.chunks_exact(2).enumerate() {
+                let nth = (t[1] & 0xffff) as usize;
+                assert_eq!(missing(active[nth]), i >= ready);
+                let bit = 1 << (t[1] >> 16);
+                let first = (t[0] & !31) as usize;
+                let end = (first + 96 * (1 + (t[0] & 31) as usize)).min(covered[nth].len());
+                for mask in &mut covered[nth][first..end] {
+                    assert_eq!(*mask & bit, 0);
+                    *mask |= bit;
+                }
+            }
+            assert!(covered.iter().flatten().all(|&mask| mask == 0b11_1111));
+        }
+    }
+
+    #[test]
     fn hot_cold_up_tasks_partition_matches_list_tiles_of_96() {
         let active: Vec<u32> = (0..EXPERTS as u32).collect();
         // Mix of small (<96), medium (97..288), and wide (>288) expert row counts.
