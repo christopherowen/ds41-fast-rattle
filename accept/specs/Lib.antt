@@ -1,6 +1,7 @@
 -- What a slot takes from a pass that verified drafts. Start at `run` and `Follows`.
 
-from Prim.Native.Nat use suc, zero
+pub mod Along
+from Prim.Native.Nat use suc, zero, ◌<◌
 from Rattle.accept.types use Branch, Reason, Step, Stop, End, Fault, Length
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -26,9 +27,16 @@ Follows model history [] (Some token ∷ _) = token ≡ model history
 Follows model history (draft ∷ drafts) (Some token ∷ given) =
     (token ≡ model history) × Follows model (history ++ [ draft ]) drafts given
 
-abbrev pub AllFollow : Model → (history drafts : List ℕ) → List Branch → Type 0
-AllFollow model history drafts branches =
-    (place : ℕ) (branch : Branch) → get_elem? branches place ≡ Some branch
+-- How many rows have numbers until the first one that hasn't.
+abbrev pub healthy : (given : List (Option ℕ)) → ℕ
+healthy [] = 0
+healthy (None ∷ _) = 0
+healthy (Some _ ∷ rest) = suc (healthy rest)
+
+-- Nothing is said of a branch that comes after a row that gave no token.
+abbrev pub AllFollow : Model → (history drafts : List ℕ) → (given : List (Option ℕ)) → List Branch → Type 0
+AllFollow model history drafts given branches =
+    (place : ℕ) (branch : Branch) → get_elem? branches place ≡ Some branch → branch.depth < healthy given
     → Follows model (history ++ (take branch.depth drafts ++ [ branch.token ])) branch.drafts branch.given
 
 -- ## What a pass gives

@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//drafts",
         "//guesses",
+        "//limbs",
         "//orders",
         "@rattle//library/std",
     ],

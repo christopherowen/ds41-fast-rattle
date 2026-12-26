@@ -1,0 +1,144 @@
+-- A branch beside the drafts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Trees ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.drafts.types use Request
+from Rattle.guesses.crate.proofs.Steps use
+    and-false, both-true, drop-all, eqb-no, eqb-yes, pick-one, pick-two, plan-least, plan-none, some-same, take-few
+from Rattle.guesses.specs use
+    change, fits, is_there_tree, plan_at, plan_of, replanned, side_of, side_ready, side_with, tree_at, tree_without
+from Rattle.guesses.types use Beside, Guesses, Plan, Tree, Writer
+from Rattle.limbs.types use Side
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+pub found-or : {A : Type 0} (list : List A) (at : ℕ) (default : A) {one : A} → get_elem? list at ≡ Some one
+    → get_or list at default ≡ one
+found-or [] _ _ never = absurd (grind only never)
+found-or (_ ∷ _) zero _ found = some-same found
+found-or (_ ∷ rest) (suc at) default found = found-or rest at default found
+
+pub past-or : {A : Type 0} (list : List A) (at : ℕ) (default : A) → length list ≤ at → get_or list at default ≡ default
+past-or [] _ _ _ = refl
+past-or (_ ∷ _) zero _ never = absurd (omega only never)
+past-or (_ ∷ rest) (suc at) default few = past-or rest at default (omega only few)
+
+pub last-false : (a b : Bool) {c : Bool} → c ≡ false → (a && (b && c)) ≡ false
+last-false a b not-so = ap (λ c. a && (b && c)) not-so ∙ ap (λ c. a && c) (and-false b) ∙ and-false a
+
+-- ## Another number of drafts
+
+pub change-at : (slot from : ℕ) (drafts : List ℕ) (count : ℕ) (plans : List Plan) (at : ℕ) {plan : Plan}
+    → plan_of slot from plans ≡ Some at → get_elem? plans (at - from) ≡ Some plan
+    → set plans (at - from) (replanned drafts count plan) ≡ change slot drafts count plans
+change-at _ _ _ _ [] _ never _ = absurd (grind only never)
+change-at slot from drafts count (one ∷ rest) at {plan} is found =
+    pick (eqb one.slot slot) refl (change-at slot (suc from) drafts count rest at)
+  where
+    new : Plan
+    new = replanned drafts count plan
+    pick : (b : Bool) → eqb one.slot slot ≡ b
+        → (plan_of slot (suc from) rest ≡ Some at → get_elem? rest (at - suc from) ≡ Some plan
+          → set rest (at - suc from) new ≡ change slot drafts count rest)
+        → set (one ∷ rest) (at - from) new ≡ change slot drafts count (one ∷ rest)
+    pick true so _ =
+        let here : from ≡ at = some-same (sym (pick-one so) ∙ is) in
+        let zero-is : at - from ≡ 0 = omega only here in
+        let same : one ≡ plan = some-same (ap (get_elem? (one ∷ rest)) (sym zero-is) ∙ found) in
+        ap (λ n. set (one ∷ rest) n new) zero-is ∙ ap (λ p. replanned drafts count p ∷ rest) (sym same)
+          ∙ sym (pick-one so)
+    pick false so others =
+        let later : plan_of slot (suc from) rest ≡ Some at = sym (pick-two so) ∙ is in
+        let more = plan-least slot (suc from) rest at later in
+        let next : at - from ≡ suc (at - suc from) = omega only more in
+        let all-is = others later (ap (get_elem? (one ∷ rest)) (sym next) ∙ found) in
+        ap (λ n. set (one ∷ rest) n new) next ∙ ap (λ l. one ∷ l) all-is ∙ sym (pick-two so)
+
+pub change-first : (slot : ℕ) (drafts : List ℕ) (count : ℕ) (plans : List Plan) (at : ℕ) {plan : Plan}
+    → plan_of slot 0 plans ≡ Some at → get_elem? plans at ≡ Some plan
+    → set plans at (replanned drafts count plan) ≡ change slot drafts count plans
+change-first slot drafts count plans at {plan} is found =
+    let same : at ≡ at - 0 = omega only in
+    ap (λ n. set plans n (replanned drafts count plan)) same
+      ∙ change-at slot 0 drafts count plans at is (ap (get_elem? plans) (sym same) ∙ found)
+
+pub change-none : (slot from : ℕ) (drafts : List ℕ) (count : ℕ) (plans : List Plan) → plan_of slot from plans ≡ None
+    → change slot drafts count plans ≡ plans
+change-none _ _ _ _ [] _ = refl
+change-none slot from drafts count (one ∷ rest) is =
+    pick (eqb one.slot slot) refl (change-none slot (suc from) drafts count rest)
+  where
+    pick : (b : Bool) → eqb one.slot slot ≡ b
+        → (plan_of slot (suc from) rest ≡ None → change slot drafts count rest ≡ rest)
+        → change slot drafts count (one ∷ rest) ≡ one ∷ rest
+    pick true so _ = let never : Some from ≡ None = sym (pick-one so) ∙ is in absurd (grind only never)
+    pick false so others = pick-two so ∙ ap (λ l. one ∷ l) (others (sym (pick-two so) ∙ is))
+
+-- ## The branch of a pass
+
+abbrev pub side_for : Guesses → Tree → Writer → (ready : ℕ) → Option Side
+side_for self tree writer ready =
+    side_with (get_elem? self.requests tree.slot) (get_elem? self.beside tree.slot) (plan_at tree.slot self.plans)
+      tree.side writer ready
+
+pub side-is : (self : Guesses) (writers : List Writer) (ready : ℕ) {tree : Tree} {writer : Writer}
+    → self.tree ≡ Some tree → writers ≡ writer ∷ drop 1 writers → length writers ≡ 1
+    → side_ready self writers ready ≡ cond (eqb writer.slot tree.slot) (side_for self tree writer ready) None
+side-is self writers ready {tree} {writer} there starts one =
+    let only : writers ≡ writer ∷ [] =
+        starts ∙ ap (λ l. writer ∷ l) (drop-all writers 1 (omega only one)) in
+    ap (λ t. side_of self t writers ready) there ∙ ap (λ w. side_of self (Some tree) w ready) only
+
+pub side-here : (self : Guesses) (writers : List Writer) (ready : ℕ) {tree : Tree} {writer : Writer}
+    → self.tree ≡ Some tree → writers ≡ writer ∷ drop 1 writers → length writers ≡ 1 → writer.slot ≡ tree.slot
+    → side_ready self writers ready ≡ side_for self tree writer ready
+side-here self writers ready there starts one same =
+    side-is self writers ready there starts one ∙ pick-one (eqb-yes same)
+
+pub without-request : (beside : Option Beside) (plan : Option Plan) (side : Option Side) (writer : Writer) (ready : ℕ)
+    → side_with None beside plan side writer ready ≡ None
+without-request _ _ _ _ _ = refl
+
+pub without-plan : (request : Option Request) (beside : Option Beside) (side : Option Side) (writer : Writer)
+    (ready : ℕ) → side_with request beside None side writer ready ≡ None
+without-plan None _ _ _ _ = refl
+without-plan (Some _) None _ _ _ = refl
+without-plan (Some _) (Some _) _ _ _ = refl
+
+pub side-there : (self : Guesses) (tree : Tree) (writer : Writer) (ready : ℕ) {request : Request} {beside : Beside}
+    {plan : Plan} → get_elem? self.requests tree.slot ≡ Some request → get_elem? self.beside tree.slot ≡ Some beside
+    → plan_at tree.slot self.plans ≡ Some plan
+    → side_for self tree writer ready ≡ cond (eqb plan.own ready && fits request beside writer) tree.side None
+side-there self tree writer ready {request} {beside} one two three =
+    ap (λ r. side_with r (get_elem? self.beside tree.slot) (plan_at tree.slot self.plans) tree.side writer ready) one
+      ∙ ap (λ b. side_with (Some request) b (plan_at tree.slot self.plans) tree.side writer ready) two
+      ∙ ap (λ p. side_with (Some request) (Some beside) p tree.side writer ready) three
+
+-- ## Whose tree it is
+
+pub mine : (slot : ℕ) (tree : Option Tree) → is_there_tree (tree_at slot tree) ≡ true
+    → (tree ≡ tree_at slot tree) × (None ≡ tree_without slot tree)
+mine _ None never = absurd (grind only never)
+mine slot (Some tree) is = pick (eqb tree.slot slot) refl
+  where
+    pick : (b : Bool) → eqb tree.slot slot ≡ b
+        → (Some tree ≡ tree_at slot (Some tree)) × (None ≡ tree_without slot (Some tree))
+    pick true so = (sym (pick-one so), sym (pick-one so))
+    pick false so =
+        let never : false ≡ true = sym (ap is_there_tree (pick-two so)) ∙ is in absurd (grind only never)
+
+pub others : (slot : ℕ) (tree : Option Tree) → is_there_tree (tree_at slot tree) ≡ false
+    → (None ≡ tree_at slot tree) × (tree ≡ tree_without slot tree)
+others _ None _ = (refl, refl)
+others slot (Some tree) is = pick (eqb tree.slot slot) refl
+  where
+    pick : (b : Bool) → eqb tree.slot slot ≡ b
+        → (None ≡ tree_at slot (Some tree)) × (Some tree ≡ tree_without slot (Some tree))
+    pick true so =
+        let never : true ≡ false = sym (ap is_there_tree (pick-one so)) ∙ is in absurd (grind only never)
+    pick false so = (sym (pick-two so), sym (pick-two so))

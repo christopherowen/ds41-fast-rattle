@@ -12,7 +12,7 @@ from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, 
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Lists
 
@@ -137,7 +137,8 @@ mod _ (held : List (List ℕ)) {Counts : (slot : ℕ) → Type 0} where
   Agrees tables slot = four_of tables slot ≡ four_of held slot
 
   abbrev pub FromHeld : List Rows → Type 0
-  FromHeld parts = (part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → rows.tables ≡ four_of held rows.slot
+  FromHeld parts =
+      (part : ℕ) (rows : Rows) → get_elem? parts part ≡ Some rows → Counts rows.slot → rows.tables ≡ four_of held rows.slot
 
   -- If that is so for all marked slots that these parts don't have, then it is for all marked slots after the parts.
   pub known-after : (parts : List Rows) (tables : List (List ℕ)) (known : List Bool) → parts_fit tables parts ≡ true → FromHeld parts
@@ -149,14 +150,16 @@ mod _ (held : List (List ℕ)) {Counts : (slot : ℕ) → Type 0} where
       let first : First tables part rest = first-fits tables part rest fit in
       let next = set_tables tables place part.tables in
       let room : place + length part.tables ≤ length tables = omega only (first.room, first.four) in
-      let is : part.tables ≡ four_of held part.slot = from-held 0 part refl in
-      let mine : (one : ℕ) → one < 4 → get_or next (place + one) [] ≡ get_or (four_of held part.slot) one [] = λ one below.
-        place-set tables place part.tables one room (omega only (below, first.four)) ∙ ap (λ lists. get_or lists one []) is in
+      let mine : Counts part.slot → (one : ℕ) → one < 4 → get_or next (place + one) [] ≡ get_or (four_of held part.slot) one [] =
+        λ counts one below.
+          place-set tables place part.tables one room (omega only (below, first.four))
+            ∙ ap (λ lists. get_or lists one []) (from-held 0 part refl counts) in
       let still : (slot : ℕ) → NoneOf rest slot → get_or (set known part.slot true) slot false ≡ true → Counts slot → Agrees next slot =
         λ slot none marked counts. elim (same_or_not part.slot slot) [
           | inl same ↦
               let here : Agrees next part.slot =
-                grind only (mine 0 omega, mine 1 omega, mine 2 omega, mine 3 omega) in
+                let my = mine (subst Counts (sym same) counts) in
+                grind only (my 0 omega, my 1 omega, my 2 omega, my 3 omega) in
               ap (four_of next) (sym same) ∙ here ∙ ap (four_of held) same
           | inr differs ↦
               let was : get_or known slot false ≡ true =

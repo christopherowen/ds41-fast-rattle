@@ -25,19 +25,19 @@ What there is:
 | :--- | :--- | :--- |
 | `plan` | KV pages and capacity; which prefill slices share a forward pass, with every slice in one pass exactly once and no pass that could have been fuller | Proved |
 | `order` | Which prompt prefills next, and that a long one waits for at most 3 short turns | Proved |
-| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads. The pages that a fork copies to are free, so no copy overwrites what another slot has | Proved |
+| `pool` | The page tables: no page is lost, given out twice, or in one table twice, through growth, truncation, prefix sharing, forks and the copy before a write. Above them, the four tables of each slot: what a slot wrote stays readable, and it never writes to a page that another one reads. The pages that a fork copies to are free, so no copy overwrites what another slot has. A slot may also borrow free pages for a single pass, and they stay free | Proved |
 | `admit` | What a request begins with, and which slots go for it. A request gets every page that it can come to need before it starts, so none runs out of them later. A slot goes only if the request doesn't fit without that, and it is always the one that the rule names. A request is refused only if the slots that run leave no room, and then nothing has changed. After a request ends, there is room for the same one again | Proved |
 | `resume` | What a prompt may reuse of another slot, and how it goes on from a checkpoint, also from one shortly before the end of another prompt: each row that counts is computed by the same kernels, from exact inputs, as in a prompt that reuses nothing. It takes the least work of all plans that do that. The other slot may still run, and then a prompt can wait for it, but never for one that waits itself. All ranks vote on it, and never end with different ideas of a slot, even if the network fails for some of them | Proved |
 | `store` | Where the checkpoints near the end of each prompt lie in memory: a slot only reads what was computed for its own tokens and has not been overwritten, exactly one rank keeps each row, and all that can be kept is, unless there is no room | Proved |
-| `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens. If a row has numbers that aren't any and its token is needed, the text ends there with an error | Proved, for drafts that are compared with the model's own tokens |
-| `serve` | The loop that ties `admit`, `pool` and `accept` together, from a request to its last token: if the GPU computes each part of a pass rightly from the rows that the part reads, every request gets exactly the tokens that the model gives one at a time. That holds whatever else runs, whatever it shares with other requests, whatever is evicted, and whichever drafts it gets, also after others were cancelled, and if it waited for another request and then went on from that one's rows. No part of a pass writes to a place that another one reads or writes. If a request needs a row whose numbers aren't any, it ends with an error, nothing of its slot is used again, and the others go on. Each pass that runs something brings the end nearer | Proved, for drafts that are compared with the model's own tokens. Not in it yet: the ring of a slot's last rows, and the other ranks |
+| `accept` | Which draft tokens a slot takes after a pass that verified them: for any model, exactly those that it gives one at a time. Each row that the slot keeps was computed from those tokens. If a row has numbers that aren't any and its token is needed, the text ends there with an error. Another token that was tried in place of a draft goes on just as if it had been the draft | Proved, for drafts that are compared with the model's own tokens |
+| `serve` | The loop that ties `admit`, `pool` and `accept` together, from a request to its last token: if the GPU computes each part of a pass rightly from the rows that the part reads, every request gets exactly the tokens that the model gives one at a time. That holds whatever else runs, whatever it shares with other requests, whatever is evicted, and whichever drafts it gets, also after others were cancelled, and if it waited for another request and then went on from that one's rows. No part of a pass writes to a place that another one reads or writes. If a request needs a row whose numbers aren't any, it ends with an error, nothing of its slot is used again, and the others go on. A request that runs alone may try other tokens in place of its drafts, in slots and on pages that nobody has, and that changes nothing for the others either. Each pass that runs something brings the end nearer | Proved, for drafts that are compared with the model's own tokens. Not in it yet: the ring of a slot's last rows, and the other ranks |
 | `weave` | A long chunk of a prompt may stop between two layers, let other passes run, and go on. Meanwhile requests come, end and begin again. The chunk still has the same rows and pages when it goes on, nothing else writes what it reads or reads what it writes, and what it has half written spoils nothing for the others | Proved |
 | `cut` | Where such a chunk stops: only before a layer where it may, and if another long prompt waits, at the last one that is in time for the next tokens of the others. It learns from each piece what a layer costs | Proved, in whole microseconds |
 | `turn` | Which slots run in the next pass, by the rules of `order`. Each request whose prompt is read gets at least one token from every pass. A prompt can wait for another one with the same start. While any request is left, something runs, whoever waits for whom. So with `serve` the loop never stalls | Proved |
 | `step` | What the GPU does next, from all of these: a pass, or some layers of a long chunk. Each brings the end nearer, so the loop always ends. After each piece of a chunk, those that make tokens go first, and the chunk never waits for more than three passes in a row | Proved |
 | `slabs` | Which slabs of pages get memory before a request starts, how many are tried if there isn't enough, and which ones lose it when nobody needs them. It also says when asking is in vain, so that a request that waits isn't planned again in each pass | Proved |
 | `share` | What rank 0 tells the other ranks of each pass: the pages to copy, the tokens, and what has changed in the page tables. A rank accepts exactly the messages that rank 0 writes, and finds the very same work in them | Proved |
-| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only | Proved |
+| `lead` | Rank 0's side of that: the message for a pass has exactly the parts and pages that `serve` planned, and every copy since the last pass. It knows which slots' tables the ranks have already, and looks at the pages of the others only. Each branch is one more part, with its own slot and pages, and its copies come last | Proved |
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
@@ -62,11 +62,15 @@ What there is:
 | `chances` | How likely a draft is accepted, from the two numbers that the drafter gives for it, and without floats. The logarithms and powers are the sums that `specs` has, digit by digit. A number that is none, or beyond 0 and 1, does no harm | Proved. How near the sums are to the real functions is measured |
 | `tree` | Which drafts of a single stream are checked when nothing is random, and which second token beside them. `best_tree` and `best_line` try all: no tree with one draft or more, and no line, brings more tokens for its time | Proved. The prices of the passes are measured, and set |
 | `earns` | How much a microsecond is worth to a single stream, from what its last passes brought. It stays between 20 and 180 tokens a second | Proved |
+| `routes` | Which experts the rows of a request's tokens went to, for up to 64 different tokens, and how many new ones another token would bring into a pass | Proved |
+| `branch` | Which drafts of a single stream are checked when its tokens are drawn, and which second token beside them, with up to two after it. No line of drafts and no tree with a branch brings more tokens for its time, by the numbers of the drafter and the known experts. It also says when it is worth to ask the drafter what would follow a second token | Proved |
+| `limbs` | Turns the choice of `tree` or `branch` into tokens: the drafts that stay, the other token and what follows it, and the question to the drafter. A token that the drafter doesn't have is never sent | Proved |
+| `guess` | Drafts from tables of what followed what in a request's own text, for where a copy of it isn't worth it | Proved |
 | `habits` | What a request's drafts did in its last passes, and what that says about the next ones: how many tokens in a row are accepted, and how far copies from the text are right. `choose` takes the length of a copy that brings the most tokens for its time, and no other length up to the limit brings more. Only the request's own passes count | Proved |
 | `drafts` | Where the drafts of each slot come from, and how many of them a pass checks, for up to 64 slots that decode: `plan` before the drafter runs, `cut` after it, and `learn` after the pass. A pass never has more rows than it may, and no draft stands after a request's last token or the model's last position. No other way to share the rows brings more tokens for the time. What a request learns comes only from its own drafts | Proved |
 | `misses` | What the model chose after the last wrong draft, as a second opinion on the next drafts. It changes how likely the drafter's tokens are, but no token comes in or goes, and chances that add up to at most 1 still do | Proved |
 | `alone` | The drafts while the engine has one request: how deep the drafter goes, whether a copy from the text is worth more, how many of the drafter's tokens are checked, and what of the text follows them. All of it comes from the request's own last passes and from fixed prices | Proved |
-| `guesses` | The drafts of all requests that write, from one pass to the next: what the drafter is asked, what the pass checks, and what each request learns from it. No draft stands after a request's last token or the model's last position, a pass never has more rows than it may, and a plan goes only with its own request and only while its text is the same | Proved |
+| `guesses` | The drafts of all requests that write, from one pass to the next: what the drafter is asked, what the pass checks, which other token it tries beside the drafts, and what each request learns from it. No draft stands after a request's last token or the model's last position, a pass never has more rows than it may, and a plan goes only with its own request and only while its text is the same | Proved |
 | `digest` | SHA-256, whole or in parts: the result is what the standard's formulas give, written out in `specs` | Proved |
 | `tokens` | Text to tokens and back: cutting a text into pieces, joining bytes by the merges, special tokens, places for images, and reading an answer as it comes. The merges are applied exactly as the rule says, though a tree finds the next one. The tokens of a prompt say the prompt again, for every text, and an answer reads the same however its tokens come. If there is only room for so many tokens, it stops at the word that fills it, and says so exactly if all of them are too many | Proved |
 | `chat` | The prompt for a conversation: messages, tools, calls and their answers, thoughts, and tasks. The result is exactly what `specs` spells out. It has a place for each image, and no others. No text of a user, a system message or a tool can pass for a special token: two conversations that differ only in such texts have the same special tokens, if their last turn begins at the same message | Proved |
@@ -213,11 +217,13 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `shares` | `profiled_budget::plan` with the default `CostTable` | 100,000 passes with 1,487,054 slots, also ones at their limit: the same shares in all |
 | `chances` | `profiled_budget::accept_probability` | 2 million questions, a quarter of them with a number that is none. At most 0.000023 apart, and the C++ is as far from the same formula in doubles |
 | `habits` | `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` | 701 requests with 1.5 million steps: 300,000 lengths of copies all the same, 299,000 means within 0.00014 and 1.2 million chances within 0.00000005 |
-| `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 95,971 passes of 25,415 requests, with 1,383,568 slots: the same sources, counts and shares, but for one depth at a bound, where the comparison left out the 173 passes after it |
+| `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 127,967 passes of 35,926 requests, with 2,007,359 slots and 7,780,309 drafts: the same sources, counts and shares. Four times a depth was at a bound where floats and doubles differ, and the comparison left out the 580 passes after these |
 | `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
 | `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 1,846,534 questions in 1,000,000 passes, 146,504 of them with a copy and 15,522 with eight drafts, and 61,165 cuts: the same answers |
-| `guesses` | The order in which `step_locked_tp4` uses all of these | 438,584 passes of 72,536 requests that come and go, with 5,835,295 drafts, 37,061 cuts and 54,217 greedy trees, 23,526 of them with fewer drafts: the same orders for the drafter, and the same drafts for each pass. One share was so close that the C++'s floats chose otherwise than the same rule in doubles, and the comparison left out the 304 answers after it. Both sides are without branches and sampled trees, and without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `guesses` | The order in which `step_locked_tp4` uses all of these | 599,538 passes of 102,809 requests that come and go, with 8,199,429 drafts, 118,239 of them from the tables of all requests, 61,353 cuts, 65,591 greedy trees, 28,234 of them with fewer drafts, 75,396 drawn trees and 17,096 branches, 3,519 of them taken: the same orders for the drafter, the same questions, and the same drafts and branches for each pass. 11 times a share was so close that the C++'s floats chose otherwise than the same rule in doubles, and the comparison left out the 2,366 answers after these. Both sides are without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
 | `tree` | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8` | 3,400,000 plans, 720,811 of them with a branch and 89,733 with eight drafts: all the same |
+| `branch` and `routes` | `Planner` and `History` of `ds41_c1_routing_tree.hpp`, and `should_choose_linear_k8` | 600,000 passes. 234,854 plans have a branch, 111,292 of them with more than one token, and 9,958 have eight drafts. 162,219 times they ask the drafter first. 322 times two plans were as good as each other, up to 0.000000015, and `branch` took the other one. All else is the same but for 23 passes with [a chance that is no number](docs/port.md) |
+| `guess` | `TageRasPredictor` without its rules for brackets and names, which [nothing turns on](docs/ds41-fast-bugs.md#35-small-ones) | 6,000 texts with 5,803,310 answers, 2,314,608 of them with drafts: the same 16,380,167 drafts |
 | `earns` | `TreeRenewalState` | 300,000 requests with 3,745,805 answers: at most one part in 9 million apart |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
@@ -245,12 +251,15 @@ middle of files of thousands of lines. `share` and `lead` differ from the C++ on
 `turn`, `tests/serve_check.cpp` plays the GPUs of four ranks with a toy model. Each rank has pages of its own, and every
 token depends on all that a slot reads through its page tables on all four. Ranks 1 to 3 are processes that know only
 the messages from rank 0. It runs the parts of a pass in any order, and a long chunk in pieces with other passes between
-them. In 200 random schedules with 400,000 requests and 7.6 million tokens, each request got the tokens that the model
-gives alone. 22,700 of them were cancelled, and 15,100 waited for another one. 135,000 chunks ran with 171,000 stops and
-408,000 passes in between, and 13,000 of them were dropped in the middle. If it leaves out a copy of a page, changes an
-entry, also one of a chunk that has stopped, or takes a wrong draft, on purpose, the tokens differ. A changed bit in a
-message shows too: the rank refuses the message, or the pass or the tokens differ. The ARM64 executable of the same
-program, under QEMU, gave the same as the x86-64 one in 40 other schedules of 1,000 requests.
+them. If one request writes alone, it also tries other tokens in place of its drafts. In 200 random schedules with
+400,000 requests and 7.75 million tokens, each request got the tokens that the model gives alone. 22,000 of them were
+cancelled, and 11,600 waited for another one. 131,000 chunks ran with 143,000 stops and 370,000 passes in between, and
+12,900 of them were dropped in the middle. 27,400 parts had rows without numbers, and 22,800 requests ended by that.
+57,800 branches ran, and 11,800 of them won. If it leaves out a copy of a page, changes an entry, also one of a chunk
+that has stopped, takes a wrong draft or a token without numbers, or doesn't copy the last row of a branch that won, on
+purpose, the tokens differ. A changed bit in a message shows too: the rank refuses the message, or the pass or the
+tokens differ. The ARM64 executable of an earlier version, which had no branches yet, gave the same under QEMU as the
+x86-64 one in 40 other schedules of 1,000 requests.
 
 `tests/drive_check.cpp` does the same with the main loop, `drive`, as a whole. `tests/drive_run` is a program around
 the loop, and `tests/play` has the movers of four ranks. They get nothing but the words of the orders. A mover refuses
@@ -260,36 +269,44 @@ or anything in between. Some drafts are missing, and how sure it says it is may 
 round, or be no number at all. Requests come, end and are cancelled between `Draft`, `Run` and `Shorten`, and there is
 too little memory.
 
-In 793 schedules with 47,023 requests, each request got the tokens of the model, whatever the drafter said. 9,214 were
-cancelled, and 7,258 were refused for want of memory. 1,217,012 drafts were checked, and 462,827 of them were right.
-The drafter was asked 287,120 times. 11,698 of its answers didn't fit: then the loop goes on without drafts. 35 of
-these were answers to something else, and then it ends. With a drafter that is always right, a slot gets 5.11 tokens
-in each pass in which it writes, and with one that never is 1.09, all through copies from the text.
+In 800 schedules with 47,588 requests, each request got the tokens of the model, whatever the drafter said. 9,609 were
+cancelled, and 8,099 were refused for want of memory. 547,722 drafts were checked, and 222,369 of them were right. The
+drafter was asked 250,358 times. 8,722 of its answers didn't fit: then the loop goes on without drafts. 28 of these were
+answers to something else, and then it ends. 38,245 passes had a branch, and 18,258 of the branches were taken. A slot
+got 1.69 tokens in each pass in which it wrote.
 
-Some requests have to follow a schema. The test has its own reader for such texts, written from the meaning of the
-schemas, and compares each mask with it, bit by bit. In 240 more schedules with 7,200 requests, 1,802 answers followed
-one. 371 of them were whole, 57 ended where the vocabulary had no token to go on with, and all others were the beginning
-of a right text.
+10,912 of the requests have to follow a schema. The test has its own reader for such texts, written from the meaning of
+the schemas, and compares each mask with it, bit by bit. 2,642 of the answers were whole, 274 ended where the vocabulary
+had no token to go on with, and all others were the beginning of a right text.
 
-The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 60 schedules
+This run found a fault in the engine loop before, in 1 of its schedules. If a request that others waited for was refused
+because its picture had no memory, the others weren't begun again, and the engine stopped. So in every sixteenth schedule
+all prompts have pictures now, and few of these fit. Of 480 such schedules, the loop from before stopped in 2, and the one
+of today in none.
+
+The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 240 schedules
 of 40 requests. In some of them there was nothing of that kind to break.
 
 | What goes wrong in a mover | How often | Noticed | How |
 |---|---|---|---|
-| A page isn't copied before a slot writes to it | 29 | 29 | a mover refuses to read what nobody wrote there |
-| An entry in a slot's pages changes | 57 | 56 | another state |
-| A slot gets the rows of another checkpoint | 22 | 22 | another state |
-| A slot that starts over keeps what it had in its window | 55 | 51 | another state |
-| Two answers of a pass are swapped | 23 | 23 | wrong tokens |
-| A bit of an order changes on its way to a rank | 57 | 55 | a mover refuses it 44 times, 11 times another state |
-| An answer agrees with a wrong draft | 52 | 52 | wrong tokens |
-| One rank doesn't take back what a wrong draft left | 54 | 46 | another state |
-| A bit of a mask changes | 28 | 28 | the test has another mask 27 times, and once wrong tokens |
+| A page isn't copied before a slot writes to it | 120 | 109 | a mover refuses 107 times to read what nobody wrote there, twice another state |
+| An entry in a slot's pages changes | 217 | 205 | another state |
+| A slot gets the rows of another checkpoint | 43 | 41 | another state |
+| A slot that starts over keeps what it had in its window | 214 | 196 | another state |
+| Two answers of a pass are swapped | 95 | 95 | wrong tokens 78 times, 17 times an answer that can't be |
+| A bit of an order changes on its way to a rank | 220 | 215 | a mover refuses it 192 times, 23 times another state |
+| An answer agrees with a wrong draft | 181 | 181 | wrong tokens |
+| One rank doesn't take back what a wrong draft left | 196 | 165 | another state |
+| A slot doesn't get the rows of a branch that was taken | 75 | 72 | a mover refuses to read what nobody wrote there |
+| A bit of a mask changes | 113 | 112 | the test has another mask |
+| A picture's rows change | 53 | 49 | another state 28 times, 4 times a mover refuses, 17 times another answer |
+| A chunk with a picture runs as one without | 5 | 5 | the rows aren't those that the request would have had alone |
 
-"Another state" means that what the ranks say about a token shows it, also if the token itself is right. In the other 15
-cases nothing was left to compare. Either no request got all its tokens from that slot, because it was cancelled or had a
-row without numbers. Or the damage was gone before anything used it: the slot started over, or a checkpoint replaced its
-window. In other schedules it also was a changed draft that was wrong anyway, and was taken back on all ranks.
+"Another state" means that what the ranks say about a token shows it, also if the token itself is right. Of the other 87
+faults 76 left nothing to compare. Either no request got all its tokens from that slot, because it was cancelled or had a row
+without numbers. Or the damage was gone before anything used it: the slot started over, or a checkpoint replaced its window.
+9 were in a draft or a branch that was wrong anyway, and was taken back on all ranks. The last two were in branches that
+read a wrong entry and still got the right token by chance, since the text has only two or three different ones.
 
 `tests/links_check.cpp` starts four ranks as processes that talk over loopback, and tries to get them to disagree. It
 halts or kills one, asks one too late or for something else, cuts a link or puts garbage into it, or lets a stranger come
@@ -308,27 +325,27 @@ all ranks got the same orders, but for those of a `Map` without memory.
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
-| `pool` | 43 of 43, older rule | In 14 of these the first error is only that a proof no longer fits the code. There are 44 bugs now, and the new one is refused by today's rule |
+| `pool` | 55 of 55 | |
 | `admit` | 95 of 95, older rule | |
 | `resume` | 59 of 59 | |
 | `begin` | 52 of 52 | |
 | `slabs` | 15 of 15 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 19 of 19 | |
-| `serve` | 81 of 81 | |
+| `serve` | 103 of 103 | |
 | `order` | 3 of 4 | Those in `next_after`. The other one forgets how many short turns there were. Then the engine only reads less ahead, and `tests/order_diff.cpp` notices |
 | `turn` | 48 of 48, 43 of them by the older rule | |
-| `weave` | 22 of 22, older rule | |
+| `weave` | 27 of 27 | |
 | `cut` | 73 of 73, older rule | |
-| `step` | 72 of 72 | |
+| `step` | 77 of 77 | |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 44 of 44 | |
-| `drive` | 67 of 67 | |
+| `drive` | 79 of 79 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
-| `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
+| `guesses` | 105 of 105 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 14 of 14 | |
-| `lead` | 21 of 21 | |
+| `lead` | 29 of 29 | |
 | `stage` | 82 of 82 | |
 | `orders` | 61 of 61 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
@@ -366,7 +383,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `chances` | 18 of 18 | |
 | `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
 | `alone` | 24 of 24 | |
-| `drafts` | 22 of 22 | |
+| `drafts` | 34 of 34 | |
 | `misses` | 18 of 18 | |
 | `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
@@ -384,6 +401,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `parcel` | 26 of 26 | |
 | `ranks` | 60 of 60 | |
 | `forms` | 23 of 23 | |
+| `limbs` | 24 of 24 | |
+| `branch` | 30 of 30 | |
+| `routes` | 19 of 19 | |
+| `guess` | 28 of 28 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -530,8 +551,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the fifth row
     of the table ran with that. The others ran before, and then the test printed where the kind of an order or of an answer
     differed. It printed none but the refused pack.
-  - The real mover hasn't had `Replay` and `Ahead` from the engine, see below. The engine never gives `Branch`, `Join`,
-    `Follow` or `Experts` so far.
+  - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
@@ -571,7 +591,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //forms //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //forms //passes //looks //shown //gates //together //copies //shares //chances //habits //misses //drafts //alone //tree //earns //routes //branch //limbs //guess //guesses   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

@@ -373,6 +373,10 @@ curl -s http://127.0.0.1:8199/v1/chat/completions -H 'Content-Type: application/
 The answer is one line of JSON, and its text is in `choices`, `message`, `content`. Without `"reasoning_effort": 0` the model
 thinks first. That is in `reasoning_content`, and 64 tokens may not be enough to get beyond it.
 
+An answer can have to be JSON, or to follow a JSON Schema: with `response_format` in a chat, and with `text.format` in
+`/v1/responses`. Then the model can only choose tokens that fit, and it needs no setting. A schema that the engine doesn't
+support is refused with status 400. No GPU has made such an answer yet.
+
 ```sh
 launch/stop.sh --config cluster.conf        # where start.sh ran
 ```

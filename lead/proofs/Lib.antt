@@ -5,6 +5,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from native.List use get_elem?-eq-get_or
 from std.List use append-nil, append_assoc
 
+pub mod Branches
 pub mod Goals
 pub mod Tables
 pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or)

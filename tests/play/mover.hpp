@@ -36,7 +36,7 @@ constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kRemembe
 
 enum Kind : u32 {
     kLoad = 1, kMap, kUnmap, kWarm, kRun, kDraft, kCut, kBranchOff, kJoin, kKeep, kRestore, kForget, kReset, kReplay,
-    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49,
+    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49, kFollow = 56,
 };
 enum Heard : u32 { kDone = 1, kFull, kTokens, kDrafts, kFailed, kExpertsOf = 32 };
 enum Pass : u32 { kPrompt, kPromptEnd, kDecode };
@@ -107,9 +107,11 @@ struct Breaker {
     u64 which = ~0ull, seen = 0;
     bool done = false;
     u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
-    u32 who = 0;                    // the low half of the seed of the first sample that ran there from then on
+    u32 who = 0;                    // whose token it was, or the first that ran there from then on: the low half of a seed
     u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft
     bool gone = false;              // whether that draft was taken back, on all ranks
+    u32 beside = kSlots;            // the slot of a branch, if only that one has it
+    std::string what;               // what is missing after a copy that didn't happen
     bool now(const char *what, u32 where = kSlots) {
         if (kind != what || seen++ != which) return false;
         slot = where;
@@ -288,6 +290,7 @@ struct Seen {
                                     // other way round, or 0
     bool as_shown;                  // whether it ran the kernels for a chunk with a picture
     bool struck;                    // whether one of its own rows had none now, and not only what it read
+    bool beside;                    // whether it is a branch
 };
 
 class Mover {
@@ -306,8 +309,8 @@ public:
     // Whether a row of a request's prompt is in a chunk with a picture when nothing is reused.
     std::function<bool(u32, u32)> is_shown;
     // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
-    // ranks say about it, and whether the row had no numbers.
-    std::function<void(u32, u32, u64, bool)> told;
+    // ranks say about it, whether the row had no numbers, and the slot of the branch that it is for, or `kSlots`.
+    std::function<void(u32, u32, u64, bool, u32)> told;
     // For the same tokens, and as the first two of these: which ones the row may say, or nothing if it may say any.
     std::function<void(u32, u32, const u32 *)> limited;
     // How many slabs have memory, and whether this one has.
@@ -325,7 +328,7 @@ public:
     List kept() const { List all; for (const auto &[name, one] : kept_) all.push_back(name); return all; }
     u32 first_page(u32 slot) const { return slots_[slot].tables[3].empty() ? ~0u : slots_[slot].tables[3][0]; }
     // Counts for whoever wants to know what happened.
-    u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0;
+    u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0, follows = 0;
     u64 looks = 0, places = 0, drops = 0, with_one = 0, like_one = 0, masks = 0;
 
     std::vector<u64> obey(const List &order) {
@@ -340,7 +343,8 @@ public:
         std::vector<u64> shares;
         // Masks are for the next tokens. Only orders about memory and experts may come between.
         limits_.clear();
-        if (kind != kMap && kind != kUnmap && kind != kExperts) limits_.swap(masks_);
+        const bool between = kind == kMap || kind == kUnmap || kind == kExperts || kind == kFollow;
+        if (!between) { limits_.swap(masks_); alone_.reset(); }
         switch (kind) {
             case kLoad: load(from); break;
             case kMap: map(from); break;
@@ -348,6 +352,7 @@ public:
             case kWarm: break;
             case kRun: shares = run(from); break;
             case kDraft: shares = draft(from); break;
+            case kFollow: shares = follow(from); break;
             case kCut: cut(from); break;
             case kBranchOff: branch_off(from); break;
             case kJoin: join(from); break;
@@ -378,7 +383,7 @@ public:
         for (size_t at = 0; at < sums.size(); ++at) {
             const u32 *mask = limit(at);
             tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at], mask));
-            if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at]);
+            if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at], beside_[at]);
             if (rank_ == 0 && limited) limited(asked_[at], asked_at_[at], mask);
         }
         if (rank_ == 0 && breaker_) say_anything(tokens, sums);
@@ -439,6 +444,7 @@ private:
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
     List asked_, asked_at_, drafted_;  // and the draft that comes after each, or none
+    List beside_;                      // the slot of the branch that has it, or `kSlots`
 
     // ---- Loading, and memory
 
@@ -762,6 +768,8 @@ private:
             all.all.push_back(next);
         }
         for (const Branch &next : all.all) {
+            // A window that is wrong is gone with this, before anything ran on it.
+            if (breaker_ && breaker_->kind == "cut") breaker_->runs(next.slot, ~0u);
             slots_[next.slot].clear();
             slots_[next.slot].length = base + next.depth + 1;
         }
@@ -774,6 +782,10 @@ private:
         PLAY_NEED(branched_ && branched_->slot == number, "slot %u has no branches", number);
         const Branched all = *branched_;
         Slot &one = slot(number);
+        if (breaker_ && breaker_->beside != kSlots) {
+            breaker_->gone = winner != breaker_->beside;
+            breaker_->beside = kSlots;
+        }
         if (winner != kAbsent) {
             const Branch *own = branch(winner);
             PLAY_NEED(own && all.ran, "slot %u is no branch of slot %u, or didn't run", winner, number);
@@ -784,13 +796,20 @@ private:
             PLAY_NEED(one.from == all.base && own->depth + 1 <= one.rows, "slot %u has no row before %u", number,
                 first);
             for (u32 at = other.rows; at > kept; --at) take_back(other.now, other.back[at - 1]);
+            // The slot's drafts from there on are gone.
+            if (breaker_ && breaker_->drafted == number) {
+                breaker_->gone = first <= breaker_->place;
+                breaker_->drafted = kSlots;
+            }
             const u32 end = first + kept;
             for (int source = 0; source < kSources; ++source) {
                 for (u32 at = entries_of(source, first); at < entries_of(source, end); ++at) {
                     PLAY_NEED(at / kPage < one.tables[source].size(), "slot %u has no page for entry %u of a branch",
                         number, at);
-                    page(one.tables[source][at / kPage], "write").write(at % kPage,
-                        page(other.tables[source][at / kPage], "read").entries[at % kPage]);
+                    const Entry &entry = page(other.tables[source][at / kPage], "read").entries[at % kPage];
+                    Page &to = page(one.tables[source][at / kPage], "write");
+                    if (breaker_ && breaker_->now("join", number)) continue;
+                    to.write(at % kPage, entry);
                 }
             }
             one.now = other.now;
@@ -843,10 +862,11 @@ private:
             part.from = in.one();
             part.tokens = in.list();
             part.drafts = in.list();
-            if (changed < in.at && changed >= in.at - part.drafts.size()) {
+            if (!branch(part.slot) && changed < in.at && changed >= in.at - part.drafts.size()) {
                 breaker_->drafted = part.slot;
                 breaker_->place = part.from + part.tokens.size() + (changed - (in.at - part.drafts.size()));
             }
+            const size_t began = in.at;
             const Slot &old = slot(part.slot);
             for (int source = 0; source < kSources; ++source) {
                 const u32 same = in.one();
@@ -858,6 +878,7 @@ private:
                 part.tables[source].insert(part.tables[source].end(), more.begin(), more.end());
                 need(part.tables[source].size() <= kTable, "a table that is too long");
             }
+            if (branch(part.slot) && changed >= began - part.rows() - 1 && changed < in.at) breaker_->beside = part.slot;
             work.parts.push_back(part);
         }
         in.end();
@@ -984,6 +1005,34 @@ private:
     Page::Sum sum_{};
     u32 spoiled_ = 0, unusual_ = 0, unlike_ = 0;
 
+    // Whether a part needs an entry of this copy that its page doesn't have yet. The page of a branch may still have all of
+    // them from the pass before.
+    bool is_missed(const Work &work, const Page &old, const Page &next, u32 to) {
+        bool found = false;
+        missed_ = kSlots;
+        for (const Part &part : work.parts) for (int source = 0; source < kSources; ++source) {
+            const u32 count = entries_of(source, branch(part.slot) ? branched_->base : part.from);
+            const List &table = part.tables[source];
+            for (u32 at = 0; at < table.size(); ++at) {
+                if (table[at] != to) continue;
+                found = true;
+                for (u32 entry = 0; entry < kPage && at * kPage + entry < count; ++entry) {
+                    const Entry &one = old.entries[entry], &other = next.entries[entry];
+                    if (one.value != other.value || one.before != other.before || one.after != other.after
+                        || one.bad != other.bad || (one.pass == 0) != (other.pass == 0)) {
+                        breaker_->what = text("slot %u needs entry %u of source %d", part.slot, at * kPage + entry, source)
+                            + (other.pass == 0 ? ", which is empty" : one.value == other.value ? ", which has another text" : "");
+                        if (branch(part.slot)) missed_ = part.slot;
+                        return true;
+                    }
+                }
+            }
+        }
+        if (!found) breaker_->what = "no part of the pass has it";
+        return !found;
+    }
+    u32 missed_ = kSlots;  // the branch that needs it, if it is one
+
     std::vector<u64> run(Words &from) {
         const Work work = read_work(from);
         running_ = ++pass_;
@@ -998,8 +1047,9 @@ private:
             Page &next = page(to, "copy to");
             ++copies;
             if (breaker_) breaker_->reads(to, ~0u);  // nobody has read what was missing there
-            if (breaker_ && breaker_->now("copy")) {
+            if (breaker_ && !breaker_->done && is_missed(work, old, next, to) && breaker_->now("copy")) {
                 breaker_->page = to;
+                breaker_->beside = missed_;
                 continue;
             }
             next = old;
@@ -1030,12 +1080,15 @@ private:
         asked_.clear();
         asked_at_.clear();
         drafted_.clear();
+        beside_.clear();
         for (u32 at = 0; at < shares.size(); ++at) {
             all.insert(all.end(), shares[at].begin(), shares[at].end());
             bad_rows_.insert(bad_rows_.end(), bad[at].begin(), bad[at].end());
             asked_.insert(asked_.end(), shares[at].size(), work.parts[at].sample[0]);
             const u32 end = work.parts[at].from + work.parts[at].rows();
             const List &drafts = work.parts[at].drafts;
+            const u32 number = work.parts[at].slot;
+            beside_.insert(beside_.end(), shares[at].size(), branch(number) ? number : kSlots);
             for (u32 left = shares[at].size(); left > 0; --left) {
                 asked_at_.push_back(end - left + 1);
                 drafted_.push_back(left - 1 <= drafts.size() && left > 1 ? drafts[drafts.size() + 1 - left] : kAbsent);
@@ -1060,7 +1113,7 @@ private:
         if (own) {
             trunk = branched_->slot;
             const Slot &other = slots_[trunk];
-            PLAY_NEED(own->length == rows && part.drafts.empty(), "a branch of %u tokens runs %u", own->length, rows);
+            PLAY_NEED(own->length == rows, "a branch of %u tokens runs %u", own->length, rows);
             PLAY_NEED(own->depth < other.rows, "a branch after %u drafts, and slot %u has %u rows", own->depth, trunk,
                 other.rows);
             one.now = other.now;
@@ -1228,7 +1281,7 @@ private:
         one.learn(tokens);
         while (!one.places.empty() && one.places[0].end <= one.length) one.places.erase(one.places.begin());
         if (rank_ == 0 && watch) watch({work, part, now.text, texts[part.tokens.size()], starts, others, spoiled_,
-            unusual_, unlike_, one.as_shown && rows > kLong, struck});
+            unusual_, unlike_, one.as_shown && rows > kLong, struck, own != nullptr});
     }
 
     // ---- Tokens from states that are there, and drafts
@@ -1242,6 +1295,7 @@ private:
         asked_.clear();
         asked_at_.clear();
         drafted_.clear();
+        beside_.clear();
         for (u32 at = 0; at < count; ++at) {
             const u32 number = from.one(), position = from.one();
             const Sample sample = from.sample();
@@ -1254,15 +1308,20 @@ private:
             asked_.push_back(sample[0]);
             asked_at_.push_back(position + 1);
             drafted_.push_back(kAbsent);
+            beside_.push_back(kSlots);
         }
         return shares;
     }
 
     // The drafter knows a slot by its window, which a checkpoint has too. It reads no pages.
-    struct Drafter { State now; List tokens; u32 at, token; Sample sample; List made,
-        sure, seen, others; };
+    struct Drafter { State now; List tokens; u32 at, token; Sample sample; List made, sure, seen, others;
+        std::vector<State> states; };  // what it had after each of its rows
     std::vector<Drafter> drafters_;
     u32 rounds_ = 0;
+    // The last draft if it was for one slot, as long as `Follow` may go on from it. And what the rows are for that the
+    // drafter runs now: a draft, what may come after its second choice for the first one, or a `Follow`.
+    std::optional<Drafter> alone_;
+    enum { kNewDraft, kSecond, kFollowed } purpose_ = kNewDraft;
 
     std::vector<u64> draft(Words &from) {
         const u32 rounds = from.one(), count = from.count(9);
@@ -1278,11 +1337,31 @@ private:
             PLAY_NEED(one.places.empty(), "drafts for slot %u, and a picture of it hasn't run", number);
             PLAY_NEED(one.whole && one.now.ends && position == one.length && depth <= rounds && token < kVocabulary,
                 "slot %u has %u tokens, and drafts after %u", number, one.length, position);
-            Drafter next{one.now, one.tokens, position, token, sample, {}, {}, {}, {}};
+            Drafter next{one.now, one.tokens, position, token, sample, {}, {}, {}, {}, {}};
             drafters_.push_back(std::move(next));
         }
         rounds_ = rounds;
+        purpose_ = kNewDraft;
         return draft_row();
+    }
+    // So many guesses after another token than the last draft has at place `before`.
+    std::vector<u64> aside(u32 before, u32 token, u32 wanted) {
+        const Drafter &last = *alone_;
+        const u32 depth = last.made.size();
+        Drafter next{last.states.at(before), last.tokens, last.at - depth + before + 1, token, last.sample, {}, {}, {}, {}, {}};
+        next.tokens.resize(last.tokens.size() - depth + before + 1);
+        drafters_.assign(1, std::move(next));
+        rounds_ = wanted;
+        return draft_row();
+    }
+    std::vector<u64> follow(Words &from) {
+        const u32 before = from.one(), token = from.one(), wanted = from.one();
+        need(alone_.has_value(), "guesses after another token, and the last order was no draft for one slot");
+        PLAY_NEED(token < kVocabulary && 1 <= wanted && wanted <= 2 && (u64)before + 1 + wanted <= alone_->made.size(),
+            "%u guesses after place %u of %zu", wanted, before, alone_->made.size());
+        ++follows;
+        purpose_ = kFollowed;
+        return aside(before, token, wanted);
     }
     // The bits of a number that says how sure the drafter is.
     u32 chance_of(bool is_right, u64 any) const {
@@ -1312,6 +1391,7 @@ private:
             one.now.high.push(row);
             shares.push_back(share_of(rank_, state_after(one.now.high.sum(), row), one.at, one.sample));
             one.tokens.push_back(one.token);
+            if (drafters_.size() == 1) one.states.push_back(one.now);
             ++one.at;
         }
         return shares;
@@ -1334,34 +1414,49 @@ private:
             }
         }
         if (--rounds_ > 0) return draft_row();
+        if (purpose_ == kNewDraft && drafters_.size() == 1) {
+            alone_ = drafters_[0];
+            // Only a slot that is alone gets other choices, and what may come after the second one for the first draft.
+            const u32 second = alone_->others[0], depth = alone_->made.size();
+            if (second != kAbsent && depth > 1) {
+                purpose_ = kSecond;
+                return aside(0, second, std::min(depth - 1, 2u));
+            }
+        }
         List words, after;
+        if (purpose_ == kFollowed) {
+            for (const List &list : {drafters_[0].made, List{}, drafters_[0].seen, List{}, List{}}) put(words, list);
+            answer_ = message(kDrafts, words);
+            return {};
+        }
+        if (purpose_ == kSecond) {
+            const Drafter &last = drafters_[0];
+            for (u32 at = 0; at < last.made.size(); ++at) {
+                after.push_back(last.made[at]);
+                after.push_back(last.made[at] == kAbsent ? 0 : last.seen[at]);
+            }
+            drafters_.assign(1, *alone_);
+        }
         for (List Drafter::*list : {&Drafter::made, &Drafter::sure, &Drafter::seen}) {
             List all;
             for (const Drafter &one : drafters_) all.insert(all.end(), (one.*list).begin(), (one.*list).end());
             put(words, all);
         }
-        // Only a slot that is alone gets other choices, and what may come after the second one for the first draft.
-        const Drafter &first = drafters_[0];
-        const bool alone = drafters_.size() == 1;
-        const u32 depth = first.made.size();
-        if (alone && first.others[0] != kAbsent) for (u32 at = 1; at < depth && at < 3; ++at) {
-            after.push_back(mix(first.sample[0], first.at + at) % words_);
-            after.push_back(chance_of(false, at));
-        }
-        put(words, alone ? first.others : List{});
+        put(words, drafters_.size() == 1 ? drafters_[0].others : List{});
         put(words, after);
         answer_ = message(kDrafts, words);
         return {};
     }
 
+    // Rank 0 reads them. The others say that they have none for as many rows.
     void experts() {
-        need(rank_ == 0 && ran_decode_, "nobody can say which experts the last pass had");
+        need(ran_decode_, "nobody can say which experts the last pass had");
         List words;
         for (u64 row : decoded_) {
             for (u32 layer = 0; layer < 4; ++layer) {
                 std::array<u32, 6> all;
                 for (u32 at = 0; at < 6; ++at) all[at] = 64 * at + mix(row, 6 * layer + at) % 64;
-                for (u32 at = 0; at < 6; at += 2) words.push_back(all[at] | all[at + 1] << 16);
+                for (u32 at = 0; at < 6; at += 2) words.push_back(rank_ == 0 ? all[at] | all[at + 1] << 16 : kAbsent);
             }
         }
         List list;
@@ -1383,13 +1478,25 @@ private:
             Entry entry = to.entries[at % kPage];
             entry.value ^= 1ull << which % 61;
             to.write(at % kPage, entry);
+            // The last pages of a branch are its own.
+            if (branch(part.slot) && !has(slots_[branched_->slot], part.tables[source][at / kPage])) breaker_->beside = part.slot;
         }
+    }
+    static bool has(const Slot &one, u32 page) {
+        for (const List &table : one.tables) if (std::find(table.begin(), table.end(), page) != table.end()) return true;
+        return false;
     }
     // The answer agrees with the first wrong draft of a part.
     void agree(List &tokens) {
         for (size_t at = 0; at < tokens.size(); ++at) {
+            // What a branch gets only counts if it is taken.
+            if (beside_[at] != kSlots) return;
             if (drafted_[at] == kAbsent || tokens[at] == drafted_[at]) continue;
-            if (tokens[at] != kAbsent && breaker_->now("draft")) { tokens[at] = drafted_[at]; return; }
+            if (tokens[at] != kAbsent && breaker_->now("draft")) {
+                tokens[at] = drafted_[at];
+                breaker_->who = asked_[at];
+                return;
+            }
             while (at + 1 < tokens.size() && drafted_[at] != kAbsent) ++at;
         }
     }
@@ -1400,6 +1507,7 @@ private:
             const u32 *mask = limit(at);
             if (right && mask && tokens[at] != kAbsent && !may_say(mask, token_for(sums[at])) && breaker_->now("mask")) {
                 tokens[at] = token_for(sums[at]);
+                breaker_->who = asked_[at];
                 return;
             }
             right = drafted_[at] == kAbsent || (right && tokens[at] == drafted_[at]);

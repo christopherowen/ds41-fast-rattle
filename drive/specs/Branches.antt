@@ -1,0 +1,50 @@
+-- The branches of a pass, as the mover hears of them, and what it gives back.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.orders.types use Asked, Branch, Order, Sample
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.specs.Forks use branches_of, chosen, won_of
+from Rattle.serve.types use Engine, Fork, Part, Won
+from Rattle.accept.types use Reason
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use ltb
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option
+from std.Path use ◌≡◌
+
+-- The rows of a branch: its token, and what may follow that.
+abbrev pub rows_in : Fork → ℕ
+rows_in fork = length fork.part.drafts + 1
+
+abbrev pub capped : ℕ → ℕ
+capped count = cond (ltb 4294967295 count) 4294967295 count
+
+-- What `Fork` says of them.
+abbrev pub said_of : List Fork → List Branch
+said_of [] = []
+said_of (fork ∷ rest) = record { slot = fork.part.slot; depth = fork.depth; length = capped (rows_in fork); } ∷ said_of rest
+
+-- The tokens of a branch are drawn like those of its slot, and it has no prompt.
+abbrev pub alike : List Asked → List Fork → List Asked
+alike _ [] = []
+alike [] (_ ∷ _) = []
+alike (first ∷ rest) (_ ∷ forks) = record { prompt = 0; sample = first.sample; } ∷ alike (first ∷ rest) forks
+
+-- Each branch has its own rows of these, in the order of the pass, and none is left.
+abbrev pub Rows_of : List (Option ℕ) → List Fork → List (List (Option ℕ)) → Type 0
+Rows_of all [] forked = (all ≡ []) × (forked ≡ [])
+Rows_of all (fork ∷ forks) forked =
+    (mine : List (Option ℕ)) × (rest : List (Option ℕ)) × (later : List (List (Option ℕ)))
+    × (all ≡ mine ++ rest) × (length mine ≡ rows_in fork) × (forked ≡ mine ∷ later) × Rows_of rest forks later
+
+-- The branch that a slot goes on with, if any.
+abbrev pub winner_of : Engine → Part → List Fork → (given : List (Option ℕ)) → (forked : List (List (Option ℕ)))
+    → Option Reason → (tokens : List ℕ) → Option Won
+winner_of engine part forks given forked reason tokens =
+    won_of (chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked)) reason tokens
+
+-- How the mover hears of it.
+abbrev pub join_of : (slot : ℕ) → Option Won → Order
+join_of slot None = Order.Join slot None 0
+join_of slot (Some won) = Order.Join slot (Some won.slot) won.kept

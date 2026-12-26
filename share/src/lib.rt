@@ -199,8 +199,9 @@ fn parts_fit(tables: &[Vec<u32>], parts: &[Rows]) -> bool
     true
 }
 
+/// Whether a message can say this part.
 #[total]
-fn part_fits(tables: &[Vec<u32>], part: &Rows) -> bool
+pub fn part_fits(tables: &[Vec<u32>], part: &Rows) -> bool
     ensures { result ≡ part_fits tables.now part.now }
 {
     4 * part.slot as usize + 4 <= tables.len() && short(part.tokens.len()) && short(part.drafts.len())
@@ -249,7 +250,7 @@ pub fn head_words(kind: u32, from: u32, to: u32, copies: &[Copied], parts: usize
 }
 
 #[total]
-fn push_part(words: &mut Vec<u32>, tables: &[Vec<u32>], part: &Rows)
+pub fn push_part(words: &mut Vec<u32>, tables: &[Vec<u32>], part: &Rows)
     requires { part_fits tables.now part.now ≡ true }
     ensures { words.new ≡ words.old ++ part_words tables.now part.now }
 {

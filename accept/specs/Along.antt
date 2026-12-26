@@ -1,0 +1,218 @@
+-- A branch that the text goes on with is as if its tokens had been the drafts from there on. Start at `as-one`.
+
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Rest, Whole, ends, find, healthy, lacks, last, other, reason, unless, walked, why
+from Rattle.accept.types use Branch, End, Length, Reason, Step, Stop
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, leb, length, not, take, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length-append
+from std.Bool use false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+abbrev pub drafts_on : Option Branch → (drafts : List ℕ) → List ℕ
+drafts_on None drafts = drafts
+drafts_on (Some branch) drafts = take branch.depth drafts ++ (branch.token ∷ branch.drafts)
+
+abbrev pub given_on : Option Branch → (given : List (Option ℕ)) → List (Option ℕ)
+given_on None given = given
+given_on (Some branch) given = take (suc branch.depth) given ++ branch.given
+
+-- ## Walks
+
+-- Each token comes from a row that has one.
+pub walked-healthy : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → length (walked end left drafts given) ≤ healthy given
+walked-healthy _ zero _ _ = omega
+walked-healthy _ (suc _) _ [] = omega
+walked-healthy _ (suc _) _ (None ∷ _) = omega
+walked-healthy _ (suc _) [] (Some _ ∷ _) = omega
+walked-healthy end (suc left) (draft ∷ drafts) (Some token ∷ given) =
+    on (ends end token || not (eqb draft token)) (walked-healthy end left drafts given)
+  where
+    on : (test : Bool) {rest : List ℕ} → length rest ≤ healthy given
+        → length (token ∷ cond test [] rest) ≤ healthy (Some token ∷ given)
+    on true _ = omega
+    on false few = omega only few
+
+-- A walk that has all that it needs gets a token.
+pub walked-some : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → 0 < left → lacks end left drafts given ≡ false
+    → 0 < length (walked end left drafts given)
+walked-some _ zero _ _ some _ = absurd (omega only some)
+walked-some _ (suc _) _ [] _ never = absurd (cc only never)
+walked-some _ (suc _) _ (None ∷ _) _ never = absurd (cc only never)
+walked-some _ (suc _) [] (Some _ ∷ _) _ _ = omega only
+walked-some _ (suc _) (_ ∷ _) (Some _ ∷ _) _ _ = omega
+
+-- A text that goes on had all that it needed.
+pub has-all : (lacking : Bool) {stop : Stop} {tokens : List ℕ} → why lacking stop tokens ≡ None → lacking ≡ false
+has-all false _ = refl
+has-all true never = absurd (grind only never)
+
+-- And its last token didn't end it.
+pub goes-on : (stop : Stop) (tokens : List ℕ) → reason stop tokens ≡ None
+    → (ends stop.end (last tokens) ≡ false) × (length tokens < stop.left)
+goes-on stop tokens none = on (ends stop.end (last tokens)) (leb stop.left (length tokens)) refl refl none
+  where
+    on : (test test' : Bool) → ends stop.end (last tokens) ≡ test → leb stop.left (length tokens) ≡ test'
+        → cond test (Some End) (cond test' (Some Length) None) ≡ None
+        → (ends stop.end (last tokens) ≡ false) × (length tokens < stop.left)
+    on true _ _ _ never = absurd (grind only never)
+    on false true _ _ never = absurd (grind only never)
+    on false false is more _ = (is, grind only more)
+
+-- ## Which branch it is
+
+pub listed : (depth token : ℕ) (branches : List Branch) (branch : Branch) → find depth token branches ≡ Some branch
+    → (place : ℕ) × (get_elem? branches place ≡ Some branch) × (branch.depth ≡ depth) × (branch.token ≡ token)
+listed _ _ [] _ is = absurd (grind only is)
+listed depth token (one ∷ rest) branch is =
+    elim (matches one) [
+      | inl (found, is_depth, is_token) ↦
+          let same : one ≡ branch = grind only (is, found) in
+          (0, ap Some same, subst (λ it. it.depth ≡ depth) same is_depth, subst (λ it. it.token ≡ token) same is_token)
+      | inr other ↦
+          let (place, at, is_depth, is_token) = listed depth token rest branch (sym (rw other refl) ∙ is) in
+          (suc place, at, is_depth, is_token)
+    ]
+  where
+    matches : (one : Branch) → (((eqb one.depth depth && eqb one.token token) ≡ true) × (one.depth ≡ depth) × (one.token ≡ token))
+        ⊎ ((eqb one.depth depth && eqb one.token token) ≡ false)
+    matches one = grind
+
+pub unless-some : (why : Option Reason) (found : Option Branch) (branch : Branch) → unless why found ≡ Some branch → found ≡ Some branch
+unless-some None _ _ is = is
+unless-some (Some _) _ _ is = absurd (grind only is)
+
+pub unless-goes : (ended : Option Reason) (found : Option Branch) (branch : Branch) → unless ended found ≡ Some branch → ended ≡ None
+unless-goes None _ _ _ = refl
+unless-goes (Some _) _ _ is = absurd (grind only is)
+
+-- ## One walk for both
+
+same-token : (token : ℕ) → eqb token token ≡ true
+same-token token = grind
+
+-- A draft that is the token.
+step-on : (end : Option ℕ) (left token : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) {n : ℕ} → ends end token ≡ false → left ≡ n
+    → (walked end (suc left) (token ∷ drafts) (Some token ∷ given) ≡ token ∷ walked end n drafts given)
+      × (lacks end (suc left) (token ∷ drafts) (Some token ∷ given) ≡ lacks end n drafts given)
+step-on end left token drafts given goes same = subst
+    (λ n. (walked end (suc left) (token ∷ drafts) (Some token ∷ given) ≡ token ∷ walked end n drafts given)
+      × (lacks end (suc left) (token ∷ drafts) (Some token ∷ given) ≡ lacks end n drafts given)) same
+    (rw (goes, same-token token) (refl, refl))
+
+last-later : (token : ℕ) (rest : List ℕ) → 0 < length rest → last (token ∷ rest) ≡ last rest
+last-later _ [] none = absurd (omega only none)
+last-later _ (_ ∷ _) _ = refl
+
+abbrev Splices : Option ℕ → (left : ℕ) → (drafts : List ℕ) → List (Option ℕ) → (depth token : ℕ) → (more : List ℕ) → List (Option ℕ) → Type 0
+Splices end left drafts given depth token more answers =
+    let first = walked end left drafts given in
+    lacks end left drafts given ≡ false → length first < left → ends end (last first) ≡ false → suc depth ≡ length first → token ≡ last first
+    → (walked end left (take depth drafts ++ (token ∷ more)) (take (suc depth) given ++ answers)
+        ≡ first ++ walked end (left - length first) more answers)
+      × (lacks end left (take depth drafts ++ (token ∷ more)) (take (suc depth) given ++ answers)
+        ≡ lacks end (left - length first) more answers)
+
+-- After its last token a walk goes on with other drafts, if that token is the first of them.
+pub splice : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) (depth token : ℕ) (more : List ℕ) (answers : List (Option ℕ))
+    → let first = walked end left drafts given in
+      lacks end left drafts given ≡ false → length first < left → ends end (last first) ≡ false → suc depth ≡ length first → token ≡ last first
+    → (walked end left (take depth drafts ++ (token ∷ more)) (take (suc depth) given ++ answers)
+        ≡ first ++ walked end (left - length first) more answers)
+      × (lacks end left (take depth drafts ++ (token ∷ more)) (take (suc depth) given ++ answers)
+        ≡ lacks end (left - length first) more answers)
+splice _ zero _ _ _ _ _ _ _ never _ _ _ = absurd (omega only never)
+splice _ (suc _) _ [] _ _ _ _ never _ _ _ _ = absurd (cc only never)
+splice _ (suc _) _ (None ∷ _) _ _ _ _ never _ _ _ _ = absurd (cc only never)
+splice end (suc left) [] (Some one ∷ given) zero token more answers _ _ goes _ is =
+    rw is (step-on end left one more answers goes omega)
+splice _ (suc _) [] (Some _ ∷ _) (suc _) _ _ _ _ _ _ size _ = absurd (omega only size)
+splice end (suc left) (draft ∷ drafts) (Some one ∷ given) depth token more answers all few goes size is =
+    on (λ depth. splice end left drafts given depth token more answers) (ends end one || not (eqb draft one)) refl depth all few goes size is
+  where
+    rest : List ℕ
+    rest = walked end left drafts given
+    Goal : (depth : ℕ) → (first : List ℕ) → Type 0
+    Goal depth first =
+        (walked end (suc left) (take depth (draft ∷ drafts) ++ (token ∷ more)) (take (suc depth) (Some one ∷ given) ++ answers)
+          ≡ first ++ walked end (suc left - length first) more answers)
+        × (lacks end (suc left) (take depth (draft ∷ drafts) ++ (token ∷ more)) (take (suc depth) (Some one ∷ given) ++ answers)
+          ≡ lacks end (suc left - length first) more answers)
+    on : ((depth : ℕ) → Splices end left drafts given depth token more answers)
+        → (test : Bool) → (ends end one || not (eqb draft one)) ≡ test → (depth : ℕ)
+        → cond test false (lacks end left drafts given) ≡ false → length (one ∷ cond test [] rest) < suc left
+        → ends end (last (one ∷ cond test [] rest)) ≡ false → suc depth ≡ length (one ∷ cond test [] rest)
+        → token ≡ last (one ∷ cond test [] rest) → Goal depth (one ∷ cond test [] rest)
+    on _ true _ zero _ _ goes _ is = rw is (step-on end left one more answers goes omega)
+    on _ true _ (suc _) _ _ _ size _ = absurd (omega only size)
+    on _ false _ zero all few _ size _ =
+        absurd (omega only (size, walked-some end left drafts given (omega only few) all))
+    on later false test (suc depth) all few goes size is =
+        let some : 0 < length rest = walked-some end left drafts given (omega only few) all in
+        let same : last (one ∷ rest) ≡ last rest = last-later one rest some in
+        let (walks, needs) = later depth all (omega only few) (ap (ends end) (sym same) ∙ goes)
+          (omega only size) (is ∙ same) in
+        rw test (ap (λ those. one ∷ those)
+              (walks ∙ ap (λ n. rest ++ walked end n more answers) {x = left - length rest} {y = suc left - length (one ∷ rest)} omega),
+            needs ∙ ap (λ n. lacks end n more answers) {x = left - length rest} {y = suc left - length (one ∷ rest)} omega)
+
+-- What a pass gives with branches is what it gives without, for the drafts along the branch that wins.
+pub as-one : {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {stop : Stop} {it : Step}
+    → Whole drafts given branches stop it
+    → let first = walked stop.end stop.left drafts given in
+      let won = other (why (lacks stop.end stop.left drafts given) stop first) branches first in
+      (it.tokens ≡ walked stop.end stop.left (drafts_on won drafts) (given_on won given))
+      × (it.reason ≡ why (lacks stop.end stop.left (drafts_on won drafts) (given_on won given)) stop it.tokens)
+as-one {drafts} {given} {branches} {stop} {it} whole = on (other ended branches first) refl whole.1
+  where
+    first : List ℕ
+    first = walked stop.end stop.left drafts given
+    ended : Option Reason
+    ended = why (lacks stop.end stop.left drafts given) stop first
+    on : (won : Option Branch) → other ended branches first ≡ won → Rest stop first ended won it
+        → (it.tokens ≡ walked stop.end stop.left (drafts_on won drafts) (given_on won given))
+          × (it.reason ≡ why (lacks stop.end stop.left (drafts_on won drafts) (given_on won given)) stop it.tokens)
+    on None _ (is, _, so) = (is, so ∙ ap (why (lacks stop.end stop.left drafts given) stop) (sym is))
+    on (Some branch) chosen (is, _, so) =
+        let none : ended ≡ None = unless-goes ended (find (length first - 1) (last first) branches) branch chosen in
+        let all : lacks stop.end stop.left drafts given ≡ false = has-all (lacks stop.end stop.left drafts given) {stop = stop} {tokens = first} none in
+        let (goes, few) = goes-on stop first (sym (ap (λ lacking. why lacking stop first) all) ∙ none) in
+        let (_, _, is_depth, is_token) =
+          listed (length first - 1) (last first) branches branch (unless-some ended _ branch chosen) in
+        let some : 0 < length first = walked-some stop.end stop.left drafts given (omega only few) all in
+        let (walks, needs) = splice stop.end stop.left drafts given branch.depth branch.token branch.drafts branch.given
+          all few goes (omega only (is_depth, some)) is_token in
+        (is ∙ sym walks, so ∙ ap (λ lacking. why lacking stop it.tokens) (sym needs))
+
+-- What the step itself says of that branch.
+pub which-one : {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {stop : Stop} {it : Step} → 0 < stop.left
+    → Whole drafts given branches stop it
+    → let first = walked stop.end stop.left drafts given in
+      let won = other (why (lacks stop.end stop.left drafts given) stop first) branches first in
+      (won ≡ None → it.branch ≡ None)
+      × ((branch : Branch) → won ≡ Some branch → (it.branch ≡ Some branch.slot) × (it.rows ≡ branch.depth + 1))
+      × (it.rows ≤ length it.tokens)
+which-one {drafts} {given} {branches} {stop} {it} left whole = on (other ended branches first) refl whole.1
+  where
+    first : List ℕ
+    first = walked stop.end stop.left drafts given
+    ended : Option Reason
+    ended = why (lacks stop.end stop.left drafts given) stop first
+    on : (won : Option Branch) → other ended branches first ≡ won → Rest stop first ended won it
+        → (won ≡ None → it.branch ≡ None) × ((branch : Branch) → won ≡ Some branch → (it.branch ≡ Some branch.slot) × (it.rows ≡ branch.depth + 1))
+          × (it.rows ≤ length it.tokens)
+    on None _ (is, none, _) = (λ _. none, λ _ never. absurd (grind only never), omega only (whole.0, ap length is))
+    on (Some branch) chosen (is, slot, _) =
+        let all = has-all (lacks stop.end stop.left drafts given) {stop = stop} {tokens = first}
+          (unless-goes ended (find (length first - 1) (last first) branches) branch chosen) in
+        let (_, _, is_depth, _) =
+          listed (length first - 1) (last first) branches branch (unless-some ended _ branch chosen) in
+        let some : 0 < length first = walked-some stop.end stop.left drafts given left all in
+        (λ never. absurd (grind only never),
+          λ other_one same.
+            let is_same : branch ≡ other_one = grind only same in
+            (slot ∙ ap (λ (it : Branch). Some it.slot) is_same,
+              omega only (whole.0, is_depth, some, ap (λ (it : Branch). it.depth) is_same)),
+          omega only (whole.0, ap length is, length-append first (walked stop.end (stop.left - length first) branch.drafts branch.given)))

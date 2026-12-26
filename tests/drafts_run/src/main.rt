@@ -2,7 +2,8 @@
 //!
 //! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
 //! 0 begins again without requests, and has the limits. 1 is `Request::new` for a slot. 2 is a pass: its number and the
-//! slots that decode, then for `cut` a turn and the drafter's numbers, and then for each slot its place in that list,
+//! slots that decode, then for each of them the tokens that are certain, then for `cut` a turn and the drafter's numbers,
+//! and then for each slot its place in that list,
 //! what was checked, what was accepted, the time of other rows, and the tokens. The answer to a pass has the source of
 //! each slot, and with two slots or more how many of its drafts are checked, and its eight chances.
 
@@ -64,16 +65,23 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
         }
         left -= 1;
     }
+    let mut index = 0;
+    while index < who.len() {
+        let certain = list(input, at);
+        all[who[index]].tell(certain);
+        index += 1;
+    }
     if (limits.rows as usize) < who.len() {
         return;
     }
     let sources = plan(all.as_slice(), who.as_slice(), limits, turn as u64);
-    let mut index = 0;
+    index = 0;
     while index < sources.len() {
         let (kind, matched) = match sources[index] {
             Source::Nothing => (0, 0),
             Source::Drafter(count) => (1, 0),
             Source::Copy(copy) => (2, copy.matched),
+            Source::Table(_) => (3, 0),
         };
         put(output, kind);
         put(output, sources[index].count());
@@ -103,7 +111,7 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
         let from = if 8 * index <= is.chances.len() { 8 * index } else { is.chances.len() };
         let rest = is.chances.as_slice().split_at(from).1;
         if index < sources.len() {
-            all[who[index]].learn(sources[index], rest, checked, accepted, more, tokens.as_slice());
+            all[who[index]].learn(sources[index], rest, checked, accepted, 0, more, tokens.as_slice());
         }
         index += 1;
     }

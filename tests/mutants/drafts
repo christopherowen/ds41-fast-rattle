@@ -50,17 +50,17 @@ Source::Drafter(lesser(depth, most)) },
 =>
 Source::Drafter(depth) },
 ----
-        Source::Copy(_) => 1_063_004_405,
+        return 1_063_004_405;
 =>
-        Source::Copy(_) => 1_063_004_406,
+        return 1_063_004_406;
 ----
 accept(number(seen, from + at), number(sure, from + at), heat, at == 0)
 =>
 accept(number(seen, from + at), number(sure, from + at), heat, false)
 ----
-request.copying.chances(copy.matched, lesser(copy.count, DRAFTS))
+request.copying.chances(matched, lesser(source.count(), DRAFTS))
 =>
-request.copying.chances(copy.count, lesser(copy.count, DRAFTS))
+request.copying.chances(source.count(), lesser(source.count(), DRAFTS))
 ----
 all = next_chance(source, request.heat, seen, sure, from, at as u32, all);
 =>
@@ -76,9 +76,9 @@ all = next_chance(source, request.heat, seen, sure, 0, at as u32, all);
 =>
             self.runs.learn(chances, checked, accepted);
 ----
-                self.copying.copied(checked, accepted);
+self.copying.copied(checked, accepted),
 =>
-                self.copying.copied(accepted, accepted);
+self.copying.copied(accepted, accepted),
 ----
 pass_time(checked + 1, self.at) + more
 =>
@@ -87,3 +87,52 @@ pass_time(checked, self.at) + more
         self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 } else { 0 };
 =>
         self.left = if tokens.len() < self.left as usize { self.left - tokens.len() as u32 / 2 } else { 0 };
+----
+lesser(accepted, checked) + lesser(won, DRAFTS) };
+=>
+lesser(accepted, checked) + lesser(won, 1) };
+----
+lesser(accepted, checked) + lesser(won, DRAFTS) };
+=>
+lesser(accepted, checked) };
+----
+const FEWEST: u32 = 4;
+=>
+const FEWEST: u32 = 3;
+----
+            Source::Table(_) => Some(0),
+=>
+            Source::Table(count) => Some(count),
+----
+            Source::Table(_) => Some(0),
+=>
+            Source::Table(_) => None,
+----
+            Source::Table(count) => count,
+=>
+            Source::Table(_) => 0,
+----
+        self.certain = certain;
+=>
+        self.certain.extend_from_copies(certain.as_slice());
+----
+        let count = if self.certain.len() < depth as usize { self.certain.len() as u32 } else { depth };
+=>
+        let count = if self.certain.len() < DRAFTS as usize { self.certain.len() as u32 } else { DRAFTS };
+----
+if count < FEWEST { Source::Drafter(depth) } else
+=>
+if depth < FEWEST { Source::Drafter(depth) } else
+----
+        if count == 0 { self.uncopied(depth) } else
+=>
+        if count == 0 { self.uncopied(most) } else
+----
+        self.certain = Vec::new();
+=>
+        self.certain = Vec::new();
+        self.certain.push(0);
+----
+                Source::Table(_) => {}
+=>
+                Source::Table(_) => self.copying.copied(checked, accepted),

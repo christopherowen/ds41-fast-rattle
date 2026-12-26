@@ -321,7 +321,7 @@ fn pass(
     let passes = split(shapes.as_slice());
     for one in passes.as_slice() {
         let span = Span { kind: one.kind, from: 0, to: LAYERS };
-        let words = say(&mut others, plan.engine(), &span, rows.as_slice(), one.parts.as_slice())?;
+        let words = say(&mut others, plan.engine(), &span, rows.as_slice(), one.parts.as_slice(), &[])?;
         let work = tables.follow(words.as_slice())?;
         let mut asked = Vec::new();
         for &which in one.parts.as_slice() {

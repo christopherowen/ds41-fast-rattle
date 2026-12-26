@@ -29,8 +29,8 @@ struct Memory {
     u64 slab = 0, floor = 0;  // what a slab takes, and what always stays free
 };
 
-// The four movers, and the ring between them. All get the same orders, but only rank 0 is asked for experts. And if a
-// rank has no memory for a `Map`, those that have done it get an `Unmap`.
+// The four movers, and the ring between them. All get the same orders. If a rank has no memory for a `Map`, those that
+// have done it get an `Unmap`.
 struct Ring {
     std::vector<Mover> ranks;
     Memory memory;
@@ -64,7 +64,7 @@ struct Ring {
 
     // Rank 0's answer.
     List obey(const List &order) {
-        given.assign(1, {!order.empty() && order[0] == kExperts ? 1 : (1 << kRanks) - 1, order});
+        given.assign(1, {(1 << kRanks) - 1, order});
         if (order.empty() || order[0] != kMap) return all_obey(order);
         u32 can = 0;
         for (int rank = 0; rank < kRanks; ++rank) {
@@ -82,16 +82,15 @@ struct Ring {
 
 private:
     List all_obey(const List &order) {
-        const int count = !order.empty() && order[0] == kExperts ? 1 : kRanks;
         std::vector<u64> sums;
-        for (int rank = 0; rank < count; ++rank) add(sums, tried(rank, [&] { return ranks[rank].obey(order); }), rank);
+        for (int rank = 0; rank < kRanks; ++rank) add(sums, tried(rank, [&] { return ranks[rank].obey(order); }), rank);
         while (!sums.empty()) {
             std::vector<u64> next;
-            for (int rank = 0; rank < count; ++rank) add(next, tried(rank, [&] { return ranks[rank].hear(sums); }),
+            for (int rank = 0; rank < kRanks; ++rank) add(next, tried(rank, [&] { return ranks[rank].hear(sums); }),
                 rank);
             sums = next;
         }
-        for (int rank = 1; rank < count; ++rank) fail_unless(ranks[rank].answer()[0] == ranks[0].answer()[0]
+        for (int rank = 1; rank < kRanks; ++rank) fail_unless(ranks[rank].answer()[0] == ranks[0].answer()[0]
             && ranks[rank].answer().size() == ranks[0].answer().size(), "two ranks answer in other ways");
         return ranks[0].answer();
     }

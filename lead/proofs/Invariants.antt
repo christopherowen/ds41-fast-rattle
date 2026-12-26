@@ -4,6 +4,7 @@ use Rattle.lead.crate.given as given
 use Rattle.lead.specs as specs
 from Rattle.lead.specs.Owed use is_owed
 use Rattle.share.specs as share
+from Rattle.serve.specs.Forks use copies_of
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
 from native.List use get_or, length
 from std.Bool use false, true
@@ -25,10 +26,20 @@ impl-Others-message = record {
       let count = now.engine.now.memory.count in
       let tables = now.self.now.tables.lists in
       (now.words ++ share.parts_words tables (rows now.at-iterator)
-        ≡ share.head_words now.span.now.kind now.span.now.from now.span.now.to now.self.now.copies (length now.which.now)
+        ≡ share.head_words now.span.now.kind now.span.now.from now.span.now.to now.copies
+            (length now.which.now + length now.forks.now)
           ++ share.parts_words tables (rows now.which.now))
       × (specs.are_there count now.parts.now now.at-iterator ≡ specs.are_there count now.parts.now now.which.now)
       × (share.parts_fit tables (rows now.at-iterator) ≡ share.parts_fit tables (rows now.which.now));
+  loop-fork = λ now.
+      let rows = specs.all_rows now.engine.now (specs.picked now.parts.now now.which.now) in
+      let tables = now.self.now.tables.lists in
+      (now.words ++ share.parts_words tables (specs.fork_rows now.fork-iterator)
+        ≡ share.head_words now.span.now.kind now.span.now.from now.span.now.to now.copies
+            (length now.which.now + length now.forks.now)
+          ++ (share.parts_words tables rows ++ share.parts_words tables (specs.fork_rows now.forks.now)))
+      × (share.parts_fit tables (specs.fork_rows now.fork-iterator)
+        ≡ share.parts_fit tables (specs.fork_rows now.forks.now));
 }
 
 abbrev pub impl-Others-work {𝓁} : given.impl-Others-work-given {𝓁, _}
@@ -61,4 +72,19 @@ impl-Others-sent = record {
 abbrev pub impl-Others-owes {𝓁} : given.impl-Others-owes-given {𝓁, _}
 impl-Others-owes = record {
   loop-copy = λ now. is_owed now.slab now.size now.copy-iterator ≡ is_owed now.slab now.size now.self.now.copies;
+}
+
+abbrev pub add_branches {𝓁} : given.add_branches-given {𝓁, _}
+add_branches = record {
+  loop-fork = λ now. specs.with_forks now.work.old now.fork-iterator ≡ specs.with_forks now.args.work.old now.forks.now;
+}
+
+abbrev pub rows_of_fork {𝓁} : given.rows_of_fork-given {𝓁, _}
+rows_of_fork = record {
+  loop-table = λ now. now.tables ++ now.table-iterator ≡ now.fork.now.tables;
+}
+
+abbrev pub with_theirs {𝓁} : given.with_theirs-given {𝓁, _}
+with_theirs = record {
+  loop-fork = λ now. now.all ++ copies_of now.fork-iterator ≡ now.copies.now ++ copies_of now.forks.now;
 }

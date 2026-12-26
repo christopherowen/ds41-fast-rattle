@@ -1,0 +1,50 @@
+-- The branches of a pass come after its parts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Branches ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.lead.specs use Lent, all_rows, fork_rows, picked
+from Rattle.lead.types use Others
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.share.specs use part_fits, part_words, parts_fit, parts_words
+from Rattle.share.types use Rows
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.Bool use ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub long-forks : (forks : List Fork) → length (fork_rows forks) ≡ length forks
+long-forks [] = refl
+long-forks (_ ∷ rest) = ap suc (long-forks rest)
+
+pub long-both : (rows : List Rows) (forks : List Fork) → length (rows ++ fork_rows forks) ≡ length rows + length forks
+long-both [] forks = omega only (long-forks forks)
+long-both (_ ∷ rest) forks = omega only (long-both rest forks)
+
+pub words-both : (tables : List (List ℕ)) (one other : List Rows)
+    → parts_words tables (one ++ other) ≡ parts_words tables one ++ parts_words tables other
+words-both _ [] _ = refl
+words-both tables (part ∷ rest) other =
+    ap (part_words tables part ++◌) (words-both tables rest other)
+      ∙ sym (append_assoc (part_words tables part) (parts_words tables rest) (parts_words tables other))
+
+pub fit-both : (tables : List (List ℕ)) (one other : List Rows)
+    → parts_fit tables (one ++ other) ≡ (parts_fit tables one && parts_fit tables other)
+fit-both _ [] _ = refl
+fit-both tables (part ∷ rest) other = grind only (fit-both tables rest other)
+
+-- What isn't there of some parts may also be missing where there are more.
+pub lent-more : {rows : List Rows} {before after : Others} (more : List Rows) → Lent rows before after
+    → Lent (rows ++ more) before after
+lent-more {rows} more lent = record {
+  size = lent.size;
+  others = λ at none. lent.others at (λ part one is. none part one (in-front rows part is));
+  marks = λ slot none. lent.marks slot (λ part one is. none part one (in-front rows part is));
+  copies = lent.copies;
+} where
+  in-front : (rows : List Rows) (part : ℕ) {one : Rows} → get_elem? rows part ≡ Some one
+      → get_elem? (rows ++ more) part ≡ Some one
+  in-front [] part never = absurd (grind only never)
+  in-front (_ ∷ _) zero is = is
+  in-front (_ ∷ rows) (suc part) is = in-front rows part is

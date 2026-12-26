@@ -62,12 +62,27 @@ with_left request left =
       at = request.at;
       left = left;
       accepted = request.accepted;
+      certain = request.certain;
+    }
+
+abbrev pub with_certain : Request → (certain : List ℕ) → Request
+with_certain request certain =
+    record {
+      text = request.text;
+      runs = request.runs;
+      copying = request.copying;
+      heat = request.heat;
+      at = request.at;
+      left = request.left;
+      accepted = request.accepted;
+      certain = certain;
     }
 
 abbrev pub count_of : Source → ℕ
 count_of Source.Nothing = 0
 count_of (Source.Drafter count) = count
 count_of (Source.Copy copy) = copy.count
+count_of (Source.Table count) = count
 
 -- ## How deep the drafter goes
 
@@ -122,12 +137,18 @@ abbrev pub the_copy : (most : ℕ) → Request → Copy
 the_copy most request =
     copied request.text.tokens (drop (length request.text.tokens - 64) request.text.tokens) most
 
+-- At least four tokens that are certain take the place of the drafter's.
+abbrev pub uncopied : (depth : ℕ) → Request → Source
+uncopied depth request =
+    let count = lesser (length request.certain) depth in
+    cond (ltb count 4) (Source.Drafter depth) (Source.Table count)
+
 abbrev pub source_of : (depth most : ℕ) → Request → Source
 source_of depth most request =
     let copy = the_copy most request in
     let count = choose request.copying copy.count most request.at in
     cond (eqb depth 0) Source.Nothing
-      (cond (eqb count 0) (Source.Drafter depth)
+      (cond (eqb count 0) (uncopied depth request)
         (Source.Copy (record { from = copy.from; count = count; matched = copy.matched; })))
 
 -- The rows of the slots of these depths.
@@ -174,6 +195,7 @@ abbrev pub flat_one : (most : ℕ) → Source → Source
 flat_one most (Source.Drafter depth) = cond (eqb most 0) Source.Nothing (Source.Drafter (lesser depth most))
 flat_one most Source.Nothing = Source.Nothing
 flat_one most (Source.Copy copy) = Source.Copy copy
+flat_one most (Source.Table count) = Source.Table count
 
 abbrev pub flat_all : (most : ℕ) → List Source → List Source
 flat_all most [] = []
@@ -215,9 +237,29 @@ deepest (source ∷ rest) = cond (is_drafter source) (greater (count_of source) 
 abbrev pub number : List ℕ → ℕ → Option ℕ
 number numbers at = cond (ltb at (length numbers)) (read (get_or numbers at 0)) None
 
+-- How many tokens before a copy are the same. For a table that is 0, and the drafter's tokens have no such number.
+abbrev pub matched_in : Source → Option ℕ
+matched_in Source.Nothing = None
+matched_in (Source.Drafter _) = None
+matched_in (Source.Copy copy) = Some copy.matched
+matched_in (Source.Table _) = Some 0
+
+abbrev pub is_some : Option ℕ → Bool
+is_some None = false
+is_some (Some _) = true
+
+abbrev pub or_zero : Option ℕ → ℕ
+or_zero None = 0
+or_zero (Some n) = n
+
+-- These drafts are there without the drafter.
+abbrev pub is_ready : Source → Bool
+is_ready source = is_some (matched_in source)
+
 abbrev pub own_chance : Source → Heat → (seen sure : List ℕ) → (from at : ℕ) → ℕ
-own_chance (Source.Copy _) _ _ _ _ _ = 1063004405
-own_chance _ heat seen sure from at = accept (number seen (from + at)) (number sure (from + at)) heat (eqb at 0)
+own_chance source heat seen sure from at =
+    cond (is_ready source) 1063004405
+      (accept (number seen (from + at)) (number sure (from + at)) heat (eqb at 0))
 
 abbrev pub next_chance : Source → Heat → (seen sure : List ℕ) → (from at all : ℕ) → ℕ
 next_chance source heat seen sure from at all =
@@ -237,13 +279,16 @@ abbrev pub is_copy : Source → Bool
 is_copy (Source.Copy _) = true
 is_copy _ = false
 
+abbrev pub is_table : Source → Bool
+is_table (Source.Table _) = true
+is_table _ = false
+
 abbrev pub matched_of : Source → ℕ
-matched_of (Source.Copy copy) = copy.matched
-matched_of _ = 0
+matched_of source = or_zero (matched_in source)
 
 abbrev pub chances_for : Request → Source → (wide : Bool) → (seen sure : List ℕ) → (from : ℕ) → List ℕ
 chances_for request source wide seen sure from =
-    cond (is_copy source && wide)
+    cond (is_ready source && wide)
       (filled
         (chances_of request.copying.copies.outcomes (part_of (matched_of source)) (lesser (count_of source) 8)) 0 8)
       (chances_from source request.heat seen sure from 0 one 8)
@@ -310,6 +355,7 @@ fresh prompt heat at left text =
       at = at;
       left = left;
       accepted = 0;
+      certain = [];
     }
 
 abbrev pub added : List ℕ → List ℕ → List ℕ
@@ -321,16 +367,19 @@ mean_after mean (Source.Drafter depth) chances checked accepted =
     learnt mean (take (lesser depth (length chances)) chances) checked accepted
 mean_after mean _ _ _ _ = mean
 
--- One request after a pass, by what became of its own drafts. `more` is the time of rows that weren't its drafts.
-pub record Learnt (old : Request) (source : Source) (chances : List ℕ) (checked accepted more : ℕ) (tokens : List ℕ)
-    (new : Request) : Type 0 where
+-- One request after a pass, by what became of its own drafts. `won` rows of a branch stay as well. `more` is the time of
+-- rows that weren't its drafts.
+pub record Learnt (old : Request) (source : Source) (chances : List ℕ) (checked accepted won more : ℕ)
+    (tokens : List ℕ) (new : Request) : Type 0 where
   pub text : new.text.tokens ≡ added old.text.tokens tokens
   pub mean : new.runs.mean ≡ cond (eqb (length tokens) 0) old.runs.mean
       (mean_after old.runs.mean source chances checked accepted)
   pub copying : new.copying ≡ cond (eqb (length tokens) 0 || eqb checked 0) old.copying
       (cond (is_copy source) (habits-specs.copied old.copying checked accepted)
-        (passed old.copying (lesser (length tokens) 64) (pass_time (checked + 1) old.at + more)))
+        (cond (is_table source) old.copying
+          (passed old.copying (lesser (length tokens) 64) (pass_time (checked + 1) old.at + more))))
   pub heat : new.heat ≡ old.heat
   pub at : new.at ≡ lesser (old.at + length tokens) 4294967295
   pub left : new.left ≡ old.left - length tokens
-  pub accepted-is : new.accepted ≡ cond (eqb (length tokens) 0) 0 (lesser accepted checked)
+  pub accepted-is : new.accepted ≡ cond (eqb (length tokens) 0) 0 (lesser accepted checked + lesser won 8)
+  pub certain : new.certain ≡ cond (eqb (length tokens) 0) old.certain []

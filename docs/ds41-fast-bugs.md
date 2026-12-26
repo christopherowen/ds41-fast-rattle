@@ -1,7 +1,7 @@
 # Bugs found in ds41-fast
 
 What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
-entries 1 to 14, and of `d29e908` from 15 on. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25.
+entries 1 to 14, of `d29e908` from 15 on, and of `45a2f1b` (v0.18.0) in 41. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25.
 v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
 all in `d103d5d`. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
@@ -53,6 +53,7 @@ all in `d103d5d`. Add an entry when you find something, and say how you know. Wh
 | 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
 | 39 | [After a fault of the ring, a long prompt can wait for good](#39-after-a-fault-of-the-ring-a-long-prompt-can-wait-for-good) | The process has to be killed, and the log doesn't say why | Read | Only after a fault of the ring, with a prompt of 640 rows or more | Open |
 | 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
+| 41 | [Other names match everything](#41-other-names-match-everything) | The model checks drafts of which 5 in 100 are right. Slower, never wrong | Confirmed | Yes, for one or two greedy requests | Open |
 
 ## 1. Some long continuations are refused
 
@@ -643,6 +644,36 @@ two rows are bad, chance decides which one the log names. And some read a word p
 
 A fix: `__syncwarp()` before the first lane writes, and before the next step. The port has that. In v0.16.0 the two places at `:2297` and
 `:2372` are as they were. The others weren't looked at there.
+
+## 41. Other names match everything
+
+`SkeletonSamIndex` in `include/ds41_spec.hpp` finds a place in the text that is like its end but for the names, such as a line of
+code that was written before with another variable. It has to know which tokens are no names: brackets, keywords and the like. These
+are the `fixed_literals`, which its constructor takes (`:58`) or `set_fixed_literals` (`:61`). A test gives it some
+(`tests/test_core.cpp:126`), but the engine gives it none (`src/engine/01_request_state.cuh:150`). Then every token is a name, and two
+windows of 5, 8 or 12 tokens match if tokens are repeated at the same places in them. So any five tokens that differ from each other match
+any five others, and the draft takes what stands at the same places in the end of the text.
+
+For one or two greedy requests, `src/engine/12_step_tp4.cuh:4557` asks it (`extend_chain`) for up to four tokens after the drafter's, if the text
+has no place that really is the same.
+
+**Confirmed** with the header of v0.18.0, on seven texts: source code, documents and a script. At each place it was asked as the engine asks, and
+its tokens were compared with how the text goes on. Of 15,932 rows, 755 were right, which is 5 of 100:
+
+| Text | Places | With an answer | Rows | Right |
+| :--- | ---: | ---: | ---: | ---: |
+| `include/ds41_spec.hpp` | 39,983 | 1,673 | 4,185 | 318 |
+| `include/ds41_tage_ras.hpp` | 22,023 | 743 | 1,878 | 74 |
+| A source file of the port | 3,809 | 153 | 399 | 15 |
+| A script in Python | 2,532 | 265 | 683 | 18 |
+| Documents of the port | 39,983 | 1,701 | 4,054 | 168 |
+| This document | 34,856 | 1,781 | 4,344 | 134 |
+| The README of ds41-fast | 1,684 | 149 | 389 | 28 |
+
+A place that really is the same, which is tried first, gives rows of which 30 to 53 of 100 are right in these texts. No answer is wrong because
+of this, since the model checks each token. How much time these rows cost wasn't measured.
+
+A fix: give it the tokens without a letter and the keywords, or leave this source out. The port leaves it out. In v0.19.0 it is the same.
 
 ## Kernels that nothing launches
 

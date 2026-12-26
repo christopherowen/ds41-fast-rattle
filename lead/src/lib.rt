@@ -4,16 +4,17 @@
 #![total(derives)]
 
 ghost {
-    from Rattle.lead.specs use Knows, Lent, Sized, all_rows, are_there, message_of, picked, rows_of, work_of
+    from Rattle.lead.specs use Idle, Knows, Lent, Sized, all_rows, are_there, fork_rows, message_of, picked, rows_of, rows_of_fork, with_forks, work_of
 };
 ghost { from Rattle.lead.specs.Owed use Owes, Separate, is_owed };
 ghost { from Rattle.pool.specs.Cells use Cells, Made };
+ghost { from Rattle.serve.specs.Forks use copies_of };
 ghost { from Rattle.share.specs use HaveTables, after, empties, four_of, part_fits, part_words, parts_fit };
 ghost { from native.List use get_or, length, set };
 
 use pool::Copied;
-use serve::{Engine, Part};
-use share::{head_words, push_list, push_same, push_table, short, table_of, Rows, Tables, Work};
+use serve::{Engine, Fork, Part};
+use share::{head_words, part_fits, push_list, push_part, push_same, push_table, short, table_of, Rows, Tables, Work};
 use std::vec::Vec;
 
 /// What a pass is for, and its layers.
@@ -86,29 +87,37 @@ impl Others {
         false
     }
 
-    /// The message that says what the ranks need to run some of these parts, with the copies. Nothing if there is no such part
-    /// or no such slot, or if it is too long.
+    /// The message that says what the ranks need to run some of these parts and all of these branches, with the copies. Nothing
+    /// if there is no such part or no such slot, or if it is too long.
     #[total]
-    pub fn message(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Vec<u32>>
+    pub fn message(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Option<Vec<u32>>
         requires knows { Knows self.now engine.now }
         requires size { Sized self.now engine.now.memory.count }
-        ensures { result ≡ message_of self.now engine.now span.now parts.now which.now }
+        ensures { result ≡ message_of self.now engine.now span.now parts.now which.now forks.now }
     {
-        if !(short(self.copies.len()) && short(which.len())) {
+        let copies = with_theirs(self.copies.as_slice(), forks);
+        if !(short(copies.len()) && short(which.len()) && short(forks.len()) && short(which.len() + forks.len())) {
             return None;
         }
-        let mut words = head_words(span.kind, span.from, span.to, self.copies.as_slice(), which.len());
+        let mut words = head_words(span.kind, span.from, span.to, copies.as_slice(), which.len() + forks.len());
         for &at in which {
             if at >= parts.len() || parts[at].slot >= engine.memory().count() || !fits(engine, &parts[at]) {
                 return None;
             }
-            self.push_part(&mut words, engine, &parts[at]);
+            self.push_own(&mut words, engine, &parts[at]);
+        }
+        for fork in forks {
+            let rows = rows_of_fork(fork);
+            if !part_fits(self.tables.lists.as_slice(), &rows) {
+                return None;
+            }
+            push_part(&mut words, self.tables.lists.as_slice(), &rows);
         }
         Some(words)
     }
 
     #[total]
-    fn push_part(&self, words: &mut Vec<u32>, engine: &Engine, part: &Part)
+    fn push_own(&self, words: &mut Vec<u32>, engine: &Engine, part: &Part)
         requires knows { Knows self.now engine.now }
         requires size { Sized self.now engine.now.memory.count }
         requires there { part.now.slot < engine.now.memory.count }
@@ -162,7 +171,7 @@ impl Others {
         ensures none { result ≡ None → self.new ≡ self.old }
         ensures lent { (work : _) → result ≡ Some work → Lent work.parts self.old self.new }
         ensures fits {
-            (work : _) → result ≡ Some work → parts_fit self.new.tables.lists work.parts ≡ parts_fit self.old.tables.lists work.parts
+            (work : _) (parts : _) → result ≡ Some work → parts_fit self.new.tables.lists parts ≡ parts_fit self.old.tables.lists parts
         }
         ensures held {
             (work : _) → result ≡ Some work
@@ -204,13 +213,15 @@ impl Others {
     pub fn sent(&mut self, work: Work)
         requires fits { parts_fit self.old.tables.lists work.parts ≡ true }
         ensures then {
-            (before : _) → Lent work.parts before self.old → self.new.tables.lists ≡ after before.tables.lists work.parts
+            (before : _) (rows : _) (forks : _) → Lent rows before self.old → work.parts ≡ rows ++ fork_rows forks
+            → self.new.tables.lists ≡ after before.tables.lists work.parts
         }
         ensures copies { self.new.copies ≡ [] }
         ensures size { (slots : ℕ) → Sized self.old slots → Sized self.new slots }
         ensures knows {
-            (before : _) (engine : _) (parts : _) → Lent work.parts before self.old → Knows before engine
-            → work.parts ≡ all_rows engine parts → Sized before engine.memory.count → Knows self.new engine
+            (before : _) (engine : _) (parts : _) (forks : _) → Lent (all_rows engine parts) before self.old → Knows before engine
+            → work.parts ≡ all_rows engine parts ++ fork_rows forks → Idle engine forks → Sized before engine.memory.count
+            → Knows self.new engine
         }
     {
         for part in work.parts {
@@ -222,6 +233,43 @@ impl Others {
         }
         self.copies = Vec::new();
     }
+}
+
+/// Adds branches to the work of a pass. For the GPU each is one more part, in a slot of its own. Its pages are copied after all
+/// others, and before anything runs.
+#[total]
+pub fn add_branches(work: &mut Work, forks: &[Fork])
+    ensures { work.new ≡ with_forks work.old forks.now }
+{
+    for fork in forks {
+        work.copies.extend_from_copies(fork.copies.as_slice());
+        work.parts.push(rows_of_fork(fork));
+    }
+}
+
+/// These copies, and then those of the branches.
+#[total]
+fn with_theirs(copies: &[Copied], forks: &[Fork]) -> Vec<Copied>
+    ensures { result ≡ copies.now ++ copies_of forks.now }
+{
+    let mut all = Vec::new();
+    all.extend_from_copies(copies);
+    for fork in forks {
+        all.extend_from_copies(fork.copies.as_slice());
+    }
+    all
+}
+
+#[total]
+fn rows_of_fork(fork: &Fork) -> Rows
+    ensures { result ≡ rows_of_fork fork.now }
+{
+    let mut tables = Vec::new();
+    for table in fork.tables.as_slice() {
+        tables.push(copy(table.as_slice()));
+    }
+    let part = &fork.part;
+    Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
 }
 
 /// Whether there are all of these parts, and their slots.

@@ -95,8 +95,7 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 
 ## What an engine knows
 
-`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. Branches
-aren't in it yet.
+`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -113,9 +112,12 @@ Between two orders it does these things, in this order:
 3. Sends what is queued: `Unmap` and `Map`, `Forget`, `Reset`, `Restore`, `Replay`, `Cut`, `Keep`, `Sample`, `Ahead`.
 4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
    copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
-   writes again, whatever comes between: requests that come and go, or some layers of a long prompt.
+   writes again, whatever comes between: requests that come and go, or some layers of a long prompt. For a slot that
+   writes alone, `Follow` may ask the drafter once more.
 5. Then asks `step` what runs, with these drafts. If some answers have to follow a schema, `Mask` goes out first. Then
-   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
+   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them. A slot
+   that writes alone may also try [another token beside its drafts](drafts.md#a-pass-with-a-branch), with `Fork` before the
+   pass and `Join` after it, and `Experts` says where its rows went.
 
 Before a chunk of a long prompt it says which one comes next, with `Ahead`: the same prompt's, or after its last one the
 first chunk of the prompt that `order` would choose then. So the ranks' disks have the time of a whole pass to find what

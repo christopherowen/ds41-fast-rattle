@@ -78,14 +78,6 @@ less(lesser(ROWS, limits.rows), 0)
 =>
                 if whole && own != counts[index] && 0 < own {
 ----
-    if right < all && 0 < tokens.len() {
-=>
-    if right < own && 0 < tokens.len() {
-----
-+ ROW * (all - own);
-=>
-+ ROW * own;
-----
         self.turn = self.turn.wrapping_add(1);
 =>
         self.turn = self.turn.wrapping_add(2);
@@ -94,22 +86,9 @@ less(lesser(ROWS, limits.rows), 0)
 =>
         let whole = whole && asked.held <= 3;
 ----
-whole: few == count && !drawn(asked.temperature)
-=>
-whole: few == count
-----
-whole: few == count && !drawn(asked.temperature)
-=>
-whole: !drawn(asked.temperature)
-----
 (if number == 1 { 2 * all } else { 0 })
 =>
 (if number == 1 { all } else { 0 })
-----
-        self.plans = Vec::new();
-        let Answer
-=>
-        let Answer
 ----
             rows = less(rows, at_most(drafts.len(), DRAFTS));
 =>
@@ -135,12 +114,6 @@ mem::replace(&mut self.plans[0], no_plan())
 =>
         requests.push(Request::new(&[], Heat::Greedy, 1, 0));
 ----
-    if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
-        || !live(sure[0])
-=>
-    if count == 0 || count > DRAFTS as usize || sure.len() < count || seen.len() < count || others.len() < 2 * count
-        || !live(seen[0])
-----
     bits <= 0x7f80_0000 || bits == 0x8000_0000
 =>
     bits <= 0x7f80_0000
@@ -149,46 +122,321 @@ mem::replace(&mut self.plans[0], no_plan())
 =>
         all.push(if let Some(token) = other.token { token } else { 0 });
 ----
-false, worth, extra, lonely, tested)
+let is_wrong = right < all &&
 =>
-true, worth, extra, lonely, tested)
+let is_wrong = right < own &&
 ----
-false, worth, extra, lonely, tested)
+(0 < tokens.len() && won == 0)
 =>
-false, worth, 0, lonely, tested)
+(0 < tokens.len() && won != 0)
 ----
-false, worth, extra, lonely, tested)
++ ROW * (all - own) +
 =>
-false, worth, extra, tested, tested)
++ ROW * own +
 ----
-false, worth, extra, lonely, tested)
+const BRANCH_ROW: u32 = 1200;
 =>
-false, worth, extra, lonely, lonely)
+const BRANCH_ROW: u32 = 1700;
 ----
-    (plan.tree.depth, plan.time)
++ BRANCH_ROW * lesser(pass.beside, DRAFTS);
 =>
-    (plan.tree.depth, plan.time + extra)
++ BRANCH_ROW * lesser(pass.beside, 1);
 ----
-            if drawn(asked.temperature) {
+own, accepted, won, more, tokens);
 =>
-            if !drawn(asked.temperature) {
+own, accepted, 0, more, tokens);
 ----
-seen, others, asked.held == 1)
+let own = lesser(all, plan.own);
 =>
-seen, others, asked.held <= 2)
+let own = lesser(all, all);
 ----
-    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+whole: few == count && !drawn, tree: None
 =>
-    if 0 < plan.time && all >= plan.own && plan.drafts.len() == all as usize {
+whole: few == count, tree: None
 ----
-    if 0 < plan.time && all == plan.own && plan.drafts.len() == all as usize {
+whole: few == count && !drawn, tree: None
 =>
-    if 0 < plan.time && all == plan.own && all as usize <= plan.drafts.len() {
+whole: !drawn, tree: None
 ----
-        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+        self.plans = Vec::new();
+        self.tree = None;
+        self.opened = None;
+        let Answer
 =>
-        beside.earned.passed(accepted, plan.time, None);
+        self.tree = None;
+        self.opened = None;
+        let Answer
 ----
-        beside.earned.passed(at_most(tokens.len(), 64), plan.time, None);
+        self.tree = None;
+        self.opened = None;
+        let Answer
 =>
-        beside.earned.passed(at_most(tokens.len(), 64), more, None);
+        self.opened = None;
+        let Answer
+----
+        self.tree = None;
+        self.asked = None;
+=>
+        self.asked = None;
+----
+    if !live(sure[0]) {
+=>
+    if !live(seen[0]) {
+----
+Terms { free, worth:
+=>
+Terms { free: true, worth:
+----
+extra: extra_of(at), lonely, tested:
+=>
+extra: extra_of(at / 2), lonely, tested:
+----
+extra: extra_of(at), lonely, tested:
+=>
+extra: extra_of(at), lonely: free, tested:
+----
+&& count <= sure && count <= seen
+=>
+&& count <= sure && seen <= count
+----
+0 < count && count <= DRAFTS as usize
+=>
+count <= DRAFTS as usize
+----
+|| others.len() < 2 * count {
+=>
+|| others.len() < count {
+----
+flat(part(others, 0, 2 * count))
+=>
+flat(part(others, 0, count))
+----
+limbs::plain(drafts, sure, seen, others.as_slice()
+=>
+limbs::plain(drafts, seen, sure, others.as_slice()
+----
+        let Some(token) = one.token else {
+            return (tokens, chances);
+        };
+        tokens.push(token);
+=>
+        let token = if let Some(token) = one.token { token } else { 0 };
+        tokens.push(token);
+----
+if let Some(one) = one && let Some(other) = other { one == other }
+=>
+if let Some(one) = one && let Some(other) = other { one != other }
+----
+{ NONE } else { text[text.len() - 1] }
+=>
+{ NONE } else { text[0] }
+----
+token_in(others)) { 2 } else { 0 };
+=>
+token_in(others)) { 2 } else { 2 };
+----
+same_token(guesses[0].second, token_in(others))
+=>
+same_token(guesses[0].third, token_in(others))
+----
+guessed(drafts, seen, others).as_slice(), true);
+=>
+guessed(drafts, seen, others).as_slice(), false);
+----
+limbs::drawn(last, guesses, kept as usize, 
+=>
+limbs::drawn(last, guesses, count, 
+----
+(asked.held == 1, asked.temperature)
+=>
+(asked.held <= 2, asked.temperature)
+----
+    if drawn(temperature) {
+        by_chance(
+=>
+    if !drawn(temperature) {
+        by_chance(
+----
+(sample.top_k == 0 && 0x3f80_0000 <= sample.top_p
+=>
+(sample.top_k != 0 && 0x3f80_0000 <= sample.top_p
+----
+0x3f80_0000 <= sample.top_p && sample.top_p < 0x7f80_0000)
+=>
+0x3f80_0000 < sample.top_p && sample.top_p < 0x7f80_0000)
+----
+free: free && sided }
+=>
+free: free || sided }
+----
+{ 1 + at_most(side.after.len(), DRAFTS) }
+=>
+{ at_most(side.after.len(), DRAFTS) }
+----
+    all == plan.own && plan.drafts.len()
+=>
+    all >= plan.own && plan.drafts.len()
+----
+plan.drafts.len() == all as usize && beside
+=>
+plan.drafts.len() >= all as usize && beside
+----
+beside == rows_of(&tree.side)
+=>
+beside <= rows_of(&tree.side)
+----
+(pass.tokens.len(), right as usize + 1);
+=>
+(pass.tokens.len(), right as usize);
+----
+EXPERTS * (1 + pass.checked as usize);
+=>
+EXPERTS * (0 + pass.checked as usize);
+----
+part(read.as_slice(), mine, count - mine)
+=>
+part(read.as_slice(), 0, count - mine)
+----
+if pass.won { less(at_most(pass.tokens.len(), 64), right + 1) }
+=>
+if pass.won { less(at_most(pass.tokens.len(), 64), right) }
+----
+    if plan.lonely && 0 < tokens {
+=>
+    if plan.lonely || 0 < tokens {
+----
+        if is_copy(plan.source) && 0 < own {
+=>
+        if is_copy(plan.source) || 0 < own {
+----
+alone.drafted(own, accepted, at_most(tokens, 64), extra_of(at));
+=>
+alone.drafted(own, accepted, at_most(tokens, 64), extra_of(own));
+----
+miss.learn(at, known(chosen).as_slice(), right);
+=>
+miss.learn(right, known(chosen).as_slice(), at);
+----
+tree.time, tree.hoped);
+=>
+tree.time, None);
+----
+earned.passed(at_most(tokens, 64), 
+=>
+earned.passed(all, 
+----
+copied(part(drafts, 0, count as usize));
+=>
+copied(part(drafts, 0, drafts.len()));
+----
+if let Some(tree) = tree { tree.slot == slot }
+=>
+if let Some(tree) = tree { tree.slot != slot }
+----
+few == count && rows_of(&side) == 0 && !drawn
+=>
+few == count && rows_of(&side) <= 1 && !drawn
+----
+hoped: if drawn { Some(hoped) } else { None } });
+=>
+hoped: if drawn { None } else { Some(hoped) } });
+----
+Order::Follow { before: *before,
+=>
+Order::Follow { before: *wanted,
+----
+tokens.len() != wanted || seen.len() != wanted
+=>
+tokens.len() != wanted && seen.len() != wanted
+----
+        if tokens.len() != wanted {
+            return true;
+        }
+=>
+        if tokens.len() != wanted {
+            return false;
+        }
+----
+time, hoped: Some(hoped) });
+        true
+=>
+time, hoped: None });
+        true
+----
+if SLOTS <= writer.slot || writer.slot as usize != slot {
+=>
+if SLOTS < writer.slot || writer.slot as usize != slot {
+----
+if SLOTS <= writer.slot || writer.slot as usize != slot {
+=>
+if SLOTS <= writer.slot || (writer.slot as usize) < slot {
+----
+if plan.own as usize != ready || !fits(
+=>
+if (plan.own as usize) < ready || !fits(
+----
+if plan.own as usize != ready || !fits(
+=>
+if plan.own as usize == ready || !fits(
+----
+let tree = if is_of(&self.tree, place)
+=>
+let tree = if is_of(&self.tree, 0)
+----
+const AT_ONCE: usize = 8192;
+=>
+const AT_ONCE: usize = 8191;
+----
+        Some(tables) => tables,
+        None => Tables::new(),
+=>
+        Some(_) => Tables::new(),
+        None => Tables::new(),
+----
+    let end = beside.learnt + if left < AT_ONCE { left } else { AT_ONCE };
+=>
+    let end = if left < AT_ONCE { beside.learnt + left } else { AT_ONCE };
+----
+    tables.learn(part(text, 0, end), beside.learnt);
+=>
+    tables.learn(part(text, 0, end), 0);
+----
+    let certain = if end == text.len() { tables.drafts(text, DRAFTS as usize) } else { Vec::new() };
+=>
+    let certain = tables.drafts(part(text, 0, end), DRAFTS as usize);
+----
+    beside.learnt = end;
+=>
+
+----
+    beside.tables = Some(tables);
+=>
+
+----
+    request.tell(certain);
+=>
+    if certain.len() > 0 { request.tell(certain); }
+----
+    if writer.can && !drawn(writer.sample.temperature) {
+=>
+    if writer.can {
+----
+    if writer.can && !drawn(writer.sample.temperature) {
+=>
+    if !drawn(writer.sample.temperature) {
+----
+    if count == 0 { request.uncopied(depth) } else
+=>
+    if count == 0 { request.uncopied(depth / 2) } else
+----
+copied(part(request.certain(), 0, count as usize)),
+=>
+copied(part(request.certain(), 0, 8)),
+----
+        } else if !is_table(plan.source) || own == 0 {
+=>
+        } else {
+----
+        } else if !is_table(plan.source) || own == 0 {
+=>
+        } else if !is_table(plan.source) {

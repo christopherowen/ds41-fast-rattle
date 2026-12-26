@@ -412,9 +412,10 @@ a rank without memory for a picture, and none compared which quarter of the rows
 
 42 to 57 are bugs with masks. The unit tests find 53, and `real.sh` the others: most of them where it compares the launches
 with ds41-fast's, 46, 51 and 57 with `masked.py`, which looks at what ds41-fast can't be compared for, and 56 since the
-mover takes an order that it has to refuse. In the first run three got through. With 51, a graph for a pass with masks also chooses the tokens without them, and then they are chosen again. 56 and
-57 run a pass although a mask is for a row that gets no token. Now `masked.py` says that no such graph may choose, and
-`traced` gives four masks of that kind, after which nothing may run.
+mover takes an order that it has to refuse. In the first run three got through. With 51, a graph for a pass with masks also
+chooses the tokens without them, and then they are chosen again. 56 and 57 run a pass although a mask is for a row that gets
+no token. Now `masked.py` says that no such graph may choose, and `traced` gives four masks of that kind, after which nothing
+may run.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.

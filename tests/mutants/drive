@@ -283,3 +283,57 @@ return masked.len() <= 1 };
                 if !stepper.cancel(part.slot, false) {
 =>
                 if !stepper.cancel(part.slot + 1, false) {
+----
+        branches.push(Branch { slot: fork.part.slot, depth: fork.depth, length: number(rows_of(fork)) });
+=>
+        branches.push(Branch { slot: part.slot, depth: fork.depth, length: number(rows_of(fork)) });
+----
+    fork.part.drafts.len() + 1
+=>
+    fork.part.drafts.len()
+----
+    Order::Fork { slot: part.slot, base: part.from, branches }
+=>
+    Order::Fork { slot: part.slot, base: part.from + 1, branches }
+----
+        asked.push(Asked { prompt: 0, sample });
+=>
+        asked.push(Asked { prompt: asked[0].prompt, sample });
+----
+    if rest.len() > 0 {
+        return None;
+    }
+    Some((copied(own), forked))
+=>
+    if rest.len() > 0 {
+        return Some((copied(own), Vec::new()));
+    }
+    Some((copied(own), forked))
+----
+        rest = later;
+=>
+        rest = one;
+----
+    Some((copied(own), forked))
+=>
+    Some((copied(behind), forked))
+----
+        return (stepper, answers, won);
+=>
+        return (stepper, answers, None);
+----
+            ask_alike(&mut asked, forks);
+=>
+            ask_alike(&mut asked, &[]);
+----
+            let (winner, kept) = if let Some(won) = won { (Some(won.slot), won.kept) } else { (None, 0) };
+=>
+            let (winner, kept) = if let Some(won) = won { (Some(won.slot), 0) } else { (None, 0) };
+----
+            let (winner, kept) = if let Some(won) = won { (Some(won.slot), won.kept) } else { (None, 0) };
+=>
+            let (winner, kept) = if let Some(won) = won { (Some(part.slot), won.kept) } else { (None, 0) };
+----
+        self.settle(stepper.engine(), parts.as_slice(), forks, won);
+=>
+        self.settle(stepper.engine(), parts.as_slice(), forks, None);

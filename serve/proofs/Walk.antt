@@ -1,13 +1,12 @@
--- What a walk over drafts gives, without branches.
+-- What a walk over drafts gives.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Walk ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.accept.specs use Rest, Whole, ends, lacks, last, reason, unless, walked, why
-from Rattle.accept.types use End, Fault, Length, Reason, Step, Stop
+from Rattle.accept.specs use ends, lacks, last, other, walked, why
+from Rattle.accept.types use Branch, End, Fault, Length, Reason, Stop
 from Rattle.serve.crate.proofs.Lists use not-none, which
 from Rattle.serve.specs use is_bad
-from Rattle.serve.specs.Right use healthy
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, leb
 from native.List use length
@@ -16,19 +15,11 @@ from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub no-branch : {drafts : List ℕ} {given : List (Option ℕ)} {stop : Stop} {it : Step} → Whole drafts given [] stop it
-    → (it.tokens ≡ walked stop.end stop.left drafts given)
-      × (it.reason ≡ why (lacks stop.end stop.left drafts given) stop it.tokens)
-no-branch {drafts} {given} {stop} {it} (_, rest) =
-    let (is, so) = on ended rest in (is, so ∙ ap (why (lacks stop.end stop.left drafts given) stop) (sym is))
-  where
-    first : List ℕ
-    first = walked stop.end stop.left drafts given
-    ended : Option Reason
-    ended = why (lacks stop.end stop.left drafts given) stop first
-    on : (test : Option Reason) → Rest stop first ended (unless test None) it → (it.tokens ≡ first) × (it.reason ≡ ended)
-    on None (is, _, so) = (is, so)
-    on (Some _) (is, _, so) = (is, so)
+-- The branch that wins, by the numbers of the request.
+abbrev pub winner : (end : Option ℕ) → (left : ℕ) → (drafts : List ℕ) → (given : List (Option ℕ)) → List Branch → Option Branch
+winner end left drafts given branches =
+    let first = walked end left drafts given in
+    other (why (lacks end left drafts given) (record { end = end; left = left }) first) branches first
 
 pub walked-most : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
     → (length (walked end left drafts given) ≤ left) × (length (walked end left drafts given) ≤ length drafts + 1)
@@ -43,21 +34,6 @@ walked-most end (suc left) (draft ∷ drafts) (Some token ∷ given) =
         → (length (token ∷ cond test [] rest) ≤ suc left) × (length (token ∷ cond test [] rest) ≤ length (draft ∷ drafts) + 1)
     on true _ = (omega, omega)
     on false (few, fewer) = (omega only few, omega only fewer)
-
--- Each token comes from a row that has one.
-pub walked-healthy : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
-    → length (walked end left drafts given) ≤ healthy given
-walked-healthy _ zero _ _ = omega
-walked-healthy _ (suc _) _ [] = omega
-walked-healthy _ (suc _) _ (None ∷ _) = omega
-walked-healthy _ (suc _) [] (Some _ ∷ _) = omega
-walked-healthy end (suc left) (draft ∷ drafts) (Some token ∷ given) =
-    on (ends end token || not (eqb draft token)) (walked-healthy end left drafts given)
-  where
-    on : (test : Bool) {rest : List ℕ} → length rest ≤ healthy given
-        → length (token ∷ cond test [] rest) ≤ healthy (Some token ∷ given)
-    on true _ = omega
-    on false few = omega only few
 
 -- A walk that has all that it needs.
 pub walked-some : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → 0 < left

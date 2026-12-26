@@ -17,6 +17,7 @@
         self.drop_page(table);
         let to = self.add_page(table);
 =>
+        self.drop_page(0);
         let to = self.add_page(table);
 ----
                 self.holders[page as usize] = 1;
@@ -96,6 +97,7 @@
         self.pool.shrink(table, pages_for(entries));
         if entries % 64 == 0 {
 =>
+        self.pool.shrink(table, pages_for(entries) + 1);
         if entries % 64 == 0 {
 ----
         if entries % 64 == 0 {
@@ -213,12 +215,65 @@ self.pool.fork(to, from, whole, held)
 ----
         pages.push(page);
 =>
-        pages.insert(0, page);
+        pages.push(slab);
 ----
         inside.push(page);
 =>
-        inside.insert(0, page);
+        inside.push(slab);
 ----
 !self.backing.mapped[slab as usize] || self.in_use(slab) {
 =>
 !self.backing.mapped[slab as usize] {
+
+----
+if free < takes || free - takes < taken {
+=>
+if free < takes {
+----
+if free < takes || free - takes < taken {
+=>
+if free < taken {
+----
+(Vec::new(), Vec::new(), taken, 0);
+        while source < 4 {
+            let entries = entries_of(tokens, source);
+            let (held, wanted)
+=>
+(Vec::new(), Vec::new(), 0, 0);
+        while source < 4 {
+            let entries = entries_of(tokens, source);
+            let (held, wanted)
+----
+to: self.pool.spare(at) });
+=>
+to: self.pool.spare(at + 1) });
+----
+to: self.pool.spare(at) });
+=>
+to: self.pool.table(table)[whole] });
+----
+let count = (if held < wanted { wanted } else { held }) - whole;
+=>
+let count = wanted - whole;
+----
+tables.push(self.pool.lend(table, whole, at, count));
+=>
+tables.push(self.pool.lend(table, whole, taken, count));
+----
+tables.push(self.pool.lend(table, whole, at, count));
+=>
+tables.push(self.pool.lend(table, whole + 1, at, count - 1));
+----
+            at += count;
+
+=>
+            at += 1;
+
+----
+self.free[self.free.len() - (at + 1)]
+=>
+self.free[self.free.len() - (self.free.len() - at)]
+----
+pages.push(self.spare(at + next));
+=>
+pages.push(self.spare(at));

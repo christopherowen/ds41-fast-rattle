@@ -1,0 +1,534 @@
+-- Why branches can run beside everything else: which slots and pages they get, and that nobody else has these.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Forks ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Sound, is_parked, tokens_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use uses
+from Rattle.pool.specs.Cells use
+    Cells, Made, Reads, Rows, in-use, one-place, page_of, reads-beside, reads-carried
+from Rattle.pool.specs.Lending use inside-loan, lends, same-source
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, first_of, lent_copies, lent_of, lent_tables, spare
+from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Kept, Listed, entries_of, fork_takes, fork_takes_of, table_of
+from Rattle.pool.types use Copied, slots-Lent as Lent
+from Rattle.serve.crate.proofs.Exact use alone, more-entries, part-room, slot-room
+from Rattle.serve.crate.proofs.Lists use both, is-item, not-none, same-some, which
+from Rattle.serve.specs use IsPart, Planned, Sane, held_by, job_of, text_of
+from Rattle.serve.specs.Forks use
+    Apart_forks, Forked, IsFork, copies_of, first_token, fork_part, forks_for, forks_of, idle_before, in_slot, is_idle, is_none, is_tried,
+    loan_of, may_try, most_after, none_yet, taken_by, try_all, try_one, with_lent
+from Rattle.serve.specs.Right use Right, Touches, Writes, all_rows
+from Rattle.serve.types use Engine, Fork, Job, Part, Taking, Try
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length, length-append, length-take_of_le, take, take-append_of_le
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+take-front : {A : Type 0} (n : ℕ) (all : List A) (one : A) → n ≤ length all → take n (all ++ [ one ]) ≡ take n all
+take-front n all one few = take-append_of_le n all [ one ] few
+
+item-or-last : {A : Type 0} (all : List A) (new : A) (at : ℕ) {one : A} → get_elem? (all ++ [ new ]) at ≡ Some one
+    → (get_elem? all at ≡ Some one) ⊎ ((at ≡ length all) × (new ≡ one))
+item-or-last [] _ zero is = inr (refl, same-some is)
+item-or-last [] _ (suc _) never = absurd (grind only never)
+item-or-last (_ ∷ _) _ zero is = inl is
+item-or-last (_ ∷ rest) new (suc at) is = elim (item-or-last rest new at is) [
+  | inl there ↦ inl there
+  | inr (last, same) ↦ inr (ap suc last, same)
+]
+
+earlier-or : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+earlier-or a b = elim (which (ltb a b)) [ inl is ↦ inl (grind only is) | inr is ↦ inr (grind only is) ]
+
+not-true : {a : Bool} → not a ≡ true → a ≡ false
+not-true {a = true} never = absurd (cc only never)
+not-true {a = false} _ = refl
+
+-- ## Copies beside everybody
+
+clean-none : {tables : List (List ℕ)} → Clean tables []
+clean-none = record { from_held = λ _ none. absurd none; to_free = λ _ none. absurd none; once = λ _ _ none _ _. absurd none }
+
+-- Copies to free pages change nobody's rows.
+copies-right : {engine : Engine} {copies : List Copied} {model : _} {rows : Rows ℕ} {cells cells' : Cells ℕ}
+    → Sane engine.memory engine.texts engine.jobs
+    → Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity
+    → Kept engine.memory.slots.pool.tables engine.memory.slots.entries
+    → Clean engine.memory.slots.pool.tables copies → Made copies cells cells'
+    → Right model rows cells engine → Right model rows cells' engine
+copies-right {engine} {rows} {cells} {cells'} sane sound kept clean made right = record {
+  reads = λ slot inside.
+    let tables = engine.memory.slots.pool.tables in
+    let history = take (held_by slot engine) (text_of slot engine) in
+    let size : length history ≡ held_by slot engine = length-take_of_le _ (text_of slot engine) (sane.known slot inside) in
+    reads-beside {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = tables} slot history clean made
+      (λ _ _. refl) (subst (λ n. HasRoom n slot tables) (sym size) (slot-room sane sound kept slot inside)) (right.reads slot inside);
+  made = right.made;
+}
+
+-- ## Which free pages they have
+
+taken-more : (part : Part) (forks : List Fork) (new : Fork)
+    → taken_by part (forks ++ [ new ]) ≡ taken_by part forks + fork_takes part.from (all_rows new.part)
+taken-more _ [] _ = omega
+taken-more part (_ ∷ rest) new = omega only (taken-more part rest new)
+
+taken-less : (part : Part) (forks : List Fork) (at at' : ℕ) {fork : Fork} → get_elem? forks at ≡ Some fork → at < at'
+    → taken_by part (take at forks) + fork_takes part.from (all_rows fork.part) ≤ taken_by part (take at' forks)
+taken-less _ [] _ _ never _ = absurd (grind only never)
+taken-less _ _ _ zero _ below = absurd (omega only below)
+taken-less part (first ∷ rest) zero (suc at') is _ =
+    omega only (ap (λ (it : Fork). fork_takes part.from (all_rows it.part)) (same-some is))
+taken-less part (_ ∷ rest) (suc at) (suc at') is below = omega only (taken-less part rest at at' is (omega only below))
+
+mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
+    (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
+    (kept : Kept engine.memory.slots.pool.tables engine.memory.slots.entries)
+    (is-spare : Spare engine.memory.slots.pool.free engine.memory.slots.pool.tables)
+    {part : Part} (good : IsPart engine part) where
+  abbrev tables : List (List ℕ)
+  tables = engine.memory.slots.pool.tables
+
+  abbrev free : List ℕ
+  free = engine.memory.slots.pool.free
+
+  -- ## Each new branch
+
+  -- What there is after some tries.
+  pub record Fine (end : ℕ) (so_far : Taking) : Type 0 where
+    pub few : length so_far.forks ≤ 4
+    pub each : (at : ℕ) (fork : Fork) → get_elem? so_far.forks at ≡ Some fork → IsFork engine part so_far.forks at fork
+    pub differ : (at at' : ℕ) (fork fork' : Fork) → get_elem? so_far.forks at ≡ Some fork → get_elem? so_far.forks at' ≡ Some fork'
+        → at < at'
+        → (fork'.part.slot < fork.part.slot) × ((fork.depth ≡ fork'.depth) → first_token fork.part ≢ first_token fork'.part)
+    pub above : (at : ℕ) (fork : Fork) → get_elem? so_far.forks at ≡ Some fork → so_far.slot ≤ fork.part.slot
+    pub inside : so_far.slot ≤ engine.memory.count
+    pub counted : so_far.taken ≡ taken_by part so_far.forks
+
+  idle-facts : (slot : ℕ) {one : ℕ} → idle_before engine slot ≡ Some one → (one < slot) × (is_idle one engine ≡ true)
+  idle-facts zero never = absurd (grind only never)
+  idle-facts (suc slot) {one} is = on (idle-facts slot) (is_idle slot engine) refl is
+    where
+      on : (idle_before engine slot ≡ Some one → (one < slot) × (is_idle one engine ≡ true))
+          → (test : Bool) → is_idle slot engine ≡ test → cond test (Some slot) (idle_before engine slot) ≡ Some one
+          → (one < suc slot) × (is_idle one engine ≡ true)
+      on _ true idle found = let same : slot ≡ one = same-some found in
+          (omega only same, subst (λ it. is_idle it engine ≡ true) same idle)
+      on earlier false _ found = let (below, idle) = earlier found in (omega only below, idle)
+
+  nobody : (job : Option Job) → is_none job ≡ true → job ≡ None
+  nobody None _ = refl
+  nobody (Some _) never = absurd (cc only never)
+
+  untried : (depth token : ℕ) (forks : List Fork) → is_tried depth token forks ≡ false → (at : ℕ) (fork : Fork)
+      → get_elem? forks at ≡ Some fork → fork.depth ≡ depth → first_token fork.part ≢ token
+  untried _ _ [] _ _ _ never _ _ = absurd (grind only never)
+  untried depth token (first ∷ rest) none zero fork is same same' =
+      let here : first ≡ fork = same-some is in
+      absurd (grind only (none, ap (λ (it : Fork). it.depth) here ∙ same, ap (λ (it : Fork). first_token it.part) here ∙ same'))
+  untried depth token (first ∷ rest) none (suc at) fork is same same' =
+      untried depth token rest (later (eqb first.depth depth && eqb (first_token first.part) token) none) at fork is same same'
+    where
+      later : (test : Bool) {rest : Bool} → test || rest ≡ false → rest ≡ false
+      later true never = absurd (cc only never)
+      later false is = is
+
+  mod _ (end : ℕ) (is_end : (job : Job) → job_of part.slot engine ≡ Some job → job.end ≡ end) where
+    has-tables : (source : ℕ) → source < 4 → entries_of part.from source ≤ 64 * length (table_of part.slot source tables)
+    has-tables source few =
+        part-room sane sound kept {part = part} {n = part.from} good (omega only) source few
+
+    -- One more branch, with the pages that it got.
+    with-one : (so_far : Taking) (one : Try) (slot : ℕ) → Fine end so_far → may_try part so_far.forks one ≡ true
+        → length so_far.forks < 4 → idle_before engine so_far.slot ≡ Some slot → (lent : Option Lent)
+        → let mine = fork_part part end slot (length so_far.forks) one in
+          lent_of (record { tokens = part.from; room = all_rows mine; from = part.slot; taken = so_far.taken }) free tables ≡ lent
+        → Fine end (with_lent so_far mine one.depth (fork_takes part.from (all_rows mine)) lent)
+    with-one so_far _ _ fine _ _ _ None _ = fine
+    with-one so_far one slot fine may more idle (Some lent) is_lent =
+        let mine = fork_part part end slot (length so_far.forks) one in
+        let forks = so_far.forks in
+        let new : Fork = record { part = mine; depth = one.depth; tables = lent.tables; copies = lent.copies } in
+        let (deep, rest) = both {a = ltb one.depth (length part.drafts)} may in
+        let (shallow, rest') = both {a = ltb one.depth 8} rest in
+        let (another, fresh) = both {a = not (eqb one.token (get_or part.drafts one.depth 0))} rest' in
+        let (below, is_idle_slot) = idle-facts so_far.slot idle in
+        let (no_job, not_parked) = both {a = is_none (job_of slot engine)} is_idle_slot in
+        let loan : Loan = record { tokens = part.from; room = all_rows mine; from = part.slot; taken = so_far.taken } in
+        let (enough, is) = lent-is loan (leb (loan.taken + fork_takes loan.tokens loan.room) (length free)) refl is_lent in
+        let taken : so_far.taken ≡ taken_by part (take (length forks) (forks ++ [ new ])) =
+          fine.counted ∙ ap (taken_by part) (sym (take-front (length forks) forks new omega ∙ take-whole forks)) in
+        let is_new : IsFork engine part (forks ++ [ new ]) (length forks) new = record {
+          inside = omega only (below, fine.inside);
+          idle = (nobody (job_of slot engine) no_job, not-true not_parked);
+          after = (grind only deep, grind only shallow);
+          from = refl;
+          token = refl;
+          another = grind only (not-true another);
+          few = length-few (min (most_after (length forks)) (end - mine.from - 2)) (most_after (length forks)) one.drafts (omega);
+          fits = λ job is_job. omega only (is_end job is_job, room-left deep is_job,
+            length-few (min (most_after (length forks)) (end - mine.from - 2)) (end - mine.from - 2) one.drafts (omega));
+          lends = subst (λ taken. Lends (record { tokens = part.from; room = all_rows mine; from = part.slot; taken = taken }) free tables
+              (record { tables = lent.tables; copies = lent.copies })) taken
+            (subst (Lends loan free tables) is (lends loan is-spare has-tables enough));
+        } in
+        record {
+          few = omega only (length-append forks [ new ], more);
+          each = λ at fork is_there. elim (item-or-last forks new at is_there) [
+            | inl there ↦ still at fork (is-item new there).0 (fine.each at fork there)
+            | inr (last, same) ↦
+                subst (λ at. IsFork engine part (forks ++ [ new ]) at fork) (sym last)
+                  (subst (IsFork engine part (forks ++ [ new ]) (length forks)) same is_new)
+          ];
+          differ = λ at at' fork fork' is_there is_there' before. elim (item-or-last forks new at' is_there') [
+            | inl there' ↦ elim (item-or-last forks new at is_there) [
+                | inl there ↦ fine.differ at at' fork fork' there there' before
+                | inr (last, _) ↦ absurd (omega only (last, before, (is-item {all = forks} new there').0))
+              ]
+            | inr (last', same') ↦ elim (item-or-last forks new at is_there) [
+                | inl there ↦
+                    subst (λ (it : Fork). (it.part.slot < fork.part.slot) × ((fork.depth ≡ it.depth) → first_token fork.part ≢ first_token it.part)) same'
+                      (omega only (fine.above at fork there, below),
+                        λ same_depth. untried one.depth one.token forks (not-true fresh) at fork there same_depth)
+                | inr (last, _) ↦ absurd (omega only (last, last', before))
+              ]
+          ];
+          above = λ at fork is_there. elim (item-or-last forks new at is_there) [
+            | inl there ↦ omega only (fine.above at fork there, below)
+            | inr (_, same) ↦ omega only (ap (λ (it : Fork). it.part.slot) same)
+          ];
+          inside = omega only (fine.inside, below);
+          counted = ap (◌+ fork_takes part.from (all_rows mine)) fine.counted ∙ sym (taken-more part forks new);
+        }
+      where
+        lent-is : (loan : Loan) (test : Bool) → leb (loan.taken + fork_takes loan.tokens loan.room) (length free) ≡ test
+            → cond test (Some (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 })) None ≡ Some lent
+            → (loan.taken + fork_takes loan.tokens loan.room ≤ length free)
+              × (record { tables = lent_tables loan free tables 4; copies = lent_copies loan free tables 4 } ≡ lent)
+        lent-is loan true enough is = (grind only enough, same-some is)
+        lent-is loan false _ never = absurd (grind only never)
+        take-whole : (all : List Fork) → take (length all) all ≡ all
+        take-whole [] = refl
+        take-whole (first ∷ rest) = ap (λ those. first ∷ those) (take-whole rest)
+        length-few : (n most : ℕ) (all : List ℕ) → n ≤ most → length (take n all) ≤ most
+        length-few n most all few = omega only (native.List.length-take n all, few)
+        room-left : ltb one.depth (length part.drafts) ≡ true → {job : Job} → job_of part.slot engine ≡ Some job
+            → part.from + length part.tokens + one.depth + 2 ≤ job.end
+        room-left deep {job} is_job =
+            let same : good.one ≡ job = same-some (sym good.is_job ∙ is_job) in
+            let deep' : one.depth < length part.drafts = grind only deep in
+            omega only (good.room, ap (λ (it : Job). it.end) same, deep')
+        still : (at : ℕ) (fork : Fork) {new : Fork} → at < length so_far.forks → IsFork engine part so_far.forks at fork
+            → IsFork engine part (so_far.forks ++ [ new ]) at fork
+        still at fork {new} inside is = record {
+          inside = is.inside; idle = is.idle; after = is.after; from = is.from; token = is.token; another = is.another; few = is.few;
+          fits = is.fits;
+          lends = subst (λ taken. Lends (record { tokens = part.from; room = all_rows fork.part; from = part.slot; taken = taken }) free tables
+              (record { tables = fork.tables; copies = fork.copies }))
+            (ap (taken_by part) (sym (take-front at so_far.forks new (omega only inside)))) is.lends;
+        }
+
+    one-fine : (so_far : Taking) (one : Try) → Fine end so_far → Fine end (try_one engine part end so_far one)
+    one-fine so_far one fine = on (ltb (length so_far.forks) 4 && may_try part so_far.forks one) refl
+      where
+        in-one : (found : Option ℕ) → idle_before engine so_far.slot ≡ found → length so_far.forks < 4
+            → may_try part so_far.forks one ≡ true → Fine end (in_slot engine part end so_far one found)
+        in-one None _ _ _ = fine
+        in-one (Some slot) idle more may = with-one so_far one slot fine may more idle _ refl
+        on : (test : Bool) → ltb (length so_far.forks) 4 && may_try part so_far.forks one ≡ test
+            → Fine end (cond test (in_slot engine part end so_far one (idle_before engine so_far.slot)) so_far)
+        on false _ = fine
+        on true is =
+            let (more, may) = both {a = ltb (length so_far.forks) 4} is in
+            in-one (idle_before engine so_far.slot) refl (grind only more) may
+
+    all-fine : (so_far : Taking) (others : List Try) → Fine end so_far → Fine end (try_all engine part end so_far others)
+    all-fine _ [] fine = fine
+    all-fine so_far (one ∷ rest) fine = all-fine (try_one engine part end so_far one) rest (one-fine so_far one fine)
+
+    pub nothing-yet : Fine end (none_yet engine)
+    nothing-yet = record {
+      few = omega; each = λ _ _ never. absurd (grind only never); differ = λ _ _ _ _ never _ _. absurd (grind only never);
+      above = λ _ _ never. absurd (grind only never); inside = omega; counted = refl;
+    }
+
+  -- ## Where their pages are
+
+  mod _ {forks : List Fork} (all : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork) where
+    abbrev whole : ℕ → ℕ
+    whole source = entries_of part.from source / 64
+
+    -- A page of a branch is the slot's own one, or a free one.
+    record Free_page (at : ℕ) (fork : Fork) (source i : ℕ) : Type 0 where
+      pub late : whole source ≤ i / 64
+      pub inside : i / 64 - whole source < fork_takes_of part.from (all_rows fork.part) source
+      pub few : first_of (loan_of part forks at fork) source + (i / 64 - whole source) < length free
+      pub is : page_of fork.tables 0 source i
+          ≡ spare free (first_of (loan_of part forks at fork) source + (i / 64 - whole source))
+
+    where-it-is : (at : ℕ) (fork : Fork) (source i : ℕ) → get_elem? forks at ≡ Some fork → Touches fork.part source i
+        → ((i / 64 < whole source) × (page_of fork.tables 0 source i ≡ page_of tables part.slot source i)) ⊎ Free_page at fork source i
+    where-it-is at fork source i is (few, small) =
+        let lent = (all at fork is).lends in
+        let loan = loan_of part forks at fork in
+        elim (earlier-or (i / 64) (whole source)) [
+          | inl early ↦ inl (early, lent.shared source (i / 64) few early)
+          | inr late ↦
+              let (inside, same) = lent.fresh source (i / 64) few late (omega only (small, lent.has_room.0 source few)) in
+              inr (record {
+                late = late; inside = inside; is = same;
+                few = omega only (inside, lent.enough, inside-loan loan source few);
+              })
+        ]
+
+    not-held : (at : ℕ) (fork : Fork) (source i : ℕ) → Free_page at fork source i → uses (page_of fork.tables 0 source i) tables ≡ 0
+    not-held at fork source i page =
+        ap (λ it. uses it tables) page.is
+          ∙ is-spare.unused (first_of (loan_of part forks at fork) source + (i / 64 - whole source)) page.few
+
+    held-there : (source i : ℕ) → source < 4 → i < 64 * length (table_of part.slot source tables)
+        → 0 < uses (page_of tables part.slot source i) tables
+    held-there source i few small = in-use tables (4 * part.slot + source) (i / 64) (omega only small)
+
+    -- What a branch writes is on a free page.
+    writes-free : (at : ℕ) (fork : Fork) (source i : ℕ) → get_elem? forks at ≡ Some fork → Writes fork.part source i
+        → Free_page at fork source i
+    writes-free at fork source i is (few, late, small) = elim (where-it-is at fork source i is (few, small)) [
+      | inl (early, _) ↦
+          absurd (omega only (early, late, more-entries {a = part.from} {b = fork.part.from} source (omega only (all at fork is).from)))
+      | inr page ↦ page
+    ]
+
+    pub apart-forks : Apart_forks tables part forks
+    apart-forks = record {
+      clear = λ at fork source source' i i' is same_page same_entry.
+        (λ writes (few', small').
+            let page = writes-free at fork source i is writes in
+            omega only (not-held at fork source i page, ap (λ it. uses it tables) same_page,
+              held-there source' i' few' (omega only (small', part-room sane sound kept {part = part} {n = all_rows part} good omega source' few'))),
+          λ (few, small) writes.
+            let (few', _, small') = writes in
+            let room' = part-room sane sound kept {part = part} {n = all_rows part} good omega source' few' in
+            elim (where-it-is at fork source i is (few, small)) [
+              | inl (early, same) ↦
+                  let fits : i < 64 * length (table_of part.slot source tables) =
+                    omega only (early, part-room sane sound kept {part = part} {n = part.from} good omega source few) in
+                  let (_, same_source, same_i) = alone sane sound kept {part = part} part.slot source' source i' i good writes few fits
+                    (sym same_page ∙ same) (sym same_entry) in
+                  let (_, late, _) = writes in
+                  omega only (early, late, same_i, ap (entries_of part.from) same_source)
+              | inr page ↦
+                  omega only (not-held at fork source i page, ap (λ it. uses it tables) same_page,
+                    held-there source' i' few' (omega only (small', room')))
+            ]);
+      apart = λ at at' fork fork' source source' i i' is is' writes touches same_page same_entry.
+        let page = writes-free at fork source i is writes in
+        let (few, _, _) = writes in
+        let (few', small') = touches in
+        elim (where-it-is at' fork' source' i' is' touches) [
+          | inl (early, same) ↦
+              absurd (omega only (not-held at fork source i page, ap (λ it. uses it tables) (same_page ∙ same),
+                held-there source' i' few' (omega only (early, part-room sane sound kept {part = part} {n = part.from} good omega source' few'))))
+          | inr page' ↦
+              let loan = loan_of part forks at fork in
+              let loan' = loan_of part forks at' fork' in
+              let here = first_of loan source + (i / 64 - whole source) in
+              let there = first_of loan' source' + (i' / 64 - whole source') in
+              let same : here ≡ there = is-spare.once here there page.few page'.few (sym page.is ∙ same_page ∙ page'.is) in
+              let end = inside-loan loan source few in
+              let end' = inside-loan loan' source' few' in
+              elim (same_or_not at at') [
+                | inl same_fork ↦
+                    let is_one : fork ≡ fork' = same-some (sym is ∙ ap (get_elem? forks) same_fork ∙ is') in
+                    let is_loan : loan ≡ loan' = ap (λ n. loan_of part forks n fork) same_fork ∙ ap (loan_of part forks at') is_one in
+                    let (same_source, same_k) = same-source loan source source' (i / 64 - whole source) (i' / 64 - whole source') page.inside
+                      (subst (λ (it : Fork). i' / 64 - whole source' < fork_takes_of part.from (all_rows it.part) source') (sym is_one) page'.inside)
+                      (same ∙ ap (λ (it : Loan). first_of it source' + (i' / 64 - whole source')) (sym is_loan)) in
+                    (same_fork, same_source,
+                      omega only (same_k, ap whole same_source, page.late, page'.late, same_entry))
+                | inr differs ↦ elim (earlier-or at at') [
+                  | inl before ↦ absurd (omega only (same, end, page.inside, taken-less part forks at at' is before))
+                  | inr after ↦ absurd (omega only (same, end', page'.inside, taken-less part forks at' at is' (omega only (after, differs))))
+                ]
+              ]
+        ];
+    }
+
+    -- ## The copies before the pass
+
+    in-all : {copy : Copied} (forks : List Fork) (at : ℕ) {fork : Fork} → get_elem? forks at ≡ Some fork → Listed copy fork.copies
+        → Listed copy (copies_of forks)
+    in-all [] _ never _ = absurd (grind only never)
+    in-all {copy} (first ∷ rest) zero is listed =
+        in-first first.copies (copies_of rest) (subst (λ (it : Fork). Listed copy it.copies) (sym (same-some is)) listed)
+      where
+        in-first : (a b : List Copied) → Listed copy a → Listed copy (a ++ b)
+        in-first [] _ none = absurd none
+        in-first (_ ∷ _) _ (inl here) = inl here
+        in-first (_ ∷ a) b (inr there) = inr (in-first a b there)
+    in-all {copy} (first ∷ rest) (suc at) is listed = in-rest first.copies (in-all rest at is listed)
+      where
+        in-rest : (a : List Copied) {b : List Copied} → Listed copy b → Listed copy (a ++ b)
+        in-rest [] there = there
+        in-rest (_ ∷ a) there = inr (in-rest a there)
+
+    whose : {copy : Copied} (forks : List Fork) → Listed copy (copies_of forks)
+        → (at : ℕ) × (fork : Fork) × (get_elem? forks at ≡ Some fork) × Listed copy fork.copies
+    whose [] none = absurd none
+    whose {copy} (first ∷ rest) listed = elim (either-one first.copies listed) [
+      | inl here ↦ (0, first, refl, here)
+      | inr there ↦ let (at, fork, is, listed') = whose rest there in (suc at, fork, is, listed')
+    ]
+      where
+        either-one : (a : List Copied) {b : List Copied} → Listed copy (a ++ b) → Listed copy a ⊎ Listed copy b
+        either-one [] there = inr there
+        either-one (_ ∷ _) (inl here) = inl (inl here)
+        either-one (_ ∷ a) (inr there) = elim (either-one a there) [ inl left ↦ inl (inr left) | inr right ↦ inr right ]
+
+    clean-all : Clean tables (copies_of forks)
+    clean-all = record {
+      from_held = λ copy listed. let (at, fork, is, here) = whose forks listed in (all at fork is).lends.clean.from_held copy here;
+      to_free = λ copy listed. let (at, fork, is, here) = whose forks listed in (all at fork is).lends.clean.to_free copy here;
+      once = λ one other listed listed' same.
+        let (at, fork, is, here) = whose forks listed in
+        let (at', fork', is', here') = whose forks listed' in
+        let lent = (all at fork is).lends in
+        let lent' = (all at' fork' is').lends in
+        let (k, from, to, target) = lent.targets one here in
+        let (k', from', to', target') = lent'.targets other here' in
+        let same_k : k ≡ k' = is-spare.once k k' (omega only (to, lent.enough)) (omega only (to', lent'.enough))
+          (sym target ∙ same ∙ target') in
+        elim (same_or_not at at') [
+          | inl same_fork ↦
+              let is_one : fork' ≡ fork = same-some (sym is' ∙ sym (ap (get_elem? forks) same_fork) ∙ is) in
+              lent.clean.once one other here (subst (λ (it : Fork). Listed other it.copies) is_one here') same
+          | inr differs ↦ elim (earlier-or at at') [
+            | inl before ↦ absurd (omega only (same_k, to, from', taken-less part forks at at' is before))
+            | inr after ↦ absurd (omega only (same_k, to', from, taken-less part forks at' at is' (omega only (after, differs))))
+          ]
+        ];
+    }
+
+    mod _ {model : _} {rows : Rows ℕ} {cells cells' : Cells ℕ} (right : Right model rows cells engine)
+        (made : Made (copies_of forks) cells cells') where
+      -- Nobody's rows change by the copies.
+      pub copied-right : Right model rows cells' engine
+      copied-right = copies-right sane sound kept clean-all made right
+
+      -- And each branch reads what its slot has.
+      pub fork-reads : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+          → Reads rows cells' fork.tables 0 (take part.from (text_of part.slot engine))
+      fork-reads at fork is =
+          let history = take part.from (text_of part.slot engine) in
+          let size : length history ≡ part.from = length-take_of_le part.from (text_of part.slot engine) (omega only good.fits) in
+          let lent = (all at fork is).lends in
+          reads-carried {rows = rows} {cells = cells} {cells' = cells'} {tables = tables} {tables' = fork.tables} 0 part.slot history clean-all made
+            (subst (λ n. Carries (copies_of forks) n 0 part.slot tables fork.tables) (sym size)
+              (λ source few i from to below was now. elim (lent.carries source few i from to below was now) [
+                | inl same ↦ inl same
+                | inr listed ↦ inr (in-all forks at is listed)
+              ]))
+            (subst (λ n. HasRoom n part.slot tables) (sym size) (part-room sane sound kept {part = part} {n = part.from} good omega))
+            (subst (λ n. HasRoom n 0 fork.tables) (sym size) lent.has_room.1)
+            (subst (λ n. Reads rows cells tables part.slot (take n (text_of part.slot engine))) (sym good.from)
+              (right.reads part.slot (sane.runs part.slot good.one good.is_job).inside))
+
+  -- ## What `branch` gives
+
+  pub forked : (others : List Try) → forks_of engine [ part ] others ≢ [] → Forked engine [ part ] (forks_of engine [ part ] others)
+  forked others = on (job_of part.slot engine) refl
+    where
+      on : (job : Option Job) → job_of part.slot engine ≡ job → forks_for engine part others job ≢ []
+          → Forked engine [ part ] (forks_for engine part others job)
+      on None _ some = absurd (some refl)
+      on (Some job) is_job some = by (eqb (length part.tokens) 1) refl some
+        where
+          by : (test : Bool) → eqb (length part.tokens) 1 ≡ test
+              → cond test (try_all engine part job.end (none_yet engine) others).forks [] ≢ []
+              → Forked engine [ part ] (cond test (try_all engine part job.end (none_yet engine) others).forks [])
+          by false _ some = absurd (some refl)
+          by true is_one _ =
+              let is_end = λ (other : Job) (is : job_of part.slot engine ≡ Some other). ap (λ (it : Job). it.end) (same-some (sym is ∙ is_job)) in
+              let fine = all-fine job.end is_end (none_yet engine) others (nothing-yet job.end is_end) in
+              record {
+                part = part; alone = refl; one_token = grind only is_one; few = fine.few; spare = is-spare; each = fine.each;
+                differ = fine.differ;
+              }
+
+  each-one : (others : List Try) (at : ℕ) (fork : Fork) → get_elem? (forks_of engine [ part ] others) at ≡ Some fork
+      → IsFork engine part (forks_of engine [ part ] others) at fork
+  each-one others at fork is =
+      let all = forked others (λ none. absurd (grind only (sym (ap (λ those. get_elem? those at) none) ∙ is))) in
+      first (sym all.alone) (all.each at fork is)
+    where
+      first : {one : Part} → [ one ] ≡ [ part ] → IsFork engine one (forks_of engine [ part ] others) at fork
+          → IsFork engine part (forks_of engine [ part ] others) at fork
+      first same = subst (λ it. IsFork engine it (forks_of engine [ part ] others) at fork) (grind only same)
+
+  pub apart-of : (others : List Try) → Apart_forks tables part (forks_of engine [ part ] others)
+  apart-of others = apart-forks {forks = forks_of engine [ part ] others} (each-one others)
+
+  pub right-of : (others : List Try) {model : _} {rows : Rows ℕ} {cells cells' : Cells ℕ} → Right model rows cells engine
+      → Made (copies_of (forks_of engine [ part ] others)) cells cells' → Right model rows cells' engine
+  right-of others right made = copied-right {forks = forks_of engine [ part ] others} (each-one others) right made
+
+pub each-of : {engine : Engine} {part : Part} {forks : List Fork} → Forked engine [ part ] forks → (at : ℕ) (fork : Fork)
+    → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork
+each-of {engine} {part} {forks} all at fork is =
+    subst (λ it. IsFork engine it forks at fork) (first (sym all.alone)) (all.each at fork is)
+  where
+    first : {one : Part} → [ one ] ≡ [ part ] → one ≡ part
+    first is = grind only is
+
+-- ## For any parts
+
+none-apart : {tables : List (List ℕ)} {part : Part} → Apart_forks tables part []
+none-apart = record {
+  clear = λ _ _ _ _ _ _ never. absurd (grind only never);
+  apart = λ _ _ _ _ _ _ _ _ never. absurd (grind only never);
+}
+
+mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
+    (sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity)
+    (kept : Kept engine.memory.slots.pool.tables engine.memory.slots.entries)
+    {parts : List Part} (plan : Planned engine parts) (others : List Try)
+    (is-spare : forks_of engine parts others ≢ [] → Spare engine.memory.slots.pool.free engine.memory.slots.pool.tables) where
+  its : {part : Part} → parts ≡ [ part ] → IsPart engine part
+  its {part} is = plan.each 0 part (ap (λ those. get_elem? those 0) is)
+
+  pub fits : forks_of engine parts others ≢ [] → Forked engine parts (forks_of engine parts others)
+  fits some = on parts refl some
+    where
+      on : (those : List Part) → parts ≡ those → forks_of engine those others ≢ [] → Forked engine those (forks_of engine those others)
+      on [] _ none = absurd (none refl)
+      on (part ∷ []) is any = forked sane sound kept (is-spare some) {part = part} (its is) others any
+      on (_ ∷ _ ∷ _) _ none = absurd (none refl)
+
+  pub beside : (part : Part) → parts ≡ [ part ] → Apart_forks engine.memory.slots.pool.tables part (forks_of engine parts others)
+  beside part is = on (forks_of engine parts others) refl
+    where
+      on : (forks : List Fork) → forks_of engine parts others ≡ forks
+          → Apart_forks engine.memory.slots.pool.tables part (forks_of engine parts others)
+      on [] none = subst (Apart_forks engine.memory.slots.pool.tables part) (sym none) none-apart
+      on (_ ∷ _) some =
+          subst (λ those. Apart_forks engine.memory.slots.pool.tables part (forks_of engine those others)) (sym is)
+            (apart-of sane sound kept (is-spare (λ none. absurd (grind only (sym some ∙ none)))) {part = part} (its is) others)
+
+  pub stays-right : {model : _} {rows : Rows ℕ} {cells cells' : Cells ℕ} → Right model rows cells engine
+      → Made (copies_of (forks_of engine parts others)) cells cells' → Right model rows cells' engine
+  stays-right {model} {rows} {cells} {cells'} right = on parts refl (forks_of engine parts others) refl
+    where
+      on : (those : List Part) → parts ≡ those → (forks : List Fork) → forks_of engine parts others ≡ forks
+          → Made (copies_of (forks_of engine parts others)) cells cells' → Right model rows cells' engine
+      on _ _ [] none made = copies-right sane sound kept clean-none (subst (λ those. Made (copies_of those) cells cells') none made) right
+      on [] is (_ ∷ _) some _ = absurd (grind only (sym some ∙ ap (λ those. forks_of engine those others) is))
+      on (part ∷ []) is (_ ∷ _) some made =
+          right-of sane sound kept (is-spare (λ none. absurd (grind only (sym some ∙ none)))) {part = part} (its is) others right
+            (subst (λ those. Made (copies_of (forks_of engine those others)) cells cells') is made)
+      on (_ ∷ _ ∷ _) is (_ ∷ _) some _ = absurd (grind only (sym some ∙ ap (λ those. forks_of engine those others) is))

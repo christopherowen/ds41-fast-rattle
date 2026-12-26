@@ -4,7 +4,8 @@ pub mod Owed
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.lead.types use Others, Span
 from Rattle.pool.types use Copied
-from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.specs.Forks use copies_of
+from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.serve.specs use job_of
 from Rattle.share.specs use fits, four_of, is_other, work_words
 from Rattle.share.types use Rows, Work
@@ -12,7 +13,7 @@ from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use ltb
 from native.List use get_elem?, get_or, length, set
 from std.Bool use Bool, false, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
@@ -51,10 +52,33 @@ work_of copies engine span parts = record {
   parts = all_rows engine parts;
 }
 
--- The message for these parts. Nothing if one of them isn't there, or if it would be too long.
-abbrev pub message_of : Others → Engine → Span → List Part → (which : List ℕ) → Option (List ℕ)
-message_of others engine span parts which =
-    let work = work_of others.copies engine span (picked parts which) in
+-- A branch is one more part, with a slot and pages of its own.
+abbrev pub rows_of_fork : Fork → Rows
+rows_of_fork fork = record {
+  slot = fork.part.slot;
+  from = fork.part.from;
+  tokens = fork.part.tokens;
+  drafts = fork.part.drafts;
+  tables = fork.tables;
+}
+
+abbrev pub fork_rows : List Fork → List Rows
+fork_rows [] = []
+fork_rows (fork ∷ rest) = rows_of_fork fork ∷ fork_rows rest
+
+abbrev pub with_forks : Work → List Fork → Work
+with_forks work forks = record {
+  copies = work.copies ++ copies_of forks;
+  kind = work.kind;
+  from = work.from;
+  to = work.to;
+  parts = work.parts ++ fork_rows forks;
+}
+
+-- The message for these parts and branches. Nothing if a part isn't there, or if it would be too long.
+abbrev pub message_of : Others → Engine → Span → List Part → (which : List ℕ) → List Fork → Option (List ℕ)
+message_of others engine span parts which forks =
+    let work = with_forks (work_of others.copies engine span (picked parts which)) forks in
     cond (are_there engine.memory.count parts which && fits others.tables.lists work)
       (Some (work_words others.tables.lists work)) None
 
@@ -75,6 +99,10 @@ Sized others slots = (length others.tables.lists ≡ 4 * slots) × (length other
 abbrev pub marked : (known : List Bool) → List Rows → List Bool
 marked known [] = known
 marked known (part ∷ rest) = marked (set known part.slot true) rest
+
+-- Nobody runs in the slots of these branches.
+abbrev pub Idle : Engine → List Fork → Type 0
+Idle engine forks = (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → job_of fork.part.slot engine ≡ None
 
 -- Some tables of these parts' slots aren't there. All others are.
 pub record Lent (parts : List Rows) (before after : Others) : Type 0 where

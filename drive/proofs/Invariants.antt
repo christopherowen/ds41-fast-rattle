@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs use Asks, Blamed, TellsBelow, Whole, line_of, spans_in
+from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
@@ -18,6 +19,27 @@ from std.Path use ◌≡◌
 
 abbrev pub ahead-ahead {𝓁} : given.ahead-ahead-given {𝓁, _}
 ahead-ahead = record { loop-at = λ _. ⊤; loop-at-measure = λ now. now.to - now.at; }
+
+abbrev pub branching-has_idle {𝓁} : given.branching-has_idle-given {𝓁, _}
+branching-has_idle = record {
+  loop-slot = λ now. now.slot ≤ now.engine.now.memory.count;
+  loop-slot-measure = λ now. now.engine.memory.count - now.slot;
+}
+
+abbrev pub branching-apart {𝓁} : given.branching-apart-given {𝓁, _}
+branching-apart = record {
+  loop-fork = λ now. (length now.forked + length now.fork-iterator ≡ length now.forks.now)
+      × ((later : _) → Rows_of now.rest.now now.fork-iterator later → Rows_of now.behind.now now.forks.now (now.forked ++ later));
+}
+
+abbrev pub branching-branch_off {𝓁} : given.branching-branch_off-given {𝓁, _}
+branching-branch_off = record { loop-fork = λ now. now.branches ++ said_of now.fork-iterator ≡ said_of now.forks.now; }
+
+abbrev pub branching-ask_alike {𝓁} : given.branching-ask_alike-given {𝓁, _}
+branching-ask_alike = record {
+  loop-_one = λ now.
+    now.asked.old ++ alike now.args.asked.old now._one-iterator ≡ now.args.asked.old ++ alike now.args.asked.old now.forks.now;
+}
 
 abbrev pub books-impl-Books-new {𝓁} : given.books-impl-Books-new-given {𝓁, _}
 books-impl-Books-new = record {
@@ -253,7 +275,9 @@ abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
 writing-that_write = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.parts.now; }
 
 abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}
-books-impl-Books-land = record { loop-one = λ now. Right now.self.old.guesses; }
+books-impl-Books-land = record {
+  loop-one = λ now. Right now.self.old.guesses × (now.self.old.orders ≡ now.self-initial.old.orders);
+}
 
 -- ## Grammars
 

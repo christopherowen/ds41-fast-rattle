@@ -56,12 +56,6 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
     (grind (auto, whole, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), count, now, settings)
 
-pub books-impl-Books-pass-sent-requires-clause-fits : goal.books-impl-Books-pass-sent-requires-clause-fits-goal
-books-impl-Books-pass-sent-requires-clause-fits it =
-    let fits = it.work-work.ensures.fits it.in_ok-work.field-0 it.in_ok-work.is in
-    let was : parts_fit it.args.self.others.tables.lists it.in_ok-work.field-0.parts ≡ true = grind in
-    fits ∙ was
-
 pub books-impl-Books-pass-invariant_of-books : goal.books-impl-Books-pass-invariant_of-books-goal
 books-impl-Books-pass-invariant_of-books it =
     let lent = it.work-work.ensures.lent it.in_ok-work.field-0 it.in_ok-work.is in
@@ -71,25 +65,26 @@ books-impl-Books-pass-invariant_of-books it =
 
 pub books-impl-Books-land-tell-requires-clause-knows : goal.books-impl-Books-land-tell-requires-clause-knows-goal
 books-impl-Books-land-tell-requires-clause-knows it =
-    still-knows {others = it.args.self.old.others} {before = it.args.run.step.pass.engine} {after = it.take-stepper.result.0.inner.engine}
-      (passed it.take-stepper.ensures.passed) it.requires.knows
+    it.take-stepper.ensures.knows it.args.self.old.others it.requires.knows
 
 pub books-impl-Books-land-tidy-requires-clause-knows : goal.books-impl-Books-land-tidy-requires-clause-knows-goal
 books-impl-Books-land-tidy-requires-clause-knows it =
-    both {others = it.borrow-tell-3.new.others} {engine = it.borrow-tell.new.inner.engine} it.blame.ensures.others refl
+    both {others = it.borrow-tell-3.new.others} {engine = it.borrow-tell.new.inner.engine}
+      (it.blame.ensures.others ∙ ap (λ (books : Books). books.others) it.settle.ensures.rest) refl
       it.tell.ensures.knows
 
 pub books-impl-Books-land-returns-clause-knows : goal.books-impl-Books-land-returns-clause-knows-goal
 books-impl-Books-land-returns-clause-knows it stepper is =
-    let same : stepper ≡ it.if-len-gt0-2.stepper = grind only is in
-    let others : it.args.self.new.others ≡ it.if-len-gt0-2.self.others = grind only it.end-self in
-    elim it.if-len-gt0-2.branch [
+    let same : stepper ≡ it.if-len-gt0.stepper = grind only is in
+    let others : it.args.self.new.others ≡ it.if-len-gt0.self.others = grind only it.end-self in
+    elim it.if-len-gt0.branch [
       | inl way ↦
           both {others = way.borrow-tidy-then-len-gt0.new.others} {engine = way.borrow-tidy.new.inner.engine}
             (others ∙ ap (λ (books : Books). books.others) way.self-is)
             (ap (λ (stepper : Stepper). stepper.inner.engine) (same ∙ way.stepper-is)) way.tidy.ensures.knows
       | inr way ↦
           both {others = it.borrow-tell-3.new.others} {engine = it.borrow-tell.new.inner.engine}
-            (others ∙ ap (λ (books : Books). books.others) way.self-is ∙ it.blame.ensures.others)
+            (others ∙ ap (λ (books : Books). books.others) way.self-is ∙ it.blame.ensures.others
+              ∙ ap (λ (books : Books). books.others) it.settle.ensures.rest)
             (ap (λ (stepper : Stepper). stepper.inner.engine) (same ∙ way.stepper-is)) it.tell.ensures.knows
     ]

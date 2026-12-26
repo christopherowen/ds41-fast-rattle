@@ -10,8 +10,9 @@ from Rattle.chances.types use Heat
 from Rattle.drafts.specs use
     All_there, Each_few, Each_most, Inside, Whole, added, all_chances, block, chances_for, chances_from, count_of,
     deepest, depth_left, depth_of, depths, depths_from, drafting, drafts_of, equal_part, filled, flat, flat_all,
-    flat_one, greater, is_copy, is_drafter, lesser, matched_of, means_of, most_of, narrow, next_chance, next_source,
-    own_chance, own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy
+    flat_one, greater, is_drafter, is_ready, lesser, matched_of, means_of, most_of, narrow, next_chance, next_source,
+    own_chance, own_depth, picked, places_of, room_of, rows_of, source_of, sources_from, the_copy,
+    uncopied
 from Rattle.drafts.types use Limits, Request, Source
 from Rattle.habits.specs use
     best_of, cap_of, chance_at, chances_of, choose, is_better, part_of, takes_all, time_at, tokens_at
@@ -241,16 +242,24 @@ copy-few request most =
     one true false _ = grind only
     one false _ _ = omega only
 
+pub uncopied-few : (depth : ℕ) (request : Request) → count_of (uncopied depth request) ≤ depth
+uncopied-few depth request = one (ltb (lesser (length request.certain) depth) 4) (length request.certain) depth
+  where
+    one : (a : Bool) (long depth : ℕ)
+        → count_of (cond a (Source.Drafter depth) (Source.Table (lesser long depth))) ≤ depth
+    one true _ _ = omega only
+    one false _ _ = grind only
+
 pub source-few : (depth most : ℕ) (request : Request) → depth ≤ most
     → count_of (source_of depth most request) ≤ most
 source-few depth most request few =
     let count = choose request.copying (the_copy most request).count most request.at in
     let less : count ≤ most = omega only (choose-few request (the_copy most request).count most,
         copy-few request most) in
-    one (eqb depth 0) (eqb count 0) less few
+    one (eqb depth 0) (eqb count 0) less (omega only (few, uncopied-few depth request))
   where
-    one : (a b : Bool) {depth most count from matched : ℕ} → count ≤ most → depth ≤ most
-        → count_of (cond a Source.Nothing (cond b (Source.Drafter depth)
+    one : (a b : Bool) {other : Source} {most count from matched : ℕ} → count ≤ most → count_of other ≤ most
+        → count_of (cond a Source.Nothing (cond b other
             (Source.Copy (record { from = from; count = count; matched = matched; })))) ≤ most
     one true _ _ _ = omega only
     one false true _ less = less
@@ -438,6 +447,7 @@ deepest-few (source ∷ rest) (few, others) =
 flat-less : (most : ℕ) (source : Source) → count_of (flat_one most source) ≤ count_of source
 flat-less most Source.Nothing = omega only
 flat-less most (Source.Copy _) = omega only
+flat-less most (Source.Table _) = omega only
 flat-less most (Source.Drafter depth) = grind only
 
 pub flat-good : (places most : ℕ) (requests : List Request) (sources : List Source) → Inside places requests sources
@@ -552,7 +562,7 @@ copies-length copies part (suc count) =
 pub for-length : (request : Request) (source : Source) (wide : Bool) (seen sure : List ℕ) (from : ℕ)
     → length (chances_for request source wide seen sure from) ≡ 8
 for-length request source wide seen sure from =
-    pick (is_copy source && wide)
+    pick (is_ready source && wide)
       (filled-length
         (chances_of request.copying.copies.outcomes (part_of (matched_of source)) (lesser (count_of source) 8)) 0 8)
       (from-length source request.heat seen sure from 0 1073741824 8)
@@ -568,7 +578,7 @@ for-none request source wide seen sure from index after few =
     let copies = request.copying.copies.outcomes in
     let part = part_of (matched_of source) in
     let long = copies-length copies part (lesser (count_of source) 8) in
-    pick (is_copy source && wide)
+    pick (is_ready source && wide)
       (filled-none (chances_of copies part (lesser (count_of source) 8)) 0 8 index (grind only (long, after)) few)
       (from-none source request.heat seen sure from 0 1073741824 8 index (omega only after) few)
   where

@@ -1097,7 +1097,7 @@ class Whole(unittest.TestCase):
         self.at_once(16, 6)
         self.stop()
 
-    def at_once(self, clients, each=1):
+    def at_once(self, clients, each=1, **how):
         """So many clients, and each has so many requests."""
         failures, count = [], [0]
 
@@ -1107,7 +1107,7 @@ class Whole(unittest.TestCase):
                 kind, streams = dice.choice(['text', 'chat', 'message']), dice.random() < 0.5
                 thinks = kind != 'text' and dice.random() < 0.3
                 try:
-                    path, body, tokens, want = self.request(dice, kind, streams, thinks=thinks)
+                    path, body, tokens, want = self.request(dice, kind, streams, thinks=thinks, **how)
                     who = (f'client {number}, request {turn}, {kind}, stream {streams}, {len(tokens)} tokens and '
                            f'{len(want.tokens)} more')
                     self.check(self.patient(path, body, who), want, tokens, kind, streams, thinks)
@@ -1159,6 +1159,8 @@ class Whole(unittest.TestCase):
     def test_the_memory_stays_the_same(self):
         self.start()
         count, seen = max(1, int(os.environ.get('REQUESTS', 512)) // 64), [self.memory()]
+        # A greedy request has tables of 3.4 MiB for its drafts. No more than eight have them at once later.
+        self.at_once(8, prompt='one two three four', most=300, sampled=False)
         # Eight times the same requests, each time from eight clients. The first time is the one that needs new memory.
         for turn in range(8):
             self.at_once(8, count)

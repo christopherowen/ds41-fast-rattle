@@ -41,7 +41,7 @@ in the lines 4925 to 4955, and here in `forms`.
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `alone`: `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
-| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess` |
+| A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess`: `guesses` asks it, and `drafts` takes four tokens or more |
 | The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts`, but for the pages |
 | All slots at most as deep as fits a rectangle | 2706–2752 | on | limits of a pass | `drafts` |
 
@@ -59,8 +59,8 @@ in the lines 4925 to 4955, and here in `forms`.
 | A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | `eight` in `tree` |
 | The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | `misses` changes the chances |
 | Going on after the drafts from the text | 4215–4560, `propose_for_tail` | on for 1 or 2 requests, up to 4 tokens, but not after a tree that has a bound: a sampled one, or a greedy one with a branch or fewer drafts | text with the drafts | `alone`: `copies` finds it |
-| The same with other words, or from the tables of what followed what | 4473, `SkeletonSamIndex::extend_chain`, and 4490, `query_post_dspark_chain` | on where the text has no such place | as above | |
-| Whether a branch has its pages | 4588–4850 | on | free pages | `serve`, on the branch `engine-serve` |
+| The same with other words, or from the tables of what followed what | 4473, `SkeletonSamIndex::extend_chain`, and 4490, `query_post_dspark_chain` | on where the text has no such place | as above | left out, see below |
+| Whether a branch has a slot and its pages | 4588–4850 | on | free slots and pages | `drive` and `serve` |
 
 ## After the check
 
@@ -80,17 +80,19 @@ The package `guesses` holds what each request has learnt, and calls the others i
 loop has one `Guesses`, made with `Limits`: `places` is the length of the model, `rows` how many rows a pass may have,
 and `heads` for how many the mover gives chances.
 
-1. Before a pass in which slots write, `plan(writers, held)`. A `Writer` is a slot with its request's number, its
+1. Before a pass in which slots write, `plan(writers, held, free)`. A `Writer` is a slot with its request's number, its
    sampling, how many tokens may still come, whether it may draft now, and its whole text. `held` is how many requests
    the engine has, also those that wait: with one, its own rules decide, and with up to two, text may follow the
-   drafter's tokens. If there is an order, the mover gets it.
-2. `heard(answer)` with the answer to that order. If it is false, no slot has drafts.
+   drafter's tokens. `free` says that a slot that writes alone may have a branch. If there is an order, the mover gets it.
+2. `heard(answer)` with the answer to that order. If it is false, no slot has drafts. Then `follow()`: if it has an
+   order, `followed(answer)` gets the answer.
 3. `ready(writers)` has the drafts of each slot number, whenever the pass runs. It may be asked more than once, and
    the writers may be others than those of `plan`: a plan goes only with its own request, and only while the text is
    the same.
-4. After the pass, `ran(slot, id, checked, chosen, tokens, more)` for each slot that wrote, also for one without
-   drafts. `checked` is how many of its drafts were in the pass, which may be fewer if there weren't pages for all of
-   them.
+4. `side(writers, count)` has the branch that goes with them, if the slot has so many drafts in the pass.
+5. After the pass, `ran(slot, id, pass)` for each slot that wrote, also for one without drafts. The `Pass` says how many
+   of its drafts were checked, which may be fewer if there weren't pages for all of them, what the model chose, what the
+   request got, whether its branch won, and which experts the rows got.
 
 What happens inside, with several slots:
 
@@ -98,7 +100,7 @@ What happens inside, with several slots:
    text. So does one that wasn't among the writers of the last `plan`.
 2. `drafts::plan` says where each slot's drafts come from. If the drafter has something to do, that is the order.
 3. `drafts::cut` says from the drafter's numbers how many of them are checked. For a slot that writes alone it is
-   `alone::keep` if its tokens are drawn, and `tree::greedy` if they aren't, also while others wait.
+   `branch` if its tokens are drawn, and `tree::greedy` if they aren't, also while others wait.
 4. With up to two requests, `alone::go_on` lets up to four tokens of the text follow the drafter's. Two slots have 12
    rows together then. None follow the drafts of a slot that writes alone if they were drawn, or if some were left out.
 5. After the pass, `Request::learn` gets the drafts that came from its source. What followed them only counts as time:
@@ -110,14 +112,14 @@ With one request in the engine:
    greedy or has neither `top_p` nor `top_k`, and otherwise by the usual one.
 2. `misses` changes how likely the drafter's tokens are, and `alone::keep` leaves out the unlikely ones. Both need a
    sampled request, and both also work for a slot that writes alone while others wait.
-3. For a greedy request, `tree::greedy` says how many of the drafter's tokens are worth their time. What a microsecond
-   is worth comes from `earns`. This too works for a slot that writes alone while others wait.
+3. `tree::greedy` says for a greedy request how many of the drafter's tokens are worth their time, and whether another
+   token beside them is. For a sampled one `branch` does, which also looks at the experts of the tokens (`routes`). What
+   a microsecond is worth comes from `earns`. This too works for a slot that writes alone while others wait.
 4. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
    model chose after the first wrong draft. `earns` hears it if the pass was just what `tree` had chosen, with no text
    after the drafts and none of them left out later. The time that it hears is the plan's, and not a measured one.
 
-Branches aren't in it yet, so `tree` hears that there is no slot for one. Nor is the tree of a sampled request, that may
-have fewer drafts. [Below](#what-branches-need-from-the-loop) is what they need.
+[Below](#a-pass-with-a-branch) is how a branch runs.
 
 ## Between the drafter's answer and the pass
 
@@ -132,7 +134,8 @@ The test calls these functions of the original:
 | 3506 | `calibrate_tree_probs`: only makes 0 of what is no chance |
 | 3525 | `dual_conf_prefix_limit` |
 | 3764 | `sam_chain_k_limit`: no text follows the drafts of a sampled tree |
-| 3904–3925 | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8`, all as if there were no slot for a branch |
+| 3607–3868 | The planners of `ds41_c1_routing_tree.hpp` for a sampled slot, the question about a second token, and `should_choose_linear_k8` |
+| 3904–3930 | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8` |
 | 4038, 4081 | `accept_probability`, `copy_survival` |
 | 4111, 4116 | `draft_cost_scale` and `profiled_budget::plan` |
 | 4227, 4464 | `resolve_conc_b18_row_cap`, and `propose_for_tail` |
@@ -169,63 +172,67 @@ so "the same drafts" in the README is meant without them:
 
 | Lines | What | For whom | What it changes |
 |---|---|---|---|
-| 3607–3798 | The tree of a sampled slot | One slot that writes | A slot has as many drafts as the tree has levels, which may be fewer than stayed, and a branch |
-| 3815–3845 | `should_choose_linear_k8` | The same, with 8 drafts | All 8 are checked, and no branch |
-| 3908, 3930 | The branch of a greedy tree | One slot that writes | A branch, and maybe another depth with it |
 | 4473 | `SkeletonSamIndex::extend_chain` | A greedy slot alone, or two slots | More tokens after the drafter's, if the text has no such place |
 | 4490 | `query_post_dspark_chain` | The same | The same |
-| 4588–4830 | Whether the branches have a slot and pages | One slot that writes | Only branches |
 | 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | The masks, and only the drafts that the grammar allows (`Forms::fitting`) |
 
-## What branches need from the loop
+The first two stay out because they don't help. Both were run over seven texts, source code and documents with 145,000 places,
+with the original's own headers, and what they added was compared with how the text goes on:
 
-None of this is written yet. A branch tries another token in place of a draft. Only a slot that writes alone has any,
-and only without a copy or a grammar. The packages for the trees choose it, `Stepper::branch` finds a slot and pages
-for it, and the mover has the orders `Follow`, `Fork` and `Join`.
+- **`extend_chain`** looks for a place in the text that is like the end but for the names. It would have to know which
+  tokens are no names, brackets for instance, and nobody tells it. So any few tokens that differ from each other match any
+  others, and of the rows that it adds, 5 of 100 are right. That is
+  [entry 41](ds41-fast-bugs.md#41-other-names-match-everything) of the bugs.
+- **`query_post_dspark_chain`** asks the tables once more after the drafter's tokens. It has an answer at 443 of the 145,000
+  places, and never in made-up rows of JSON, SQL or Markdown. 36 of 100 rows are right.
 
-`guesses` would get two more questions, and one of its functions would hear more:
+Where the text itself goes on after the drafter's tokens, which is tried first, 30 to 53 of 100 rows are right.
 
-- `follow(&self) -> Option<Order>`, after `heard`: whether it is worth to know what comes after a second token.
-  `followed(&mut self, answer) -> bool` takes the answer. That is again `Drafts`, with `tokens` and `seen`.
-- `tries(&self, slot, id, free) -> Vec<Try>`, beside `ready`: the branches of this pass. `free` says whether a slot is
-  free. A tree may also have fewer drafts of its own than the plan without one, so with branches `ready` must know what
-  `tries` says.
-- `ran` also hears which branch won and how many rows the branches had, and, at a temperature above 0, the answer
-  `Experts`.
+`query_draft` is worth it where a copy was refused, since some before it failed. Of the rows that it gives there, 91 of 100
+were right in made-up rows of JSON, all in SQL, and 97 in a list of sentences that repeat. In code and documents it
+hardly ever answers.
 
-The loop would do this for a pass:
+## A pass with a branch
 
-1. `Draft`, and `heard` as now. If `follow` has an order, it goes to the mover right after that, before any other pass:
-   `stage` allows `Follow` only as long as the last `Draft` still stands.
-2. `ready`, and `Stepper::next` as now. If the pass has one part, and that part writes, `tries` goes to
-   `Stepper::branch`. It gives the forks that got a slot and pages, maybe none. Nothing has to be given back later.
-3. With forks, the order `Fork` with the slot, where its rows begin, and the branches. The pages that `Fork::copies`
-   names are copied before the pass, as those of any other pass. Then `Run`, with the parts of the forks behind the
-   slot's own. A pass with forks isn't cut into pieces.
-4. If the temperature is above 0, `Experts`, before anything else runs.
-5. `Stepper::take_branched` in place of `take`, with the tokens of the slot's rows and of each branch. It says who won.
-6. `Join` with the winner, or none, and how many of the winner's rows the slot keeps. It has to come after every `Fork`,
-   before anything else about these slots. With a winner it takes the place of `Shorten` for this slot. Without one the
-   slot's own drafts are still open, so `Shorten` comes right after it.
-7. `ran`, with the winner.
+A branch tries another token in place of a draft, and maybe some after it. Only a slot that writes alone has one, without
+a copy or a grammar, and at most one at a time. `guesses` chooses it, `Running::branch` finds a slot and pages for it, and
+`drive` runs the pass:
+
+1. `Draft`, and `heard`. If `follow` has an order, it goes to the mover right after that, before any other pass: `stage`
+   allows `Follow` only as long as the last `Draft` still stands.
+2. If a branch is wanted and all slots without a request still have what one left, the one that has waited longest is
+   given up (`make_room`). ds41-fast does the same with at most two requests (2839 to 2866), but before it knows if there
+   will be a branch.
+3. `ready`, and `Stepper::next`. If the pass has one part, that part writes, and all of its drafts are in it, `side` goes
+   to `Running::branch`. It gives a fork, or none if there is no slot or page. Nothing has to be given back later.
+4. `Fork` with the slot, where its rows begin, and the branch. The pages that `Fork::copies` names are copied before the
+   pass, as those of any other pass. Then `Run`, with the part of the fork behind the slot's own. A pass with a branch
+   isn't cut into pieces. The branch's tokens are drawn like those of its slot.
+5. For any slot that writes alone at a temperature above 0, `Experts`, before anything else runs. They are what `routes`
+   learns from.
+6. `Running::take_branched` in place of `take`, with the tokens of the slot's rows and of the branch. It says if it won.
+7. `Join` with the winner, or none, and how many of its rows the slot keeps. With a winner it takes the place of
+   `Shorten`. Without one the slot's own drafts are still open, so `Shorten` comes right after it.
+8. `ran`, with what became of the branch.
+
+It is proved that the mover hears of each branch as `serve` planned it (`said_of`), that its answer is split into the rows
+of the slot and those of each branch, with none left over (`Rows_of`), and that `Join` is the first order after the pass
+and names the branch that `serve` took, with the rows that stay (`joined` of `Books::land`). `step` proves that the
+request then has the tokens that the model gives one at a time.
 
 `Fork`, `Run` and what comes after it belong to one turn, and `prepare` only ends requests between turns. So nobody can
-cancel a request between `Fork` and `Join`, if `land` queues the `Join` before all its other orders. All ranks get the
-order `Fork`. In the message of the pass a fork is one more part, with its own slot and pages (`lead::add_branches` on
-the branch `engine-serve`), so `share` stays as it is.
+cancel a request between `Fork` and `Join`. All ranks get the order `Fork`. In the message of the pass a fork is one more
+part, with its own slot and pages (`lead::add_branches`), so `share` stays as it is.
 
-A fork needs a slot that is empty. Here each request that ends stays in its slot for the next one that begins alike. So
-once as many requests have ended as there are slots, there may be none. ds41-fast then gives up the oldest of these
-slots, if there are at most two requests (2839 to 2866). The loop has to do the same, or a server that has run for a
-while makes no more forks.
+No branch begins in the last 12 tokens of the longest text, 1,048,576: `stage` wants room for the longest pass and a
+branch.
 
 ## How the planners of the trees are called
 
 `tree` is for a greedy slot that writes alone, and `routes` and `branch` for one with a temperature above 0. Both take
-from `earns` what a microsecond is worth. `guess` gives drafts from tables. `tree` and `earns` are here. The other three
-are on the branch `host-trees`, since not all of their proofs are done.
+from `earns` what a microsecond is worth. `guesses` calls them.
 
-For each slot there is an `earns::Earned`, a `routes::Routes` and a `guess::Guess`, all new with each request.
+For each slot there is an `earns::Earned` and a `routes::Routes`, both new with each request.
 
 The tree of a greedy request is `tree::greedy(token, sure, seen, other, free, hurdle, extra, alone, tested)`, with the
 lists of `Drafts`. `hurdle` is `earned.worth()`, `extra` is `alone::extra_of` of the place, `tested` is
@@ -254,8 +261,14 @@ After a pass that gave the request a token:
 4. At a temperature above 0, `routes.learn(token, experts)` for each row that stays, in the order of the text: the last
    token's, those of the drafts that were right, and those of the branch if it won. `token` is what the row read, and
    `experts` the 24 of the answer `Experts`, without those that are 65535.
-5. `guess.learn(text, from)` with the text's new tokens, for a greedy request. The first call has the whole prompt. A
-   guess of at least four tokens takes the place of the drafter's, if there is no copy from the text.
+
+## How the tables are asked
+
+`guess` has the tables of one greedy request. In each `plan`, `guesses` lets them learn the text's new tokens, at most 8,192 at
+a time, and asks what follows once they know the whole text. A long prompt takes some passes until then, and none of them
+waits for it. The answer goes to `drafts` with `Request::tell`. Where no copy is worth it, four tokens or more take the
+place of the drafter's, and the source is `Table`. Each counts as 99 of 100 likely, like a copy for one or two requests.
+What becomes of them changes neither the score of the drafter nor that of the copies.
 
 ## What the planners read
 

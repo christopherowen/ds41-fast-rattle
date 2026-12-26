@@ -14,12 +14,17 @@ ghost {
 };
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
+ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
-    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Runs_on, Submitted, held_by,
-        job_of, nothing, nothing_wanted, part_of, text_of
+    from Rattle.serve.specs use Beside, Cancelled, Passed, Reaches_end, Refused, Restarted, Runs_on, Submitted, Took, held_by,
+        job_of, nothing, nothing_wanted, on_branch, part_of, text_of
+};
+ghost {
+    from Rattle.serve.specs.Forks use
+        Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, forks_of, won_of
 };
 ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
@@ -37,7 +42,7 @@ mod slabs;
 use admit::{Admitted, Start};
 use cut::{Chunk, Config, Pacer};
 use order::{Order, Shape};
-use serve::{Answer, Engine, Part, Want};
+use serve::{Answer, Engine, Fork, Part, Try, Want, Won};
 use std::vec::Vec;
 use turn::{hold_of, makes, others, stays, wishes, Hold, Soon, Waits};
 use weave::{Begun, Loop, Step};
@@ -596,13 +601,79 @@ impl Running {
     {
         let Running { step, waits, pacer, layer, owed, started, kind } = self;
         let mut pacer = pacer;
-        match kind {
-            Kind::Others => pacer.note_decode(us),
-            Kind::End(chunk, from) => pacer.note_piece(&chunk, from, None, us),
-            Kind::All => {}
-        }
+        learn(&mut pacer, kind, us);
         let (inner, answers) = step.take(given, keep);
         (Stepper { inner, waits, pacer, layer, owed, started }, answers)
+    }
+
+    /// Branches for this pass, as `Pass::branch`.
+    #[total]
+    pub fn branch(&self, others: &[Try]) -> Vec<Fork>
+        ensures is { result ≡ forks_of self.now.step.pass.engine self.now.step.pass.parts (cond self.now.step.ended [] others.now) }
+        ensures fit { result ≢ [] → Forked self.now.step.pass.engine self.now.step.pass.parts result }
+        ensures apart {
+            (part : _) → self.now.step.pass.parts ≡ [ part ] → Apart_forks self.now.step.pass.engine.memory.slots.pool.tables part result
+        }
+        ensures right {
+            (model : Model) (rows : Rows _) (before after : Cells _) → Right model rows before self.now.step.pass.engine
+            → Made (copies_of result) before after → Right model rows after self.now.step.pass.engine
+        }
+    {
+        self.step.branch(others)
+    }
+
+    /// Ends a pass with the branches that `branch` gave, as `Pass::take_branched`. It took so many microseconds.
+    #[total]
+    pub fn take_branched(
+        self, forks: &[Fork], given: &[Option<u32>], forked: &[Vec<Option<u32>>], keep: bool, us: u32,
+    ) -> (Stepper, Answer, Option<Won>)
+        requires fit { Forked self.step.pass.engine self.step.pass.parts forks.now }
+        requires all { length forked.now ≡ length forks.now }
+        ensures took {
+            (part : _) → self.step.pass.parts ≡ [ part ]
+            → let won = chosen (job_of part.slot self.step.pass.engine) part (text_of part.slot self.step.pass.engine) given.now
+                (branches_of 0 forks.now forked.now) in
+              Took keep (on_branch won part) (given_on won given.now) result.1 self.step.pass.engine result.0.inner.engine
+                × Beside part.slot self.step.pass.engine result.0.inner.engine × (result.2 ≡ won_of won result.1.reason result.1.tokens)
+        }
+        ensures backing { backing_of result.0.inner.engine ≡ backing_of self.step.pass.engine }
+        ensures nearer { left result.0.inner result.0.layer < left_before self.step.pass.engine }
+        ensures right {
+            (part : _) → self.step.pass.parts ≡ [ part ]
+            → (model : Model) (rows : Rows _) (before start ran after : Cells _) → Right model rows before self.step.pass.engine
+            → Made (copies_of forks.now) before start
+            → Ran_with model rows self.step.pass.engine.memory.slots.pool.tables part forks.now given.now forked.now start ran
+            → Joined self.step.pass.engine.memory.slots.pool.tables part forks.now result.2 ran after
+            → Right model rows after result.0.inner.engine
+                × (result.1.tokens ≡ run model (text_of part.slot self.step.pass.engine) (length result.1.tokens))
+        }
+        ensures begun {
+            (result.0.inner.begun ≡ self.step.begun)
+                × (part_from result.0.inner.begun result.0.inner.engine ≡ part_from self.step.begun self.step.pass.engine)
+        }
+        ensures rest {
+            (result.0.waits ≡ self.waits) × (result.0.layer ≡ self.layer) × (result.0.owed ≡ self.owed) × (result.0.started ≡ self.started)
+                × (result.0.pacer ≡ record self.pacer { costs = learned self.kind us self.pacer.costs })
+        }
+    {
+        let Running { step, waits, pacer, layer, owed, started, kind } = self;
+        let mut pacer = pacer;
+        learn(&mut pacer, kind, us);
+        let (inner, answer, won) = step.take_branched(forks, given, forked, keep);
+        (Stepper { inner, waits, pacer, layer, owed, started }, answer, won)
+    }
+}
+
+/// The pacer sees how long a pass took.
+#[total]
+fn learn(pacer: &mut Pacer, kind: Kind, us: u32)
+    requires { (chunk : _) (from : _) → kind ≡ Kind.End chunk from → from ≤ 20 }
+    ensures { pacer.new ≡ record pacer.old { costs = learned kind us pacer.old.costs } }
+{
+    match kind {
+        Kind::Others => pacer.note_decode(us),
+        Kind::End(chunk, from) => pacer.note_piece(&chunk, from, None, us),
+        Kind::All => {}
     }
 }
 

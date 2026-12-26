@@ -1,0 +1,143 @@
+//! The branches of a pass: another token in the place of a draft, for the slot that writes alone.
+//!
+//! `guesses` chooses them, and `serve` finds a slot and pages. The mover gets `Fork`, then the pass, and at last `Join`,
+//! before any other order about these slots.
+
+ghost { from native.List use get_elem?, length };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_in, said_of, winner_of };
+ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.lead.specs use Knows };
+ghost { from Rattle.serve.specs.Forks use Forked };
+ghost { from Rattle.serve.types use Answer };
+
+use crate::books::number;
+use orders::{Asked, Branch, Order, LONGEST};
+use serve::{Answer, Engine, Fork, Part, Won};
+use std::vec::Vec;
+use step::{Running, Stepper};
+
+/// No branch begins later in a text. `stage` wants room there for the rows of the longest pass and of a branch.
+pub const LAST: u32 = LONGEST - 12;
+
+/// Whether a slot has neither a request nor what a request has left.
+#[total]
+pub fn has_idle(engine: &Engine) -> bool {
+    let mut slot = 0;
+    while slot < engine.memory().count() {
+        if engine.job(slot).is_none() && !engine.memory().is_parked(slot) {
+            return true;
+        }
+        slot += 1;
+    }
+    false
+}
+
+/// The order that gives the branches the state of the slot. Its rows begin where those of the pass do.
+#[total]
+pub fn branch_off(part: &Part, forks: &[Fork]) -> Order
+    ensures { result ≡ Order.Fork part.now.slot part.now.from (said_of forks.now) }
+{
+    let mut branches = Vec::new();
+    for fork in forks {
+        branches.push(Branch { slot: fork.part.slot, depth: fork.depth, length: number(rows_of(fork)) });
+    }
+    Order::Fork { slot: part.slot, base: part.from, branches }
+}
+
+/// The rows of a branch: its token, and what may follow that.
+#[total]
+fn rows_of(fork: &Fork) -> usize
+    ensures { result ≡ rows_in fork.now }
+{
+    fork.part.drafts.len() + 1
+}
+
+/// The rows of all branches.
+#[total]
+pub fn all_rows(forks: &[Fork]) -> u32 {
+    let mut all: u32 = 0;
+    for fork in forks {
+        all = all.saturating_add(number(rows_of(fork)));
+    }
+    all
+}
+
+/// The mover draws the tokens of a branch as those of its slot.
+#[total]
+pub fn ask_alike(asked: &mut Vec<Asked>, forks: &[Fork])
+    ensures { asked.new ≡ asked.old ++ alike asked.old forks.now }
+{
+    if asked.len() == 0 {
+        return;
+    }
+    let sample = asked[0].sample;
+    for _one in forks {
+        asked.push(Asked { prompt: 0, sample });
+    }
+}
+
+/// What the model gave for the slot's own rows, and for those of each branch. Nothing if there are more or fewer.
+#[total]
+pub fn apart(tokens: &[Option<u32>], forks: &[Fork]) -> Option<(Vec<Option<u32>>, Vec<Vec<Option<u32>>>)>
+    ensures { (own : _) (forked : _) → result ≡ Some (own, forked) → length forked ≡ length forks.now }
+    ensures theirs {
+        (own : _) (forked : _) → result ≡ Some (own, forked)
+        → (rest : _) × (tokens.now ≡ own ++ rest) × Rows_of rest forks.now forked
+    }
+{
+    let theirs = all_rows(forks) as usize;
+    if tokens.len() < theirs {
+        return None;
+    }
+    let (own, behind) = tokens.split_at(tokens.len() - theirs);
+    let (mut rest, mut forked) = (behind, Vec::new());
+    for fork in forks {
+        let count = rows_of(fork);
+        if rest.len() < count {
+            return None;
+        }
+        let (one, later) = rest.split_at(count);
+        forked.push(copied(one));
+        rest = later;
+    }
+    if rest.len() > 0 {
+        return None;
+    }
+    Some((copied(own), forked))
+}
+
+#[total]
+fn copied(all: &[Option<u32>]) -> Vec<Option<u32>>
+    ensures { result ≡ all.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(all);
+    copy
+}
+
+/// What the requests of a turn get, and the branch that was taken, if any.
+#[total]
+pub fn take(
+    run: Running, given: &[Vec<Option<u32>>], forks: &[Fork], forked: &[Vec<Option<u32>>], us: u32,
+) -> (Stepper, Vec<Answer>, Option<Won>)
+    requires all { length given.now ≡ length run.step.pass.parts }
+    requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
+    requires each { length forked.now ≡ length forks.now }
+    ensures size { result.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count }
+    ensures knows { (others : _) → Knows others run.step.pass.engine → Knows others result.0.inner.engine }
+    ensures won {
+        (part : _) (own : _) → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ]
+        → (answer : Answer) × (result.1 ≡ [ answer ])
+            × (result.2 ≡ winner_of run.step.pass.engine part forks.now own forked.now answer.reason answer.tokens)
+    }
+{
+    if forks.len() > 0 && let [own] = given {
+        let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, true, us);
+        let mut answers = Vec::new();
+        answers.push(answer);
+        return (stepper, answers, won);
+    }
+    let (stepper, answers) = run.take(given, true, us);
+    (stepper, answers, None)
+}

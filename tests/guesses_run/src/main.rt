@@ -2,17 +2,20 @@
 //!
 //! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
 //! 0 begins again, and has the limits. 1 gives a slot a text, 2 lets its text go on. 3 is `plan` with how many requests
-//! there are and the writers, and the answer to its order: the lists `tokens`, `sure`, `seen` and `others`. The output
-//! has the order, and whether the answer fits. 4 is `ready` with the writers, and the output has the drafts of each
-//! slot. 5 is `ran`. A writer is its slot, its number, the temperature, `top_p`, `top_k`, how many tokens may come, and
-//! whether it may draft.
+//! there are, whether there is a slot for a branch, and the writers, and the answer to its order: the lists `tokens`,
+//! `sure`, `seen`, `others` and `after`. The output has the order, and whether the answer fits. Then there is 1 and what
+//! `follow` asks, or 0. If the next word is 1, `followed` hears the lists after it, `tokens` and `seen`, and the output
+//! has whether they fit. 4 is `ready` with the writers, and `side` as if so many drafts at most were in the pass. The
+//! output has the drafts of each slot, and the branch. 5 is `ran`. A writer is its slot, its number, the temperature,
+//! `top_p`, `top_k`, how many tokens may come, and whether it may draft.
 
 #![targets("x86_64-linux")]
 
 ghost { from Rattle.guesses.specs use Right };
 
 use drafts::Limits;
-use guesses::{Guesses, Writer};
+use guesses::{Guesses, Pass, Writer};
+use limbs::Side;
 use orders::{Answer, Likely, Order, Sample};
 use std::io;
 use std::vec::Vec;
@@ -42,32 +45,74 @@ fn main() -> u8 {
             texts[slot].extend_from_copies(list(&input, &mut at).as_slice());
         } else if command == 3 {
             let held = next(&input, &mut at);
-            let order = guesses.plan(writers(&input, &mut at, &texts).as_slice(), held);
+            let free = next(&input, &mut at) == 1;
+            let order = guesses.plan(writers(&input, &mut at, &texts).as_slice(), held, free);
             put_order(&mut output, &order);
             let answer = Answer::Drafts {
                 tokens: options(&input, &mut at),
                 sure: list(&input, &mut at),
                 seen: list(&input, &mut at),
                 others: likely(&input, &mut at),
-                after: Vec::new(),
+                after: likely(&input, &mut at),
             };
             put(&mut output, if order.is_some() { guesses.heard(&answer) as u32 } else { 1 });
+            follow(&input, &mut at, &mut guesses, &mut output);
         } else if command == 4 {
-            let ready = guesses.ready(writers(&input, &mut at, &texts).as_slice());
+            let writers = writers(&input, &mut at, &texts);
+            let most = next(&input, &mut at) as usize;
+            let ready = guesses.ready(writers.as_slice());
+            let mut count = 0;
             for drafts in ready.as_slice() {
+                count = if count < drafts.len() { drafts.len() } else { count };
                 put(&mut output, (drafts.len() % 4_294_967_296) as u32);
                 for &draft in drafts.as_slice() {
                     put(&mut output, draft);
                 }
             }
+            put_side(&mut output, &guesses.side(writers.as_slice(), if count < most { count } else { most }));
         } else {
             let (slot, id) = (next(&input, &mut at), next(&input, &mut at) as u64);
             let (checked, more) = (next(&input, &mut at), next(&input, &mut at));
-            let (chosen, tokens) = (options(&input, &mut at), list(&input, &mut at));
-            guesses.ran(slot, id, checked, chosen.as_slice(), tokens.as_slice(), more);
+            let (beside, won) = (next(&input, &mut at), next(&input, &mut at) == 1);
+            let (chosen, tokens, experts) =
+                (options(&input, &mut at), list(&input, &mut at), options(&input, &mut at));
+            let (chosen, tokens, experts) = (chosen.as_slice(), tokens.as_slice(), experts.as_slice());
+            guesses.ran(slot, id, Pass { checked, chosen, tokens, beside, won, experts, more });
         }
     }
     write_output(output.as_slice())
+}
+
+fn follow(input: &Vec<u8>, at: &mut usize, guesses: &mut Guesses, output: &mut Vec<u8>)
+    requires { Right guesses.old }
+    ensures right { Right guesses.new }
+{
+    if let Some(Order::Follow { before, token, wanted }) = guesses.follow() {
+        put(output, 1);
+        put(output, before);
+        put(output, token);
+        put(output, wanted);
+    } else {
+        put(output, 0);
+    }
+    if next(input, at) == 1 {
+        let (tokens, sure, seen) = (options(input, at), Vec::new(), list(input, at));
+        let answer = Answer::Drafts { tokens, sure, seen, others: Vec::new(), after: Vec::new() };
+        put(output, guesses.followed(&answer) as u32);
+    }
+}
+
+fn put_side(output: &mut Vec<u8>, side: &Option<Side>) {
+    let Some(side) = side else {
+        put(output, 0);
+        return;
+    };
+    put(output, (side.after.len() % 1_000_000) as u32 + 1);
+    put(output, side.before);
+    put(output, side.token);
+    for &token in side.after.as_slice() {
+        put(output, token);
+    }
 }
 
 fn no_texts() -> Vec<Vec<u32>>

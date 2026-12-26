@@ -10,18 +10,19 @@ ghost { from Rattle.lead.specs use Knows, Sized };
 ghost { from Rattle.share.specs use four_of };
 ghost { from native.List use length };
 
-use lead::{Others, Span};
-use serve::{Engine, Part};
+use lead::{add_branches, Others, Span};
+use serve::{Engine, Fork, Part};
 use share::table_of;
 use std::vec::Vec;
 
-/// The message with all that a rank needs to run these parts.
-pub fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Vec<u32>> {
+/// The message with all that a rank needs to run these parts and branches.
+pub fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Option<Vec<u32>> {
     if !are_known(others, engine) {
         return None;
     }
-    let words = others.message(engine, span, parts, which)?;
-    let work = others.work(engine, span, parts, which)?;
+    let words = others.message(engine, span, parts, which, forks)?;
+    let mut work = others.work(engine, span, parts, which)?;
+    add_branches(&mut work, forks);
     others.sent(work);
     Some(words)
 }

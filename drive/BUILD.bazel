@@ -15,6 +15,7 @@ rattle_library(
         "//guesses",
         "//images",
         "//lead",
+        "//limbs",
         "//order",
         "//orders",
         "//pool",

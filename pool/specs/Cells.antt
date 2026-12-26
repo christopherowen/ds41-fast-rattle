@@ -64,7 +64,7 @@ in-use [] _ _ below = absurd (omega only below)
 in-use (one ∷ _) zero k below = omega only (counted one k below)
 in-use (_ ∷ rest) (suc table) k below = omega only (in-use rest table k below)
 
-once-in : (page : ℕ) (list : List ℕ) (k k' : ℕ) → count page list ≤ 1 → k < length list → k' < length list
+pub once-in : (page : ℕ) (list : List ℕ) (k k' : ℕ) → count page list ≤ 1 → k < length list → k' < length list
     → get_or list k 0 ≡ page → get_or list k' 0 ≡ page → k ≡ k'
 once-in _ [] _ _ _ below _ _ _ = absurd (omega only below)
 once-in _ (_ ∷ _) zero zero _ _ _ _ _ = refl

@@ -1,5 +1,6 @@
 -- What holds between the parts of `Drive`.
 
+pub mod Branches
 pub mod Counts
 pub mod Limits
 pub mod Pictures
@@ -22,17 +23,19 @@ from Rattle.pool.specs use UsedSlab
 from Rattle.pool.specs.Cells use Cells, Rows
 from Rattle.pool.types use Copied, Pool
 from Rattle.serve.specs use job_of
+from Rattle.serve.specs.Forks use Forked
 from Rattle.serve.specs.Right use Right
 from Rattle.serve.types use Answer, Engine, Part
 from Rattle.share.specs use after as tables_after, work_words
 from Rattle.share.types use Work
 from Rattle.stage.specs use is_whole, known_of
 from Rattle.stage.types use Stage
-from RattleGenerated.Prelude use None, Some, cond, leb
+from RattleGenerated.Prelude use None, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌
 from native.List use get_elem?, get_or, length
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
 from std.Option use Option
 from std.Path use ◌≡◌
 
@@ -41,6 +44,17 @@ abbrev pub engine_of : Doing → Engine
 engine_of (Doing.Rests stepper) = stepper.inner.engine
 engine_of (Doing.Layers stepper _) = stepper.inner.engine
 engine_of (Doing.Turn run _ _) = run.step.pass.engine
+engine_of (Doing.Tries run _ _) = run.step.pass.engine
+engine_of (Doing.Asks run _ _ _ _) = run.step.pass.engine
+
+-- The branches of a pass are those that `serve` gave for it, and the mover's answers are for them.
+abbrev pub Tried : Doing → Type 0
+Tried (Doing.Rests _) = ⊤
+Tried (Doing.Layers _ _) = ⊤
+Tried (Doing.Turn _ _ _) = ⊤
+Tried (Doing.Tries run _ forks) = Forked run.step.pass.engine run.step.pass.parts forks
+Tried (Doing.Asks run _ forks forked _) =
+    (forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks) × (length forked ≡ length forks)
 
 -- How many slots it has.
 abbrev pub slots_of : Doing → ℕ

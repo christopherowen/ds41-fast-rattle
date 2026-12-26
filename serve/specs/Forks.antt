@@ -1,0 +1,227 @@
+-- Branches of the one request that runs. A branch tries another token in place of a draft, in a slot that nobody has and on
+-- pages that stay free. Start at `forks_of` and `Forked`. `Ran_with` and `Joined` are what is assumed of the GPU.
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use Follows, Model, healthy, lacks, other, walked, why
+from Rattle.accept.types use Branch, End, Fault, Length, Reason
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.pool.specs use uses
+from Rattle.pool.specs.Cells use Cells, Reads, Rows, page_of, tokens_for
+from Rattle.pool.specs.Lent use Lends, Loan, Spare, lent_of
+from Rattle.pool.specs.Slots use entries_of, fork_takes
+from Rattle.pool.types use Copied, slots-Lent as Lent
+from Rattle.serve.specs use job_of, stop_of, text_of
+from Rattle.serve.specs.Right use Apart, Touches, Writes, all_rows, good_rows
+from Rattle.serve.types use Engine, Fork, Job, Part, Taking, Try, Won
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ## Who gets a slot and pages
+
+abbrev pub is_none : Option Job → Bool
+is_none None = true
+is_none (Some _) = false
+
+-- Nobody runs in the slot, and nothing is parked there.
+abbrev pub is_idle : (slot : ℕ) → Engine → Bool
+is_idle slot engine = is_none (job_of slot engine) && not (is_parked slot engine.memory.parked)
+
+-- The last idle slot before this one.
+abbrev pub idle_before : Engine → (slot : ℕ) → Option ℕ
+idle_before _ zero = None
+idle_before engine (suc slot) = cond (is_idle slot engine) (Some slot) (idle_before engine slot)
+
+abbrev pub first_token : Part → ℕ
+first_token part = get_or part.tokens 0 0
+
+abbrev pub is_tried : (depth token : ℕ) → List Fork → Bool
+is_tried _ _ [] = false
+is_tried depth token (fork ∷ rest) =
+    (eqb fork.depth depth && eqb (first_token fork.part) token) || is_tried depth token rest
+
+-- It is another token in place of a draft that the mover can go back to, and no other branch is the same.
+abbrev pub may_try : Part → List Fork → Try → Bool
+may_try part forks one =
+    ltb one.depth (length part.drafts) && (ltb one.depth 8
+      && (not (eqb one.token (get_or part.drafts one.depth 0)) && not (is_tried one.depth one.token forks)))
+
+-- The first branch may have two tokens after its first one.
+abbrev pub most_after : (forks : ℕ) → ℕ
+most_after forks = cond (eqb forks 0) 2 0
+
+abbrev pub fork_part : Part → (end slot forks : ℕ) → Try → Part
+fork_part part end slot forks one =
+    let from = part.from + length part.tokens + one.depth in
+    record {
+      slot = slot; from = from; tokens = [ one.token ];
+      drafts = take (min (most_after forks) (end - from - 2)) one.drafts;
+    }
+
+abbrev pub with_lent : Taking → Part → (depth takes : ℕ) → Option Lent → Taking
+with_lent so_far _ _ _ None = so_far
+with_lent so_far part depth takes (Some lent) = record {
+  forks = so_far.forks ++ [ record { part = part; depth = depth; tables = lent.tables; copies = lent.copies } ];
+  slot = part.slot;
+  taken = so_far.taken + takes;
+}
+
+abbrev pub in_slot : Engine → Part → (end : ℕ) → Taking → Try → Option ℕ → Taking
+in_slot _ _ _ so_far _ None = so_far
+in_slot engine part end so_far one (Some slot) =
+    let mine = fork_part part end slot (length so_far.forks) one in
+    let pool = engine.memory.slots.pool in
+    with_lent so_far mine one.depth (fork_takes part.from (all_rows mine))
+      (lent_of (record { tokens = part.from; room = all_rows mine; from = part.slot; taken = so_far.taken }) pool.free pool.tables)
+
+-- If there is no slot or no page for it, it is left out.
+abbrev pub try_one : Engine → Part → (end : ℕ) → Taking → Try → Taking
+try_one engine part end so_far one =
+    cond (ltb (length so_far.forks) 4 && may_try part so_far.forks one)
+      (in_slot engine part end so_far one (idle_before engine so_far.slot)) so_far
+
+abbrev pub try_all : Engine → Part → (end : ℕ) → Taking → List Try → Taking
+try_all _ _ _ so_far [] = so_far
+try_all engine part end so_far (one ∷ rest) = try_all engine part end (try_one engine part end so_far one) rest
+
+abbrev pub none_yet : Engine → Taking
+none_yet engine = record { forks = []; slot = engine.memory.count; taken = 0 }
+
+abbrev pub forks_for : Engine → Part → List Try → Option Job → List Fork
+forks_for _ _ _ None = []
+forks_for engine part others (Some job) =
+    cond (eqb (length part.tokens) 1) (try_all engine part job.end (none_yet engine) others).forks []
+
+-- Only a request that runs alone, with one token, gets branches.
+abbrev pub forks_of : Engine → List Part → List Try → List Fork
+forks_of _ [] _ = []
+forks_of engine (part ∷ []) others = forks_for engine part others (job_of part.slot engine)
+forks_of _ (_ ∷ _ ∷ _) _ = []
+
+-- ## What that means
+
+-- How many free pages these have.
+abbrev pub taken_by : Part → List Fork → ℕ
+taken_by _ [] = 0
+taken_by part (fork ∷ rest) = fork_takes part.from (all_rows fork.part) + taken_by part rest
+
+abbrev pub loan_of : Part → List Fork → (at : ℕ) → Fork → Loan
+loan_of part forks at fork =
+    record { tokens = part.from; room = all_rows fork.part; from = part.slot; taken = taken_by part (take at forks) }
+
+pub record IsFork (engine : Engine) (part : Part) (forks : List Fork) (at : ℕ) (fork : Fork) : Type 0 where
+  pub inside : fork.part.slot < engine.memory.count
+  pub idle : (job_of fork.part.slot engine ≡ None) × (is_parked fork.part.slot engine.memory.parked ≡ false)
+  pub after : (fork.depth < length part.drafts) × (fork.depth < 8)
+  pub from : fork.part.from ≡ part.from + length part.tokens + fork.depth
+  pub token : fork.part.tokens ≡ [ first_token fork.part ]
+  pub another : first_token fork.part ≢ get_or part.drafts fork.depth 0
+  pub few : length fork.part.drafts ≤ most_after at
+  pub fits : (job : Job) → job_of part.slot engine ≡ Some job → all_rows fork.part < job.end
+  -- Its tables have the rows before the pass, once the copies are made. All pages that it writes to are free ones.
+  pub lends : Lends (loan_of part forks at fork) engine.memory.slots.pool.free engine.memory.slots.pool.tables
+      (record { tables = fork.tables; copies = fork.copies })
+
+pub record Forked (engine : Engine) (parts : List Part) (forks : List Fork) : Type 0 where
+  pub part : Part
+  pub alone : parts ≡ [ part ]
+  pub one_token : length part.tokens ≡ 1
+  pub few : length forks ≤ 4
+  -- What is lent, no slot has.
+  pub spare : Spare engine.memory.slots.pool.free engine.memory.slots.pool.tables
+  pub each : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork
+  -- No two have the same slot, or are the same.
+  pub differ : (at at' : ℕ) (fork fork' : Fork) → get_elem? forks at ≡ Some fork → get_elem? forks at' ≡ Some fork' → at < at'
+      → (fork'.part.slot < fork.part.slot) × ((fork.depth ≡ fork'.depth) → first_token fork.part ≢ first_token fork'.part)
+
+abbrev pub copies_of : List Fork → List Copied
+copies_of [] = []
+copies_of (fork ∷ rest) = fork.copies ++ copies_of rest
+
+-- Nothing that a branch writes is read or written for anything else, and it reads nothing that its slot writes.
+pub record Apart_forks (tables : List (List ℕ)) (part : Part) (forks : List Fork) : Type 0 where
+  pub clear : (at : ℕ) (fork : Fork) (source source' i i' : ℕ) → get_elem? forks at ≡ Some fork
+      → page_of fork.tables 0 source i ≡ page_of tables part.slot source' i' → i % 64 ≡ i' % 64
+      → (Writes fork.part source i → Touches part source' i' → ⊥) × (Touches fork.part source i → Writes part source' i' → ⊥)
+  pub apart : (at at' : ℕ) (fork fork' : Fork) (source source' i i' : ℕ)
+      → get_elem? forks at ≡ Some fork → get_elem? forks at' ≡ Some fork'
+      → Writes fork.part source i → Touches fork'.part source' i'
+      → page_of fork.tables 0 source i ≡ page_of fork'.tables 0 source' i' → i % 64 ≡ i' % 64
+      → (at ≡ at') × (source ≡ source') × (i ≡ i')
+
+-- ## What the GPU does
+
+-- The entries of the tokens from number `first` on are right.
+abbrev pub Reads_from : Rows ℕ → Cells ℕ → (tables : List (List ℕ)) → (first : ℕ) → List ℕ → Type 0
+Reads_from rows cells tables first history = (source i : ℕ) → source < 4
+    → entries_of first source ≤ i → i < entries_of (length history) source
+    → cells (page_of tables 0 source i) (i % 64) ≡ rows source (take (tokens_for source i) history)
+
+-- A pass of one part with branches. `Ran` says the same of a pass without.
+pub record Ran_with (model : Model) (rows : Rows ℕ) (tables : List (List ℕ)) (part : Part) (forks : List Fork)
+    (given : List (Option ℕ)) (forked : List (List (Option ℕ))) (before after : Cells ℕ) : Type 0 where
+  -- Of the pages that somebody has, it writes the new entries of the part, and nothing else.
+  pub keeps : (page entry : ℕ) → 0 < uses page tables
+      → ((source i : ℕ) → Writes part source i → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
+      → after page entry ≡ before page entry
+  pub right : Apart tables [ part ] → Apart_forks tables part forks → (history : List ℕ) → length history ≡ part.from
+      → Reads rows before tables part.slot history
+      → Reads rows after tables part.slot (take (part.from + good_rows part given) (history ++ (part.tokens ++ part.drafts)))
+        × Follows model (history ++ part.tokens) part.drafts given
+  -- A branch reads the entries before the pass, and the rows of the drafts before it. If these are good, so are its own
+  -- rows and tokens, until a row has numbers that aren't any.
+  pub forks_right : Apart tables [ part ] → Apart_forks tables part forks
+      → (at : ℕ) (fork : Fork) (history : List ℕ) → get_elem? forks at ≡ Some fork → length history ≡ part.from
+      → Reads rows before tables part.slot history → Reads rows before fork.tables 0 history → fork.depth < healthy given
+      → let text = history ++ (part.tokens ++ (take fork.depth part.drafts ++ fork.part.tokens)) in
+        let answers = get_or forked at [] in
+        Follows model text fork.part.drafts answers
+        × Reads_from rows after fork.tables fork.part.from
+          (take (fork.part.from + healthy answers) (text ++ fork.part.drafts))
+
+-- The first rows of a branch are copied to where the slot has room for them.
+pub record Taken_over (tables : List (List ℕ)) (part : Part) (fork : Fork) (kept : ℕ) (before after : Cells ℕ) : Type 0 where
+  pub copied : (source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i → i < entries_of (fork.part.from + kept) source
+      → after (page_of tables part.slot source i) (i % 64) ≡ before (page_of fork.tables 0 source i) (i % 64)
+  pub rest : (page entry : ℕ) → 0 < uses page tables
+      → ((source i : ℕ) → source < 4 → entries_of fork.part.from source ≤ i → i < entries_of (fork.part.from + kept) source
+        → page_of tables part.slot source i ≡ page → i % 64 ≡ entry → ⊥)
+      → after page entry ≡ before page entry
+
+-- What the mover's `Join` does.
+abbrev pub Joined : (tables : List (List ℕ)) → Part → List Fork → Option Won → (before after : Cells ℕ) → Type 0
+Joined tables _ _ None before after = (page entry : ℕ) → 0 < uses page tables → after page entry ≡ before page entry
+Joined tables part forks (Some won) before after = (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+    → fork.part.slot ≡ won.slot → Taken_over tables part fork won.kept before after
+
+-- ## What the request gets
+
+-- `forked` has what the model gives for each branch, from number `at` on.
+abbrev pub branches_of : (at : ℕ) → List Fork → (forked : List (List (Option ℕ))) → List Branch
+branches_of _ [] _ = []
+branches_of at (fork ∷ rest) forked = record {
+  slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts; given = get_or forked at [];
+} ∷ branches_of (at + 1) rest forked
+
+-- The branch that begins with the token where the part's own ones end, unless the text ends there.
+abbrev pub chosen : Option Job → Part → (text : List ℕ) → (given : List (Option ℕ)) → List Branch → Option Branch
+chosen None _ _ _ _ = None
+chosen (Some job) part text given branches =
+    let first = walked job.stop (job.end - length text) part.drafts given in
+    cond (ltb (part.from + length part.tokens) (length text)) None
+      (other (why (lacks job.stop (job.end - length text) part.drafts given) (stop_of job text) first) branches first)
+
+abbrev pub unless_fault : Option Reason → Won → Option Won
+unless_fault (Some Fault) _ = None
+unless_fault (Some End) won = Some won
+unless_fault (Some Length) won = Some won
+unless_fault None won = Some won
+
+abbrev pub won_of : Option Branch → Option Reason → (tokens : List ℕ) → Option Won
+won_of None _ _ = None
+won_of (Some branch) reason tokens =
+    unless_fault reason (record { slot = branch.slot; kept = length tokens - (branch.depth + 1) })

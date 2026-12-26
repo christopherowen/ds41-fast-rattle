@@ -265,14 +265,6 @@ piece.from, Some(piece.to), us);
 =>
 piece.from, None, us);
 ----
-            Kind::Others => pacer.note_decode(us),
-=>
-            Kind::Others => {}
-----
-            Kind::All => {}
-=>
-            Kind::All => pacer.note_decode(us),
-----
 pacer.note_piece(&chunk, from, None, us)
 =>
 pacer.note_piece(&chunk, 0, None, us)
@@ -356,3 +348,37 @@ held < job.prompt && job.prompt >= least
 held < job.prompt && job.prompt - held >= least
 =>
 held < job.prompt && job.prompt - held > least
+
+----
+let mut after = self.waits.copy();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
+=>
+let mut after = Waits::new();
+        let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
+----
+one.queued, one.since) {
+            Some(to)
+=>
+false, one.since) {
+            Some(to)
+----
+        Kind::Others => pacer.note_decode(us),
+=>
+        Kind::Others => {}
+----
+        Kind::All => {}
+=>
+        Kind::All => pacer.note_decode(us),
+----
+(Stepper { inner, waits, pacer, layer, owed, started }, answer, won)
+=>
+(Stepper { inner, waits, pacer, layer, owed, started }, answer, None)
+----
+(Stepper { inner, waits, pacer, layer, owed, started }, answer, won)
+=>
+(Stepper { inner, waits, pacer, layer: 0, owed, started }, answer, won)
+----
+        self.step.branch(others)
+
+=>
+        Vec::new()

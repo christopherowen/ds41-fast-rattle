@@ -90,52 +90,75 @@ pass-loop-left-preserved it =
             omega only (ap length way.who-is, few))
     ]
 
+pub pass-in_bounds-value-2 : goal.pass-in_bounds-value-2-goal
+pass-in_bounds-value-2 it =
+    let (_, below, _) = it.loop-index.invariant in
+    let found = ap (λ l. get_elem? l it.loop-index.index) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    omega only (below-at it.loop-left.who it.loop-index.index below found, ap length it.deref_mut.ensures.before)
+
+pub pass-tell-requires : goal.pass-tell-requires-goal
+pass-tell-requires it =
+    let (whole, _, _) = it.loop-index.invariant in
+    each-at it.loop-index.all it.element-value.value whole
+      (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut.ensures.before) ∙ it.element-value-2.is)
+
+pub pass-loop-index-preserved : goal.pass-loop-index-preserved-goal
+pass-loop-index-preserved it =
+    let (whole, below, few) = it.loop-index.invariant in
+    let slot = it.element-value.value in
+    let is = sym it.deref_mut.ensures.after ∙ it.end-value
+        ∙ ap (λ l. set l slot it.borrow-tell.new) it.deref_mut.ensures.before in
+    (subst Each_whole (sym is) (each-set it.loop-index.all slot it.borrow-tell.new whole it.tell.ensures.whole),
+      subst (λ n. All_below it.loop-left.who n)
+        (sym (ap length is ∙ same-length it.loop-index.all slot it.borrow-tell.new)) below,
+      few)
+
 pub pass-plan-sources-requires : goal.pass-plan-sources-requires-goal
 pass-plan-sources-requires it =
-    let (below, few) = it.loop-left.invariant in
-    let (all, who) : List Request × List ℕ = (it.args.all.old, it.loop-left.who) in
-    let most : length who ≤ it.args.limits.rows = omega only (it.if-rows-len.is, it.len-2.ensures.value) in
+    let (whole, below, few) = it.loop-index.invariant in
+    let (all, who) : List Request × List ℕ = (it.loop-index.all, it.loop-left.who) in
+    let most : length who ≤ it.args.limits.rows = omega only (it.if-rows-len.is, it.len-3.ensures.value) in
     (subst (λ l. All_there l it.as_slice-2.result.now) (sym it.as_slice.ensures.value)
-        (subst (All_there all) (sym it.as_slice-2.ensures.value) (all-there all who it.requires below)),
+        (subst (All_there all) (sym it.as_slice-2.ensures.value) (all-there all who whole below)),
       grind only (few, most, it.as_slice-2.ensures.value))
 
 pub pass-cut-is-requires : goal.pass-cut-is-requires-goal
 pass-cut-is-requires it =
-    let (below, few) = it.loop-left.invariant in
-    let (all, who) : List Request × List ℕ = (it.args.all.old, it.loop-left.who) in
+    let (whole, below, few) = it.loop-index.invariant in
+    let (all, who) : List Request × List ℕ = (it.loop-index.all, it.loop-left.who) in
     (subst (λ l. All_there l it.as_slice-else-len-eq1-2.result.now) (sym it.as_slice-else-len-eq1.ensures.value)
-        (subst (All_there all) (sym it.as_slice-else-len-eq1-2.ensures.value) (all-there all who it.requires below)),
+        (subst (All_there all) (sym it.as_slice-else-len-eq1-2.ensures.value) (all-there all who whole below)),
       omega only (few, ap length it.as_slice-else-len-eq1-2.ensures.value),
       ap length it.as_slice-else-len-eq1-3.ensures.value ∙ it.plan-sources.ensures.count
         ∙ ap length (it.as_slice-2.ensures.value ∙ sym it.as_slice-else-len-eq1-2.ensures.value),
       subst Each_few (sym it.as_slice-else-len-eq1-3.ensures.value) it.plan-sources.ensures.few)
 
-pub pass-in_bounds-value-4 : goal.pass-in_bounds-value-4-goal
-pass-in_bounds-value-4 it =
-    let (_, below) = it.loop-index-2.invariant in
-    let found = ap (λ l. get_elem? l it.loop-index-2.index) (sym it.deref-then-index-len.ensures.value)
+pub pass-in_bounds-value-6 : goal.pass-in_bounds-value-6-goal
+pass-in_bounds-value-6 it =
+    let (_, below) = it.loop-index-3.invariant in
+    let found = ap (λ l. get_elem? l it.loop-index-3.index) (sym it.deref-then-index-len.ensures.value)
         ∙ it.element-value.is in
-    omega only (below-at it.loop-left.who it.loop-index-2.index below found, ap length it.deref_mut.ensures.before)
+    omega only (below-at it.loop-left.who it.loop-index-3.index below found, ap length it.deref_mut-then-index-len.ensures.before)
 
 pub pass-learn-requires : goal.pass-learn-requires-goal
 pass-learn-requires it =
-    let (whole, _) = it.loop-index-2.invariant in
-    (each-at it.loop-index-2.all it.element-value.value whole
-        (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut.ensures.before) ∙ it.element-value-2.is),
+    let (whole, _) = it.loop-index-3.invariant in
+    (each-at it.loop-index-3.all it.element-value.value whole
+        (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut-then-index-len.ensures.before) ∙ it.element-value-2.is),
       omega only, omega only)
 
-pub pass-loop-index-2-preserved : goal.pass-loop-index-2-preserved-goal
-pass-loop-index-2-preserved it =
-    let (whole, below) = it.loop-index-2.invariant in
+pub pass-loop-index-3-preserved : goal.pass-loop-index-3-preserved-goal
+pass-loop-index-3-preserved it =
+    let (whole, below) = it.loop-index-3.invariant in
     elim it.if-index-len-2.branch [
       | inl way ↦
           let slot = way.element-value.value in
-          let is = way.all-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
-              ∙ ap (λ l. set l slot way.borrow-learn.new) way.deref_mut.ensures.before in
+          let is = way.all-is ∙ sym way.deref_mut-then-index-len.ensures.after ∙ way.end-value
+              ∙ ap (λ l. set l slot way.borrow-learn.new) way.deref_mut-then-index-len.ensures.before in
           (subst Each_whole (sym is)
-              (each-set it.loop-index-2.all slot way.borrow-learn.new whole way.learn.ensures.whole),
+              (each-set it.loop-index-3.all slot way.borrow-learn.new whole way.learn.ensures.whole),
             subst (λ n. All_below it.loop-left.who n)
-              (sym (ap length is ∙ same-length it.loop-index-2.all slot way.borrow-learn.new)) below)
+              (sym (ap length is ∙ same-length it.loop-index-3.all slot way.borrow-learn.new)) below)
       | inr way ↦
           (subst Each_whole (sym way.all-is) whole,
             subst (λ n. All_below it.loop-left.who n) (sym (ap length way.all-is)) below)

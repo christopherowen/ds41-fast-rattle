@@ -7,6 +7,7 @@
 #include "ds41_prompt_lookup.hpp"
 #include "ds41_request_spec_state.hpp"
 #include "ds41_spec.hpp"
+#include "ds41_tage_ras.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,10 @@ struct Request {
     ds41::AdaptiveWideCopyPolicy copies;
     float temperature = 0;
     int next_pos = 0, left = 0, last_accepted = 0;
+    // What is certain without the drafter: what the tables say once they know the whole text, or else this list.
+    std::shared_ptr<ds41::tage_ras::TageRasPredictor> tables;
+    size_t learnt = 0;
+    Words certain;
     // How its text goes on: `kinds` kinds of tokens, and so often a part of the text again.
     int kinds = 5, again = 50, right = 80;
     size_t from = 0, copying = 0;
@@ -45,6 +50,7 @@ struct Slot {
     int k = 0, neural = -1, matched = 0, drafted = 0;
     bool copy = false;
     ds41::pld::PldResult is;
+    Words told; // the drafts that are certain
     float survival[8]{};
     int survivals = 0;
 };
@@ -71,6 +77,19 @@ uint32_t next_token(Request& r) {
 void put(Words& in, const Words& list) {
     in.push_back(uint32_t(list.size()));
     in.insert(in.end(), list.begin(), list.end());
+}
+
+// 2658 to 2690: what the tables say about up to `most` tokens.
+Words certain(Request& r, int most) {
+    if (most <= 0 || r.temperature > 0) return {};
+    if (!r.tables) {
+        const size_t count = std::min(r.certain.size(), size_t(most));
+        return count < 4 ? Words{} : Words(r.certain.begin(), r.certain.begin() + long(count));
+    }
+    if (r.learnt < r.text.size()) return {};
+    const auto told = r.tables->query_draft(0, most, r.temperature);
+    if (!told.bypass_dspark || told.length < 2) return {};
+    return Words(told.tokens, told.tokens + told.length);
 }
 
 bool near = false; // whether the last `plan` had a mean run next to a bound
@@ -122,7 +141,7 @@ std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, c
     int rows = 0, reserved = 0, neural = 0, deepest = 0;
     if (wide) for (const int32_t k : compact.effective_k_cap) reserved += k + 1;
     for (size_t i = 0; i < who.size(); ++i) {
-        const Request& r = all[size_t(who[i])];
+        Request& r = all[size_t(who[i])];
         const int max_k_pos = std::max(0, limits.places - 1 - r.next_pos), max_k_gen = std::max(0, r.left - 1);
         int k = compact.effective_k_cap[i];
         const int room = verify_limit - rows - int(who.size() - i);
@@ -142,8 +161,10 @@ std::vector<Slot> plan(std::vector<Request>& all, const std::vector<int>& who, c
                     slot.copy = true, slot.is = found, slot.matched = found.match_len;
                 }
             }
+            if (!slot.copy) slot.told = certain(r, k);
+            if (!slot.told.empty()) slot.k = int(slot.told.size());
         }
-        if (slot.k > 0 && !slot.copy) slot.neural = neural++, deepest = std::max(deepest, slot.k);
+        if (slot.k > 0 && !slot.copy && slot.told.empty()) slot.neural = neural++, deepest = std::max(deepest, slot.k);
         rows += slot.k + 1;
         slots.push_back(slot);
     }
@@ -200,6 +221,10 @@ double time_in_doubles(const ds41::profiled_budget::CostTable& cost, int rows, i
            + written(cost.ctx_ms_per_1k) * std::min(mean, double(cost.ctx_max_tokens)) / 1000;
 }
 
+// How near the nearest choice of the last `plan_in_doubles` was to a tie, as a part of its value. The port counts in whole
+// numbers, so it may choose the other one of two that are as good as each other.
+double nearest = 1;
+
 // `profiled_budget::plan` once more, in doubles.
 std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most,
                                  double mean, double drafter, uint64_t epoch, const ds41::profiled_budget::CostTable& cost) {
@@ -210,6 +235,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
     std::vector<int> now(chances.size(), 0), best = now;
     std::vector<double> before(chances.size(), 1.0);
     double expected = slots, most = slots, time = time_in_doubles(cost, slots, slots, drafter, mean);
+    nearest = 1;
     for (int rows = slots + 1; rows <= cap; ++rows) {
         int win = -1;
         double with = 0;
@@ -223,6 +249,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
         ++now[size_t(win)], before[size_t(win)] = with, expected += with;
         if (!ds41::profiled_budget::feasible_rows_ext(rows, cap)) continue;
         const double ms = time_in_doubles(cost, rows, slots, drafter, mean);
+        nearest = std::min(nearest, std::fabs(expected * time / (most * ms) - 1));
         if (expected * time > most * ms) best = now, most = expected, time = ms;
     }
     return best;
@@ -282,6 +309,20 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
     const float mean = float(places / double(who.size()));
     pass.counts = ds41::profiled_budget::plan(pass.chances, most, cap, mean, epoch, cost).drafts;
     pass.finer = plan_in_doubles(finer, most, cap, places / double(who.size()), drafter, epoch, cost);
+    // The worst draft that is checked and the best one that isn't may be as good as each other too. Two that are the same
+    // number are so only for the C++ if one is a copy: 2/3 of 3/4 isn't quite a half in whole numbers.
+    double last = 1, next = 0;
+    bool copied = false;
+    for (int turn = 0; turn < 2; ++turn)
+        for (size_t i = 0; i < finer.size(); ++i) {
+            double p = 1;
+            for (int j = 0; j < int(finer[i].size()) && j <= pass.finer[i]; ++j) {
+                p = std::max(0.0, std::min(finer[i][size_t(j)], p));
+                if (turn == 0) j < pass.finer[i] ? last = std::min(last, p) : next = std::max(next, p);
+                else copied |= slots[i].neural < 0 && p == (j < pass.finer[i] ? last : next);
+            }
+        }
+    if (last != next || (copied && next > 0)) nearest = std::min(nearest, std::fabs(last - next));
     return pass;
 }
 } // namespace

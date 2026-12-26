@@ -10,9 +10,8 @@ from Rattle.drafts.crate.proofs.Steps use
 from Rattle.drafts.specs use
     Each_few, Inside, Learnt, added, all_chances, block, chances_for, chances_from, count_of, deepest, depth_left,
     depth_of, depths_from, drafting, drafts_of, equal_part, filled, flat_all, flat_one, greater, is_copy, is_drafter,
-    lesser, mean_after, means_of, most_of, narrow, next_source, own_depth, pass_time, picked, places_of, room_of,
-    rows_of,
-    source_of, sources_from
+    is_table, lesser, mean_after, means_of, most_of, narrow, next_source, own_depth, pass_time, picked, places_of,
+    room_of, rows_of, source_of, sources_from
 from Rattle.drafts.types use Limits, Request, Source
 use Rattle.habits.specs as habits-specs
 from Rattle.habits.specs use learnt, passed
@@ -361,7 +360,10 @@ drafting-loop-index-preserved it =
       | inr way ↦
           let other : is_drafter one ≡ false = elim way.in_default.is [
             | inl so ↦ ap is_drafter so.is
-            | inr so ↦ ap is_drafter so.is
+            | inr more ↦ elim more [
+                | inl so ↦ ap is_drafter so.is
+                | inr so ↦ ap is_drafter so.is
+              ]
           ] in
           let none : cond (is_drafter one) (suc rest) rest ≡ rest = pick-two other in
           (inside, omega only (way.count-is, it.index.is, few), omega only (way.count-is, next, none, is))
@@ -391,7 +393,10 @@ deepest-loop-index-preserved it =
       | inr way ↦
           let other : is_drafter one ≡ false = elim way.in_default.is [
             | inl so ↦ ap is_drafter so.is
-            | inr so ↦ ap is_drafter so.is
+            | inr more ↦ elim more [
+                | inl so ↦ ap is_drafter so.is
+                | inr so ↦ ap is_drafter so.is
+              ]
           ] in
           (inside, ap (λ n. greater n rest) way.most-is ∙ ap (greater most) (sym (next ∙ pick-two other)) ∙ is)
     ]
@@ -420,7 +425,10 @@ flat-loop-index-preserved it =
         ]
       | inr way ↦ way.value-is ∙ elim way.in_default.is [
           | inl so ↦ so.is ∙ ap (flat_one most) (sym so.is)
-          | inr so ↦ so.is ∙ ap (flat_one most) (sym so.is)
+          | inr more ↦ elim more [
+              | inl so ↦ so.is ∙ ap (flat_one most) (sym so.is)
+              | inr so ↦ so.is ∙ ap (flat_one most) (sym so.is)
+            ]
         ]
     ] in
     let next : drop at sources ≡ it.element-value.value ∷ drop it.index.result sources =
@@ -530,7 +538,10 @@ cut-loop-index-preserved it =
           | inr way ↦
               let other : is_drafter source ≡ false = elim way.in_default.is [
                 | inl so ↦ ap is_drafter so.is
-                | inr so ↦ ap is_drafter so.is
+                | inr more ↦ elim more [
+                    | inl so ↦ ap is_drafter so.is
+                    | inr so ↦ ap is_drafter so.is
+                  ]
               ] in
               let none : cond (is_drafter source) it.deepest-deep.result 0 ≡ 0 = pick-two other in
               omega only (way.from-is, none)
@@ -660,6 +671,7 @@ impl-Request-2-learn-returns-then-len-eq0-clause-is it =
       at = ap (λ r. r.at) end ∙ grind only (none, it.ranges.self-at);
       left = ap (λ r. r.left) end ∙ omega only none;
       accepted-is = ap (λ r. r.accepted) end ∙ count ∙ sym (pick-one is-so);
+      certain = ap (λ r. r.certain) end ∙ sym (pick-one is-so);
     }
 
 pub impl-Request-2-learn-returns-clause-is : goal.impl-Request-2-learn-returns-clause-is-goal
@@ -670,9 +682,9 @@ impl-Request-2-learn-returns-clause-is it =
     let (checked, accepted) : ℕ × ℕ = (it.args.checked, it.args.accepted) in
     let end = it.end-self in
     let not-so : eqb (length tokens) 0 ≡ false = grind only (it.if-len-eq0-2.is, it.len-2.ensures.value) in
-    let count : it.if-len-eq0.value ≡ lesser accepted checked = elim it.if-len-eq0.branch [
+    let count : it.if-len-eq0.value ≡ lesser accepted checked + lesser it.args.won 8 = elim it.if-len-eq0.branch [
       | inl way ↦ absurd (grind only (way.if-len-eq0.is, it.len.ensures.value, not-so))
-      | inr way ↦ way.value-is ∙ way.lesser-accepted.ensures.value
+      | inr way ↦ omega only (way.value-is, way.lesser.ensures.value, way.lesser-else-len-eq0.ensures.value)
     ] in
     let mean : it.after-match-source.self-runs.mean ≡ mean_after old.runs.mean it.args.source chances checked accepted =
         elim it.after-match-source.branch [
@@ -690,34 +702,45 @@ impl-Request-2-learn-returns-clause-is it =
                 ∙ ap (λ s. mean_after old.runs.mean s chances checked accepted) (sym way.in-Drafter.is)
           | inr way ↦ ap (λ r. r.mean) way.self-runs-is ∙ elim way.in_default.is [
               | inl so ↦ ap (λ s. mean_after old.runs.mean s chances checked accepted) (sym so.is)
-              | inr so ↦ ap (λ s. mean_after old.runs.mean s chances checked accepted) (sym so.is)
+              | inr more ↦ elim more [
+                  | inl so ↦ ap (λ s. mean_after old.runs.mean s chances checked accepted) (sym so.is)
+                  | inr so ↦ ap (λ s. mean_after old.runs.mean s chances checked accepted) (sym so.is)
+                ]
             ]
         ] in
     let time = pass_time (checked + 1) old.at + it.args.more in
     let without = passed old.copying (lesser (length tokens) 64) time in
     let copying : it.if-checked.self-copying ≡ cond (eqb (length tokens) 0 || eqb checked 0) old.copying
-        (cond (is_copy it.args.source) (habits-specs.copied old.copying checked accepted) without) =
+        (cond (is_copy it.args.source) (habits-specs.copied old.copying checked accepted)
+          (cond (is_table it.args.source) old.copying without)) =
         elim it.if-checked.branch [
           | inl way ↦
               let some : (eqb (length tokens) 0 || eqb checked 0) ≡ false = grind only (not-so, way.if-checked.is) in
-              way.self-copying-is ∙ elim way.after-match-source-then-checked.branch [
+              way.self-copying-is ∙ elim way.match-source-then-checked.branch [
                 | inl by ↦ by.self-copying-is ∙ by.copied.ensures.is
                     ∙ sym (pick-one (ap is_copy by.in-Copy.is))
-                | inr by ↦
+                | inr (inl by) ↦
+                    by.self-copying-is
+                      ∙ sym (pick-two (ap is_copy by.in-Table.is) ∙ pick-one (ap is_table by.in-Table.is))
+                | inr (inr by) ↦
                     let few : by.if-len-lt64.count ≡ lesser (length tokens) 64 = elim by.if-len-lt64.branch [
                       | inl so ↦ grind only (so.count-is, so.count.is, so.if-len-lt64.is,
-                          so.len-then-len-lt64.ensures.value, by.len-else-source.ensures.value)
-                      | inr so ↦ grind only (so.count-is, so.if-len-lt64.is, by.len-else-source.ensures.value)
+                          so.len-then-len-lt64.ensures.value, by.len-in_default.ensures.value)
+                      | inr so ↦ grind only (so.count-is, so.if-len-lt64.is, by.len-in_default.ensures.value)
                     ] in
                     let other : is_copy it.args.source ≡ false = elim by.in_default-source.is [
                       | inl so ↦ ap is_copy so.is
                       | inr so ↦ ap is_copy so.is
                     ] in
+                    let no-table : is_table it.args.source ≡ false = elim by.in_default-source.is [
+                      | inl so ↦ ap is_table so.is
+                      | inr so ↦ ap is_table so.is
+                    ] in
                     by.self-copying-is ∙ by.passed.ensures.is
                       ∙ ap (λ n. passed old.copying n (by.pass_time.result + it.args.more)) few
                       ∙ ap (λ n. passed old.copying (lesser (length tokens) 64) (n + it.args.more))
                         by.pass_time.ensures.is
-                      ∙ sym (pick-two other)
+                      ∙ sym (pick-two other ∙ pick-two no-table)
               ] ∙ sym (pick-two some)
           | inr way ↦
               let none : (eqb (length tokens) 0 || eqb checked 0) ≡ true = grind only way.if-checked.is in
@@ -740,6 +763,7 @@ impl-Request-2-learn-returns-clause-is it =
       at = ap (λ r. r.at) end ∙ at;
       left = ap (λ r. r.left) end ∙ left;
       accepted-is = ap (λ r. r.accepted) end ∙ count ∙ sym (pick-two not-so);
+      certain = ap (λ r. r.certain) end ∙ it.new-certain.ensures.value ∙ sym (pick-two not-so);
     }
 
 pub add_all-loop-index-preserved : goal.add_all-loop-index-preserved-goal

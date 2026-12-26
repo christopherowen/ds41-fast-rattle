@@ -10,7 +10,7 @@ from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.lead.specs use Knows
 from Rattle.lead.types use Others
-from Rattle.serve.specs use Beside, Cancelled, Passed, Restarted, Runs_on, Submitted, job_of
+from Rattle.serve.specs use Beside, Cancelled, Passed, Restarted, Runs_on, Submitted, Took, job_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.specs use four_of
 from RattleGenerated.Prelude use None, Option, Some
@@ -133,19 +133,34 @@ none-or-some : (reason : Option Reason) → (reason ≡ None) ⊎ (reason ≢ No
 none-or-some None = inl refl
 none-or-some (Some _) = inr (λ never. grind only never)
 
+-- The request of a part goes on, or it has ended.
+ran-on : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before after : Engine} (slot : ℕ) (one : Job)
+    → slot ≡ part.slot → Took keep part given answer before after → job_of slot after ≡ Some one
+    → (job_of slot before ≡ Some one) × Same_tables slot before after
+ran-on {part} {before} {after} slot one same took job =
+    let here : job_of part.slot after ≡ Some one = ap (λ slot. job_of slot after) (sym same) ∙ job in
+    elim (none-or-some _) [
+      | inl goes ↦
+          let on = took.goes_on goes in
+          (ap (λ slot. job_of slot before) same ∙ took.is_job ∙ sym on.job ∙ here, λ table of_it. on.tables table (of_it ∙ same))
+      | inr ends ↦ absurd (none-some (sym (took.ends ends).job ∙ here))
+    ]
+
+-- A pass of one part, with branches or without.
+pub passed-one : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before after : Engine}
+    → Took keep part given answer before after → Beside part.slot before after → Keeps before after
+passed-one {part} took beside slot one job = elim (same_or_not slot part.slot) [
+    | inl same ↦ ran-on slot one same took job
+    | inr differs ↦
+        let still = beside.others slot differs in
+        (sym still.job ∙ job, still.tables)
+  ]
+
 pub passed : {keep : Bool} {parts : List Part} {given : List (List (Option ℕ))} {answers : List Answer} {before after : Engine}
     → Passed keep parts given answers before after → Keeps before after
 passed {parts} {before} {after} did slot one job = elim (look slot parts) [
     | inr none ↦
         let still = did.rest slot none in
         (sym still.job ∙ job, still.tables)
-    | inl (at, part, there, same) ↦
-        let took = did.took at part there in
-        let here : job_of part.slot after ≡ Some one = ap (λ slot. job_of slot after) (sym same) ∙ job in
-        elim (none-or-some _) [
-          | inl goes ↦
-              let on = took.goes_on goes in
-              (ap (λ slot. job_of slot before) same ∙ took.is_job ∙ sym on.job ∙ here, λ table of_it. on.tables table (of_it ∙ same))
-          | inr ends ↦ absurd (none-some (sym (took.ends ends).job ∙ here))
-        ]
+    | inl (at, part, there, same) ↦ ran-on slot one same (did.took at part there) job
   ]

@@ -54,6 +54,14 @@ int main(int argc, char** argv) {
             ++steps, ++epoch;
             in.insert(in.end(), {2, uint32_t(steps), uint32_t(who.size())});
             in.insert(in.end(), who.begin(), who.end());
+            for (const int slot : who) {
+                Request& r = all[size_t(slot)];
+                // How the text goes on, or nearly so. A request without a temperature of 0 hears nothing.
+                r.certain.clear();
+                if (r.temperature <= 0 && below(3) == 0)
+                    for (int left = below(9); left; --left) r.certain.push_back(uint32_t(below(r.kinds)));
+                put(in, r.certain);
+            }
             std::vector<Slot> slots = plan(all, who, limits, steps);
             const int deepest = deepest_of(slots);
             std::vector<float> pi, sure;
@@ -90,7 +98,7 @@ int main(int argc, char** argv) {
                     const uint32_t token = next_token(r);
                     r.text.push_back(token), tokens.push_back(token);
                     const bool same = accepted < slot.k &&
-                        (slot.copy ? uint32_t(slot.is.tokens[accepted]) == token : below(100) < r.right);
+                        (!slot.told.empty() ? slot.told[size_t(accepted)] == token : slot.copy ? uint32_t(slot.is.tokens[accepted]) == token : below(100) < r.right);
                     if (!same || int(tokens.size()) >= r.left) { accepted += same; break; }
                     ++accepted;
                 }
@@ -104,7 +112,7 @@ int main(int argc, char** argv) {
                     r.score.observe(slot.survival, slot.survivals, slot.k, std::min(accepted, slot.k));
                 if (slot.k > 0 && emitted > 0) {
                     if (slot.copy) r.copies.observe_wide(slot.k, accepted);
-                    else r.copies.observe_narrow(
+                    else if (slot.told.empty()) r.copies.observe_narrow(
                         emitted, ds41::StaticSpecCostTable{}.step_ms(slot.k + 1 + after, branches, base_pos));
                 }
                 r.next_pos += emitted, r.left -= emitted;
@@ -131,9 +139,9 @@ int main(int argc, char** argv) {
     const int status = pclose(program);
     std::remove(name.c_str());
 
-    // For each slot: 0, 1 for the drafter or 2 for a copy, how many, and how many tokens were the same. Then for each
+    // For each slot: 0, 1 for the drafter, 2 for a copy or 3 for what is certain, how many, and how many tokens were the same. Then for each
     // how many are checked, and its eight chances.
-    size_t wrong = status != 0, slots = 0, copies = 0, drafts = 0, checked = 0;
+    size_t wrong = status != 0, slots = 0, copies = 0, tables = 0, drafts = 0, checked = 0;
     size_t compared = 0, alone = 0, others = 0, skipped = 0;
     size_t lost = size_t(-1);
     double off = 0;
@@ -149,8 +157,8 @@ int main(int argc, char** argv) {
         ++compared, slots += many, alone += many == 1;
         for (size_t i = 0; i < many; ++i) {
             const Slot& slot = pass.planned[i];
-            const uint32_t kind = slot.k == 0 ? 0 : slot.copy ? 2 : 1;
-            copies += kind == 2, drafts += size_t(slot.k), checked += size_t(pass.counts[i]);
+            const uint32_t kind = slot.k == 0 ? 0 : slot.copy ? 2 : slot.told.empty() ? 1 : 3;
+            copies += kind == 2, tables += kind == 3, drafts += size_t(slot.k), checked += size_t(pass.counts[i]);
             const bool same = sources[3 * i] == kind && int(sources[3 * i + 1]) == slot.k
                 && (kind != 2 || int(sources[3 * i + 2]) == slot.matched);
             if (!same) {
@@ -177,9 +185,10 @@ int main(int argc, char** argv) {
     wrong += at != got.size();
     wrong += off > 5e-5; // a single chance of the C++ is up to 2.3e-5 from its own formula, see chances_diff.cpp
     std::printf("%zu requests, %zu passes, %zu of them compared, %zu with one slot; %zu slots, %zu copies, "
+                "%zu times certain, "
                 "%zu drafts, %zu checked; chances off by %.1e at most; %zu plays with another choice, %zu passes "
                 "after it; exit %d: %zu wrong\n",
-                requests, passes.size(), compared, alone, slots, copies, drafts, checked, off, others, skipped,
+                requests, passes.size(), compared, alone, slots, copies, tables, drafts, checked, off, others, skipped,
                 status, wrong);
     return wrong != 0;
 }

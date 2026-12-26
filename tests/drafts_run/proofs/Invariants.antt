@@ -13,10 +13,11 @@ main = record { loop-at = λ now. Each_whole now.all; }
 abbrev pub pass {𝓁} : given.pass-given {𝓁, _}
 pass = record {
   loop-left = λ now. All_below now.who (length now.all.old) × (length now.who ≤ 64);
-  loop-index = λ _. ⊤;
+  loop-index = λ now. Each_whole now.all.old × All_below now.who (length now.all.old) × (length now.who ≤ 64);
+  loop-index-2 = λ _. ⊤;
   loop-count = λ _. ⊤;
   loop-chance = λ _. ⊤;
-  loop-index-2 = λ now. Each_whole now.all.old × All_below now.who (length now.all.old);
+  loop-index-3 = λ now. Each_whole now.all.old × All_below now.who (length now.all.old);
 }
 
 abbrev pub list {𝓁} : given.list-given {𝓁, _}

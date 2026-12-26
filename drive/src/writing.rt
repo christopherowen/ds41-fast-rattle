@@ -49,6 +49,12 @@ fn can_draft(stage: &Stage, slot: u32, held: u32) -> bool
     stage.is_whole(slot) && known.window && known.whole <= known.length && known.end && known.length == held && 0 < held
 }
 
+/// Whether the tokens are drawn. Else each one is the likeliest.
+#[total]
+pub fn is_drawn(temperature: u32) -> bool {
+    0 < temperature && temperature < 0x8000_0000
+}
+
 /// Which of these parts are of slots that write. `engine` is what there was before the pass.
 #[total]
 pub fn that_write(engine: &Engine, parts: &[Part]) -> Vec<bool>

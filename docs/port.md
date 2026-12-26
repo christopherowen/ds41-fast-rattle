@@ -40,6 +40,13 @@ nothing is assumed of that row or of the later ones of its part. For a part that
 say if any of its rows was like that. A pass is a type of its own, so nothing can be submitted or finished
 between a plan and its answers.
 
+A request that runs alone may also try other tokens in place of its drafts, each in a slot that nobody uses. `branch`
+says which of them run, and which free pages they get for this pass. `Ran_with` in `serve/specs/Forks.antt` is what is
+assumed then: that a branch which finds the right entries before its own, and whose earlier drafts have good rows, gets
+right ones too, and that it writes only to its own pages, which nobody has. `Joined` is what the mover's `Join` has to
+do before anything else runs or is copied: the rows that stay go from the branch that won to the slot. Then the request has
+its tokens as if the branch had been its drafts, and all that is proved of a pass without branches holds.
+
 A long chunk of a prompt may stop before most layers (`ds41_prefill_slice.hpp`), and its pass goes on later. For `serve`
 that is one pass, begun early: what it has written may be anything until the pass ends. `weave` proves that no request
 that comes, ends or runs meanwhile touches the chunk's entries. So what a piece leaves for the next one is still there.
@@ -217,6 +224,14 @@ Not in it yet:
   [bug 12](ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could).
 - **`accept` and `serve`, tokens before a row whose numbers aren't any.** The request gets them, and then its error. The C++
   drops all tokens of that step, except with a grammar. The tokens are the model's either way.
+- **`serve`, the pages of branches.** They stay free while the branches use them, so nothing has to be given back. The C++
+  gives them to the slots of the branches, and takes them back after the pass.
+- **`serve`, a branch without a slot or pages.** Only that one is left out. The C++ drops all branches of the pass if one
+  gets no pages.
+- **`drive`, parked slots and branches.** If no slot is empty, the one that has been parked longest is given up for a branch,
+  as in the C++, but only once a branch is wanted.
+- **`drive`, a branch near the end.** `stage` wants room for the longest pass and a branch, so none begins in the last 12
+  tokens of a text of 1,048,576. The C++ only looks at how many tokens the request may still get.
 - **`cut`, an end without the last 20 layers.** The C++ counts a tenth of a layer for it when it asks if the chunk should
   wait, and nothing elsewhere. Here it is nothing everywhere.
 - **`cut`, what it leaves out.** The older rule without `DS41_PREFILL_SLICE_ADAPTIVE`, the fixed stops for tests, and
@@ -248,17 +263,19 @@ Not in it yet:
 - **`habits`, whole numbers.** Chances are parts of 2^30, and the average chance of a draft that wasn't made is a root in
   32768ths. The C++ counts in floats and calls `pow`. In 300,000 passes the mean run differs by at most 0.00014 tokens,
   and in 300,000 questions each copy is as long as in the C++.
+- **`branch`, a chance that is no number.** It counts as 0, like one below 0. The C++ does the same for a tree, but never
+  takes eight drafts then. The mover gives no token where a row has such numbers, so the engine doesn't get there.
 - **`drafts`, what a pass checks.** `habits`, `chances` and `shares` count in whole numbers, so where two copies or two
   ways to share the rows are as good as each other up to rounding, the answers could differ. In 95,971 passes one did: a
   mean run lay within 0.0003 of the bound for deeper drafts.
-- **`drafts`, what it leaves out.** For greedy slots the C++ also guesses what follows from tables of what followed what
-  (`query_draft` in `ds41_tage_ras.hpp`). Here such a slot gets drafts from the drafter.
 - **`alone`, whole numbers.** Chances are parts of 2^30, times are microseconds, and the rate of the last passes is tokens
   for each millisecond in parts of 2^30. The C++ counts in doubles.
 - **`alone`, what it leaves out.** The trees and the line of eight drafts, other limits than the default ones
   (`DS41_C1_DUAL_CONF_C` and the like), and tails from a corpus.
 - **`misses`, whole numbers.** Chances are parts of 2^30, and the C++ counts in doubles. They were at most 0.0000000005
   apart. If the second and the third token are as likely as each other, either may come first.
+- **`misses`, a chance that is no number.** It counts as 0. In the C++, raising the first of three chances also makes 0 of
+  the third if the second is no number. The mover gives no token where a row has such numbers, so neither gets there.
 - **`guesses`, a request that sits out a `plan`.** What was learnt about it is gone, and it begins anew from its text. In
   the C++ it stays with the request. The loop names every slot that writes in each `plan`, so none of them sits out.
 - **`guesses`, numbers that aren't any.** If the drafter has no token at some place, the slot's drafts end there. If its
@@ -266,10 +283,11 @@ Not in it yet:
 - **`guesses`, whose turn it is.** Where slots are as good as each other, or rows are left over for some of more than 16
   slots, they take turns. The C++ counts all passes for the one, and those with several slots for the other. Here one
   counter goes on with each pass in which slots write, so it may be another slot's turn.
-- **`guesses`, one slot that writes.** The C++ then plans a tree. For a greedy slot `tree` does so here too, but without
-  a branch. For a sampled one all drafts are checked but for the unlikely ones, and a tree may have fewer.
 - **`guesses`, text after the drafter's tokens.** If the text has no such place, the C++ also looks for one with other
-  words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then.
+  words (`SkeletonSamIndex`), and in the tables of `ds41_tage_ras.hpp`. Here nothing follows then: on real texts the first
+  is nearly always wrong, and the second hardly ever answers ([drafts.md](drafts.md)).
+- **`guesses`, when the tables learn.** The C++ lets them learn all of a prompt before its first draft. Here it is
+  8,192 tokens for each pass, so that no pass waits for it. Until they know the whole text, the drafter's tokens stand.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
   was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.

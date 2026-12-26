@@ -28,9 +28,13 @@ slabs ../../slabs
 shown ../../shown
 lead ../../lead
 guesses ../../guesses
-tree ../../tree
-misses ../../misses
+limbs ../../limbs
+guess ../../guess
 earns ../../earns
+branch ../../branch
+tree ../../tree
+routes ../../routes
+misses ../../misses
 alone ../../alone
 forwards ../../forwards
 forms ../../forms
