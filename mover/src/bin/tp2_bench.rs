@@ -1358,7 +1358,8 @@ fn run() -> Result<()> {
                 && !span.is_last
                 && span.len == chunks[ci + 1].len
                 && span.len >= 8_192
-                && (span.len & 1) == 0
+                // Each TP2 half needs an even stride without rounding into the other half.
+                && (span.len & 3) == 0
                 && (prompt.len() as u32).saturating_sub(span.start + span.len) >= mover_exec::prefill::CED_L20_TAIL;
             if can_pair {
                 let span1 = chunks[ci + 1];
