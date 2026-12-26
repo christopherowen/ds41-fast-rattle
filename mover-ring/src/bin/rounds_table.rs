@@ -93,7 +93,13 @@ fn plan(input: &mut Input, output: &mut Vec<u32>) {
     let passes = passes_on(op, gathered(0, 0, 0).len, cables);
     output.extend([1, job.waves(), u32::from(job.in_phases), u32::from(job.has_sum())]);
     output.push(match route {
-        Route::Straight(_) => if passes { 2 } else { 0 },
+        Route::Straight(_) => {
+            if passes {
+                2
+            } else {
+                0
+            }
+        }
         Route::Around => 1,
         Route::PassedOn => 2,
         Route::InPairs => 3,

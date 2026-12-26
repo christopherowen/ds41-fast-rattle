@@ -5,7 +5,7 @@
 
 use crate::layout::{Flag, PEERS, SLOTS, Slot, slot_of};
 use crate::map::Map;
-use crate::rounds::{Job, Way, around, both_rails, check, goes_around, partner, turn, way};
+use crate::rounds::{Job, Route, Way, around, both_rails, check, gives, partner, reads, route, turn};
 use crate::slab::{Slab, is_up};
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
@@ -99,10 +99,11 @@ impl Waits<'_> {
         let areas = 0..PEERS as u32;
         let whole = job.first(0, me, 0).len;
         let turn_from = |area: u32, phase: usize| self.part(partner(me, area), partner(me, area), &slot.phase[phase]);
-        if goes_around(op, job.in_phases, self.cables, both_rails(self.flags, whole, self.cables)) {
-            // The one before says that it is ready in the first flag, and the one after in the last.
-            let (before, after) = ((me + 3) % 4, (me + 1) % 4);
-            let ready = [(before, 0), (after, 2)].map(|(rank, phase)| self.part(rank, rank, &slot.phase[phase]));
+        // The one before says that it is ready in the first flag, and the one after in the last.
+        let (before, after) = ((me + 3) % 4, (me + 1) % 4);
+        let ready = [(before, 0), (after, 2)].map(|(rank, phase)| self.part(rank, rank, &slot.phase[phase]));
+        let route = route(op, self.flags, whole, job.in_phases, self.cables);
+        if route == Route::Around {
             let step = |step: u32| {
                 let mut parts = Vec::new();
                 for (half, (by, back)) in [(before, false), (after, true)].into_iter().enumerate() {
@@ -115,7 +116,37 @@ impl Waits<'_> {
             return first_gap([ready.to_vec(), step(0), step(1), step(2)]);
         }
         let came = |area: u32| self.piece(area, &slot.came[area as usize], job.first(0, me, area).len);
-        match way(op, job.in_phases, self.cables) {
+        // What comes from a rank straight away, over each rail that it takes.
+        let straight = |from: u32, by: u32, flags: &[Flag; 2]| {
+            let rails = if both_rails(self.flags, whole, self.cables) { 2 } else { 1 };
+            flags[..rails].iter().map(|flag| self.part(from, by, flag)).collect::<Vec<_>>()
+        };
+        let way = match route {
+            Route::InPairs => {
+                let (one, other) = (partner(me, 0), partner(me, 2));
+                let ready = vec![turn_from(0, 0), turn_from(2, 2)];
+                let numbers = [&slot.wave_came[1][0], &slot.came[1], &slot.came[0]];
+                let numbers = numbers.into_iter().flat_map(|flags| straight(one, one, flags)).collect();
+                let sums = [&slot.wave_came[2][0], &slot.came[2]];
+                return first_gap([
+                    ready,
+                    numbers,
+                    sums.into_iter().flat_map(|flags| straight(other, other, flags)).collect(),
+                ]);
+            }
+            Route::ToReaders => {
+                let given = (0..4).filter(|from| reads(me, *from)).flat_map(|from| {
+                    let by = (0..4).find(|by| gives(*by, me, from)).unwrap_or(from);
+                    straight(from, by, &slot.came[((from ^ me) - 1) as usize])
+                });
+                // Rank `before` says so once it has heard from the opposite one too.
+                let all_ready = Part { from: me ^ 2, ..self.part(before, before, &slot.phase[1]) };
+                return first_gap([ready.to_vec(), given.collect(), vec![all_ready]]);
+            }
+            Route::Straight(way) => way,
+            Route::Around | Route::PassedOn => Way::FarFirst,
+        };
+        match way {
             Way::Phases => {
                 first_gap(areas.flat_map(|step| [vec![turn_from(step, step as usize)], came(step).collect()]))
             }

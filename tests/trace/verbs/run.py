@@ -51,11 +51,16 @@ def random_line(r, small):
     if pick == 4: return [gpu(6, r.randrange(1, most // 4), 4, 0, flags)]
     if pick == 5: return [gpu(7, r.randrange(1, most // 2), 2, 0, flags)]
     if pick == 6:
-        return [gpu(8, r.choice([1, 256, 257, 24575, 24576, 524288, 524289, r.randrange(1, most * 4)]), 1, 0, flags)]
+        # The last rows of each rank have a flag of their own, 64. Only a ring of cables looks at it.
+        return [gpu(8, r.choice([1, 256, 257, 24575, 24576, 131072, 131073, 524288, 524289, r.randrange(1, most * 4)]),
+            1, 0, flags | r.choice([0, 0, 64]))]
     if pick == 7: rows = r.randrange(1, 9); return [gpu(10, ROWS * rows, 4, rows, flags)]
-    if pick == 8: rows = r.randrange(9, 193 if not small else 24); return [gpu(11, ROWS * rows, 4, rows, flags | 8)]
+    # From so many rows on, the neighbours pass sums on.
+    if pick == 8:
+        rows = r.choice([102, 103]) if r.random() < 0.3 else r.randrange(9, 193 if not small else 24)
+        return [gpu(11, ROWS * rows, 4, rows, flags | 8)]
     if pick == 9:
-        rows = r.randrange(9, 193 if not small else 24)
+        rows = r.choice([51, 52]) if r.random() < 0.3 else r.randrange(9, 193 if not small else 24)
         return [gpu(12, ROWS * rows, 4, rows + r.choice([0, 2560]) * 65536, flags | 8)]
     if pick == 10:
         # Chunks of something long, each asked for once the last but one is read. Only pieces that go in phases may do

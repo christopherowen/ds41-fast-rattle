@@ -33,6 +33,8 @@
 #include "ds41_engram_draft_prefetch.hpp"
 #include "ds41_gpu_direct_ring.hpp"
 #include "ds41_rdma.hpp"
+#include "ds41_ring4_opt.hpp"
+#include "ds41_ring4_paired_rs.hpp"
 
 #include "few_types.hpp"
 #ifdef DS41_HAS_SPARKNET
@@ -116,6 +118,7 @@ struct Pending { uint64_t number, seq; uint32_t op; uint64_t count; uint32_t wid
 
 struct Gpu {
     GpuDirectRingControl* control;
+    bool cables = false;
     std::deque<Pending> pending;
     uint64_t waves_order = 1;
     std::deque<Pending> spent{};
@@ -185,6 +188,9 @@ struct Gpu {
         control->gpu_seq_counter = seq;
         s.op = GpuDirectRingOp(op); s.flags = flags; s.elem_count = count; s.dtype_bytes = width; s.reserved0 = extra;
         const uint64_t quarter = count / 16 * 4;
+        // `ring4_paired_rs_flags`
+        const bool pairs = cables && op == 6 && ring4_paired_rs_eligible(count, kGpuDirectRingPairwiseMinBytes);
+        if (pairs) s.flags |= kRingFlagRing4Paired;
         if (op == 1 || op == 3) fill_reals(s.tx_buf, number, 0, count);
         else if (op == 4) fill_bytes(s.tx_buf, number, 4 * count * width);
         else if (op == 6) for (uint64_t k = 0; k < 3; ++k)
@@ -193,6 +199,7 @@ struct Gpu {
         else if (op == 8) fill_bytes(s.tx_buf, number, count);
         (void)quarter;
         ring_host_store_release(&s.gpu_ready_seq, seq);
+        if (pairs && !ring4_host_paired_forward(control, seq, 20000u)) stop("no pairs", 3);
         if (op >= 10) {
             const uint32_t waves = op == 12 ? 2 : 4;
             uint32_t order[4] = {0, 1, 2, 3};
@@ -245,7 +252,28 @@ struct Gpu {
                 else if (area < 0) continue;
                 else if (p.op == 1) same_reals(got, p.number, who, 0, p.count);
                 else if (p.op == 4) same_bytes(got, p.number, who, me * bytes, bytes);
+                else if (p.op == 6 && (s.flags & kRingFlagRing4Paired) != 0) {
+                    // Its own rank's numbers for the opposite rank went into a sum.
+                    if (area == 0) same_reals(got, p.number, who, me * p.count, p.count);
+                    if (from != 3 && !(g_rank == 3 && from == 2)) continue;
+                    // All that this one adds up is there now.
+                    for (int other = 0; other < 3; ++other) until("nothing came", [&] {
+                        return reached(&s.peer_rx_flag[other][0].seq, p.seq) && ((s.flags & 1u) == 0
+                            || bytes < control->rsbal_min_bytes || reached(&s.peer_rx_flag[other][1].seq, p.seq));
+                    });
+                    std::vector<float> own(p.count);
+                    std::vector<uint16_t> sums_of(p.count);
+                    fill_reals(reinterpret_cast<uint8_t*>(own.data()), p.number, me * p.count, p.count);
+                    ring4_host_paired_reduce(s, g_rank, own.data(), sums_of.data(), nullptr, p.count);
+                    for (uint64_t i = 0; i < p.count; ++i) {
+                        const uint16_t v = rounded(p.number, me * p.count + i), sum = sums_of[i];
+                        // The original keeps the bits of what isn't a number, and `rounded` doesn't.
+                        if (sum != v && !((sum & 0x7FFF) > 0x7F80 && v == 0x7FFF)) stop("wrong sums in pairs", 5);
+                    }
+                }
                 else if (p.op == 6) same_reals(got, p.number, who, me * p.count, p.count);
+                else if (cables && p.op == 8 && (s.flags & kRingFlagSwaBoundary) != 0
+                    && !ds41::ring4_opt::swa_boundary_needed(g_rank, from)) continue;
                 else if (p.op == 10) same_reals(got + w * bytes, p.number, who, w * each, each);
                 else same_bytes(got, p.number, who, 0, bytes);
             }
@@ -323,9 +351,16 @@ int main(int argc, char** argv) {
     GpuDirectRingProxyConfig config;
     config.rank = g_rank; config.sched_fifo_prio = 0; config.idle_spin_ns = kGpuDirectRingEngineIdleSpinNs;
     config.rsbal_min_bytes = mesh.ring_rsbal_min_bytes_; config.pairwise_min_bytes = mesh.ring_pairwise_min_bytes_;
+    // As in `connect`: what a ring of cables does by default, or what the variables say.
+    const ds41::ring4_opt::Options options = ds41::ring4_opt::from_env(ring->is_ring4());
+    config.ring4_bf16_ag_min_bytes = options.bf16_ag_min_bytes;
+    config.ring4_decode_ar_min_bytes = options.decode_ar_min_bytes;
+    config.ring4_wormhole_paired_rs = options.wormhole_paired_rs;
+    const Ring4AgConfig around = ring4_ag_config(ring->is_ring4(), nullptr, nullptr, nullptr);
+    config.ring4_ag_min_bytes = around.min_bytes; config.ring4_ag_wave_bytes = around.wave_bytes;
     if (!mesh.ring_proxy_.start(mesh.ring_alloc_.control_host(), ring, config)) stop("no proxy", 3);
 
-    Gpu gpu{mesh.ring_alloc_.control_host(), {}, g_seed};
+    Gpu gpu{mesh.ring_alloc_.control_host(), ring->is_ring4(), {}, g_seed};
     std::string line;
     uint64_t number = 0;
     uint32_t vote = 0;

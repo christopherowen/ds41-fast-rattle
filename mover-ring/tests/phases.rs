@@ -97,7 +97,7 @@ fn arrivals_at_opposite(reverse: bool) -> [bool; 2] {
     let slot = slab.slot(layout::slot_of(SEQ));
     // A phased exchange of FP32 pieces, one rail each. Both neighbours
     // have announced readiness, but their incoming data is still absent.
-    slot.request.op.store(6, Relaxed);
+    slot.request.op.store(4, Relaxed);
     slot.request.items.store(rounds::ONE_PHASE / 4 + 1, Relaxed);
     slot.request.width.store(4, Relaxed);
     slot.request.flags.store(0, Relaxed);

@@ -15,6 +15,7 @@ use mover_ring::error::Result;
 use mover_ring::hosts::{Candidate, ENTRY, ROW};
 use mover_ring::layout::{Flag, fault, reached, slot_of};
 use mover_ring::mesh::Mesh;
+use mover_ring::rounds::{self, LAST_ROWS, ONE_PHASE, Piece, Route, both_rails, reads, route};
 use mover_ring::slab::{Slab, is_up};
 use sockets::Addresses;
 use std::cell::RefCell;
@@ -74,9 +75,7 @@ impl Known {
     }
 
     fn rounded(&self, op: u64, at: u64) -> u16 {
-        let sum = (self.real(op, 0, at) + self.real(op, 1, at)) + (self.real(op, 2, at) + self.real(op, 3, at));
-        let bits = sum.to_bits();
-        if sum.is_nan() { 0x7FFF } else { ((u64::from(bits) + 0x7FFF + u64::from(bits >> 16 & 1)) >> 16) as u16 }
+        rounded((self.real(op, 0, at) + self.real(op, 1, at)) + (self.real(op, 2, at) + self.real(op, 3, at)))
     }
 
     fn byte(&self, op: u64, rank: u64, at: u64) -> u8 {
@@ -104,6 +103,11 @@ impl Known {
     }
 }
 
+fn rounded(sum: f32) -> u16 {
+    let bits = sum.to_bits();
+    if sum.is_nan() { 0x7FFF } else { ((u64::from(bits) + 0x7FFF + u64::from(bits >> 16 & 1)) >> 16) as u16 }
+}
+
 struct Pending {
     number: u64,
     seq: u64,
@@ -117,6 +121,8 @@ struct Pending {
 struct Gpu<'a> {
     known: Known,
     slab: &'a Slab,
+    /// Whether each rank has cables to its neighbours only.
+    cables: bool,
     pending: VecDeque<Pending>,
     /// Slots that the kernels are done with: the operation, and how many bytes went out and were added up.
     spent: RefCell<Vec<(u64, usize, usize)>>,
@@ -198,6 +204,9 @@ impl Gpu<'_> {
             _ => {}
         }
         slot.ready.0.store(seq, Release);
+        if self.in_pairs(op, count, flags) {
+            self.add_pairs(seq, count, flags);
+        }
         if op >= 10 {
             let waves = if op == 12 { 2 } else { 4 };
             let mut order = [0, 1, 2, 3];
@@ -214,6 +223,38 @@ impl Gpu<'_> {
         self.pending.push_back(Pending { number, seq, op, count, width, flags });
     }
 
+    fn in_pairs(&self, op: u32, count: u64, flags: u32) -> bool {
+        let len = 4 * count;
+        op == 6 && route(op, flags, len, len > ONE_PHASE, self.cables) == Route::InPairs
+    }
+
+    /// Adds what the partner has for its opposite rank to this rank's numbers for the same one, which go out then.
+    fn add_pairs(&self, seq: u64, count: u64, flags: u32) {
+        let (me, at) = (self.known.me, slot_of(seq));
+        let slot = self.slab.slot(at);
+        let both = both_rails(flags, 4 * count, self.cables);
+        for (second, raised) in [(false, &slot.wave_came[1][0]), (true, &slot.came[1])] {
+            self.until("no numbers from the partner", || {
+                is_up(&raised[0].0, seq) && (!both || is_up(&raised[1].0, seq))
+            });
+            let Piece { from, at: there, len } = rounds::part(Piece { from: 8 * count, at: 0, len: 4 * count }, second);
+            let range = |start: u64| start as usize..(start + len) as usize;
+            let own = self.slab.outgoing(at, range(from)).cast::<f32>();
+            let its = self.slab.incoming(at, 1, range(there)).cast::<f32>();
+            for i in 0..len as usize / 4 {
+                // SAFETY: the slab checked both ranges. The flags say that the partner's numbers are there. Nobody reads
+                // this rank's before their flag is up.
+                unsafe {
+                    let (own, its) = (own.add(i), its.add(i).read());
+                    own.write(if me % 2 == 0 { own.read() + its } else { its + own.read() });
+                }
+            }
+            if !(self.silent && second) {
+                slot.wave_ready[usize::from(second)].0.store(seq, Release);
+            }
+        }
+    }
+
     fn finish(&mut self) {
         let Some(Pending { number, seq, op, count, width, flags }) = self.pending.pop_front() else { return };
         let (known, me, at) = (self.known, self.known.me, slot_of(seq));
@@ -226,6 +267,7 @@ impl Gpu<'_> {
         };
         let (quarter, each) = (count / 16 * 4, count / waves);
         let sums = op == 3 || op >= 11;
+        let in_pairs = self.in_pairs(op, count, flags);
         for wave in 0..waves {
             if sums {
                 let flag = if op == 3 { &slot.summed } else { &slot.wave_summed[wave as usize] };
@@ -256,6 +298,9 @@ impl Gpu<'_> {
                     self.until("nothing came", || is_up(&raised[0].0, seq) && (!both || is_up(&raised[1].0, seq)));
                     self.slab.incoming(at, area, range)
                 };
+                if op == 8 && self.cables && flags & LAST_ROWS != 0 && !reads(me as u32, from as u32) {
+                    continue;
+                }
                 // SAFETY: the slab checked the range. The flags say that all bytes are there, and nobody writes to them
                 // again before this rank has asked for three more operations.
                 let got = unsafe { std::slice::from_raw_parts(place, bytes as usize) };
@@ -269,6 +314,29 @@ impl Gpu<'_> {
                         known.same(got, sums, "wrong sums");
                     }
                     1 => known.same(got, reals(0), "wrong numbers"),
+                    // The partner's numbers for the opposite rank, which went into a sum.
+                    6 if in_pairs && from == me ^ 2 => {}
+                    6 if in_pairs && from == me ^ 3 => {
+                        self.until("nothing came", || {
+                            let raised = &slot.came[0];
+                            let both = both_rails(flags, bytes, self.cables);
+                            is_up(&raised[0].0, seq) && (!both || is_up(&raised[1].0, seq))
+                        });
+                        let number_at = |area: usize, i: usize| {
+                            let place = self.slab.incoming(at, area, 4 * i..4 * i + 4).cast::<f32>();
+                            // SAFETY: as above. The partner's numbers are there too.
+                            unsafe { place.read() }
+                        };
+                        let sum = |i: u64| {
+                            let (own, its) = (known.real(number, me, me * count + i), number_at(0, i as usize));
+                            let pair = if me % 2 == 0 { own + its } else { its + own };
+                            let other = number_at(2, i as usize);
+                            rounded(if me < 2 { pair + other } else { other + pair })
+                        };
+                        if (0..count).any(|i| sum(i) != known.rounded(number, me * count + i)) {
+                            known.stop("wrong sums in pairs", WRONG);
+                        }
+                    }
                     6 => known.same(got, reals(me * count), "wrong numbers"),
                     10 => known.same(got, reals(wave * each), "wrong numbers"),
                     4 => known.same(
@@ -430,14 +498,23 @@ fn run() {
     let addresses = Addresses { ranks, port };
     let slab = known.need(Slab::ordinary(me));
     // As in the original, a map says that there is no switch, and an empty name is none.
-    let connected = match std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty()) {
+    let map = std::env::var_os("DS41_SPARKNET_MAP").filter(|map| !map.is_empty());
+    let cables = map.is_some();
+    let connected = match map {
         Some(map) => cables::connect(me, &addresses, 43, slab, Path::new(&map)),
         None => sockets::connect(me, &addresses, 43, slab),
     };
     let (mut mesh, sockets) = known.need(connected);
     let slab = mesh.slab().clone();
-    let mut gpu =
-        Gpu { known, slab: &slab, pending: VecDeque::new(), spent: RefCell::default(), order: seed, silent: false };
+    let mut gpu = Gpu {
+        known,
+        slab: &slab,
+        cables,
+        pending: VecDeque::new(),
+        spent: RefCell::default(),
+        order: seed,
+        silent: false,
+    };
     let mut number = 0;
     for line in script.lines() {
         let mut words = line.split_whitespace();
