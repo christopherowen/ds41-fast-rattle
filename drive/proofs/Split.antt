@@ -8,8 +8,10 @@ from Rattle.accept.specs use find, lacks, last, other, unless as if_not, walked,
 from Rattle.accept.specs.Along use given_on
 from Rattle.accept.types use Branch, End, Fault, Length, Reason
 from Rattle.admit.specs.Memory use is_parked
+from Rattle.begin.specs use all_bare
 from Rattle.begin.specs.Runs use All_idle, Sent, Tries, held-within, is_among, slots_in
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Branching use some-there
 from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Branches use alike, join_of, said_of
@@ -458,6 +460,77 @@ mod _ {engine after : Engine} {part : Part} {forks : List Fork} (planned : Plann
                 stay = refl;
               })
       ]
+
+plans : {engine : Engine} {part : Part} {forks : List Fork} (given : List (Option ℕ)) (forked : List (List (Option ℕ)))
+    → Forked engine [ part ] forks → Planned engine [ part ]
+    → Planned engine
+        [ on_branch (chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked)) part ]
+plans {engine} {part} {forks} given forked fit planned =
+    on (chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked)) refl
+  where
+    on : (won : Option Branch)
+        → chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked) ≡ won
+        → Planned engine [ on_branch won part ]
+    on None _ = planned
+    on (Some branch) is =
+        let (all_known, its) = chosen-of (job_of part.slot engine) part (text_of part.slot engine) given forks forked branch is in
+        branch-planned {after = engine} planned fit branch all_known its
+
+pub branching-take-returns-then-len-eq1-clause-ran : goal.branching-take-returns-then-len-eq1-clause-ran-goal
+branching-take-returns-then-len-eq1-clause-ran it =
+    let some = some-there {𝓁} it.args.forks.now (omega only (it.len.ensures.value, it.if-len-gt0.is)) in
+    let fit = it.requires.fit some in
+    let part = fit.part in
+    let engine = it.args.run.step.pass.engine in
+    let forks = it.args.forks.now in
+    let given : it.args.given.now ≡ [ it.element-given.value ] = only-one it.if-len-eq1.is it.element-given.is in
+    let won : List (Option ℕ) → Option Branch = λ own.
+        chosen (job_of part.slot engine) part (text_of part.slot engine) own (branches_of 0 forks it.args.forked.now) in
+    let own = it.element-given.value in
+    record {
+      as_ran = [ on_branch (won own) part ];
+      seen = [ given_on (won own) own ];
+      same = ap all_bare (sym fit.alone);
+      planned = λ planned. plans own it.args.forked.now (subst (λ parts. Forked engine parts forks) fit.alone fit)
+        (subst (Planned engine) fit.alone planned);
+      passed = branching-take-returns-then-len-eq1-clause-took it part own some fit.alone given;
+      plain = λ none. absurd (some none);
+      tried = λ part' own' _ alone' given'.
+        let same : part ≡ part' = grind only (fit.alone, alone') in
+        let same_own : own ≡ own' = grind only (given, given') in
+        subst (λ (part' : Part).
+            let won = chosen (job_of part'.slot engine) part' (text_of part'.slot engine) own'
+                (branches_of 0 forks it.args.forked.now) in
+            ([ on_branch (chosen (job_of part.slot engine) part (text_of part.slot engine) own
+                (branches_of 0 forks it.args.forked.now)) part ] ≡ [ on_branch won part' ])
+              × ([ given_on (chosen (job_of part.slot engine) part (text_of part.slot engine) own
+                (branches_of 0 forks it.args.forked.now)) own ] ≡ [ given_on won own' ])) same
+          (subst (λ own'.
+              ([ on_branch (won own) part ] ≡ [ on_branch (won own') part ])
+                × ([ given_on (won own) own ] ≡ [ given_on (won own') own' ])) same_own (refl, refl));
+    }
+
+pub branching-take-returns-clause-ran : goal.branching-take-returns-clause-ran-goal
+branching-take-returns-clause-ran it =
+    let none : it.args.forks.now ≡ [] = elim it.not-then-len-gt0.branch [
+      | inl way ↦ nothing-in it.args.forks.now (omega only (it.len.ensures.value, way.if-len-gt0.is))
+      | inr way ↦
+          let fit = it.requires.fit (some-there {𝓁} it.args.forks.now (omega only (it.len.ensures.value, way.if-len-gt0.is))) in
+          absurd (way.if-len-eq1.is (it.requires.all ∙ ap length fit.alone))
+    ] in
+    record {
+      as_ran = it.args.run.step.pass.parts;
+      seen = it.args.given.now;
+      same = refl;
+      planned = λ planned. planned;
+      passed = it.take-stepper.ensures.passed;
+      plain = λ _. refl;
+      tried = λ _ _ some. absurd (some none);
+    }
+  where
+    nothing-in : {A : Type 0} (all : List A) → length all ≤ 0 → all ≡ []
+    nothing-in [] _ = refl
+    nothing-in (_ ∷ _) never = absurd (omega only never)
 
 -- So the cuts for a turn whose branches have all lost are right as well (`Keeps_right`).
 pub ends-within : {before after : Engine} {part : Part} {forks : List Fork} {given : List (Option ℕ)} {answer : Answer}

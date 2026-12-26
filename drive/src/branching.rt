@@ -7,6 +7,7 @@ ghost { from native.List use get_elem?, length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_in, said_of, winner_of };
 ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.drive.specs.Fitting use Ran_as };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.serve.specs use Passed, job_of, on_branch, text_of };
@@ -140,6 +141,7 @@ pub fn take(
           let won = chosen (job_of part.slot engine) part (text_of part.slot engine) own (branches_of 0 forks.now forked.now) in
           Passed true [ on_branch won part ] [ given_on won own ] result.1 engine result.0.inner.engine
     }
+    ensures ran { Ran_as run.step.pass.engine result.0.inner.engine run.step.pass.parts given.now forks.now forked.now result.1 }
 {
     if forks.len() > 0 && let [own] = given {
         let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, true, us);

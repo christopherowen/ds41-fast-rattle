@@ -1,13 +1,18 @@
 -- What the driver keeps true of `begin`'s records from order to order: they fit the engine and the mover.
 
 from Prim.Native.Nat use ℕ
-from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, is_kept
+from Rattle.accept.specs.Along use given_on
+from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, all_bare, is_kept
 from Rattle.begin.specs.Mover use Obeys, World, after
 from Rattle.begin.types use Pasts
 from Rattle.orders.types use Order
-from Rattle.serve.types use Engine
+from Rattle.serve.specs use Passed, Planned, job_of, on_branch, text_of
+from Rattle.serve.specs.Forks use branches_of, chosen
+from Rattle.serve.types use Answer, Engine, Fork, Part
+from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use true
-from std.List use List
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
 -- Some parked slots were emptied, and maybe some requests ended.
@@ -21,3 +26,16 @@ abbrev pub Makes_right : (pasts pasts' : Pasts) → (now now' : Engine) → List
 Makes_right pasts pasts' now now' orders =
     (before : Engine) (world world' : World) → Fits pasts before world → Lets_go before now → Closed now world world'
     → Obeys orders world' × Fits pasts' now' (after orders world') × Is_clean pasts' now'
+
+-- What a turn was in the end. If the text goes on with a branch, it is as if its tokens had been the part's drafts.
+pub record Ran_as (before after : Engine) (parts : List Part) (given : List (List (Option ℕ))) (forks : List Fork)
+    (forked : List (List (Option ℕ))) (answers : List Answer) : Type 0 where
+  pub as_ran : List Part
+  pub seen : List (List (Option ℕ))
+  pub same : all_bare as_ran ≡ all_bare parts
+  pub planned : Planned before parts → Planned before as_ran
+  pub passed : Passed true as_ran seen answers before after
+  pub plain : forks ≡ [] → as_ran ≡ parts
+  pub tried : (part : Part) (own : List (Option ℕ)) → forks ≢ [] → parts ≡ [ part ] → given ≡ [ own ]
+      → let won = chosen (job_of part.slot before) part (text_of part.slot before) own (branches_of 0 forks forked) in
+        (as_ran ≡ [ on_branch won part ]) × (seen ≡ [ given_on won own ])
