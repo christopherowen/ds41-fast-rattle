@@ -6,6 +6,7 @@
 //!   `WS_LOAN` reclaim guards before prefill workspace use, and batched rows beyond `m <= 3`.
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
+mod hits;
 mod refill;
 mod timing;
 
@@ -2242,10 +2243,64 @@ impl ProxyShared {
     }
 }
 
+/// Preserve the history of every all-hit layer while keeping demand ahead of
+/// speculation. Only the newest prediction can start a background read.
+#[derive(Default)]
+struct HitUpdates {
+    last: u32,
+    applied: u64,
+    max_pending: u32,
+}
+
+impl HitUpdates {
+    fn advance(
+        &mut self,
+        words: &[AtomicU32],
+        published: u32,
+        shared: &Mutex<ProxyShared>,
+        before_miss: Option<usize>,
+    ) -> Result<(usize, Vec<(usize, u32)>)> {
+        self.max_pending = self.max_pending.max(published.wrapping_sub(self.last));
+        let mut latest = (0, Vec::new());
+        let mut apply = |layer: usize, active: &[u32]| -> Result<()> {
+            let mut guard = shared
+                .lock()
+                .map_err(|_| Error::new("doorbell history lock poisoned"))?;
+            guard.offload.touch_all_hit(layer, active);
+            latest = (layer, guard.plan_lookahead(layer, active, &[]));
+            self.applied += 1;
+            Ok(())
+        };
+        if words.len() >= hits::WORDS {
+            hits::drain(words, &mut self.last, published, |layer, active| {
+                check!(
+                    before_miss.is_none_or(|m| layer < m),
+                    "out-of-order hit at layer {layer} before {before_miss:?}"
+                );
+                apply(layer, active)
+            })?;
+        } else {
+            // Legacy single hint. Leave a later hint for the idle path.
+            let layer = words[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
+            if before_miss.is_none_or(|m| layer < m && layer < LAYERS) {
+                self.last = published;
+                let n = (words[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
+                let ids: Vec<_> = words[DOORBELL_HINT_EIDS_BASE..DOORBELL_HINT_EIDS_BASE + n]
+                    .iter()
+                    .map(|x| x.load(Ordering::Relaxed))
+                    .collect();
+                apply(layer, &ids)?;
+            }
+        }
+        Ok(latest)
+    }
+}
+
 /// Dedicated background NVMe + `s_promo` DMA proxy servicing GPU `doorbell_wait_cold` requests
 /// and asynchronous `MultiHopPrefetcher` (`LOOKAHEAD_MAX=4`) lookahead reads with zero main-thread stalls.
 struct DoorbellProxy {
     doorbell: Words,
+    early_w13: bool,
     shared: Arc<Mutex<ProxyShared>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -2274,10 +2329,18 @@ impl DoorbellProxy {
         // obtain the current sequence from cold_state, never from the host graph.
         let early_w13 = world_size == 2 && cold_beside_enabled_env() && doorbell_uring_enabled_env()
             && std::env::var("DS41_TP2_EARLY_W13").as_deref() == Ok("1");
-        let words = if early_w13 { 2 * DOORBELL_WORDS } else { DOORBELL_WORDS };
+        let ordered = world_size == 2 && std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1");
+        let report_history = world_size == 2 && (ordered || std::env::var_os("DS41_TP2_DECODE_TIMING").is_some());
+        let words = if ordered {
+            hits::WORDS
+        } else if early_w13 {
+            2 * DOORBELL_WORDS
+        } else {
+            DOORBELL_WORDS
+        };
         let doorbell = device.words("h_tp2_doorbell", words)?;
         let doorbell_host = doorbell.host_words();
-        let w13 = doorbell_host.get(DOORBELL_WORDS..2 * DOORBELL_WORDS);
+        let w13 = early_w13.then(|| &doorbell_host[DOORBELL_WORDS..2 * DOORBELL_WORDS]);
         let ctx = Arc::clone(device.context());
         let resident_ptrs: Vec<[(u64, u64, usize, usize); 3]> = resident_layers
             .iter()
@@ -2335,11 +2398,11 @@ impl DoorbellProxy {
                         Some(_) => "mdts128k",
                         None => "pread",
                     };
-                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13}");
+                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered}");
                 }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
-                let mut last_hit = 0u32;
+                let mut history = HitUpdates::default();
                 let mut idle_spins = 0u32;
 
                 while !stop_bg.load(Ordering::Acquire) {
@@ -2351,20 +2414,12 @@ impl DoorbellProxy {
                         // `layer`'s miss so `prev_layer + 1 == layer` holds across `Hit(L) -> Miss(L+1)`
                         // transitions and `MultiHopPrefetcher` actually learns & scores those misses!
                         let hit = doorbell_host[7].load(Ordering::Acquire);
-                        if hit != last_hit {
-                            let h_layer = doorbell_host[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
-                            if h_layer < layer && h_layer < LAYERS {
-                                last_hit = hit;
-                                let h_n = (doorbell_host[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
-                                let mut h_active = Vec::with_capacity(h_n);
-                                for k in 0..h_n {
-                                    h_active.push(doorbell_host[DOORBELL_HINT_EIDS_BASE + k].load(Ordering::Relaxed));
-                                }
-                                if let Ok(mut g) = shared_bg.lock() {
-                                    g.offload.touch_all_hit(h_layer, &h_active);
-                                    let _ = g.plan_lookahead(h_layer, &h_active, &[]);
-                                }
-                            }
+                        if hit != history.last
+                            && let Err(e) = history.advance(doorbell_host, hit, &shared_bg, Some(layer))
+                        {
+                            eprintln!("[tp2_doorbell] invalid history before layer {layer}: {e}");
+                            fault();
+                            break;
                         }
                         let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
                         let mut active = Vec::with_capacity(n);
@@ -2424,23 +2479,20 @@ impl DoorbellProxy {
                     }
 
                     let hit = doorbell_host[7].load(Ordering::Acquire);
-                    if hit != last_hit {
+                    if hit != history.last {
                         idle_spins = 0;
-                        last_hit = hit;
-                        let h_layer = doorbell_host[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
-                        let h_n = (doorbell_host[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
-                        let mut h_active = Vec::with_capacity(h_n);
-                        for k in 0..h_n {
-                            h_active.push(doorbell_host[DOORBELL_HINT_EIDS_BASE + k].load(Ordering::Relaxed));
-                        }
-                        let targets = shared_bg
-                            .lock()
-                            .map(|mut g| {
-                                g.offload.touch_all_hit(h_layer, &h_active);
-                                g.plan_lookahead(h_layer, &h_active, &[])
-                            })
-                            .unwrap_or_default();
-                        if !targets.is_empty() {
+                        let (h_layer, targets) = match history.advance(doorbell_host, hit, &shared_bg, None) {
+                            Ok(latest) => latest,
+                            Err(e) => {
+                                eprintln!("[tp2_doorbell] invalid idle history: {e}");
+                                fault();
+                                break;
+                            }
+                        };
+                        if !targets.is_empty()
+                            && (!ordered || (doorbell_host[0].load(Ordering::Acquire) == last_req
+                                && doorbell_host[7].load(Ordering::Acquire) == hit))
+                        {
                             prefetch_targets_parallel(
                                 &shared_bg,
                                 &mut proxy_file,
@@ -2467,18 +2519,35 @@ impl DoorbellProxy {
                         std::thread::sleep(Duration::from_micros(50));
                     }
                 }
+                if report_history {
+                    let produced = doorbell_host[7].load(Ordering::Acquire);
+                    eprintln!(
+                        "TP2_HIT_HISTORY rank={rank} ordered={ordered} produced={produced} applied={} max_pending={} outstanding={}",
+                        history.applied, history.max_pending, produced.wrapping_sub(history.last)
+                    );
+                }
                 drop(uring);
                 drop(dma_data);
                 drop(dma_addrs);
                 let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
             })
             .map_err(|e| Error(format!("failed to spawn doorbell proxy thread: {e}")))?;
-        Ok(Self { doorbell, shared, stop, thread: Some(thread) })
+        Ok(Self {
+            doorbell,
+            early_w13,
+            shared,
+            stop,
+            thread: Some(thread),
+        })
     }
 
     fn fault_code(&self) -> u32 {
         let primary = self.doorbell[2].load(Ordering::Acquire);
-        let w13 = self.doorbell.get(DOORBELL_WORDS + 2).map_or(0, |f| f.load(Ordering::Acquire));
+        let w13 = if self.early_w13 {
+            self.doorbell[DOORBELL_WORDS + 2].load(Ordering::Acquire)
+        } else {
+            0
+        };
         primary | w13
     }
 
@@ -2486,7 +2555,7 @@ impl DoorbellProxy {
     fn drain_and_check(&self) -> Result<()> {
         let req = self.doorbell[0].load(Ordering::Acquire);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while self.doorbell[1].load(Ordering::Acquire) != req {
+        while self.doorbell[1].load(Ordering::Acquire) != req || hits::pending(&self.doorbell) {
             let fault = self.fault_code();
             check!(fault == 0, "GPU doorbell proxy faulted (code {fault})");
             check!(Instant::now() < deadline, "timed out draining GPU doorbell proxy");
@@ -3414,13 +3483,28 @@ impl PagedResident {
         self.experts.few.matrices[0].raw_device_ptrs().2
     }
 
-    pub(crate) fn loan_policy(&self) -> u32 {
-        if self.world_size() != 2 || !ws_loan_enabled_env() {
+    /// The last pass has no successor to drain its ordered hit cursor.
+    pub(crate) fn finish_doorbell(&self) -> Result<()> {
+        if let Some(proxy) = &self.experts.few.proxy {
+            proxy.drain_and_check()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn paging_policy(&self) -> u32 {
+        if self.world_size() != 2 {
             return 0;
         }
-        let balance = std::env::var("DS41_TP2_LOAN_BALANCE").as_deref() == Ok("1");
-        let tails = std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() == Ok("1");
-        1 | (u32::from(balance) << 1) | (u32::from(tails) << 2)
+        let enabled = ws_loan_enabled_env();
+        let balance = enabled && std::env::var("DS41_TP2_LOAN_BALANCE").as_deref() == Ok("1");
+        let tails = enabled && std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() == Ok("1");
+        let proxy = self.experts.few.proxy.as_ref();
+        let ordered = proxy.is_some_and(|p| p.doorbell.len() >= hits::WORDS);
+        u32::from(enabled)
+            | (u32::from(balance) << 1)
+            | (u32::from(tails) << 2)
+            | (u32::from(ordered) << 3)
+            | (u32::from(proxy.is_some()) << 4)
     }
 
     /// Register physical addresses only after the last boot allocation change.
@@ -5210,7 +5294,7 @@ impl Experts<Paged> {
                 )?;
                 crate::decode_timing::mark(kernels, stream, layer, "cold_wait")
             };
-            let early_w13 = proxy.doorbell.len() > DOORBELL_WORDS;
+            let early_w13 = proxy.early_w13;
             if early_w13 {
                 wait_for_planes(DOORBELL_WORDS)?;
                 launch_first_subset!(cold_indices, 12..13, 2..3);

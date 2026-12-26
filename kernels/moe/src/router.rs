@@ -772,9 +772,25 @@ route!(route_6_rows, 6, true, [0 1 2 3 4 5]);
 route!(route_8_rows, 8, true, [0 1 2 3 4 5 6 7]);
 route!(route_to_8_rows, 8, false, [0 1 2 3 4 5 6 7]);
 
+// The ordered host drains after every decode pass, so up to 40 hits can be outstanding.
+// Reserve both the primary and optional early-W13 windows before the 64-record ring.
+// A power of two preserves the slot sequence across u32 wrap. The sole producer is
+// the decode stream. All lanes read the cursor before the warp sync and publication.
+#[inline(always)]
+fn hit_eids_base(doorbell: &[SystemAtomicU32]) -> usize {
+    const FIRST: usize = 1600;
+    const SLOTS: usize = 64;
+    const STRIDE: usize = EXPERTS + 2;
+    if doorbell.len() >= FIRST + SLOTS * STRIDE {
+        FIRST + (doorbell[7].load(Relaxed) as usize & (SLOTS - 1)) * STRIDE
+    } else {
+        8 + EXPERTS
+    }
+}
+
 /// 1-warp GPU-side resident hit/miss check + coherent doorbell wait (`DS41_TP2_GPU_DOORBELL`).
 ///
-/// Doorbell layout (`&[SystemAtomicU32]`, 800 u32 words in host-mapped pinned memory, supporting
+/// Doorbell layout (`&[SystemAtomicU32]`, at least 800 u32 words in host-mapped pinned memory, supporting
 /// all `1..=384` active experts for `C = 1..=8` batched speculative decode up to `48` verify rows!):
 /// - `0`: `req_seq` (GPU -> CPU monotonic request counter, Release)
 /// - `1`: `done_seq` (CPU -> GPU completion counter, Acquire)
@@ -788,6 +804,8 @@ route!(route_to_8_rows, 8, false, [0 1 2 3 4 5 6 7]);
 /// - `392..776`: `hint_eids[0..384]` (all-hit lookahead experts)
 /// - `776`: `hint_layer`, `777`: `hint_n`
 /// - `778`: total distinct active experts summed over all-hit layers, including graph replays
+/// - `779`: host cursor when ordered hits are enabled
+/// - `1600..` when present replaces the single hint with 64 records of 384 ids, layer and count
 #[cuda_module]
 pub mod doorbell_wait_cold {
     use super::*;
@@ -829,15 +847,16 @@ pub mod doorbell_wait_cold {
         if cold_mask == 0 {
             // 100% ALL-RESIDENT HIT: publish non-blocking lookahead hint and exit immediately
             // with ZERO host sync, ZERO `stream.finish()`, and 100% CUDA Graph compatibility!
+            let base = hit_eids_base(doorbell);
             let mut k = lane;
             while k < n {
-                doorbell[HINT_EIDS_BASE + k].store(active[k], Relaxed);
+                doorbell[base + k].store(active[k], Relaxed);
                 k += 32;
             }
             warp::sync_mask(u32::MAX);
             if lane == 0 {
-                doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
-                doorbell[HINT_N_WORD].store(n as u32, Relaxed);
+                doorbell[base + EXPERTS].store(layer, Relaxed);
+                doorbell[base + EXPERTS + 1].store(n as u32, Relaxed);
                 doorbell[HIT_EXPERTS_WORD].fetch_add(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
                 fence::threadfence_system();
@@ -941,17 +960,18 @@ pub mod doorbell_ring_cold {
         let cold_mask = warp::ballot(any_cold);
 
         if cold_mask == 0 {
+            let base = hit_eids_base(doorbell);
             let mut k = lane;
             while k < n {
-                doorbell[HINT_EIDS_BASE + k].store(active[k], Relaxed);
+                doorbell[base + k].store(active[k], Relaxed);
                 put!(hot_indices, k, k as u32);
                 k += 32;
             }
             warp::sync_mask(u32::MAX);
             if lane == 0 {
                 put!(cold_state, 14, n as u32);
-                doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
-                doorbell[HINT_N_WORD].store(n as u32, Relaxed);
+                doorbell[base + EXPERTS].store(layer, Relaxed);
+                doorbell[base + EXPERTS + 1].store(n as u32, Relaxed);
                 doorbell[HIT_EXPERTS_WORD].fetch_add(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
                 fence::threadfence_system();

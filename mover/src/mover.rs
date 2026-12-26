@@ -407,7 +407,7 @@ impl PagedLoaded {
             let stage_slots = self.resident.staging_capacity();
             bindings.extend_from_slice(&(stage_slots as u32).to_le_bytes());
             bindings.extend_from_slice(&(tail_slots as u32).to_le_bytes());
-            bindings.extend_from_slice(&self.resident.loan_policy().to_le_bytes());
+            bindings.extend_from_slice(&self.resident.paging_policy().to_le_bytes());
             let all_bindings = self.gpu.ring.gather_host(&bindings)?;
             check!(
                 all_bindings.len() == world_size * bindings.len(),
@@ -416,7 +416,7 @@ impl PagedLoaded {
             for (rank, theirs) in all_bindings.chunks_exact(bindings.len()).enumerate() {
                 check!(
                     theirs == bindings,
-                    "rank {rank} has a different resident order, staging capacity or workspace loan policy after clamping"
+                    "rank {rank} has a different resident order, staging capacity or paging policy after clamping"
                 );
             }
             let digest = agreed
@@ -626,7 +626,9 @@ impl PagedLoaded {
             }
             Order::Stop => {
                 self.gpu.stream.finish()?;
+                let history = self.resident.finish_doorbell();
                 self.gpu.ring.close()?;
+                history?;
             }
             other => {
                 return Err(Error::new(format!("order {} is not supported on paged TP1/TP2 runtime", other.kind())));
