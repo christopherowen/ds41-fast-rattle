@@ -18,6 +18,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
+ghost { from Rattle.drive.specs.Fitting use Makes_right };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -553,7 +554,10 @@ impl Books {
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
         ensures left { self.new.unwanted ≡ self.old.unwanted }
         ensures album { self.new.album ≡ self.old.album }
-        ensures orders { (later : List Order) × (self.new.orders ≡ self.old.orders ++ later) }
+        ensures orders {
+            (later : List Order) × (self.new.orders ≡ self.old.orders ++ later)
+                × Makes_right self.old.pasts self.new.pasts stepper.old.inner.engine stepper.new.inner.engine later
+        }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }

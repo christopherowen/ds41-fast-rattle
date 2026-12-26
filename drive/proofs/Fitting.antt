@@ -1,0 +1,47 @@
+-- `begin`'s records fit the engine and the mover again after requests have ended. Start at `books-impl-Books-tidy-returns-clause-orders`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Fitting {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go
+from Rattle.begin.specs.Mover use World, after
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Fitting use Empties
+from Rattle.drive.types use books-Books as Books
+from Rattle.serve.types use Engine
+from Rattle.step.types use Stepper
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub lets-then : {a b c : Engine} → Lets_go a b → Lets_go b c → Lets_go a c
+lets-then first then = record {
+  count = then.count ∙ first.count;
+  slots = λ slot is.
+    let (used, text, held, jobs) = then.slots slot is in
+    let (used', text', held', jobs') = first.slots slot used in
+    (used', text ∙ text', held ∙ held', λ job is. jobs' job (jobs job is));
+}
+
+pub still-closed : {before after : Engine} {world world' : World} → Empties before after → Closed before world world'
+    → Closed after world world'
+still-closed gone closed = record {
+  closed = λ slot below is. closed.closed slot (omega only (below, gone.lets_go.count)) (gone.kept slot is);
+  same = closed.same;
+}
+
+pub books-impl-Books-tidy-returns-clause-orders : goal.books-impl-Books-tidy-returns-clause-orders-goal
+books-impl-Books-tidy-returns-clause-orders it =
+    let engine = it.engine-3.result.now in
+    let same : engine ≡ it.args.stepper.new.inner.engine =
+      it.engine-3.ensures.value ∙ sym (ap (λ (stepper : Stepper). stepper.inner.engine) it.end-stepper) in
+    let gone : Empties it.args.stepper.old.inner.engine engine =
+      subst (Empties it.args.stepper.old.inner.engine) (sym it.engine-3.ensures.value) it.loop-slot-2.invariant.2 in
+    ( it.ended-orders.result
+    , ap (λ (books : Books). books.orders) it.end-self ∙ it.append.ensures.elements
+    , λ before world world' fits lets closed.
+        let (obeys, now) = it.ended-orders.ensures.right before world world' fits (lets-then lets gone.lets_go)
+          (still-closed gone closed) in
+        let pasts : it.args.self.new.pasts ≡ it.borrow-ended.new = ap (λ (books : Books). books.pasts) it.end-self in
+        ( obeys
+        , subst (λ pasts. Fits pasts it.args.stepper.new.inner.engine (after it.ended-orders.result world')) (sym pasts)
+            (subst (λ engine. Fits it.borrow-ended.new engine (after it.ended-orders.result world')) same now)
+        , subst (λ pasts. Is_clean pasts it.args.stepper.new.inner.engine) (sym pasts)
+            (subst (Is_clean it.borrow-ended.new) same it.ended-orders.ensures.clean) ) )

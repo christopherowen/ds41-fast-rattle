@@ -3,6 +3,7 @@
 pub mod Branches
 pub mod Counts
 pub mod Cuts
+pub mod Fitting
 pub mod Follows
 pub mod Limits
 pub mod Pictures

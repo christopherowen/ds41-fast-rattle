@@ -13,6 +13,7 @@ from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
+from Rattle.drive.specs.Fitting use Empties
 from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
 from Rattle.orders.types use Asked
@@ -106,11 +107,14 @@ books-impl-Books-end_one = record {
 abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
 books-impl-Books-tidy = record {
   loop-slot = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-slot-2 = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-one = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}

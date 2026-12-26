@@ -4,6 +4,7 @@ pub mod Backed
 pub mod Blame
 pub mod Branching
 pub mod Cuts
+pub mod Fitting
 pub mod Goals
 pub mod Known
 pub mod Limits

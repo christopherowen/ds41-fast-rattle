@@ -519,3 +519,9 @@ return masked.len() <= 1 };
     let span = Span { kind: forward.kind, from: 0, to: LAYERS };
 =>
     let span = Span { kind: forward.kind, from: 0, to: LAYERS - 20 };
+----
+        for &slot in bad.as_slice() {
+            stepper.evict(slot);
+=>
+        for &slot in bad.as_slice() {
+            stepper.cancel(slot, true);

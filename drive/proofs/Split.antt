@@ -140,7 +140,7 @@ books-impl-Books-land-returns-clause-joined it stepper part own is there alone g
     let end : it.args.self.new.orders ≡ it.if-len-gt0.self.orders = ap (λ books. books.orders) it.end-self in
     elim it.if-len-gt0.branch [
       | inl way ↦
-          let (more, is) = way.tidy.ensures.orders in
+          let (more, is, _) = way.tidy.ensures.orders in
           (answer, (cuts ++ mine) ++ more,
             end ∙ ap (λ books. books.orders) way.self-is ∙ is ∙ ap (λ orders. orders ++ more) blamed
               ∙ append_assoc old (join ∷ (cuts ++ mine)) more ∙ ap (λ join. old ++ join ∷ ((cuts ++ mine) ++ more)) winner)

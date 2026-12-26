@@ -1,0 +1,23 @@
+-- What the driver keeps true of `begin`'s records from order to order: they fit the engine and the mover.
+
+from Prim.Native.Nat use ℕ
+from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, is_kept
+from Rattle.begin.specs.Mover use Obeys, World, after
+from Rattle.begin.types use Pasts
+from Rattle.orders.types use Order
+from Rattle.serve.types use Engine
+from std.Bool use true
+from std.List use List
+from std.Path use ◌≡◌
+
+-- Some parked slots were emptied, and maybe some requests ended.
+pub record Empties (before after : Engine) : Type 0 where
+  pub lets_go : Lets_go before after
+  pub kept : (slot : ℕ) → is_kept slot after ≡ true → is_kept slot before ≡ true
+
+-- These orders make the records right again. `before` was the engine when they last were, and since then some requests have
+-- ended. If one had a chunk that stopped between two layers, an order before these has closed it.
+abbrev pub Makes_right : (pasts pasts' : Pasts) → (now now' : Engine) → List Order → Type 0
+Makes_right pasts pasts' now now' orders =
+    (before : Engine) (world world' : World) → Fits pasts before world → Lets_go before now → Closed now world world'
+    → Obeys orders world' × Fits pasts' now' (after orders world') × Is_clean pasts' now'
