@@ -155,3 +155,23 @@ pub rebalance-transfer_layer_cap-returns-clause-still_bounded :
 rebalance-transfer_layer_cap-returns-clause-still_bounded now =
     rebalance-preserves-bounds now.min_cap now.caps.old now.src now.dst now.src_cap now.dst_cap
       now.bounded now.diff now.has_src now.has_dst now.above_floor now.below_ceil
+
+-- Prefill pruning and decode prefix reuse in lib.rt.
+
+pub keep_prefill_expert-returns-clause-exact : goal.keep_prefill_expert-returns-clause-exact-goal
+keep_prefill_expert-returns-clause-exact it = grind
+
+pub keep_prefill_expert-returns-clause-pruned : goal.keep_prefill_expert-returns-clause-pruned-goal
+keep_prefill_expert-returns-clause-pruned it dropped =
+    let exact = keep_prefill_expert-returns-clause-exact it in
+    (grind only (exact, dropped), grind only (exact, dropped))
+
+pub plane_prefix_skip-returns-clause-exact : goal.plane_prefix_skip-returns-clause-exact-goal
+plane_prefix_skip-returns-clause-exact it = grind
+
+pub plane_prefix_skip-returns-clause-bounded : goal.plane_prefix_skip-returns-clause-bounded-goal
+plane_prefix_skip-returns-clause-bounded it = omega only (plane_prefix_skip-returns-clause-exact it)
+
+pub plane_prefix_skip-returns-clause-covered : goal.plane_prefix_skip-returns-clause-covered-goal
+plane_prefix_skip-returns-clause-covered it positive =
+    omega only (plane_prefix_skip-returns-clause-exact it, positive)
