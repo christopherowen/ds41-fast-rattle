@@ -62,17 +62,38 @@ pub(super) struct StepControl {
 }
 
 impl StepControl {
-    pub(super) fn connect(ctrl: &mut Control, rank: u32, world: u8) -> Result<Self> {
+    pub(super) fn connect(ctrl: &mut Control, args: &super::Args) -> Result<Self> {
+        let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
             let strict_copy = std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1");
-            let setting = [u32::from(roce), u32::from(strict_copy)];
+            let exact_sam = std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1");
+            let replay = args
+                .speedbench_replay
+                .map_or(u32::MAX, |index| index as u32);
+            let setting = [
+                u32::from(roce),
+                u32::from(strict_copy),
+                u32::from(exact_sam),
+                replay,
+                args.spec_k,
+                args.spec_mode as u32,
+                u32::from(args.fixed_k),
+                u32::from(args.no_corpus_sam),
+                u32::from(args.no_sam_chain),
+                u32::from(args.c1_tree),
+                u32::from(args.no_early_stop_draft),
+            ];
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "set DS41_TP2_CONTROL_ROCE and DS41_TP2_C1_STRICT_COPY equally on both ranks"
+                "match TP2 control, strict copy, exact SAM, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
+            );
+            eprintln!(
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} chain={} tree={} replay={:?}",
+                !args.no_sam_chain, args.c1_tree, args.speedbench_replay
             );
         }
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();

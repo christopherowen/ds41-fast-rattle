@@ -647,6 +647,8 @@ pub struct PldSpecController {
     c1_neural_max_k: u32,
     /// Standalone copy skips only. Both ranks decide before entering DSpark.
     c1_strict_copy: bool,
+    /// TP2 C=1 may omit structural renaming for both local skips and continuations.
+    c1_exact_sam: bool,
     c1_curve: Option<StreamPriceCurve>,
     /// Both ranks arm this on proposal and consume it on observation, including K=0.
     step_curve: StreamPriceCurve,
@@ -689,6 +691,7 @@ impl PldSpecController {
             c1_curve,
             c1_neural_max_k,
             c1_strict_copy: tp2 && std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1"),
+            c1_exact_sam: tp2 && std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1"),
             step_curve: StreamPriceCurve::Legacy,
             pld: mover_exec::spec::PldPlanner::new(world),
             sam: mover_exec::sam::SamChainDrafter::new(),
@@ -749,8 +752,13 @@ impl PldSpecController {
         dspark_tokens: &[u32],
         max_total_k: u32,
     ) -> Vec<u32> {
-        self.sam
-            .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
+        self.sam.extend_post_dspark_with_fallback(
+            active_reqs,
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+            !(self.c1_exact_sam && active_reqs == 1),
+        )
     }
 
     /// Cross-session copy proposals use the same static gate as a local PLD
@@ -1045,7 +1053,9 @@ impl PldSpecController {
             // renamed continuations, which have no exact match length.
             return self.pld.propose(room).into_strict_copy(room);
         }
-        let sam_toks = self.sam.propose_standalone(room as usize);
+        let sam_toks = self
+            .sam
+            .propose_standalone_with_fallback(room as usize, !(self.c1_exact_sam && active_reqs == 1));
         if !sam_toks.is_empty() {
             return sam_toks;
         }
@@ -1139,7 +1149,7 @@ impl PldSpecController {
                     prefix.extend_from_slice(&pruned_primary[..fork_at]);
                     prefix.push(alt0);
                     let max_total = (prefix.len() + 2) as u32;
-                    let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+                    let mut ext = self.chain_sam_after_dspark(1, &prefix, max_total);
                     if ext.is_empty() {
                         if let Some(cs) = corpus {
                             ext = cs.extend_post_dspark(
@@ -1254,7 +1264,7 @@ impl PldSpecController {
             prefix.extend_from_slice(&pruned_primary[..fork_at]);
             prefix.push(alt0);
             let max_total = (prefix.len() + alt_room - 1) as u32;
-            let ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+            let ext = self.chain_sam_after_dspark(1, &prefix, max_total);
             for tok in ext.into_iter().take(alt_room - 1) {
                 alt_tokens.push(tok);
                 alt_confs_q16.push(42_598); // conservative 0.65 continuation prior
@@ -1469,6 +1479,32 @@ mod tests {
         assert_eq!(out.emitted, vec![40, 50, 99]);
         assert_eq!(out.accepted_drafts, 2);
         assert_eq!(out.kept_rows, 3);
+    }
+
+    #[test]
+    fn exact_sam_preserves_literal_matches_and_batched_fallback() {
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        ctrl.c1_strict_copy = false;
+        let hist = [100, 200, 300, 200, 100, 300, 200, 100, 999];
+        let renamed = [10, 20, 30, 20, 10];
+        ctrl.append_tokens(&hist);
+        ctrl.c1_exact_sam = false;
+        assert_eq!(ctrl.chain_sam_after_dspark(1, &renamed, 8), [30, 20, 10]);
+        ctrl.c1_exact_sam = true;
+        assert!(ctrl.chain_sam_after_dspark(1, &renamed, 8).is_empty());
+        assert_eq!(ctrl.chain_sam_after_dspark(2, &renamed, 8), [30, 20, 10]);
+        assert_eq!(ctrl.chain_sam_after_dspark(1, &hist[..5], 8), [300, 200, 100]);
+        ctrl.append_tokens(&renamed);
+        assert!(ctrl.propose_pld(1, 3).is_empty());
+        ctrl.c1_exact_sam = false;
+        assert_eq!(ctrl.propose_pld(1, 3), [30, 20, 10]);
+        ctrl.c1_exact_sam = true;
+        ctrl.truncate_to(hist.len());
+        ctrl.append_tokens(&hist[..5]);
+        assert_eq!(ctrl.propose_pld(1, 3), [300, 200, 100]);
+        for world in [1, 3, 4] {
+            assert!(!PldSpecController::new(world, 267, 192).unwrap().c1_exact_sam);
+        }
     }
 
     #[test]

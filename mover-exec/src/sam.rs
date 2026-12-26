@@ -524,13 +524,20 @@ impl SamChainDrafter {
 
     /// Standalone high-confidence SAM copy proposal (zero GPU draft cost when matched).
     pub fn propose_standalone(&self, max_k: usize) -> Vec<u32> {
+        self.propose_standalone_with_fallback(max_k, true)
+    }
+
+    /// The exact match always wins. Disabling renaming leaves the committed
+    /// indices intact in case a later batch uses the structural fallback.
+    pub fn propose_standalone_with_fallback(&self, max_k: usize, allow_skeleton: bool) -> Vec<u32> {
         let (_, toks) = self.exact.propose_standalone(SAM_MIN_MATCH_STANDALONE, max_k);
         if toks.len() >= 2 {
             return toks;
         }
-        let hist = self.exact.history();
-        let start = hist.len().saturating_sub(SAM_QUERY_TAIL);
-        self.skeleton.extend_chain(&hist[start..], max_k)
+        if !allow_skeleton {
+            return Vec::new();
+        }
+        self.skeleton.extend_chain(self.tail_slice(), max_k)
     }
 
     /// Read-only post-DSpark SAM chaining: appends up to `SAM_CHAIN_MAX` (`4`) free suffix
@@ -542,6 +549,18 @@ impl SamChainDrafter {
         dspark_tokens: &[u32],
         max_total_k: u32,
         p_cold_q16: u32,
+    ) -> Vec<u32> {
+        self.extend_post_dspark_with_fallback(active_reqs, dspark_tokens, max_total_k, p_cold_q16, true)
+    }
+
+    /// Keep the same chain budget and exact-match threshold for either policy.
+    pub fn extend_post_dspark_with_fallback(
+        &self,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+        p_cold_q16: u32,
+        allow_skeleton: bool,
     ) -> Vec<u32> {
         let budget = sam_chain_budget(
             active_reqs,
@@ -562,6 +581,9 @@ impl SamChainDrafter {
         let (_, exact_chain) = self.exact.extend_chain(&query, SAM_MIN_MATCH_CHAIN, budget);
         if exact_chain.len() >= 2 {
             return exact_chain;
+        }
+        if !allow_skeleton {
+            return Vec::new();
         }
         self.skeleton.extend_chain(&query, budget)
     }
@@ -972,6 +994,31 @@ mod tests {
         let ext = sk.extend_chain(&[10, 20, 30, 20, 10], 5);
         // Must emit mapped `[30, 20, 10]` and STOP immediately before unmapped `999`!
         assert_eq!(ext, vec![30, 20, 10]);
+    }
+
+    #[test]
+    fn exact_only_omits_renamed_copies_without_mutating_either_index() {
+        let mut drafter = SamChainDrafter::new();
+        let hist = [100, 200, 300, 200, 100, 300, 200, 100, 999];
+        drafter.append_slice(&hist);
+        let renamed = [10, 20, 30, 20, 10];
+        let exact = &hist[..5];
+        for (query, expected, literal) in [
+            (&renamed[..], vec![30, 20, 10], false),
+            (exact, vec![300, 200, 100], true),
+        ] {
+            let chain = drafter.extend_post_dspark(1, query, 8, 0);
+            assert_eq!(chain, expected);
+            let filtered = drafter.extend_post_dspark_with_fallback(1, query, 8, 0, false);
+            assert_eq!(filtered, if literal { chain.clone() } else { vec![] });
+            assert_eq!(drafter.extend_post_dspark(1, query, 8, 0), chain);
+            drafter.append_slice(query);
+            assert_eq!(drafter.propose_standalone(3), expected);
+            assert_eq!(drafter.propose_standalone_with_fallback(3, false), filtered);
+            assert_eq!(drafter.propose_standalone(3), expected);
+            drafter.truncate_to(hist.len());
+            assert_eq!(drafter.tail_slice(), hist);
+        }
     }
 
     #[test]

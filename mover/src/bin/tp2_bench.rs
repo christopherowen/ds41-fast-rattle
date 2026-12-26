@@ -865,7 +865,7 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let mut step_control = StepControl::connect(&mut ctrl, args.rank, args.world_size)?;
+    let mut step_control = StepControl::connect(&mut ctrl, &args)?;
     let eval_cases: Vec<EvalCase> = if args.speedbench_30 {
         // The built-in prompts are synthetic. A custom file can supply Quick inputs,
         // but this is still an in-process benchmark with fixed-length decoding.
