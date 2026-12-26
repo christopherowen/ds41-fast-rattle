@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the exact embedded MoE cubin or isolate five arithmetic declarations for AnTT."""
+"""Extract the exact embedded MoE cubin or isolate arithmetic declarations for AnTT."""
 import argparse
 import json
 from pathlib import Path
@@ -10,8 +10,14 @@ from ptxas import CUBIN, crates
 ROOT = Path(__file__).resolve().parent.parent
 SYMBOL = b"split_experts_1152_early"
 DECLS = {
-    "tp_exec/proofs/Equivalence.antt": ["w2-strip-fits", "w2-strip-unique", "tp2-clock-slot-unique"],
-    "paging/proofs/Loan.antt": ["agreed-slot-reclaim", "agreed-slot-unique"],
+    "tp_exec/proofs/Equivalence.antt": [
+        "w2-strip-fits", "w2-strip-unique", "tp2-clock-slot-unique",
+        "tp2-hit-word-fits", "tp2-hit-pass-unique",
+    ],
+    "paging/proofs/Loan.antt": [
+        "agreed-slot-reclaim", "agreed-slot-unique", "tp2-loan-stage-bounds",
+        "tp2-tail-plane-fits", "tp2-tail-page-unique",
+    ],
 }
 
 
@@ -24,7 +30,7 @@ def moe(data):
 
 
 def standalone():
-    # These five unconditional arithmetic declarations use no Rattle-generated
+    # These arithmetic declarations use no Rattle-generated
     # types. Keep their source and proof terms byte-for-byte, including omega.
     blocks = ["mod AstraArithmetic where",
               "from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌",
@@ -60,7 +66,7 @@ def main():
         dest.mkdir()
         (dest / "antt-project.json").write_text(json.dumps(dict(name="AstraArithmetic", src=".")) + "\n")
         (dest / "Lib.antt").write_text(contents)
-        print(f"isolated five arithmetic lemmas in {dest}/Lib.antt")
+        print(f"isolated {sum(map(len, DECLS.values()))} arithmetic lemmas in {dest}/Lib.antt")
 
 
 if __name__ == "__main__":

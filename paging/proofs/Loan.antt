@@ -214,3 +214,27 @@ pub agreed-slot-unique : (agreed start a b : ℕ)
     → start + (a - agreed) ≡ start + (b - agreed)
     → a ≡ b
 agreed-slot-unique agreed start a b ha hb eq = omega only (ha, hb, eq)
+
+-- TP2 loans enumerate workspace tails before the staging prefix. Increasing
+-- the transient suffix is safe when all live loans fit under the new limit.
+pub tp2-loan-stage-bounds : (tails staged reserved live ix : ℕ)
+    → reserved ≤ staged → live ≤ tails + (staged - reserved)
+    → ix < live → tails ≤ ix → (ix - tails) + reserved < staged
+tp2-loan-stage-bounds tails staged reserved live ix hr hf hi ht =
+    omega only (hr, hf, hi, ht)
+
+-- In 4 KiB pages, each packed TP2 matrix occupies 720 and a triple 2160.
+-- Slot counts apply to a single allocation. No triple crosses its end.
+pub tp2-tail-plane-fits : (slot slots plane : ℕ)
+    → slot < slots → plane < 3
+    → slot * 2160 + plane * 720 + 720 ≤ slots * 2160
+tp2-tail-plane-fits slot slots plane hs hp = omega only (hs, hp)
+
+pub tp2-tail-page-unique : (a b p q i j : ℕ)
+    → p < 3 → q < 3 → i < 720 → j < 720
+    → a * 2160 + p * 720 + i ≡ b * 2160 + q * 720 + j
+    → (a ≡ b) × (p ≡ q) × (i ≡ j)
+tp2-tail-page-unique a b p q i j hp hq hi hj eq =
+    (omega only (hp, hq, hi, hj, eq),
+     omega only (hp, hq, hi, hj, eq),
+     omega only (hp, hq, hi, hj, eq))

@@ -1,4 +1,4 @@
-; z3 tools/tp2_ordered_hits.smt2 returns four unsat results.
+; z3 tools/tp2_ordered_hits.smt2 returns five unsat results.
 ; One GPU producer. The host completes the previous pass before another starts.
 ; A pass has at most 40 publications. Acquire/release visibility is a premise.
 (set-logic QF_LIA)
@@ -33,5 +33,20 @@
 ; A host acknowledgement cannot falsely report empty for this pass.
 (assert (= (cursor (+ start wrote)) (cursor (+ start read))))
 (assert (< read wrote))
+(check-sat)
+(pop)
+(push)
+; tp2-hit-pass-unique, including an arbitrary field within each record.
+(declare-const a Int)
+(declare-const b Int)
+(declare-const x Int)
+(declare-const y Int)
+(declare-const p Int)
+(declare-const q Int)
+(assert (and (<= 0 j) (< j 40) (<= 0 x) (< x 64) (<= 0 y) (< y 64)
+             (<= 0 p) (< p 386) (<= 0 q) (< q 386)
+             (= (+ start i) (+ (* 64 a) x)) (= (+ start j) (+ (* 64 b) y))
+             (= (+ (* 386 x) p) (+ (* 386 y) q))))
+(assert (or (distinct i j) (distinct p q)))
 (check-sat)
 (pop)

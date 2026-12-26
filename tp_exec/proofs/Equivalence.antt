@@ -841,3 +841,20 @@ pub tp2-clock-slot-unique : (a b i j : ℕ)
     → (a ≡ b) × (i ≡ j)
 tp2-clock-slot-unique a b i j hi hj eq =
     (omega only (hi, hj, eq), omega only (hi, hj, eq))
+
+-- Ordered all-hit records use 64 slots after the two 800-word mailboxes.
+pub tp2-hit-word-fits : (slot word : ℕ)
+    → slot < 64 → word < 386
+    → (1600 ≤ 1600 + slot * 386 + word) × (1600 + slot * 386 + word < 26304)
+tp2-hit-word-fits slot word hs hw = (omega, omega only (hs, hw))
+
+-- A pass issues at most 40 records. The equations use the unwrapped cursor.
+-- A 32-bit wrap contributes exactly 67108864 laps, leaving the same slot.
+pub tp2-hit-pass-unique : (start i j a b x y p q : ℕ)
+    → i < 40 → j < 40 → x < 64 → y < 64 → p < 386 → q < 386
+    → start + i ≡ a * 64 + x → start + j ≡ b * 64 + y
+    → x * 386 + p ≡ y * 386 + q
+    → (i ≡ j) × (p ≡ q)
+tp2-hit-pass-unique start i j a b x y p q hi hj hx hy hp hq ha hb eq =
+    let same : x ≡ y = omega only (hp, hq, eq) in
+    (omega only (hi, hj, hx, hy, ha, hb, same), omega only (hp, hq, eq))
