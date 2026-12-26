@@ -10,7 +10,7 @@ from Rattle.begin.crate.proofs.Begin use Only_here
 from Rattle.begin.specs.Lemmas.Lists use both, long-set, set-beside, set-here, which
 from Rattle.begin.crate.proofs.Loops use impl-Pasts-ran-returns-clause-goes_by
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
-from Rattle.begin.crate.proofs.Slots use fits-kept, still
+from Rattle.begin.specs.Lemmas.Slots use fits-kept, still
 from Rattle.begin.crate.proofs.Sweep use after-forget, check-beyond, clean-swept, obeys-sweep, one-swept, without
 from Rattle.begin.specs use
     Fits, Fits_slot, Numbered, Stops_some, all_bare, all_orders_after, forget, has_job, is_kept, is_used, left_over, nobody,

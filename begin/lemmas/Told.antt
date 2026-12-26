@@ -4,16 +4,17 @@ from Prim.Native.Nat use ℕ
 from Rattle.admit.types use memory-Start as Start
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Agrees use one-taken, used-agrees
+from Rattle.begin.specs.Lemmas.Orders use one-shut
 from Rattle.begin.specs.Lemmas.Runs use cuts-agree, first-step, if-some
 from Rattle.begin.specs.Mover use Obeys, World, admitted, after, does
-from Rattle.begin.specs.Runs use shorter
+from Rattle.begin.specs.Runs use one_cut, shorter
 from Rattle.begin.specs.Told use Neutral, Told
-from Rattle.orders.types use Order, Sampling
+from Rattle.orders.types use Cut, Order, Sampling
 from Rattle.stage.specs use
     all_below, draft, drafts_of, each, give, if_so, is_whole, map_one, may_choose, may_draft, may_follow, unmap_one, used
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use cond
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -33,6 +34,31 @@ told-both (Told.gets start slot salt rest) later = Told.gets start slot salt (to
 pub told-obeys : (orders : List Order) {world : World} → Obeys orders world → Told orders world (after orders world)
 told-obeys [] _ = Told.nothing_more
 told-obeys (order ∷ rest) (may, others) = Told.obeyed order may (told-obeys rest others)
+
+-- None of all this opens anything.
+cuts-shut : (cuts : List Cut) (world : World) (slot : ℕ) → world.opens slot ≡ false → (shorter cuts world).opens slot ≡ false
+cuts-shut [] _ _ shut = shut
+cuts-shut (one ∷ rest) world slot shut = cuts-shut rest (one_cut one world) slot (on (eqb slot one.slot))
+  where
+    on : (test : Bool) → cond test false (world.opens slot) ≡ false
+    on true = refl
+    on false = shut
+
+gets-shut : (start : Start) (slot salt other : ℕ) (world : World) → world.opens other ≡ false
+    → (admitted start slot salt world).opens other ≡ false
+gets-shut Start.Cold _ _ _ _ shut = shut
+gets-shut (Start.Child _ _ _) _ _ _ _ shut = shut
+gets-shut (Start.Adopt _ _) _ _ _ _ shut = shut
+
+pub told-shut : {orders : List Order} {before after : World} (slot : ℕ) → Told orders before after
+    → before.opens slot ≡ false → after.opens slot ≡ false
+told-shut _ Told.nothing_more shut = shut
+told-shut slot (Told.neutral _ _ rest) shut = told-shut slot rest shut
+told-shut {before = before} slot (Told.obeyed order _ rest) shut = told-shut slot rest (one-shut order before slot shut)
+told-shut slot (Told.masked _ _ _ rest) shut = told-shut slot rest shut
+told-shut {before = before} slot (Told.shortened cuts _ rest) shut = told-shut slot rest (cuts-shut cuts before slot shut)
+told-shut {before = before} slot (Told.gets start own salt rest) shut =
+    told-shut slot rest (gets-shut start own salt slot before shut)
 
 -- ## What `stage` has beside the slots and the checkpoints
 

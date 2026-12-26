@@ -8,7 +8,7 @@ from Rattle.begin.crate.proofs.Begin use Only_here, long-take
 from Rattle.begin.crate.proofs.Known use full-if, is-max
 from Rattle.begin.specs.Lemmas.Lists use and-both, conj, not-none, same-some, which
 from Rattle.begin.specs.Lemmas.Orders use after-both, at-other, at-same, obeys-both
-from Rattle.begin.crate.proofs.Slots use Same_world
+from Rattle.begin.specs.Lemmas.Slots use Same_world
 from Rattle.begin.crate.proofs.Sweep use no-number, some-number
 from Rattle.begin.specs use
     Fits_slot, Numbered, Of_slot, Placed, Stopped, forget, has_job, is_full, is_kept, is_used, known_next, least_of, max_of,

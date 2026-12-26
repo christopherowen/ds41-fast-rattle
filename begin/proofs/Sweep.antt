@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Lemmas.Lists use append-nil, beyond, which
 from Rattle.begin.specs.Lemmas.Orders use
     forgets-in, forgets-none, forgets-other, goes, is_in, left-in, left-later, there-one-more
-from Rattle.begin.crate.proofs.Slots use No_more, Same_world, fits-kept, fits-nobody, still
+from Rattle.begin.specs.Lemmas.Slots use No_more, Same_world, fits-kept, fits-nobody, still
 from Rattle.begin.specs use
     Closed, Fits, Fits_slot, Is_clean, Lets_go, Numbered, Swept, forget, has_job, is_kept, is_slot, is_used,
     left_over, nobody,

@@ -16,7 +16,6 @@ pub mod Parked
 pub mod Ran
 pub mod Rows
 pub mod Shown
-pub mod Slots
 pub mod Small
 pub mod Sounds
 pub mod Sweep

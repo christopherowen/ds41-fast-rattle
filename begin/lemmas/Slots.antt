@@ -1,19 +1,18 @@
 -- One slot's part of `Fits`, and what leaves it alone.
 
-from RattleGenerated.Prelude use ThisTarget
-mod Slots ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs use Fits_slot, Numbered, Of_slot, Placed, has_job, is_kept, is_used, nobody
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.begin.specs use Fits, Fits_slot, Is_clean, Numbered, Of_slot, Placed, has_job, is_kept, is_used, nobody
 from Rattle.begin.specs.Mover use Check, Place, World
 from Rattle.begin.types use Past, Pasts
 from Rattle.resume.specs use Knows
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.specs use Untouched, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_or, length, take
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, []
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -81,3 +80,44 @@ fits-nobody {rules} {slot} {engine} {world} unused none = record {
     on : (job kept : Bool) → kept ≡ true → job || kept ≡ false → ⊥
     on true _ _ never = grind only never
     on false _ is none = cc only (is, none)
+
+-- ## All slots
+
+-- Nothing that this package knows of has changed.
+pub record Alike (before after : Engine) : Type 0 where
+  pub count : after.memory.count ≡ before.memory.count
+  pub each_slot : (slot : ℕ) → Untouched slot before after
+
+untouched-held : {slot : ℕ} {before after : Engine} → Untouched slot before after → held_by slot after ≡ held_by slot before
+untouched-held {slot} same = same.entries (4 * slot + 3) omega
+
+pub alike-kept : {before after : Engine} → Alike before after → (slot : ℕ) → is_kept slot after ≡ is_kept slot before
+alike-kept {before} {after} alike slot =
+    let same = alike.each_slot slot in
+    ap (λ parked. parked && ltb 0 (held_by slot after)) same.parked
+      ∙ ap (λ held. is_parked slot before.memory.parked && ltb 0 held) (untouched-held same)
+
+pub alike-used : {before after : Engine} → Alike before after → (slot : ℕ) → is_used slot after ≡ is_used slot before
+alike-used {before} {after} alike slot =
+    ap (λ job. has_job job || is_kept slot after) (alike.each_slot slot).job
+      ∙ ap (has_job (job_of slot before) ||◌) (alike-kept {before = before} {after = after} alike slot)
+
+pub fits-alike : {pasts : Pasts} {before after : Engine} {world : World} → Alike before after → Fits pasts before world
+    → Fits pasts after world
+fits-alike {pasts} {before} {after} {world} alike fits = record {
+  size = (fits.size.0 ∙ sym alike.count, omega only (fits.size.1, alike.count));
+  slots = λ slot below.
+    let same = alike.each_slot slot in
+    let was = fits.slots slot (omega only (below, alike.count)) in
+    let kept = alike-kept {before = before} {after = after} alike slot in
+    fits-kept {before = before} {after = after} {world = world} {world' = world} was
+      (record {
+        used = λ is. sym (alike-used {before = before} {after = after} alike slot) ∙ is;
+        text = λ _. same.text; held = λ _. untouched-held same; job = λ job is. sym same.job ∙ is;
+      }) same-world (λ is. was.closed (sym kept ∙ is)) (λ is. same.job ∙ was.ended (sym kept ∙ is));
+  others = λ number later. fits.others number (omega only (later, alike.count));
+}
+
+pub clean-alike : {pasts : Pasts} {before after : Engine} → Alike before after → Is_clean pasts before → Is_clean pasts after
+clean-alike {before = before} {after = after} alike clean slot unused =
+    clean slot (sym (alike-used {before = before} {after = after} alike slot) ∙ unused)

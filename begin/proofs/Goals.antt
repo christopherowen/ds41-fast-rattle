@@ -7,7 +7,7 @@ use Rattle.begin.crate.needs {𝓁} as goal
 from Rattle.begin.specs.Lemmas.Lists use
     all-same, append-more, append-nil, at-drop, beyond, drop-found, is-item, long-append, long-drop,
     no-more, read, take-long
-from Rattle.begin.crate.proofs.Slots use fits-nobody
+from Rattle.begin.specs.Lemmas.Slots use fits-nobody
 from Rattle.begin.specs use Fits_slot, all_starts, nobody, start_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
 from native.List use drop, get_elem?, get_or, length, take
