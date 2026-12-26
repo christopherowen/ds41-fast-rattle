@@ -698,13 +698,15 @@ dag-match-branch-k0-exact _ _ _ _ _ _ [] _ _ = refl
 dag-match-branch-k0-exact model history primary eos left tok ((zero, [], _) ∷ rest) is_tok (_, hr) =
     dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
 dag-match-branch-k0-exact model history primary eos left tok ((zero, a0 ∷ alt_rest, given_a) ∷ rest) is_tok (ha, hr) =
-    pick (eqb a0 tok) refl
+    pick (eqb a0 tok) refl (dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr)
   where
     pick : (eq_a : Bool) → eqb a0 tok ≡ eq_a
+        → dag_match_branch eos left tok rest
+          ≡ run model (history ++ [ model history ]) (length (dag_match_branch eos left tok rest))
         → cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)
           ≡ run model (history ++ [ model history ])
               (length (cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)))
-    pick true is_a =
+    pick true is_a _ =
         let same : a0 ≡ tok = grind only is_a in
         let w : walked eos left alt_rest given_a
                 ≡ run model (history ++ [ a0 ]) (length (walked eos left alt_rest given_a))
@@ -712,7 +714,7 @@ dag-match-branch-k0-exact model history primary eos left tok ((zero, a0 ∷ alt_
         subst (λ one. walked eos left alt_rest given_a
                 ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
           (same ∙ is_tok) w
-    pick false _ = dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
+    pick false _ ih = ih
 dag-match-branch-k0-exact model history primary eos left tok ((suc _, _, _) ∷ rest) is_tok (_, hr) =
     dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
 
