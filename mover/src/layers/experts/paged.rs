@@ -305,23 +305,22 @@ impl PrefillStreamWorker {
         Ok(None)
     }
 
-    /// Called when `layer` did not consume its prefetched batch (e.g. `AllResidentHit` or
-    /// `PromoteInPlace`): if this pass has not entered `StagingFallback`, stop streaming without
-    /// eagerly kicking `layer + 1` (preventing any blocking NVMe storm on resident/promote passes);
-    /// if a previous layer already used `StagingFallback` and an earlier layer was still in flight,
-    /// advance cleanly.
+    /// Called when `layer` did not consume its prefetched batch (e.g. `AllResidentHit`):
+    /// if a prior layer already consumed streaming (or `layer == 0` hit all-resident on a wide
+    /// prompt where `L1..L39` still need streaming), drain `<= layer` and immediately kick `layer + 1`.
+    /// Otherwise cancel streaming cleanly without a multi-layer NVMe storm.
     fn advance_if_skipped(&mut self, layer: usize) {
         if let Some(in_flight) = self.in_flight_layer
             && in_flight <= layer
         {
-            if self.staging_seen {
+            if self.staging_seen || layer == 0 {
                 if let Ok(ready) = self.rx.recv() {
                     self.in_flight_layer = None;
                     self.kick_from(layer + 1, ready.bank);
                 }
             } else {
-                // Pass is executing via AllResidentHit / PromoteInPlace: cancel further prefetching
-                // without kicking layer+1 so we never pay a 40-layer blocking NVMe storm!
+                // Pass is executing via AllResidentHit / small PromoteInPlace: cancel further
+                // prefetching without kicking layer+1 so we never pay a blocking NVMe storm!
                 self.drain();
             }
         }
@@ -341,9 +340,10 @@ impl Drop for PrefillStreamWorker {
 
 /// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows(8192)`,
 /// `Attention`, `Head`, `DraftHead`, `PrefillStreamBank` (~1.1 GiB), worker scratch (~152 MiB),
-/// and `142 MiB` capped Engram row cache (`262,144` rows/table on TP1/TP2). Kept at 3072 MiB so
-/// 8K single-chunk prefill + DSpark + Engram stays strictly OOM-safe on 128 GiB GB10!
-const RUNTIME_RESERVE_MIB: u64 = 3072;
+/// and `142 MiB` capped Engram row cache (`262,144` rows/table on TP1/TP2). Set to 3264 MiB
+/// (+192 MiB explicit Engram reserve) so BOTH Odin and Mimir reliably grant 142 MiB Engram and
+/// stay strictly OOM-safe during 8K single-chunk prefill + DSpark!
+const RUNTIME_RESERVE_MIB: u64 = 3264;
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
 pub(crate) fn parse_mem_available_mib(meminfo: &str) -> Option<u64> {
@@ -634,6 +634,7 @@ impl DoorbellProxy {
                         return;
                     }
                 };
+                let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
                 let mut last_hit = 0u32;
                 let mut idle_spins = 0u32;
@@ -651,6 +652,7 @@ impl DoorbellProxy {
                         let lookahead_targets = match service_doorbell_miss(
                             &shared_bg,
                             &mut proxy_file,
+                            &mut proxy_scratch,
                             promo_stream,
                             &mut dma_data,
                             &mut dma_addrs,
@@ -777,13 +779,15 @@ fn prefetch_targets_parallel(
     }
 }
 
-/// Services one synchronous GPU doorbell cold-miss request on `s_promo` using pinned async DMA
-/// (`ProxyPinnedBuf`, chunked cleanly up to `k <= 48` for `M = 2..8` speculative decode!),
-/// returning next-layer lookahead targets to prefetch after releasing the GPU.
+/// Services one synchronous GPU doorbell cold-miss request on `s_promo` using zero-allocation
+/// `O_DIRECT` reads directly into pinned `ProxyPinnedBuf` (`dma_data`, chunked cleanly up to
+/// `k <= 48` for `M = 2..8` speculative decode — eliminating per-expert `9 MB` `Vec` allocations
+/// and minor page faults on every decode cold miss!), returning next-layer lookahead targets.
 #[allow(clippy::too_many_arguments)]
 fn service_doorbell_miss(
     shared: &Arc<Mutex<ProxyShared>>,
     file: &mut ExpertFile,
+    proxy_scratch: &mut [Vec<u8>],
     promo_stream: sys::CUstream,
     dma_data: &mut ProxyPinnedBuf,
     dma_addrs: &mut ProxyPinnedBuf,
@@ -793,7 +797,7 @@ fn service_doorbell_miss(
     active: &[u32],
 ) -> Result<Vec<(usize, u32)>> {
     check!(layer < LAYERS, "doorbell invalid layer {layer}");
-    let (replacements, telemetry, loan_meta, mut cold_weights, missing_ids) = {
+    let (replacements, telemetry, loan_meta, prefetched_hits) = {
         let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
         match guard.offload.plan_in_place_promotions(layer, active)? {
             PromotionPlan::AllResidentHit(tel) => {
@@ -811,41 +815,29 @@ fn service_doorbell_miss(
                 } else {
                     None
                 };
-                let mut weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
-                let mut missing = Vec::new();
-                for (idx, r) in replacements.iter().enumerate() {
+                let mut hits: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
+                for r in &replacements {
                     if let Some(hit) = guard.take_prefetched(layer, r.new_eid) {
                         guard.pass_stats.prefetch_hits += 1;
-                        weights.push(Some(hit));
+                        hits.push(Some(hit));
                     } else {
-                        weights.push(None);
-                        missing.push((idx, r.new_eid));
+                        hits.push(None);
                     }
                 }
-                (replacements, telemetry, loan_meta, weights, missing)
+                (replacements, telemetry, loan_meta, hits)
             }
         }
     };
 
-    // Read only un-prefetched cold experts in parallel from NVMe (`O_DIRECT`, zero SHA-256).
-    let t_nvme = Instant::now();
-    if !missing_ids.is_empty() {
-        let eids: Vec<u32> = missing_ids.iter().map(|&(_, e)| e).collect();
-        let loaded = file.read_many(layer, &eids)?;
-        for ((idx, _), w) in missing_ids.into_iter().zip(loaded.into_iter()) {
-            cold_weights[idx] = Some(w);
-        }
-    }
-    let nvme_us = t_nvme.elapsed().as_micros() as u64;
-
-    let t_put = Instant::now();
     let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
-    let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
-    let mut next_hosts: [Vec<[u64; 2]>; 3] = [
-        guard.host_addrs[layer][0].clone(),
-        guard.host_addrs[layer][1].clone(),
-        guard.host_addrs[layer][2].clone(),
-    ];
+    let mut next_hosts: [Vec<[u64; 2]>; 3] = {
+        let guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+        [
+            guard.host_addrs[layer][0].clone(),
+            guard.host_addrs[layer][1].clone(),
+            guard.host_addrs[layer][2].clone(),
+        ]
+    };
     let mut plane_dests: [Vec<(bool, usize)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let bytes = resident_ptrs[layer][0].3;
     for plane in 0..3 {
@@ -862,32 +854,59 @@ fn service_doorbell_miss(
         )?;
     }
 
-    // Stream weight uploads through `dma_data` in chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB)
-    // so `k = 1..48` speculative decode cold misses run via true async hardware DMA!
+    // Stream chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB) directly from `O_DIRECT` NVMe
+    // (reusing persistent `proxy_scratch`, ZERO per-expert `Vec` allocs!) straight into pinned
+    // `dma_data` and launch async hardware DMA on `promo_stream`!
+    let mut nvme_us = 0u64;
+    let mut put_us = 0u64;
     let k_total = replacements.len();
+    let plane_stride = DOORBELL_DMA_CHUNK * bytes;
     for chunk_start in (0..k_total).step_by(DOORBELL_DMA_CHUNK) {
         let chunk_end = (chunk_start + DOORBELL_DMA_CHUNK).min(k_total);
-        let chunk_len = chunk_end - chunk_start;
-        {
+        let mut miss_eids: Vec<u32> = Vec::with_capacity(chunk_end - chunk_start);
+        let mut miss_global_idx: Vec<usize> = Vec::with_capacity(chunk_end - chunk_start);
+        let mut hit_global_idx: Vec<usize> = Vec::new();
+        for global_idx in chunk_start..chunk_end {
+            if prefetched_hits[global_idx].is_some() {
+                hit_global_idx.push(global_idx);
+            } else {
+                miss_eids.push(replacements[global_idx].new_eid);
+                miss_global_idx.push(global_idx);
+            }
+        }
+        let miss_len = miss_eids.len();
+        if miss_len > 0 {
+            let t_nvme = Instant::now();
             let pinned = dma_data.as_mut_slice();
-            for plane in 0..3 {
-                for local_idx in 0..chunk_len {
-                    let src = cold_weights[chunk_start + local_idx]
-                        .as_ref()
-                        .ok_or_else(|| Error::new("missing cold weight"))?[plane]
-                        .as_slice();
-                    check!(src.len() == bytes, "cold weight len mismatch");
-                    let off = (plane * DOORBELL_DMA_CHUNK + local_idx) * bytes;
-                    pinned[off..off + bytes].copy_from_slice(src);
+            let (p0, rest) = pinned.split_at_mut(plane_stride);
+            let (p1, p2) = rest.split_at_mut(plane_stride);
+            let mut plane_slices = [
+                &mut p0[..miss_len * bytes],
+                &mut p1[..miss_len * bytes],
+                &mut p2[..miss_len * bytes],
+            ];
+            file.read_many_into_planes(layer, &miss_eids, &mut plane_slices, proxy_scratch)?;
+            nvme_us += t_nvme.elapsed().as_micros() as u64;
+        }
+        let t_put = Instant::now();
+        if !hit_global_idx.is_empty() {
+            let pinned = dma_data.as_mut_slice();
+            for (h_pos, &global_idx) in hit_global_idx.iter().enumerate() {
+                let dma_slot = miss_len + h_pos;
+                let hit = prefetched_hits[global_idx].as_ref().expect("checked is_some");
+                for plane in 0..3 {
+                    check!(hit[plane].len() == bytes, "prefetched weight len mismatch");
+                    let off = plane * plane_stride + dma_slot * bytes;
+                    pinned[off..off + bytes].copy_from_slice(hit[plane].as_slice());
                 }
             }
         }
         for plane in 0..3 {
             let base_ptr = resident_ptrs[layer][plane].0;
-            for local_idx in 0..chunk_len {
-                let (is_loan, at) = plane_dests[plane][chunk_start + local_idx];
+            for (dma_slot, &global_idx) in miss_global_idx.iter().chain(hit_global_idx.iter()).enumerate() {
+                let (is_loan, at) = plane_dests[plane][global_idx];
                 let dst = if is_loan { staging_ptrs[plane].0 + at as u64 } else { base_ptr + at as u64 };
-                let off = (plane * DOORBELL_DMA_CHUNK + local_idx) * bytes;
+                let off = plane * plane_stride + dma_slot * bytes;
                 // SAFETY: `dma_data` is pinned and stays untouched until `cuStreamSynchronize` below.
                 let src_ptr = unsafe { dma_data.ptr.add(off) };
                 unsafe { sys::cuMemcpyHtoDAsync_v2(dst, src_ptr.cast(), bytes, promo_stream) }
@@ -901,9 +920,11 @@ fn service_doorbell_miss(
                 .result()
                 .during("doorbell s_promo chunk sync")?;
         }
+        put_us += t_put.elapsed().as_micros() as u64;
     }
 
     // Copy all 3 updated 6 KiB pointer tables via pinned `dma_addrs` + 1 final `s_promo` sync!
+    let t_addr = Instant::now();
     let addr_bytes = EXPERTS * size_of::<[u64; 2]>();
     {
         let pinned = dma_addrs.as_mut_slice();
@@ -925,8 +946,9 @@ fn service_doorbell_miss(
     unsafe { sys::cuStreamSynchronize(promo_stream) }
         .result()
         .during("doorbell s_promo sync")?;
-    let put_us = t_put.elapsed().as_micros() as u64;
+    put_us += t_addr.elapsed().as_micros() as u64;
 
+    let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
     guard.host_addrs[layer] = next_hosts;
     guard.offload.commit_in_place_promotions(layer, active, &replacements)?;
     guard.pass_stats.promoted_layers += 1;
@@ -1674,109 +1696,177 @@ impl Experts<Paged> {
                     (true, tel)
                 }
                 PromotionPlan::PromoteInPlace { replacements, telemetry: tel } => {
-                    if let Some(pf) = &mut self.few.prefill_stream {
-                        pf.advance_if_skipped(layer);
-                    }
-                    let mut cold_weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
-                    let mut missing = Vec::new();
-                    if let Some(shared) = &self.few.shared
-                        && let Ok(mut g) = shared.lock()
-                    {
-                        for (idx, r) in replacements.iter().enumerate() {
-                            if let Some(hit) = g.take_prefetched(layer, r.new_eid) {
-                                g.pass_stats.prefetch_hits += 1;
-                                cold_weights.push(Some(hit));
-                            } else {
-                                cold_weights.push(None);
-                                missing.push((idx, r.new_eid));
+                    // Consume background `DS41_PREFILL_STREAM=1` flat bank whenever active on wide
+                    // prefills (`rows >= 128`, where 29/40 layers at 1K hit `PromoteInPlace`!),
+                    // uploading directly from `bank` and immediately kicking layer `L+1` before GPU MoE!
+                    let streamed = match &mut self.few.prefill_stream {
+                        Some(pf) => pf.take_layer(layer)?,
+                        None => None,
+                    };
+                    if let Some((ready_eids, bank, bg_us, wait_us)) = streamed {
+                        let mut stream_pos = [usize::MAX; EXPERTS];
+                        for (idx, &eid) in ready_eids.iter().enumerate() {
+                            if (eid as usize) < EXPERTS {
+                                stream_pos[eid as usize] = idx;
                             }
                         }
-                    } else {
-                        for (idx, r) in replacements.iter().enumerate() {
-                            cold_weights.push(None);
-                            missing.push((idx, r.new_eid));
-                        }
-                    }
-                    let t_nvme = Instant::now();
-                    if !missing.is_empty() {
-                        let eids: Vec<u32> = missing.iter().map(|&(_, e)| e).collect();
-                        let loaded = self.few.pool.read_uncached_many(layer, &eids)?;
-                        for ((idx, _), w) in missing.into_iter().zip(loaded.into_iter()) {
-                            cold_weights[idx] = Some(w);
-                        }
-                    }
-                    let nvme_us = t_nvme.elapsed().as_micros() as u64;
-
-                    let t_put = Instant::now();
-                    let layer_slots = &mut self.few.resident_layers[layer];
-                    if let (Some(cold_stage), Some(addr_stage)) =
-                        (&mut self.few.cold_stage, &mut self.few.addr_stage)
-                    {
-                        // Chunk in batches of `PINNED_COLD_SLOTS` (6) so both `k <= 6` and multi-row
-                        // speculative decode (`k <= 48` with `WS_LOAN=1` and `DS41_TP2_GPU_DOORBELL=0`)
-                        // run via stream-ordered async DMA with ZERO `device.settle()`!
-                        for chunk_start in (0..replacements.len()).step_by(PINNED_COLD_SLOTS) {
-                            let chunk_end = (chunk_start + PINNED_COLD_SLOTS).min(replacements.len());
-                            for plane in 0..3 {
-                                let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
-                                    [chunk_start..chunk_end]
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(local_k, r)| {
-                                        (
-                                            r.slot,
-                                            r.old_eid,
-                                            r.new_eid,
-                                            cold_weights[chunk_start + local_k].as_ref().expect("loaded")[plane]
-                                                .as_slice(),
-                                        )
-                                    })
-                                    .collect();
-                                let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
-                                layer_slots[plane].replace_slots_with_loan_async(
-                                    stream,
-                                    lt,
-                                    &mut cold_stage[plane],
-                                    &mut addr_stage[plane],
-                                    &repl_slices,
-                                )?;
+                        let mut delta_map: HashMap<u32, [Vec<u8>; 3]> = HashMap::new();
+                        let delta_ids: Vec<u32> = replacements
+                            .iter()
+                            .map(|r| r.new_eid)
+                            .filter(|&eid| stream_pos[eid as usize] == usize::MAX)
+                            .collect();
+                        let mut nvme_us = wait_us;
+                        if !delta_ids.is_empty() {
+                            let t_d = Instant::now();
+                            let loaded = self.few.pool.read_uncached_many(layer, &delta_ids)?;
+                            nvme_us += t_d.elapsed().as_micros() as u64;
+                            for (eid, w) in delta_ids.into_iter().zip(loaded.into_iter()) {
+                                delta_map.insert(eid, w);
                             }
                         }
-                    } else {
-                        check!(loan_meta.is_none(), "unexpected WS_LOAN active without pinned cold_stage");
+                        let t_put = Instant::now();
+                        check!(loan_meta.is_none(), "unexpected WS_LOAN active during PrefillStream PromoteInPlace");
+                        let layer_slots = &mut self.few.resident_layers[layer];
                         for (plane, slots) in layer_slots.iter_mut().enumerate() {
                             let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
                                 .iter()
-                                .enumerate()
-                                .map(|(k, r)| {
-                                    (
-                                        r.slot,
-                                        r.old_eid,
-                                        r.new_eid,
-                                        cold_weights[k].as_ref().expect("loaded")[plane].as_slice(),
-                                    )
+                                .map(|r| {
+                                    let idx = stream_pos[r.new_eid as usize];
+                                    let slice = if idx != usize::MAX {
+                                        bank.plane_slice(plane, idx)
+                                    } else {
+                                        delta_map[&r.new_eid][plane].as_slice()
+                                    };
+                                    (r.slot, r.old_eid, r.new_eid, slice)
                                 })
                                 .collect();
                             slots.replace_slots(device, &repl_slices)?;
                         }
                         device.settle()?;
-                    }
-                    let put_us = t_put.elapsed().as_micros() as u64;
-
-                    if let Some(shared) = &self.few.shared
-                        && let Ok(mut g) = shared.lock()
-                    {
-                        for plane in 0..3 {
-                            g.host_addrs[layer][plane] = self.few.resident_layers[layer][plane].host_addresses_clone();
+                        let put_us = t_put.elapsed().as_micros() as u64;
+                        if let Some(pf) = &mut self.few.prefill_stream {
+                            pf.kick_after(layer, bank);
                         }
-                        g.offload.commit_in_place_promotions(layer, &active, &replacements)?;
-                        g.pass_stats.promoted_layers += 1;
-                        g.pass_stats.hot_experts += tel.layer_hits;
-                        g.pass_stats.cold_experts += tel.layer_misses;
-                        g.pass_stats.nvme_us += nvme_us;
-                        g.pass_stats.gpu_put_us += put_us;
+                        if let Some(shared) = &self.few.shared
+                            && let Ok(mut g) = shared.lock()
+                        {
+                            for plane in 0..3 {
+                                g.host_addrs[layer][plane] =
+                                    self.few.resident_layers[layer][plane].host_addresses_clone();
+                            }
+                            g.offload.commit_in_place_promotions(layer, &active, &replacements)?;
+                            g.pass_stats.promoted_layers += 1;
+                            g.pass_stats.hot_experts += tel.layer_hits;
+                            g.pass_stats.cold_experts += tel.layer_misses;
+                            g.pass_stats.nvme_us += nvme_us;
+                            g.pass_stats.prefill_bg_nvme_us += bg_us;
+                            g.pass_stats.gpu_put_us += put_us;
+                        }
+                        (true, tel)
+                    } else {
+                        let mut cold_weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
+                        let mut missing = Vec::new();
+                        if let Some(shared) = &self.few.shared
+                            && let Ok(mut g) = shared.lock()
+                        {
+                            for (idx, r) in replacements.iter().enumerate() {
+                                if let Some(hit) = g.take_prefetched(layer, r.new_eid) {
+                                    g.pass_stats.prefetch_hits += 1;
+                                    cold_weights.push(Some(hit));
+                                } else {
+                                    cold_weights.push(None);
+                                    missing.push((idx, r.new_eid));
+                                }
+                            }
+                        } else {
+                            for (idx, r) in replacements.iter().enumerate() {
+                                cold_weights.push(None);
+                                missing.push((idx, r.new_eid));
+                            }
+                        }
+                        let t_nvme = Instant::now();
+                        if !missing.is_empty() {
+                            let eids: Vec<u32> = missing.iter().map(|&(_, e)| e).collect();
+                            let loaded = self.few.pool.read_uncached_many(layer, &eids)?;
+                            for ((idx, _), w) in missing.into_iter().zip(loaded.into_iter()) {
+                                cold_weights[idx] = Some(w);
+                            }
+                        }
+                        let nvme_us = t_nvme.elapsed().as_micros() as u64;
+
+                        let t_put = Instant::now();
+                        let layer_slots = &mut self.few.resident_layers[layer];
+                        if let (Some(cold_stage), Some(addr_stage)) =
+                            (&mut self.few.cold_stage, &mut self.few.addr_stage)
+                        {
+                            // Chunk in batches of `PINNED_COLD_SLOTS` (6) so both `k <= 6` and multi-row
+                            // speculative decode (`k <= 48` with `WS_LOAN=1` and `DS41_TP2_GPU_DOORBELL=0`)
+                            // run via stream-ordered async DMA with ZERO `device.settle()`!
+                            for chunk_start in (0..replacements.len()).step_by(PINNED_COLD_SLOTS) {
+                                let chunk_end = (chunk_start + PINNED_COLD_SLOTS).min(replacements.len());
+                                for plane in 0..3 {
+                                    let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                                        [chunk_start..chunk_end]
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(local_k, r)| {
+                                            (
+                                                r.slot,
+                                                r.old_eid,
+                                                r.new_eid,
+                                                cold_weights[chunk_start + local_k].as_ref().expect("loaded")[plane]
+                                                    .as_slice(),
+                                            )
+                                        })
+                                        .collect();
+                                    let lt = loan_meta.map(|(start, cap)| (&mut self.few.matrices[plane], start, cap));
+                                    layer_slots[plane].replace_slots_with_loan_async(
+                                        stream,
+                                        lt,
+                                        &mut cold_stage[plane],
+                                        &mut addr_stage[plane],
+                                        &repl_slices,
+                                    )?;
+                                }
+                            }
+                        } else {
+                            check!(loan_meta.is_none(), "unexpected WS_LOAN active without pinned cold_stage");
+                            for (plane, slots) in layer_slots.iter_mut().enumerate() {
+                                let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = replacements
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(k, r)| {
+                                        (
+                                            r.slot,
+                                            r.old_eid,
+                                            r.new_eid,
+                                            cold_weights[k].as_ref().expect("loaded")[plane].as_slice(),
+                                        )
+                                    })
+                                    .collect();
+                                slots.replace_slots(device, &repl_slices)?;
+                            }
+                            device.settle()?;
+                        }
+                        let put_us = t_put.elapsed().as_micros() as u64;
+
+                        if let Some(shared) = &self.few.shared
+                            && let Ok(mut g) = shared.lock()
+                        {
+                            for plane in 0..3 {
+                                g.host_addrs[layer][plane] =
+                                    self.few.resident_layers[layer][plane].host_addresses_clone();
+                            }
+                            g.offload.commit_in_place_promotions(layer, &active, &replacements)?;
+                            g.pass_stats.promoted_layers += 1;
+                            g.pass_stats.hot_experts += tel.layer_hits;
+                            g.pass_stats.cold_experts += tel.layer_misses;
+                            g.pass_stats.nvme_us += nvme_us;
+                            g.pass_stats.gpu_put_us += put_us;
+                        }
+                        (true, tel)
                     }
-                    (true, tel)
                 }
                 PromotionPlan::StagingFallback(tel) => {
                     // Wide prefill (`active.len() > cap`):
