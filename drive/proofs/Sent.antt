@@ -4,17 +4,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod Sent {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs use Widens
+from Rattle.begin.specs use All_widened, Fits, Widens
 from Rattle.begin.specs.Runs use
     All_sent, Asks_well, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Cuts use word
-from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, ends, prompt_at, writes
-from Rattle.drive.types use request-Line as Line
+from Rattle.drive.specs.Sent use
+    Comes_flown, Flies, Flown, Runs_of, Sends, Sends_next, Shaped, Works_on, ends, prompt_at, writes
+from Rattle.drive.types use Comes, Doing, request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.specs use all_parts as all_places
-from Rattle.forwards.specs.Turn use Goes_on, distinct, has
+from Rattle.forwards.specs.Turn use Goes_on, Once, distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
 from Rattle.orders.types use Asked, Order
@@ -314,3 +315,60 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
       at_most : (test : Bool) (prompt : ℕ) → cond test 0 prompt ≤ prompt
       at_most true _ = omega
       at_most false _ = omega
+
+-- ## The driver's own passes
+
+works-flown : (doing : Doing) (comes : Comes) → Works_on doing comes → Flown doing → Comes_flown comes
+works-flown _ (Comes.Say _) same flown = subst Flown (sym same) flown
+works-flown _ (Comes.Pass _ _) same flown = subst Flown (sym same) flown
+works-flown _ (Comes.Rest _) never _ = absurd never
+works-flown _ (Comes.Fault _) _ _ = _
+
+-- All that the driver called says the same of the same things.
+flies-so : {engine engine' engine_too : Engine} {parts parts' rows rows' : List Part} {shapes shapes' : List Shape} {flight : Flight}
+    → engine' ≡ engine → engine_too ≡ engine → parts' ≡ parts → rows' ≡ rows → shapes' ≡ shapes → flight.parts ≡ rows
+    → All_widened engine' parts' rows → Shaped engine_too rows' shapes → length shapes ≡ length rows'
+    → Once (length shapes') (all_places flight.forwards)
+    → ((at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes' forward)
+    → Flies engine parts flight shapes
+flies-so {engine} {parts = parts} {rows = rows} {shapes = shapes} {flight = flight} one other same_parts same_rows same_shapes begins
+    widens shaped count all go_on =
+    record {
+      widens = subst (All_widened engine parts) (sym begins)
+          (subst (λ parts. All_widened engine parts rows) same_parts (subst (λ engine. All_widened engine _ rows) one widens));
+      shaped = subst (λ rows. Shaped engine rows shapes) (same_rows ∙ sym begins)
+          (subst (λ engine. Shaped engine _ shapes) other shaped);
+      count = count ∙ ap length (same_rows ∙ sym begins);
+      all = subst (λ shapes. Once (length shapes) (all_places flight.forwards)) same_shapes all;
+      go_on = λ at forward found. subst (λ shapes. Goes_on shapes forward) same_shapes (go_on at forward found);
+    }
+
+pub depart-returns-then-len-eq1-clause-flown : goal.depart-returns-then-len-eq1-clause-flown-goal
+depart-returns-then-len-eq1-clause-flown it world fits =
+    let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) fits in
+    let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
+    works-flown (Doing.Tries it.args.run it.new-flight.result it.branches-forks.result) it.say.result it.say.ensures.works
+      (it.shapes_of-shapes.result,
+        flies-so it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
+          it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
+          it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on)
+
+pub depart-returns-in-Some-clause-flown : goal.depart-returns-in-Some-clause-flown-goal
+depart-returns-in-Some-clause-flown it world fits =
+    let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) fits in
+    let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
+    works-flown (Doing.Turn it.args.run it.new-flight.result 0) it.say-in-Some.result it.say-in-Some.ensures.works
+      (it.shapes_of-shapes.result,
+        flies-so it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
+          it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
+          it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on)
+
+pub depart-returns-clause-flown : goal.depart-returns-clause-flown-goal
+depart-returns-clause-flown it world fits =
+    let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) fits in
+    let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
+    works-flown (Doing.Turn it.args.run it.new-flight.result 0) it.fly.result it.fly.ensures.works
+      (it.shapes_of-shapes.result,
+        flies-so it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
+          it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
+          it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on)

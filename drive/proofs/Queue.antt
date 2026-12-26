@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Queue {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Queue use Among, Still_wait, all_stay, also, none_wait, same_ones, still_after, waiting
-from Rattle.drive.types use Comes
+from Rattle.drive.types use Comes, Doing, Sent
 from Rattle.orders.types use Order
 from native.List use get_elem?, length
 from std.List use List, [], ◌++◌, ◌∷◌, drop, take
@@ -106,34 +106,51 @@ kept_or_none : {before now : List Order} (comes : Comes) → (before ≡ []) ⊎
 kept_or_none comes (inl bare) _ = subst (λ orders. Still_wait orders comes) (sym bare) (none_wait comes)
 kept_or_none comes (inr same) wait = subst (λ orders. Still_wait orders comes) same wait
 
-pub begin-returns-clause-all : goal.begin-returns-clause-all-goal
-begin-returns-clause-all it =
-    let before = it.args.books.orders in
+said_first : {before now : List Order} (comes : Comes) (order : Order) (orders : List Order) → (before ≡ []) ⊎ (now ≡ before)
+    → orders ≡ now → Still_wait (order ∷ orders) comes → Still_wait before comes
+said_first comes order orders either same wait =
+    kept_or_none comes either (subst (λ orders. Still_wait orders comes) same (still_after comes (also orders order) wait))
+
+pub begin-returns-then-len-gt0-clause-all : goal.begin-returns-then-len-gt0-clause-all-goal
+begin-returns-then-len-gt0-clause-all it =
     let now = it.if-len-eq0.books.orders in
-    let result = it.after-if-len-eq0-2.value in
-    let either : (before ≡ []) ⊎ (now ≡ before) =
-      elim it.if-len-eq0.branch [
-        | inl way ↦ inl (empty before (sym it.len.ensures.value ∙ way.if-len-eq0.is))
+    let is = first now it.borrow-remove.new it.remove-order.result it.remove-order.ensures.value it.remove-order.ensures.rest in
+    kept_or_none it.say.result
+      (elim it.if-len-eq0.branch [
+        | inl way ↦ inl (empty it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))
         | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
-      ] in
-    let done : (comes : Comes) → result ≡ comes → Still_wait now comes → Still_wait before result =
-      λ comes is wait. subst (Still_wait before) (sym is) (kept_or_none comes either wait) in
-    let said : (comes : Comes) (order : Order) (orders : List Order) → result ≡ comes → orders ≡ now → Still_wait (order ∷ orders) comes
-        → Still_wait before result =
-      λ comes order orders is same wait.
-        done comes is (subst (λ orders. Still_wait orders comes) same (still_after comes (also orders order) wait)) in
-    elim it.after-if-len-eq0-2.branch [
-      | inl way ↦
-          let order = way.remove-order.result in
-          let is = first now way.borrow-remove.new order way.remove-order.ensures.value way.remove-order.ensures.rest in
-          done way.say.result way.value-is (subst (λ orders. Still_wait orders way.say.result) (sym is) way.say.ensures.all)
-      | inr (inl way) ↦ done _ way.value-is (all_stay now)
-      | inr (inr (inl way)) ↦
-          said way.say-in-Some.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some.ensures.all
-      | inr (inr (inr (inl way))) ↦
-          said way.say-in-Some-2.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some-2.ensures.all
-      | inr (inr (inr (inr (inl way)))) ↦
-          said way.say-then-len-eq1.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-then-len-eq1.ensures.all
-      | inr (inr (inr (inr (inr way)))) ↦
-          said way.say-in-Some-3.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some-3.ensures.all
-    ]
+      ]) (subst (λ orders. Still_wait orders it.say.result) (sym is) it.say.ensures.all)
+
+pub begin-returns-then-not-runs_any-clause-all : goal.begin-returns-then-not-runs_any-clause-all-goal
+begin-returns-then-not-runs_any-clause-all it =
+    let rest : Comes = Comes.Rest (record {
+        books = it.if-len-eq0.books; doing = Doing.Rests it.if-len-eq0.stepper; stage = it.args.stage; shown = it.args.shown;
+        sent = Sent.Nothing; held = none;
+      }) in
+    kept_or_none {now = it.if-len-eq0.books.orders} rest
+      (elim it.if-len-eq0.branch [
+        | inl way ↦ inl (empty it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))
+        | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
+      ]) (all_stay it.if-len-eq0.books.orders)
+
+pub begin-returns-in-Some-clause-all : goal.begin-returns-in-Some-clause-all-goal
+begin-returns-in-Some-clause-all it =
+    said_first it.say-in-Some.result _ it.borrow-guess.new.orders
+      (elim it.if-len-eq0.branch [
+        | inl way ↦ inl (empty it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))
+        | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
+      ]) it.guess.ensures.orders it.say-in-Some.ensures.all
+
+pub begin-returns-in-Some-2-clause-all : goal.begin-returns-in-Some-2-clause-all-goal
+begin-returns-in-Some-2-clause-all it =
+    said_first it.say-in-Some-2.result _ it.borrow-guess.new.orders
+      (elim it.if-len-eq0.branch [
+        | inl way ↦ inl (empty it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))
+        | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
+      ]) it.guess.ensures.orders it.say-in-Some-2.ensures.all
+
+pub depart-returns-then-len-eq1-clause-all : goal.depart-returns-then-len-eq1-clause-all-goal
+depart-returns-then-len-eq1-clause-all it = still_after it.say.result (also it.args.books.orders _) it.say.ensures.all
+
+pub depart-returns-in-Some-clause-all : goal.depart-returns-in-Some-clause-all-goal
+depart-returns-in-Some-clause-all it = still_after it.say-in-Some.result (also it.args.books.orders _) it.say-in-Some.ensures.all

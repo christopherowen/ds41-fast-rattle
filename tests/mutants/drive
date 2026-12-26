@@ -489,3 +489,15 @@ return masked.len() <= 1 };
 =>
     let rows = if held <= part.from || held - part.from <= known {
         0
+----
+        all.push(Shape { rows: count, writes, ends: !writes && prompt - part.from <= count, alone });
+=>
+        all.push(Shape { rows: count, writes, ends: !writes && prompt - part.from < count, alone });
+----
+        let writes = prompt <= part.from;
+=>
+        let writes = prompt < part.from;
+----
+    let span = Span { kind: forward.kind, from, to: LAYERS };
+=>
+    let span = Span { kind: forward.kind, from, to: if forward.kind == PROMPT && from == 0 { 20 } else { LAYERS } };

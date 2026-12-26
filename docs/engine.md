@@ -226,9 +226,17 @@ A turn's passes and the `Shorten` behind them leave them in agreement as well: `
 says that if `stage` takes them, there is a `World` with which it agrees, and that this one is what `Pasts::ran` was
 promised (`Passes`). So the orders after a pass start from where the ones before it ended. This holds for a turn whose
 `Run`s have the rows of its parts, each once (`All_sent`), and whose `Shorten` says what the slots have (`Settles`).
-`shortened` in `drive/src/flying.rt` makes that `Shorten`, and is proved to say it: each part with drafts is in it, once,
-with as many tokens as its slot has now. Not proved yet: that all `Run`s of a turn together have `All_sent`, and the same for
-passes with branches.
+The driver is proved to do both:
+
+- `shortened` in `drive/src/flying.rt` makes that `Shorten`: each part with drafts is in it, once, with as many tokens as its
+  slot has now.
+- `depart` in `drive/src/lib.rt` begins a turn. If what is remembered of the slots is so (`Fits`), its passes together have
+  each part of the plan once, with the slot's own tokens (`Flies` in `drive/specs/Sent.antt`), and `heard` keeps them so.
+  `fly` sends the pass that is next, all of it. `turn-sent` in `drive/proofs/Sent.antt` concludes that the `Run`s of a turn
+  have `All_sent`, and that only a pass that gives tokens ends a prompt. Masks may go out between them.
+
+Not proved yet: the same for passes with branches and for the pieces of a chunk that stops between two layers. The theorems
+aren't joined to one about the whole time that the engine runs either: that would need the `World` as a part of `Drive`.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

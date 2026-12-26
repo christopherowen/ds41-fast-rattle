@@ -5,7 +5,7 @@ from Rattle.begin.specs use All_widened
 from Rattle.begin.specs.Runs use Run_of, prompt_in
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Cuts use word
-from Rattle.drive.types use request-Line as Line
+from Rattle.drive.types use Comes, Doing, request-Line as Line
 from Rattle.forwards.specs use all_parts, nothing
 from Rattle.forwards.specs.Turn use Goes_on, Once
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -73,3 +73,23 @@ pub record Flies (engine : Engine) (parts : List Part) (flight : Flight) (shapes
   pub count : length shapes ≡ length flight.parts
   pub all : Once (length shapes) (all_parts flight.forwards)
   pub go_on : (at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes forward
+
+-- The passes that this works on are those of a plan.
+abbrev pub Flown : Doing → Type 0
+Flown (Doing.Turn run flight _) = (shapes : List Shape) × Flies run.step.pass.engine run.step.pass.parts flight shapes
+Flown (Doing.Rests _) = ⊤
+Flown (Doing.Layers _ _) = ⊤
+Flown (Doing.Tries run flight _) = (shapes : List Shape) × Flies run.step.pass.engine run.step.pass.parts flight shapes
+Flown (Doing.Asks _ _ _ _ _) = ⊤
+
+abbrev pub Comes_flown : Comes → Type 0
+Comes_flown (Comes.Say after) = Flown after.doing
+Comes_flown (Comes.Pass after _) = Flown after.doing
+Comes_flown (Comes.Rest after) = Flown after.doing
+Comes_flown (Comes.Fault _) = ⊤
+
+abbrev pub Works_on : Doing → Comes → Type 0
+Works_on doing (Comes.Say after) = after.doing ≡ doing
+Works_on doing (Comes.Pass after _) = after.doing ≡ doing
+Works_on _ (Comes.Rest _) = ⊥
+Works_on _ (Comes.Fault _) = ⊤

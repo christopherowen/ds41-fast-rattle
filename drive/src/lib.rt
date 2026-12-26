@@ -9,12 +9,13 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+ghost { from Rattle.begin.specs use Fits };
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
-ghost { from Rattle.drive.specs.Sent use Sends_next };
+ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
-ghost { from Rattle.drive.types use Comes, Next };
+ghost { from Rattle.drive.types use Comes, Doing, Next };
 ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -328,6 +329,7 @@ impl Drive {
     #[total]
     pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault>
         ensures { (after : _) → result ≡ Ok after → after.held ≡ self.held }
+        ensures flown { (after : _) → result ≡ Ok after → Flown self.doing → Flown after.doing }
     {
         let Drive { mut books, doing, stage, shown, sent, held } = self;
         match (sent, answer) {
@@ -435,6 +437,7 @@ fn end(
     requires fit { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks }
     requires all { length forked ≡ length forks }
     ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
+    ensures flown { (after : _) → result ≡ Ok after → Flown after.doing }
 {
     let mut books = books;
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
@@ -481,26 +484,38 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
             }
             slice(books, stepper, piece, stage, shown)
         }
-        Then::Pass(run) => {
-            let rows = books.pasts.rows(run.engine(), run.parts());
-            let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
-            let forks = books.branches(&run, rows.as_slice(), &stage, &shown);
-            let flight = Flight::new(rows, shapes.as_slice());
-            if forks.len() > 0 && let [part] = run.parts() {
-                let order = branch_off(part, forks.as_slice());
-                return say(books, Doing::Tries(run, flight, forks), stage, shown, order);
-            }
-            // The end of a chunk that has stopped had its turn before the first piece.
-            let soon = match run.kind() {
-                Kind::All => run.soon(&books.settings.rule, &books.settings.turn),
-                _ => None,
-            };
-            if let Some(order) = ahead(run.engine(), soon, &stage) {
-                return say(books, Doing::Turn(run, flight, 0), stage, shown, order);
-            }
-            fly(books, run, flight, 0, stage, shown)
-        }
+        Then::Pass(run) => depart(books, run, stage, shown),
     }
+}
+
+/// The passes of a planned turn, and what comes before the first one. If all that is remembered of the slots is so, these
+/// passes together have each part of the plan once.
+#[total]
+fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
+    requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
+    requires knows { Follows books.others run.step.pass.engine }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait books.orders result }
+    ensures means { Means result }
+    ensures flown { (world : _) → Fits books.pasts run.step.pass.engine world → Comes_flown result }
+{
+    let rows = books.pasts.rows(run.engine(), run.parts());
+    let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
+    let forks = books.branches(&run, rows.as_slice(), &stage, &shown);
+    let flight = Flight::new(rows, shapes.as_slice());
+    if forks.len() > 0 && let [part] = run.parts() {
+        let order = branch_off(part, forks.as_slice());
+        return say(books, Doing::Tries(run, flight, forks), stage, shown, order);
+    }
+    // The end of a chunk that has stopped had its turn before the first piece.
+    let soon = match run.kind() {
+        Kind::All => run.soon(&books.settings.rule, &books.settings.turn),
+        _ => None,
+    };
+    if let Some(order) = ahead(run.engine(), soon, &stage) {
+        return say(books, Doing::Turn(run, flight, 0), stage, shown, order);
+    }
+    fly(books, run, flight, 0, stage, shown)
 }
 
 /// An order that isn't a pass.
@@ -511,6 +526,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     requires tried { Tried doing }
     ensures kept { Kept stage shown result }
     ensures no_pass { (after : _) (pass : _) → result ≡ Comes.Pass after pass → ⊥ }
+    ensures works { Works_on doing result }
     ensures all { Still_wait (order ∷ books.orders) result }
     ensures means { Means result }
 {
@@ -602,6 +618,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     ensures sends {
         (after : _) (order : _) → result ≡ Comes.Pass after order → Sends_next run.step.pass.engine flight stage after.stage order
     }
+    ensures works { Works_on (Doing.Turn run flight us) result }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,

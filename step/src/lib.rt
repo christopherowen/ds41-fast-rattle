@@ -26,7 +26,7 @@ ghost {
     from Rattle.serve.specs.Forks use
         Apart_forks, Forked, Joined, Ran_with, branches_of, chosen, copies_of, forks_of, won_of
 };
-ghost { from Rattle.serve.specs use backing_of };
+ghost { from Rattle.serve.specs use Planned, backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
 ghost { from Rattle.turn.specs use Turned, hold_of, is_free };
 ghost { from Rattle.turn.specs use stays as stays_there };
@@ -542,6 +542,7 @@ impl Running {
     #[total]
     pub fn parts(&self) -> &[Part]
         ensures is { result.now ≡ self.now.step.pass.parts }
+        ensures planned { Planned self.now.step.pass.engine result.now }
         ensures inside {
             (at : ℕ) (part : _) → get_elem? result.now at ≡ Some part
             → (part.slot < self.now.step.pass.engine.memory.count) × (part.from + length part.tokens < 2 ^ 31)
