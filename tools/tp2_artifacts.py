@@ -20,6 +20,9 @@ DECLS = {
         "tp2-tail-plane-fits", "tp2-tail-page-unique",
         "tp2-refill-prefix-untouched", "tp2-refill-split-work",
     ],
+    "engram/proofs/Runs.antt": [
+        "tp2-sector-covers", "tp2-sector-minimal", "tp2-sector-isolated",
+    ],
 }
 
 
