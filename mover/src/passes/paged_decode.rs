@@ -1810,7 +1810,7 @@ pub fn try_fused_tp2_placed_collective_norm(
 /// `gather_for_world` / `reduce_for_world` (`best_of_ranks`) inside the captured decode CUDA graph
 /// across TP2/TP3/TP4, pruning losing-rank LM-head survivors and eliminating the per-step TCP
 /// `gather_host` RTT (`DS41_HEAD_GPU_REDUCE=0` opts out, default ON).
-fn head_gpu_reduce_enabled() -> bool {
+pub fn head_gpu_reduce_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
         !matches!(

@@ -79,6 +79,8 @@ impl StepControl {
             let exact_sam = std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1");
             let g16_int8 = std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
             let compact_scales = std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
+            // This switch selects GPU collectives for thresholds and winners or a host gather.
+            let head_gpu_reduce = mover::passes::paged_decode::head_gpu_reduce_enabled();
             let shared_g16 = !matches!(
                 std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
                 Some("0" | "false" | "FALSE" | "no" | "NO")
@@ -99,6 +101,7 @@ impl StepControl {
                 u32::from(priced_tail),
                 u32::from(neural_depth),
                 u32::from(shared_g16),
+                u32::from(head_gpu_reduce),
                 u32::from(g16_int8),
                 u32::from(compact_scales),
                 u32::from(replay_layers),
@@ -125,7 +128,7 @@ impl StepControl {
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, copy and depth policies, G16 head, compact scales, replay index, K, mode, tree, warmup, length policy, EOS audit and labeled prompt manifest across ranks: {all:?}"
+                "match TP2 control, copy and depth policies, G16 head, DS41_HEAD_GPU_REDUCE, compact scales, replay index, K, mode, tree, warmup, length policy, EOS audit and labeled prompt manifest across ranks: {all:?}"
             );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(
@@ -133,7 +136,7 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={}",
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos
             );
         }

@@ -1292,6 +1292,7 @@ fn run() -> Result<()> {
         let targeted = args.speedbench_replay == Some(case_idx);
         let trace_scores = targeted && !args.c1_tree;
         let mut spec_scores = replay::Scores::default();
+        let mut spec_first_local = None;
         let mut replay_steps = Vec::new();
         timing_case(&eval_case.label, if args.warmup_steps > 0 { "warmup" } else { "measure" });
         let case_concurrency = eval_case.prompts.len();
@@ -1491,6 +1492,9 @@ fn run() -> Result<()> {
                 };
             }
             ci += 1;
+        }
+        if trace_scores {
+            spec_first_local = first_tok_local;
         }
         let first_tok = if args.rank == 0 {
             let tok = first_tok_local.ok_or_else(|| Error::new("rank 0 produced no token on prefill"))?;
@@ -2188,10 +2192,21 @@ fn run() -> Result<()> {
         // next control operation, even if only rank 0 writes the transcript.
         let spec = &slots[0].generated;
         let decoded = (spec.len() - 1, k0_gen.len() - 1);
+        // Both peers should have the same reduced winners, before the
+        // rank-0 broadcast. Check once after replay, outside both decode loops.
+        let peer_check = if trace_scores && args.world_size == 2 {
+            let own = spec_scores.peer_frame(spec_first_local, &k0_scores, k0_first);
+            let both = ctrl.allgather_words(args.rank, args.world_size, &own)?;
+            let result = replay::check_peers(&eval_case.label, &both, spec, &k0_gen);
+            if result.is_ok() && args.rank == 0 {
+                println!("TP2_REPLAY_PEERS name={} status=PASS spec={} k0={}", eval_case.label, spec.len(), k0_gen.len());
+            }
+            result
+        } else {
+            Ok(())
+        };
+        let common = replay::common_inputs(spec, &k0_gen);
         if targeted && step_control.replay_layers {
-            // Output i was computed from input i-1. Include the step that picked
-            // different tokens, then stop before those tokens become inputs.
-            let common = spec.iter().zip(&k0_gen).take_while(|(a, b)| a == b).count().min(decoded.0.min(decoded.1));
             spec_scores.report_layers(&eval_case.label, args.rank, &k0_scores, decoded, common)?;
         }
         if targeted && args.rank == 0 {
@@ -2203,9 +2218,11 @@ fn run() -> Result<()> {
             }
             println!("TP2_REPLAY_IDS name={} length_policy={length_policy} spec={spec:?} k0={k0_gen:?}", eval_case.label);
             if trace_scores {
-                spec_scores.report(&eval_case.label, &k0_scores, decoded)?;
+                spec_scores.report(&eval_case.label, &k0_scores, decoded, common)?;
             }
         }
+        // Preserve the diagnostic IDs and layer reports on a peer mismatch.
+        peer_check?;
         if spec != &k0_gen {
             let at = spec.iter().zip(&k0_gen).position(|(a, b)| a != b).unwrap_or(spec.len().min(k0_gen.len()));
             return Err(Error(format!(
