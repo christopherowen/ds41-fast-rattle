@@ -27,6 +27,9 @@ pub const MOST: u32 = 128 << 10;
 pub const DEPTH: u32 = 512;
 /// How long a batch may take: `kDefaultCqeWaitTimeoutMs`.
 pub const PATIENCE: Duration = Duration::from_secs(15);
+/// Recheck CQ progress after a short sleep even if a full batch did not wake the waiter.
+/// This is a syscall limit. The absolute deadline and cancellation policy stay per batch.
+const CQ_RECHECK: Duration = Duration::from_millis(8);
 /// How long a batch of the probe may take.
 const PROBE_PATIENCE: Duration = Duration::from_millis(200);
 /// The name of all requests to cancel something.
@@ -83,6 +86,18 @@ struct Sent {
 impl Sent {
     fn is_over(&self) -> bool {
         self.left == 0 && self.answered == self.taken
+    }
+
+    /// A timed or interrupted enter can consume SQEs without reporting a submit count.
+    /// Only this reader publishes to its SQ and it has exactly one pending batch.
+    fn reconcile(&mut self, waiting: u32) {
+        let left = waiting.min(self.left);
+        self.taken += self.left - left;
+        self.left = left;
+    }
+
+    fn wait_slice(&self, now: Instant) -> Duration {
+        self.end.saturating_duration_since(now).min(CQ_RECHECK)
     }
 }
 
@@ -390,21 +405,20 @@ impl Reader {
                 (Until::Started, 0, _) => return Ok(false),
                 _ => 0,
             };
-            match uring.enter(sent.left, answers, false, (sent.end - now).max(Duration::from_millis(1))) {
+            match uring.enter(sent.left, answers, false, sent.wait_slice(now)) {
                 Ok(0) if sent.left > 0 => (sent.refused, sent.left) = (true, 0),
                 Ok(count) => {
                     let count = count.min(sent.left);
                     (sent.taken, sent.left) = (sent.taken + count, sent.left - count);
                 }
-                Err(error) if error.raw_os_error() == Some(libc::ETIME) => {
-                    if hear(uring, sent, false) && sent.is_over() {
-                        continue;
-                    }
-                    self.counts.timeouts += 1;
-                    return Err(self.stop(sent, "the disk didn't answer in time"));
+                Err(error)
+                    if error.kind() == ErrorKind::Interrupted
+                        || matches!(error.raw_os_error(), Some(libc::ETIME | libc::EAGAIN | libc::EBUSY)) =>
+                {
+                    // Drain any CQEs at the top before checking the original deadline. In particular
+                    // never resubmit consumed requests or wait for more than the remaining answers.
+                    sent.reconcile(uring.waiting());
                 }
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) if matches!(error.raw_os_error(), Some(libc::EAGAIN | libc::EBUSY)) => {}
                 // The kernel may have taken some before it failed. What it took has to be answered, and the rest is
                 // over.
                 Err(_) if sent.left > 0 => {
@@ -622,4 +636,39 @@ fn hear(uring: &mut Uring, sent: &mut Sent, cancelled: bool) -> bool {
         }
     }
     known
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    #[test]
+    fn rechecks_never_extend_the_deadline_or_resubmit_accepted_reads() {
+        let now = Instant::now();
+        let mut sent = Sent {
+            batch: Batch::new(&[], 1, DEPTH),
+            pieces: 0,
+            fillers: DEPTH,
+            left: DEPTH,
+            taken: 0,
+            answered: 0,
+            refused: false,
+            end: now + PATIENCE,
+            fillers_whole: true,
+        };
+        assert_eq!(sent.wait_slice(now), CQ_RECHECK);
+        for remaining in (0..=DEPTH).rev() {
+            sent.reconcile(remaining);
+            sent.reconcile(remaining);
+            assert_eq!(sent.taken, DEPTH - remaining);
+            assert_eq!(sent.left, remaining);
+            assert!(!sent.is_over());
+            sent.answered = sent.taken;
+            assert_eq!(sent.is_over(), remaining == 0);
+        }
+        let tail = Duration::from_micros(53);
+        assert_eq!(sent.wait_slice(sent.end - tail), tail);
+        assert_eq!(sent.wait_slice(sent.end), Duration::ZERO);
+        assert_eq!(sent.end, now + PATIENCE);
+    }
 }
