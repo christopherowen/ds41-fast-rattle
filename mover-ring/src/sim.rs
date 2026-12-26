@@ -1437,4 +1437,43 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn sp_block_partition_and_gather_exact_across_tp1_tp2_tp3_tp4() {
+        // Mirrors `tp_collective::sp_stride` and `mover::layers::plan::sp_stride_for_world` 1:1.
+        fn sp_stride(w: usize, m: usize) -> usize {
+            if w <= 1 {
+                return m;
+            }
+            let raw = m.div_ceil(w);
+            if w == 2 || w == 3 { (raw + 1) & !1 } else { raw }
+        }
+
+        for world in [WorldSize::Tp1, WorldSize::Tp2, WorldSize::Tp3, WorldSize::Tp4] {
+            let w = world.as_usize();
+            for m in [0usize, 1, 2, 3, 640, 641, 643, 1001, 4096, 8192, 16384, 16385] {
+                let s = sp_stride(w, m);
+                if w == 2 || w == 3 {
+                    assert_eq!(s % 2, 0, "TP{w} stride must be even for m={m} (got {s})");
+                }
+                assert!(w * s >= m, "TP{w} stride {s} fails to cover m={m}");
+
+                // Gather rank 0..w slices in rank order and verify exact contiguous coverage of 0..m.
+                let mut gathered = Vec::with_capacity(m);
+                let mut padded_wire = vec![usize::MAX; w * s];
+                for r in 0..w {
+                    let start = (r * s).min(m);
+                    let end = ((r + 1) * s).min(m);
+                    for (local, row) in (start..end).enumerate() {
+                        padded_wire[r * s + local] = row;
+                        gathered.push(row);
+                    }
+                }
+                let expected: Vec<usize> = (0..m).collect();
+                assert_eq!(gathered, expected, "TP{w} SP gather mismatch for m={m}");
+                // Prefix `0..m` of padded wire buffer must match `0..m` directly (zero unpack needed for `Form::Blocks`!).
+                assert_eq!(&padded_wire[..m], &expected[..], "TP{w} prefix wire mismatch for m={m}");
+            }
+        }
+    }
 }
