@@ -123,6 +123,10 @@ adds a small verified backend for ARM64 Linux. `tools/arm64.sh` uses it to make 
 proof checker that Rattle is built on, checks that these bytes, run by Linux, keep the program's claim. Neither
 Rattle's compiler nor the backend has to be right for that.
 
+The backend leaves out a function that it can't put into valid instructions. A call of it ends the program as a stack overflow does,
+which the claim allows, so no proof refuses such an executable. `tools/arm64.sh` does, and makes none if the backend left out any function
+that the program can reach. `tests/left_out_check.sh` tests that, with a program that a wrong bound in the backend leaves without some.
+
 Three programs are proved so far:
 
 - `engine`, the whole engine but for the movers: the server, the step loop, and what the ranks say to each other. Its claim
