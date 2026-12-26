@@ -40,6 +40,8 @@ const BYTES_IN_A_SLOT: usize = AREA as usize;
 /// 1-CTA fast-path cap for TP2 decode & speculative decode (`M <= 8` = `40_960` floats, `160 KiB`):
 /// fuses wait + L2 weight prefetch + PDL EARLY_READER + cached-self canonical `r0+r1` into one CTA.
 const SINGLE_CTA_MAX: usize = 40_960;
+/// Max speculative decode rows supported by fused TP2 residual+RMSNorm (`1..=8` rows, `<= 40_960` floats).
+const FUSED_NORM_MAX_ROWS: usize = 8;
 /// 1-CTA fast-path caps for TP2 gathers.
 const FEW_HALVES: usize = 20_480;
 const FEW_BYTES: usize = 32 << 10;
@@ -207,8 +209,10 @@ impl Cluster {
         self.launch_tp2_wait_and_reduce(on, values, plan, 0, hints)
     }
 
-    /// Fused single-CTA TP2 decode all-reduce + residual-add + RMSNorm (`W = 2`, `PEERS = 1`) with PDL early-launch:
-    /// eliminates 2 kernel launches + 2 full-hidden global memory round-trips per collective site (80 sites/token).
+    /// Fused TP2 decode/speculative-decode all-reduce + residual-add + RMSNorm (`W = 2`, `PEERS = 1`, `M = 1..=8`)
+    /// with PDL early-launch: eliminates 2 kernel launches + 2 full-hidden global memory round-trips per collective
+    /// site (80 sites/step). Dispatches 1-CTA `wait_and_add_residual_rmsnorm_tp2` for `M = 1` and `M`-CTA
+    /// `wait_and_add_residual_rmsnorm_tp2_rows` (1 CTA per row, bit-exact 16-warp `f64` RMSNorm) for `M = 2..=8`.
     pub fn add_up_residual_rmsnorm_tp2(
         &self,
         on: &Stream,
@@ -221,9 +225,14 @@ impl Cluster {
     ) -> Result<()> {
         check!(self.topology.world == WorldSize::Tp2, "add_up_residual_rmsnorm_tp2 called on {:?}", self.topology.world);
         let count = values.len();
+        let rows = count / HIDDEN;
         check!(
-            count == HIDDEN && residual.len() == HIDDEN && gamma.len() == HIDDEN && normed.len() == HIDDEN,
-            "TP2 fused residual+RMSNorm requires single-row HIDDEN={HIDDEN}, got values={count} residual={} gamma={} normed={}",
+            (1..=FUSED_NORM_MAX_ROWS).contains(&rows)
+                && count.is_multiple_of(HIDDEN)
+                && residual.len() == count
+                && gamma.len() == HIDDEN
+                && normed.len() == count,
+            "TP2 fused residual+RMSNorm requires 1..={FUSED_NORM_MAX_ROWS} rows of HIDDEN={HIDDEN}, got values={count} residual={} gamma={} normed={}",
             residual.len(),
             gamma.len(),
             normed.len(),
@@ -233,8 +242,13 @@ impl Cluster {
         self.sends(on, op::SUM_FLOATS, count, 4, None)?;
         {
             let (Parts { control, state, slab }, own) = (self.parts()?, values.part::<u32>(..)?);
-            launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
-                send_floats_512(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+            if count <= 10_240 {
+                launch!(self, on, 1 x 512, send_floats_512.prepare_send_floats_512,
+                    send_floats_512(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+            } else {
+                launch!(self, on, 1 x 1024, send_floats_1024.prepare_send_floats_1024,
+                    send_floats_1024(&control, &state, &slab, &own, op::SUM_FLOATS, flags));
+            }
         }
         if let Some(run) = meanwhile {
             run(on)?;
@@ -244,24 +258,45 @@ impl Cluster {
         let [first, second, _] =
             if hints.any() { parts_of(&hints, &nothing) } else { [&nothing, &nothing, &nothing] };
         let Parts { control, state, slab } = self.parts()?;
-        launch!(
-            self,
-            on,
-            1 x 512,
-            wait_and_add_residual_rmsnorm_tp2.prepare_wait_and_add_residual_rmsnorm_tp2,
-            wait_and_add_residual_rmsnorm_tp2(
-                &control,
-                &state,
-                &slab,
-                residual,
-                gamma,
-                normed,
-                first,
-                second,
-                epsilon,
-                LOOKS,
-            )
-        );
+        if rows == 1 {
+            launch!(
+                self,
+                on,
+                1 x 512,
+                wait_and_add_residual_rmsnorm_tp2.prepare_wait_and_add_residual_rmsnorm_tp2,
+                wait_and_add_residual_rmsnorm_tp2(
+                    &control,
+                    &state,
+                    &slab,
+                    residual,
+                    gamma,
+                    normed,
+                    first,
+                    second,
+                    epsilon,
+                    LOOKS,
+                )
+            );
+        } else {
+            launch!(
+                self,
+                on,
+                rows x 512,
+                wait_and_add_residual_rmsnorm_tp2_rows.prepare_wait_and_add_residual_rmsnorm_tp2_rows,
+                wait_and_add_residual_rmsnorm_tp2_rows(
+                    &control,
+                    &state,
+                    &slab,
+                    residual,
+                    gamma,
+                    normed,
+                    first,
+                    second,
+                    epsilon,
+                    LOOKS,
+                )
+            );
+        }
         self.takes(on, Which::Last(0), false)
     }
 

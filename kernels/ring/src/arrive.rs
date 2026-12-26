@@ -90,6 +90,43 @@ pub fn wait_for_bytes(control: &Control, state: &State, bytes: u64, count: u64, 
     })
 }
 
+/// Multi-CTA-safe variant of `wait_for_bytes` (`lag == 0`, no non-atomic `State` writes):
+/// every CTA polls peer arrival flags (or CPU completion) in warp 0 and records any fault via
+/// atomic `state.note_fault()`, avoiding concurrent writes to `state.failed` or `state.direct`.
+#[inline(always)]
+pub fn wait_for_bytes_multiblock(
+    control: &Control, state: &State, bytes: u64, count: u64, spins: u32, block_x: u32,
+) -> bool {
+    let lane = warp::lane_id();
+    if block_x == 0 && lane == 0 {
+        state.settle(control);
+    }
+    warp::sync_mask(u32::MAX);
+    if state.sees_fault() {
+        return false;
+    }
+    let world = world_ranks(control.world.load(Relaxed));
+    let seq = state.seq.get();
+    let slot = state.slot_of(seq);
+    let both = state.both_rails(bytes, slot);
+    let quad = state.quad_rails(bytes, slot, world);
+    let ok = if state.has_flags_world(slot, count, world) {
+        control.wait_for_flags(
+            arrival_world(&control.slots[slot], lane, world, quad, |_| both),
+            seq,
+            spins,
+            Hints::none(),
+        )
+    } else {
+        let done = lane == 0 && control.wait_for_cpu(&control.slots[slot], seq, spins);
+        warp::any_sync(u32::MAX, done)
+    };
+    if !ok && lane == 0 {
+        state.note_fault();
+    }
+    ok
+}
+
 /// The first warp waits for a wave of a collective. Lane 6 waits for this rank's own part, if `own`.
 /// `ring_wh_wait_single_wave_warp` (include/ds41_wormhole_roce.cuh:1301).
 #[inline(always)]

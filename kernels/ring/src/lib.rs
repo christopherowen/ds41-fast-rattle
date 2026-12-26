@@ -33,6 +33,7 @@ ds41_common::programs! {
     wait_and_gather_bytes_256 = receive::wait_and_gather_bytes_256,
     wait_and_gather_bytes_512 = receive::wait_and_gather_bytes_512,
     wait_and_add_residual_rmsnorm_tp2 = receive::wait_and_add_residual_rmsnorm_tp2,
+    wait_and_add_residual_rmsnorm_tp2_rows = receive::wait_and_add_residual_rmsnorm_tp2_rows,
     send = send::kernels,
     send_wide = send::wide,
     stage_floats = send::stage_floats,

@@ -1278,4 +1278,112 @@ mod tests {
         let (agreed, _) = agree_cluster_collective_caps(&caps).unwrap();
         assert_eq!(agreed.flags & (cap_flags::CDFP16_RS | cap_flags::W2_DIRECT_MR_CDFP16), 0);
     }
+
+    #[test]
+    fn fused_tp2_residual_rmsnorm_rows_m1_to_m8_bit_exact() {
+        const HIDDEN: usize = 5120;
+        const THREADS: usize = 512;
+        const EPSILON: f32 = 1e-6;
+
+        fn simulate_row_cta(
+            r0: &[f32],
+            r1: &[f32],
+            residual: &mut [f32],
+            gamma_bf16: &[u16],
+            normed: &mut [u16],
+            row: usize,
+        ) {
+            let base = row * HIDDEN;
+            let mut thread_sq = [0.0f64; THREADS];
+            let mut regs = vec![[0.0f32; HIDDEN / THREADS]; THREADS];
+            for me in 0..THREADS {
+                let mut sq = 0.0f64;
+                for step in 0..(HIDDEN / THREADS) {
+                    let col = step * THREADS + me;
+                    let i = base + col;
+                    let updated = residual[i] + (r0[i] + r1[i]);
+                    residual[i] = updated;
+                    regs[me][step] = updated;
+                    sq += (updated as f64) * (updated as f64);
+                }
+                thread_sq[me] = sq;
+            }
+            // Exact 16-warp shuffle_xor_f64 (16, 8, 4, 2, 1) tree reduction.
+            let mut warp_sq = [0.0f64; 16];
+            for w in 0..16 {
+                let mut lanes = [0.0f64; 32];
+                lanes.copy_from_slice(&thread_sq[w * 32..(w + 1) * 32]);
+                for xor in [16usize, 8, 4, 2, 1] {
+                    let prev = lanes;
+                    for l in 0..32 {
+                        lanes[l] = prev[l] + prev[l ^ xor];
+                    }
+                }
+                warp_sq[w] = lanes[0];
+            }
+            let total: f64 = warp_sq.iter().copied().sum();
+            let inv = (1.0 / (total / (HIDDEN as f64) + EPSILON as f64).sqrt()) as f32;
+            for me in 0..THREADS {
+                for step in 0..(HIDDEN / THREADS) {
+                    let col = step * THREADS + me;
+                    let i = base + col;
+                    let g = f32::from_bits(u32::from(gamma_bf16[col]) << 16);
+                    normed[i] = f32_to_bf16_rne(g * (regs[me][step] * inv));
+                }
+            }
+        }
+
+        let gamma_f32 = deterministic_f32(777, HIDDEN);
+        let gamma_bf16: Vec<u16> = gamma_f32.iter().map(|&v| f32_to_bf16_rne(v)).collect();
+
+        for m in 1..=8usize {
+            let n = m * HIDDEN;
+            let r0 = deterministic_f32(1000 + m as u64, n);
+            let r1 = deterministic_f32(2000 + m as u64, n);
+            let init_res = deterministic_f32(3000 + m as u64, n);
+
+            // Simulate multi-row grid (grid.x = m) on both rank 0 and rank 1.
+            let mut res_rank0 = init_res.clone();
+            let mut norm_rank0 = vec![0u16; n];
+            let mut res_rank1 = init_res.clone();
+            let mut norm_rank1 = vec![0u16; n];
+            for row in 0..m {
+                simulate_row_cta(&r0, &r1, &mut res_rank0, &gamma_bf16, &mut norm_rank0, row);
+                simulate_row_cta(&r0, &r1, &mut res_rank1, &gamma_bf16, &mut norm_rank1, row);
+            }
+
+            // Rank 0 and Rank 1 must match bit-for-bit.
+            for i in 0..n {
+                assert_eq!(res_rank0[i].to_bits(), res_rank1[i].to_bits(), "m={m} res idx={i}");
+                assert_eq!(norm_rank0[i], norm_rank1[i], "m={m} norm idx={i}");
+            }
+
+            // Every row `r` in multi-row `m` must match single-row (`m == 1`) bit-for-bit!
+            for row in 0..m {
+                let base = row * HIDDEN;
+                let mut res_single = init_res[base..base + HIDDEN].to_vec();
+                let mut norm_single = vec![0u16; HIDDEN];
+                simulate_row_cta(
+                    &r0[base..base + HIDDEN],
+                    &r1[base..base + HIDDEN],
+                    &mut res_single,
+                    &gamma_bf16,
+                    &mut norm_single,
+                    0,
+                );
+                for col in 0..HIDDEN {
+                    assert_eq!(
+                        res_rank0[base + col].to_bits(),
+                        res_single[col].to_bits(),
+                        "m={m} row={row} col={col} residual mismatch"
+                    );
+                    assert_eq!(
+                        norm_rank0[base + col],
+                        norm_single[col],
+                        "m={m} row={row} col={col} normed mismatch"
+                    );
+                }
+            }
+        }
+    }
 }

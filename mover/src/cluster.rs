@@ -346,11 +346,15 @@ impl Ring for Cluster {
         epsilon: f32,
         meanwhile: Meanwhile<'_>,
     ) -> Result<bool> {
+        let count = values.len();
+        let rows = count / HIDDEN;
         if self.topology.world != WorldSize::Tp2
-            || values.len() != HIDDEN
-            || residual.len() != HIDDEN
+            || rows == 0
+            || rows > 8
+            || !count.is_multiple_of(HIDDEN)
+            || residual.len() != count
             || gamma.len() != HIDDEN
-            || normed.len() != HIDDEN
+            || normed.len() != count
         {
             return Ok(false);
         }
