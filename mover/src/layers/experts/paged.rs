@@ -400,10 +400,41 @@ fn decode_stream_enabled_env() -> bool {
     )
 }
 
-/// Capture reset and both strip launches as one choice for the lifetime of a graph.
-fn strip_reset_enabled() -> bool {
-    static RESET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *RESET.get_or_init(|| std::env::var("DS41_TP2_STRIP_RESET").as_deref() == Ok("1"))
+/// Keep the doorbell reset, hot schedule and cold schedule consistent across graph replays.
+#[derive(Clone, Copy, Debug)]
+struct StripPolicy {
+    reset: bool,
+    group4: bool,
+    staged: bool,
+    unrolled: bool,
+}
+
+impl StripPolicy {
+    fn select(reset: bool, group4: bool, mode: Option<&str>) -> Self {
+        // Staging is a separate trial against the original strip scheduler. It
+        // requires the full counters and has no precleared or grouped variant.
+        let staged = matches!(mode, Some("1" | "unroll")) && !reset && !group4;
+        Self {
+            reset,
+            group4,
+            staged,
+            unrolled: staged && mode == Some("unroll"),
+        }
+    }
+
+    fn get() -> Self {
+        static POLICY: std::sync::OnceLock<StripPolicy> = std::sync::OnceLock::new();
+        *POLICY.get_or_init(|| {
+            let enabled = |key: &str| std::env::var(key).as_deref() == Ok("1");
+            let mode = std::env::var("DS41_TP2_STRIP_STAGED").ok();
+            let mode = mode.as_deref().map(str::trim);
+            let policy = Self::select(enabled("DS41_TP2_STRIP_RESET"), enabled("DS41_TP2_STRIP_GROUP4"), mode);
+            if matches!(mode, Some("1" | "unroll")) && !policy.staged {
+                eprintln!("TP2_STRIP_STAGED disabled because STRIP_RESET or STRIP_GROUP4 is enabled");
+            }
+            policy
+        })
+    }
 }
 
 /// Enable true `COLD_BESIDE` hot/cold decode overlap (`DS41_TP2_COLD_BESIDE=1`, default ON):
@@ -2760,6 +2791,9 @@ impl DoorbellProxy {
                     let up = uring.as_ref().is_some_and(|u| u.up_slots.is_some());
                     let vmm = uring.as_ref().is_some_and(|u| u.slot_buf.is_vmm());
                     eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered} lookahead_w13={up} vmm={vmm} {flags}");
+                    let StripPolicy { reset, group4, staged, unrolled } = StripPolicy::get();
+                    let enabled = decode_stream_enabled_env() && cold_beside_enabled_env();
+                    eprintln!("TP2_STRIPS rank={rank} enabled={enabled} reset={reset} group4={group4} staged={staged} unrolled={unrolled}");
                 }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
@@ -5019,7 +5053,8 @@ impl Experts<Paged> {
             "deferred shared expert requires the short TP2 cold split"
         );
         let use_decode_stream = use_cold_beside && decode_stream_enabled_env() && self.few.strip_counters.is_some();
-        let reset_strips = use_decode_stream && strip_reset_enabled();
+        let strip_policy = StripPolicy::get();
+        let reset_strips = use_decode_stream && strip_policy.reset;
 
         let use_prefill_w1w3 = prefill_fast_kernels_env() && count >= 32 && self.few.inner.is_multiple_of(96);
         let use_prefill_w1w3_tma = use_prefill_w1w3
@@ -6006,8 +6041,17 @@ impl Experts<Paged> {
             if use_decode_stream {
                 // The GPU checks the actual hot count on every replay. Cold subsets
                 // keep the original schedule and both paths use the same reset policy.
-                static GROUP4: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                if *GROUP4.get_or_init(|| std::env::var("DS41_TP2_STRIP_GROUP4").as_deref() == Ok("1")) {
+                if strip_policy.unrolled {
+                    launch_strips!(
+                        hot_indices, 14..15, 0..2, 0,
+                        split_experts_1152_unrolled, prepare_split_experts_1152_unrolled
+                    );
+                } else if strip_policy.staged {
+                    launch_strips!(
+                        hot_indices, 14..15, 0..2, 0,
+                        split_experts_1152_staged, prepare_split_experts_1152_staged
+                    );
+                } else if strip_policy.group4 {
                     if reset_strips {
                         launch_strips!(
                             hot_indices, 14..15, 0..2, 0,
@@ -6895,6 +6939,19 @@ impl Experts<Paged> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_strips_never_consume_precleared_or_grouped_counters() {
+        for bits in 0..4 {
+            for mode in [None, Some("0"), Some("1"), Some("unroll"), Some("other")] {
+                let policy = StripPolicy::select(bits & 1 != 0, bits & 2 != 0, mode);
+                assert_eq!(policy.reset, bits & 1 != 0);
+                assert_eq!(policy.group4, bits & 2 != 0);
+                assert_eq!(policy.staged, bits == 0 && matches!(mode, Some("1" | "unroll")));
+                assert_eq!(policy.unrolled, bits == 0 && mode == Some("unroll"));
+            }
+        }
+    }
 
     #[test]
     fn early_w13_needs_all_up_planes_in_one_batch_and_outstanding_w2() {

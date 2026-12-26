@@ -147,13 +147,35 @@ fn expand_w2_scales(words: [u32; 3], marker: u32) -> [u32; 3] {
     [by_twos(base, words[0]), by_twos(base, words[1]), by_twos(base, words[2])]
 }
 
+// Use literal indices on the staged hot path. An indirect access to a
+// register tile can force local memory. Keep the reduction order unchanged.
+const _: () = assert!(W13_N == 10 && W2_N == 9);
+macro_rules! strip_chunks {
+    ($unroll:expr, $n:expr, $j:ident, $body:block) => {
+        if $unroll {
+            each!(INDEX in [0 1 2 3 4 5 6 7 8 9] {
+                if INDEX < $n {
+                    let $j = INDEX;
+                    $body
+                }
+            });
+        } else {
+            let mut $j = 0usize;
+            while $j < $n {
+                $body
+                $j += 1;
+            }
+        }
+    };
+}
+
 /// Direct-register multiply of `N` 4-block chunks (`9` for W2, `10` for W1/W3) against swizzled
 /// activations `a` (`stride_a` Quads/row) and scales `sf_a` (`stride_sf` u32s/row).
 ///
 /// # Safety
 /// `a` and `sf_a` point to valid shared-memory activation/scale rows for `0..rows` (`rows <= 8`).
 #[inline(always)]
-unsafe fn multiply_chunk<const N: usize>(
+unsafe fn multiply_chunk<const N: usize, const UNROLL: bool>(
     mut acc: [f32; 4],
     w: &[[u32; 4]; N],
     sf_w: [u32; 3],
@@ -168,8 +190,7 @@ unsafe fn multiply_chunk<const N: usize>(
     let sr = if place.g < rows { place.g } else { 0 };
     let a_row = unsafe { a.add(ar * stride_a) };
     let sf_row = unsafe { sf_a.add(sr * stride_sf) };
-    let mut j = 0usize;
-    while j < N {
+    strip_chunks!(UNROLL, N, j, {
         let sfb = warp::shuffle(pick_sf3(sf_w, j >> 2), (place.g * 4 + (j & 3)) as u32);
         let sfa = unsafe { *sf_row.add(j) };
         let q = blocks_to_fragments(w[j], place.lane);
@@ -179,8 +200,7 @@ unsafe fn multiply_chunk<const N: usize>(
             let a_frag = unsafe { ldmatrix_x4(a_row.add(col) as *const u32) };
             acc = unsafe { mma_mixed(acc, a_frag, b, [sfa, sfb], S4 as u16) };
         });
-        j += 1;
-    }
+    });
     acc
 }
 
@@ -197,10 +217,37 @@ fn next_task(plan: Schedule, task: u32, reserved: u32, counter: &DeviceAtomicU32
     }
 }
 
+// W1 and W3 have 1152 rows of 160 packed blocks, W2 has 5120 rows of 36.
+// Their shapes differ but all three occupy this many 16-byte words.
+const PLANE_WORDS: usize = INNER_1152 * W13_BLKS;
+const _: () = assert!(PLANE_WORDS == HIDDEN * W2_BLKS);
+// Allow 1 KiB for the existing group tables (492 bytes before padding). The
+// staged variant still fits below 48 KiB per CTA including the dynamic area.
+const _: () = assert!(DYN_SHARED_BYTES + 1024 + MAX_GROUPS * size_of::<[u64; 3]>() <= 48 * 1024);
+
+#[inline(always)]
+fn plane_bases(w1: &[u128], w3: &[u128], w2: &[u128]) -> [u64; 3] {
+    assert!(w1.len() >= PLANE_WORDS && w3.len() >= PLANE_WORDS && w2.len() >= PLANE_WORDS);
+    [w1.as_ptr() as u64, w3.as_ptr() as u64, w2.as_ptr() as u64]
+}
+
+// Emit the original table access unless the launch explicitly stages bases.
+macro_rules! strip_plane {
+    ($table:ident, $eid:ident, $p0:ident, $plane:literal) => {
+        $table[$eid]
+    };
+    ($table:ident, $eid:ident, $p0:ident, $plane:literal, $bases:ident) => {{
+        // SAFETY: only published group starts are used. Before the block barrier
+        // their unique writer checked each slice in plane_bases. Its backing
+        // remains live and immutable through both phases of this kernel.
+        unsafe { &*($bases[$p0][$plane] as *const [u128; PLANE_WORDS]) }
+    }};
+}
+
 /// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
 /// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
 macro_rules! strip_launch {
-    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal) => {
+    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal, $unroll:literal $(, $bases:ident)?) => {
 #[cuda_module]
 pub mod $name {
     use super::*;
@@ -242,6 +289,7 @@ pub mod $name {
         static mut ROWS_AT: SharedArray<u8, MAX_GROUPS> = SharedArray::UNINIT;
         static mut GROUP_P0: SharedArray<u16, MAX_GROUPS> = SharedArray::UNINIT;
         static mut STARTS_BM: SharedArray<BlockAtomicU32, 3> = SharedArray::UNINIT;
+        $(static mut $bases: SharedArray<[u64; 3], MAX_GROUPS> = SharedArray::UNINIT;)?
 
         let _ = launch;
         wait_for_kernel(true);
@@ -280,6 +328,9 @@ pub mod $name {
             let mut r = p0;
             while r < p1 {
                 unsafe {
+                    // Empty ranges and experts outside this subset can have
+                    // empty table entries during concurrent cold promotion.
+                    $($bases[r] = plane_bases(w1[eid as usize], w3[eid as usize], w2[eid as usize]);)?
                     EXPERT_AT[r] = eid;
                     ROWS_AT[r] = (p1 - r).min(ROWS_ALL) as u8;
                     STARTS_BM[r >> 5].fetch_or(1u32 << (r & 31), Relaxed);
@@ -334,7 +385,7 @@ pub mod $name {
             let mut sf1 = [0u32; 3];
             let mut sf3 = [0u32; 3];
 
-            let mut issue_w13 = |task: usize,
+            let issue_w13 = |task: usize,
                                  w1_c: &mut [[u32; 4]; W13_N],
                                  w3_c: &mut [[u32; 4]; W13_N],
                                  s1_out: &mut [u32; 3],
@@ -344,16 +395,14 @@ pub mod $name {
                 let p0 = unsafe { GROUP_P0[group] } as usize;
                 let eid = unsafe { EXPERT_AT[p0] } as usize;
                 let row = col + g;
-                let w1_mat = w1[eid];
-                let w3_mat = w3[eid];
+                let w1_mat = strip_plane!(w1, eid, p0, 0 $(, $bases)?);
+                let w3_mat = strip_plane!(w3, eid, p0, 1 $(, $bases)?);
                 let w1_base = row * W13_BLKS + q0 * 4 * W13_N;
                 let w3_base = row * W13_BLKS + q1 * 4 * W13_N;
-                let mut j = 0usize;
-                while j < W13_N {
+                strip_chunks!($unroll, W13_N, j, {
                     w1_c[j] = load_16_past_l1(&w1_mat[w1_base + 4 * j + t], first);
                     w3_c[j] = load_16_past_l1(&w3_mat[w3_base + 4 * j + t], first);
-                    j += 1;
-                }
+                });
                 // Issue both weight quarters before chasing the scale row offsets.
                 let p1_sc = Packed::begin(s1[eid], array_of(o1, eid), row);
                 let p3_sc = Packed::begin(s3[eid], array_of(o3, eid), row);
@@ -455,7 +504,7 @@ pub mod $name {
                     if q_step == q0 {
                         let acc_in = if q0 > 0 { unsafe { (*sm13).acc[0][lane] } } else { [0.0; 4] };
                         let acc_out = unsafe {
-                            multiply_chunk::<W13_N>(
+                            multiply_chunk::<W13_N, $unroll>(
                                 acc_in,
                                 &w1_chunk,
                                 sf1,
@@ -472,7 +521,7 @@ pub mod $name {
                     if q_step == q1 {
                         let acc_in = if q1 > 0 { unsafe { (*sm13).acc[1][lane] } } else { [0.0; 4] };
                         let acc_out = unsafe {
-                            multiply_chunk::<W13_N>(
+                            multiply_chunk::<W13_N, $unroll>(
                                 acc_in,
                                 &w3_chunk,
                                 sf3,
@@ -539,15 +588,13 @@ pub mod $name {
                 let p0 = unsafe { GROUP_P0[group] } as usize;
                 let eid = unsafe { EXPERT_AT[p0] } as usize;
                 let row = col + g;
-                let w2_mat = w2[eid];
+                let w2_mat = strip_plane!(w2, eid, p0, 2 $(, $bases)?);
                 let s2_mat = s2[eid];
                 let o2_mat = array_of(o2, eid);
                 let w_base = row * W2_BLKS;
-                let mut j = 0usize;
-                while j < W2_N {
+                strip_chunks!($unroll, W2_N, j, {
                     w_out[j] = load_16_past_l1(&w2_mat[w_base + 4 * j + t], first);
-                    j += 1;
-                }
+                });
                 *sf_out = issue_w2_scales(s2_mat, o2_mat, row, t);
             };
 
@@ -613,7 +660,7 @@ pub mod $name {
                     let marker = warp::shuffle(buf_sf[IDX][2], (g * 4 + 1) as u32);
                     let sf = expand_w2_scales(buf_sf[IDX], marker);
                     let acc = unsafe {
-                        multiply_chunk::<W2_N>(
+                        multiply_chunk::<W2_N, $unroll>(
                             [0.0; 4],
                             &buf_w[IDX],
                             sf,
@@ -656,14 +703,67 @@ pub mod $name {
     };
 }
 
-strip_launch!(split_experts_1152_early, false, 3648, false);
-strip_launch!(split_experts_1152_precleared, true, 3552, false);
-strip_launch!(split_experts_1152_group4, false, 3648, true);
-strip_launch!(split_experts_1152_group4_precleared, true, 3552, true);
+strip_launch!(split_experts_1152_early, false, 3648, false, false);
+strip_launch!(split_experts_1152_staged, false, 3648, false, false, BASES);
+strip_launch!(split_experts_1152_unrolled, false, 3648, false, true, BASES);
+strip_launch!(split_experts_1152_precleared, true, 3552, false, false);
+strip_launch!(split_experts_1152_group4, false, 3648, true, false);
+strip_launch!(split_experts_1152_group4_precleared, true, 3552, true, false);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unrolled_tiles_have_the_same_register_and_mma_order() {
+        fn order<const N: usize, const UNROLL: bool>() -> Vec<usize> {
+            let mut indices = vec![];
+            strip_chunks!(UNROLL, N, j, {
+                each!(S4 in [0 1 2 3] {
+                    indices.push(4 * j + S4);
+                });
+            });
+            indices
+        }
+        assert_eq!(order::<W13_N, false>(), order::<W13_N, true>());
+        assert_eq!(order::<W2_N, false>(), order::<W2_N, true>());
+        assert_eq!(order::<W13_N, true>(), (0..40).collect::<Vec<_>>());
+        assert_eq!(order::<W2_N, true>(), (0..36).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn staged_planes_follow_active_group_starts_and_replacement() {
+        let words: Vec<_> = (0..PLANE_WORDS + 2).map(|i| i as u128).collect();
+        let mut bases = [[0; 3]; MAX_GROUPS];
+        // Empty entries represent inactive experts. The second pass swaps
+        // backing slots while reusing the same sparse group starts.
+        for offset in [0, 2] {
+            let w1: [&[u128]; 3] = [&[], &words[offset..], &words[2 - offset..]];
+            let w3: [&[u128]; 3] = [&[], &words[1..], &words[1..]];
+            let w2 = [w1[0], w1[2], w1[1]];
+            for (p0, eid) in [(0, 1), (8, 1), (MAX_GROUPS - 1, 2)] {
+                bases[p0] = plane_bases(w1[eid], w3[eid], w2[eid]);
+                let a = strip_plane!(w1, eid, p0, 0, bases);
+                let b = strip_plane!(w3, eid, p0, 1, bases);
+                let c = strip_plane!(w2, eid, p0, 2, bases);
+                for (staged, direct) in [(a, w1[eid]), (b, w3[eid]), (c, w2[eid])] {
+                    assert_eq!(staged.as_ptr(), direct.as_ptr());
+                    assert_eq!(&staged[..], &direct[..PLANE_WORDS]);
+                }
+            }
+        }
+        assert_eq!(bases[1], [0; 3]);
+    }
+
+    #[test]
+    fn staging_rejects_any_short_active_plane() {
+        let words = vec![0u128; PLANE_WORDS];
+        for i in 0..3 {
+            let mut planes = [&words[..]; 3];
+            planes[i] = &words[..PLANE_WORDS - 1];
+            assert!(std::panic::catch_unwind(|| plane_bases(planes[0], planes[1], planes[2])).is_err());
+        }
+    }
 
     #[test]
     fn precleared_replays_keep_hot_and_cold_ready_disjoint() {
