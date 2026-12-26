@@ -263,6 +263,12 @@ impl PagedDecode {
         }
         // Note: `engram.begin(..., Form::Few, None)` does not populate `engram.many` (`engram.rs:161-166`),
         // so `Form::Few` decode passes never call `engram.end()` (matching `passes/decode.rs`).
+        // When `head_gpu_reduce_enabled()` is on (default), `choose_paged_for_world` already ran GPU
+        // `gather_for_world` + canonical `best_of_ranks` inside the captured CUDA graph, so `head.sent(m)`
+        // already holds the exact global winners with zero synchronous TCP `gather_host` RTT.
+        if world_size == 1 || head_gpu_reduce_enabled() {
+            return head.sent(m);
+        }
         let mut wanted = Vec::with_capacity(m);
         for part in &work.parts {
             for offset in 0..part.len() {
@@ -633,7 +639,21 @@ pub fn try_fused_tp2_placed_collective_norm(
     on.ring.sum_placed_and_norm_tp2(on.stream, residual, gamma, normed, EPSILON, None)
 }
 
-/// Final layer norm + G16 LM head selection + candidate packing for `PagedDecode`.
+/// Enable cross-rank G16 LM-head lower-bound sharing (`join_bounds_{16,64}`) + GPU
+/// `gather_for_world` / `reduce_for_world` (`best_of_ranks`) inside the captured decode CUDA graph
+/// across TP2/TP3/TP4, pruning losing-rank LM-head survivors and eliminating the per-step TCP
+/// `gather_host` RTT (`DS41_HEAD_GPU_REDUCE=0` opts out, default ON).
+fn head_gpu_reduce_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_HEAD_GPU_REDUCE").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
+
+/// Final layer norm + G16 LM head selection + candidate packing + GPU cross-rank reduction for `PagedDecode`.
 fn choose_paged_for_world<E>(
     on: On<'_>,
     weights: &Weights<E>,
@@ -645,11 +665,16 @@ fn choose_paged_for_world<E>(
 ) -> Result<()> {
     let count = pass.rows();
     let early = count <= EARLY;
+    let gpu_reduce = world_size > 1 && head_gpu_reduce_enabled();
     states::keep_last(on, 0..count, rows, pass, slots, early)?;
     states::norm(on, &weights.norm, rows, 0..count, 0, early)?;
     rows.show_heads(on, 0..count)?;
-    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, false, world_size)?;
+    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, gpu_reduce, world_size)?;
     head.pack(on, pass, &slots.faults, count, Suspects::All, early)?;
+    if gpu_reduce {
+        head.gather_for_world(on, count, world_size)?;
+        head.reduce_for_world(on, count, world_size)?;
+    }
     Ok(())
 }
 

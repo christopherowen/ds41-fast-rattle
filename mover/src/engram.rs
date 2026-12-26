@@ -318,6 +318,23 @@ impl Engram {
                 let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
                 multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
                 gather(on, count, rows)?;
+            } else if self.world_size == 2 && count <= EARLY {
+                // TP2 column-sharded Layer 1 Engram GEMM: halves `25600 x 6144` FP8 weight traffic
+                // (`157.3 MiB -> 78.6 MiB`) and gathers each row's `12800` BF16 half (`<= FEW_HALVES`)
+                // directly into row-major `rows.shared` via 1-CTA RoCE with zero `join_rows` kernel.
+                let half = MADE / 2;
+                let cols = self.rank * half..(self.rank + 1) * half;
+                let to = stream.write(&mut rows.quarter, ..count * half)?;
+                multiply_few_cols(on, &engram.table, cols, count, &rows.codes, &rows.scales, to)?;
+                let row_bytes = MADE * size_of::<u16>();
+                for r in 0..count {
+                    let own = stream.read(&rows.quarter, r * half..(r + 1) * half)?;
+                    on.ring.gather_rows(
+                        stream,
+                        &own,
+                        &mut stream.write(&mut rows.shared, r * row_bytes..(r + 1) * row_bytes)?.of()?,
+                    )?;
+                }
             } else {
                 let to = stream.write(&mut rows.shared, ..count * MADE * size_of::<u16>())?;
                 multiply_few_cols(on, &engram.table, 0..MADE, count, &rows.codes, &rows.scales, to)?;

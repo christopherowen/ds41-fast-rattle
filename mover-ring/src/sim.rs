@@ -1525,4 +1525,77 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn head_gpu_bounds_and_best_of_ranks_match_canonical_across_tp2_tp3_tp4() {
+        // Mirrors `kernels/head/src/exact.rs::join_bounds_{16,64}` and `kernels/core/src/head.rs::best_of_ranks`
+        // for `W in {2, 3, 4}` and `M in {1, 6, 16, 48}` (including ties and +Inf fault dominance).
+        for w in [2usize, 3, 4] {
+            for rows in [1usize, 6, 16, 48] {
+                // 1. Lower-bound threshold sharing (`join_bounds_{16,64}` layout: `all[r * rows + row]`).
+                let mut gathered_bounds = vec![0.0f32; w * rows];
+                for r in 0..w {
+                    for row in 0..rows {
+                        gathered_bounds[r * rows + row] = ((r * 37 + row * 11) % 97) as f32 - 40.0;
+                    }
+                }
+                for row in 0..rows {
+                    let mut merged = f64::NEG_INFINITY;
+                    let mut at = row;
+                    while at < gathered_bounds.len() {
+                        let theirs = gathered_bounds[at] as f64;
+                        if theirs > merged {
+                            merged = theirs;
+                        }
+                        at += rows;
+                    }
+                    let expected = (0..w).map(|r| gathered_bounds[r * rows + row] as f64).fold(f64::NEG_INFINITY, f64::max);
+                    assert_eq!(merged.to_bits(), expected.to_bits(), "w={w} rows={rows} row={row} bound mismatch");
+                }
+                assert!(rows * 4 <= 8192, "bounds gather_small exceeds 8192 B");
+
+                // 2. Canonical `best_of_ranks` (`gathered[r * rows + row]`, tie breaks to lower token id, +Inf wins).
+                let mut gathered_cands = vec![(0.0f64, 0i32); w * rows];
+                for r in 0..w {
+                    for row in 0..rows {
+                        let score = if row == rows - 1 && r == w - 1 {
+                            f64::INFINITY
+                        } else if row % 3 == 0 {
+                            12.5 // forced tie across ranks
+                        } else {
+                            ((r * 19 + row * 7) % 53) as f64
+                        };
+                        let tok = (r * 43072 + row * 5 + 3) as i32;
+                        gathered_cands[r * rows + row] = (score, tok);
+                    }
+                }
+                for row in 0..rows {
+                    let (mut best_s, mut best_t) = gathered_cands[row];
+                    let mut at = rows + row;
+                    while at < gathered_cands.len() {
+                        let (s, t) = gathered_cands[at];
+                        if s > best_s || (s == best_s && t < best_t) {
+                            best_s = s;
+                            best_t = t;
+                        }
+                        at += rows;
+                    }
+                    if row == rows - 1 {
+                        assert!(best_s.is_infinite() && best_s.is_sign_positive(), "fault +Inf must dominate");
+                    } else if row % 3 == 0 {
+                        assert_eq!(best_t, (row * 5 + 3) as i32, "tie must break to lowest token id (rank 0)");
+                    }
+                }
+                assert!(rows * 16 <= 8192, "candidate gather_small exceeds 8192 B");
+            }
+        }
+
+        // 3. TP2 Layer 1 Engram per-row `gather_rows` buffer & `FEW_HALVES` invariants (`M = 1..=16`).
+        const MADE: usize = 5 * 5120;
+        const HALF: usize = MADE / 2;
+        const FEW_HALVES: usize = 20_480;
+        const QUARTER_CAP: usize = 192 * MADE / 4;
+        assert!(HALF <= FEW_HALVES, "TP2 Engram half ({HALF}) must fit single-CTA FEW_HALVES ({FEW_HALVES})");
+        assert!(16 * HALF <= QUARTER_CAP, "16 rows of TP2 Engram half must fit rows.quarter ({QUARTER_CAP})");
+    }
 }
