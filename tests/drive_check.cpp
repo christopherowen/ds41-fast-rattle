@@ -299,6 +299,9 @@ public:
             counts_(counts), slow_(seed % 8 == 3) {
         // The engine's own setting.
         if (seed % 8 == 5) { set_.min_rows = 2048; set_.few = set_.min_rows - 1; }
+        // All prompts have pictures, and few of these fit, so many requests end while others wait for their rows.
+        starved_ = (seed % 16 == 9 || getenv("STARVED")) && set_.kind > 0 && set_.slots > 3;
+        if (starved_) { set_.shown = 1; set_.shots = 8; set_.album = 300 + seed / 16 % 1700; }
     }
 
     // The movers and the engine begin.
@@ -370,7 +373,7 @@ public:
         talk_ = talks[rng_.below(4)];
         twins_ = rng_.below(4);
         // In a crowd many wait for the same long prompt, and whoever runs it is often cancelled.
-        crowd_ = s.kind == 2 && rng_.below(2);
+        crowd_ = (s.kind == 2 && rng_.below(2)) || starved_;
         if (crowd_) { hurry_ = rng_.within(1, 4); calm_ = rng_.within(5, 60); twins_ = 3; }
         // One conversation after another: each request goes on from the answer to the last one, and few come between.
         dialog_ = !crowd_ && s.kind > 0 && rng_.below(2);
@@ -499,7 +502,7 @@ private:
     // How seldom requests come and are cancelled, and how often one goes on from an earlier one, or comes together with
     // others that begin like it.
     u32 hurry_ = 1, calm_ = 1, talk_ = 0, twins_ = 0;
-    bool crowd_ = false, dialog_ = false;
+    bool crowd_ = false, dialog_ = false, starved_ = false;
     u32 prompted_ = 0;  // the request that last ran a part of its prompt
     bool known_ = true;  // whether the engine was told so the last time
     u64 blind_ = 0;     // for how many orders nobody knows how much memory there is

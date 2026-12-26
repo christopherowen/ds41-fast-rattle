@@ -32,8 +32,8 @@ books-impl-Books-restart-returns-clause-knows it =
     let begins = it.begins.ensures in
     let knows = known-begun {others = it.args.self.old.others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun-again {before = before} {after = after} did it.restart-got.ensures.running) it.requires.knows in
-    let same : it.args.stepper.new.inner ≡ it.borrow-restart.new.inner = elim it.after-match-hold.branch [
-        | inl way ↦ way.wait.ensures.same.0
+    let same : it.args.stepper.new.inner ≡ it.borrow-restart.new.inner = elim it.match-hold.branch [
+        | inl way ↦ way.wait-waits.ensures.same.0
         | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.end-stepper
       ] in
     both {others = it.borrow-begins.new} {engine = after} (ap (λ (books : Books). books.others) it.end-self) (ap (λ inner. inner.engine) same) knows
@@ -48,8 +48,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let (whole, size, was, settings) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was in
-    let same : it.after-match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.after-match-hold.branch [
-        | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait.ensures.same.0
+    let same : it.match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.match-hold.branch [
+        | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
         | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
       ] in
     let now = both {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) knows in
