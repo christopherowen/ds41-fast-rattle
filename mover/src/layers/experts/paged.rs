@@ -7,6 +7,7 @@
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
 mod hits;
+mod predict;
 mod refill;
 mod timing;
 
@@ -42,6 +43,7 @@ use mover_paging::prefill_reads::{
     stage_misses,
 };
 use mover_paging::read_prefix::{ReadPrefix, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip};
+use mover_paging::router_read;
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -2141,6 +2143,7 @@ struct ProxyShared {
     offload: OffloadState,
     host_addrs: Vec<[Vec<[u64; 2]>; 3]>,
     prefetcher: MultiHopPrefetcher,
+    router_reads: Option<router_read::Observer<'static>>,
     prefetched: HashMap<(usize, u32), [Vec<u8>; 3]>,
     prefetch_order: VecDeque<(usize, u32)>,
     /// Recycled `[w1, w3, w2]` weight buffers so `MultiHopPrefetcher` never `malloc`/`free`s
@@ -2208,9 +2211,31 @@ impl ProxyShared {
         self.prefetched.insert((layer, eid), data);
     }
 
+    /// Observe only the ordered GPU path. A prefill can train the statistical
+    /// predictor, but it never consumes a decode forecast.
+    fn plan_proxy(&mut self, layer: usize, active: &[u32], cold: &[u32]) -> Vec<(usize, u32)> {
+        let forecast = self
+            .router_reads
+            .as_mut()
+            .map_or_else(router_read::Guess::default, |reads| {
+                reads.visit(layer, cold, |l, e| self.offload.is_resident(l, e))
+            });
+        self.plan_with_forecast(layer, active, cold, forecast)
+    }
+
+    fn plan_lookahead(&mut self, layer: usize, active: &[u32], cold: &[u32]) -> Vec<(usize, u32)> {
+        self.plan_with_forecast(layer, active, cold, router_read::Guess::default())
+    }
+
     /// Plans deep-runway `L+2` -> `L+3` -> `L+1` cold lookahead targets: prioritizing `L+2`/`L+3`
     /// gives each `1.35 ms` NVMe read `1.4–2.6 ms` of GPU runway to finish BEFORE its target layer!
-    fn plan_lookahead(&mut self, layer: usize, active: &[u32], cold: &[u32]) -> Vec<(usize, u32)> {
+    fn plan_with_forecast(
+        &mut self,
+        layer: usize,
+        active: &[u32],
+        cold: &[u32],
+        forecast: router_read::Guess,
+    ) -> Vec<(usize, u32)> {
         if self.lookahead_max == 0 {
             return Vec::new();
         }
@@ -2226,11 +2251,23 @@ impl ProxyShared {
             layer,
             &bitmap,
             &cold_u16,
-            &[],
+            if forecast.target == layer + 1 {
+                forecast.ids()
+            } else {
+                &[]
+            },
             |l, e| offload.is_resident(l, e),
             self.lookahead_max,
         );
         let mut to_fetch = Vec::with_capacity(self.lookahead_max);
+        // Keep the original storage budget. Hints have already been filtered
+        // by residency under this same lock. The exact cache is unchanged.
+        for &eid in forecast.ids() {
+            let key = (forecast.target, u32::from(eid));
+            if to_fetch.len() < self.lookahead_max && !self.prefetched.contains_key(&key) {
+                to_fetch.push(key);
+            }
+        }
         for hop in [&plan.hop2, &plan.hop3, &plan.hop1] {
             for &eid in &hop.eids[..hop.count] {
                 if to_fetch.len() >= self.lookahead_max {
@@ -2273,7 +2310,7 @@ impl HitUpdates {
                 .lock()
                 .map_err(|_| Error::new("doorbell history lock poisoned"))?;
             guard.offload.touch_all_hit(layer, active);
-            latest = (layer, guard.plan_lookahead(layer, active, &[]));
+            latest = (layer, guard.plan_proxy(layer, active, &[]));
             self.applied += 1;
             Ok(())
         };
@@ -2306,6 +2343,7 @@ impl HitUpdates {
 /// and asynchronous `MultiHopPrefetcher` (`LOOKAHEAD_MAX=4`) lookahead reads with zero main-thread stalls.
 struct DoorbellProxy {
     doorbell: Words,
+    predictor: Option<predict::Predictor>,
     early_w13: bool,
     shared: Arc<Mutex<ProxyShared>>,
     stop: Arc<AtomicBool>,
@@ -2335,7 +2373,9 @@ impl DoorbellProxy {
         // obtain the current sequence from cold_state, never from the host graph.
         let early_w13 = world_size == 2 && cold_beside_enabled_env() && doorbell_uring_enabled_env()
             && std::env::var("DS41_TP2_EARLY_W13").as_deref() == Ok("1");
-        let ordered = world_size == 2 && std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1");
+        let predictor = predict::Predictor::new(device, world_size, &shared)?;
+        let ordered =
+            predictor.is_some() || (world_size == 2 && std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1"));
         let report_history = world_size == 2 && (ordered || std::env::var_os("DS41_TP2_DECODE_TIMING").is_some());
         let words = if ordered {
             hits::WORDS
@@ -2540,6 +2580,7 @@ impl DoorbellProxy {
             .map_err(|e| Error(format!("failed to spawn doorbell proxy thread: {e}")))?;
         Ok(Self {
             doorbell,
+            predictor,
             early_w13,
             shared,
             stop,
@@ -2711,7 +2752,7 @@ fn service_doorbell_miss(
             PromotionPlan::AllResidentHit(tel) => {
                 guard.atomic_stats.hit_layers.fetch_add(1, Ordering::Relaxed);
                 guard.atomic_stats.hot_experts.fetch_add(tel.layer_hits, Ordering::Relaxed);
-                let targets = guard.plan_lookahead(layer, active, &[]);
+                let targets = guard.plan_proxy(layer, active, &[]);
                 return Ok(targets);
             }
             PromotionPlan::PromoteInPlace { replacements, telemetry } => {
@@ -3051,7 +3092,7 @@ fn service_doorbell_miss(
         guard.atomic_stats.resumed_bytes.fetch_add(resumed_bytes, Ordering::Relaxed);
     }
     guard.atomic_stats.gpu_put_us.fetch_add(put_us, Ordering::Relaxed);
-    let targets = guard.plan_lookahead(layer, active, &all_new_eids);
+    let targets = guard.plan_proxy(layer, active, &all_new_eids);
     Ok(targets)
 }
 
@@ -3493,6 +3534,9 @@ impl PagedResident {
     pub(crate) fn finish_doorbell(&self) -> Result<()> {
         if let Some(proxy) = &self.experts.few.proxy {
             proxy.drain_and_check()?;
+            if let Some(predictor) = &proxy.predictor {
+                predictor.report(self.weights.rank, &proxy.shared)?;
+            }
         }
         Ok(())
     }
@@ -3506,11 +3550,13 @@ impl PagedResident {
         let tails = enabled && std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() == Ok("1");
         let proxy = self.experts.few.proxy.as_ref();
         let ordered = proxy.is_some_and(|p| p.doorbell.len() >= hits::WORDS);
+        let read_mode = proxy.and_then(|p| p.predictor.as_ref()).map_or(0, |p| p.mode as u32);
         u32::from(enabled)
             | (u32::from(balance) << 1)
             | (u32::from(tails) << 2)
             | (u32::from(ordered) << 3)
             | (u32::from(proxy.is_some()) << 4)
+            | (read_mode << 8)
     }
 
     /// Register physical addresses only after the last boot allocation change.
@@ -3924,6 +3970,25 @@ impl PagedResident {
         }
         crate::decode_timing::mark(on.kernels, on.stream, half.layer, "shared_router")?;
         self.prefill_mark(on, half.layer, "router");
+        // Pick/list has consumed all scores. Reuse that scratch, preserving
+        // the actual gate's IDs, CSR, scales, shared product and input.
+        if !self.experts.few.tp2_prefill
+            && !all_resident_hit
+            && images.is_none()
+            && (1..=router_read::MAX_ROWS).contains(&count)
+            && let Some(pred) = self.experts.few.proxy.as_ref().and_then(|p| p.predictor.as_ref())
+            && let Some(target) = pred.mode.target(half.layer)
+        {
+            pred.launch(
+                on,
+                half.layer,
+                count,
+                &self.weights.layers[target].forward,
+                rows,
+                &mut self.experts.pairs.scores,
+            )?;
+            crate::decode_timing::mark(on.kernels, on.stream, half.layer, "router_forecast")?;
+        }
         // After scatter_pairs, the unsorted IDs, shares and scores are scratch.
         // Verification still needs the original IDs. The next gate sees this
         // layer's input solely to schedule SSD reads, never for the model output.
@@ -4214,6 +4279,7 @@ impl Experts<Paged> {
             offload,
             host_addrs,
             prefetcher: MultiHopPrefetcher::new(),
+            router_reads: None,
             prefetched: HashMap::new(),
             prefetch_order: VecDeque::new(),
             prefetch_free_pool: Vec::new(),

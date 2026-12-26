@@ -20,6 +20,7 @@ pub mod coded;
 pub mod decode;
 pub mod engine;
 pub mod experts;
+pub mod forecast;
 pub mod linear;
 pub mod mapped;
 pub mod packed;
@@ -38,6 +39,7 @@ pub mod tools;
 pub mod wire;
 
 ds41_common::programs! {
+    publish_forecast = forecast::publish_forecast,
     score_and_gate = beside::score_and_gate,
     score_and_gate_early = beside::score_and_gate_early,
     beside = beside::beside,
