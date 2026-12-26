@@ -93,9 +93,19 @@ reaches it. 7,273 were missed at once, so the tests see these at work. The other
 | Barriers of a warp | 135 |
 | `mbarrier`, a barrier in shared memory | 99 |
 
-Nobody has gone through this list yet. An instruction in it can be one too many, or one whose case no test has. The first
-costs a little time, and the second is a gap in the tests. Ten of the 108 parts were cut after four hours, all of them of `moe`
-or `prefill`, so a few kernels with many sizes aren't in it.
+Nobody has gone through all of this list yet. An instruction in it can be one too many, or one whose case no test has.
+The first costs a little time, and the second is a gap in the tests. Ten of the 108 parts were cut after four hours, all
+of them of `moe` or `prefill`, so a few kernels with many sizes aren't in it.
+
+Some barriers of a block are of the first kind. One lane clears a word, and after a barrier the others set bits in it.
+If a kernel is made for one draft only, then it is the same lane that does both, and nobody needs the barrier. ds41-fast
+has it there too.
+
+There are no more barriers than in ds41-fast on the whole. On 26 December both programs ran 2,326 cases of 1,236 kernels,
+and the interpreter counted how often a block stops at one. That was as often in 1,937 cases, less often here in 281,
+and more often in 108. In most of these it is one stop more. The greatest differences are in `multiply_q_and_kv_16` (20
+instead of none), in `tide_8_early` and `tide_16_early` (19 instead of 9) and in `attend_4_early` (20 instead of 12).
+What a stop costs on a Spark wasn't measured.
 
 ## What the tests take for granted
 
