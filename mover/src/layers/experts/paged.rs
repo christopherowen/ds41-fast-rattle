@@ -10,7 +10,7 @@ mod timing;
 
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
-    prefill_seed_enabled_env, prefill_seed_max_env, ws_loan_enabled_env,
+    prefill_seed_enabled_env, prefill_seed_max_env, short_seed_limit, ws_loan_enabled_env,
 };
 use super::{CHOSEN, Experts, Form, HIDDEN, Halves, INNER, LEAST, On, PARTED, Parts, Rows, SCALED};
 use crate::check;
@@ -2831,6 +2831,7 @@ struct StagedLayerCache {
 /// ALL 384 experts of `layer` resident across Chunk 0 + Chunk 1 of Layer-Major Prefill!
 struct PendingPrefillSeed {
     layer: usize,
+    max_seed: usize,
     active_counts: Vec<(u32, u32)>,
     cold_staging_slot: [usize; EXPERTS],
 }
@@ -3068,7 +3069,7 @@ impl Paged {
         let seed_repls = {
             let mut g = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
             g.offload
-                .plan_prefill_seed(pending.layer, &pending.active_counts, prefill_seed_max_env())?
+                .plan_prefill_seed(pending.layer, &pending.active_counts, pending.max_seed)?
         };
         if !seed_repls.is_empty() {
             let repl_slots: Vec<(usize, Option<u32>, u32, usize)> = seed_repls
@@ -4724,12 +4725,24 @@ impl Experts<Paged> {
                                 slot_of: cold_staging_slot,
                                 used_slots: cold_ids.len(),
                             });
-                            if !short_prefill && prefill_seed_enabled_env() && !cold_ids.is_empty() && self.few.shared.is_some() {
-                                self.few.pending_seed = Some(PendingPrefillSeed {
-                                    layer,
-                                    active_counts: active_counts.clone(),
-                                    cold_staging_slot,
-                                });
+                            if !cold_ids.is_empty() && self.few.shared.is_some() && prefill_seed_enabled_env() {
+                                let mut max_seed = prefill_seed_max_env();
+                                if short_prefill {
+                                    max_seed = short_seed_limit(
+                                        self.few.atomic_stats.rows.load(Ordering::Relaxed) as usize,
+                                        count,
+                                        std::env::var("DS41_TP2_SHORT_SEED").as_deref() == Ok("1"),
+                                        max_seed,
+                                    );
+                                }
+                                if max_seed > 0 {
+                                    self.few.pending_seed = Some(PendingPrefillSeed {
+                                        layer,
+                                        max_seed,
+                                        active_counts: active_counts.clone(),
+                                        cold_staging_slot,
+                                    });
+                                }
                             }
                             if let Some((mask, hot_n)) = split {
                                 if let Err(err) = self.few.launch_prefill_subset(

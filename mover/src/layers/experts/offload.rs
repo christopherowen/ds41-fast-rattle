@@ -228,6 +228,16 @@ pub(crate) fn prefill_seed_max_env() -> usize {
         .unwrap_or(32)
 }
 
+/// TP2 short prefill may seed from the routed bank only. A short CED tail of
+/// a large chunk must not change the large-prompt residency policy.
+pub(crate) fn short_seed_limit(rows: usize, kept: usize, enabled: bool, max_seed: usize) -> usize {
+    if enabled && (128..512).contains(&rows) && (128..=rows).contains(&kept) {
+        max_seed.min(16)
+    } else {
+        0
+    }
+}
+
 /// Computes deterministic per-layer `WS_LOAN` slot distribution across `0..LAYERS` from `pool_slots`
 /// idle staging GPU slots, weighted by `CapProfile::Routed`, respecting `base_caps[l] + loan[l] <= 384`.
 pub fn plan_ws_loan_caps(base_caps: &[u32; LAYERS], pool_slots: usize) -> ([u32; LAYERS], [usize; LAYERS]) {
@@ -924,6 +934,46 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_seeds_require_opt_in_and_a_short_chunk_with_enough_retained_rows() {
+        for rows in [128, 152, 256, 511] {
+            assert_eq!(short_seed_limit(rows, rows, false, 32), 0);
+            assert_eq!(short_seed_limit(rows, rows, true, 32), 16);
+            assert_eq!(short_seed_limit(rows, rows, true, 5), 5);
+            assert_eq!(short_seed_limit(rows, rows, true, 0), 0);
+        }
+        assert_eq!(short_seed_limit(256, 128, true, 32), 16);
+        for (rows, kept) in [(127, 127), (256, 127), (512, 511), (16384, 256)] {
+            assert_eq!(short_seed_limit(rows, kept, true, 32), 0);
+        }
+    }
+
+    #[test]
+    fn short_seeds_admit_only_the_top_staged_experts_without_learning_demand_in_seed_only_mode() {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [192; LAYERS], true, true).unwrap();
+        state.prefill_seed_only = true;
+        for eid in 0..192 {
+            state.record_gpu_loaded(0, eid, eid as u16).unwrap();
+        }
+        state.mark_layer_materialized(0).unwrap();
+        state.inflight_pins[0][0] = 1;
+        let before_freq = state.freq[0];
+        let mut expected = state.corouting[0].clone();
+        let counts: Vec<_> = (192..224).map(|eid| (eid, eid - 191)).collect();
+        let limit = short_seed_limit(152, 152, true, 32);
+        let seeds = state.plan_prefill_seed(0, &counts, limit).unwrap();
+        assert_eq!(seeds.len(), 16);
+        for (seed, eid) in seeds.iter().zip((208..224).rev()) {
+            assert_eq!(seed.new_eid, eid);
+            assert_ne!(seed.slot, 0);
+            expected.record_seed(eid as u16);
+        }
+        state.commit_prefill_seed(0, &seeds).unwrap();
+        assert_eq!(state.freq[0], before_freq);
+        assert_eq!(state.layer_misses, [0; LAYERS]);
+        assert_eq!(state.corouting[0], expected);
+    }
 
     #[test]
     fn seed_only_preserves_decode_history_and_loan_weights_until_admission() {
