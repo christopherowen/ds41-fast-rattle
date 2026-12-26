@@ -12,18 +12,10 @@ from Rattle.forwards.specs.Turn use Once
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Engine, Job, Part
-from Rattle.weave.specs use begun_part, part_from
-from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use length
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌≢◌
 from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
-
--- A chunk is there, so it has been begun.
-pub begun-there : {inner : Loop} {part : Part} → begun_part inner ≡ Some part → inner.begun ≢ None
-begun-there {inner} {part} is none =
-    absurd (grind only (subst (λ begun. part_from begun inner.engine ≡ Some part) none is))
 
 some-forward : {count : ℕ} (forwards : List Forward) → 0 < count → Once count (all_places forwards) → 0 < length forwards
 some-forward [] some once = absurd (grind only (once.all_there 0 some))
