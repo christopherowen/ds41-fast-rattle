@@ -369,7 +369,47 @@ fn unaligned_sp_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("DS41_TP2_UNALIGNED_SP").as_deref() == Ok("1"))
 }
 
+/// All ranks must choose the same host exchanges and GPU collectives. Keep
+/// this separate from the paging policy, which is checked later at Warm.
+#[derive(Clone, Copy)]
+struct Tp2PrefillModes {
+    attention: bool,
+    full: bool,
+    uneven: bool,
+    ping_pong: bool,
+    layer_major: bool,
+    one_w2: bool,
+    engram: bool,
+}
+
+impl Tp2PrefillModes {
+    fn frame(self, limit: u32) -> [u8; 8] {
+        let direct = self.one_w2 && (self.full || self.layer_major) && limit >= 12_288;
+        let flags = u32::from(self.attention)
+            | (u32::from(self.full) << 1)
+            | (u32::from(self.full && self.uneven && limit > 2048) << 2)
+            | (u32::from(self.full && self.ping_pong) << 3)
+            | (u32::from(self.layer_major) << 4)
+            | (u32::from(direct) << 5)
+            | (u32::from(self.engram) << 6);
+        (u64::from(limit) | (u64::from(flags) << 32)).to_le_bytes()
+    }
+}
+
 impl PagedPrefill {
+    pub(crate) fn tp2_startup_frame(limit: u32, one_w2: bool, engram: bool) -> [u8; 8] {
+        Tp2PrefillModes {
+            attention: tp2_sp_prefill_enabled(),
+            full: full_sp_prefill_enabled(),
+            uneven: unaligned_sp_enabled(),
+            ping_pong: tp2_pingpong_prefill_enabled(),
+            layer_major: tp2_layer_major_prefill_enabled(),
+            one_w2,
+            engram,
+        }
+        .frame(limit)
+    }
+
     /// Plans even-balanced prompt chunks (`DS41_PREFILL_EVEN_ROWS = 10_240` on TP2/TP3/TP4).
     pub fn plan_chunks(
         world_size: u8,
@@ -424,7 +464,10 @@ impl PagedPrefill {
         check!(work0.parts.len() == 1 && work1.parts.len() == 1, "layer-major requires single-prompt chunks");
         check!(asked0.len() == 1 && asked1.len() == 1, "layer-major requires 1 Asked per chunk");
         let (rows0, rows1) = (work0.rows(), work1.rows());
-        check!(rows0 == rows1 && rows0.is_multiple_of(2), "layer-major requires equal even chunks ({rows0} vs {rows1})");
+        check!(
+            rows0 == rows1 && rows0.is_multiple_of(4),
+            "layer-major requires equal chunks with even per-rank strides ({rows0} vs {rows1})"
+        );
         check!(
             work0.parts[0].slot == work1.parts[0].slot
                 && work0.parts[0].from + rows0 as u32 == work1.parts[0].from,
@@ -1994,6 +2037,35 @@ mod tests {
     }
 
     #[test]
+    fn tp2_prefill_frames_compare_only_active_collective_modes() {
+        let modes = Tp2PrefillModes {
+            attention: true, full: true, uneven: true, ping_pong: true,
+            layer_major: true, one_w2: true, engram: true,
+        };
+        let expected = modes.frame(16_384);
+        assert_ne!(modes.frame(16_383), expected);
+        for other in [
+            Tp2PrefillModes { attention: false, ..modes },
+            Tp2PrefillModes { full: false, ..modes },
+            Tp2PrefillModes { uneven: false, ..modes },
+            Tp2PrefillModes { ping_pong: false, ..modes },
+            Tp2PrefillModes { layer_major: false, ..modes },
+            Tp2PrefillModes { one_w2: false, ..modes },
+            Tp2PrefillModes { engram: false, ..modes },
+        ] {
+            assert_ne!(other.frame(16_384), expected);
+        }
+        let no_full = Tp2PrefillModes { full: false, ..modes };
+        let no_pair = Tp2PrefillModes { layer_major: false, ..no_full };
+        assert_eq!(no_full.frame(16_384), Tp2PrefillModes { uneven: false, ping_pong: false, ..no_full }.frame(16_384));
+        // Paired prefill uses direct W2 even if ordinary full-SP was disabled.
+        assert_ne!(no_full.frame(16_384), Tp2PrefillModes { one_w2: false, ..no_full }.frame(16_384));
+        assert_eq!(no_pair.frame(16_384), Tp2PrefillModes { one_w2: false, ..no_pair }.frame(16_384));
+        assert_eq!(modes.frame(8192), Tp2PrefillModes { one_w2: false, ..modes }.frame(8192));
+        assert_eq!(modes.frame(2048), Tp2PrefillModes { uneven: false, ..modes }.frame(2048));
+    }
+
+    #[test]
     fn uneven_sp_wire_is_contiguous_and_keeps_padding_out_of_p21b() {
         for count in 2049..=16_384 {
             let Some(wire) = unaligned_sp_wire(true, 2, count, Some(0), false) else {
@@ -2023,6 +2095,27 @@ mod tests {
                 end = own.end;
             }
             assert_eq!(end, count);
+        }
+    }
+
+    #[test]
+    fn uneven_sp_switches_to_exact_ced_tail_after_layer_19() {
+        for count in [8209, 8211, 16382] {
+            let wire = unaligned_sp_wire(true, 2, count, Some(0), false).unwrap();
+            for after in [0, 17, 20, 23, 127, 128, 2540, 2541, 16384] {
+                let kind = if after == 0 { Kind::PromptEnd } else { Kind::Prompt };
+                let halves = plan::plan_for_world(1, kind, count, Some(after)).unwrap();
+                assert!(halves[..TRIMS].iter().all(|h| h.kept() == count && h.kept() < wire));
+                assert!(!halves[TRIMS - 1].goes_on);
+                if after >= 2541 {
+                    assert_eq!(halves.len(), TRIMS); // Gather just the normalized input for compression.
+                } else {
+                    assert_eq!(halves[TRIMS].rows(), 2541 - after);
+                    assert_eq!(halves[TRIMS].end, count);
+                    assert!(halves[TRIMS].starts); // Requires gathered streams and weights.
+                }
+                assert_eq!(halves.last().unwrap().kept() == 1, after == 0);
+            }
         }
     }
 }

@@ -256,6 +256,8 @@ pub struct PagedLoaded {
     pub attention: Attention,
     pub engram: Engram,
     pub head: Head,
+    // Pass::most() includes padding. Keep the exact chunk limit for agreement.
+    prefill_limit: u32,
     decode: PagedDecode,
     draft_head: Option<DraftHead>,
     drafter: Option<Drafter>,
@@ -269,6 +271,10 @@ fn reserve_engram_early(world: u8, cap: Option<&str>, avg: Option<&str>, runtime
         && cap.is_none_or(|s| s.trim().is_empty() || s.trim().eq_ignore_ascii_case("auto"))
         && avg.is_none_or(|s| s.trim().is_empty())
         && runtime.is_none_or(|s| s.trim().parse::<u64>().is_err())
+}
+
+fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
+    all.len() == 2 * local.len() && all.chunks_exact(local.len()).all(|rank| rank == local)
 }
 
 impl PagedLoaded {
@@ -340,6 +346,7 @@ impl PagedLoaded {
             attention,
             engram,
             head,
+            prefill_limit: rows,
             decode: PagedDecode::new(),
             draft_head,
             drafter,
@@ -349,6 +356,21 @@ impl PagedLoaded {
 
     fn world_size(&self) -> usize {
         self.gpu.ring.world_size() as usize
+    }
+
+    /// Start has completed the mesh greeting. Check once here so even
+    /// --no-warm can't enter mismatched Engram exchanges or ring operations.
+    fn agree_tp2_prefill(&self) -> Result<()> {
+        let ring = &self.gpu.ring;
+        let one_w2 = ring.capabilities().gpu_direct && self.resident.prefill_one_w2_enabled();
+        let local = PagedPrefill::tp2_startup_frame(self.prefill_limit, one_w2, self.engram.is_present());
+        let all = ring.gather_host(&local)?;
+        check!(
+            tp2_prefill_agrees(local, &all),
+            "TP2 prefill settings disagree: check max_rows, SP_PREFILL, FULL_SP_PREFILL, UNALIGNED_SP, \
+             PINGPONG_PREFILL, PREFILL_LAYER_MAJOR, PREFILL_ONE_W2 and Engram. Rank frames: {all:?}"
+        );
+        Ok(())
     }
 
     fn warm(&mut self) -> Result<Answer> {
@@ -785,7 +807,13 @@ impl Obey for Mover {
     fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
         match self {
             Self::Has(all) => all.gpu.ring.meet(order),
-            Self::Paged(paged) => paged.gpu.ring.meet(order),
+            Self::Paged(paged) => {
+                let answer = paged.gpu.ring.meet(order)?;
+                if answer == cards::Answer::Started && paged.world_size() == 2 {
+                    paged.agree_tp2_prefill()?;
+                }
+                Ok(answer)
+            }
             Self::Waits(_) => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
         }
     }
@@ -793,7 +821,22 @@ impl Obey for Mover {
 
 #[cfg(test)]
 mod cache_tests {
-    use super::reserve_engram_early;
+    use super::{reserve_engram_early, tp2_prefill_agrees};
+
+    #[test]
+    fn tp2_startup_requires_two_matching_prefill_frames() {
+        let local = [7u8; 8];
+        let both = local.repeat(2);
+        assert!(tp2_prefill_agrees(local, &both));
+        for bytes in [&[][..], &both[..8], &both[..15], &local.repeat(3)] {
+            assert!(!tp2_prefill_agrees(local, bytes));
+        }
+        for i in 0..both.len() {
+            let mut changed = both.clone();
+            changed[i] ^= 1;
+            assert!(!tp2_prefill_agrees(local, &changed));
+        }
+    }
 
     #[test]
     fn only_tp2_auto_claims_the_cache_before_workspaces() {
