@@ -1,0 +1,580 @@
+//! Direct-to-register streaming MoE decode (`DS41_TP2_DECODE_STREAM=1`, porting Knapcio v0.19.0
+//! `include/ds41_split_strips.cuh::rt_split_experts_kernel<1152>`): fuses W1, W3, SwiGLU, MXFP8
+//! quantization, and W2 into ONE persistent PDL kernel (`2 CTAs/SM = 96 CTAs` on GB10) with
+//! zero weight SMEM staging, contiguous address-order streaming (`evict_first`), and self-resetting
+//! per-group counters (0-ULP identical to `first_*_early` + `down_tiles_16_1152_masked`).
+
+use crate::each;
+use crate::experts::{Four, Packed, Place, array_of, gated};
+use crate::tools::*;
+use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32, DeviceAtomicU32};
+use cuda_device::barrier::nanosleep;
+use cuda_device::prmt::prmt;
+use cuda_device::wmma::ldmatrix_x4;
+use cuda_device::{
+    DisjointSlice, DynamicSharedArray, SharedArray, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, ptx_asm, thread, warp,
+};
+use ds41_common::{HIDDEN, inverse};
+
+/// TP2 inner expert width (`1152`), blocks of 32 (`36`), 8-row groups (`96` max for `count <= 16`).
+const INNER_1152: usize = 1152;
+const W13_BLKS: usize = HIDDEN / 32; // 160
+const W13_N: usize = W13_BLKS / 16; // 10 chunks of 4 blocks = 40 blocks/warp
+const W13_STRIPS: usize = INNER_1152 / 8; // 144
+const W13_TILES: usize = INNER_1152 / 32; // 36
+const W2_BLKS: usize = INNER_1152 / 32; // 36
+const W2_N: usize = W2_BLKS / 4; // 9 chunks of 4 blocks = 36 blocks
+const W2_TILES: usize = HIDDEN / 32; // 160
+const ROWS_ALL: usize = 8;
+pub const MAX_GROUPS: usize = 96; // 16 decode rows * 6 picks
+/// `counters` layout: `[0..96]` = `ready[group]`, `[96..192]` = `w2_done[group]`,
+/// `[192..3648]` = `strips_done[group * 36 + tile]` (mod-4 forever; `ready` & `w2_done` self-reset!).
+pub const COUNTER_WORDS: usize = MAX_GROUPS * (2 + W13_TILES); // 3,648 u32s = 14.6 KiB
+
+#[inline(always)]
+fn fence_gpu() {
+    unsafe { ptx_asm!("fence.acq_rel.gpu;", clobber("memory")) };
+}
+
+/// Loads 16 bytes directly from a raw global pointer (skipping L1, L2 `evict_first`).
+///
+/// # Safety
+/// `from` points to 16 readable bytes in global memory.
+#[inline(always)]
+unsafe fn load_16_cg_plain(from: *const u128) -> [u32; 4] {
+    let (a, b, c, d): (u32, u32, u32, u32);
+    unsafe {
+        ptx_asm!(
+            "ld.global.cg.v4.u32 {%0, %1, %2, %3}, [%4];",
+            out("=r") a, out("=r") b, out("=r") c, out("=r") d,
+            in("l") from as u64,
+            clobber("memory")
+        );
+    }
+    [a, b, c, d]
+}
+
+/// Transposes 4 lanes' 16-byte MXFP4 blocks (`lane 4g + t` holds block `t` of row `g`) into the
+/// four MXFP4 MMA B-fragments `q[0..4]` for blocks `0..4` (`blocks_to_fragments`, `ds41_split_strips.cuh:102`).
+#[inline(always)]
+fn blocks_to_fragments(v: [u32; 4], lane: usize) -> [u32; 4] {
+    let odd = (lane & 1) != 0;
+    let high = (lane & 2) != 0;
+    let p0 = prmt(v[0], v[2], 0x5410);
+    let p1 = prmt(v[0], v[2], 0x7632);
+    let p2 = prmt(v[1], v[3], 0x5410);
+    let p3 = prmt(v[1], v[3], 0x7632);
+    let ra = warp::shuffle_xor(if odd { p0 } else { p1 }, 1);
+    let rb = warp::shuffle_xor(if odd { p2 } else { p3 }, 1);
+    let (lo0, hi0) = if odd { (ra, p1) } else { (p0, ra) };
+    let (lo2, hi2) = if odd { (rb, p3) } else { (p2, rb) };
+    let rc = warp::shuffle_xor(if high { lo0 } else { lo2 }, 2);
+    let rd = warp::shuffle_xor(if high { hi0 } else { hi2 }, 2);
+    [if high { rc } else { lo0 }, if high { rd } else { hi0 }, if high { lo2 } else { rc }, if high { hi2 } else { rd }]
+}
+
+#[repr(C, align(16))]
+struct SharedW13 {
+    a: [[Four; W13_BLKS * 2]; ROWS_ALL], // 8 * 320 * 16 = 40,960 B
+    sf: [[u32; W13_BLKS / 4]; ROWS_ALL], // 8 * 40 * 4   =  1,280 B
+    acc: [[[f32; 4]; 32]; 2],            // 2 * 32 * 16  =  1,024 B
+    next: [u32; 2],                      //                     8 B
+}
+
+#[repr(C, align(16))]
+struct SharedW2Rows {
+    a: [[Four; W2_BLKS * 2]; ROWS_ALL], // 8 * 72 * 16 = 9,216 B
+    sf: [[u32; W2_BLKS / 4]; ROWS_ALL], // 8 * 9 * 4   =   288 B
+}
+
+#[repr(C, align(16))]
+struct SharedW2 {
+    rows: [SharedW2Rows; 2], // 19,008 B
+    next: [u32; 2],
+}
+
+const DYN_SHARED_BYTES: usize = 44032; // 43 KiB -> 2 CTAs/SM = 86 KiB + 0.5 KiB static < 99 KiB
+const _: () = assert!(size_of::<SharedW13>() <= DYN_SHARED_BYTES);
+const _: () = assert!(size_of::<SharedW2>() <= DYN_SHARED_BYTES);
+
+#[inline(always)]
+fn pick_sf3(sf: [u32; 3], i: usize) -> u32 {
+    if i == 0 { sf[0] } else if i == 1 { sf[1] } else { sf[2] }
+}
+
+/// Direct-register multiply of `N` 4-block chunks (`9` for W2, `10` for W1/W3) against swizzled
+/// activations `a` (`stride_a` Quads/row) and scales `sf_a` (`stride_sf` u32s/row).
+///
+/// # Safety
+/// `a` and `sf_a` point to valid shared-memory activation/scale rows for `0..rows` (`rows <= 8`).
+#[inline(always)]
+unsafe fn multiply_chunk<const N: usize>(
+    mut acc: [f32; 4],
+    w: &[[u32; 4]; N],
+    sf_w: [u32; 3],
+    a: *const Four,
+    sf_a: *const u32,
+    stride_a: usize,
+    stride_sf: usize,
+    rows: usize,
+    place: Place,
+) -> [f32; 4] {
+    let ar = if (place.lane & 7) < rows { place.lane & 7 } else { 0 };
+    let sr = if place.g < rows { place.g } else { 0 };
+    let a_row = unsafe { a.add(ar * stride_a) };
+    let sf_row = unsafe { sf_a.add(sr * stride_sf) };
+    let mut j = 0usize;
+    while j < N {
+        let sfb = warp::shuffle(pick_sf3(sf_w, j >> 2), (place.g * 4 + (j & 3)) as u32);
+        let sfa = unsafe { *sf_row.add(j) };
+        let q = blocks_to_fragments(w[j], place.lane);
+        each!(S4 in [0 1 2 3] {
+            let b = spread(q[S4]);
+            let col = ((4 * j + S4) * 2 + (place.lane >> 4)) ^ (ar & 7);
+            let a_frag = unsafe { ldmatrix_x4(a_row.add(col) as *const u32) };
+            acc = unsafe { mma_mixed(acc, a_frag, b, [sfa, sfb], S4 as u16) };
+        });
+        j += 1;
+    }
+    acc
+}
+
+/// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
+/// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
+#[cuda_module]
+pub mod split_experts_1152_early {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128, 2)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared = 44032, requires = (
+        x.len() == 8 * x_scale.len(), rows.len() == shares.len(),
+        w1.len() == s1.len(), w3.len() == s3.len(), w2.len() == s2.len(),
+        w1.len() == w3.len(), w1.len() == w2.len(),
+        work_ctr.len() >= 2, counters.len() >= 3648,
+    ))]
+    pub fn split_experts_1152_early(
+        x: &[u128],
+        x_scale: &[u32],
+        rows: &[u32],
+        shares: &[f32],
+        starts: &[u32],
+        active: &[u32],
+        some_of: &[u32],
+        subset_count: &[u32],
+        w1: &[&[u128]],
+        s1: &[&[u8]],
+        o1: &[&[u32]],
+        w3: &[&[u128]],
+        s3: &[&[u8]],
+        o3: &[&[u32]],
+        w2: &[&[u128]],
+        s2: &[&[u8]],
+        o2: &[&[u32]],
+        mut codes: DisjointSlice<u8>,
+        mut scales: DisjointSlice<u8>,
+        mut partials: DisjointSlice<f32>,
+        work_ctr: &[DeviceAtomicU32],
+        counters: &[DeviceAtomicU32],
+    ) {
+        static mut EXPERT_AT: SharedArray<u16, MAX_GROUPS> = SharedArray::UNINIT;
+        static mut ROWS_AT: SharedArray<u8, MAX_GROUPS> = SharedArray::UNINIT;
+        static mut GROUP_P0: SharedArray<u16, MAX_GROUPS> = SharedArray::UNINIT;
+        static mut STARTS_BM: SharedArray<BlockAtomicU32, 3> = SharedArray::UNINIT;
+
+        let _ = launch;
+        wait_for_kernel(true);
+        let n_sub = subset_count[0] as usize;
+        if n_sub == 0 {
+            start_next_kernel(true);
+            return;
+        }
+
+        let place = Place::here();
+        let Place { thread, warp, lane, g, t } = place;
+        let (first, last) = (evict_first(), evict_last());
+        let dyn_ptr = DynamicSharedArray::<u128, 16>::get();
+        let sm13 = dyn_ptr as *mut SharedW13;
+        let partials_ptr = partials.as_mut_ptr();
+        let codes_ptr = codes.as_mut_ptr();
+        let scales_ptr = scales.as_mut_ptr();
+
+        // Grab first W13 task before the group-table barriers so every active CTA claims work
+        // dynamically (never stranding tasks on an unscheduled block).
+        if thread == 0 {
+            unsafe { (*sm13).next[0] = work_ctr[0].fetch_add(1, Relaxed) };
+            unsafe { STARTS_BM[0].store(0, Relaxed) };
+            unsafe { STARTS_BM[1].store(0, Relaxed) };
+            unsafe { STARTS_BM[2].store(0, Relaxed) };
+        }
+        thread::sync_threads();
+
+        // Build deterministic ascending 8-row GroupTable in shared memory (identical on every CTA).
+        let mut i = thread;
+        while i < n_sub {
+            let ei = if some_of.len() > 0 { some_of[i] as usize } else { i };
+            let p0 = starts[ei] as usize;
+            let p1 = (starts[ei + 1] as usize).min(MAX_GROUPS);
+            let eid = active[ei] as u16;
+            let mut r = p0;
+            while r < p1 {
+                unsafe {
+                    EXPERT_AT[r] = eid;
+                    ROWS_AT[r] = (p1 - r).min(ROWS_ALL) as u8;
+                    STARTS_BM[r >> 5].fetch_or(1u32 << (r & 31), Relaxed);
+                }
+                r += ROWS_ALL;
+            }
+            i += 128;
+        }
+        thread::sync_threads();
+
+        let bm0 = unsafe { STARTS_BM[0].load(Relaxed) };
+        let bm1 = unsafe { STARTS_BM[1].load(Relaxed) };
+        let bm2 = unsafe { STARTS_BM[2].load(Relaxed) };
+        let n_groups = (bm0.count_ones() + bm1.count_ones() + bm2.count_ones()) as usize;
+        if n_groups == 0 {
+            start_next_kernel(true);
+            return;
+        }
+        if thread < MAX_GROUPS {
+            let w_idx = thread >> 5;
+            let bit = 1u32 << (thread & 31);
+            let word = if w_idx == 0 { bm0 } else if w_idx == 1 { bm1 } else { bm2 };
+            if (word & bit) != 0 {
+                let mut before = (word & (bit - 1)).count_ones();
+                if w_idx >= 1 {
+                    before += bm0.count_ones();
+                }
+                if w_idx >= 2 {
+                    before += bm1.count_ones();
+                }
+                unsafe { GROUP_P0[before as usize] = thread as u16 };
+            }
+        }
+        thread::sync_threads();
+
+        let ready = &counters[..MAX_GROUPS];
+        let w2_done = &counters[MAX_GROUPS..2 * MAX_GROUPS];
+        let strips_done = &counters[2 * MAX_GROUPS..];
+
+        // ---- Phase 1: Direct-register W1 + W3 + SwiGLU + MXFP8 quant ----------------------------
+        let total_w13 = n_groups * W13_STRIPS;
+        let first_w13 = unsafe { (*sm13).next[0] } as usize;
+        if first_w13 < total_w13 {
+            let q0 = warp;
+            let q1 = (warp + 2) & 3;
+            let mut w1_chunk = [[0u32; 4]; W13_N];
+            let mut w3_chunk = [[0u32; 4]; W13_N];
+            let mut sf1 = [0u32; 3];
+            let mut sf3 = [0u32; 3];
+
+            let mut issue_w13 = |task: usize,
+                                 w1_c: &mut [[u32; 4]; W13_N],
+                                 w3_c: &mut [[u32; 4]; W13_N],
+                                 s1_out: &mut [u32; 3],
+                                 s3_out: &mut [u32; 3]| {
+                let group = task / W13_STRIPS;
+                let col = (task % W13_STRIPS) * 8;
+                let p0 = unsafe { GROUP_P0[group] } as usize;
+                let eid = unsafe { EXPERT_AT[p0] } as usize;
+                let row = col + g;
+                let w1_mat = w1[eid];
+                let w3_mat = w3[eid];
+                let p1_sc = Packed::begin(s1[eid], array_of(o1, eid), row);
+                let p3_sc = Packed::begin(s3[eid], array_of(o3, eid), row);
+                let w1_base = row * W13_BLKS + q0 * 4 * W13_N;
+                let w3_base = row * W13_BLKS + q1 * 4 * W13_N;
+                let mut j = 0usize;
+                while j < W13_N {
+                    w1_c[j] = load_16_past_l1(&w1_mat[w1_base + 4 * j + t], first);
+                    w3_c[j] = load_16_past_l1(&w3_mat[w3_base + 4 * j + t], first);
+                    j += 1;
+                }
+                each!(I in [0 1 2] {
+                    let q = 4 * I + t;
+                    if q < W13_N {
+                        s1_out[I] = p1_sc.read((q0 * W13_N + q) * 4);
+                        s3_out[I] = p3_sc.read((q1 * W13_N + q) * 4);
+                    }
+                });
+            };
+
+            let stage_w13_rows = |group: usize| {
+                let p0 = unsafe { GROUP_P0[group] } as usize;
+                let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                let mut u = thread;
+                while u < g_rows * (W13_BLKS * 2) {
+                    let r = u / (W13_BLKS * 2);
+                    let c = u - r * (W13_BLKS * 2);
+                    let tok = rows[p0 + r] as usize;
+                    unsafe { (*sm13).a[r][c ^ (r & 7)] = Four(words(x[tok * (W13_BLKS * 2) + c])) };
+                    u += 128;
+                }
+                let mut u = thread;
+                while u < g_rows * (W13_BLKS / 4) {
+                    let r = u / (W13_BLKS / 4);
+                    let c = u - r * (W13_BLKS / 4);
+                    let tok = rows[p0 + r] as usize;
+                    unsafe { (*sm13).sf[r][c] = x_scale[tok * (W13_BLKS / 4) + c] };
+                    u += 128;
+                }
+            };
+
+            let publish_tile = |done_task: usize| {
+                let group = done_task / W13_STRIPS;
+                let tile = (done_task % W13_STRIPS) / 4;
+                let p0 = unsafe { GROUP_P0[group] } as usize;
+                let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                fence_gpu();
+                warp::sync_mask(u32::MAX);
+                let before = if lane == 0 {
+                    strips_done[group * W13_TILES + tile].fetch_add(1, AcqRel)
+                } else {
+                    0
+                };
+                let before = warp::shuffle(before, 0);
+                if (before & 3) != 3 {
+                    return;
+                }
+                warp::sync_mask(u32::MAX);
+                let mut r = 0usize;
+                while r < g_rows {
+                    let pair = p0 + r;
+                    let v = unsafe { load_past_l1(&*(partials_ptr.add(pair * HIDDEN + tile * 32 + lane) as *const f32)) };
+                    let scale = scale_for(most_of_warp(v.abs()));
+                    let q = code(v * inverse(scale));
+                    unsafe {
+                        store_byte(&mut *codes_ptr.add(pair * INNER_1152 + tile * 32 + lane), q, last);
+                        if lane == 0 {
+                            store_byte(&mut *scales_ptr.add(pair * W13_TILES + tile), scale, last);
+                        }
+                    }
+                    r += 1;
+                }
+                fence_gpu();
+                warp::sync_mask(u32::MAX);
+                if lane == 0 {
+                    ready[group].fetch_add(1, Release);
+                }
+            };
+
+            let mut cur = first_w13;
+            let mut done = cur;
+            let mut to_publish = false;
+            issue_w13(cur, &mut w1_chunk, &mut w3_chunk, &mut sf1, &mut sf3);
+            stage_w13_rows(cur / W13_STRIPS);
+            if thread == 0 {
+                unsafe { (*sm13).next[1] = work_ctr[0].fetch_add(1, Relaxed) };
+            }
+            let mut slot = 1usize;
+            loop {
+                thread::sync_threads();
+                let next = unsafe { (*sm13).next[slot] } as usize;
+                let got = if thread == 0 { work_ctr[0].fetch_add(1, Relaxed) } else { 0 };
+                let cur_group = cur / W13_STRIPS;
+                let cur_p0 = unsafe { GROUP_P0[cur_group] } as usize;
+                let cur_rows = unsafe { ROWS_AT[cur_p0] } as usize;
+
+                let mut q_step = 0usize;
+                while q_step < 4 {
+                    if q_step == q0 {
+                        let acc_in = if q0 > 0 { unsafe { (*sm13).acc[0][lane] } } else { [0.0; 4] };
+                        let acc_out = unsafe {
+                            multiply_chunk::<W13_N>(
+                                acc_in,
+                                &w1_chunk,
+                                sf1,
+                                (&raw const (*sm13).a[0][q0 * 8 * W13_N]) as *const Four,
+                                (&raw const (*sm13).sf[0][q0 * W13_N]) as *const u32,
+                                W13_BLKS * 2,
+                                W13_BLKS / 4,
+                                cur_rows,
+                                place,
+                            )
+                        };
+                        unsafe { (*sm13).acc[0][lane] = acc_out };
+                    }
+                    if q_step == q1 {
+                        let acc_in = if q1 > 0 { unsafe { (*sm13).acc[1][lane] } } else { [0.0; 4] };
+                        let acc_out = unsafe {
+                            multiply_chunk::<W13_N>(
+                                acc_in,
+                                &w3_chunk,
+                                sf3,
+                                (&raw const (*sm13).a[0][q1 * 8 * W13_N]) as *const Four,
+                                (&raw const (*sm13).sf[0][q1 * W13_N]) as *const u32,
+                                W13_BLKS * 2,
+                                W13_BLKS / 4,
+                                cur_rows,
+                                place,
+                            )
+                        };
+                        unsafe { (*sm13).acc[1][lane] = acc_out };
+                    }
+                    if q_step == 1 && warp == 0 && to_publish {
+                        publish_tile(done);
+                    }
+                    thread::sync_threads();
+                    q_step += 1;
+                }
+
+                if warp == 0 && g < cur_rows {
+                    let cur_col = (cur % W13_STRIPS) * 8;
+                    let rw = shares[cur_p0 + g];
+                    let a0 = unsafe { (*sm13).acc[0][lane][0] };
+                    let a1 = unsafe { (*sm13).acc[0][lane][1] };
+                    let b0 = unsafe { (*sm13).acc[1][lane][0] };
+                    let b1 = unsafe { (*sm13).acc[1][lane][1] };
+                    let out_ptr = unsafe { partials_ptr.add((cur_p0 + g) * HIDDEN + cur_col + 2 * t) };
+                    store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, gated(a0, b0, rw), gated(a1, b1, rw), last);
+                }
+                done = cur;
+                to_publish = true;
+                if next >= total_w13 {
+                    break;
+                }
+                cur = next;
+                issue_w13(cur, &mut w1_chunk, &mut w3_chunk, &mut sf1, &mut sf3);
+                if cur / W13_STRIPS != done / W13_STRIPS {
+                    stage_w13_rows(cur / W13_STRIPS);
+                }
+                slot ^= 1;
+                if thread == 0 {
+                    unsafe { (*sm13).next[slot] = got };
+                }
+            }
+            if warp == 0 {
+                publish_tile(done);
+            }
+        }
+        thread::sync_threads();
+
+        // ---- Phase 2: Direct-register 32-row W2 streaming (overlaps tail W1+W3!) ----------------
+        let sm2 = dyn_ptr as *mut SharedW2;
+        let total_w2 = n_groups * W2_TILES;
+        let grid = thread::gridDim_x() as usize;
+        let first_w2 = thread::blockIdx_x() as usize;
+        if first_w2 < total_w2 {
+            let mut buf_w = [[[0u32; 4]; W2_N]; 2];
+            let mut buf_sf = [[0u32; 3]; 2];
+
+            let issue_w2 = |task: usize, w_out: &mut [[u32; 4]; W2_N], sf_out: &mut [u32; 3]| {
+                let group = task / W2_TILES;
+                let col = (task % W2_TILES) * 32 + warp * 8;
+                let p0 = unsafe { GROUP_P0[group] } as usize;
+                let eid = unsafe { EXPERT_AT[p0] } as usize;
+                let row = col + g;
+                let w2_mat = w2[eid];
+                let s2_mat = s2[eid];
+                let o2_mat = array_of(o2, eid);
+                let w_base = row * W2_BLKS;
+                let mut j = 0usize;
+                while j < W2_N {
+                    w_out[j] = load_16_past_l1(&w2_mat[w_base + 4 * j + t], first);
+                    j += 1;
+                }
+                each!(I in [0 1 2] {
+                    let q = 4 * I + t;
+                    if q < W2_N {
+                        sf_out[I] = four_scales(s2_mat, o2_mat, row, q * 4, W2_BLKS);
+                    }
+                });
+            };
+
+            let stage_w2_rows = |group: usize, half: usize| {
+                while ready[group].load(Acquire) != W13_TILES as u32 {
+                    unsafe { nanosleep(100) };
+                }
+                let p0 = unsafe { GROUP_P0[group] } as usize;
+                let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                let codes_base = codes_ptr as *const u128;
+                let scales_base = scales_ptr as *const u32;
+                let mut u = thread;
+                while u < g_rows * (W2_BLKS * 2) {
+                    let r = u / (W2_BLKS * 2);
+                    let c = u - r * (W2_BLKS * 2);
+                    let v = unsafe { load_16_cg_plain(codes_base.add((p0 + r) * (W2_BLKS * 2) + c)) };
+                    unsafe { (*sm2).rows[half].a[r][c ^ (r & 7)] = Four(v) };
+                    u += 128;
+                }
+                let mut u = thread;
+                while u < g_rows * W2_N {
+                    let r = u / W2_N;
+                    let c = u - r * W2_N;
+                    let v = unsafe { word_cg(&*scales_base.add((p0 + r) * W2_N + c)) };
+                    unsafe { (*sm2).rows[half].sf[r][c] = v };
+                    u += 128;
+                }
+            };
+
+            let mut cur = first_w2;
+            let mut half = 0usize;
+            issue_w2(cur, &mut buf_w[0], &mut buf_sf[0]);
+            stage_w2_rows(cur / W2_TILES, 0);
+            if thread == 0 {
+                unsafe { (*sm2).next[0] = (first_w2 + grid) as u32 };
+            }
+
+            let mut step = 0usize;
+            loop {
+                let idx = step & 1;
+                thread::sync_threads();
+                let next = unsafe { (*sm2).next[idx] } as usize;
+                let more = next < total_w2;
+                let cur_group = cur / W2_TILES;
+                let mut next_half = half;
+                let mut got = 0u32;
+                if more {
+                    issue_w2(next, &mut buf_w[idx ^ 1], &mut buf_sf[idx ^ 1]);
+                    if thread == 0 {
+                        got = work_ctr[1].fetch_add(1, Relaxed);
+                    }
+                    if next / W2_TILES != cur_group {
+                        next_half = half ^ 1;
+                        stage_w2_rows(next / W2_TILES, next_half);
+                    }
+                }
+                let p0 = unsafe { GROUP_P0[cur_group] } as usize;
+                let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                let col = (cur % W2_TILES) * 32 + warp * 8;
+                let acc = unsafe {
+                    multiply_chunk::<W2_N>(
+                        [0.0; 4],
+                        &buf_w[idx],
+                        buf_sf[idx],
+                        (&raw const (*sm2).rows[half].a[0][0]) as *const Four,
+                        (&raw const (*sm2).rows[half].sf[0][0]) as *const u32,
+                        W2_BLKS * 2,
+                        W2_N,
+                        g_rows,
+                        place,
+                    )
+                };
+                if g < g_rows {
+                    let out_ptr = unsafe { partials_ptr.add((p0 + g) * HIDDEN + col + 2 * t) };
+                    store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, acc[0], acc[1], last);
+                }
+                // Self-reset `ready[cur_group]` and `w2_done[cur_group]` with Release ordering once
+                // all 160 W2 tasks of `cur_group` have passed `stage_w2_rows` + `multiply` (zero
+                // `memset` kernel and safe across back-to-back PDL launches!).
+                if thread == 0 && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32 {
+                    ready[cur_group].store(0, Release);
+                    w2_done[cur_group].store(0, Release);
+                }
+                if !more {
+                    break;
+                }
+                cur = next;
+                half = next_half;
+                if thread == 0 {
+                    unsafe { (*sm2).next[idx ^ 1] = (2 * grid) as u32 + got };
+                }
+                step += 1;
+            }
+        }
+        start_next_kernel(true);
+    }
+}

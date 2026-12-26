@@ -279,6 +279,16 @@ fn prefill_stream_min_rows_env() -> usize {
         .unwrap_or(128)
 }
 
+/// Enable `DS41_TP2_DECODE_STREAM=1` direct-to-register fused W1+W3+SwiGLU+Quant+W2 decode MoE
+/// (`kernels.moe.split_experts_1152_early`, porting Knapcio v0.19.0 `ds41_split_strips.cuh`,
+/// default ON for `inner == 1152 && count <= 16`; `=0` opt-out to `first_*_early` + `down_tiles_16_1152_masked`).
+fn decode_stream_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_DECODE_STREAM").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
 /// Enable true `COLD_BESIDE` hot/cold decode overlap (`DS41_TP2_COLD_BESIDE=1`, default ON):
 /// rings `doorbell_ring_cold` non-blocking, computes ALL hot GPU-resident experts IN PARALLEL
 /// with CPU NVMe cold reads, then waits in `doorbell_wait_done` and computes only the 1..4 cold
@@ -2145,6 +2155,9 @@ pub(super) struct Paged {
     /// + `inner / 32` u32 = 144 B self-resetting barrier counters), completing the 80/80 PDL chain!
     shared_sums: Option<Buffer<f32>>,
     shared_arrived: Option<Buffer<u32>>,
+    /// Self-resetting per-group barrier & mod-4 strip counters (`3,648` u32s = `14.6 KiB`) for
+    /// `DS41_TP2_DECODE_STREAM=1` (`split_experts_1152_early`).
+    strip_counters: Option<Buffer<u32>>,
     /// Dynamic 128-byte TMA descriptors (`384` experts = 48 KiB each) + pinned staging for SM121a
     /// warp-specialized prefill W1+W3 (`up_96` / `up_team`) directly against `MatrixSlots` slabs.
     tma_w1: Option<Buffer<[u64; 16]>>,
@@ -2711,6 +2724,7 @@ impl Experts<Paged> {
                 cold_indices: None,
                 shared_sums: None,
                 shared_arrived: None,
+                strip_counters: None,
                 tma_w1: None,
                 tma_w3: None,
                 h_tma_w1: None,
@@ -2852,6 +2866,11 @@ impl Experts<Paged> {
         };
         let shared_sums = Some(device.zeros("d_paged_sh_sums", 2 * 16 * inner)?);
         let shared_arrived = Some(device.zeros("d_paged_sh_arrived", inner / SCALED)?);
+        let strip_counters = if enable_proxy && inner == 1152 {
+            Some(device.zeros("d_paged_strip_ctrs", 3648)?)
+        } else {
+            None
+        };
         let (tma_w1, tma_w3, h_tma_w1, h_tma_w3) = if inner.is_multiple_of(192) {
             (
                 Some(device.unwritten("d_paged_tma_w1", EXPERTS)?),
@@ -2887,6 +2906,7 @@ impl Experts<Paged> {
                 cold_indices,
                 shared_sums,
                 shared_arrived,
+                strip_counters,
                 tma_w1,
                 tma_w3,
                 h_tma_w1,
@@ -3646,8 +3666,44 @@ impl Experts<Paged> {
                 }};
             }
 
+            let use_decode_stream = decode_stream_enabled_env() && self.few.strip_counters.is_some();
+            macro_rules! launch_strip_subset {
+                ($indices:expr, $cnt_range:expr, $ctr_range:expr) => {{
+                    let strip_counters = self.few.strip_counters.as_mut().expect("checked is_some");
+                    let prog = &kernels.moe.split_experts_1152_early;
+                    prog.split_experts_1152_early(
+                        stream,
+                        &*kernels.one_sharing(DECODE_BLOCKS, 128, 44032, |s| prog.prepare_split_experts_1152_early(s))?,
+                        &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                        &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                        &*stream.read(&p.rows, ..pairs)?,
+                        &*stream.read(&p.weights, ..pairs)?.of()?,
+                        &*stream.read(&p.starts, ..)?,
+                        &*stream.read(&p.active, ..)?,
+                        &*stream.read($indices, ..)?,
+                        &*stream.read(cold_state, $cnt_range)?,
+                        &*w1.read_with_loan(stream, aux_backing.map(|m| &m[0]))?,
+                        &*stream.places(&experts.w1.scales)?,
+                        &*stream.places(&experts.w1.rows)?,
+                        &*w3.read_with_loan(stream, aux_backing.map(|m| &m[1]))?,
+                        &*stream.places(&experts.w3.scales)?,
+                        &*stream.places(&experts.w3.rows)?,
+                        &*w2.read_with_loan(stream, aux_backing.map(|m| &m[2]))?,
+                        &*stream.places(&experts.w2.scales)?,
+                        &*stream.places(&experts.w2.rows)?,
+                        &mut *stream.write(&mut p.codes, ..pairs * inner)?,
+                        &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                        &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
+                        &*stream.write(&mut p.next, $ctr_range)?.shared()?,
+                        &*stream.write(strip_counters, ..3648)?.shared()?,
+                    )?;
+                }};
+            }
+
             // Pass 1: HOT experts (`hot_indices`) overlap 100% with DoorbellProxy NVMe + DMA!
-            {
+            if use_decode_stream {
+                launch_strip_subset!(hot_indices, 14..15, 0..2);
+            } else {
                 launch_first_subset!(hot_indices, 14..15, 0..1);
                 let down_prog = &kernels.moe.down_tiles_16_1152_masked;
                 down_prog.down_tiles_16_1152_masked(
@@ -3680,7 +3736,9 @@ impl Experts<Paged> {
             }
 
             // Pass 2: COLD experts (`cold_indices`, instant 0.3 us exit on all-hit layers).
-            {
+            if use_decode_stream {
+                launch_strip_subset!(cold_indices, 12..13, 2..4);
+            } else {
                 launch_first_subset!(cold_indices, 12..13, 2..3);
                 let down_prog = &kernels.moe.down_tiles_16_1152_masked;
                 down_prog.down_tiles_16_1152_masked(
