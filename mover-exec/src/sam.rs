@@ -21,8 +21,10 @@ pub const SAM_CHAIN_MAX_B: u32 = 2;
 pub const SAM_MIN_MATCH_STANDALONE: usize = 4;
 /// Minimum exact suffix match length to chain extra tokens after a DSpark draft.
 pub const SAM_MIN_MATCH_CHAIN: usize = 3;
-/// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark completely (`0.00 ms` draft).
-pub const CORPUS_SAM_SKIP_MIN_MATCH: usize = 6;
+/// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark (`0.00 ms` draft).
+/// Lowered from 6 -> 5 (requiring `>= 2` continuation tokens and respecting `u32::MAX` turn boundaries)
+/// so recurring code/structured idioms trigger zero-GPU skips without false skips on short prose n-grams.
+pub const CORPUS_SAM_SKIP_MIN_MATCH: usize = 5;
 /// Minimum exact suffix match length in cross-session `CorpusSam` for post-DSpark tail chaining.
 pub const CORPUS_SAM_CHAIN_MIN_MATCH: usize = 4;
 /// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
@@ -1031,18 +1033,18 @@ mod tests {
     }
 
     #[test]
-    fn corpus_sam_skips_gpu_draft_on_ge6_match_and_respects_turn_boundaries() {
+    fn corpus_sam_skips_gpu_draft_on_ge5_match_and_respects_turn_boundaries() {
         let mut corpus = CorpusSam::new();
         corpus.append_turn_committed(&[10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
         corpus.append_turn_committed(&[200, 201, 202, 203, 204, 205]);
 
-        // 5-token match (< 6) must NOT trigger GPU skip (fail-closed!).
-        assert!(corpus.propose_skip(&[20, 30, 40, 50, 60], 16).is_empty());
-        // 6-token match triggers zero-GPU-cost skip and stops before turn boundary sentinel!
-        assert_eq!(corpus.propose_skip(&[10, 20, 30, 40, 50, 60], 16), vec![70, 80, 90, 100]);
+        // 4-token match (< 5) must NOT trigger GPU skip (fail-closed!).
+        assert!(corpus.propose_skip(&[30, 40, 50, 60], 16).is_empty());
+        // 5-token match triggers zero-GPU-cost skip and stops before turn boundary sentinel!
+        assert_eq!(corpus.propose_skip(&[20, 30, 40, 50, 60], 16), vec![70, 80, 90, 100]);
         // Boundary sentinel never leaks into chained or skipped tokens.
         assert!(!corpus.propose_skip(&[10, 20, 30, 40, 50, 60], 16).contains(&u32::MAX));
-        // Post-DSpark corpus extension fires on >= 4-token match and stops before boundary.
+        // Post-DSpark corpus extension fires on >= 4-token match up to 8 total drafts and stops before boundary.
         assert_eq!(
             corpus.extend_post_dspark(1, &[10, 20, 30], &[40, 50, 60], 8, 0),
             vec![70, 80, 90, 100]

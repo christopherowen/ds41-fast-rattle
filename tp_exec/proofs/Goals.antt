@@ -265,3 +265,26 @@ pub subpass_slices-returns-clause-covers : goal.subpass_slices-returns-clause-co
 subpass_slices-returns-clause-covers it =
     subst (CoversRange 0 it.args.active_slots it.args.max_per_pass) (sym it.ensures-exact)
       (subpasses-cover 0 it.args.active_slots it.args.max_per_pass omega it.requires.pos)
+
+pub tp2_layer_major_eligible-returns-clause-only_tp2 : goal.tp2_layer_major_eligible-returns-clause-only_tp2-goal
+tp2_layer_major_eligible-returns-clause-only_tp2 it ok = grind only ok
+
+pub tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 : goal.tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20-goal
+tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 it ok =
+    grind only (it.requires.no_overflow_tok, ok)
+
+pub tp2_layer_major_eligible-returns-clause-ram_safe : goal.tp2_layer_major_eligible-returns-clause-ram_safe-goal
+tp2_layer_major_eligible-returns-clause-ram_safe it ok =
+    grind only (it.requires.no_overflow_ram, ok)
+
+pub c1_streak_draft_depth-returns-clause-bounded_max : goal.c1_streak_draft_depth-returns-clause-bounded_max-goal
+c1_streak_draft_depth-returns-clause-bounded_max it = omega
+
+pub c1_streak_draft_depth-returns-clause-c1_unsure_fit : goal.c1_streak_draft_depth-returns-clause-c1_unsure_fit-goal
+c1_streak_draft_depth-returns-clause-c1_unsure_fit it is_one = omega only is_one
+
+pub c1_streak_draft_depth-returns-clause-c2_capped : goal.c1_streak_draft_depth-returns-clause-c2_capped-goal
+c1_streak_draft_depth-returns-clause-c2_capped it is_two = omega only is_two
+
+pub c1_streak_draft_depth-returns-clause-high_batch_capped : goal.c1_streak_draft_depth-returns-clause-high_batch_capped-goal
+c1_streak_draft_depth-returns-clause-high_batch_capped it gt = omega only gt

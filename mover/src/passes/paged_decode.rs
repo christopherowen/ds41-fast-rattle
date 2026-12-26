@@ -31,7 +31,7 @@ use crate::long::experts::{PICKED, Pairs, TILES};
 use crate::memory::{Read, Table, Write};
 use crate::model::{ENGRAM_LAYERS, EXPERTS, HIDDEN, LAYERS, SCALED, WINDOW};
 use crate::orders::{Asked, Drafting, Sample};
-use crate::pass::Pass;
+use crate::pass::{Part, Pass};
 use crate::slots::{Slots, UNSURE};
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
@@ -329,6 +329,404 @@ impl PagedPrefill {
         let even_rows = if world_size >= 2 { 10_240 } else { 0 };
         mover_exec::prefill::partition_prompt_chunks(total_tokens, max_chunk, even_rows)
             .map_err(|e| crate::error::Error(e.0))
+    }
+
+    /// Whether 2×16K `L0..L19` Layer-Major Prefill (`DS41_TP2_PREFILL_LAYER_MAJOR=1`) is opted in.
+    pub fn layer_major_enabled() -> bool {
+        tp2_layer_major_prefill_enabled()
+    }
+
+    /// Runs a contiguous 2-chunk TP2 prompt pair `(work0, asked0)` + `(work1, asked1)` in lockstep
+    /// **Layer-Major** order across `L0..L19`:
+    /// - **Zero extra `streams` / `weighed` VRAM (`0 MiB`):** Chunk 0 lives in this rank's `sp_own` half
+    ///   of `rows.streams` (`320 MiB`) while Chunk 1 lives in the idle peer half `(1 - rank) * sp_own_len..`
+    ///   (`320 MiB`), with `0` per-layer `streams` copies!
+    /// - **Only `16.06 MiB` transient `found` + `chosen` backup** (`O(1)` pointer swap across layers `2..19`,
+    ///   freed immediately at Layer 19 exit before `L20..L39` or decode).
+    /// - **Strict 0-ULP causality:** For each layer `l ∈ 0..20`, Chunk 0 Attention writes `slots.ring[l]`
+    ///   (SWA-128 tail) and `slots.entries` (`l ∈ {2, 8, 14}`) BEFORE Chunk 1 Attention reads them, and
+    ///   Chunk 0 `MoE(l)` stages Layer `l` cold experts ONCE before Chunk 1 `MoE(l)` runs on the same layer.
+    /// - At Layer 19 exit (`TRIMS = 20`), compresses Chunk 0 L20 KV, drops Chunk 0 (`after0 >= 2541`),
+    ///   moves Chunk 1's `sp_own` into place (1× `320 MiB` D2D), and finishes Chunk 1 `L20..L39` + `head`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_prefill_layer_major_pair(
+        device: &Device,
+        on: On<'_>,
+        resident: &mut PagedResident,
+        slots: &mut Slots,
+        pass0: &mut Pass,
+        rows: &mut Rows,
+        attention: &mut Attention,
+        engram: &mut Engram,
+        head: &mut Head,
+        mut drafter: Option<&mut Drafter>,
+        work0: &Work,
+        asked0: &[Asked],
+        work1: &Work,
+        asked1: &[Asked],
+        as_shown: bool,
+    ) -> Result<Vec<Candidate>> {
+        let world_size = on.ring.world_size() as usize;
+        check!(world_size == 2, "run_prefill_layer_major_pair requires TP2 (got world_size={world_size})");
+        let (kind0, kind1) = (work0.kind()?, work1.kind()?);
+        check!(kind0 == Kind::Prompt, "layer-major Chunk 0 must be Kind::Prompt, got {kind0:?}");
+        check!(matches!(kind1, Kind::Prompt | Kind::PromptEnd), "layer-major Chunk 1 invalid kind {kind1:?}");
+        check!(work0.parts.len() == 1 && work1.parts.len() == 1, "layer-major requires single-prompt chunks");
+        check!(asked0.len() == 1 && asked1.len() == 1, "layer-major requires 1 Asked per chunk");
+        let (rows0, rows1) = (work0.rows(), work1.rows());
+        check!(rows0 == rows1 && rows0.is_multiple_of(2), "layer-major requires equal even chunks ({rows0} vs {rows1})");
+        check!(
+            work0.parts[0].slot == work1.parts[0].slot
+                && work0.parts[0].from + rows0 as u32 == work1.parts[0].from,
+            "layer-major chunks must be contiguous on the same slot"
+        );
+        check!(
+            (work0.from, work0.to) == (0, LAYERS as u32) && (work1.from, work1.to) == (0, LAYERS as u32),
+            "layer-major requires full 0..{LAYERS} layers"
+        );
+
+        let after0 = (asked0[0].prompt as usize).saturating_sub(work0.parts[0].from as usize + rows0);
+        let after1 = (asked1[0].prompt as usize).saturating_sub(work1.parts[0].from as usize + rows1);
+        let halves0 = plan::plan_for_world(1, kind0, rows0, Some(after0))?;
+        let halves1 = plan::plan_for_world(1, kind1, rows1, Some(after1))?;
+        check!(halves0.len() == TRIMS, "layer-major Chunk 0 must drop cleanly at TRIMS ({TRIMS}), got {}", halves0.len());
+
+        const P21B_SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
+        let sp_own_len = rows0 / 2;
+        check!(
+            attention.can_run_sp_to_output(world_size, rows0, rows)
+                && 2 * sp_own_len * HIDDEN + P21B_SPLIT_U16 <= rows.next.len(),
+            "layer-major requires full-SP geometry for {rows0} rows"
+        );
+
+        if let Some(d) = drafter.as_deref_mut() {
+            d.catch_up_for_world(on, resident.weights(), slots, rows, attention)?;
+        }
+
+        // Save KV pages, advance slot tables, and capture Engram 4-grams in order (Chunk 0 -> Chunk 1).
+        // `slots.send(work0)` writes `tables_here[same0..len0]` and `slots.send(work1)` writes disjoint
+        // `tables_here[same1..len1]` (`same1 == len0`), while `pass0` & `pass1` own distinct pinned buffers.
+        let mut pass1 = Pass::new(device, rows1)?;
+        slots.save(on, work0)?;
+        slots.send(on.stream, work0)?;
+        let fours0 = take(&mut slots.fours);
+        pass0.send(on.stream, work0, asked0, slots, Vec::new(), as_shown)?;
+        pass0.send_marks(on.stream)?;
+
+        slots.save(on, work1)?;
+        slots.send(on.stream, work1)?;
+        let fours1 = take(&mut slots.fours);
+        pass1.send(on.stream, work1, asked1, slots, Vec::new(), as_shown)?;
+        pass1.send_marks(on.stream)?;
+
+        let rank = resident.weights().rank;
+        let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
+        let c1_stream_own = (1 - rank) * sp_own_len..(2 - rank) * sp_own_len;
+
+        let engram_active = engram.is_present();
+        if engram_active {
+            let mut combined = Vec::with_capacity(fours0.len() + fours1.len());
+            combined.extend(fours0);
+            combined.extend(fours1);
+            engram.begin(on, combined, Form::Two, Some(rows0))?;
+        }
+
+        let all_resident_hit = resident.all_resident();
+        resident.before_pass_layers(rows0 as u32, false, false, halves1.len())?;
+
+        // Embed ONLY each chunk's `sp_own` rows directly into disjoint halves of `rows.streams`
+        // (`0 MiB` extra `streams` VRAM, `0` copies!).
+        {
+            let weights = resident.weights();
+            let mut embed_slice = |pass: &Pass, stream_own: std::ops::Range<usize>| -> Result<()> {
+                let program = &on.kernels.core.small;
+                program.embed_tokens(
+                    on.stream,
+                    &*on.kernels.two([4 * HIDDEN / 256, sp_own.len()], [256, 1], |shape| {
+                        program.prepare_embed_tokens(shape)
+                    })?,
+                    &*pass.read_rows(on.stream, Part::Tokens, sp_own.clone())?,
+                    &*on.stream.nothing()?,
+                    &*on.stream.read(&weights.embed, ..)?,
+                    &mut *on.stream.write(&mut rows.streams, stream_own.start * 4 * HIDDEN..stream_own.end * 4 * HIDDEN)?,
+                    &mut *on.stream.write(&mut rows.weighed, stream_own.start * 4..stream_own.end * 4)?,
+                    &mut *on.stream.write(&mut attention.chosen, sp_own.clone())?,
+                    &mut *on.stream.write(&mut attention.candidates, sp_own.clone())?,
+                    crate::model::VOCABULARY as u32,
+                )?;
+                Ok(())
+            };
+            embed_slice(pass0, sp_own.clone())?;
+            embed_slice(&pass1, c1_stream_own.clone())?;
+        }
+
+        let mut attn_c1 = attention.new_layer_major_state(device)?;
+        let own_elems = sp_own_len * HIDDEN;
+        let attended_range = 0..own_elems;
+        let made_range = own_elems..2 * own_elems;
+        let split_range = 2 * own_elems..2 * own_elems + P21B_SPLIT_U16;
+        let attn_shares = 0..sp_own_len * 4;
+        let ffn_shares = sp_own_len * 4..2 * sp_own_len * 4;
+        let attn_crossed = 0..sp_own_len * 16;
+        let ffn_crossed = sp_own_len * 16..2 * sp_own_len * 16;
+        let c1_engram_delta = c1_stream_own.start as isize - (rows0 + sp_own.start) as isize;
+        let top = halves1.last().filter(|half| half.layer + 1 == LAYERS);
+        let tail = top.map_or(0, |half| half.rows().min(WINDOW));
+
+        // Lockstep Layer-Major loop across `L0..L19`: Chunk 0 then Chunk 1 on each layer `l`.
+        for l in 0..TRIMS {
+            let (half0, half1) = (halves0[l], halves1[l]);
+            for (is_c1, half, pass_cur, stream_own) in [
+                (false, half0, &mut *pass0, sp_own.clone()),
+                (true, half1, &mut pass1, c1_stream_own.clone()),
+            ] {
+                if is_c1 {
+                    attention.swap_layer_major_state(&mut attn_c1);
+                    states::keep_means(on, half, tail, rank, rows, pass_cur, slots)?;
+                }
+                {
+                    let weights = resident.weights();
+                    let layer = &weights.layers[l];
+                    if engram_active && layer.engram.is_some() {
+                        if !is_c1 {
+                            engram.add_with_stream_delta(on, l, weights, None, rows, 0..rows0, 0)?;
+                        } else {
+                            engram.add_with_stream_delta(
+                                on,
+                                l,
+                                weights,
+                                None,
+                                rows,
+                                rows0..rows0 + rows1,
+                                c1_engram_delta,
+                            )?;
+                        }
+                    }
+                    let whole = layer.chooser.is_some() || layer.compressor.is_some();
+                    p21b_split_mix(on, &layer.attention_mix, &mut rows.next, split_range.clone())?;
+                    p21b_start_layer_at(
+                        on,
+                        &layer.attention_mix,
+                        rows,
+                        stream_own.clone(),
+                        sp_own.clone(),
+                        split_range.clone(),
+                        attn_shares.clone(),
+                        attn_crossed.clone(),
+                        whole,
+                    )?;
+                    attention.run_sp_local_bf16(on, half, weights, slots, pass_cur, rows)?;
+                    p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
+                    p21b_between_halves_at(
+                        on,
+                        &layer.forward_mix,
+                        rows,
+                        stream_own.clone(),
+                        sp_own.clone(),
+                        attended_range.clone(),
+                        split_range.clone(),
+                        attn_shares.clone(),
+                        ffn_shares.clone(),
+                        attn_crossed.clone(),
+                        ffn_crossed.clone(),
+                    )?;
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows0 * HIDDEN)?.of()?)?;
+                    let program = &on.kernels.head.taps;
+                    let numbers = rows0 * HIDDEN;
+                    program.quantize_rows(
+                        on.stream,
+                        &*on.kernels.one(numbers / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+                        &*on.stream.read(&rows.input, ..numbers)?.of()?,
+                        &mut *on.stream.write(&mut rows.codes, ..numbers)?.of()?,
+                        &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
+                    )?;
+                }
+                let sent = resident.run_layer_sent(on, half, pass_cur.images(), rows, all_resident_hit)?;
+                check!(sent.is_none(), "layer-major prefill layer {l} returned unexpected direct-MR Sent");
+                {
+                    let sums = on.stream.read(&rows.output, ..rows0 * HIDDEN)?;
+                    let mut own_bf16 = on.stream.write(&mut rows.next, made_range.clone())?;
+                    on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
+                }
+                p21b_update_twice(
+                    on,
+                    rows,
+                    stream_own,
+                    attended_range.clone(),
+                    made_range.clone(),
+                    attn_shares.clone(),
+                    ffn_shares.clone(),
+                    attn_crossed.clone(),
+                    ffn_crossed.clone(),
+                )?;
+                if is_c1 {
+                    attention.swap_layer_major_state(&mut attn_c1);
+                }
+            }
+        }
+
+        // Layer 19 exit: compress Chunk 0 L20 KV (`attn_c1` stays alive until `on.stream.finish()` on return
+        // so queued Layer 19 Chunk 1 Attention never sees freed `found`/`chosen` buffers!).
+        {
+            let weights = resident.weights();
+            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
+            on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows0 * HIDDEN)?.of()?)?;
+            attention.compress(on, 0..rows0, Form::Many, weights, slots, pass0, rows)?;
+        }
+
+        // Move Chunk 1's `sp_own` from the peer half into `sp_own` ONCE (`320 MiB` D2D = `~1.1 ms`).
+        {
+            let ([src], [dst]) = on.stream.parts(
+                &mut rows.streams,
+                [c1_stream_own.start * 4 * HIDDEN..c1_stream_own.end * 4 * HIDDEN],
+                [sp_own.start * 4 * HIDDEN..sp_own.end * 4 * HIDDEN],
+            )?;
+            on.stream.copy(dst, src)?;
+            let ([w_src], [w_dst]) = on.stream.parts(
+                &mut rows.weighed,
+                [c1_stream_own.start * 4..c1_stream_own.end * 4],
+                [sp_own.start * 4..sp_own.end * 4],
+            )?;
+            on.stream.copy(w_dst, w_src)?;
+        }
+
+        if halves1.len() == TRIMS {
+            let weights = resident.weights();
+            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
+            on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows1 * HIDDEN)?.of()?)?;
+            attention.compress(on, 0..rows1, Form::Many, weights, slots, &mut pass1, rows)?;
+            on.side.join(on.stream)?;
+            on.stream.finish()?;
+            on.ring.check()?;
+            if engram_active {
+                engram.end()?;
+            }
+            return Ok(Vec::new());
+        }
+
+        // Chunk 1 continues into `L20..L39` CED tail: gather replicated `streams` + `weighed` once.
+        on.ring.gather(on.stream, &mut on.stream.write(&mut rows.streams, ..rows1 * 4 * HIDDEN)?.of()?)?;
+        on.ring.gather(on.stream, &mut on.stream.write(&mut rows.weighed, ..rows1 * 4)?.of()?)?;
+        let sp_upper_ok = halves1.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
+
+        for half in &halves1[TRIMS..] {
+            let before = halves1[half.layer - 1];
+            if half.layer == TRIMS {
+                let weights = resident.weights();
+                let own = before.from..before.end;
+                states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+                attention.compress(on, own, Form::Many, weights, slots, &mut pass1, rows)?;
+            }
+            pass1.leave_out(on, before.from, half.from)?;
+            states::keep_means(on, *half, tail, rank, rows, &mut pass1, slots)?;
+            let (number, count, kept) = (half.layer, half.rows(), half.kept());
+            let parted = half.is_parted();
+            {
+                let weights = resident.weights();
+                let layer = &weights.layers[number];
+                let use_sp_attn = tp2_sp_prefill_enabled()
+                    && ((sp_upper_ok
+                        && half.from == 0
+                        && half.first == 0
+                        && kept == count
+                        && attention.can_run_sp_to_output(world_size, count, rows))
+                        || attention.can_run_sp_ced_to_output(world_size, half, rows));
+                let whole = layer.chooser.is_some() || (use_sp_attn && layer.compressor.is_some());
+                if half.starts && parted {
+                    rows.start(on, &layer.attention_mix, count, whole)?;
+                } else if half.starts {
+                    rows.start_wide(on, &layer.attention_mix, half.from, count, whole)?;
+                }
+                if rows.projected && kept > 0 {
+                    rows.balance(on, &layer.attention_mix, half.first - half.from, 0, kept, false)?;
+                } else if !parted && kept > 0 {
+                    rows.share(on, &layer.attention_mix, count, kept)?;
+                }
+                if use_sp_attn {
+                    attention.run_sp_to_output(on, *half, weights, slots, &mut pass1, rows)?;
+                } else {
+                    attention.run(on, *half, weights, slots, &mut pass1, rows)?;
+                }
+                if kept == 0 {
+                    continue;
+                }
+                if parted {
+                    rows.go_on(on, &layer.forward_mix, count, true)?;
+                } else {
+                    rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
+                    rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
+                }
+            }
+            resident.run_layer(on, *half, pass1.images(), rows, all_resident_hit)?;
+            if !half.goes_on {
+                rows.update(on, half.first, kept)?;
+            } else {
+                let next = &resident.weights().layers[number + 1];
+                let next_half = halves1.get(number + 1);
+                let next_sp = tp2_sp_prefill_enabled()
+                    && ((sp_upper_ok
+                        && half.from == 0
+                        && half.first == 0
+                        && kept == count
+                        && attention.can_run_sp_to_output(world_size, count, rows))
+                        || next_half.is_some_and(|nh| attention.can_run_sp_ced_to_output(world_size, nh, rows)));
+                let whole_next = next.chooser.is_some() || (next_sp && next.compressor.is_some());
+                if parted {
+                    rows.go_on(on, &next.attention_mix, count, whole_next)?;
+                } else {
+                    rows.go_on_wide(on, &next.attention_mix, 0, half.first, kept, whole_next)?;
+                }
+            }
+            rows.show(on, half, rank)?;
+        }
+
+        let last = halves1.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
+        if let Some(last) = last {
+            states::keep_last(on, last.first..last.end, rows, &pass1, slots, false)?;
+        }
+        let chooses = last.is_some() && kind1 == Kind::PromptEnd;
+        if tail > 0 {
+            if let Some(d) = drafter.as_deref_mut() {
+                d.seed_prompts_for_world(
+                    on,
+                    resident.weights(),
+                    slots,
+                    rows,
+                    attention,
+                    work1,
+                    tail,
+                    chooses && rows1 > 1,
+                )?;
+            }
+        }
+        if !chooses {
+            on.side.join(on.stream)?;
+            on.stream.finish()?;
+            on.ring.check()?;
+            if engram_active {
+                engram.end()?;
+            }
+            return Ok(Vec::new());
+        }
+
+        let part = &work1.parts[0];
+        states::norm(on, &resident.weights().norm, rows, rows1 - 1..rows1, 0, false)?;
+        let position = part.from + part.len() as u32 - 1;
+        let wanted = [(part.slot as usize, position)];
+        let samples = [(position, asked1[0].sample)];
+        rows.show_heads(on, rows1 - 1..rows1)?;
+        pass1.send_samples(on.stream, &samples)?;
+        head.choose_for_world(on, resident.weights(), &rows.input, &pass1, &slots.faults, 1, false, world_size)?;
+        on.side.join(on.stream)?;
+        head.pack(on, &pass1, &slots.faults, 1, Suspects::None, false)?;
+        head.send(on, 1)?;
+        on.stream.finish()?;
+        on.ring.check()?;
+        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
+        if engram_active {
+            engram.end()?;
+        }
+        Ok(winners)
     }
 
     /// Runs a batched prefill chunk (`Kind::Prompt` or `Kind::PromptEnd`, `m = 1..=max_rows`)
@@ -937,6 +1335,19 @@ fn ring_wait_l2pf_enabled() -> bool {
     })
 }
 
+/// Enable 2×16K `L0..L19` Layer-Major Prefill (`DS41_TP2_PREFILL_LAYER_MAJOR=1`, default OFF until
+/// `paged.rs` same-layer staging cache is active), halving `L0..L19` cold SSD reads on `32K` with
+/// `0 MiB` extra `streams` VRAM (`16.06 MiB` transient `found`/`chosen` swap).
+fn tp2_layer_major_prefill_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        matches!(
+            std::env::var("DS41_TP2_PREFILL_LAYER_MAJOR").ok().as_deref().map(str::trim),
+            Some("1" | "true" | "TRUE" | "yes" | "YES")
+        )
+    })
+}
+
 /// Enable 2-half Ping-Pong on bottom 20 full-SP prefill layers (`DS41_TP2_PINGPONG_PREFILL=0` opts out,
 /// default ON), overlapping `ring.gather(rows.input)` and `ring.sum_to_owners` on `on.side.comm` behind
 /// Attention, `p21b`, `quantize_rows`, and next-layer Batch 0.
@@ -993,27 +1404,39 @@ fn p21b_start_layer(
     split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>,
     whole: bool,
 ) -> Result<()> {
+    p21b_start_layer_at(on, mix, rows, own.clone(), own, split_range, attn_shares, attn_crossed, whole)
+}
+
+/// Like `p21b_start_layer`, allowing `rows.streams`/`rows.weighed`/`rows.next_weighed` to reside in
+/// `stream_own` while `rows.input`/`rows.codes`/`rows.scales` write to `pass_own` (zero-VRAM Layer-Major Chunk 1).
+#[allow(clippy::too_many_arguments)]
+fn p21b_start_layer_at(
+    on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, stream_own: std::ops::Range<usize>,
+    pass_own: std::ops::Range<usize>, split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>,
+    attn_crossed: std::ops::Range<usize>, whole: bool,
+) -> Result<()> {
     let On { kernels, stream, .. } = on;
-    let count = own.len();
+    let count = pass_own.len();
+    check!(stream_own.len() == count, "p21b_start_layer_at len mismatch: {} != {count}", stream_own.len());
     let blocks = p21b_blocks(count, whole);
     let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
     let program = &kernels.prefill.start_layer;
     program.start_layer(
         stream,
         &*kernels.one(blocks, 128, |shape| program.prepare_start_layer(shape))?,
-        &*stream.read(&rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
-        &*stream.read(&rows.weighed, own.start * 4..own.end * 4)?,
+        &*stream.read(&rows.streams, stream_own.start * 4 * HIDDEN..stream_own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.weighed, stream_own.start * 4..stream_own.end * 4)?,
         &*stream.read(&rows.next, split_range)?.of()?,
         &*stream.read(&mix.scale, ..)?,
         &*stream.read(&mix.base, ..)?,
         &*stream.read(&mix.norm, ..)?.of()?,
-        &mut *stream.write(&mut rows.next_weighed, own.start * 4..own.end * 4)?,
+        &mut *stream.write(&mut rows.next_weighed, stream_own.start * 4..stream_own.end * 4)?,
         &mut *stream.write(&mut rows.shares, attn_shares)?,
         &mut *stream.write(&mut rows.crossed, attn_crossed)?,
         &mut *stream.write(&mut rows.shared, scratch)?.of()?,
-        &mut *stream.write(&mut rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
-        &mut *stream.write(&mut rows.codes, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
-        &mut *stream.write(&mut rows.scales, own.start * (HIDDEN / SCALED)..own.end * (HIDDEN / SCALED))?.of()?,
+        &mut *stream.write(&mut rows.input, pass_own.start * HIDDEN..pass_own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.codes, pass_own.start * HIDDEN..pass_own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.scales, pass_own.start * (HIDDEN / SCALED)..pass_own.end * (HIDDEN / SCALED))?.of()?,
         &mut *stream.nothing_mut()?,
         0,
         count as u32,
@@ -1031,8 +1454,32 @@ fn p21b_between_halves(
     attended: std::ops::Range<usize>, split_range: std::ops::Range<usize>, attn_shares: std::ops::Range<usize>,
     ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>, ffn_crossed: std::ops::Range<usize>,
 ) -> Result<()> {
+    p21b_between_halves_at(
+        on,
+        mix,
+        rows,
+        own.clone(),
+        own,
+        attended,
+        split_range,
+        attn_shares,
+        ffn_shares,
+        attn_crossed,
+        ffn_crossed,
+    )
+}
+
+/// Like `p21b_between_halves`, separating `stream_own` (`streams`/`weighed`/`next_weighed`) from `pass_own` (`input`).
+#[allow(clippy::too_many_arguments)]
+fn p21b_between_halves_at(
+    on: On<'_>, mix: &crate::weights::Mix, rows: &mut Rows, stream_own: std::ops::Range<usize>,
+    pass_own: std::ops::Range<usize>, attended: std::ops::Range<usize>, split_range: std::ops::Range<usize>,
+    attn_shares: std::ops::Range<usize>, ffn_shares: std::ops::Range<usize>, attn_crossed: std::ops::Range<usize>,
+    ffn_crossed: std::ops::Range<usize>,
+) -> Result<()> {
     let On { kernels, stream, .. } = on;
-    let count = own.len();
+    let count = pass_own.len();
+    check!(stream_own.len() == count, "p21b_between_halves_at len mismatch: {} != {count}", stream_own.len());
     let blocks = p21b_blocks(count, true);
     let scratch = 0..blocks * 16 * HIDDEN * size_of::<u16>();
     let ([], [mut shares, mut second_shares]) = stream.parts(&mut rows.shares, [], [attn_shares, ffn_shares])?;
@@ -1041,21 +1488,21 @@ fn p21b_between_halves(
     program.between_halves(
         stream,
         &*kernels.one(blocks, 128, |shape| program.prepare_between_halves(shape))?,
-        &*stream.read(&rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+        &*stream.read(&rows.streams, stream_own.start * 4 * HIDDEN..stream_own.end * 4 * HIDDEN)?.of()?,
         &*stream.read(&rows.next, attended)?.of()?,
         &mut *shares,
         &mut *crossed,
-        &*stream.read(&rows.next_weighed, own.start * 4..own.end * 4)?,
+        &*stream.read(&rows.next_weighed, stream_own.start * 4..stream_own.end * 4)?,
         &*stream.read(&rows.next, split_range)?.of()?,
         &*stream.read(&mix.scale, ..)?,
         &*stream.read(&mix.base, ..)?,
         &*stream.read(&mix.norm, ..)?.of()?,
         &mut *stream.nothing_mut()?,
-        &mut *stream.write(&mut rows.weighed, own.start * 4..own.end * 4)?,
+        &mut *stream.write(&mut rows.weighed, stream_own.start * 4..stream_own.end * 4)?,
         &mut *second_shares,
         &mut *second_crossed,
         &mut *stream.write(&mut rows.shared, scratch)?.of()?,
-        &mut *stream.write(&mut rows.input, own.start * HIDDEN..own.end * HIDDEN)?.of()?,
+        &mut *stream.write(&mut rows.input, pass_own.start * HIDDEN..pass_own.end * HIDDEN)?.of()?,
         &mut *stream.nothing_mut()?,
         &mut *stream.nothing_mut()?,
         &mut *stream.nothing_mut()?,

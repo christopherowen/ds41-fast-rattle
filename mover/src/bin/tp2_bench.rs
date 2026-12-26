@@ -301,9 +301,10 @@ impl Args {
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
         if (eval_suite || speedbench_30) && spec_k == 0 {
-            // Default to `LONG_DRAFT_DEPTH = 7` ceiling so Candidate-90 `batch_gated_draft_depth`
-            // runs `K = 5` normally and promotes to `K = 7` on `>= 2` consecutive full accepts (`C <= 2`).
-            spec_k = mover_exec::spec::LONG_DRAFT_DEPTH;
+            // Default to `MAX_SPEC_K = 8` (`1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots) so
+            // `C=1` hot code/structured streaks promote `5 -> 7 -> 8`, post-DSpark `sam_chain` fills
+            // up to 8 drafts, and zero-GPU skips can propose up to 8 tokens cleanly.
+            spec_k = mover_exec::spec::MAX_SPEC_K;
         }
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
@@ -1073,7 +1074,7 @@ fn run() -> Result<()> {
                     if !pld.is_empty() || args.spec_mode == SpecMode::Pld {
                         drafts = pld;
                     } else {
-                        let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
+                        let capped = max_k.min(mover_exec::spec::MAX_SPEC_K);
                         let d_k = if args.fixed_k {
                             capped
                         } else {
@@ -1429,11 +1430,16 @@ fn run() -> Result<()> {
                     slot_drafts[pos_in_batch] = corpus_skip;
                     continue;
                 }
-                // Default (`!fixed_k`): live `DYNAMIC_K` + Candidate-90 batch-gated depth (`5 <-> 7`)
-                // capped by confidence-gated `early_stop_draft_depth` so low-survival prose steps
-                // skip GPU Markov rollout steps that `dead_rows` would immediately prune.
+                // Default (`!fixed_k`): live `DYNAMIC_K` + `C=1` `5 -> 7 -> 8` (`Slots::UNSURE = 9`)
+                // streak promotion capped by confidence-gated `early_stop_draft_depth` so low-survival
+                // prose steps skip GPU Markov rollout steps that `dead_rows` would immediately prune.
                 // `--fixed-k`: bypasses governor/early-stop for clean fixed `K=3`/`4`/`5` A/B sweeps.
-                let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
+                let depth_cap = if active_c == 1 {
+                    mover_exec::spec::MAX_SPEC_K
+                } else {
+                    mover_exec::spec::LONG_DRAFT_DEPTH
+                };
+                let capped = max_k.min(depth_cap);
                 let d_k = if case_fixed_k {
                     capped
                 } else {

@@ -251,6 +251,17 @@ impl Engram {
         &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
         of: Range<usize>,
     ) -> Result<()> {
+        self.add_with_stream_delta(on, layer, weights, images, rows, of, 0)
+    }
+
+    /// Like `add`, shifting the destination row range inside `rows.streams` by `stream_delta` rows
+    /// (`0` for standard prefill, `(1 - rank) * sp_own_len - (rows0 + rank * sp_own_len)` for zero-VRAM
+    /// TP2 2×16K Layer-Major Chunk 1 living in the idle peer half of `rows.streams`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_with_stream_delta<E>(
+        &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
+        of: Range<usize>, stream_delta: isize,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let engram = engram_of(weights, layer)?;
         let many = self.many.as_ref().ok_or_else(|| Error::new("a prompt goes on that hasn't begun"))?;
@@ -284,11 +295,15 @@ impl Engram {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
                 multiply(on, &mut rows.large, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
+            let dst_start = own.start.checked_add_signed(stream_delta).ok_or_else(|| {
+                Error::new(format!("engram stream_delta {stream_delta} underflowed own.start {}", own.start))
+            })?;
+            let dst_end = dst_start + own.len();
             let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
-                &mut *stream.write(&mut rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+                &mut *stream.write(&mut rows.streams, dst_start * 4 * HIDDEN..dst_end * 4 * HIDDEN)?.of()?,
                 &*stream.read(&rows.shared, ..unlike * MADE * size_of::<u16>())?.of()?,
                 &*stream.read(&engram.query, ..)?.of()?,
                 &*stream.read(&engram.key, ..)?.of()?,
