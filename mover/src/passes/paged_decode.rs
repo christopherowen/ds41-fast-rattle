@@ -432,7 +432,7 @@ impl PagedPrefill {
         }
 
         let all_resident_hit = resident.all_resident();
-        resident.before_pass_layers(rows0 as u32, false, false, halves1.len())?;
+        resident.before_prefill(rows0 as u32, &halves1)?;
 
         // Embed ONLY each chunk's `sp_own` rows directly into disjoint halves of `rows.streams`
         // (`0 MiB` extra `streams` VRAM, `0` copies!).
@@ -764,7 +764,7 @@ impl PagedPrefill {
         };
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
-        resident.before_pass_layers(rows_count as u32, false, false, halves.len())?;
+        resident.before_prefill(rows_count as u32, &halves)?;
         // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
         // uses in-place `rt_mhc_p21b_128t_kernel` (`start_layer` / `between_halves` / `end_layer` /
         // `update_twice`) + 3-stage warp-specialized TMA `tiles::sum_kept`, reusing `rows.next` as

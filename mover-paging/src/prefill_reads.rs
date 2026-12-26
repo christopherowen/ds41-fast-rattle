@@ -3,6 +3,18 @@
 use crate::{BITMAP_WORDS, EXPERTS};
 use std::sync::OnceLock;
 
+/// Short prompts and short CED tails must wait for routing before any SSD read.
+pub const fn routed_only(tp2_prefill: bool, kept: usize) -> bool {
+    tp2_prefill && kept < 512
+}
+
+/// CED only shrinks the retained rows. A shortened tail must not inherit the
+/// speculation policy of the original 16K chunk.
+pub fn speculative_layers(tp2_prefill: bool, kept: impl Iterator<Item = usize>) -> usize {
+    kept.take_while(|&rows| !routed_only(tp2_prefill, rows))
+        .count()
+}
+
 #[derive(Default)]
 pub struct PrefillRoutes(OnceLock<[u64; BITMAP_WORDS]>);
 
@@ -40,6 +52,20 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_short_prompt_or_trimmed_tail_starts_a_speculative_read() {
+        for n in [1, 32, 48, 49, 95, 96, 128, 152, 511, 512, 4096, 16384] {
+            assert_eq!(
+                speculative_layers(true, [n; 40].into_iter()),
+                if n < 512 { 0 } else { 40 }
+            );
+            assert!(!routed_only(false, n));
+        }
+        let kept = [16384, 2414, 636, 509, 382, 255, 128, 1];
+        assert_eq!(speculative_layers(true, kept.into_iter()), 3);
+        assert_eq!(speculative_layers(false, kept.into_iter()), kept.len());
+    }
 
     #[test]
     fn publication_at_every_boundary_preserves_bank_indices_and_exact_demand() {

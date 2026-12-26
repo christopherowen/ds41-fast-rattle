@@ -31,7 +31,7 @@ use mover_paging::budget::{
     compute_layer_caps_for_total_slots, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
-use mover_paging::prefill_reads::PrefillRoutes;
+use mover_paging::prefill_reads::{PrefillRoutes, routed_only, speculative_layers};
 use mover_paging::read_prefix::{ReadPrefix, plane_prefix_skip};
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
@@ -1563,6 +1563,23 @@ impl PrefillStreamWorker {
         }
     }
 
+    /// Short prefill layers have no speculative job. Reuse the worker's aligned
+    /// bank and uring queue, submitting only the cold IDs from the completed CSR.
+    fn read_routed(&mut self, layer: usize, cold_ids: &[u32]) -> Result<()> {
+        check!(layer >= self.plan.len(), "routed layer {layer} overlaps speculative plan");
+        if self.in_flight_layer.is_some() {
+            self.drain();
+        }
+        let bank = self.bank.take().unwrap_or_else(|| PrefillStreamBank::new(Some(Arc::clone(&self.ctx)), self.w_bytes));
+        let tx = self.tx.as_ref().ok_or_else(|| Error::new("prefill worker stopped"))?;
+        self.cancel.store(false, Ordering::Release);
+        self.routes = None;
+        tx.send(PrefillJob::Read { layer, cold_ids: cold_ids.to_vec(), bank, routes: None })
+            .map_err(|_| Error::new("prefill worker exited during routed read"))?;
+        self.in_flight_layer = Some(layer);
+        Ok(())
+    }
+
     /// Consume the routed bank. Short passes without route pruning can cancel speculation
     /// and repair the missing IDs on demand. A spare bank starts the next layer immediately.
     fn take_layer(&mut self, layer: usize, cancel_spec: bool) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
@@ -2752,6 +2769,7 @@ pub(super) struct Paged {
     prefill_delta_scratch: Vec<Vec<u8>>,
     /// Background zero-alloc `O_DIRECT` next-layer cold prefetcher (`DS41_PREFILL_STREAM=1`).
     prefill_stream: Option<PrefillStreamWorker>,
+    tp2_prefill: bool,
     /// Event recorded right after prefill cold-expert uploads (`replace_slots`/`put_merged`) so
     /// layer `L` GPU MoE launches IMMEDIATELY without `stream.finish()`, and host waits ONLY on
     /// `upload_done` before returning `PrefillStreamBank` to `PrefillStreamWorker` for layer `L+1`!
@@ -3001,13 +3019,22 @@ impl PagedResident {
     /// split/sliced), activates `WS_LOAN` (`+384` free resident experts from idle `staging`) on
     /// decode passes (`rows <= DOORBELL_MAX_ROWS`), drains any prior doorbell pass, and resets stats.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
+        self.experts.few.tp2_prefill = false;
         self.before_pass_layers(rows, split, sliced, LAYERS)
+    }
+
+    /// Pass kind is explicit: a short prompt must reclaim WS_LOAN just like a long one.
+    pub fn before_prefill(&mut self, rows: u32, halves: &[Halves]) -> Result<()> {
+        let tp2 = self.experts.few.world_size == 2;
+        self.experts.few.tp2_prefill = tp2;
+        let limit = speculative_layers(tp2, halves.iter().map(|h| h.kept()));
+        self.before_pass_layers(rows, false, false, limit)
     }
 
     /// Same as `before_pass` with an explicit `layer_limit` (`TRIMS = 20` on non-final prefill
     /// chunks, `LAYERS = 40` on final chunks) so `DS41_PREFILL_STREAM=1` never wastes NVMe I/O
     /// prefetching skipped layers `layer_limit..LAYERS`!
-    pub fn before_pass_layers(&mut self, rows: u32, split: bool, sliced: bool, layer_limit: usize) -> Result<()> {
+    fn before_pass_layers(&mut self, rows: u32, split: bool, sliced: bool, layer_limit: usize) -> Result<()> {
         self.experts.few.staged_cache = None;
         self.experts.few.pending_seed = None;
         if let Some(proxy) = &self.experts.few.proxy {
@@ -3038,7 +3065,7 @@ impl PagedResident {
                 }
                 device.settle()?;
             }
-            let is_decode_pass = !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
+            let is_decode_pass = !self.experts.few.tp2_prefill && !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
             // For `C = 1..=5` (`rows <= 32`), `rows * 6 <= 192 <= min_cap`, so ALL `stage_slots` (384)
             // go to permanent `WS_LOAN`. For `C = 6..=8` (`33..=48` rows), reserve `128` disjoint
             // transient overflow slots (`staging[256..384]`) so `min_eff_cap + 128 >= 326 >= 288`
@@ -3369,6 +3396,7 @@ impl Experts<Paged> {
                 tma_cache: Vec::new(),
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream: None,
+                tp2_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 staged_cache: None,
                 pending_seed: None,
@@ -3565,6 +3593,7 @@ impl Experts<Paged> {
                 tma_cache,
                 prefill_delta_scratch: Vec::new(),
                 prefill_stream,
+                tp2_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 staged_cache: None,
                 pending_seed: None,
@@ -3682,7 +3711,9 @@ impl Experts<Paged> {
             None => (false, false, false),
         };
         let gpu_hit_fast_path = all_resident_hit || is_all_resident_mode;
+        let short_prefill = routed_only(self.few.tp2_prefill, count);
         let use_doorbell = !gpu_hit_fast_path
+            && !short_prefill
             && count <= DOORBELL_MAX_ROWS
             && materialized
             && layer < self.few.resident_layers.len()
@@ -3819,7 +3850,25 @@ impl Experts<Paged> {
                                 .set_host_addresses(g.host_addrs[layer][plane].clone());
                         }
                     }
-                    let plan = g.offload.plan_in_place_promotions(layer, &active)?;
+                    let plan = if short_prefill && materialized {
+                        // A prompt may touch hundreds of experts only once. Keep the decode
+                        // directory, frequency counters and victim order completely unchanged.
+                        check!(!loan_active, "prefill staging aliases a live workspace loan");
+                        let mut hits = 0;
+                        for &eid in &active {
+                            check!((eid as usize) < EXPERTS, "invalid routed expert {eid}");
+                            hits += u32::from(g.offload.is_resident(layer, eid as u16));
+                        }
+                        let misses = active.len() as u32 - hits;
+                        let tel = PagingTelemetry::from_counts(hits, misses);
+                        if misses == 0 {
+                            PromotionPlan::AllResidentHit(tel)
+                        } else {
+                            PromotionPlan::StagingFallback(tel)
+                        }
+                    } else {
+                        g.offload.plan_in_place_promotions(layer, &active)?
+                    };
                     let lm = if g.offload.is_loan_active() && g.offload.loaned_caps()[layer] > 0 {
                         Some((g.offload.loan_offsets()[layer], g.offload.loaned_caps()[layer] as usize))
                     } else {
@@ -4317,6 +4366,10 @@ impl Experts<Paged> {
                         }
 
                         let streamed = match &mut self.few.prefill_stream {
+                            Some(pf) if short_prefill => {
+                                pf.read_routed(layer, &cold_ids)?;
+                                pf.take_layer(layer, false)?
+                            }
                             Some(pf) => pf.take_layer(layer, count < 96)?,
                             None => None,
                         };
@@ -4417,7 +4470,7 @@ impl Experts<Paged> {
                                 slot_of: cold_staging_slot,
                                 used_slots: cold_ids.len(),
                             });
-                            if prefill_seed_enabled_env() && !cold_ids.is_empty() && self.few.shared.is_some() {
+                            if !short_prefill && prefill_seed_enabled_env() && !cold_ids.is_empty() && self.few.shared.is_some() {
                                 self.few.pending_seed = Some(PendingPrefillSeed {
                                     layer,
                                     active_counts: active_counts.clone(),
@@ -4564,9 +4617,9 @@ impl Experts<Paged> {
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
                         {
-                            // Train `MultiHopPrefetcher` on prefill layer transitions so decode step 1
-                            // starts with warm L -> L+1, L -> L+2, and L -> L+3 edges immediately!
-                            let _ = g.plan_lookahead(layer, &active, &cold_ids);
+                            if !short_prefill {
+                                let _ = g.plan_lookahead(layer, &active, &cold_ids);
+                            }
                         }
                         self.few.atomic_stats.staging_fallback_layers.fetch_add(1, Ordering::Relaxed);
                         self.few.atomic_stats.hot_experts.fetch_add(tel.layer_hits, Ordering::Relaxed);
