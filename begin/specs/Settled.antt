@@ -18,17 +18,20 @@ No_map [] = ⊤
 No_map (Order.Map _ ∷ _) = ⊥
 No_map (_ ∷ rest) = No_map rest
 
+-- These orders lead from this world to one that is as it should be.
+abbrev pub Leads : (World → Type 0) → List Order → World → Type 0
+Leads Good orders now = (last : World) × Told orders now last × Good last
+
+-- `stage` agrees with the mover now.
+abbrev pub Plain : (World → Type 0) → Stage → List Order → Type 0
+Plain Good stage orders = (now : World) × Agrees now stage × (last : World) × Told orders now last × Good last
+
 -- `stage` may be about to agree, and not agree yet: a mask has gone out and the choice hasn't, or a turn has run and nobody
 -- has said what stays of it. So `first` has the orders that have to go out before it does. If it takes them all, it agrees.
-pub record Settled (stage : Stage) (orders : List Order) (last : World) : Type 0 where
+-- If it doesn't, the engine stops with an error, and no order goes out any more.
+pub record Settled (Good : World → Type 0) (stage : Stage) (orders : List Order) : Type 0 where
   pub first : List Order
   pub rest : List Order
-  pub now : World
   pub are : orders ≡ first ++ rest
   pub no_map : No_map first
-  pub agrees : (next : Stage) → each give first (some stage) ≡ some next → Agrees now next
-  pub told : Told rest now last
-
--- It agrees already.
-abbrev pub Plain : Stage → List Order → World → Type 0
-Plain stage orders last = (now : World) × Agrees now stage × Told orders now last
+  pub then : (next : Stage) → each give first (some stage) ≡ some next → Plain Good next rest

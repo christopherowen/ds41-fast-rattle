@@ -7,146 +7,174 @@ from Rattle.begin.specs.Lemmas.Runs use cuts-agree, first-step, if-some
 from Rattle.begin.specs.Lemmas.Told use gets-agrees, neutral-agrees, told-both, told-none
 from Rattle.begin.specs.Mover use May, World, admitted, does
 from Rattle.begin.specs.Runs use shorter
-from Rattle.begin.specs.Settled use No_map, Plain, Settled
+from Rattle.begin.specs.Settled use Leads, No_map, Plain, Settled
 from Rattle.begin.specs.Told use Told
 from Rattle.orders.types use Order
 from Rattle.stage.specs use all_below, each, give, may_choose, used
 from Rattle.stage.types use Stage
 from native.List use length
 from std.Bool use ◌&&◌
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Option use Option, some
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 same-stage : {one other : Stage} → some one ≡ some other → one ≡ other
-same-stage {one} {other} same = grind only same
+same-stage same = grind only same
 
-pub settled-from : {stage : Stage} {orders : List Order} {now last : World} → Agrees now stage → Told orders now last
-    → Settled stage orders last
-settled-from {orders = orders} {now = now} agrees told = record {
+pub settled-from : {Good : World → Type 0} {stage : Stage} {orders : List Order} → Plain Good stage orders
+    → Settled Good stage orders
+settled-from {Good} {stage} {orders} plain = record {
   first = [];
   rest = orders;
-  now = now;
   are = refl;
   no_map = _;
-  agrees = λ _ is. subst (Agrees now) (same-stage is) agrees;
-  told = told;
+  then = λ _ is. subst (λ stage. Plain Good stage orders) (same-stage is) plain;
 }
 
 -- Nothing waits, so both agree.
-pub settled-now : {stage : Stage} {last : World} → Settled stage [] last → Agrees last stage
-settled-now {stage} {last} settled = on settled.first settled.rest settled.are settled.agrees settled.told
+pub settled-now : {Good : World → Type 0} {stage : Stage} → Settled Good stage [] → (now : World) × Agrees now stage × Good now
+settled-now {Good} {stage} settled = on settled.first settled.rest settled.are settled.then
   where
     on : (first rest : List Order) → [] ≡ first ++ rest
-        → ((next : Stage) → each give first (some stage) ≡ some next → Agrees settled.now next) → Told rest settled.now last
-        → Agrees last stage
-    on [] rest none agrees told = subst (λ world. Agrees world stage) (sym (told-none told (sym none))) (agrees stage refl)
-    on (_ ∷ _) _ never _ _ = absurd (grind only never)
+        → ((next : Stage) → each give first (some stage) ≡ some next → Plain Good next rest)
+        → (now : World) × Agrees now stage × Good now
+    on [] rest none then =
+        let (now, agrees, last, told, good) = then stage refl in
+        (now, agrees, subst Good (told-none told (sym none)) good)
+    on (_ ∷ _) _ never _ = absurd (grind only never)
 
-pub settled-more : {stage : Stage} {orders : List Order} {middle last : World} (more : List Order)
-    → Settled stage orders middle → Told more middle last → Settled stage (orders ++ more) last
-settled-more more settled told = record {
+-- More orders wait then, and they lead on.
+pub settled-more : {Good Better : World → Type 0} {stage : Stage} {orders : List Order} (more : List Order)
+    → ((world : World) → Good world → Leads Better more world) → Settled Good stage orders → Settled Better stage (orders ++ more)
+settled-more more leads settled = record {
   first = settled.first;
   rest = settled.rest ++ more;
-  now = settled.now;
   are = ap (◌++ more) settled.are ∙ append_assoc settled.first settled.rest more;
   no_map = settled.no_map;
-  agrees = settled.agrees;
-  told = told-both settled.told told;
+  then = λ next taken.
+    let (now, agrees, middle, told, good) = settled.then next taken in
+    let (last, later, better) = leads middle good in
+    (now, agrees, last, told-both told later, better);
 }
 
-told-first : {orders : List Order} {now last : World} {stage next : Stage} (order : Order) (rest : List Order)
-    → Told orders now last → orders ≡ order ∷ rest → Agrees now stage → give order stage ≡ some next → Settled next rest last
-told-first order rest Told.nothing_more never _ _ = absurd (grind only never)
-told-first {last = last} {next = next} order rest (Told.neutral {rest = more} one same later) are agrees given =
+pub settled-as : {Good Better : World → Type 0} {stage : Stage} {orders : List Order} → ((world : World) → Good world → Better world)
+    → Settled Good stage orders → Settled Better stage orders
+settled-as better settled = record {
+  first = settled.first; rest = settled.rest; are = settled.are; no_map = settled.no_map;
+  then = λ next taken.
+    let (now, agrees, last, told, good) = settled.then next taken in
+    (now, agrees, last, told, better last good);
+}
+
+-- This order changes nothing in `stage`, so it may go before all others.
+pub settled-before : {Good : World → Type 0} {stage : Stage} {orders : List Order} (order : Order) → No_map [ order ]
+    → ((next : Stage) → give order stage ≡ some next → next ≡ stage) → Settled Good stage orders → Settled Good stage (order ∷ orders)
+settled-before {Good} {stage} order no_map same settled = record {
+  first = order ∷ settled.first;
+  rest = settled.rest;
+  are = ap (order ∷◌) settled.are;
+  no_map = both order settled.first no_map settled.no_map;
+  then = λ next taken.
+    let (middle, given, others) = first-step give order settled.first stage next taken in
+    settled.then next (subst (λ stage. each give settled.first (some stage) ≡ some next) (same middle given) others);
+}
+  where
+    both : (order : Order) (rest : List Order) → No_map [ order ] → No_map rest → No_map (order ∷ rest)
+    both (Order.Map _) _ never _ = absurd never
+    both _ _ _ none = none
+
+told-first : {Good : World → Type 0} {orders : List Order} {now last : World} {stage next : Stage} (order : Order) (rest : List Order)
+    → Told orders now last → Good last → orders ≡ order ∷ rest → Agrees now stage → give order stage ≡ some next
+    → Settled Good next rest
+told-first order rest Told.nothing_more _ never _ _ = absurd (grind only never)
+told-first {Good} {last = last} {next = next} order rest (Told.neutral {rest = more} one same later) good are agrees given =
     let (is, others) : (one ≡ order) × (more ≡ rest) = grind only are in
-    subst (λ rest. Settled next rest last) others
-      (settled-from (neutral-agrees one same (ap (λ order. give order _) is ∙ given) agrees) later)
-told-first {last = last} {stage = stage} {next = next} order rest (Told.obeyed {rest = more} one may later) are agrees given =
+    subst (Settled Good next) others
+      (settled-from (_, neutral-agrees one same (ap (λ order. give order _) is ∙ given) agrees, last, later, good))
+told-first {Good} {last = last} {stage = stage} {next = next} order rest (Told.obeyed {rest = more} one may later) good are agrees
+    given =
     let (is, others) : (one ≡ order) × (more ≡ rest) = grind only are in
     let (taken, same, now) = one-taken one {stage = stage} may agrees in
-    subst (λ rest. Settled next rest last) others
-      (settled-from (subst (Agrees _) (same-stage (sym same ∙ ap (λ order. give order stage) is ∙ given)) now) later)
-told-first {now = now} {last = last} {stage = stage} {next = next} order rest (Told.masked {rest = more} rows words slots later) are
-    agrees given =
+    subst (Settled Good next) others
+      (settled-from (_, subst (Agrees _) (same-stage (sym same ∙ ap (λ order. give order stage) is ∙ given)) now, last, later, good))
+told-first {Good} {now = now} {last = last} {stage = stage} {next = next} order rest
+    (Told.masked {rest = more} rows words slots later) good are agrees given =
     let (is, others) : (Order.Mask rows words ≡ order) × (Order.Choose slots ∷ more ≡ rest) = grind only are in
     let ready : Stage = record (used stage) { masked = rows } in
     let has : ready ≡ next = same-stage (ap (λ order. give order stage) is ∙ given) in
-    subst (λ rest. Settled next rest last) others (subst (λ stage. Settled stage (Order.Choose slots ∷ more) last) has (record {
+    subst (Settled Good next) others (subst (λ stage. Settled Good stage (Order.Choose slots ∷ more)) has (record {
       first = [ Order.Choose slots ];
       rest = more;
-      now = now;
       are = refl;
       no_map = _;
-      agrees = λ after chosen.
+      then = λ after chosen.
         let (then, given, done) = first-step give (Order.Choose slots) [] ready after chosen in
         let (_, made) = if-some (may_choose ready slots && all_below (length slots) rows) given in
-        subst (Agrees _) (made ∙ same-stage done) (used-agrees agrees);
-      told = later;
+        (now, subst (Agrees now) (made ∙ same-stage done) (used-agrees agrees), last, later, good);
     }))
-told-first {now = now} {last = last} {stage = stage} {next = next} order rest (Told.shortened {rest = more} cuts well later) are
-    agrees given =
+told-first {Good} {now = now} {last = last} {stage = stage} {next = next} order rest
+    (Told.shortened {rest = more} cuts well later) good are agrees given =
     let (is, others) : (Order.Shorten cuts ≡ order) × (more ≡ rest) = grind only are in
-    subst (λ rest. Settled next rest last) others
-      (settled-from (cuts-agree cuts {world = now} {stage = used stage} {last = next} (ap (λ order. give order stage) is ∙ given) well
-        (used-agrees agrees)) later)
-told-first {now = now} {stage = stage} {next = next} order rest (Told.gets start slot salt later) are agrees given =
-    told-first {now = admitted start slot salt now} {stage = stage} {next = next} order rest later are
+    subst (Settled Good next) others
+      (settled-from (shorter cuts now, cuts-agree cuts {world = now} {stage = used stage} {last = next}
+        (ap (λ order. give order stage) is ∙ given) well (used-agrees agrees), last, later, good))
+told-first {Good} {now = now} {stage = stage} {next = next} order rest (Told.gets start slot salt later) good are agrees given =
+    told-first {Good = Good} {now = admitted start slot salt now} {stage = stage} {next = next} order rest later good are
       (gets-agrees start slot salt {world = now} {stage = stage} agrees) given
 
-pub settled-tells : {stage next : Stage} {last : World} (order : Order) (rest : List Order) → Settled stage (order ∷ rest) last
-    → give order stage ≡ some next → Settled next rest last
-settled-tells {stage} {next} {last} order rest settled given =
-    on settled.first settled.rest settled.are settled.no_map settled.agrees settled.told
+pub settled-tells : {Good : World → Type 0} {stage next : Stage} (order : Order) (rest : List Order)
+    → Settled Good stage (order ∷ rest) → give order stage ≡ some next → Settled Good next rest
+settled-tells {Good} {stage} {next} order rest settled given =
+    on settled.first settled.rest settled.are settled.no_map settled.then
   where
     without : (one : Order) (more : List Order) → No_map (one ∷ more) → No_map more
     without (Order.Map _) _ never = absurd never
     without _ _ none = none
 
     on : (first others : List Order) → order ∷ rest ≡ first ++ others → No_map first
-        → ((next : Stage) → each give first (some stage) ≡ some next → Agrees settled.now next) → Told others settled.now last
-        → Settled next rest last
-    on [] others are _ agrees told = told-first order rest told (sym are) (agrees stage refl) given
-    on (one ∷ more) others are none agrees told =
+        → ((next : Stage) → each give first (some stage) ≡ some next → Plain Good next others) → Settled Good next rest
+    on [] others are _ then =
+        let (_, agrees, last, told, good) = then stage refl in
+        told-first {Good = Good} order rest told good (sym are) agrees given
+    on (one ∷ more) others are none then =
         let (is, same) : (order ≡ one) × (rest ≡ more ++ others) = grind only are in
         record {
           first = more;
           rest = others;
-          now = settled.now;
           are = same;
           no_map = without one more none;
-          agrees = λ after taken.
-            agrees after (ap (each give more) (ap (λ order. give order stage) (sym is) ∙ given) ∙ taken);
-          told = told;
+          then = λ after taken.
+            then after (ap (each give more) (ap (λ order. give order stage) (sym is) ∙ given) ∙ taken);
         }
 
-map-first : {orders : List Order} {now last : World} {stage next : Stage} (slabs : List ℕ) (rest : List Order)
-    → Told orders now last → orders ≡ Order.Map slabs ∷ rest → Agrees now stage → give (Order.Map slabs) stage ≡ some next
-    → Plain next rest last
-map-first slabs rest Told.nothing_more never _ _ = absurd (grind only never)
-map-first {last = last} {next = next} slabs rest (Told.neutral {rest = more} {before = now} one same later) are agrees given =
+map-first : {Good : World → Type 0} {orders : List Order} {now last : World} {stage next : Stage} (slabs : List ℕ)
+    (rest : List Order) → Told orders now last → Good last → orders ≡ Order.Map slabs ∷ rest → Agrees now stage
+    → give (Order.Map slabs) stage ≡ some next → Plain Good next rest
+map-first slabs rest Told.nothing_more _ never _ _ = absurd (grind only never)
+map-first {last = last} slabs rest (Told.neutral {rest = more} {before = now} one same later) good are agrees given =
     let (is, others) : (one ≡ Order.Map slabs) × (more ≡ rest) = grind only are in
-    (now, neutral-agrees one same (ap (λ order. give order _) is ∙ given) agrees,
-      subst (λ rest. Told rest now last) others later)
-map-first {now = now} slabs rest (Told.obeyed one may _) are _ _ =
+    (now, neutral-agrees one same (ap (λ order. give order _) is ∙ given) agrees, last,
+      subst (λ rest. Told rest now last) others later, good)
+map-first {now = now} slabs rest (Told.obeyed one may _) _ are _ _ =
     let is : one ≡ Order.Map slabs = grind only are in
     absurd (subst (λ order. May order now) is may)
-map-first slabs rest (Told.masked _ _ _ _) never _ _ = absurd (grind only never)
-map-first slabs rest (Told.shortened _ _ _) never _ _ = absurd (grind only never)
-map-first {now = now} {stage = stage} {next = next} slabs rest (Told.gets start slot salt later) are agrees given =
-    map-first {now = admitted start slot salt now} {stage = stage} {next = next} slabs rest later are
+map-first slabs rest (Told.masked _ _ _ _) _ never _ _ = absurd (grind only never)
+map-first slabs rest (Told.shortened _ _ _) _ never _ _ = absurd (grind only never)
+map-first {Good} {now = now} {stage = stage} {next = next} slabs rest (Told.gets start slot salt later) good are agrees given =
+    map-first {Good = Good} {now = admitted start slot salt now} {stage = stage} {next = next} slabs rest later good are
       (gets-agrees start slot salt {world = now} {stage = stage} agrees) given
 
 -- An order for memory changes nothing that both have to agree on, so they agreed before it.
-pub settled-map : {stage next : Stage} {last : World} (slabs : List ℕ) (rest : List Order)
-    → Settled stage (Order.Map slabs ∷ rest) last → give (Order.Map slabs) stage ≡ some next → Plain next rest last
-settled-map {stage} {next} {last} slabs rest settled given =
-    on settled.first settled.rest settled.are settled.no_map settled.agrees settled.told
+pub settled-map : {Good : World → Type 0} {stage next : Stage} (slabs : List ℕ) (rest : List Order)
+    → Settled Good stage (Order.Map slabs ∷ rest) → give (Order.Map slabs) stage ≡ some next → Plain Good next rest
+settled-map {Good} {stage} {next} slabs rest settled given =
+    on settled.first settled.rest settled.are settled.no_map settled.then
   where
     on : (first others : List Order) → Order.Map slabs ∷ rest ≡ first ++ others → No_map first
-        → ((next : Stage) → each give first (some stage) ≡ some next → Agrees settled.now next) → Told others settled.now last
-        → Plain next rest last
-    on [] others are _ agrees told = map-first slabs rest told (sym are) (agrees stage refl) given
-    on (one ∷ more) _ are none _ _ =
+        → ((next : Stage) → each give first (some stage) ≡ some next → Plain Good next others) → Plain Good next rest
+    on [] others are _ then =
+        let (_, agrees, last, told, good) = then stage refl in
+        map-first {Good = Good} slabs rest told good (sym are) agrees given
+    on (one ∷ more) _ are none _ =
         let is : one ≡ Order.Map slabs = grind only are in
         absurd (subst (λ one. No_map (one ∷ more)) is none)
