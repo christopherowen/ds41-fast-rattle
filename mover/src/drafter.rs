@@ -1012,12 +1012,12 @@ impl PldSpecController {
     fn observe_renewal_and_oco(
         &mut self,
         emitted_tokens: usize,
-        accepted_drafts: usize,
+        primary_hits: usize,
         verify_rows: u32,
         telemetry: mover_exec::PagingTelemetry,
     ) {
         if !self.last_draft_qs_q16.is_empty() {
-            self.oco.observe_outcome(&self.last_draft_qs_q16, accepted_drafts);
+            self.oco.observe_outcome(&self.last_draft_qs_q16, primary_hits);
             self.last_draft_qs_q16.clear();
         }
         let dk_cfg = self.governor.config();
@@ -1445,23 +1445,21 @@ impl PldSpecController {
         let outcome = mover_exec::tree::verify_multi_fork_greedy(tree, target_winners, eos, max_left);
         let proposed = tree.primary.len() as u32;
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
-        let (attempts, hits) = match neural {
-            Some(n) => {
-                let n = n.min(tree.primary.len());
-                let matched = outcome
-                    .winning_branch
-                    .map_or(outcome.accepted_drafts, |b| tree.branches[b].fork_at);
-                (n, n.min(matched))
-            }
-            None => (tree.primary.len(), outcome.accepted_drafts),
-        };
-        self.observe_depth(telemetry, attempts as u32, hits as u32);
+        // The saved confidences describe the primary only. A winning sibling
+        // proves a miss at the fork, and says nothing about later primary rows.
+        let attempts = neural.unwrap_or(tree.primary.len()).min(tree.primary.len());
+        let primary_hits = outcome
+            .winning_branch
+            .map_or(outcome.accepted_drafts, |b| tree.branches[b].fork_at)
+            .min(attempts);
+        let depth_hits = if neural.is_some() { primary_hits } else { outcome.accepted_drafts };
+        self.observe_depth(telemetry, attempts as u32, depth_hits as u32);
         if tree.has_forks() {
             self.alt_gov.observe_fork_outcome(outcome.winning_branch.is_some());
         } else {
             self.alt_gov.tick_non_fork_step();
         }
-        self.observe_renewal_and_oco(outcome.tokens.len(), hits, tree.total_rows() as u32, telemetry);
+        self.observe_renewal_and_oco(outcome.tokens.len(), primary_hits, tree.total_rows() as u32, telemetry);
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
@@ -1487,12 +1485,8 @@ impl PldSpecController {
         } else {
             self.alt_gov.tick_non_fork_step();
         }
-        self.observe_renewal_and_oco(
-            outcome.tokens.len(),
-            outcome.accepted_drafts,
-            tree.total_rows() as u32,
-            telemetry,
-        );
+        let primary_hits = if outcome.taken_alt { tree.fork_at } else { outcome.accepted_drafts };
+        self.observe_renewal_and_oco(outcome.tokens.len(), primary_hits, tree.total_rows() as u32, telemetry);
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
@@ -1815,6 +1809,54 @@ mod tests {
         assert_eq!(out.accepted_drafts, 5);
         assert_eq!(out.winning_branch, Some(0));
         assert_eq!(ctrl.consecutive_full_accepts(), 0);
+    }
+
+    #[test]
+    fn multi_fork_oco_stops_at_divergence_while_renewal_counts_the_whole_branch() {
+        use mover_exec::tree::{MultiForkTree, TreeBranch};
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        let tree = MultiForkTree::new(
+            vec![10, 11, 12, 13, 14],
+            vec![TreeBranch {
+                fork_at: 3,
+                tokens: vec![20, 21],
+            }],
+            8,
+        )
+        .unwrap();
+        let mut primary = PldSpecController::new(2, 270, 192).unwrap();
+        let mut sibling = PldSpecController::new(2, 270, 192).unwrap();
+        primary.last_draft_qs_q16 = vec![32_768; 5];
+        sibling.last_draft_qs_q16 = vec![32_768; 5];
+        let winners = [10, 11, 12, 13, 14, 99, 21, 99].map(Some);
+        primary.verify_multi_fork_and_observe(&tree, &winners, None, 9, hot);
+        let winners = [10, 11, 12, 20, 14, 99, 21, 99].map(Some);
+        let out = sibling.verify_multi_fork_and_observe(&tree, &winners, None, 9, hot);
+        assert_eq!(out.tokens, [10, 11, 12, 20, 21, 99]);
+        assert_eq!(out.accepted_drafts, 5);
+        assert_eq!(sibling.consecutive_full_accepts(), 1);
+        assert_eq!(sibling.accept_prob_q16(), primary.accept_prob_q16());
+        assert_eq!(sibling.renewal_tps_x1000, primary.renewal_tps_x1000);
+        assert!(primary.oco.calibrate_q_q16(4, 32_768) > 32_768);
+        assert!(sibling.oco.calibrate_q_q16(2, 32_768) > 32_768);
+        assert!(sibling.oco.calibrate_q_q16(3, 32_768) < 32_768);
+        assert_eq!(sibling.oco.calibrate_q_q16(4, 32_768), 32_768);
+        assert!(sibling.last_draft_qs_q16.is_empty());
+    }
+
+    #[test]
+    fn two_branch_oco_marks_a_root_alternate_as_one_primary_miss() {
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        let mut ctrl = PldSpecController::new(2, 270, 192).unwrap();
+        let tree = mover_exec::tree::SpecTree::with_fork(vec![10, 11], 0, vec![20], 8).unwrap();
+        ctrl.last_draft_qs_q16 = vec![32_768; 2];
+        let winners = [20, 11, 12, 99].map(Some);
+        let out = ctrl.verify_tree_and_observe(&tree, &winners, None, 9, hot);
+        assert!(out.taken_alt);
+        assert_eq!(out.tokens, [20, 99]);
+        assert_eq!(out.accepted_drafts, 1);
+        assert!(ctrl.oco.calibrate_q_q16(0, 32_768) < 32_768);
+        assert_eq!(ctrl.oco.calibrate_q_q16(1, 32_768), 32_768);
     }
 
     #[test]
