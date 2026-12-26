@@ -253,19 +253,31 @@ pub fn plan_ws_loan_caps_adaptive(
     pool_slots: usize,
     layer_misses: &[u64; LAYERS],
 ) -> ([u32; LAYERS], [usize; LAYERS]) {
+    plan_loan(base_caps, pool_slots, layer_misses, true)
+}
+
+fn plan_loan(
+    base_caps: &[u32; LAYERS],
+    pool_slots: usize,
+    layer_misses: &[u64; LAYERS],
+    balanced: bool,
+) -> ([u32; LAYERS], [usize; LAYERS]) {
     let mut loaned = [0u32; LAYERS];
     let mut offsets = [0usize; LAYERS];
     if pool_slots == 0 {
         return (loaned, offsets);
     }
     let static_w = cap_profile_weights_ppm(CapProfile::Routed);
-    let total_misses: u64 = layer_misses.iter().sum();
+    let total_misses: u128 = layer_misses.iter().copied().map(u128::from).sum();
+    // The fitted weights are per-layer multipliers. Their sum is much larger
+    // than 1M. Give the two distributions the same mass before blending them.
+    let mass: u64 = if balanced { static_w.iter().sum() } else { 1_000_000 };
     let weights: [u64; LAYERS] = if total_misses == 0 {
         static_w
     } else {
         std::array::from_fn(|l| {
-            let miss_ppm = ((u128::from(layer_misses[l]) * 1_000_000u128) / u128::from(total_misses)) as u64;
-            (static_w[l] / 2).saturating_add(miss_ppm / 2).max(1)
+            let observed = (u128::from(layer_misses[l]) * u128::from(mass) / total_misses) as u64;
+            (static_w[l] / 2 + observed / 2).max(1)
         })
     };
     let mut remaining = pool_slots as u32;
@@ -393,7 +405,10 @@ impl OffloadState {
         if !self.mode.uses_nvme_offload() || pool_slots == 0 || self.loan_active {
             return self.total_loaned_slots();
         }
-        let (loaned, offsets) = plan_ws_loan_caps_adaptive(&self.base_caps, pool_slots, &self.layer_misses);
+        // Keep the existing placement until the normalized weights win a matched A/B.
+        let balanced =
+            self.mode == ResidencyMode::Tp2Offload && std::env::var("DS41_TP2_LOAN_BALANCE").as_deref() == Ok("1");
+        let (loaned, offsets) = plan_loan(&self.base_caps, pool_slots, &self.layer_misses, balanced);
         let total: u32 = loaned.iter().sum();
         if total > 0 {
             self.loaned_caps = loaned;
@@ -934,6 +949,36 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalized_loan_follows_misses_without_overlapping_the_overflow_tail() {
+        let mut caps = [240; LAYERS];
+        caps[0] = EXPERTS as u32;
+        let mut misses = [0; LAYERS];
+        assert_eq!(
+            plan_ws_loan_caps_adaptive(&caps, 256, &misses),
+            plan_ws_loan_caps(&caps, 256)
+        );
+        misses[8] = 7;
+        misses[9] = 7;
+        let normal = plan_ws_loan_caps_adaptive(&caps, 256, &misses);
+        let legacy = plan_loan(&caps, 256, &misses, false);
+        assert!(normal.0[8] + normal.0[9] >= 128);
+        assert!(legacy.0[8] + legacy.0[9] < 32);
+        misses[8] = u64::MAX;
+        misses[9] = u64::MAX;
+        assert_eq!(normal, plan_ws_loan_caps_adaptive(&caps, 256, &misses));
+        for slots in [1, 64, 256, 384] {
+            let (loan, offset) = plan_ws_loan_caps_adaptive(&caps, slots, &misses);
+            let mut end = 0;
+            for l in 0..LAYERS {
+                assert_eq!(offset[l], end);
+                assert!(loan[l] + caps[l] <= EXPERTS as u32);
+                end += loan[l] as usize;
+            }
+            assert_eq!(end, slots);
+        }
+    }
 
     #[test]
     fn short_seeds_require_opt_in_and_a_short_chunk_with_enough_retained_rows() {
