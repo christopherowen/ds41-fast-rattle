@@ -703,13 +703,14 @@ ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no
 
 ## What v0.18.0 adds
 
-The port began with v0.15.0. The movers and the kernels do what v0.18.0 (`45a2f1b`, 24 December 2026) does, and the engine
-what [v0.19.0](#what-v0190-changes) does. This is what v0.18.0 does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit unless it says otherwise.
+The port began with v0.15.0, and does what [v0.19.0](#what-v0190-changes) does now. This is what v0.18.0 (`45a2f1b`, 24 December
+2026) does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit
+unless it says otherwise.
 
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
 | The command for a long prompt says what all rows share only once, goes over RDMA, and brings the tokens of the whole prompt at the first time | `ds41_prefill_ctrl.hpp`, `ds41_prefill_pair_run.hpp` | `Run` has always said these things once: a pair of chunks takes 128 KiB here, and took 1.2 MB there. Still to be ported are orders over RDMA, and the tokens of later chunks with the first one |
-| A ring of cables: sums, gathers and swaps that no neighbour has to pass on | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp` | `rounds`, `mover-ring`, and kernels that add in another order of sends |
+| A ring of cables: transfers that no neighbour's CPU has to pass on. They are the sums of a prompt in pairs (`DS41_RING4_PAIRED_RS`), gathers of bf16 from 64 KiB on (`DS41_RING4_BF16_AG_MIN_BYTES`), gathers of bytes from 128 KiB on around the ring, where the rows of the opposite rank are unpacked first (`DS41_RING4_AG_MIN_BYTES`, `DS41_RING4_AG_ARRIVAL_UNPACK`), and only those of the 128 last rows that a rank reads (`DS41_RING4_SPARSE_SWA`) | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp`, `ds41_gpu_direct_ring.hpp` | `rounds`, `mover-ring`, and three kernels that add in another order of sends |
 
 Clusters of three nodes, and one engine that serves the model with and without steering, are new too. Both are off unless a setting
 asks for them, and nobody has planned them for the port. The bugs that v0.16.0 and v0.18.0 fix are in
@@ -717,10 +718,8 @@ asks for them, and nobody has planned them for the port. The bugs that v0.16.0 a
 
 Of the kernels that are ported, v0.15.0's PTX has 2,114 variants, launched or not. In v0.18.0 the text of 1,343 is the same, though
 some have got another parameter, such as the number of nodes. 716 have changed, some of them only by a fix for one of those bugs.
-55 are gone, and 249 are new. `tests/ptx/between.py` lists them with their crates. The tests of the kernels compare with v0.18.0 now.
-Four kernels had to change for that: the attention of images, that of long prompts, the choice of a draft from a list, and the
-first step of the experts for up to 8 rows. At a switch the mover launches what v0.18.0 launches
-by default, line by line.
+55 are gone, and 249 are new. `tests/ptx/between.py` lists them with their crates. Four kernels had to change for that: the attention of images, that of long prompts, the choice of a draft from a list, and the
+first step of the experts for up to 8 rows.
 
 ## What v0.19.0 changes
 
@@ -739,11 +738,28 @@ engine has them:
 - **`/metrics`** counts the checkpoints that were refused because of a picture, as `other`.
 
 All host parts are compared with v0.19.0, and `tests/pieces.py` says which lines of it are written again in the tests. The
-corrections of the start and of the log were never needed here. Two things are left:
+corrections of the start and of the log were never needed here. One thing is left:
 
 - The question how much memory the ranks have goes over the cables in v0.19.0, and here over TCP, as all orders do.
-- The kernels are still compared with v0.18.0. Of those with four nodes, v0.19.0 changes the text of 42 variants, and the names
-  of more, which got a parameter for the number of nodes.
+
+**The kernels** give the same results as those of v0.19.0. Of the variants that are ported, it changes the text of 42, and 156
+have got one more parameter, such as the number of nodes. The tests of these kernels ran again with v0.19.0's PTX, and
+none of ours had to change. The others have the same text in both (`tests/ptx/between.py`). Two things are new in the tests:
+- `tests/ptx/ptx.py` knows the kernels with one more parameter or argument, and gives them what stands for four nodes without
+  the offload to disk. So the tests run with the PTX of either version.
+- `best_of_tile` has rows of 32,320 tokens now, as each of four ranks has. v0.19.0 goes by that number, and no longer by the
+  length of the row, so the 6,000 of before were too few for it.
+
+v0.19.0 has 38 more kernels than v0.18.0. One of them runs with four nodes: `rt_dsv41_iota_vis_kernel`, for rows that read
+all entries before them. It does what our `pick_all` does, and also writes -1 behind a row's last entry. Whoever reads the
+entries goes by their number, so ours doesn't. The others are for one or two nodes, or can't be reached, and `kernels/*/kernels.txt` has
+the reason for each.
+
+**The movers** make the same calls as v0.19.0: 1,542,876 lines of all four ranks are the same with a stand-in for the ring.
+With the real ring it is 1,720,464, at a switch and in a ring of cables. `tests/trace/mesh.cu` connects the cables itself, so there
+the C++ leaves out what the table about v0.18.0 says of such a ring, and which the port lacks. The block of a pass has 64
+bytes more, always 0, where the original keeps a setting of the offload. `tests/trace/compare.py` knows which launches have one more
+argument, and what four nodes pass there. Each kernel that v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours.
 
 ## Rules
 

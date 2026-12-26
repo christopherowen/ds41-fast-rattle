@@ -53,3 +53,6 @@ src/runtime/16c_dspark_head_g16.cuh g16d_select_kernel ported choose_likely::cho
 src/runtime/16c_dspark_head_g16.cuh g16d_refine_gemv_kernel ported refine_few::refine_few off DS41_DSPARK_HEAD_G16
 src/runtime/16c_dspark_head_g16.cuh g16d_refine_tc_kernel ported refine_many::refine_many off DS41_DSPARK_HEAD_G16
 include/ds41_pb_cert_bv_cuda.cuh pb_cert_base_mma_kernel ported bound_many_16::bound_many_16 (<16, 64, 1, 8>), bound_many_32::bound_many_32 (<32, 64, 2, 4>), bound_many_48::bound_many_48 (<48, 64, 3, 4>), bound_many_64::bound_many_64 (<64, 64, 4, 2>) off DS41_PB_CERT_BV
+src/runtime/16b_lm_head_g16.cuh g16_build_packed12_kernel never
+src/runtime/16b_lm_head_g16.cuh g16_exact_packed12_kernel never reached: nothing sets `head_packed12`
+src/runtime/16b_lm_head_g16.cuh g16_seed_packed12_kernel never reached: nothing sets `head_packed12`

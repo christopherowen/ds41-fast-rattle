@@ -79,3 +79,5 @@ src/runtime/18_dspark_kernels.cuh rt_scale_f32_inplace_kernel ported logits::sca
 src/runtime/18_dspark_kernels.cuh rt_sp_mhc_mean_tap_local_kernel ported taps::mean_tap (one tap, only the batch)
 src/runtime/18_dspark_kernels.cuh rt_sp_scatter_taps_kernel ported taps::place_taps
 src/runtime/18_dspark_kernels.cuh rt_sp_stitch_nbands_bf16_kernel ported taps::join_bands
+include/ds41_dspark_expert_wait.cuh dspark_expert_wait_kernel off the offload to disk, for one or two nodes
+src/runtime/10_csa2_indexer.cuh rt_dsv41_iota_vis_kernel ported taps::pick_all

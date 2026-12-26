@@ -77,7 +77,8 @@ impl Part {
             Self::SampledAt => (8 * most + 16, 2 * rows),
             Self::Temperatures => (10 * most + 16, rows),
             Self::Groups => (11 * most + 16, groups),
-            Self::Window => (11 * most + 16 + groups, rows * WINDOW),
+            // Before it are 16 words of 0. The original has them since v0.19.0, for the offload to disk: `cold_shield`.
+            Self::Window => (11 * most + 32 + groups, rows * WINDOW),
         };
         start..start + len
     }

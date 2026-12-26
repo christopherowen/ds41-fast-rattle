@@ -24,9 +24,9 @@ def home(name):
             if '__global__' in before and not re.search(r'[;}]', before[before.rindex('__global__'):]): return path
     return '?'
 
-groups = [('start', r'load|start|warm|map'), ('prefill', r'prefill_.*|resume.*|image.*|sample'),
+groups = [('start', r'load|start|warm|map'), ('prefill', r'(masked_)?prefill_.*|resume.*|image.*|sample'),
           ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork.*'),
-          ('many', r'decode_.*|draft_.*|verify_.*'), ('state', r'checkpoint.*|restore|stop|unmap|more_slots|fill_.*')]
+          ('many', r'decode_.*|draft_.*|verify_.*|(un)?masked_.*'), ('state', r'checkpoint.*|restore|stop|unmap|more_slots|fill_.*')]
 counts, variants = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
 phase, products = '', collections.defaultdict(collections.Counter)
 for line in open(trace):

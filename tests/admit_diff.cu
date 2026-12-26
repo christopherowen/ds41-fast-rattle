@@ -82,8 +82,13 @@ struct ds41_engine_t {
     ParkedSlotPrefixManager parked_mgr;
     std::unordered_map<uint64_t, Request> reqs;
     std::vector<uint8_t> slot_in_use;
-    struct { uint32_t max_slots = 0; } cfg;
-    struct { std::vector<int32_t> slot_ids, positions; bool active() const { return false; } } slice;
+    struct { uint32_t max_slots = 0, world_size = 4; } cfg;
+    struct Part { int32_t first, rows; };
+    struct {
+        std::vector<int32_t> slot_ids, positions;
+        std::vector<Part> parts;
+        bool active() const { return false; }
+    } slice;
     std::vector<int> gone;
 };
 enum ds41_status_t { DS41_OK, DS41_ERR_ADMISSION, DS41_ERR_INTERNAL, DS41_ERR_OOM_FLOOR };

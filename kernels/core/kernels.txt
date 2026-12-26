@@ -28,3 +28,5 @@ src/runtime/18_dspark_kernels.cuh rt_kv_spec_snapshot_batch_kernel ported snapsh
 src/runtime/18_dspark_kernels.cuh rt_kv_win_ring_restore_kernel ported restore_win_ring
 src/runtime/18_dspark_kernels.cuh rt_kv_win_ring_snapshot_kernel ported snapshot_win_ring
 src/runtime/35_slot_state.cuh rt_gather_slots_last_hidden_h4_kernel ported gather_hidden
+src/runtime/33_verify.cuh rt_decode_suffix_replay_commit_last_kernel never
+src/runtime/33_verify.cuh rt_verify_clamp_dead_rows_kernel never

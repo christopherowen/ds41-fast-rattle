@@ -26,6 +26,7 @@ mkdir -p "$folder/obj"
 number() { grep -oE -m1 '_GLOBAL__N__[0-9a-f]{8}_19_ds41_tp4' "$1" | head -1; }
 [ -f "$folder/obj/runtime.o.ptx" ] || sed "s/$(number "$ptx/runtime.ptx")/$(number "$obj/runtime.o.ptx")/g" \
     "$ptx/runtime.ptx" > "$folder/obj/runtime.o.ptx"
+cp "$obj/vision.o.ptx" "$folder/obj/"  # none of its kernels run here, but the stand-in looks for each
 for rank in 0 1 2 3; do
     pack=$folder/$lengths.$rank.ds41
     [ -f "$pack" ] || python3 "$trace/fake_pack.py" "$pack" $rank "$lengths"

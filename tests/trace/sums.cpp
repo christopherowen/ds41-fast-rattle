@@ -9,6 +9,7 @@
 #include "recorder.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -55,7 +56,7 @@ std::function<void()> told(const std::string& name, const void* const* addresses
             }
         };
     }
-    if (name == "ring w2_sum") {
+    if (name == "ring w2_sum" || name == "ring w2_sum_band") {
         // Each row of a band has `columns` numbers, from column `from` on. From row `split` on they go elsewhere.
         const size_t all = numbers[3], row = numbers[4], columns = numbers[5], from = numbers[6], split = numbers[7];
         auto* const to = static_cast<uint16_t*>(const_cast<void*>(addresses[1]));
@@ -81,6 +82,11 @@ std::function<void()> told(const std::string& name, const void* const* addresses
     if (name == "ring swap") {
         void* const to = const_cast<void*>(addresses[1]);
         return [=, bytes = numbers[2]] { std::memmove(to, first, bytes); };
+    }
+    // Rows that no sum changes would keep what an earlier pass left there, and both programs would agree on that.
+    if (name.rfind("ring ", 0) == 0 && name.find("sum") != std::string::npos) {
+        std::fprintf(stderr, "sums.cpp has no numbers for %s\n", name.c_str());
+        std::abort();
     }
     return {};
 }

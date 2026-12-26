@@ -1,5 +1,6 @@
 // The sends of the kernels that don't run in a stand-in with `live.cpp`: those that multiply rows with the weights of
-// the experts and of the attention's last product, and then tell the ring's thread that the results are in the slab.
+// the experts, also the drafter's, and of the attention's last product, and then tell the ring's thread that the results
+// are in the slab.
 // They are too slow to be interpreted. Without their sends, the next kernel of the ring waits until it gives up. With
 // TRACE_NO_COPIES, `project_queries_*` of the streams is one of them too.
 //
@@ -122,11 +123,20 @@ const std::map<std::string, Sends>& all() {
     // These may also run without the ring.
     static const Sends at_once_or_not = [](const Arguments& it) { if (it[32] == 1 && it[36] == 1) at_once(it); };
     static const Sends packed_or_not = [](const Arguments& it) { if (it[30] == 1) packed(it); };
+    // The drafter's, whose sums go at once. They are floats, and the slice has them in fours.
+    static const Sends all_drafted = [](const Arguments& it) {
+        it.ring(32).order(it[40], it[41], 0, 0, 4 * it.values[29], 4);
+    };
+    static const Sends drafted = [](const Arguments& it) {
+        it.ring(29).order(it[37], it[38], 0, 0, 4 * it.values[23], 4);
+    };
     static const std::map<std::string, Sends> those = {
         {"last_16_waves", began}, {"last_32_waves", began}, {"up_early", begins}, {"down_early_8", at_once},
         {"down_8", at_once_or_not}, {"down_early_16", both}, {"down_early_32", both}, {"few_8_early", packed},
         {"few_8", packed_or_not}, {"many_16_early", packed}, {"many_32", packed_or_not},
-        {"many_48", packed_or_not},
+        {"many_48", packed_or_not}, {"all_last_layers_8_to_ring_early", all_drafted},
+        {"all_last_layers_16_to_ring_early", all_drafted}, {"last_layers_16_to_ring", drafted},
+        {"last_layers_32_to_ring", drafted},
     };
     return those;
 }

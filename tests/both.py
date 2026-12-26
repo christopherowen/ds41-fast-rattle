@@ -252,15 +252,21 @@ class Switch(whole.Whole):
         self.went('Keep', 'Restore')
 
     def test_memory_and_checkpoints(self):
-        """Three long answers at once need more memory than there is at first, and it goes back when their clients have
-        left. Then there are three prompts with a checkpoint, and room for two."""
-        self.start(DS41_PREFIX_CKPT_HOST_MIB='16')
-        three = [Answer('/v1/completions', self.body(f'for long {at}', 90000, True), limit=1500) for at in range(3)]
-        for answer in three:
+        """Eleven of the longest answers at once need more memory than there is at first, and more than the 16 slabs that
+        always stay. The rest goes back when their clients have left. Then there are three prompts with a checkpoint, and
+        room for two."""
+        self.start(DS41_PREFIX_CKPT_HOST_MIB='16', DS41_KV_TOKENS='1600000', DS41_MAX_MODEL_LEN='140000',
+                   DS41_MAX_SLOTS='12')
+        # A request gets 131,072 tokens at most (`MOST_TOKENS` in `ask`).
+        long = [Answer('/v1/completions', self.body(f'for long {at}', 131072, True), limit=1500) for at in range(11)]
+        for answer in long:
             while b'data: ' not in answer.bytes: self.assertTrue(answer.more(), answer.bytes)
-        for answer in three: answer.leave()
-        dice = random.Random(3)
+        for answer in long: answer.leave()
+        left, dice = time.monotonic(), random.Random(3)
         for _ in range(3): self.ask(words(dice, 560), 2, 'a long one')
+        # Slabs that got their memory less than 30 seconds ago keep it (`pause` in `slabs`).
+        time.sleep(max(0, left + 35 - time.monotonic()))
+        self.ask('one more', 2, 'one more')
         self.stop()
         self.fine()
         self.went('Unmap', 'Forget')

@@ -4,7 +4,7 @@ If the mover and ds41-fast give different tokens for the same prompt, this says 
 digest of the rows after the embedding, after each layer, and of what goes into the head. `first.py` compares them.
 
 Four Sparks have run it, [with this result](../../README.md#on-four-sparks). Without a GPU both programs have too: see [below](#without-a-spark). The patch applies to
-ds41-fast at v0.18.0.
+ds41-fast at v0.19.0.
 
 - `mover/src/digests.rs` has the lines and what they mean. The program `digests` is the mover, and writes them. `mover` never
   does.
@@ -64,7 +64,7 @@ tests/digests/both.sh BUILT OBJ PTX TRACED FOLDER   # the mover and ds41-fast wi
 | :--- | :--- |
 | `four.py` | Four movers with the program `digests` agree in all rows of a prompt with 48 tokens, both times. If one rank has another bit after a layer, `first.py` names that rank, layer and row. Few kernels run there, so all other numbers are zero |
 | `mistakes.py` | `first.py` finds each of 21 mistakes that are put into such logs, or lets those pass that aren't any |
-| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer. With prompts of 4, 48 and 1000 tokens the mover and ds41-fast write the same digests as each rank. Attention and the experts don't run there, so it says nothing about them. In the prompt of 1000 the ranks swap rows, and there each gets its own ones back, so it doesn't show that the right rows arrive |
+| `both.sh` | The kernels that make the streams, add to them and hand them to the head run on both sides, with made-up sums. So each row has other numbers after each layer. With prompts of 4, 48 and 1000 tokens the mover and ds41-fast write the same digests as each rank. Attention and the experts don't run there, so it says nothing about them. A sum that `sums.cpp` has no numbers for ends it. In the prompt of 1000 the ranks swap rows, and there each gets its own ones back, so it doesn't show that the right rows arrive |
 
 `both.sh` needs PTX of ds41-fast that is optimized as for a Spark. With what `tests/trace/build.sh` makes, some rows had one
 number that was rounded another way: there the compiler doesn't put a product and a sum into one step.
@@ -82,7 +82,7 @@ set -euo pipefail
 test "$(dpkg --print-architecture)" = arm64
 git clone https://github.com/knapcio/ds41-fast.git ~/ds41-fast-digests
 cd ~/ds41-fast-digests
-git checkout 45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8
+git checkout 471610fe77aff7ff2f3ef688c1e1d73629370e08
 git apply ~/ds41-fast.patch
 
 # nvcc 13.5.79 in a folder of its own. /usr/local/cuda stays as it is.

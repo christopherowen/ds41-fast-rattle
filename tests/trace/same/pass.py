@@ -5,10 +5,10 @@ GROUPS = (ROWS // 16 * 34 + 3) // 4 + 15 & ~15
 
 for cpp, host, at in [('slot_ids', 'slot_ids', 0), ('positions', 'positions', ROWS),
                       ('token_ids', 'token_ids', 2 * ROWS), ('tap_slot_dst', 'tap_dst', 3 * ROWS),
-                      ('batch_win_prev', '', 11 * ROWS + 16 + GROUPS)]:
+                      ('batch_win_prev', '', 11 * ROWS + 32 + GROUPS)]:
     same.name('d_' + cpp, 'd_pass', 4 * at)
     if host: same.name('h_fwd_' + host, 'h_pass', 4 * at)
-same.host(r'(?<=<- )h_pass\+756544', "ds41-fast copies the windows of these rows from a vector")
+same.host(r'(?<=<- )h_pass\+756608', "ds41-fast copies the windows of these rows from a vector")
 
 same.only('cpp', r'^(allocate|fill) .*\b(d_(slot_ids|positions|token_ids|tap_slot_dst|batch_win_prev|'
           r'comp_(pair|save)_even|sample_(seeds|pos|temps|top_ps)|fork_meta)|h_fwd_(slot_ids|positions|token_ids|'

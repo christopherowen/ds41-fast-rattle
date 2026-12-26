@@ -67,7 +67,8 @@ inline ds41::runtime::Tp4CommHooks hooks(int rank) {
         for (int r = 0; r < 4; ++r) std::memmove(static_cast<char*>(out) + r * bytes, in, bytes);
         return true;
     };
-    h.vote_bool = [](bool ok, bool* all, uint32_t) {
+    // v0.19.0 has one more argument here.
+    h.vote_bool = [](bool ok, bool* all, uint32_t, auto...) {
         call(nullptr, "vote", static_cast<int>(ok));
         *all = ok;
         return true;

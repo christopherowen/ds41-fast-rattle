@@ -84,3 +84,31 @@ src/runtime/13_moe_decode.cuh rt_moe_tc_decode_w2_kernel ported decode::down_som
 src/runtime/15_moe_exact_shared.cuh rt_shared_w1w3_swiglu_quant_decode_kernel ported shared::gate_{16,32}_rows
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_seq16_kernel ported packed::few_8{,_early} (the others never reached: include/ds41_z2b_mxfp8_cuda.cuh:2502, 2907)
 include/ds41_z2b_mxfp8_cuda.cuh z2b_mxfp8_decode_wide_allwarp_kernel ported packed::many_16{,_early}, many_{32,48}{,_any} (the others never reached: include/ds41_z2b_mxfp8_cuda.cuh:2372, 2907)
+include/ds41_nvme_router_pred.cuh rt_nvme_predict_next_layer_cold_kernel off the offload to disk, for one or two nodes
+include/ds41_ptx_l2_hints.cuh rt_ptx_discard_l2_range_kernel off the offload to disk, for one or two nodes
+include/ds41_split_strips.cuh rt_split_experts_kernel off the offload to disk, for one or two nodes
+include/ds41_split_strips.cuh rt_split_w2_strips_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_prefill_tma.cuh rt_tp2_copy_w2_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_prefill_tma.cuh rt_tp2_join_csr_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_prefill_tma.cuh rt_tp2_rows_to_band_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_canonical_combine_f32_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_combine_tx_begin_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_fault_snapshot_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_fill_resident_slot_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_prefill_patch_expert_tables_kernel never
+include/ds41_tp2_split_moe.cuh rt_tp2_promote_staging_to_resident_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_promote_w13_early_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_hot_cold_csr_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_w1w3_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_w1w3_m32_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_partials_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_partials_width_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_wave_accum_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_stash_cold_w2_tail_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_wait_cold_kernel off the offload to disk, for one or two nodes
+include/ds41_tp2_split_moe.cuh rt_tp2_wait_cold_w13_kernel off the offload to disk, for one or two nodes
+src/runtime/12_moe_router_csr.cuh rt_router_mask_dead_rows_kernel never
+src/runtime/12_moe_router_csr.cuh rt_tp2_compute_dead_rows_mask_kernel never
+src/runtime/26b_tp2_prefill_waves.cuh rt_mxfp8_rows_to_bf16_kernel off the offload to disk, for one or two nodes
+src/runtime/26c_tp2_ws_loan.cuh rt_tp2_slot_move_kernel off the offload to disk, for one or two nodes
+src/runtime/26c_tp2_ws_loan.cuh rt_tp2_slot_sum_kernel off the offload to disk, for one or two nodes

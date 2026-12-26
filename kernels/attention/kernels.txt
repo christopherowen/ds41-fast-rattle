@@ -65,3 +65,4 @@ src/runtime/11_csa2_flash_attn.cuh rt_csa2_swa_flash_attn_tc_kernel ported flash
 kernels/ds41_csa2_attn.cu ds41_csa2_subpage_ub_kernel never 40 lines
 kernels/ds41_csa2_attn.cu ds41_csa2_exact_score_surviving_kernel never 29 lines
 kernels/ds41_csa2_attn.cu ds41_kv_compress_2to1_kernel never 6 lines
+src/runtime/10_csa2_indexer.cuh rt_csa2_indexer_q8_tc_kernel off DS41_LONGCTX_OPT, in place of rt_csa2_indexer_q4_tc_kernel

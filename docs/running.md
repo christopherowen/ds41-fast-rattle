@@ -548,7 +548,7 @@ doesn't. This is how [the first start](../README.md#on-four-sparks) was compared
 | File | From |
 | :--- | :--- |
 | `digests` | made along with `mover`, by `tools/mover-arm64.sh mover` |
-| `libds41_fast_digests.so` | ds41-fast at v0.18.0 with `tests/digests/ds41-fast.patch`: the README there has the commands |
+| `libds41_fast_digests.so` | ds41-fast at v0.19.0 with `tests/digests/ds41-fast.patch`: the README there has the commands |
 
 ds41-fast also needs its own `ds41-serve` and `cluster.conf`, as for serving. Make a copy of that `cluster.conf` as
 `digests.conf`, and in the copy set:

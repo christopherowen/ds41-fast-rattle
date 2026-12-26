@@ -48,6 +48,24 @@ class Struct:
         return struct.pack('<' + self.layout, *map(field, self.fields))
 
 
+# Kernels that have got one more parameter in v0.19.0, and what stands for how they were: four nodes, or without what is new.
+ADDED = {
+    'ds41_ring_wait_peer_flags_1thread_kernel': '4', 'ds41_ring_stage_tx_alltoall_bytes_kernel': '4',
+    'ds41_ring_unpack_alltoall_bytes_kernel': '4', 'rt_mhc_p21b_128t_kernel': '0',
+    'rt_prefill_moe_w1w3_p24d_384t_kernel': 'false', 'rt_prefill_moe_w1w3_p24d_ws_kernel': 'false',
+    'rt_prefill_moe_w1w3_pipe_kernel': 'false', 'dspark_markov_asym_p17f_part_kernel': 'false',
+    'rt_prefill_moe_w2_p24a_kernel': 'false', 'rt_csa2_write_compressed_pool_kernel': 'false', 'g16d_select_kernel': '',
+    'g16d_refine_gemv_kernel': 'ds41::p37d::HeadView', 'g16d_refine_tc_kernel': 'ds41::p37d::HeadView',
+}
+
+# These have got a last argument there. For the experts it is a mask of rows that need none, or the scales of a wave, and both
+# are null without the offload to disk. For the drafter it says how many rows stay in the cache, if a new setting asks for that.
+LONGER = {
+    'rt_router_topk6_canonical_kernel', 'rt_router_topk6_pack_csr_fused_kernel', 'rt_moe_pack_csr_kernel',
+    'rt_router_gemv_topk6_csr_fused_kernel', 'rt_prefill_moe_w1w3_pipe_kernel', 'dspark_markov_asym_p17f_part_kernel',
+}
+
+
 class Module:
     def __init__(self, path):
         self.path, self.handle = path, c.c_void_p(LIB.px_open(path.encode()))
@@ -59,7 +77,11 @@ class Module:
     def names(self): return LIB.px_names(self.handle).decode().split('\n')[:-1]
 
     def kernel(self, name):
-        if name not in self.found: self.found[name] = text(LIB.px_find(self.handle, name.encode()))
+        if name not in self.found:
+            found, (plain, _, args) = LIB.px_find(self.handle, name.encode()), name.partition('<')
+            if found is None and plain in ADDED:
+                found = LIB.px_find(self.handle, f'{plain}<{args[:-1]}{", " * bool(args)}{ADDED[plain]}>'.encode())
+            self.found[name] = text(found)
         return self.found[name].encode()
 
     def params(self, name):
@@ -102,6 +124,7 @@ class Module:
             elif isinstance(arg, bool): put(bytes([arg]) + bytes(p[2] - 1), p)
             elif isinstance(arg, float): put(struct.pack('<f' if p[2] == 4 else '<d', arg), p)
             else: put((int(arg) & (1 << 8 * p[2]) - 1).to_bytes(p[2], 'little'), p)
+        if k == len(params) - 1 and name.split('<')[0] in LONGER: k += 1; put(bytes(params[-1][2]), params[-1])
         if k != len(params): raise Wrong(f'{name} has {len(params)} parameters, not {k}: {[p[0][-12:] + ":" + str(p[2]) for p in params]}')
         flat = [x for n, b in buffers.items() for x in (b.ctypes.data, b.nbytes, int(n not in constant))]
         for variable, name_of in (sets or {}).items(): self.set(variable, struct.pack('<Q', buffers[name_of].ctypes.data))
@@ -111,8 +134,8 @@ class Module:
                          len(buffers), '\n'.join(buffers).encode(), jobs or int(os.environ.get('PTX_JOBS', '4')), c.c_uint64(limit), flip, int(reverse), int(races), c.c_uint64(seed), c.byref(out))
         for variable in sets or {}: self.set(variable, bytes(8))
         self.notes = LIB.px_notes().decode().strip(); self.hinted = LIB.px_hinted(); self.differ = LIB.px_differ()
-        early = LIB.px_early().decode(); self.waited = early[0] == 'w'; self.lets_go = early[1] == 'g'; self.early = dict(zip(buffers, map(int, early[2:])))
         if bad: raise Wrong(f'{name}: {LIB.px_error().decode()}')
+        early = LIB.px_early().decode(); self.waited = early[0] == 'w'; self.lets_go = early[1] == 'g'; self.early = dict(zip(buffers, map(int, early[2:])))
         return out.value
 
     def cover(self, name, reset=False): return LIB.px_cover(self.handle, self.kernel(name), int(reset)).decode()

@@ -501,7 +501,10 @@ def pack_queries(l):
 def scale_weights(l):
     return 'scale_weights', l.arguments
 
+# v0.19.0 launches the second one except for prompts in pairs. It also writes -1 behind a row's last entry, and all that read
+# the entries go by their number.
 @same.launch('rt_csa2_indexer_fast_small_ctx_kernel')
+@same.launch('rt_dsv41_iota_vis_kernel')
 def pick_all(l):
     positions, tops, counts, blocks, rows, layer, ratio = l.arguments
     return 'pick_all', [positions, rows, tops, 512 * int(rows), counts, rows, blocks, rows, layer, ratio]

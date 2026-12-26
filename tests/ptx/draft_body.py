@@ -59,10 +59,13 @@ def _(rng, bands, m=5):
     return dict(bands=junk(rng, (bands, m, band), np.uint16), joined=junk(rng, (m, HIDDEN), np.uint16)), Call('rt_sp_stitch_nbands_bf16_kernel', (3, m), 256, ['bands', 'joined', m, band, bands]), Call('join_bands', (3, m), 256, [Slice('bands'), Slice('joined'), m, band // 8])
 
 
-@test('pick_all', cases=[dict(layer=20), dict(layer=17)])
-def _(rng, layer, n=9):
+# v0.19.0 has a second kernel for this, which also writes -1 behind a row's last entry. That is what lies there at first.
+@test('pick_all', cases=[dict(layer=20), dict(layer=17), dict(layer=20, clears=True), dict(layer=17, clears=True)])
+def _(rng, layer, clears=False, n=9):
     b = dict(positions=np.concatenate([i32(0, 1, 1022, 1023), rng.integers(0, 1023, n - 4)]).astype(np.int32), picks=junk(rng, (n, 512), np.int32), counts=junk(rng, n, np.int32), candidates=junk(rng, n, np.int32))
-    return b, Call('rt_csa2_indexer_fast_small_ctx_kernel', n, 256, [*b, n, layer, 2]), Call('pick_all', n, 256, [*map(Slice, b), layer, 2])
+    if clears: b['picks'][:] = -1
+    name = 'rt_dsv41_iota_vis_kernel' if clears else 'rt_csa2_indexer_fast_small_ctx_kernel'
+    return b, Call(name, n, 256, [*b, n, layer, 2]), Call('pick_all', n, 256, [*map(Slice, b), layer, 2])
 
 
 @test('record_evens', cases=[dict(width=512), dict(width=128), dict(width=128, last=44)])

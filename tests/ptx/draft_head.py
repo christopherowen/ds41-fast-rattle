@@ -558,7 +558,7 @@ def keys(values, tokens):
 
 
 @test('best_of_tile', flips=12)
-def _(rng, vocabulary=6000, depths=2):
+def _(rng, vocabulary=32320, depths=2):
     logits = floats(rng, (depths, vocabulary), -3, 4); logits[0, ::5] = np.round(logits[0, ::5]); logits[:, 7:11] = (np.nan, np.inf, -np.inf, -0.0); logits[1, 4096:4200] = -np.inf
     b = dict(logits=logits, out=junk(rng, (depths, 16, 64), np.uint64)); grid = (16, depths)
     return b, Call('select_tiles', grid, 256, ['logits', 'out', vocabulary]), Call('best_of_tile', grid, 256, [Slice('logits'), Slice('out'), vocabulary])

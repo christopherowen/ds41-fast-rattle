@@ -688,7 +688,8 @@ This is dead code and no bug: it makes no output wrong. 117 of the kernels, with
 by the engine or the runtime, with any setting. 99 of them are compiled into the library all the same, which costs build time and
 size. The port leaves them all out. The lines are those of `d29e908`.
 
-**Mostly open**: `c8f22e2` (v0.17.0) removed 43 of them, **R** below. The other 74 are still in v0.18.0.
+**Mostly open**: `c8f22e2` (v0.17.0) removed 43 of them, **R** below. The other 74 are still in v0.19.0, which has seven new
+ones, and two that nothing can reach. They have a [table of their own](#new-in-v0190).
 
 How we know: in the object files there is no way from the library's functions to a launch of them (`tests/ptx/launched.py`). And in the source,
 either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
@@ -743,6 +744,19 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654, **R**) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
 | `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` does nothing, see [35](#35-small-ones). The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
+
+### New in v0.19.0
+
+| File | Kernels, with their lines in `471610f` |
+| :--- | :--- |
+| `src/runtime/12_moe_router_csr.cuh` | `rt_tp2_compute_dead_rows_mask_kernel` (67), `rt_router_mask_dead_rows_kernel` (128) |
+| `src/runtime/33_verify.cuh` | `rt_verify_clamp_dead_rows_kernel` (23), `rt_decode_suffix_replay_commit_last_kernel` (35) |
+| `src/runtime/16b_lm_head_g16.cuh` | `g16_build_packed12_kernel` (611) |
+| `src/runtime/05_embed_mhc.cuh` | `rt_embed_mhc_init_packed12_kernel` (44) |
+| `include/ds41_tp2_split_moe.cuh` | `rt_tp2_prefill_patch_expert_tables_kernel` (3770, **T**). Only tests call its launcher (4685) |
+
+`g16_seed_packed12_kernel` (`src/runtime/16b_lm_head_g16.cuh:525`) and `g16_exact_packed12_kernel` (`:572`) have a launch, for a
+head in 12 bits. It asks for `head_packed12` (`:941`, `:970`), and nothing ever sets that.
 
 ### Kernels that this model never reaches
 

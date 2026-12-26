@@ -30,6 +30,12 @@ defs="-DDS41_CUDA_MALLOC_SLAB=1 -DDS41_USE_CUDART=1"
 cd "$orig"
 for f in src/pack_vmm_loader.cpp src/ds41_glp.cpp vision/ds41_vision_loader.cpp; do g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c $f -o \
     "$out/$(basename $f .cpp).o"; done
+# v0.19.0's runtime also needs these. For four nodes it only links them.
+more=
+for f in gb10_display_carveout tp2_expert_offload vision_nvme_offload; do
+    [ -f src/$f.cpp ] || continue
+    g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c src/$f.cpp -o "$out/$f.o"; more="$more $out/$f.o"
+done
 INC="-I$out -I$here" "$here/host_only.sh" "$here/original.cu" "$out/original.o"
 if [ -n "$RING" ]; then
     sed '/06_cluster_mesh.cuh/q' src/ds41_engine.cu > "$out/mesh.inc"
@@ -37,12 +43,13 @@ if [ -n "$RING" ]; then
     [ -f "$obj/mesh.o" ] || INC="-I$out -I$here -I$here/verbs -Isrc $cables" "$here/host_only.sh" "$here/mesh.cu" \
         "$obj/mesh.o"
     for f in gpu_direct_ring rdma_direct4; do
-        g++ -std=c++17 -O1 -g $defs $inc -I"$here/verbs" -I. -Iinclude -c src/$f.cpp -o "$out/$f.o"
+        # v0.19.0's calls for thread domains are for two nodes, and the stand-in has none of them.
+        g++ -std=c++17 -O1 -g -DDS41_ROCE_DISABLE_TD_VERBS $defs $inc -I"$here/verbs" -I. -Iinclude -c src/$f.cpp -o "$out/$f.o"
     done
     g++ -std=c++17 -O1 -g -I"$here/verbs" -shared -fPIC -Wl,-soname,libibverbs.so.1 "$here/verbs/standin.cpp" -o \
         "$out/libibverbs.so.1" -lpthread
     [ -z "$SPARKNET" ] || { "$here/verbs/sparknet.sh" "$SPARKNET" "$out"; library=-l:libsparknet_roce.so; }
     ring="$obj/mesh.o $out/gpu_direct_ring.o $out/rdma_direct4.o $library -l:libibverbs.so.1"
 fi
-g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp,ds41_vision_loader}.o "$obj"/{runtime,vision}.o -L"$out" $ring -l:libcuda.so.1 \
+g++ $MORE -rdynamic "$out"/{original,pack_vmm_loader,ds41_glp,ds41_vision_loader}.o "$obj"/{runtime,vision}.o $more -L"$out" $ring -l:libcuda.so.1 \
     -Wl,-rpath,"$out" -ldl -lpthread -o "$out/original"

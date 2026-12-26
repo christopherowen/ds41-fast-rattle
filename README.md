@@ -542,22 +542,19 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | A prompt of 604 tokens, the same with more after it, and the same again: `Keep` and `Restore` | passed | passed |
   | A killed mover, `start.sh` right after it, and once more when all have ended | passed | passed |
   | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
-  | Three long answers, which take memory and give it back, and more checkpoints than there is room for: `Unmap`, `Forget` | passed | not yet run |
-  | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | not yet run |
+  | Eleven of the longest answers at once, which take memory and give it back, and more checkpoints than there is room for: `Map`, `Unmap`, `Forget` | passed | passed |
+  | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | passed |
 
-  - Each ran once like that. The first four rows had the engine 684645f8…, which orders no drafts, and the last two had
-    285dfa08…, which does. No mover refused an order but the one with the wrong pack, and no answer was one that the
-    engine didn't expect.
-  - Since 4c6f55b6 the test also fails if a rank gets another order than rank 0, or gives another answer. Only the fifth row
-    of the table ran with that. The others ran before, and then the test printed where the kind of an order or of an answer
-    differed. It printed none but the refused pack.
+  - All ran with the engine ENGINE and the mover MOVER. No mover refused an order but the one with the wrong pack, and no
+    answer was one that the engine didn't expect. Every rank got the orders of rank 0 and gave the same answers, or the
+    test would have failed.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
     the Engram's tables have the right form and made-up numbers.
   - Of the kernels only those run that wait for the ring or signal to it, with the sums that they do meanwhile, and an
-    interpreter runs them. For the kernels that multiply, `tests/trace/sends.cpp` sends what happens to lie there. The
-    others don't run at all.
+    interpreter runs them. For the kernels that multiply, and for the drafter's, `tests/trace/sends.cpp` sends what happens
+    to lie there. The others don't run at all.
   - Seven of the ring's kernels ask the cache for the next weights while they wait. That part is left out here, since the
     interpreter takes most of its time for it: `wait_for_peers_and_fetch`, `wait_for_quarters_and_fetch`,
     `wait_for_four_waves_and_fetch`, `wait_for_four_waves_early_and_fetch`, `wait_for_two_waves_and_fetch`,
@@ -571,14 +568,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
   - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
     anything about a Spark. After a kill the other movers were killed too, 20 seconds later, since they still waited. The
     ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
-  - A pass with 604 rows took 23 seconds at the switch and 43 in the ring. The engine waits 60 for an order, so
+  - A pass with 604 rows took 9 seconds at the switch and 11 in the ring. The engine waits 60 for an order, so
     much longer prompts don't fit into this test. It never has `Replay` and `Ahead` for that reason: like ds41-fast, the
     engine runs rows of another slot again only for prompts of 5,228 tokens or more, with 2,688 that are the same.
     `tests/whole.py` has these two with its toys, with the least prompt, the least that is the same, and one token less of
     that. `docs/running.md` says how to see them on four Sparks.
   - On a computer that is too busy the test fails, and that says nothing: a pass takes more than the 60 seconds then, or
-    the 10 that the engine has for `/health_generate`. The drafts in the ring were tried once like that, and `start.sh`
-    didn't get to its end.
+    the 10 that the engine has for `/health_generate`.
 - `tests/launch.py` runs `launch/start.sh` and `launch/stop.sh` for four made-up computers: wrong settings, files that
   differ, programs that end at once or never, and ranks that stop each other at the same moment.
 

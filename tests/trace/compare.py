@@ -200,11 +200,35 @@ def split(text):
 LAUNCH = re.compile(r'((?:[|>] )?)launch (.*?) grid (\S+) block (\S+)(?: shared (\d+))?((?: overlaps| signals \S+)*) '
                     r'\((.*)\) on (\S+)$')
 
+# What launches have at their end since v0.19.0: how many template arguments there were before, and the new one, and the same
+# for the other arguments. Four nodes always give it this value. It is for the offload to disk, for how many nodes there are,
+# or a hint for the cache of a single one. The rules get the launch without it.
+SINCE = {
+    'ds41_ring_stage_tx_alltoall_bytes_kernel': (0, '4', None, None),
+    'ds41_ring_unpack_alltoall_bytes_kernel': (0, '4', None, None),
+    'rt_mhc_p21b_128t_kernel': (3, '0', None, None),
+    'rt_csa2_write_compressed_pool_kernel': (0, 'false', None, None),
+    'rt_prefill_moe_w2_p24a_kernel': (9, 'false', None, None),
+    'rt_prefill_moe_w1w3_p24d_384t_kernel': (3, 'false', None, None),
+    'rt_prefill_moe_w1w3_p24d_ws_kernel': (3, 'false', None, None),
+    'rt_prefill_moe_w1w3_pipe_kernel': (1, 'false', 18, '0'),
+    'rt_router_topk6_canonical_kernel': (None, None, 13, '0'),
+    'rt_router_topk6_pack_csr_fused_kernel': (None, None, 18, '0'),
+    'rt_moe_pack_csr_kernel': (None, None, 15, '0'),
+    'dspark_markov_asym_p17f_part_kernel': (9, 'false', 29, '0x7fffffff'),
+}
+
 def parse(line):
     m = LAUNCH.match(line)
     if not m: return None
     name, _, template = m[2].partition('<')
-    return m[1], Launch(name, split(template[:-1]), m[3], m[4], m[5], m[6].split(), split(m[7]), m[8])
+    template, arguments = split(template[:-1]), split(m[7])
+    if name in SINCE:
+        parameters, parameter, count, last = SINCE[name]
+        for given, before, wanted in ((template, parameters, parameter), (arguments, count, last)):
+            # With another value it stays, and then the rule for this kernel doesn't expect it.
+            if before is not None and len(given) == before + 1 and given[-1] == wanted: del given[-1]
+    return m[1], Launch(name, template, m[3], m[4], m[5], m[6].split(), arguments, m[8])
 
 def phases(path):
     found, name = collections.OrderedDict(), ''
