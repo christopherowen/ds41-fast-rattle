@@ -14,14 +14,16 @@ ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
+ghost { from Rattle.drive.specs.Steps use Comes_so, Steps };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
-ghost { from Rattle.drive.types use Comes, Doing, Next };
+ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
 ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from native.List use length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Option use none, some };
 
 mod ahead;
 pub mod books;
@@ -532,6 +534,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     ensures works { Works_on doing result }
     ensures all { Still_wait (order ∷ books.orders) result }
     ensures means { Means result }
+    ensures steps { Steps doing Sent.Nothing stage (some order) books.orders books.pasts → Comes_so result }
 {
     Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
 }
@@ -623,6 +626,9 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     }
     ensures works { Works_on (Doing.Turn run flight us) result }
     ensures splits { Comes_split result }
+    ensures steps {
+        Steps (Doing.Turn run flight us) Sent.Nothing stage none books.orders books.pasts → Comes_so result
+    }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,
@@ -645,7 +651,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     }
     match books.pass(run.engine(), &span, forward.as_many, parts, which, &[], stage, shown) {
         Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Nothing, held: None }, order)
+            Comes::Pass(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run, held: None }, order)
         }
         None => Comes::Fault(Fault::Order),
     }
@@ -673,7 +679,7 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     match books.pass(run.engine(), &span, forward.as_many, parts, which, forks.as_slice(), stage, shown) {
         Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Nothing, held: None }, order)
+            Comes::Pass(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Run, held: None }, order)
         }
         None => Comes::Fault(Fault::Order),
     }
@@ -702,7 +708,7 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
     let span = Span { kind, from: piece.from, to: piece.to };
     match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
         Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Nothing, held: None }, order)
+            Comes::Pass(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Run, held: None }, order)
         }
         None => Comes::Fault(Fault::Order),
     }

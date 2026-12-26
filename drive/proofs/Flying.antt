@@ -1,0 +1,34 @@
+-- Each function of the driver leaves it as `Steps` says.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌+◌
+from Rattle.drive.crate.proofs.Stepping use masks-wait, ran-more
+from Rattle.drive.crate.proofs.Sent use fly-returns-clause-sends
+from Rattle.drive.specs.Steps use Comes_so, Ran_to, Steps
+from Rattle.drive.types use Comes, Doing, Sent
+from native.List use take
+from std.List use []
+from std.Logic use inl, inr
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub fly-returns-clause-steps : goal.fly-returns-clause-steps-goal
+fly-returns-clause-steps it (empty, (ran_out, ran, (masks, _))) = elim it.match-pass.branch [
+    | inl way ↦
+        let sent = way.in-Some-pass.field-0 in
+        let books = it.if-len-eq0.books in
+        let same : (books.orders ≡ it.args.books.orders) × (books.pasts ≡ it.args.books.pasts) = elim it.if-len-eq0.branch [
+          | inl first ↦ (grind only (first.books-is, first.masks-masks.ensures.same),
+              grind only (first.books-is, first.masks-masks.ensures.same))
+          | inr later ↦ (ap (λ books. books.orders) later.books-is, ap (λ books. books.pasts) later.books-is)
+        ] in
+        let orders = it.pass.ensures.orders sent way.in-Some-pass.is ∙ same.0 ∙ empty in
+        let pasts = it.pass.ensures.pasts sent way.in-Some-pass.is ∙ same.1 in
+        let goes = fly-returns-clause-sends it _ _ way.value-2-is in
+        subst Comes_so (sym way.value-2-is) (orders, (refl,
+          subst (λ pasts. Ran_to pasts it.args.run it.args.flight (take (it.args.flight.at + 1) it.args.flight.forwards) sent.1)
+            (sym pasts) (ran-more {run = it.args.run} {flight = it.args.flight} ran masks goes)))
+    | inr way ↦ subst Comes_so (sym way.value-2-is) _
+  ]

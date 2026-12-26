@@ -952,6 +952,7 @@ impl Books {
         requires knows { Follows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
+        ensures pasts { (sent : _) → result ≡ Some sent → sent.0.pasts ≡ self.pasts }
         ensures knows { (sent : _) → result ≡ Some sent → Follows sent.0.others engine.now }
         ensures told {
             (sent : _) → result ≡ Some sent
