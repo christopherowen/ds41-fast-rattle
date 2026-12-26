@@ -442,8 +442,7 @@ Not in it yet:
   both are the same, as in the original.
 - **`http`, chunks.** Nothing may stand before a chunk's size, and no control character in its line or in a trailer.
 - **`http`, limits.** They count the bytes of the request, and not what came behind it in the same piece. A size line has at
-  most 8192 bytes and a trailer 16384, always. In the original all of this depends on how the input was cut:
-  the same request may pass or not.
+  most 8192 bytes and a trailer 16384, always. Until v0.19.0 all of this depended on how the input was cut in the original.
 - **`ask`, numbers of more than 1100 digits.** As a parameter they aren't a finite number. In the text for the model they stay
   as they are, and the original rounds them.
 - **`ask`, an `f32`.** `temperature` and `top_p` are the nearest ones to the text, as in `decimal`.
@@ -704,8 +703,8 @@ ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no
 
 ## What v0.18.0 adds
 
-The port began with v0.15.0, and everything that is ported does what v0.18.0 (`45a2f1b`, 24 December 2026) does. This is what that
-version does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit unless it says otherwise.
+The port began with v0.15.0. The movers and the kernels do what v0.18.0 (`45a2f1b`, 24 December 2026) does, and the engine
+what [v0.19.0](#what-v0190-changes) does. This is what v0.18.0 does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit unless it says otherwise.
 
 | What | Where in v0.18.0 | What it touches here |
 | :--- | :--- | :--- |
@@ -723,6 +722,29 @@ Four kernels had to change for that: the attention of images, that of long promp
 first step of the experts for up to 8 rows. At a switch the mover launches what v0.18.0 launches
 by default, line by line.
 
+## What v0.19.0 changes
+
+v0.19.0 (`471610f`, 25 December 2026) runs on one and on two Sparks too, and nearly all that is new is only for these. The port is
+for four. With four nodes the setting of each new default is off, or does nothing. What is left are corrections, and the
+engine has them:
+
+- **Memory that comes too slowly** counts as none, and then the requests go on without it for a while:
+  [engine.md](engine.md#the-memory-of-the-pages). The answer to a request that gets none says that it may work in a minute.
+- **A call that the model writes although the request has no tools** is left out, and the client never sees its marks.
+- **The tools and the form of a developer's message** get into the prompt, as those of the system's message do.
+- **A `tool_choice` without a type** that names a tool asks for that tool. In a picture's place, a `latest_reminder` is
+  refused like a system message.
+- **Numbers in the prompt** that are as near to two shortest texts get the one with the even last digit, as in Python.
+- **`http`** sends no `100 Continue` to a client of HTTP/1.0.
+- **`/metrics`** counts the checkpoints that were refused because of a picture, as `other`.
+
+All host parts are compared with v0.19.0, and `tests/pieces.py` says which lines of it are written again in the tests. The
+corrections of the start and of the log were never needed here. Two things are left:
+
+- The question how much memory the ranks have goes over the cables in v0.19.0, and here over TCP, as all orders do.
+- The kernels are still compared with v0.18.0. Of those with four nodes, v0.19.0 changes the text of 42 variants, and the names
+  of more, which got a parameter for the number of nodes.
+
 ## Rules
 
 1. A part is done when its proofs check, it matches the C++ in a differential test, and deliberate bugs make the
@@ -734,8 +756,8 @@ by default, line by line.
    of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
    blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
-   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.18.0, and
-   [some of what it adds](#what-v0180-adds) is still missing.
+   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.19.0, and
+   [some of what v0.18.0 adds](#what-v0180-adds) is still missing.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.

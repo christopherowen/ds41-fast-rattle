@@ -340,8 +340,16 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
-nobody runs, it is refused. Slabs without a page in use are given back when nothing runs, or when any rank has little memory
-left. `drive` looks for those at most twice a second. While requests run, it takes some only once between two turns, since a
+nobody runs, it is refused. Its client is told that it may work in a minute, as in v0.19.0.
+
+A rank also refuses if its memory comes too slowly. That happens if Linux has enough, but in small pieces, and has to move
+these about to make pages of 2 MiB. One such `Map` could take a minute, and every request waits for it. So each mover gives up
+after five seconds (`PATIENCE` in `mover/src/pages.rs`), and keeps what it had got for the next try. Refused tries may take
+two seconds together. After that only the slabs that are needed are tried, and not a few more to spare. If that is refused
+too, no slab gets memory for 30 seconds, and the requests go on with the pages that there are. (`Spent` in
+`slabs/src/lib.rt`.)
+
+Slabs without a page in use are given back when nothing runs, or when any rank has little memory left. `drive` looks for those at most twice a second. While requests run, it takes some only once between two turns, since a
 request that waits would ask for them again, and nobody would get a token for as long as that goes on.
 
 A copy of a page waits for the next pass, and by then nobody may use the page that it reads: the slot that had it may

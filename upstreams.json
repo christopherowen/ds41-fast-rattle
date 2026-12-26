@@ -2,7 +2,12 @@
   "ds41-fast": {
     "url": "https://github.com/knapcio/ds41-fast",
     "revision": "45a2f1b4c082b6e1d262fb5b69d78c45d9068dd8",
-    "use": "The engine that is being ported, at v0.18.0. All tests compare with this version."
+    "use": "The engine that is being ported, at v0.18.0. The tests of the kernels and the mover compare with this version."
+  },
+  "ds41-fast-host": {
+    "url": "https://github.com/knapcio/ds41-fast",
+    "revision": "471610fe77aff7ff2f3ef688c1e1d73629370e08",
+    "use": "The same at v0.19.0. The tests of the engine and the server (tests/compare_all.py) compare with this version."
   },
   "ds41-fast-lines": {
     "url": "https://github.com/knapcio/ds41-fast",

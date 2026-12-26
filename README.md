@@ -329,7 +329,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `admit` | 95 of 95, older rule | |
 | `resume` | 59 of 59 | |
 | `begin` | 52 of 52 | |
-| `slabs` | 15 of 15 | |
+| `slabs` | 28 of 28 | |
 | `store` | 88 of 88, older rule | |
 | `accept` | 19 of 19 | |
 | `serve` | 103 of 103 | |
@@ -351,11 +351,11 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 29 of 29, 27 of them by the older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 51 of 51 | |
-| `calls` | 24 of 24 | |
+| `calls` | 27 of 27 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
 | `desk` | 69 of 69 | |
-| `job` | 31 of 31 | |
+| `job` | 33 of 33 | |
 | `intake` | 67 of 67 | |
 | `clerk` | 21 of 21 | |
 | `door` | 19 of 19 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
@@ -370,7 +370,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `replies` | 30 of 30 | |
 | `images` | 54 of 54 | |
 | `gallery` | 65 of 65 | |
-| `gauges` | 26 of 26, older rule | |
+| `gauges` | 27 of 27 | |
 | `digest` | 24 of 24, older rule | |
 | `tokens` | 65 of 65 | |
 | `chat` | 23 of 23 | |
@@ -386,12 +386,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `drafts` | 34 of 34 | |
 | `misses` | 18 of 18 | |
 | `json` | 24 of 24, older rule | |
-| `decimal` | 86 of 86 | |
-| `http` | 33 of 33, older rule | |
+| `decimal` | 90 of 90 | |
+| `http` | 34 of 34 | |
 | `responses` | 42 of 42 | |
-| `respond` | 42 of 42 | |
+| `respond` | 43 of 43 | |
 | `together` | 8 of 8 | |
-| `ask` | 58 of 58 | |
+| `ask` | 70 of 70 | |
 | `wire` | 53 of 53, older rule | |
 | `schema` | 45 of 45 | |
 | `grammar` | 47 of 47, older rule | |

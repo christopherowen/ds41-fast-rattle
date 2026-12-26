@@ -344,5 +344,5 @@ if self.order.len() > MOST_SALTS {
         }
 =>
         if self.leaves_none() {
-            return self.left_of(&[]);
+            return Ok((Vec::new(), false));
         }
