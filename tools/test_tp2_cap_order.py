@@ -1,5 +1,7 @@
 """Offline TP2 capacity curve, isolation and wire format checks."""
 import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import struct
 import subprocess
@@ -18,6 +20,48 @@ def frame(eid, resident=0):
 
 
 class CapProfile(unittest.TestCase):
+    def test_independent_profiles_finish_before_validation_trace_is_opened(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory) / "source"
+            data.touch()
+            held = Path(directory) / "validation"
+            training = {"builtin": [frame(3)]}
+            def fit(exe, groups, *, support):
+                self.assertEqual(groups, training)
+                self.assertTrue(support)
+                held.touch()
+                return b"capdata1", b"order"
+            argv = ["test", str(data), "--builtin", str(data), str(data), "--support", "--balance",
+                    "--total-slots", "11564", "--loans", "243", "--validate-quick", str(held), str(data)]
+            with (patch("sys.argv", argv), patch.object(caps, "parse", return_value=[]),
+                  patch.object(caps, "read_groups", return_value=(training, {"builtin": 128})),
+                  patch.object(caps, "fit", side_effect=fit), patch.object(caps.replay, "build", return_value="exe"),
+                  patch.object(caps.replay, "verified"), patch.object(caps.replay, "manifest",
+                     return_value={"quick": ("code", [24, 27])}),
+                  patch.object(caps, "quick_groups", return_value={"quick": [frame(8)]}),
+                  patch.object(caps, "evaluate") as run, redirect_stdout(StringIO())):
+                caps.main()
+                self.assertTrue(run.call_args.args[1].balance)
+                self.assertEqual(run.call_args.args[2:], ({"quick": [frame(8)]}, {"quick": 2}, b"capdata1", b"order"))
+
+    def test_coverage_counts_distinct_runs_then_balances_equal_margins(self):
+        def visit(n):
+            mask = (1 << n) - 1
+            return Layer(310, 0, 0, mask, mask)
+
+        layers = [visit(caps.FLOOR)] * LAYERS
+        layers[7], layers[3] = visit(caps.FLOOR + 1), visit(caps.FLOOR + 2)
+        first = Frame(1, 1, tuple(layers))
+        layers[3] = visit(caps.FLOOR)
+        second = Frame(2, 1, tuple(layers))
+        visits = [[first] * 50, [second]]
+        steps = caps.support_priority(visits)
+        self.assertEqual(steps[:5], [7, 3, 3, 0, 1])
+        self.assertEqual(steps, caps.support_priority([[first], [second]]))
+        with patch.object(caps, "invoke", side_effect=AssertionError):
+            profile, _ = caps.fit(None, dict(enumerate(visits)), support=True)
+        self.assertEqual(profile, caps.encode(steps, 2, 51))
+
     def test_builtin_checks_overlap_before_training_and_uses_requested_seed(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "rank0"
@@ -67,6 +111,7 @@ class CapProfile(unittest.TestCase):
                 self.assertEqual(result, caps.fit(None, altered))
                 self.assertEqual(calls, fake.call_args_list)
                 self.assertEqual([call.args[-1] for call in calls], [c * LAYERS for c in caps.GRID])
+            self.assertEqual(caps.fit(None, training, support=True), caps.fit(None, altered, support=True))
         for n, rev in [(-1, False), (4, False), (0, True)]:
             with self.assertRaises(ValueError):
                 caps.split(groups, n, rev)
@@ -78,6 +123,7 @@ class CapProfile(unittest.TestCase):
             profile, order = caps.fit(exe, {0: [frame(7)]})
             payload = order + caps.active_only([[frame(7)]])
             self.assertEqual(caps.invoke(exe, "calibrated", profile + payload, 11564, 243), b"0 0 0\n")
+            self.assertEqual(caps.invoke(exe, "coverage", profile + payload, 11564, 243), b"0 0 0\n")
             damaged = bytearray(profile)
             damaged[-10] ^= 1
             with self.assertRaises(subprocess.CalledProcessError):

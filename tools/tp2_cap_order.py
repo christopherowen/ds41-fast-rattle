@@ -5,12 +5,16 @@ Use --output and optionally --boot-output to write new profiles. Set
 DS41_TP2_CAP_ORDER=<output> on both ranks for tp2_bench. This enables
 preclamp and preserves its total slots and staging floor. The matching
 boot order uses DS41_TP2_BOOT_PROFILE, with DS41_TP2_DECODE_SUPPORT=1
-and DS41_TP2_BOOT_PRIOR=1. Keep DS41_TP2_PREFILL_CAPS off.
+and DS41_TP2_BOOT_PRIOR=1 for the default curve fit. With --support,
+allocate by distinct-run coverage and leave DS41_TP2_BOOT_PRIOR off.
+Both modes require DS41_TP2_PREFILL_CAPS off.
 
 Use --builtin RANK0_LOG QUICK_IDS --seed 42 for validated independent
 calibration. The scored IDs serve only to exclude overlapping inputs.
+With --builtin, --validate-quick TRACE LOG opens a separate validation
+trace only after both profile byte strings have been computed.
 For an offline check, --holdout N with --total-slots and --loans compares
-two fresh calibrated boots with the same prior and ordered hits. --reverse
+two fresh ranked boots with the same prior setting and ordered hits. --reverse
 holds out the first N runs. Only training active masks enter either file.
 With --builtin or diagnostic --quick IDS RANK0_LOG, prompt boundaries replace index gaps,
 golden passes are excluded and a second comparison estimates prefill seeds
@@ -93,19 +97,43 @@ def encode(steps, runs, frames):
     return data + struct.pack("<Q", digest)
 
 
-def invoke(exe, policy, data, total, loans=0, seed="none"):
+def invoke(exe, policy, data, total, loans=0, seed="none", *, balance=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("DS41_")}
     env["DS41_TP2_DECODE_SUPPORT"] = "1"
+    if balance:
+        env["DS41_TP2_LOAN_BALANCE"] = "1"
     if seed == "additions":
         env["DS41_TP2_SHORT_SEED"] = "repeat"
     command = [exe, str(total), str(loans), "routed", "0", "true", seed, policy]
     return subprocess.run(command, env=env, input=data, stdout=subprocess.PIPE, check=True).stdout
 
 
-def fit(exe, groups):
+def support_priority(runs):
+    """The benefit of the next slot is its expert's distinct-run count.
+
+    Among equally supported experts, fill the smallest layer first. Repeated
+    steps break ties in the boot order but cannot inflate a layer's budget.
+    """
+    steps = []
+    for layer in range(LAYERS):
+        counts = [0] * EXPERTS
+        for run in runs:
+            union = 0
+            for frame in run:
+                union |= frame.layers[layer].active
+            for eid in boot.indices(union):
+                counts[eid] += 1
+        counts.sort(reverse=True)
+        steps.extend((-counts[i], i, layer) for i in range(FLOOR, EXPERTS))
+    return [layer for _, _, layer in sorted(steps)]
+
+
+def fit(exe, groups, *, support=False):
     runs = list(groups.values())
     frames = sum(map(len, runs))
     order = boot.encode(boot.train(runs), len(runs), frames)
+    if support:
+        return encode(support_priority(runs), len(runs), frames), order
     data = order + active_only(runs)
     curves = {cap: json.loads(invoke(exe, "curve", data, cap * LAYERS)) for cap in GRID}
     return encode(priority(curves), len(runs), frames), order
@@ -114,14 +142,15 @@ def fit(exe, groups):
 def evaluate(exe, args, held, lengths, caps, order):
     def compare(seed, data):
         def counts(mode, profile):
-            output = invoke(exe, mode, profile + order + data, args.total_slots, args.loans, seed)
+            output = invoke(exe, mode, profile + order + data, args.total_slots, args.loans, seed,
+                            balance=args.balance)
             values = [tuple(map(int, line.split())) for line in output.splitlines()]
             if len(values) != len(held) or any(len(v) != 3 for v in values):
                 raise ValueError("incomplete cap replay")
             return values
 
-        before = counts("prior", b"")
-        after = counts("calibrated", caps)
+        before = counts("trained" if args.support else "prior", b"")
+        after = counts("coverage" if args.support else "calibrated", caps)
         paired = zip(before, after)
         totals = ["/".join(str(sum(v[i] for v in group)) for group in (before, after)) for i in range(3)]
         print(f"held={len(held)} steps={sum(map(len, held.values()))} seeding={seed} "
@@ -155,19 +184,28 @@ def main():
                         help="offline split diagnostics only")
     source.add_argument("--builtin", nargs=2, type=Path, metavar=("RANK0_LOG", "QUICK_IDS"))
     p.add_argument("--seed", type=int, default=42, help="built-in synthetic input seed")
+    p.add_argument("--support", action="store_true", help="fit distinct-run coverage, evaluate without a boot prior")
     p.add_argument("--output", type=Path)
     p.add_argument("--boot-output", type=Path)
-    p.add_argument("--holdout", type=int, default=0)
+    test = p.add_mutually_exclusive_group()
+    test.add_argument("--holdout", type=int, default=0)
+    test.add_argument("--validate-quick", nargs=2, type=Path, metavar=("TRACE", "RANK0_LOG"))
+    p.add_argument("--balance", action="store_true", help="enable loan balancing for both evaluation arms")
     p.add_argument("--reverse", action="store_true")
     p.add_argument("--total-slots", type=int)
     p.add_argument("--loans", type=int)
     args = p.parse_args()
     if args.quick and (args.output or args.boot_output):
         p.error("use independent calibration data to write profiles")
-    if args.holdout and (args.total_slots is None or args.loans is None):
+    if args.validate_quick and not args.builtin:
+        p.error("--validate-quick requires --builtin calibration and pinned IDs")
+    evaluate_held = args.holdout or args.validate_quick
+    if evaluate_held and (args.total_slots is None or args.loans is None):
         p.error("holdout replay needs --total-slots and --loans")
-    if not args.output and not args.holdout:
-        p.error("specify --output or --holdout")
+    if not evaluate_held and args.balance:
+        p.error("--balance requires a validation trace or holdout")
+    if not args.output and not evaluate_held:
+        p.error("specify --output, --validate-quick or --holdout")
     try:
         with args.trace.open("rb") as stream:
             frames = parse(stream)
@@ -175,12 +213,19 @@ def main():
         training, held = split(groups, args.holdout, args.reverse)
         replay.BUILD.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=replay.BUILD) as path:
-            exe = replay.build(Path(path))
-            caps, order = fit(exe, training)
+            exe = replay.build(Path(path)) if evaluate_held or not args.support else None
+            caps, order = fit(exe, training, support=args.support)
             print(f"train_runs={len(training)} frames={sum(map(len, training.values()))} "
                   f"reverse={args.reverse} digest={int.from_bytes(caps[-8:], 'little'):016x}")
+            if args.validate_quick:
+                trace, log = args.validate_quick
+                cases = replay.manifest(replay.verified(args.builtin[1], replay.IDS_SHA))
+                with trace.open("rb") as stream:
+                    held = quick_groups(parse(stream), log.read_text().splitlines(), cases)
+                lengths = {k: len(tokens) for k, (_, tokens) in cases.items()}
             if held:
-                print(f"Fixed routes, prior/calibrated, slots={args.total_slots} loans={args.loans}")
+                pair = "trained/coverage" if args.support else "prior/calibrated"
+                print(f"Fixed routes, {pair}, slots={args.total_slots} loans={args.loans} balance={args.balance}")
                 evaluate(exe, args, held, lengths, caps, order)
         for path, data in [(args.output, caps), (args.boot_output, order)]:
             if path:

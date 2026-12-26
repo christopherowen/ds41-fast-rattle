@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         || initial.first().is_some_and(|s| {
             !matches!(
                 s.as_str(),
-                "numeric" | "trained" | "prior" | "curve" | "calibrated"
+                "numeric" | "trained" | "prior" | "curve" | "calibrated" | "coverage"
             )
         })
     {
@@ -76,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("invalid TP2 calibration run".into());
         }
         caps.fill(total / LAYERS as u32);
-    } else if policy == Some("calibrated") {
+    } else if matches!(policy, Some("calibrated" | "coverage")) {
         let mut data = [0; model::cap_order::BYTES];
         input.read_exact(&mut data)?;
         caps = model::cap_order::CapOrder::parse(&data)?.assign(caps)?;
@@ -84,7 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = OffloadState::new(ResidencyMode::Tp2Offload, caps, true, true)?;
     let limit = offload::prefill_seed_max_env();
     let prior = matches!(policy, Some("prior" | "calibrated" | "curve"));
-    let boot = if prior || initial.first().is_some_and(|s| s == "trained") {
+    let boot = if prior || matches!(policy, Some("trained" | "coverage")) {
         let mut data = vec![0; model::boot::BYTES];
         input.read_exact(&mut data)?;
         Some(model::boot::BootOrder::parse(&data)?)
