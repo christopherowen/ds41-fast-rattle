@@ -18,12 +18,10 @@ use cuda_device::{
 };
 use ds41_common::{NOTHING, Quad};
 
-/// Columns of a tile, and 16 bytes of the 576 codes of a row and of the 288 bytes of a column's weights.
+/// Columns of a tile, and 16 bytes of a 576-wide chunk of codes and weights.
 const WIDE: usize = 256;
-const CODES: usize = 36;
-const WEIGHTS: usize = 18;
-/// Steps of 128 elements. The last one has 64.
-const STEPS: usize = 5;
+const CHUNK_CODES: usize = 36;
+const CHUNK_WEIGHTS: usize = 18;
 /// The shared expert has a byte for each weight, so that a column of it is as long as a row of its codes, and steps of
 /// 64.
 const SHARED_CODES: usize = 36;
@@ -81,13 +79,18 @@ macro_rules! keep {
 macro_rules! down {
     (
         $(#[$doc:meta])* $name:ident, $rows:tt rows $subs:tt, $bytes:literal, $copies:ident copies,
-        coded: $coded:literal
+        coded: $coded:literal, chunks: $chunks:literal
     ) => {
         $(#[$doc])*
         #[cuda_module]
         pub mod $name {
             use super::*;
 
+            const CHUNKS: usize = $chunks;
+            const CODES: usize = CHUNK_CODES * CHUNKS;
+            const WEIGHTS: usize = CHUNK_WEIGHTS * CHUNKS;
+            const STEPS: usize = if CHUNKS == 1 { 5 } else { 9 };
+            const FULL_STEPS: usize = if CHUNKS == 1 { 4 } else { 9 };
             const _: () = assert!(size_of::<Room<$rows>>() == $bytes);
             /// Rows of outputs that fit into shared memory at a time, those of eight warps.
             const PART: usize = $rows / 2;
@@ -158,7 +161,7 @@ macro_rules! down {
                 thread::sync_threads();
 
                 // The shared expert's tiles come before those of the others, if its rows are given.
-                let shared_rows = shared_x.len() / SHARED_CODES;
+                let shared_rows = if CHUNKS == 1 { shared_x.len() / SHARED_CODES } else { 0 };
                 let shared_tiles = (shared_rows + $rows - 1) / $rows;
                 let fused = shared_rows > 0;
                 let turns_a_cycle = if fused { 7 } else { 6 };
@@ -178,7 +181,7 @@ macro_rules! down {
                     let rest = tile - cycle * in_group;
                     let before = cycle * group;
                     let some = group.min(tiles - before);
-                    if rest < shared_tiles * some {
+                    if CHUNKS == 1 && rest < shared_tiles * some {
                         let nth = row_of(rest, some);
                         let column = rest - nth * some;
                         let first_column = (first_tile as usize + before + column) * WIDE;
@@ -219,7 +222,7 @@ macro_rules! down {
                             });
                         } else if thread >= WIDE && thread < WIDE + $rows {
                             let row = thread - WIDE;
-                            let its = if row < here { of_row(shared_x_scales, from + row) } else { [ONES; STEPS] };
+                            let its = if row < here { of_row(shared_x_scales, from + row) } else { [ONES; 5] };
                             each!(K in [0 1 2 3 4] {
                                 unsafe { OF_X[K * $rows + row] = its[K] };
                             });
@@ -352,7 +355,7 @@ macro_rules! down {
                             let step: usize = $step;
                             let stage = step % 2;
                             // Parts of a row of codes and of a column of weights, 16 bytes each.
-                            let (in_row, in_column) = if step < 4 { (8, 4) } else { (4, 2) };
+                            let (in_row, in_column) = if step < FULL_STEPS { (8, 4) } else { (4, 2) };
                             each!(I in [0 1] {
                                 let at = thread + I * 512;
                                 let (row, part) = (at / in_row, at % in_row);
@@ -401,16 +404,10 @@ macro_rules! down {
                         }
                     }
                     if thread < WIDE {
-                        let its = of_column(w_scales[expert], array_of(w_offsets, expert), first_column + thread);
-                        each!(K in [0 1 2 3 4] {
-                            unsafe { OF_W[K * WIDE + thread] = its[K] };
-                        });
+                        down!(@w_scales $chunks, w_scales, w_offsets, expert, first_column, thread);
                     } else if thread < WIDE + $rows {
                         let row = thread - WIDE;
-                        let its = if row < here { of_row(x_scales, from_pair + row) } else { [ONES; STEPS] };
-                        each!(K in [0 1 2 3 4] {
-                            unsafe { OF_X[K * $rows + row] = its[K] };
-                        });
+                        down!(@x_scales $chunks, x_scales, from_pair, here, row, $rows);
                     }
 
                     // How many of the warp's fragments of 16 rows have any.
@@ -440,7 +437,7 @@ macro_rules! down {
                                 of_w[J] = unsafe { OF_W[step * WIDE + left + J * 8 + g] };
                             });
                             each!(BLOCK in [0 1 2 3] {
-                                if BLOCK < 2 || step < 4 {
+                                if BLOCK < 2 || step < FULL_STEPS {
                                     let mut b = [[0u32; 2]; 4];
                                     each!(J in [0 1 2 3] {
                                         let column = left + J * 8 + g;
@@ -665,6 +662,30 @@ macro_rules! down {
     };
     (@copy hinted, $to:expr, $from:expr, $policy:expr) => { copy4($to, $from, $policy) };
     (@copy plain, $to:expr, $from:expr, $policy:expr) => { copy4_plain($to, $from) };
+    (@w_scales 1, $w_scales:ident, $w_offsets:ident, $expert:ident, $first_column:ident, $thread:ident) => {
+        let its = of_column($w_scales[$expert], array_of($w_offsets, $expert), $first_column + $thread);
+        each!(K in [0 1 2 3 4] {
+            unsafe { OF_W[K * WIDE + $thread] = its[K] };
+        });
+    };
+    (@w_scales 2, $w_scales:ident, $w_offsets:ident, $expert:ident, $first_column:ident, $thread:ident) => {
+        let its = of_column_1152($w_scales[$expert], array_of($w_offsets, $expert), $first_column + $thread);
+        each!(K in [0 1 2 3 4 5 6 7 8] {
+            unsafe { OF_W[K * WIDE + $thread] = its[K] };
+        });
+    };
+    (@x_scales 1, $x_scales:ident, $from_pair:ident, $here:ident, $row:ident, $rows:tt) => {
+        let its = if $row < $here { of_row($x_scales, $from_pair + $row) } else { [ONES; 5] };
+        each!(K in [0 1 2 3 4] {
+            unsafe { OF_X[K * $rows + $row] = its[K] };
+        });
+    };
+    (@x_scales 2, $x_scales:ident, $from_pair:ident, $here:ident, $row:ident, $rows:tt) => {
+        let its = if $row < $here { of_row_1152($x_scales, $from_pair + $row) } else { [ONES; 9] };
+        each!(K in [0 1 2 3 4 5 6 7 8] {
+            unsafe { OF_X[K * $rows + $row] = its[K] };
+        });
+    };
 }
 
 down!(
@@ -673,23 +694,29 @@ down!(
     /// `rt_prefill_moe_w2_p15l_ldmat_kernel` (include/ds41_prefill_ldmatrix_moe.cuh:961),
     /// `rt_prefill_moe_w2_p13e_kernel` (include/ds41_prefill_mhc_opt.cuh:1004) and `rt_prefill_moe_w2_c4_opt_kernel`
     /// (include/ds41_prefill_opt.cuh:2045). The last two add the sums up where the output goes (`in_place`).
-    down, 128 rows [0 1 2 3], 65536, hinted copies, coded: false
+    down, 128 rows [0 1 2 3], 65536, hinted copies, coded: false, chunks: 1
+);
+down!(
+    /// `rt_prefill_moe_w2_p24a_kernel<..., I = 1152>`: TP2 (`inner = 1152`, 9 exact 128-element steps,
+    /// 128 rows/tile, double-buffered `cp.async` for both `x` and `w`, L2-grouped `band` accumulation).
+    /// Halves W2 weight DRAM reads vs 64-row `down_by_expert_1152` and eliminates per-tile weight stalls!
+    down_1152, 128 rows [0 1 2 3], 65536, hinted copies, coded: false, chunks: 2
 );
 down!(
     /// `down` that sends the other ranks codes: `BandTx<true>` (include/ds41_prefill_w2_cdfp16_cuda.cuh:28) in the last
     /// generation, and `DIRECT_TX_MODE == 2` in the second.
-    down_coded, 128 rows [0 1 2 3], 65536, hinted copies, coded: true
+    down_coded, 128 rows [0 1 2 3], 65536, hinted copies, coded: true, chunks: 1
 );
 down!(
     /// `down` for up to 64 rows at a time, so that half as many of a block's threads wait for a short tile.
-    down_64, 64 rows [0 1], 49152, hinted copies, coded: false
+    down_64, 64 rows [0 1], 49152, hinted copies, coded: false, chunks: 1
 );
 down!(
     /// `down_64` that sends the other ranks codes.
-    down_64_coded, 64 rows [0 1], 49152, hinted copies, coded: true
+    down_64_coded, 64 rows [0 1], 49152, hinted copies, coded: true, chunks: 1
 );
 down!(
     /// `down` for a chunk of two prompts (`two`), whose rows go to two reservations. The copies have no hints, since
     /// those keep the GPU from doing two copies at once.
-    down_two, 128 rows [0 1 2 3], 65536, plain copies, coded: false
+    down_two, 128 rows [0 1 2 3], 65536, plain copies, coded: false, chunks: 1
 );
