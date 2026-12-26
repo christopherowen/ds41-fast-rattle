@@ -42,7 +42,7 @@ record Here (world : World) (slot : ℕ) (place : Place) (is_open is_ready : Boo
   pub opens_is : world.opens slot ≡ is_open
   pub ready_is : world.ready slot ≡ is_ready
 
-or-false : (a b : Bool) → a || b ≡ false → (a ≡ false) × (b ≡ false)
+pub or-false : (a b : Bool) → a || b ≡ false → (a ≡ false) × (b ≡ false)
 or-false true _ never = absurd (grind only never)
 or-false false _ is = (refl, is)
 
@@ -202,7 +202,7 @@ take-both (suc from) count (one ∷ text) =
     ap (one ∷◌) (take-both from count text)
       ∙ ap (λ n. take n (one ∷ text)) {x = suc (from + count)} {y = suc from + count} omega
 
-long-take : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+pub long-take : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
 long-take zero _ _ = refl
 long-take (suc _) [] never = absurd (omega only never)
 long-take (suc count) (_ ∷ text) few = ap suc (long-take count text (omega only few))
@@ -391,7 +391,7 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
 
 -- ## All parts
 
-runs-beside : (before : Engine) (world : World) (parts : List Part) (slot : ℕ) → Not_in slot parts
+pub runs-beside : (before : Engine) (world : World) (parts : List Part) (slot : ℕ) → Not_in slot parts
     → runs_with before world parts slot ≡ world.runs slot
 runs-beside _ _ [] _ _ = refl
 runs-beside before world (part ∷ rest) slot beside =
@@ -400,7 +400,7 @@ runs-beside before world (part ∷ rest) slot beside =
         (runs_with before world rest) (beside 0 part refl)
       ∙ runs-beside before world rest slot (λ at one found. beside (suc at) one found)
 
-runs-here : (before : Engine) (world : World) (parts : List Part)
+pub runs-here : (before : Engine) (world : World) (parts : List Part)
     → ((at at' : ℕ) (part part' : Part) → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part' → at < at'
       → part.slot < part'.slot)
     → (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
@@ -428,7 +428,7 @@ pub turn-passes : {before after : Engine} {parts : List Part} {asked : List Aske
     → Planned before parts → Passed keep parts given answers before after → All_sent before parts asked rows
     → Settles after parts cuts → Passes parts alone before after world (turned before parts asked rows cuts world)
 turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned passed sent settles = record {
-  rest = λ slot beside.
+  rest = λ slot beside _.
     let first = ran-beside (texts_of before) asked rows world slot (sent.others slot beside) in
     let last = cuts-beside cuts (all_ran (texts_of before) asked rows world) slot (settles.others slot beside) in
     (last.place_is ∙ first.place_is, runs-beside before world parts slot beside, last.opens_is ∙ first.opens_is);
@@ -540,7 +540,7 @@ ran-states {before} {asked = asked} {rows = rows} world sent at part found =
       (subst Has_state (sym here.place_is) _)
 
 -- A slot is one of these parts', or it isn't.
-in-parts : (slot : ℕ) (parts : List Part)
+pub in-parts : (slot : ℕ) (parts : List Part)
     → ((at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (slot ≡ part.slot)) ⊎ Not_in slot parts
 in-parts _ [] = inr (λ _ _ never. absurd (grind only never))
 in-parts slot (first ∷ rest) = elim (same_or_not slot first.slot) [
@@ -556,22 +556,13 @@ in-parts slot (first ∷ rest) = elim (same_or_not slot first.slot) [
         let same : first ≡ part = grind only found in subst (λ (part : Part). slot ≢ part.slot) same differs
     apart _ beside (suc at) part found = beside at part found
 
--- `stage` has taken the `Run`s of a turn, and the `Shorten` after them. Then there is a `World` with which it agrees, and the
--- turn has changed the one before it as `Passes` says. So what `Pasts::ran` promises holds for it, and `stage` takes its
--- orders too (`all-taken`).
-pub turn-agrees : {before after : Engine} {parts : List Part} {cuts : List Cut} (runs : List Run_of) (alone : List Bool)
-    {world : World} {stage middle last : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
-    → Agrees world stage → Planned before parts → Passed keep parts given answers before after
-    → All_sent before parts (all_asked runs) (all_parts runs) → Runs_well (texts_of before) runs → Settles after parts cuts
-    → Takes_runs runs stage middle → Shortens cuts middle last
-    → (world' : World) × Passes parts alone before after world world' × Agrees world' last
-turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} {last} agrees planned passed sent well settles
-    taken shortens =
-    let asked = all_asked runs in
-    let rows = all_parts runs in
+-- `stage` takes the `Shorten` after all `Run`s of a turn.
+pub cut-agrees : {before after : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} {cuts : List Cut} (world : World)
+    {middle last : Stage} → All_sent before parts asked rows → Settles after parts cuts
+    → Agrees (all_ran (texts_of before) asked rows world) middle → Shortens cuts middle last
+    → Agrees (turned before parts asked rows cuts world) last
+cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} sent settles first shortens =
     let ran_so = all_ran (texts_of before) asked rows world in
-    let first : Agrees ran_so middle =
-      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = middle} taken well agrees in
     let states : (slot : ℕ) → is_cut slot cuts ≡ true → Has_state (ran_so.places slot) =
       λ slot is. elim (in-parts slot parts) [
         | inl (at, part, found, same) ↦
@@ -585,16 +576,34 @@ turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} 
         | inr is ↦ cuts-agree cuts {world = ran_so} {stage = used middle} {last = last} is (cuts-well cuts ran_so states)
             (used-agrees {world = ran_so} {stage = middle} first)
       ] in
+    record {
+      size = second.size; forked = second.forked; distinct = second.distinct; points = second.points; clear = second.clear;
+      slots = λ slot below. let its = second.slots slot below in record {
+        closed = its.closed; place = its.place; ready = its.ready;
+        opened = its.opened; drafts = its.drafts; stopped = its.stopped;
+      };
+    }
+
+-- `stage` has taken the `Run`s of a turn, and the `Shorten` after them. Then there is a `World` with which it agrees, and the
+-- turn has changed the one before it as `Passes` says. So what `Pasts::ran` promises holds for it, and `stage` takes its
+-- orders too (`all-taken`).
+pub turn-agrees : {before after : Engine} {parts : List Part} {cuts : List Cut} (runs : List Run_of) (alone : List Bool)
+    {world : World} {stage middle last : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
+    → Agrees world stage → Planned before parts → Passed keep parts given answers before after
+    → All_sent before parts (all_asked runs) (all_parts runs) → Runs_well (texts_of before) runs → Settles after parts cuts
+    → Takes_runs runs stage middle → Shortens cuts middle last
+    → (world' : World) × Passes parts alone before after world world' × Agrees world' last
+turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} {last} agrees planned passed sent well settles
+    taken shortens =
+    let asked = all_asked runs in
+    let rows = all_parts runs in
+    let first : Agrees (all_ran (texts_of before) asked rows world) middle =
+      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = middle} taken well agrees in
     (turned before parts asked rows cuts world,
       turn-passes {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} alone world
         planned passed sent settles,
-      record {
-        size = second.size; forked = second.forked; distinct = second.distinct; points = second.points; clear = second.clear;
-        slots = λ slot below. let its = second.slots slot below in record {
-          closed = its.closed; place = its.place; ready = its.ready;
-          opened = its.opened; drafts = its.drafts; stopped = its.stopped;
-        };
-      })
+      cut-agrees {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} world
+        {middle = middle} {last = last} sent settles first shortens)
 
 -- ## A chunk that stops between two layers
 

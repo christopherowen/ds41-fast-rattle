@@ -33,15 +33,15 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Before the first part
 
-abbrev plain : Known → Known
+abbrev pub plain : Known → Known
 plain known = record known { rows = 0 }
 
-no-rows : (slots : List Known) (slot : ℕ) → get_or (without_rows slots) slot fresh ≡ plain (get_or slots slot fresh)
+pub no-rows : (slots : List Known) (slot : ℕ) → get_or (without_rows slots) slot fresh ≡ plain (get_or slots slot fresh)
 no-rows [] _ = refl
 no-rows (_ ∷ _) zero = refl
 no-rows (_ ∷ rest) (suc slot) = no-rows rest slot
 
-as-many : (slots : List Known) → length (without_rows slots) ≡ length slots
+pub as-many : (slots : List Known) → length (without_rows slots) ≡ length slots
 as-many [] = refl
 as-many (_ ∷ rest) = ap suc (as-many rest)
 
@@ -49,10 +49,10 @@ same-plain : (place : Place) (known : Known) → Same_place place known → Same
 same-plain (Place.Has _) _ same = same
 same-plain (Place.Again _ _ _) _ same = same
 
-abbrev begins : (routed : ℕ) → Stage → Stage
+abbrev pub begins : (routed : ℕ) → Stage → Stage
 begins routed stage = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed; }
 
-begins-agree : (routed : ℕ) {world : World} {stage : Stage} → Agrees world stage → Agrees world (begins routed stage)
+pub begins-agree : (routed : ℕ) {world : World} {stage : Stage} → Agrees world stage → Agrees world (begins routed stage)
 begins-agree routed {world} {stage} agrees = record {
   size = as-many stage.slots ∙ agrees.size;
   forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = refl;
@@ -89,14 +89,14 @@ Leaves _ _ [] _ = ⊤
 Leaves _ _ (_ ∷ _) [] = ⊤
 
 -- What it takes of a part, one after the other.
-record Taken (stage : Stage) (decodes : Bool) (part : Rows) : Type 0 where
+pub record Taken (stage : Stage) (decodes : Bool) (part : Rows) : Type 0 where
   pub small : part.slot < length stage.slots
   pub sure : (known_of stage part.slot).unsure ≡ false
   pub goes_on : part.from ≡ (known_of stage part.slot).length
   pub fits : count_fits decodes part ≡ true
   pub short : part.from + rows_of part ≤ 1048576
 
-taken : (stage : Stage) (decodes first : Bool) (part : Rows) → part_takes stage decodes first part ≡ true
+pub taken : (stage : Stage) (decodes first : Bool) (part : Rows) → part_takes stage decodes first part ≡ true
     → Taken stage decodes part
 taken stage decodes first part takes =
     let known = known_of stage part.slot in
@@ -119,15 +119,15 @@ taken stage decodes first part takes =
     record { small = grind only small; sure = grind only sure; goes_on = grind only goes_on; fits = fits; short = grind only short; }
 
 -- Few rows are counted right.
-counts-rows : (part : Rows) → rows_of part ≤ 1048576 → rows_in 0 [ part ] ≡ rows_of part
+pub counts-rows : (part : Rows) → rows_of part ≤ 1048576 → rows_in 0 [ part ] ≡ rows_of part
 counts-rows part few =
     let tokens : ltb 4294967295 (length part.tokens) ≡ false = grind only few in
     let drafts : ltb 4294967295 (length part.drafts) ≡ false = grind only few in
     ap (λ test. cond (test || (is_long (length part.drafts) || is_long 0)) 4294967296 (0 + rows_of part)) tokens
       ∙ ap (λ test. cond (test || is_long 0) 4294967296 (0 + rows_of part)) drafts ∙ omega
 
-mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Asked} {part : Rows} {world : World} {stage : Stage}
-    (agrees : Agrees world stage) (takes : part_takes stage (eqb kind 2) first part ≡ true)
+mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows} {world : World} {stage : Stage}
+    (agrees : Agrees world stage) (its : Taken stage (eqb kind 2) part)
     (inside : part.from ≤ length (texts part.slot)) (ends : ends_prompt asked part ≡ true → kind ≢ 0)
     (goes : goes_well stage (eqb kind 2) asked part ≡ true)
     (leaves : 0 < whole → (kind ≢ 2) × (part.from + rows_in 0 [ part ] < asked.prompt)) where
@@ -144,15 +144,15 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Aske
   next = put part.slot after stage
 
   small : part.slot < length stage.slots
-  small = (taken stage (eqb kind 2) first part takes).small
+  small = its.small
 
   from_is : part.from ≡ before.length
-  from_is = (taken stage (eqb kind 2) first part takes).goes_on
+  from_is = its.goes_on
 
   -- Only slots that write have drafts.
   few : 0 < length part.drafts → kind ≡ 2
   few some_drafts =
-      let fits = (taken stage (eqb kind 2) first part takes).fits in
+      let fits = its.fits in
       elim (which (eqb kind 2)) [
         | inl writes ↦ grind only writes
         | inr isnt ↦
@@ -201,7 +201,7 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Aske
       let far : asked.prompt ≤ part.from + length part.tokens = grind only reaches in
       let none_out : whole ≡ 0 = elim (which (ltb 0 whole)) [
           | inl left ↦
-              let counted = counts-rows part (omega only (taken stage (eqb kind 2) first part takes).short) in
+              let counted = counts-rows part (omega only its.short) in
               absurd (omega only ((leaves (grind only left)).1, counted, far, no_drafts))
           | inr isnt ↦ grind only isnt
         ] in
@@ -229,7 +229,7 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Aske
     stopped = λ half. absurd (grind only (sym half ∙ not-half stage.half part.slot));
   }
 
-  one-agrees : Agrees then next
+  pub one-agrees : Agrees then next
   one-agrees = agrees-with {slot = part.slot} {world = world} {after = then} {stage = stage} after
       (omega only (small, agrees.size)) agrees
       (record {
@@ -243,7 +243,7 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Aske
 -- ## A whole pass
 
 -- `goes_well` of a part looks at its own slot only.
-goes-same : (one other : Stage) (decodes : Bool) (asked : Asked) (part : Rows)
+pub goes-same : (one other : Stage) (decodes : Bool) (asked : Asked) (part : Rows)
     → (known_of other part.slot).whole ≡ (known_of one part.slot).whole
     → (known_of other part.slot).length ≡ (known_of one part.slot).length
     → goes_well other decodes asked part ≡ goes_well one decodes asked part
@@ -276,12 +276,12 @@ others-go decodes (asked ∷ more) (part ∷ rest) slot known stage apart goes =
         ∙ first)
       (others-go decodes more rest slot known stage others later)
 
-nothing-more : (step : Rows → Stage → Maybe Stage) (parts : List Rows) → each step parts none ≡ none
+pub nothing-more : {A : Type 0} (step : A → Stage → Maybe Stage) (parts : List A) → each step parts none ≡ none
 nothing-more _ [] = refl
 nothing-more _ (_ ∷ _) = refl
 
 -- The first of several steps, if all are taken.
-first-step : (step : Rows → Stage → Maybe Stage) (part : Rows) (rest : List Rows) (stage last : Stage)
+pub first-step : {A : Type 0} (step : A → Stage → Maybe Stage) (part : A) (rest : List A) (stage last : Stage)
     → each step (part ∷ rest) (some stage) ≡ some last
     → (next : Stage) × (step part stage ≡ some next) × (each step rest (some next) ≡ some last)
 first-step step part rest stage last is = on (step part stage) refl is
@@ -315,8 +315,8 @@ all-run {texts} kind from_ to prompt whole last_layer (asked ∷ more) (part ∷
             (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage)) last_layer)
         ∙ made in
     let now : Agrees (one_ran texts asked part world) (put part.slot known stage) =
-      one-agrees {texts = texts} {kind = kind} {whole = whole} {first = eqb from_ 0} {asked = asked} {part = part} {world = world}
-        {stage = stage} agrees takes asks.0.0 asks.0.1 goes_one leaves.0 in
+      one-agrees {texts = texts} {kind = kind} {whole = whole} {asked = asked} {part = part} {world = world} {stage = stage} agrees
+        (taken stage (eqb kind 2) (eqb from_ 0) part takes) asks.0.0 asks.0.1 goes_one leaves.0 in
     let goes_then : prompts_go_on next (eqb kind 2) more rest ≡ true =
       subst (λ stage. prompts_go_on stage (eqb kind 2) more rest ≡ true) so
         (others-go (eqb kind 2) more rest part.slot known stage (grind only alone) goes_more) in
@@ -424,15 +424,16 @@ if-given true is = (refl, is)
 if-given false never = absurd (grind only never)
 
 -- What `may_run` asks for, as far as it matters here.
-record May_run (stage : Stage) (asked : List Asked) (work : Work) : Type 0 where
+pub record May_run (stage : Stage) (asked : List Asked) (work : Work) : Type 0 where
   pub last : work.to ≤ 40
   pub count : length asked ≡ length work.parts
   pub apart : once work.parts ≡ true
   pub stops : work.to < 40 → (work.kind ≢ 2) × (length work.parts ≡ 1)
   pub half : half_takes stage.half asked work ≡ true
   pub goes : prompts_go_on stage (eqb work.kind 2) asked work.parts ≡ true
+  pub forks : fork_takes stage.forked work ≡ true
 
-may-run : (stage : Stage) (asked : List Asked) (work : Work) → may_run stage asked work ≡ true → May_run stage asked work
+pub may-run : (stage : Stage) (asked : List Asked) (work : Work) → may_run stage asked work ≡ true → May_run stage asked work
 may-run stage asked work may =
     let rows = rows_in 0 work.parts in
     let few : Bool = leb rows 192 && (eqb work.from 0 && eqb work.to 40) in
@@ -449,7 +450,7 @@ may-run stage asked work may =
     let halves : Bool = half_takes stage.half asked work && forks in
     let (asks, more) = both {a = asked_well stage asked work} {b = halves} may in
     let (half, more) = both {a = half_takes stage.half asked work} {b = forks} more in
-    let (_, more) = both {a = fork_takes stage.forked work} {b = on_all} more in
+    let (its_forks, more) = both {a = fork_takes stage.forked work} {b = on_all} more in
     let (goes, _) = both {a = prompts_go_on stage (eqb work.kind 2) asked work.parts} {b = masks} more in
     let (_, more) = both {a = leb work.kind 2} {b = begins} asks in
     let (_, more) = both {a = ltb work.from work.to} {b = ends} more in
@@ -460,6 +461,7 @@ may-run stage asked work may =
     let (_, kinds) = both {a = leb rows stage.most} {b = how} more in
     record {
       last = grind only last; count = grind only count; apart = apart; half = half; goes = goes;
+      forks = its_forks;
       stops = λ early. elim (which (eqb work.kind 2)) [
         | inl writes ↦
             let few_rows : few ≡ true = sym (ap (λ test. cond test few (prompts_well asked work)) writes) ∙ kinds in
@@ -525,7 +527,7 @@ only-one [ part ] _ = (part, refl)
 only-one (_ ∷ _ ∷ _) many = absurd (omega only many)
 
 -- Branches would have run now. There are none.
-have-run : (given : Maybe Stage) {last : Stage} → branches_ran given ≡ some last
+pub have-run : (given : Maybe Stage) {last : Stage} → branches_ran given ≡ some last
     → (stage : Stage) × (given ≡ some stage) × (record stage { forked = have_run stage.forked } ≡ last)
 have-run none never = absurd (grind only never)
 have-run (some stage) is = (stage, refl, grind only is)

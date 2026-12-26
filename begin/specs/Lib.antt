@@ -612,6 +612,11 @@ orders_after runs held part past = cond
     (forget (cond (eqb past.kept 0) [] [ part.slot ]) ++ [ Order.Keep part.slot held part.slot ])
     []
 
+-- The same parts, maybe with other drafts: a branch that the text goes on with has the place of some.
+abbrev pub all_bare : List Part → List Part
+all_bare [] = []
+all_bare (part ∷ rest) = record { slot = part.slot; from = part.from; tokens = part.tokens; drafts = [] } ∷ all_bare rest
+
 abbrev pub slots_after : Rules → Engine → List Part → (alone : List Bool) → List Past → List Past
 slots_after _ _ [] _ slots = slots
 slots_after rules engine (part ∷ rest) alone slots =

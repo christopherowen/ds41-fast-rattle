@@ -3,8 +3,9 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use ends, walked
+from Rattle.admit.specs.Memory use is_parked
 from Rattle.begin.specs.Mover use Place, World, at, begins_at
-from Rattle.orders.types use Asked, Cut, Order
+from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.resume.types use Piece
 from Rattle.serve.specs use Took, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Job, Part
@@ -196,6 +197,52 @@ Runs_well texts ((asked, work) ∷ rest) =
 -- `stage` takes the `Shorten`, or there is none.
 abbrev pub Shortens : List Cut → (before after : Stage) → Type 0
 Shortens cuts before after = ((cuts ≡ []) × (after ≡ before)) ⊎ (give (Order.Shorten cuts) before ≡ some after)
+
+-- ## A turn with branches
+
+abbrev pub is_among : (slot : ℕ) → List ℕ → Bool
+is_among _ [] = false
+is_among slot (one ∷ rest) = eqb one slot || is_among slot rest
+
+-- The slots of a pass's branches.
+abbrev pub slots_in : List Branch → List ℕ
+slots_in [] = []
+slots_in (one ∷ rest) = one.slot ∷ slots_in rest
+
+-- The slot goes on with a branch: it has the state after these tokens, and may choose the next one.
+abbrev pub taken_over : (slot : ℕ) → List ℕ → World → World
+taken_over slot tokens world = record world {
+  places = at slot (Place.Has tokens) world.places; opens = at slot false world.opens; ready = at slot true world.ready;
+}
+
+-- Nobody has the slots of these branches. So nobody misses what they had.
+abbrev pub All_idle : Engine → List Branch → Type 0
+All_idle engine branches = (slot : ℕ) → is_among slot (slots_in branches) ≡ true
+    → (job_of slot engine ≡ None) × (is_parked slot engine.memory.parked ≡ false)
+
+-- `stage` takes the `Fork`, the masks if there are some, and the `Run`. The slot's own rows are the first ones, and the others
+-- are its branches'.
+pub record Tries (stage last : Stage) (own : Rows) (rows : List Rows) (branches : List Branch) (asked : List Asked) : Type 0 where
+  pub base : ℕ
+  pub work : Work
+  pub forked : Stage
+  pub ready : Stage
+  pub forks : give (Order.Fork own.slot base branches) stage ≡ some forked
+  pub masks : With_masks forked ready
+  pub runs : run asked work ready ≡ some last
+  pub parts : work.parts ≡ own ∷ rows
+  pub writes : work.kind ≡ 2
+  pub within : (slot : ℕ) → is_in slot rows ≡ true → is_among slot (slots_in branches) ≡ true
+
+-- The row of the branch that wins, and how many of its tokens stay. `depth` drafts come before it.
+pub record Wins (part : Part) (tokens : List ℕ) (rows : List Rows) (winner kept : ℕ) : Type 0 where
+  pub place : ℕ
+  pub row : Rows
+  pub depth : ℕ
+  pub found : get_elem? rows place ≡ Some row
+  pub slot : row.slot ≡ winner
+  pub from_ : row.from ≡ part.from + length part.tokens + depth
+  pub stay : kept ≡ length tokens - (depth + 1)
 
 -- ## What stays of a part
 

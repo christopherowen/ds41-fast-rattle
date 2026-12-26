@@ -3,6 +3,7 @@
 -- salt, and what computed them. Start at `May` and `does`.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use is_parked
 from Rattle.admit.types use memory-Start as Start
 from Rattle.orders.types use Order, Sampling
 from Rattle.resume.types use Piece
@@ -181,10 +182,14 @@ Was alone prompt place part piece =
         prompt = prompt; small_as_full = true;
       })
 
--- What a pass changes, with the `Shorten` after it that decides on its drafts. `alone` says for each part whether the
--- mover ran it without others.
+-- Somebody runs in the slot, or it is parked. A branch gets any other slot, and leaves nothing there.
+abbrev pub Is_taken : (slot : ℕ) → Engine → Type 0
+Is_taken slot engine = (job_of slot engine ≢ None) ⊎ (is_parked slot engine.memory.parked ≡ true)
+
+-- What a pass changes, with the `Join` and the `Shorten` after it that decide on its branches and its drafts. `alone` says
+-- for each part whether the mover ran it without others.
 pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine) (world world' : World) : Type 0 where
-  pub rest : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
+  pub rest : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot) → Is_taken slot before
       → (world'.places slot ≡ world.places slot) × (world'.runs slot ≡ world.runs slot)
         × (world'.opens slot ≡ world.opens slot)
   -- The slot has the state after the rows that stayed. If it is empty now, its state doesn't matter.

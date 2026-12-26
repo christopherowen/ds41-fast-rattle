@@ -245,7 +245,7 @@ agrees-with {slot} {world} {after} {stage} known small agrees others here = reco
 }
 
 -- The same for a slot with nothing open.
-agrees-put : {slot : ℕ} {world after : World} {stage : Stage} (known : Known) → slot < 64 → Agrees world stage
+pub agrees-put : {slot : ℕ} {world after : World} {stage : Stage} (known : Known) → slot < 64 → Agrees world stage
     → Others slot world after → after.opens slot ≡ false → known.unsure ≡ false → Same_place (after.places slot) known
     → (after.ready slot ≡ true → (has_all known ≡ true) × (known.end ≡ true)) → Agrees after (put slot known stage)
 agrees-put {slot} {world} {after} {stage} known small agrees others shut sure place ready =
@@ -291,7 +291,7 @@ reset-agrees {slot} {world} {stage} small agrees =
         (subst (λ place. Same_place place fresh) (sym (at-same slot (Place.Has []) world.places)) refl)
         (λ now. absurd (grind only (sym now ∙ at-same slot false world.ready))))
 
-resets-agree : (slots : List ℕ) {world : World} {stage : Stage} → All_slots slots → Agrees world stage
+pub resets-agree : (slots : List ℕ) {world : World} {stage : Stage} → All_slots slots → Agrees world stage
     → Gives (each reset slots (some stage)) (does (Order.Reset slots) world)
 resets-agree [] {stage = stage} _ agrees = (stage, refl, agrees)
 resets-agree (slot ∷ rest) {world} {stage} (small, others) agrees =
