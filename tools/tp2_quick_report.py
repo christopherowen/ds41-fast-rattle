@@ -53,9 +53,14 @@ def read_run(lines, cases):
         steps = int(data["verify_batches"])
         if not 1 <= steps <= 159:
             raise ValueError(f"invalid verify count for {name}")
-        records[name] = dict(category=cat, tokens=tokens, steps=steps, **values)
+        k = int(data["spec_k"])
+        if not 0 <= k <= 8 or (k == 0 and steps != 159):
+            raise ValueError(f"inconsistent speculative depth or K0 step count for {name}")
+        records[name] = dict(category=cat, tokens=tokens, steps=steps, k=k, **values)
     if list(records) != list(cases) or len(summaries) != 1 or not exact:
         raise ValueError("need one ordered Quick run and the separate 65/65 K0 check")
+    if len({r["k"] for r in records.values()}) != 1:
+        raise ValueError("inconsistent --spec-k across prompts")
     summary = summaries[0]
     for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps="159", spec_exact="PASS").items():
         if summary[key] != want:
@@ -71,6 +76,7 @@ def compare(base, other):
 
 
 def report(records):
+    print(f"spec_k={next(iter(records.values()))['k']}")
     by_cat = defaultdict(list)
     for row in records.values():
         by_cat[row["category"]].append(row)

@@ -173,7 +173,7 @@ impl Args {
         let mut preset = Preset::None;
         let mut verify_golden = false;
         let mut verify_spec_vs_k0 = false;
-        let mut spec_k: u32 = 0;
+        let mut spec_k: Option<u32> = None;
         let mut fixed_k = false;
         let mut spec_mode = SpecMode::Hybrid;
         let mut no_dead_rows = false;
@@ -246,7 +246,7 @@ impl Args {
                 "--preset" => preset = Preset::parse(&next("--preset", &mut it)?)?,
                 "--verify-golden" => verify_golden = true,
                 "--verify-spec-vs-k0" => verify_spec_vs_k0 = true,
-                "--spec-k" => spec_k = parse_num("--spec-k", &next("--spec-k", &mut it)?)?,
+                "--spec-k" => spec_k = Some(parse_num("--spec-k", &next("--spec-k", &mut it)?)?),
                 "--fixed-k" => fixed_k = true,
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
                 "--no-dead-rows" => no_dead_rows = true,
@@ -302,14 +302,12 @@ impl Args {
             (1..=MAX_FAST_DECODE_SLOTS).contains(&concurrency),
             "--concurrency must be 1..={MAX_FAST_DECODE_SLOTS}, got {concurrency}"
         );
+        // Omission selects the normal suite policy. Explicit zero builds an
+        // independent greedy transcript for every measured prompt, leaving
+        // the separate speculative golden sentinel at the end of the suite.
+        let spec_k = spec_k.unwrap_or(if eval_suite || speedbench_30 { mover_exec::spec::MAX_SPEC_K } else { 0 });
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
-        if (eval_suite || speedbench_30) && spec_k == 0 {
-            // Default to `MAX_SPEC_K = 8` (`1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots) so
-            // `C=1` hot code/structured streaks promote `5 -> 7 -> 8`, post-DSpark `sam_chain` fills
-            // up to 8 drafts, and zero-GPU skips can propose up to 8 tokens cleanly.
-            spec_k = mover_exec::spec::MAX_SPEC_K;
-        }
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
             Preset::None | Preset::Golden | Preset::Repeated => {
