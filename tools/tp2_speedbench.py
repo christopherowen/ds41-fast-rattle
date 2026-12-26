@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -40,6 +41,29 @@ fn main() -> Result<(), String> {
     Ok(())
 }
 """
+
+
+def labeled_prompts(ids: bytes) -> list[tuple[str, list[int]]]:
+    """Read canonical labeled files generated here or by tp2_sparkdash."""
+    rows = []
+    for line in ids.decode().splitlines():
+        label, words = line.split("|", 1)
+        tokens = [int(word) for word in words.split(",")]
+        if not label or any(not 0 <= token < 129280 for token in tokens):
+            raise ValueError(f"invalid labeled input at index {len(rows)}")
+        rows.append((label.strip().lower(), tokens))
+    return rows
+
+
+def input_fnv64(rows) -> str:
+    """Check for accidental input skew across logs. Same framing as step.rs."""
+    digest = 0xcbf29ce484222325
+    for label, tokens in rows:
+        name = label.encode()
+        data = struct.pack("<I", len(name)) + name + struct.pack(f"<I{len(tokens)}I", len(tokens), *tokens)
+        for byte in data:
+            digest = ((digest ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return f"{digest:016x}"
 
 
 def verified(path: Path, expected: str) -> bytes:

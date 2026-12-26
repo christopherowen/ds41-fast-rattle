@@ -9,18 +9,14 @@ from itertools import zip_longest
 from pathlib import Path
 from statistics import geometric_mean
 
-from tp2_speedbench import IDS_SHA, verified
+from tp2_speedbench import IDS_SHA, input_fnv64, labeled_prompts, verified
 
 EOS = 1
 QUICK_CAP = 159  # excludes the token produced by prefill
 
 
 def manifest(ids):
-    cases = {}
-    for i, line in enumerate(ids.decode().splitlines()):
-        cat, words = line.split("|", 1)
-        cases[f"sb30_{cat}_{i:02}"] = (cat, len(words.split(",")))
-    return cases
+    return {f"sb30_{cat}_{i:02}": (cat, tokens) for i, (cat, tokens) in enumerate(labeled_prompts(ids))}
 
 
 def read_run(lines, cases):
@@ -30,9 +26,15 @@ def read_run(lines, cases):
     summaries = []
     exact = False
     configured = set()
+    input_id = None
+    expected_id = input_fnv64(cases.values())
     for line in lines:
         if "TP2_STEP_CONFIG " in line:
             opts = dict(w.split("=", 1) for w in line.split() if "=" in w)
+            if "input_fnv64" in opts:
+                input_id = opts["input_fnv64"]
+                if input_id != expected_id:
+                    raise ValueError(f"Quick input ID mismatch: {input_id}, expected {expected_id}")
             if "speedbench_eos" in opts:
                 configured.add({"true": "eos", "false": "fixed"}[opts["speedbench_eos"]])
         if "SPEC_EXACT_VS_K0 PASS (65/65 " in line:
@@ -79,12 +81,12 @@ def read_run(lines, cases):
             continue
         if name not in cases or name in records:
             raise ValueError(f"unexpected or duplicate case {name}")
-        cat, length = cases[name]
+        cat, prompt = cases[name]
         policy = data.get("length_policy", "fixed")
         if policy not in ("fixed", "eos"):
             raise ValueError(f"unknown length policy for {name}")
         if any(int(data[key]) != expected for key, expected in
-               (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0), ("prefill_len", length))):
+               (("world_size", 2), ("concurrency", 1), ("warmup_steps", 0), ("prefill_len", len(prompt)))):
             raise ValueError(f"{name} has mismatched geometry or input length")
         if int(data.get("decode_limit", QUICK_CAP if policy == "fixed" else -1)) != QUICK_CAP:
             raise ValueError(f"invalid decode limit for {name}")
@@ -159,6 +161,8 @@ def read_run(lines, cases):
     for key, want in dict(source="file", prompts="30", warmup_steps="0", decode_steps=str(QUICK_CAP)).items():
         if summary[key] != want:
             raise ValueError(f"unexpected {key} in summary")
+    for record in records.values():
+        record["input_id"] = input_id
     return records
 
 
@@ -221,7 +225,9 @@ def report(records):
     outputs = [r["tokens"] for r in records.values()]
     digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
     early = sum(EOS in t[:QUICK_CAP] for t in outputs)
-    print(f"output_sha256={digest} prompts_with_early_eos={early} generated_ids={sum(map(len, outputs))}")
+    input_id = next(iter(records.values()))["input_id"]
+    print(f"input_fnv64={input_id or 'unavailable_labels_and_lengths_only'} output_sha256={digest} "
+          f"prompts_with_early_eos={early} generated_ids={sum(map(len, outputs))}")
 
 
 if __name__ == "__main__":

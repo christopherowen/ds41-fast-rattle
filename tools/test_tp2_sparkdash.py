@@ -74,6 +74,18 @@ class SparkDashReport(unittest.TestCase):
             self.lines.append(f"BENCH_RESULT world_size=2 concurrency=1 preset=pf_{name}_{i:02} "
                               f"prefill_len={n} prefill_s={seconds} prefill_tok_s={n / seconds:.2f}")
 
+    def test_batch_id_requires_identical_tokens_and_counts(self):
+        ids = "".join(f"{label}|" + "0," * (n - 1) + "1\n"
+                      for (label, _), n in zip(sd.PLAN, sd.DEFAULT_COUNTS, strict=True)).encode()
+        config = "TP2_STEP_CONFIG input_fnv64=" + sd.input_fnv64(sd.labeled_prompts(ids))
+        self.assertEqual(sd.report([config] + self.lines, ids), sd.report(self.lines))
+        with self.assertRaisesRegex(ValueError, "input ID"):
+            sd.report(self.lines, ids)
+        with self.assertRaisesRegex(ValueError, "input ID"):
+            sd.report([config] + self.lines, ids.replace(b"|0,", b"|2,", 1))
+        with self.assertRaisesRegex(ValueError, "input length"):
+            sd.report([config, self.lines[0].replace("529", "530")] + self.lines[1:], ids)
+
     def test_medians_exclude_calibration_and_golden(self):
         result = sd.report(self.lines + ["BENCH_RESULT preset=golden_exact prefill_len=6"])
         self.assertEqual(result, {"sd8k": (2000, 4104.5), "sd32k": (5000, 6557)})

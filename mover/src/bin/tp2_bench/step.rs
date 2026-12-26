@@ -54,6 +54,26 @@ fn unpack(phase: Phase, both: &[u8]) -> Result<Vec<u32>> {
         .collect())
 }
 
+/// Catch accidental skew between runs as well as peers. tp2_speedbench.py
+/// uses the same u32 little-endian length prefixes and token IDs.
+fn input_fnv64(prompts: &[(String, Vec<u32>)]) -> u64 {
+    let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+    let mut add = |bytes: &[u8]| {
+        for &byte in bytes {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for (label, tokens) in prompts {
+        add(&(label.len() as u32).to_le_bytes());
+        add(label.as_bytes());
+        add(&(tokens.len() as u32).to_le_bytes());
+        for token in tokens {
+            add(&token.to_le_bytes());
+        }
+    }
+    digest
+}
+
 pub(super) struct StepControl {
     roce: bool,
     pub(super) priced_tail: bool,
@@ -88,12 +108,7 @@ impl StepControl {
             let replay = args
                 .speedbench_replay
                 .map_or(u32::MAX, |index| index as u32);
-            // Compare labeled inputs at startup. Both ranks run the same
-            // binary, so this only needs to catch accidental manifest skew.
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let mut manifest = DefaultHasher::new();
-            args.speedbench_prompts.hash(&mut manifest);
-            let digest = manifest.finish();
+            let digest = args.speedbench_prompts.as_deref().map_or(0, input_fnv64);
             let setting = [
                 u32::from(roce),
                 u32::from(strict_copy),
@@ -136,7 +151,7 @@ impl StepControl {
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={}",
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos
             );
         }
@@ -324,6 +339,18 @@ impl ChainStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_id_matches_python_and_distinguishes_same_shape_inputs() {
+        let mut inputs = [("code".into(), vec![0, 23]), ("prose".into(), vec![1, 129279, 5])];
+        let expected = 0xbe69_a524_691b_fff6;
+        assert_eq!(input_fnv64(&inputs), expected);
+        inputs[1].1[0] += 1;
+        assert_ne!(input_fnv64(&inputs), expected);
+        inputs[1].1[0] -= 1;
+        inputs.swap(0, 1);
+        assert_ne!(input_fnv64(&inputs), expected);
+    }
 
     #[test]
     fn mixed_decode_commits_the_anchor_of_each_non_speculative_slot_once() {

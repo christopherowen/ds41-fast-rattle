@@ -17,6 +17,16 @@ class QuickReport(unittest.TestCase):
         ] + ["SPEC_EXACT_VS_K0 PASS (65/65 tokens bit-exact)",
              "SPEEDBENCH_30_SUMMARY source=file prompts=30 spec_exact=PASS warmup_steps=0 decode_steps=159"]
 
+    def test_input_id_rejects_same_length_token_change_and_peer_skew(self):
+        config = "TP2_STEP_CONFIG rank=0 input_fnv64=a7d3f35e2a20a0c5"
+        lines = [config] + self.lines
+        self.assertEqual(read_run(lines, self.cases)["sb30_code_00"]["input_id"], "a7d3f35e2a20a0c5")
+        self.assertIsNone(read_run(self.lines, self.cases)["sb30_code_00"]["input_id"])
+        with self.assertRaisesRegex(ValueError, "input ID mismatch"):
+            read_run(lines, manifest(b"code|0,23\n" * 29 + b"code|0,24\n"))
+        with self.assertRaisesRegex(ValueError, "input ID mismatch"):
+            read_run(lines + ["TP2_STEP_CONFIG rank=1 input_fnv64=0000000000000000"], self.cases)
+
     def eos_run(self, first=None, k=8):
         lines = ["TP2_STEP_CONFIG rank=0 speedbench_eos=true"]
         total = 0
