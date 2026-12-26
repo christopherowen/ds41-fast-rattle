@@ -11,6 +11,7 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
+ghost { from Rattle.drive.specs.Matches use Says, Says_counted };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
@@ -19,7 +20,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
-ghost { from Rattle.drive.specs.Fitting use Lands, Makes_right };
+ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -488,6 +489,7 @@ impl Books {
     /// A slot that had a picture to come forgets that, or it would keep the memory of a picture that nobody shows.
     #[total]
     fn end_one(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown, id: u64, end: End)
+        ensures says { Says_counted stage.now self.old self.new stepper.old.inner stepper.new.inner }
         ensures left { self.new.unwanted ≡ self.old.unwanted }
         ensures album { self.new.album ≡ self.old.album }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -558,6 +560,9 @@ impl Books {
         ensures orders {
             (later : List Order) × (self.new.orders ≡ self.old.orders ++ later)
                 × Makes_right self.old.pasts self.new.pasts stepper.old.inner.engine stepper.new.inner.engine later
+        }
+        ensures empties {
+            Empties stepper.old.inner.engine stepper.new.inner.engine × (stepper.new.inner.begun ≡ stepper.old.inner.begun)
         }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -785,6 +790,7 @@ impl Books {
     /// without a branch none has to. `can_try_spec_fork` gives slots up before it knows whether there is one.
     #[total]
     pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage)
+        ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }

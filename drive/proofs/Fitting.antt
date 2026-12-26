@@ -3,11 +3,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Fitting {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
-from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stops_some, all_bare
+from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stops_some, all_bare, forget, left_over
 from Rattle.begin.specs.Lemmas.Lists use append-nil
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after
 from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, lets-then
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Fitting use Empties, Makes_right, Ran_as
 from Rattle.drive.specs.Split use Keeps_right, cut_by, joins
@@ -18,21 +19,9 @@ from Rattle.serve.types use Answer, Engine, Fork, Part, Won
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, true
-from std.List use List, [], append_assoc, ◌++◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub lets-then : {a b c : Engine} → Lets_go a b → Lets_go b c → Lets_go a c
-lets-then first then = record {
-  count = then.count ∙ first.count;
-  slots = λ slot is.
-    let (used, text, held, jobs) = then.slots slot is in
-    let (used', text', held', jobs') = first.slots slot used in
-    (used', text ∙ text', held ∙ held', λ job is. jobs' job (jobs job is));
-}
-
-lets-all : {engine : Engine} → Lets_go engine engine
-lets-all = record { count = refl; slots = λ _ is. (is, refl, refl, λ _ is. is) }
 
 pub still-closed : {before after : Engine} {world world' : World} → Empties before after → Closed before world world'
     → Closed after world world'
@@ -40,6 +29,10 @@ still-closed gone closed = record {
   closed = λ slot below is. closed.closed slot (omega only (below, gone.lets_go.count)) (gone.kept slot is);
   same = closed.same;
 }
+
+forget-places : (numbers : List ℕ) (world : World) (slot : ℕ) → (after (forget numbers) world).places slot ≡ world.places slot
+forget-places [] _ _ = refl
+forget-places (_ ∷ _) _ _ = refl
 
 pub books-impl-Books-tidy-returns-clause-orders : goal.books-impl-Books-tidy-returns-clause-orders-goal
 books-impl-Books-tidy-returns-clause-orders it =
@@ -58,12 +51,12 @@ books-impl-Books-tidy-returns-clause-orders it =
         , subst (λ pasts. Fits pasts it.args.stepper.new.inner.engine (after it.ended-orders.result world')) (sym pasts)
             (subst (λ engine. Fits it.borrow-ended.new engine (after it.ended-orders.result world')) same now)
         , subst (λ pasts. Is_clean pasts it.args.stepper.new.inner.engine) (sym pasts)
-            (subst (Is_clean it.borrow-ended.new) same it.ended-orders.ensures.clean) ) )
+            (subst (Is_clean it.borrow-ended.new) same it.ended-orders.ensures.clean)
+        , λ slot. subst (λ orders. (after orders world').places slot ≡ world'.places slot)
+            (sym it.ended-orders.ensures.ended.2)
+            (forget-places (left_over it.args.self.old.pasts.slots engine None engine.memory.count) world' slot) ) )
 
 -- ## The end of a turn
-
-closed-now : {pasts : Pasts} {engine : Engine} {world : World} → Fits pasts engine world → Closed engine world world
-closed-now fits = record { closed = λ slot below is. (fits.slots slot below).closed is; same = λ _. (refl, refl, refl, refl) }
 
 -- What `Pasts::ran` promises.
 abbrev Ran_right : (pasts pasts' : Pasts) → Engine → List Part → List Bool → List Order → Type 0
@@ -209,7 +202,8 @@ books-impl-Books-land-returns-clause-lands it stepper is =
                   × Is_clean pasts stepper.inner.engine) (sym pasts)
                 (subst (λ engine. Obeys more world × Fits way.borrow-tidy-then-len-gt0.new.pasts engine (after more world)
                     × Is_clean way.borrow-tidy-then-len-gt0.new.pasts engine) (sym engine)
-                  (makes stopped world world fits' lets-all (closed-now fits'))))
+                  (let (obeys, fits, clean, _) = makes stopped world world fits' lets-all (closed-now fits' empties-all) in
+                    (obeys, fits, clean))))
       | inr way ↦
           let pasts : it.args.self.new.pasts ≡ it.borrow-blame.new.pasts =
             ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is in

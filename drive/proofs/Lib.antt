@@ -1,9 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Backed
+pub mod Between
 pub mod Blame
 pub mod Branching
 pub mod Cuts
+pub mod Ending
 pub mod Fitting
 pub mod Goals
 pub mod Known
@@ -21,5 +23,4 @@ pub mod Wants
 from Rattle.core.specs.Lemmas.Auto use auto
 from native.List use get_elem?-eq-get_or, get_or-eq_default
 from std.List use append-nil, append_assoc
-
 pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default)

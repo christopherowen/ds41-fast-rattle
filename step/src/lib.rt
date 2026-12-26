@@ -161,7 +161,8 @@ impl Stepper {
     /// The chunk that the GPU has begun, if there is one.
     #[total]
     pub fn part(&self) -> Option<Part>
-        ensures { result ≡ begun_part self.now.inner }
+        ensures value { result ≡ begun_part self.now.inner }
+        ensures there { result ≡ None → self.now.inner.begun ≡ None }
     {
         self.inner.part()
     }

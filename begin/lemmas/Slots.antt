@@ -81,6 +81,21 @@ fits-nobody {rules} {slot} {engine} {world} unused none = record {
     on true _ _ never = grind only never
     on false _ is none = cc only (is, none)
 
+-- ## Slots that nothing was done to
+
+pub untouched-held : {slot : ℕ} {before after : Engine} → Untouched slot before after → held_by slot after ≡ held_by slot before
+untouched-held {slot} same = same.entries (4 * slot + 3) omega
+
+pub untouched-kept : {slot : ℕ} {before after : Engine} → Untouched slot before after → is_kept slot after ≡ is_kept slot before
+untouched-kept {slot} {before} {after} same =
+    ap (λ parked. parked && ltb 0 (held_by slot after)) same.parked
+      ∙ ap (λ held. is_parked slot before.memory.parked && ltb 0 held) (untouched-held same)
+
+pub untouched-used : {slot : ℕ} {before after : Engine} → Untouched slot before after → is_used slot after ≡ is_used slot before
+untouched-used {slot} {before} {after} same =
+    ap (λ job. has_job job || is_kept slot after) same.job
+      ∙ ap (has_job (job_of slot before) ||◌) (untouched-kept {slot = slot} {before = before} {after = after} same)
+
 -- ## All slots
 
 -- Nothing that this package knows of has changed.
@@ -88,19 +103,11 @@ pub record Alike (before after : Engine) : Type 0 where
   pub count : after.memory.count ≡ before.memory.count
   pub each_slot : (slot : ℕ) → Untouched slot before after
 
-untouched-held : {slot : ℕ} {before after : Engine} → Untouched slot before after → held_by slot after ≡ held_by slot before
-untouched-held {slot} same = same.entries (4 * slot + 3) omega
-
 pub alike-kept : {before after : Engine} → Alike before after → (slot : ℕ) → is_kept slot after ≡ is_kept slot before
-alike-kept {before} {after} alike slot =
-    let same = alike.each_slot slot in
-    ap (λ parked. parked && ltb 0 (held_by slot after)) same.parked
-      ∙ ap (λ held. is_parked slot before.memory.parked && ltb 0 held) (untouched-held same)
+alike-kept {before} {after} alike slot = untouched-kept {slot = slot} {before = before} {after = after} (alike.each_slot slot)
 
 pub alike-used : {before after : Engine} → Alike before after → (slot : ℕ) → is_used slot after ≡ is_used slot before
-alike-used {before} {after} alike slot =
-    ap (λ job. has_job job || is_kept slot after) (alike.each_slot slot).job
-      ∙ ap (has_job (job_of slot before) ||◌) (alike-kept {before = before} {after = after} alike slot)
+alike-used {before} {after} alike slot = untouched-used {slot = slot} {before = before} {after = after} (alike.each_slot slot)
 
 pub fits-alike : {pasts : Pasts} {before after : Engine} {world : World} → Alike before after → Fits pasts before world
     → Fits pasts after world

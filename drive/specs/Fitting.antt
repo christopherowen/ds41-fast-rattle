@@ -28,6 +28,7 @@ abbrev pub Makes_right : (pasts pasts' : Pasts) → (now now' : Engine) → List
 Makes_right pasts pasts' now now' orders =
     (before : Engine) (world world' : World) → Fits pasts before world → Lets_go before now → Closed now world world'
     → Obeys orders world' × Fits pasts' now' (world_after orders world') × Is_clean pasts' now'
+      × ((slot : ℕ) → (world_after orders world').places slot ≡ world'.places slot)
 
 -- What a turn was in the end. If the text goes on with a branch, it is as if its tokens had been the part's drafts.
 pub record Ran_as (before after : Engine) (parts : List Part) (given : List (List (Option ℕ))) (forks : List Fork)

@@ -6,6 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.admit.specs.Memory use Evicted
 from Rattle.begin.specs use Stopped, Stops_some
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use beside-then, untouched-same, untouched-then
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
@@ -20,18 +21,6 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 -- What a call does to one slot, or doesn't do to any.
 abbrev pub At_most : (slot : ℕ) → (before after : Engine) → Type 0
 At_most slot before after = Stopped slot before after × Beside slot before after
-
-pub untouched-same : {slot : ℕ} {engine : Engine} → Untouched slot engine engine
-untouched-same = record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; parked = refl }
-
-pub untouched-then : {slot : ℕ} {a b c : Engine} → Untouched slot a b → Untouched slot b c → Untouched slot a c
-untouched-then one other = record {
-  text = other.text ∙ one.text;
-  job = other.job ∙ one.job;
-  tables = λ table is. other.tables table is ∙ one.tables table is;
-  entries = λ table is. other.entries table is ∙ one.entries table is;
-  parked = other.parked ∙ one.parked;
-}
 
 pub was-left : {slot : ℕ} {before after : Engine} → Untouched slot before after → Stopped slot before after
 was-left {slot} still = record {
@@ -64,10 +53,7 @@ stopped-then {slot} {a} {b} {c} first then = record { text = then.text ∙ first
         none (Some job) is = absurd (grind only (nobody, jobs job is))
 
 pub both-stops : {slot : ℕ} {a b c : Engine} → At_most slot a b → At_most slot b c → At_most slot a c
-both-stops (one, beside) (other, beside') = (stopped-then one other, record {
-  others = λ slot apart. untouched-then (beside.others slot apart) (beside'.others slot apart);
-  same_size = (beside'.same_size.0 ∙ beside.same_size.0, omega only (beside'.same_size.1, beside.same_size.1));
-})
+both-stops (one, beside) (other, beside') = (stopped-then one other, beside-then beside beside')
 
 -- The first part's request was stopped, or not, and then some of the others.
 pub more-stopped : {part : Part} {rest : List Part} {a b c : Engine} → At_most part.slot a b → Stops_some rest b c

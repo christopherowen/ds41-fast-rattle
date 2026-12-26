@@ -1,0 +1,51 @@
+-- What the driver keeps true from order to order: `begin`'s records fit the engine, and the mover as it is once it has done
+-- all that waits to go out. Start at `Matches` and `Says`.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.begin.specs use Fits, Is_clean
+from Rattle.begin.specs.Agrees use Same_place
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Told use Told
+from Rattle.begin.types use Pasts
+from Rattle.drive.types use books-Books as Books
+from Rattle.orders.types use Order
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job
+from Rattle.stage.specs use known_of
+from Rattle.stage.types use Stage
+from Rattle.weave.specs use is_begun
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use Some
+from std.Bool use false
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+pub record Matches (pasts : Pasts) (inner : Loop) (world : World) : Type 0 where
+  pub fits : Fits pasts inner.engine world
+  pub clean : Is_clean pasts inner.engine
+  -- Of those who run, only a chunk that has stopped between two layers is open.
+  pub shut : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → is_begun slot inner.begun ≡ false
+      → world.opens slot ≡ false
+  pub short : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → job.prompt ≤ 1048576
+
+-- These orders lead from what matched before to what matches now.
+abbrev pub Goes_to : (pasts pasts' : Pasts) → (inner inner' : Loop) → List Order → Type 0
+Goes_to pasts pasts' inner inner' orders =
+    (world : World) → Matches pasts inner world → (world' : World) × Told orders world world' × Matches pasts' inner' world'
+
+-- Some more orders wait then, and they are the right ones.
+abbrev pub Says : (old new : Books) → (inner inner' : Loop) → Type 0
+Says old new inner inner' =
+    (orders : List Order) × (new.orders ≡ old.orders ++ orders) × Goes_to old.pasts new.pasts inner inner' orders
+
+-- `stage` has the length of each slot that runs.
+abbrev pub Counted : Stage → Engine → World → Type 0
+Counted stage engine world =
+    (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → Same_place (world.places slot) (known_of stage slot)
+
+-- The same, for one that `stage` has to be right for, and is right for afterwards. It doesn't know of these orders yet.
+abbrev pub Says_counted : Stage → (old new : Books) → (inner inner' : Loop) → Type 0
+Says_counted stage old new inner inner' =
+    (orders : List Order) × (new.orders ≡ old.orders ++ orders)
+      × ((world : World) → Matches old.pasts inner world → Counted stage inner.engine world
+        → (world' : World) × Told orders world world' × Matches new.pasts inner' world' × Counted stage inner'.engine world')

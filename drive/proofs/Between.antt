@@ -1,0 +1,382 @@
+-- What the driver does between two turns, one step after the other. Start at `Matches` in `drive/specs/Matches.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Between ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Evicted
+from Rattle.begin.specs use Closed, Fits, Lets_go, Placed, has_job, is_kept, is_used, past_at, widened
+from Rattle.begin.specs.Agrees use Same_place
+from Rattle.begin.specs.Lemmas.Lists use beyond, either, not-none, same-some, take-long, which
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut
+from Rattle.begin.specs.Lemmas.Slots use untouched-held, untouched-kept, untouched-used
+from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
+from Rattle.begin.specs.Mover use Has, Place, World, after as world_after, at
+from Rattle.begin.specs.Runs use Cuts_rows, one_cut, place_cut
+from Rattle.begin.specs.Told use Told
+from Rattle.begin.types use Past, Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.specs.Fitting use Empties, Makes_right
+from Rattle.drive.specs.Matches use Counted, Matches, Says, Says_counted
+from Rattle.drive.types use books-Books as Books
+from Rattle.orders.types use Cut, Order
+from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, part_for, part_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.stage.specs use known_of
+from Rattle.stage.types use Known, Stage
+from Rattle.step.types use Stepper
+from Rattle.weave.specs use begun_part, chunk, is_begun, part_from
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, length-take_of_le, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Nothing at all
+
+pub nothing-said : (old new : Books) {inner inner' : Loop} → new.orders ≡ old.orders → new.pasts ≡ old.pasts → inner' ≡ inner
+    → Says old new inner inner'
+nothing-said old new {inner} {inner'} orders pasts same =
+    ([], orders ∙ sym (append-nil old.orders), λ world matches.
+      (world, Told.nothing_more, subst (λ pasts. Matches pasts inner' world) (sym pasts)
+        (subst (λ inner. Matches old.pasts inner world) (sym same) matches)))
+
+pub nothing-counted : (stage : Stage) (old new : Books) {inner inner' : Loop} → new.orders ≡ old.orders
+    → new.pasts ≡ old.pasts → inner' ≡ inner → Says_counted stage old new inner inner'
+nothing-counted stage old new {inner} {inner'} orders pasts same =
+    ([], orders ∙ sym (append-nil old.orders), λ world matches counted.
+      (world, Told.nothing_more, subst (λ pasts. Matches pasts inner' world) (sym pasts)
+        (subst (λ inner. Matches old.pasts inner world) (sym same) matches),
+        subst (λ (inner : Loop). Counted stage inner.engine world) (sym same) counted))
+
+-- ## Slots that are given up
+
+pub untouched-same : {slot : ℕ} {engine : Engine} → Untouched slot engine engine
+untouched-same = record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; parked = refl }
+
+pub untouched-then : {slot : ℕ} {a b c : Engine} → Untouched slot a b → Untouched slot b c → Untouched slot a c
+untouched-then one other = record {
+  text = other.text ∙ one.text;
+  job = other.job ∙ one.job;
+  tables = λ table is. other.tables table is ∙ one.tables table is;
+  entries = λ table is. other.entries table is ∙ one.entries table is;
+  parked = other.parked ∙ one.parked;
+}
+
+pub beside-then : {slot : ℕ} {a b c : Engine} → Beside slot a b → Beside slot b c → Beside slot a c
+beside-then one other = record {
+  others = λ slot apart. untouched-then (one.others slot apart) (other.others slot apart);
+  same_size = (other.same_size.0 ∙ one.same_size.0, omega only (other.same_size.1, one.same_size.1));
+}
+
+pub has-job : {slot : ℕ} {engine : Engine} {job : Job} → job_of slot engine ≡ Some job → is_used slot engine ≡ true
+has-job {slot} {engine} is = ap (λ job. has_job job || is_kept slot engine) is
+
+-- One slot's part of `Lets_go`.
+abbrev Goes_on : (slot : ℕ) → (before after : Engine) → Type 0
+Goes_on slot before after =
+    is_used slot after ≡ true
+      → (is_used slot before ≡ true) × (text_of slot after ≡ text_of slot before)
+        × (held_by slot after ≡ held_by slot before)
+        × ((job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job)
+
+untouched-goes : {slot : ℕ} {before after : Engine} → Untouched slot before after → Goes_on slot before after
+untouched-goes {slot} {before} {after} same is =
+    (sym (untouched-used {slot = slot} {before = before} {after = after} same) ∙ is, same.text, untouched-held same,
+      λ job there. sym same.job ∙ there)
+
+pub lets-one : {slot : ℕ} {before after : Engine} → Beside slot before after → Goes_on slot before after → Lets_go before after
+lets-one {slot} {before} {after} beside own = record {
+  count = beside.same_size.0;
+  slots = λ other. elim (same_or_not other slot) [
+    | inl same ↦ subst (λ slot. Goes_on slot before after) (sym same) own
+    | inr differs ↦ untouched-goes {slot = other} {before = before} {after = after} (beside.others other differs)
+  ];
+}
+
+empty-goes : {slot : ℕ} {before after : Engine} → held_by slot after ≡ 0 → job_of slot after ≡ None
+    → is_kept slot after ≡ false × is_used slot after ≡ false
+empty-goes {slot} {before} {after} empty nobody =
+    let kept : is_kept slot after ≡ false = grind only empty in
+    (kept, ap (λ job. has_job job || is_kept slot after) nobody ∙ kept)
+
+-- A parked slot was emptied.
+pub gone-empties : {slot : ℕ} {before after : Engine} → held_by slot after ≡ 0 → job_of slot after ≡ None
+    → Beside slot before after → Empties before after
+gone-empties {slot} {before} {after} empty nobody beside =
+    let (unkept, unused) = empty-goes {slot = slot} {before = before} {after = after} empty nobody in
+    record {
+      lets_go = lets-one beside (λ is. absurd (cc only (is, unused)));
+      kept = λ other is. elim (same_or_not other slot) [
+        | inl same ↦ absurd (cc only (same, is, unkept))
+        | inr differs ↦ sym (untouched-kept {slot = other} {before = before} {after = after} (beside.others other differs)) ∙ is
+      ];
+    }
+
+pub lets-then : {a b c : Engine} → Lets_go a b → Lets_go b c → Lets_go a c
+lets-then first then = record {
+  count = then.count ∙ first.count;
+  slots = λ slot is.
+    let (used, text, held, jobs) = then.slots slot is in
+    let (used', text', held', jobs') = first.slots slot used in
+    (used', text ∙ text', held ∙ held', λ job is. jobs' job (jobs job is));
+}
+
+pub lets-all : {engine : Engine} → Lets_go engine engine
+lets-all = record { count = refl; slots = λ _ is. (is, refl, refl, λ _ is. is) }
+
+pub empties-all : {engine : Engine} → Empties engine engine
+empties-all = record { lets_go = lets-all; kept = λ _ is. is }
+
+-- Nothing that is only kept was open.
+pub closed-now : {pasts : Pasts} {before after : Engine} {world : World} → Fits pasts before world → Empties before after
+    → Closed after world world
+closed-now fits empties = record {
+  closed = λ slot below is. (fits.slots slot (omega only (below, empties.lets_go.count))).closed (empties.kept slot is);
+  same = λ _. (refl, refl, refl, refl);
+}
+
+-- `evict` answers whether the slot was parked.
+pub evict-empties : {is : Bool} {slot : ℕ} {before after : Stepper} → (is ≡ false → after ≡ before)
+    → (is ≡ true → Evicted slot before.inner.engine.memory after.inner.engine.memory)
+    → (is ≡ true → job_of slot before.inner.engine ≡ None) → after.inner.engine.jobs ≡ before.inner.engine.jobs
+    → Beside slot before.inner.engine after.inner.engine → Empties before.inner.engine after.inner.engine
+evict-empties {is = true} {slot} _ did nobody jobs beside =
+    gone-empties {slot = slot} ((did refl).empty.1 3 omega) (ap (λ jobs. get_or jobs slot None) jobs ∙ nobody refl) beside
+evict-empties {is = false} {before = before} same _ _ _ _ =
+    subst (λ (stepper : Stepper). Empties before.inner.engine stepper.inner.engine) (sym (same refl))
+      empties-all
+
+pub cancel-lets : {keep : Bool} {slot : ℕ} {before after : Engine} → Cancelled keep slot before after → Beside slot before after
+    → Lets_go before after
+cancel-lets {slot = slot} {before = before} {after = after} did beside = lets-one beside λ is.
+    (has-job {slot = slot} {engine = before} did.is_job, did.text, elim did.ends.leaves [
+      | inl kept ↦ kept.2
+      | inr gone ↦
+          absurd (cc only (is, (empty-goes {slot = slot} {before = before} {after = after} gone.1 did.ends.job).1))
+    ], λ job there. absurd (not-none (sym there ∙ did.ends.job)))
+
+-- ## A place that a cut leaves as it is
+
+abbrev pub Keeps_place : Option ℕ → Place → Type 0
+Keeps_place None _ = ⊤
+Keeps_place (Some count) place = Cuts_rows count place × (place_cut count place ≡ place)
+
+-- `stage` knows where it ends.
+pub known-keeps : (place : Place) {known : Known} → Same_place place known → Keeps_place (Some known.length) place
+known-keeps (Place.Has tokens) is = (_, ap Place.Has (take-long tokens (omega only is)))
+known-keeps (Place.Again _ _ _) is = (is.0, refl)
+
+short-take : {A : Type 0} (count : ℕ) (all : List A) → length (take count all) ≤ count
+short-take count all = elim (either count (length all)) [
+  | inl less ↦ omega only (length-take_of_le count all (omega only less))
+  | inr more ↦ omega only (ap length (take-long all more), more)
+]
+
+pub job-below : (jobs : List (Option Job)) (slot : ℕ) {job : Job} → get_or jobs slot None ≡ Some job → slot < length jobs
+job-below jobs slot is = elim (either slot (length jobs)) [
+  | inl below ↦ below
+  | inr more ↦ absurd (not-none (sym is ∙ beyond jobs slot None more))
+]
+
+pub part-is : (want : Want) (slot from_ : ℕ) (text : List ℕ) (job : Option Job) {part : Part}
+    → part_for want slot from_ text job ≡ Some part → (part.slot ≡ slot) × (part.from ≡ from_)
+part-is _ _ _ _ None never = absurd (not-none (sym never))
+part-is want slot from_ text (Some job) {part} is = on (eqb (min want.rows (length text - from_)) 0) is
+  where
+    on : (test : Bool) {one : Part} → cond test None (Some one) ≡ Some part → (part.slot ≡ one.slot) × (part.from ≡ one.from)
+    on true never = absurd (not-none (sym never))
+    on false is = let same = same-some is in (sym (ap (λ (part : Part). part.slot) same), sym (ap (λ (part : Part). part.from) same))
+
+from-of : (test : Bool) (one other : Part) → (cond test one other).from ≡ cond test one.from other.from
+from-of true _ _ = refl
+from-of false _ _ = refl
+
+-- The row of a part begins where the slot's place ends.
+pub row-keeps : {past : Past} {held prompt : ℕ} {text : List ℕ} (place : Place) (part : Part) → Placed past held prompt text place
+    → part.from ≡ held → Keeps_place (Some (widened past text part).from) place
+row-keeps {past} {held} {text = text} (Place.Has tokens) part (none, are) from_ =
+    let start : (widened past text part).from ≡ held =
+      from-of (eqb past.again 0) part _ ∙ ap (λ test. cond test part.from past.again) {y = true} (grind only none) ∙ from_ in
+    (_, ap Place.Has (take-long tokens (omega only (ap length are, short-take held text, start))))
+row-keeps {past} {text = text} (Place.Again start _ _) part (again, _, _, large, _, _, _, _) _ =
+    (from-of (eqb past.again 0) part _ ∙ ap (λ test. cond test part.from past.again) {y = false} (grind only (again, large)) ∙ again, refl)
+
+-- ## The chunk that has stopped between two layers
+
+part-slot : {part : Part} (begun : Option Begun) {engine : Engine} → part_from begun engine ≡ Some part
+    → (is_begun part.slot begun ≡ true) × (part.from ≡ held_by part.slot engine)
+part-slot None never = absurd (not-none (sym never))
+part-slot {part} (Some one) {engine} is =
+    let (slot, from_) =
+      part-is (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine)
+        {part = part} is in
+    (grind only slot, from_ ∙ ap (λ slot. held_by slot engine) (sym slot))
+
+pub part-held : {part : Part} (inner : Loop) (slot : ℕ) → begun_part inner ≡ Some part → part.slot ≡ slot
+    → part.from ≡ held_by slot inner.engine
+part-held {part} inner slot is same = (part-slot {part = part} inner.begun is).1 ∙ ap (λ slot. held_by slot inner.engine) same
+
+only-one : {slot other : ℕ} (begun : Option Begun) → is_begun slot begun ≡ true → other ≢ slot → is_begun other begun ≡ false
+only-one None never _ = absurd (grind only never)
+only-one (Some one) is differs = grind only (is, differs)
+
+pub not-begun : {part : Part} (inner : Loop) (slot : ℕ) → begun_part inner ≡ Some part → part.slot ≢ slot
+    → is_begun slot inner.begun ≡ false
+not-begun {part} inner slot is differs = only-one inner.begun (part-slot {part = part} inner.begun is).0 (λ same. differs (sym same))
+
+pub none-begun : {begun : Option Begun} (slot : ℕ) → begun ≡ None → is_begun slot begun ≡ false
+none-begun slot none = ap (is_begun slot) none
+
+-- ## Clearing up
+
+-- The mover does what `tidy` says, after what was open is closed.
+pub tidy-matches : {pasts pasts' : Pasts} {before middle after : Loop} {later : List Order} {world shut : World}
+    → Matches pasts before world → Lets_go before.engine middle.engine → Closed middle.engine world shut
+    → ((slot : ℕ) (job : Job) → job_of slot middle.engine ≡ Some job → is_begun slot after.begun ≡ false
+      → shut.opens slot ≡ false)
+    → Empties middle.engine after.engine → Makes_right pasts pasts' middle.engine after.engine later
+    → Told later shut (world_after later shut) × Matches pasts' after (world_after later shut)
+      × ((slot : ℕ) → (world_after later shut).places slot ≡ shut.places slot)
+tidy-matches {pasts} {pasts'} {before} {middle} {after} {later} {world} {shut} matches lets closed shuts empties makes =
+    let (obeys, fits, clean, places) = makes before.engine world shut matches.fits lets closed in
+    (told-obeys later obeys, record {
+      fits = fits;
+      clean = clean;
+      shut = λ slot job is not_begun. still-shut later shut slot (shuts slot job (still slot job is) not_begun);
+      short = λ slot job is. matches.short slot job
+        ((lets.slots slot (has-job {slot = slot} {engine = middle.engine} (still slot job is))).3 job (still slot job is));
+    }, places)
+  where
+    still : (slot : ℕ) (job : Job) → job_of slot after.engine ≡ Some job → job_of slot middle.engine ≡ Some job
+    still slot job is = (empties.lets_go.slots slot (has-job {slot = slot} {engine = after.engine} is)).3 job is
+
+-- ## A request ends
+
+-- The request in this slot is gone, and nothing else is.
+pub record Gone (slot : ℕ) (before after : Loop) : Type 0 where
+  pub lets : Lets_go before.engine after.engine
+  pub beside : Beside slot before.engine after.engine
+  pub nobody : job_of slot after.engine ≡ None
+  pub begun : is_begun slot before.begun ≡ false → after.begun ≡ before.begun
+
+-- What is left of its pages may go too.
+pub evict-gone : {slot : ℕ} {before middle after : Loop} → Gone slot before middle → Empties middle.engine after.engine
+    → Beside slot middle.engine after.engine → after.engine.jobs ≡ middle.engine.jobs → after.begun ≡ middle.begun
+    → Gone slot before after
+evict-gone {slot} gone empties beside jobs begun = record {
+  lets = lets-then gone.lets empties.lets_go;
+  beside = beside-then gone.beside beside;
+  nobody = ap (λ jobs. get_or jobs slot None) jobs ∙ gone.nobody;
+  begun = λ others. begun ∙ gone.begun others;
+}
+
+-- `stopped` says where the slot is cut, if something in it is open or may be.
+pub record Stops_at (stage : Stage) (pasts : Pasts) (inner : Loop) (slot : ℕ) (stopped : Option ℕ) : Type 0 where
+  pub only_begun : stopped ≡ None → is_begun slot inner.begun ≡ false
+  pub keeps : (world : World) → Matches pasts inner world → Counted stage inner.engine world
+      → Keeps_place stopped (world.places slot)
+
+abbrev pub closing : (slot : ℕ) → Option ℕ → List Order
+closing _ None = []
+closing slot (Some count) = [ Order.Shorten [ record { slot = slot; length = count; rows = 0 } ] ]
+
+abbrev cut_to : (slot : ℕ) → Option ℕ → World → World
+cut_to _ None world = world
+cut_to slot (Some count) world = one_cut (record { slot = slot; length = count; rows = 0 }) world
+
+cut-told : (slot : ℕ) (stopped : Option ℕ) {world : World} → Keeps_place stopped (world.places slot)
+    → Told (closing slot stopped) world (cut_to slot stopped world)
+cut-told _ None _ = Told.nothing_more
+cut-told slot (Some count) (cuts, _) =
+    Told.shortened [ record { slot = slot; length = count; rows = 0 } ] (cuts, _) Told.nothing_more
+
+cut-places : (slot : ℕ) (stopped : Option ℕ) (world : World) → Keeps_place stopped (world.places slot)
+    → (other : ℕ) → (cut_to slot stopped world).places other ≡ world.places other
+cut-places _ None _ _ _ = refl
+cut-places slot (Some count) world (_, keeps) other = elim (same_or_not other slot) [
+  | inl same ↦ subst (λ other. at slot (place_cut count (world.places slot)) world.places other ≡ world.places other) (sym same)
+      (at-same slot (place_cut count (world.places slot)) world.places ∙ keeps)
+  | inr differs ↦ at-other slot other (place_cut count (world.places slot)) world.places differs
+]
+
+cut-shuts : (slot : ℕ) (stopped : Option ℕ) (world : World) → (stopped ≡ None → world.opens slot ≡ false)
+    → (cut_to slot stopped world).opens slot ≡ false
+cut-shuts _ None _ shut = shut refl
+cut-shuts slot (Some _) world _ = at-same slot false world.opens
+
+cut-beside : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ) → other ≢ slot
+    → (cut_to slot stopped world).opens other ≡ world.opens other
+cut-beside _ None _ _ _ = refl
+cut-beside slot (Some _) world other differs = at-other slot other false world.opens differs
+
+cut-rest : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
+    → ((cut_to slot stopped world).checks other ≡ world.checks other)
+      × ((cut_to slot stopped world).salts other ≡ world.salts other)
+      × ((cut_to slot stopped world).runs other ≡ world.runs other)
+cut-rest _ None _ _ = (refl, refl, refl)
+cut-rest _ (Some _) _ _ = (refl, refl, refl)
+
+pub ended-matches : {stage : Stage} {pasts pasts' : Pasts} {before middle after : Loop} {slot : ℕ} {job : Job}
+    {stopped : Option ℕ} {later : List Order} → job_of slot before.engine ≡ Some job → Gone slot before middle
+    → Stops_at stage pasts before slot stopped → Empties middle.engine after.engine → after.begun ≡ middle.begun
+    → Makes_right pasts pasts' middle.engine after.engine later → (world : World) → Matches pasts before world
+    → Counted stage before.engine world
+    → (world' : World) × Told (closing slot stopped ++ later) world world' × Matches pasts' after world'
+      × Counted stage after.engine world'
+ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {stopped} {later} is_job gone stops empties
+    same_begun makes world matches counted =
+    let (told, now, places) = tidy-matches {before = before} {middle = middle} {after = after} {later = later} matches
+          gone.lets closed shuts empties makes in
+    (world_after later cut, told-both (cut-told slot stopped keeps) told, now, λ other job is.
+      let was = still other job is in
+      let differs = apart other job was in
+      subst (λ place. Same_place place (known_of stage other)) (sym (places other ∙ cut-places slot stopped world keeps other))
+        (counted other job (jobs other job was)))
+  where
+    cut : World
+    cut = cut_to slot stopped world
+
+    keeps : Keeps_place stopped (world.places slot)
+    keeps = stops.keeps world matches counted
+
+    still : (other : ℕ) (job : Job) → job_of other after.engine ≡ Some job → job_of other middle.engine ≡ Some job
+    still other job is = (empties.lets_go.slots other (has-job {slot = other} {engine = after.engine} is)).3 job is
+
+    jobs : (other : ℕ) (job : Job) → job_of other middle.engine ≡ Some job → job_of other before.engine ≡ Some job
+    jobs other job is = (gone.lets.slots other (has-job {slot = other} {engine = middle.engine} is)).3 job is
+
+    apart : (other : ℕ) (job : Job) → job_of other middle.engine ≡ Some job → other ≢ slot
+    apart other job is same =
+        not-none (sym is ∙ ap (λ slot. job_of slot middle.engine) same ∙ gone.nobody)
+
+    own_shut : cut.opens slot ≡ false
+    own_shut = cut-shuts slot stopped world (λ none. matches.shut slot job is_job (stops.only_begun none))
+
+    closed : Closed middle.engine world cut
+    closed = record {
+      closed = λ other below is. elim (same_or_not other slot) [
+        | inl same ↦ subst (λ other. cut.opens other ≡ false) (sym same) own_shut
+        | inr differs ↦ cut-beside slot stopped world other differs
+            ∙ (matches.fits.slots other (omega only (below, gone.beside.same_size.0))).closed
+              (sym (untouched-kept {slot = other} {before = before.engine} {after = middle.engine}
+                (gone.beside.others other differs)) ∙ is)
+      ];
+      same = λ other. let (checks, salts, runs) = cut-rest slot stopped world other in
+        (cut-places slot stopped world keeps other, checks, salts, runs);
+    }
+
+    begun_still : (other : ℕ) → other ≢ slot → is_begun other after.begun ≡ false → is_begun other before.begun ≡ false
+    begun_still other differs not_now = elim (which (is_begun slot before.begun)) [
+      | inl own ↦ only-one before.begun own differs
+      | inr others ↦ sym (ap (is_begun other) (same_begun ∙ gone.begun others)) ∙ not_now
+    ]
+
+    shuts : (other : ℕ) (job : Job) → job_of other middle.engine ≡ Some job → is_begun other after.begun ≡ false
+        → cut.opens other ≡ false
+    shuts other job is not_begun =
+        let differs = apart other job is in
+        cut-beside slot stopped world other differs
+          ∙ matches.shut other job (jobs other job is) (begun_still other differs not_begun)

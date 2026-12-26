@@ -111,13 +111,16 @@ abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {�
 books-impl-Books-tidy = record {
   loop-slot = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
-    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+    × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun);
   loop-slot-2 = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
-    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+    × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun);
   loop-one = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
-    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+    × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+    × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun);
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
