@@ -17,6 +17,8 @@
 //!   --prefill-len 128 --decode-steps 64
 //! ```
 
+#[path = "tp2_bench/audit.rs"]
+mod audit;
 #[path = "tp2_bench/replay.rs"]
 mod replay;
 #[path = "tp2_bench/step.rs"]
@@ -1508,6 +1510,9 @@ fn run() -> Result<()> {
     let mut corpus_skips = 0usize;
     let mut corpus_chained_drafts = 0usize;
     let mut proposals = [Proposals::default(); 5];
+    let audit_c1 = args.rank == 0 && case_concurrency == 1 && !args.c1_tree
+        && std::env::var("DS41_TP2_C1_AUDIT").as_deref() == Ok("1");
+    let mut audit_steps = Vec::new();
     let mut chains = step::ChainStats::default();
     let mut c1_tree_forks = 0usize;
     let mut c1_tree_multi_steps = 0usize;
@@ -1556,6 +1561,7 @@ fn run() -> Result<()> {
         let mut active_tree: Option<mover_exec::tree::MultiForkTree> = None;
         let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
         let mut source = Proposal::Direct;
+        let mut raw_neural = None;
         let mut kept_neural = 0;
         let mut same_first = false;
         let mut batch_proposed_k = 0usize;
@@ -1724,6 +1730,9 @@ fn run() -> Result<()> {
                     }
                     packed.push(pruned.len() as u32);
                     packed.extend_from_slice(&pruned);
+                    if audit_c1 && timed_started {
+                        raw_neural = Some(slice);
+                    }
                     if neural_depth {
                         packed.push(kept_neural as u32);
                     }
@@ -2025,6 +2034,20 @@ fn run() -> Result<()> {
                 proposals[source as usize].record(total_verify_rows, batch_accepted, batch_emitted, elapsed);
                 if matches!(source, Proposal::Neural) {
                     chains.record(batch_proposed_k, kept_neural, batch_pruned_k, batch_accepted, same_first);
+                    if let Some(drafts) = raw_neural {
+                        audit_steps.push(audit::Step {
+                            start: slots[0].generated.len() - batch_emitted,
+                            drafts,
+                            kept: kept_neural,
+                            checked: batch_pruned_k,
+                            accepted: batch_accepted,
+                            hot: step_hot_experts,
+                            cold: step_cold_experts,
+                            proxy_us: step_nvme_us,
+                            draft_us: (step_draft_ms * 1000.0).round() as u64,
+                            step_us: (elapsed * 1000.0).round() as u64,
+                        });
+                    }
                 }
             }
             draft_ms.push(step_draft_ms);
@@ -2043,6 +2066,9 @@ fn run() -> Result<()> {
         }
     }
     let decode_secs = t_decode.elapsed().as_secs_f64();
+    for step in &audit_steps {
+        step.report(&eval_case.label, &slots[0].generated);
+    }
     ctrl.barrier(400 + (case_idx as u32) * 100)?;
 
     // Optional live bit-exactness proof: reset slot 0 and replay slot 0's exact prompt at K=0,
