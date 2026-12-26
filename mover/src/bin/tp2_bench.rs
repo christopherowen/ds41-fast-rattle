@@ -1461,6 +1461,8 @@ fn run() -> Result<()> {
     let mut sum_hot_experts = 0u64;
     let mut sum_cold_experts = 0u64;
     let mut sum_nvme_us = 0u64;
+    let mut sum_resumed_bytes = 0u64;
+    let mut sum_prefetch_hits = 0u64;
     let mut sum_gpu_put_us = 0u64;
 
     loop {
@@ -1821,6 +1823,10 @@ fn run() -> Result<()> {
         // `ProxyShared` mutex between `Order::Run` and `Order::Draft`.
         let synced_frame = if args.rank == 0 {
             let pstats = mover.last_paging_stats().unwrap_or_default();
+            if timed_started {
+                sum_resumed_bytes += pstats.resumed_bytes;
+                sum_prefetch_hits += u64::from(pstats.prefetch_hits);
+            }
             local_frame.push(pstats.hot_experts);
             local_frame.push(pstats.cold_experts);
             local_frame.push(pstats.nvme_us.min(u64::from(u32::MAX)) as u32);
@@ -2122,7 +2128,7 @@ fn run() -> Result<()> {
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
              draft_ms_mean={:.2} draft_ms_p50={:.2} draft_ms_max={:.2} draft_gpu_mean={:.2} draft_gpu_p50={:.2} draft_gpu_max={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \
              avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
-             p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
+             resumed_bytes={sum_resumed_bytes} pf_hits={sum_prefetch_hits} p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
             case_concurrency,
             eval_case.label,

@@ -12,6 +12,7 @@ pub mod directory;
 pub mod engram_async;
 pub mod prefetch;
 pub mod prefill_reads;
+pub mod read_prefix;
 pub mod rebalance;
 pub mod ws_loan;
 
