@@ -1,4 +1,4 @@
-; z3 tools/tp2_ordered_hits.smt2 returns five unsat results.
+; z3 tools/tp2_ordered_hits.smt2 returns seven unsat results.
 ; One GPU producer. The host completes the previous pass before another starts.
 ; A pass has at most 40 publications. Acquire/release visibility is a premise.
 (set-logic QF_LIA)
@@ -48,5 +48,25 @@
              (= (+ start i) (+ (* 64 a) x)) (= (+ start j) (+ (* 64 b) y))
              (= (+ (* 386 x) p) (+ (* 386 y) q))))
 (assert (or (distinct i j) (distinct p q)))
+(check-sat)
+(pop)
+
+; An ordered forecast reads the last unacknowledged record. Even at wrap,
+; its predecessor address is in the live interval and denotes the last write.
+(push)
+(assert (distinct (cursor (+ start wrote)) (cursor (+ start read))))
+(assert (or (< (- wrote 1) read)
+            (distinct (entry (- (cursor (+ start wrote)) 1))
+                      (entry (+ start (- wrote 1))))))
+(check-sat)
+(pop)
+
+; During one forward pass the producer cannot publish an all-hit for
+; a pending miss, or move past that miss before demand completes.
+; i is the observed hit layer, j is the pending miss, p the forecast.
+(push)
+(declare-const p Int)
+(assert (and (<= 0 p) (< p 40) (< i j) (< j 40)))
+(assert (and (>= i p) (= p j)))
 (check-sat)
 (pop)

@@ -611,6 +611,7 @@ struct DoorbellUring {
     up_slots: Option<UpSlots>,
     up_bytes: u64,
     up_reused: u64,
+    full: hits::FullForecasts,
     io: ExpbIoInfo,
     slot_io_bytes: usize,
     w2_max_aligned: usize,
@@ -684,6 +685,7 @@ impl DoorbellUring {
             up_slots: up.then(UpSlots::default),
             up_bytes: 0,
             up_reused: 0,
+            full: hits::FullForecasts::default(),
             io,
             slot_io_bytes,
             w2_max_aligned,
@@ -1039,7 +1041,8 @@ impl DoorbellUring {
     /// checks `doorbell_host[0] != last_req` BEFORE every `512 KiB` quantum so a real GPU demand
     /// miss NEVER blocks behind an in-flight `9 MiB` lookahead read! Returns `Ok(true)` if the
     /// whole expert finished unpreempted, or `Ok(false)` if preempted cleanly.
-    fn read_lookahead_preemptible(
+    /// Only the negotiated ordered ring has reliable all-hit progress.
+    fn read_lookahead_preemptible<const ORDERED: bool>(
         &mut self,
         file: &ExpertFile,
         layer: usize,
@@ -1066,8 +1069,20 @@ impl DoorbellUring {
                 if stop.load(Ordering::Acquire) {
                     return Ok(false);
                 }
+                // No in-flight requests here. A stale prefix is discarded, never
+                // published to demand. An earlier hit cannot suppress a real miss.
+                if ORDERED
+                    && self
+                        .full
+                        .stale(doorbell_host, layer, buf_start + off, 2 * w_bytes + w2_len)
+                {
+                    return Ok(false);
+                }
                 if doorbell_host[0].load(Ordering::Acquire) != last_req {
                     if self.resume_enabled {
+                        if ORDERED {
+                            self.full.demand_yields += 1;
+                        }
                         // Only completed, length-checked quanta can be handed to demand.
                         let completed = buf_start + off;
                         if completed > 0 {
@@ -1089,6 +1104,9 @@ impl DoorbellUring {
                         }
                     }
                     if !wanted_now {
+                        if ORDERED {
+                            self.full.demand_yields += 1;
+                        }
                         return Ok(false);
                     }
                 }
@@ -1120,8 +1138,20 @@ impl DoorbellUring {
                     check!(got as i32 == name as i32, "io_uring lookahead read failed: {}", got as i32);
                     Ok(())
                 })?;
+                if ORDERED {
+                    self.full.read_bytes += q_len as u64;
+                }
                 off += q_len;
             }
+        }
+        if ORDERED {
+            // The final quantum may have raced an all-hit. Avoid the full
+            // host copy but leave the cache path intact for a matching miss.
+            let total = 2 * w_bytes + w2_len;
+            if self.full.stale(doorbell_host, layer, total, total) {
+                return Ok(false);
+            }
+            self.full.finished += 1;
         }
         // SAFETY: all lookahead SQEs have completed and `prefetch_buf` is exclusively owned here.
         unsafe {
@@ -2923,6 +2953,15 @@ impl DoorbellProxy {
                         history.applied, history.max_pending, produced.wrapping_sub(history.last)
                     );
                 }
+                if ordered && let Some(u) = &uring && u.up_slots.is_none() {
+                    let s = &u.full;
+                    eprintln!(
+                        "TP2_LOOKAHEAD_FULL rank={rank} read_bytes={} finished={} demand_yields={} \
+                         stale_before={} stale_partial={} stale_before_copy={} stale_tail_bytes={}",
+                        s.read_bytes, s.finished, s.demand_yields, s.stale_before,
+                        s.stale_partial, s.stale_before_copy, s.stale_tail_bytes,
+                    );
+                }
                 if let Some(u) = &uring && u.up_slots.is_some() {
                     eprintln!(
                         "TP2_LOOKAHEAD_W13 rank={rank} read_bytes={} used_bytes={}",
@@ -3010,6 +3049,15 @@ fn prefetch_targets_parallel(
             }
             continue;
         }
+        // Skip a late target before taking the cache lock or allocating three
+        // planes. Other targets in this plan may still be ahead of the GPU.
+        let ordered = doorbell_host.len() >= hits::WORDS;
+        if ordered
+            && let Some(u) = uring.as_deref_mut()
+            && u.full.skip_target(doorbell_host, t_layer, eid, &mut u.pending)
+        {
+            continue;
+        }
         let mut buf = match shared.lock() {
             Ok(mut guard) => {
                 if guard.prefetched.contains_key(&(t_layer, eid)) || guard.offload.is_resident(t_layer, eid as u16) {
@@ -3020,8 +3068,14 @@ fn prefetch_targets_parallel(
             Err(_) => break,
         };
         let completed = if let Some(u) = uring.as_deref_mut() {
-            u.read_lookahead_preemptible(file, t_layer, eid, &mut buf, doorbell_host, last_req, stop)
-                .unwrap_or(false)
+            // Specialize once per target. No extra polls or counters per
+            // quantum on the legacy single-hint path.
+            if ordered {
+                u.read_lookahead_preemptible::<true>(file, t_layer, eid, &mut buf, doorbell_host, last_req, stop)
+            } else {
+                u.read_lookahead_preemptible::<false>(file, t_layer, eid, &mut buf, doorbell_host, last_req, stop)
+            }
+            .unwrap_or(false)
         } else {
             let [p0, p1, p2] = &mut buf;
             let mut slices = [p0.as_mut_slice(), p1.as_mut_slice(), p2.as_mut_slice()];

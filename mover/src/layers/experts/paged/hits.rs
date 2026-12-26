@@ -2,7 +2,7 @@
 //! decode. The host waits for all their updates before launching another pass, so the
 //! producer can always publish without waiting for a CPU that might be in an SSD read.
 
-use super::{DOORBELL_HIT_EXPERTS_WORD, DOORBELL_WORDS, EXPERTS, LAYERS};
+use super::{DOORBELL_HIT_EXPERTS_WORD, DOORBELL_WORDS, EXPERTS, LAYERS, ReadPrefix};
 use crate::{check, error::Result};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -37,6 +37,56 @@ pub(super) fn reached(words: &[AtomicU32], layer: usize) -> bool {
     let latest = words[7].load(Ordering::Acquire);
     latest != words[CONSUMED].load(Ordering::Relaxed)
         && (words[base(latest.wrapping_sub(1)) + EXPERTS].load(Ordering::Relaxed) as usize) >= layer
+}
+
+/// Proxy-local full-expert forecasts only. No timestamps or cross-thread updates.
+/// read_bytes counts newly completed quanta, excluding resumed prefixes.
+/// stale_tail_bytes counts only unsubmitted bytes *after* a partial read.
+/// A skipped candidate may already be cached, so never charge it a full read.
+#[derive(Default)]
+pub(super) struct FullForecasts {
+    pub read_bytes: u64,
+    pub finished: u64,
+    pub demand_yields: u64,
+    pub stale_before: u64,
+    pub stale_partial: u64,
+    pub stale_before_copy: u64,
+    pub stale_tail_bytes: u64,
+}
+
+impl FullForecasts {
+    pub(super) fn skip_target(
+        &mut self,
+        words: &[AtomicU32],
+        layer: usize,
+        eid: u32,
+        pending: &mut Option<ReadPrefix>,
+    ) -> bool {
+        if !reached(words, layer) {
+            return false;
+        }
+        // A resumed target can expire before we even claim the buffer.
+        ReadPrefix::take_matching(pending, layer, eid);
+        self.stale_before += 1;
+        true
+    }
+
+    /// Only called before a quantum or after the last one has drained.
+    pub(super) fn stale(&mut self, words: &[AtomicU32], layer: usize, completed: usize, total: usize) -> bool {
+        if !reached(words, layer) {
+            return false;
+        }
+        debug_assert!(completed <= total);
+        if completed == 0 {
+            self.stale_before += 1;
+        } else if completed == total {
+            self.stale_before_copy += 1;
+        } else {
+            self.stale_partial += 1;
+            self.stale_tail_bytes += (total - completed) as u64;
+        }
+        true
+    }
 }
 
 /// `published` is an Acquire snapshot of word 7, taken after the request Acquire
@@ -123,6 +173,57 @@ mod tests {
         assert!(!reached(&words, 14));
         drain(&words, &mut last, 1, |_, _| Ok(())).unwrap();
         assert!(!reached(&words, 0));
+    }
+
+    #[test]
+    fn expired_target_invalidates_only_its_own_prefix() {
+        let words = mailbox(u32::MAX);
+        let mut stats = FullForecasts::default();
+        let prefix = ReadPrefix {
+            layer: 12,
+            eid: 7,
+            completed: 524_288,
+        };
+        let mut pending = Some(prefix);
+        publish(&words, 12, &[4]);
+        assert!(!stats.skip_target(&words, 13, 7, &mut pending));
+        assert!(stats.skip_target(&words, 11, 7, &mut pending));
+        assert!(stats.skip_target(&words, 12, 6, &mut pending));
+        assert_eq!(pending, Some(prefix));
+        assert!(stats.skip_target(&words, 12, 7, &mut pending));
+        assert_eq!(pending, None);
+        assert_eq!(stats.stale_before, 3);
+        assert_eq!(stats.stale_tail_bytes, 0);
+        assert_eq!(words[CONSUMED].load(Acquire), u32::MAX);
+    }
+
+    #[test]
+    fn full_forecast_intercepts_only_published_hits_without_acking_demand() {
+        let mut last = 0;
+        let words = mailbox(last);
+        let mut stats = FullForecasts::default();
+        let quantum = 512 * 1024;
+        let total = 3 * 2_949_120 + 4096;
+        publish(&words, 8, &[9]);
+        words[0].store(1, Release); // Demand at 9 after an ordered hit at 8.
+        for completed in [0, quantum, total] {
+            assert!(!stats.stale(&words, 9, completed, total));
+            assert!(!stats.stale(&words[..FIRST], 8, completed, total));
+            assert!(stats.stale(&words, 8, completed, total));
+        }
+        assert_eq!(
+            (stats.stale_before, stats.stale_partial, stats.stale_before_copy),
+            (1, 1, 1)
+        );
+        assert_eq!(stats.stale_tail_bytes, (total - quantum) as u64);
+        assert_eq!(words[1].load(Acquire), 0);
+        assert!(pending(&words));
+        drain(&words, &mut last, 1, |layer, ids| {
+            assert_eq!((layer, ids), (8, &[9][..]));
+            Ok(())
+        })
+        .unwrap();
+        assert!(!stats.stale(&words, 8, quantum, total));
     }
 
     #[test]
