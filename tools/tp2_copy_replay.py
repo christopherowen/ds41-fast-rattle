@@ -3,6 +3,10 @@
 
 Run with Python 3.10+, cargo and rustc. No model, CUDA, or network required.
 python3 -B tools/tp2_copy_replay.py kernels/target/astra-quick.ids /tmp/{ca80,a49}_quick30_r0.log
+
+Use --audit-steps with a combined rank 0 DS41_TP2_C1_AUDIT=1 log for
+actual step attribution. Requires fixed-length Quick30, hybrid K=8,
+baseline SAM and chaining, warmup off, tree off, and source counters.
 """
 import argparse
 from bisect import bisect_left
@@ -15,6 +19,7 @@ import sys
 
 sys.dont_write_bytecode = True
 from tp2_quick_report import IDS_SHA, manifest, read_run, verified
+from tp2_c1_report import parse as parse_c1
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "kernels/target/tp2-copy-replay"
@@ -69,22 +74,31 @@ class Hit:
         return len(self.tokens)
 
 
-def replay(exe, ids, records):
+def replay(exe, ids, records, *, standalone_only=False):
     rows = []
     for line, case in zip(ids.decode().splitlines(), records.values(), strict=True):
         if case["k"] != 8:
             raise ValueError("expected Quick30 K=8")
         rows.append(line.split("|")[1] + "|" + ",".join(map(str, case["tokens"])))
-    result = subprocess.run([exe], input="\n".join(rows), text=True, stdout=subprocess.PIPE, check=True)
+    cmd = [exe, "--standalone-only"] if standalone_only else [exe]
+    result = subprocess.run(cmd, input="\n".join(rows), text=True, stdout=subprocess.PIPE, check=True)
     hits = defaultdict(list)
     cases = list(records)
+    count = 0
     for row in result.stdout.splitlines():
         if row.startswith("@"):
-            case = cases[int(row[1:])]
+            if count >= len(cases) or row != f"@{count}":
+                raise ValueError("unexpected replay case order")
+            case = cases[count]
+            count += 1
             continue
+        if not count:
+            raise ValueError("missing replay case header")
         policy, pos, prefix, source, matched, seq, a = row.split()
         hits[policy].append(Hit(case, int(pos), int(prefix), source, int(matched),
                                 tuple(map(int, seq.split(","))), int(a)))
+    if count != len(cases):
+        raise ValueError("incomplete replay output")
     return hits
 
 
@@ -357,13 +371,163 @@ def report(records, hits, baseline_policy):
         summary(f"exact minimum {m}", [h for h in chain if h.source == "exact" and h.match >= m], True)
 
 
+def audit_inputs(lines, records):
+    """Require one combined baseline run. read_run already checked the manifest ID and golden."""
+    controls = [dict(w.split("=", 1) for w in line.split() if "=" in w)
+                for line in lines if "TP2_STEP_CONFIG " in line]
+    if len(controls) != 1:
+        raise ValueError("audit needs one TP2_STEP_CONFIG from rank 0")
+    opts = controls[0]
+    expected = dict(rank="0", strict_copy="false", exact_sam="false", priced_tail="false",
+                    tree="false", chain="true", speedbench_eos="false", replay="None",
+                    stream_prices="true", dead_rows="true")
+    for key, value in expected.items():
+        if opts.get(key) != value:
+            raise ValueError(f"audit needs {key}={value}")
+    if opts.get("c1_joint", "false") != "false" or opts.get("prices_v019") not in ("true", "false"):
+        raise ValueError("audit needs a known linear controller")
+    curve = "tp2_v019" if opts["prices_v019"] == "true" else "legacy"
+    benches = {}
+    for line in lines:
+        if "BENCH_RESULT " in line and "preset=sb30_" in line:
+            fields = dict(w.split("=", 1) for w in line.split() if "=" in w)
+            if fields.get("fixed_k") != "false" or fields.get("dead_rows") != "true":
+                raise ValueError("audit needs dynamic K and dead-row pruning")
+            benches[fields["preset"]] = fields
+    audits = parse_c1(lines)
+    if set(benches) != set(records) or set(audits) - set(records) - {"golden_exact"}:
+        raise ValueError("unmatched C1 audit or Quick case")
+    corpus_active = False
+    for name, record in records.items():
+        if not record["input_id"] or opts.get("input_fnv64") != record["input_id"]:
+            raise ValueError("audit needs the matching Quick input_fnv64")
+        if not record.get("sources") or (name in audits) != ("neural" in record["sources"]):
+            raise ValueError(f"missing proposal counters or unmatched audit in {name}")
+        bench = benches[name]
+        skips, chained = map(int, bench["corpus"].split("/"))
+        counts = record.get("chains", Counter())
+        if (skips != record["sources"].get("corpus", {}).get("steps", 0)
+                or not 0 <= chained <= counts["extra"]
+                or int(bench["sam_chained"]) + chained != counts["extra"]
+                or int(bench["dead_pruned"]) != counts["raw"] - counts["kept"]):
+            raise ValueError(f"benchmark counters differ from audit in {name}")
+        corpus_active |= bool(skips or chained)
+        for step in audits.get(name, ()):
+            if step["curve"] != curve or step["world"] != 2:
+                raise ValueError(f"inconsistent audit price policy in {name}")
+    # Older TP2_STEP_CONFIG records omit --no-corpus-sam. Without a single
+    # observed corpus action we cannot tell if that fallback was enabled.
+    if not corpus_active:
+        raise ValueError("cannot verify corpus fallback was enabled")
+    return audits
+
+
+def audit_steps(records, audits, hits):
+    """Recover original step starts. Only the baseline advances the cursor and PLD state."""
+    index = {}
+    for policy in ("base5", "base8", "exact5", "exact8"):
+        for h in hits.get(policy, ()):
+            key = policy, h.case, h.pos
+            if h.depth or key in index:
+                raise ValueError("duplicate or chained standalone proposal")
+            index[key] = h
+
+    totals = defaultdict(Counter)
+    for name, record in records.items():
+        steps = {s["start"]: s for s in audits.get(name, ())}
+        observed = defaultdict(Counter)
+        refills = Counter()
+        failed = set()
+        pos, full = 1, False
+        end = len(record["tokens"])
+        while pos < end:
+            cap = "8" if full else "5"
+            h = index.get(("base" + cap, name, pos))
+            alt = index.get(("exact" + cap, name, pos))
+            step = steps.pop(pos, None)
+            if h is not None and h.source == "skeleton":
+                if alt and alt.source not in {"pld", "corpus", "memory"}:
+                    raise ValueError("invalid exact-only fallback")
+                dest = alt.source if alt else "dspark"
+                totals["reroute"][dest] += 1
+                if alt:
+                    totals["replacement"].update(rows=alt.count, accepted=alt.accepted)
+            elif alt != h:
+                raise ValueError("exact-only changed a non-structural start")
+
+            if h is not None:
+                if step or h.source not in LOCAL | {"corpus", "memory"}:
+                    raise ValueError(f"copy conflicts with recorded policy at {name}/{pos}")
+                k, a = h.count, h.accepted
+                source = "local" if h.source in LOCAL else "corpus"
+                totals[h.source].update(steps=1, rows=k, accepted=a, zero=int(a == 0))
+                if source == "local":
+                    if h.tokens in failed:
+                        totals["repeat"].update(steps=1, accepted=a)
+                    if not a:
+                        failed.add(h.tokens)
+            elif step is not None:
+                source = "neural"
+                k, a = step["checked"], step["accepted"]
+                kept, raw = step["kept"], step["raw"]
+                if raw + pos >= end or (not kept and k):
+                    raise ValueError(f"invalid neural budget at {name}/{pos}")
+                if k > kept:
+                    extra, hits_added = k - kept, max(0, a - kept)
+                    label = "cut" if kept < raw else "full"
+                    totals[label].update(steps=1, rows=extra, accepted=hits_added)
+                    if kept < raw:
+                        refills.update(refill=extra, refill_hits=hits_added)
+            elif pos == end - 1:
+                source, k, a = "direct", 0, 0
+            else:
+                raise ValueError(f"unexplained gap at {name}/{pos}")
+
+            if not 0 <= a <= k < end - pos:
+                raise ValueError(f"invalid verification budget at {name}/{pos}")
+            observed[source].update(steps=1, draft_rows=k, accepted=a, zero=int(a == 0), emitted=a + 1)
+            # verify_linear_with_neural_prefix updates PLD even for neural and
+            # corpus steps. The no-drafts arm only observes paging telemetry.
+            if k:
+                full = a == k
+            pos += a + 1
+
+        if steps or set(observed) != set(record["sources"]):
+            raise ValueError(f"unmatched steps or sources in {name}")
+        for source, counters in observed.items():
+            if any(record["sources"][source][key] != v for key, v in counters.items()):
+                raise ValueError(f"replayed {source} counters differ in {name}")
+            totals["all"].update(counters)
+        if "neural" in observed and any(record["chains"][k] != refills[k] for k in ("refill", "refill_hits")):
+            raise ValueError(f"refill counters differ in {name}")
+    return totals
+
+
+def report_audit(totals):
+    print(f"Matched {totals['all']['steps']} observed Quick steps against all per-source counters.")
+    print("Standalone copies at recorded starts. Zero counts proposals rejected at their first token.")
+    for source in ("exact", "skeleton", "pld", "corpus", "memory"):
+        c = totals[source]
+        print(f"  {source} steps={c['steps']} rows={c['rows']} accepted={c['accepted']} zero={c['zero']}")
+    print("Local proposals identical to an earlier failed sequence within the same request",
+          f"steps={totals['repeat']['steps']} accepted={totals['repeat']['accepted']}")
+    print(f"Exact-only reroutes structural starts to {dict(totals['reroute'])}. "
+          f"Fallback copies rows={totals['replacement']['rows']} accepted={totals['replacement']['accepted']}.")
+    for label, text in (("cut", "Priced tail removes"), ("full", "Priced tail preserves")):
+        c = totals[label]
+        print(f"{text} chained suffixes on {c['steps']} steps, rows={c['rows']} extra_hits={c['accepted']}")
+    print("Fixed recorded starts only. Replacement neural drafts, changed boundaries and throughput are unknown.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit-steps", action="store_true",
+                        help="attribute observed standalone copies and priced tails from combined C1 audit logs")
     parser.add_argument("ids", type=Path)
     parser.add_argument("logs", type=Path, nargs="+")
     args = parser.parse_args()
     ids = verified(args.ids, IDS_SHA)
-    exe = build()
+    exe = None
     baseline = None
     for log in args.logs:
         lines = log.read_text().splitlines()
@@ -387,7 +551,14 @@ def main():
             print(f"Token changes versus first log={len(diffs)} first={diffs[:1]}. Runs scored independently.")
         else:
             baseline = records
-        report(records, replay(exe, ids, records), baseline_policy)
+        audits = audit_inputs(lines, records) if args.audit_steps else None
+        if exe is None:
+            exe = build()
+        hits = replay(exe, ids, records, standalone_only=args.audit_steps)
+        if args.audit_steps:
+            report_audit(audit_steps(records, audits, hits))
+        else:
+            report(records, hits, baseline_policy)
 
 
 if __name__ == "__main__":

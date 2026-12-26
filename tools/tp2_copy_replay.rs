@@ -44,7 +44,7 @@ fn record(
     );
 }
 
-fn replay(prompt: &[u32], generated: &[u32], prior: &Prior) {
+fn replay(prompt: &[u32], generated: &[u32], prior: &Prior, standalone_only: bool) {
     let mut ctrl = PldSpecController::new(2, 272, 288).unwrap();
     let mut exact = SuffixAutomaton::new();
     ctrl.append_tokens(prompt);
@@ -67,6 +67,9 @@ fn replay(prompt: &[u32], generated: &[u32], prior: &Prior) {
             ("exact5", false, false, true),
             ("exact8", true, false, true),
         ] {
+            if standalone_only && strict {
+                continue;
+            }
             ctrl.pld.observe_pld_outcome(1, u32::from(full));
             ctrl.c1_strict_copy = strict;
             ctrl.c1_exact_sam = exact_only;
@@ -115,7 +118,9 @@ fn replay(prompt: &[u32], generated: &[u32], prior: &Prior) {
                 skip |= !strict && !exact_only;
             }
         }
-        if skip {
+        // Audit mode uses future tokens only to score a finished standalone
+        // proposal. Its chain costs come from the recorded verification rows.
+        if standalone_only || skip {
             continue;
         }
         // Hypothetical *correct* neural prefixes. The suffix being scored is
@@ -157,6 +162,7 @@ fn parse(s: &str) -> Vec<u32> {
 }
 
 fn main() {
+    let standalone_only = std::env::args().nth(1).as_deref() == Some("--standalone-only");
     let mut prior = Prior {
         corpus: CorpusSam::new(),
         memory: SpecMemory::new(),
@@ -166,7 +172,7 @@ fn main() {
         let (a, b) = line.split_once('|').unwrap();
         let (prompt, generated) = (parse(a), parse(b));
         println!("@{i}");
-        replay(&prompt, &generated, &prior);
+        replay(&prompt, &generated, &prior, standalone_only);
         prior.corpus.append_turn_committed(&prompt);
         prior.corpus.append_committed(&generated);
         prior.memory.ingest_committed(&prompt);

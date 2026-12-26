@@ -3,7 +3,7 @@ from collections import defaultdict
 from itertools import product
 import unittest
 
-from tp2_copy_replay import Hit, fallback, feedback_bounds, local_pairs, skeleton_bounds
+from tp2_copy_replay import Hit, audit_inputs, audit_steps, fallback, feedback_bounds, local_pairs, skeleton_bounds
 
 
 def hit(pos, rows=2, accepted=0, source="skeleton"):
@@ -109,3 +109,85 @@ class FeedbackTest(unittest.TestCase):
                 lo, hi = result[label]
                 self.assertAlmostEqual(lo, min(values))
                 self.assertAlmostEqual(hi, max(values))
+
+
+class AuditStepsTest(unittest.TestCase):
+    def setUp(self):
+        # A complete two-row neural+SAM hit at 1 arms cap 8 at 4.
+        # The structural failure there restores cap 5 at 5.
+        self.records = {"case": dict(
+            tokens=[9] * 12, chains=dict(refill=1, refill_hits=1),
+            sources=dict(neural=dict(counts(2, 4, 3), emitted=5),
+                         local=dict(counts(3, 11, 2, 2), emitted=5),
+                         direct=dict(counts(1, 0, 0, 1), emitted=1)))}
+        self.steps = {"case": [
+            dict(start=1, raw=3, kept=1, checked=2, accepted=2),
+            dict(start=9, raw=1, kept=1, checked=2, accepted=1),
+        ]}
+        literal = hit(6, 3, 2, "exact")
+        self.hits = {
+            "base5": [hit(4, 5), hit(5), literal],
+            "base8": [hit(4, 6), hit(5, 6)],
+            "exact8": [hit(4, 5, 1, "corpus")],
+            "exact5": [literal],
+        }
+
+    def replay(self):
+        return audit_steps(self.records, self.steps, self.hits)
+
+    def test_observed_caps_and_branch_specific_replacements(self):
+        result = self.replay()
+        self.assertEqual(result["all"]["steps"], 6)
+        self.assertEqual(result["skeleton"], dict(steps=2, rows=8, accepted=0, zero=2))
+        self.assertEqual(result["exact"]["accepted"], 2)
+        self.assertEqual(result["reroute"], dict(corpus=1, dspark=1))
+        self.assertEqual(result["replacement"], dict(rows=5, accepted=1))
+        self.assertEqual(result["cut"], dict(steps=1, rows=1, accepted=1))
+        self.assertEqual(result["full"], dict(steps=1, rows=1, accepted=0))
+
+    def test_zero_checked_preserves_prior_cap(self):
+        self.steps["case"].insert(1, dict(start=4, raw=2, kept=0, checked=0, accepted=0))
+        self.hits["base8"] = [hit(5, 6)]
+        self.hits["exact8"] = []
+        self.records["case"]["sources"].update(
+            neural=dict(counts(3, 4, 3, 1), emitted=6), local=dict(counts(2, 9, 2, 1), emitted=4))
+        self.assertEqual(self.replay()["skeleton"]["rows"], 6)
+
+    def test_stale_or_partial_trace_fails(self):
+        self.steps["case"][1]["start"] = 8
+        with self.assertRaisesRegex(ValueError, "gap"):
+            self.replay()
+        self.steps["case"][1]["start"] = 4
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            self.replay()
+        self.steps["case"][1]["start"] = 9
+        self.records["case"]["sources"]["local"]["zero"] -= 1
+        with self.assertRaisesRegex(ValueError, "local counters"):
+            self.replay()
+        self.records["case"]["sources"]["local"]["zero"] += 1
+        self.records["case"]["chains"]["refill_hits"] = 0
+        with self.assertRaisesRegex(ValueError, "refill"):
+            self.replay()
+
+    def test_requires_controls_and_matching_combined_rank_zero_log(self):
+        control = ("TP2_STEP_CONFIG rank=0 strict_copy=false exact_sam=false priced_tail=false "
+                   "tree=false chain=true replay=None speedbench_eos=false stream_prices=true "
+                   "dead_rows=true prices_v019=false input_fnv64=abcd")
+        lines = [control,
+                 "BENCH_RESULT preset=sb30_case fixed_k=false dead_rows=true corpus=1/0 sam_chained=0 dead_pruned=0",
+                 "TP2_CHAINS name=sb30_case steps=1 raw=1 kept=1 cuts=0 extra=0 hits=0 extra_hits=0",
+                 "TP2_C1_AUDIT name=sb30_case start=1 raw=1 kept=1 checked=1 accepted=0 matched=0 "
+                 "alternate=0 continuation=0 hot=1 cold=0 proxy_us=0 draft_us=1 step_us=10 sure=65536 "
+                 "seen=65000 second=12 curve=legacy world=2 renewal_tps_x1000=45000 "
+                 "p_cold_q16=1311 calibrated_q16=65536"]
+        records = {"sb30_case": dict(input_id="abcd", sources=dict(neural={}, corpus=dict(steps=1)),
+                                      chains=dict(raw=1, kept=1, extra=0))}
+        self.assertIn("sb30_case", audit_inputs(lines, records))
+        for bad in (lines[1:], lines[:-1], [control] + lines,
+                    [control.replace("abcd", "0123")] + lines[1:],
+                    [control.replace("rank=0", "rank=1")] + lines[1:],
+                    [control.replace("priced_tail=false", "priced_tail=true")] + lines[1:],
+                    [control.replace("exact_sam=false", "exact_sam=true")] + lines[1:],
+                    [control.replace("prices_v019=false", "prices_v019=true")] + lines[1:]):
+            with self.subTest(bad=bad[:1]), self.assertRaises(ValueError):
+                audit_inputs(bad, records)
