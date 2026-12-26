@@ -1,6 +1,8 @@
 //! A fixed-size rank-0 frame on the same TP2 host link used for Warm.
 //! Only between completed mover orders. Never inside a CUDA graph.
-use super::{Control, Instant, Mover, Result, check};
+use super::{Control, EvalCase, Instant, Mover, Result, check, warmup_prompt_for_round};
+use mover::drafter::{C1Policy, dspark_1ag_enabled, dspark_twins_enabled};
+use mover_exec::tree::StreamPriceCurve;
 
 // Eight slots of (length + eight tokens) or one <=16-row tree with three
 // branch headers. Verify has at most 48 rows plus four paging counters.
@@ -56,7 +58,7 @@ fn unpack(phase: Phase, both: &[u8]) -> Result<Vec<u32>> {
 
 /// Catch accidental skew between runs as well as peers. tp2_speedbench.py
 /// uses the same u32 little-endian length prefixes and token IDs.
-fn input_fnv64(prompts: &[(String, Vec<u32>)]) -> u64 {
+fn input_fnv64<'a, T: AsRef<[u32]>>(prompts: impl IntoIterator<Item = (&'a str, T)>) -> u64 {
     let mut digest = 0xcbf2_9ce4_8422_2325_u64;
     let mut add = |bytes: &[u8]| {
         for &byte in bytes {
@@ -64,6 +66,7 @@ fn input_fnv64(prompts: &[(String, Vec<u32>)]) -> u64 {
         }
     };
     for (label, tokens) in prompts {
+        let tokens = tokens.as_ref();
         add(&(label.len() as u32).to_le_bytes());
         add(label.as_bytes());
         add(&(tokens.len() as u32).to_le_bytes());
@@ -72,6 +75,24 @@ fn input_fnv64(prompts: &[(String, Vec<u32>)]) -> u64 {
         }
     }
     digest
+}
+
+// Two words per value preserve full seeds and lengths, and distinguish
+// absent overrides from every possible u32 value.
+fn settings_words(settings: &[(&str, u64)]) -> Vec<u32> {
+    settings.iter().flat_map(|&(_, v)| [v as u32, (v >> 32) as u32]).collect()
+}
+
+fn agree(settings: &[(&str, u64)], peers: &[Vec<u32>]) -> Result<()> {
+    check!(peers.len() == 2, "expected both TP2 startup frames");
+    for (rank, words) in peers.iter().enumerate() {
+        check!(words.len() == 2 * settings.len(), "invalid TP2 startup frame from rank {rank}");
+        for (&(key, local), pair) in settings.iter().zip(words.chunks_exact(2)) {
+            let peer = u64::from(pair[0]) | (u64::from(pair[1]) << 32);
+            check!(local == peer, "TP2 startup mismatch for {key}: local={local} rank{rank}={peer}");
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct StepControl {
@@ -85,7 +106,7 @@ pub(super) struct StepControl {
 }
 
 impl StepControl {
-    pub(super) fn connect(ctrl: &mut Control, args: &super::Args) -> Result<Self> {
+    pub(super) fn connect(ctrl: &mut Control, args: &super::Args, cases: &[EvalCase]) -> Result<Self> {
         let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
@@ -95,8 +116,11 @@ impl StepControl {
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
-            let strict_copy = std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1");
-            let exact_sam = std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1");
+            let C1Policy { neural_max_k, strict_copy, exact_sam, curve } = C1Policy::from_env(world);
+            let stream_prices = curve.is_some();
+            let prices_v019 = curve == Some(StreamPriceCurve::Tp2V019);
+            let twins = dspark_twins_enabled();
+            let one_ag = !twins && dspark_1ag_enabled();
             let g16_int8 = std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
             let compact_scales = std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
             // This switch selects GPU collectives for thresholds and winners or a host gather.
@@ -105,54 +129,78 @@ impl StepControl {
                 std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
                 Some("0" | "false" | "FALSE" | "no" | "NO")
             );
-            let replay = args
-                .speedbench_replay
-                .map_or(u32::MAX, |index| index as u32);
-            let digest = args.speedbench_prompts.as_deref().map_or(0, input_fnv64);
-            let setting = [
-                u32::from(roce),
-                u32::from(strict_copy),
-                u32::from(exact_sam),
-                u32::from(priced_tail),
-                u32::from(neural_depth),
-                u32::from(shared_g16),
-                u32::from(head_gpu_reduce),
-                u32::from(g16_int8),
-                u32::from(compact_scales),
-                u32::from(replay_layers),
-                replay,
-                args.spec_k,
-                args.spec_mode as u32,
-                u32::from(args.fixed_k),
-                u32::from(args.no_corpus_sam),
-                u32::from(args.no_sam_chain),
-                u32::from(args.c1_tree),
-                u32::from(args.no_early_stop_draft),
-                u32::from(args.prefill_suite),
-                u32::from(args.speedbench_30),
-                u32::from(args.speedbench_eos),
-                u32::from(eos_audit),
-                u32::from(args.eval_suite),
-                args.decode_steps as u32,
-                args.warmup_steps as u32,
-                args.warmup_rounds as u32,
-                args.speedbench_prompts.as_ref().map_or(0, |prompts| prompts.len() as u32),
-                digest as u32,
-                (digest >> 32) as u32,
+            // Preserve the public labeled-file ID. Otherwise use the actual
+            // generated or file-supplied tokens in case and slot order.
+            let digest = match args.speedbench_prompts.as_ref().filter(|_| args.speedbench_30 || args.prefill_suite) {
+                Some(rows) => input_fnv64(rows.iter().map(|(name, tokens)| (name.as_str(), tokens))),
+                None => input_fnv64(
+                    cases.iter().flat_map(|case| case.prompts.iter().map(move |tokens| (case.label.as_str(), tokens))),
+                ),
+            };
+            let warmup = input_fnv64((0..args.warmup_rounds).map(|r| ("", warmup_prompt_for_round(args, r))));
+            let settings = [
+                ("roce", roce as u64),
+                ("strict_copy", strict_copy as u64),
+                ("exact_sam", exact_sam as u64),
+                ("neural_max_k", neural_max_k as u64),
+                ("stream_prices", stream_prices as u64),
+                ("prices_v019", prices_v019 as u64),
+                ("twins", twins as u64),
+                ("one_ag", one_ag as u64),
+                ("priced_tail", priced_tail as u64),
+                ("neural_depth", neural_depth as u64),
+                ("shared_g16", shared_g16 as u64),
+                ("head_gpu_reduce", head_gpu_reduce as u64),
+                ("g16_int8", g16_int8 as u64),
+                ("compact_scales", compact_scales as u64),
+                ("replay_layers", replay_layers as u64),
+                ("replay", args.speedbench_replay.map_or(u64::MAX, |i| i as u64)),
+                ("spec_k", args.spec_k as u64),
+                ("spec_mode", args.spec_mode as u64),
+                ("fixed_k", args.fixed_k as u64),
+                ("no_dead_rows", args.no_dead_rows as u64),
+                ("dead_rows_p_cold", args.dead_rows_p_cold.map_or(u64::MAX, u64::from)),
+                ("no_corpus_sam", args.no_corpus_sam as u64),
+                ("no_sam_chain", args.no_sam_chain as u64),
+                ("c1_tree", args.c1_tree as u64),
+                ("no_early_stop_draft", args.no_early_stop_draft as u64),
+                ("prefill_suite", args.prefill_suite as u64),
+                ("speedbench_30", args.speedbench_30 as u64),
+                ("speedbench_eos", args.speedbench_eos as u64),
+                ("eos_audit", eos_audit as u64),
+                ("eval_suite", args.eval_suite as u64),
+                ("verify_spec_vs_k0", cases.iter().any(|case| case.verify_spec_vs_k0) as u64),
+                ("verify_golden", args.verify_golden as u64),
+                ("decode_steps", args.decode_steps as u64),
+                ("warmup_steps", args.warmup_steps as u64),
+                ("warmup_rounds", args.warmup_rounds as u64),
+                ("warmup_decode_steps", args.warmup_decode_steps as u64),
+                ("no_warm", args.no_warm as u64),
+                ("no_engram", args.no_engram as u64),
+                ("quad_rail", args.quad_rail as u64),
+                ("concurrency", args.concurrency as u64),
+                ("max_rows", args.max_rows as u64),
+                ("pages", args.pages as u64),
+                ("slab", args.slab as u64),
+                ("checks", args.checks as u64),
+                ("seed", args.seed),
+                ("cases", cases.len() as u64),
+                ("input_fnv64", digest),
+                ("warmup_fnv64", warmup),
             ];
-            let all = ctrl.allgather_words(rank, world, &setting)?;
-            check!(
-                all.iter().all(|s| *s == setting),
-                "match TP2 control, copy and depth policies, G16 head, DS41_HEAD_GPU_REDUCE, compact scales, replay index, K, mode, tree, warmup, length policy, EOS audit and labeled prompt manifest across ranks: {all:?}"
-            );
+            let all = ctrl.allgather_words(rank, world, &settings_words(&settings))?;
+            agree(&settings, &all)?;
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(
                 !replay_layers || (args.speedbench_replay.is_some() && !args.c1_tree),
                 "DS41_TP2_REPLAY_LAYERS needs --speedbench-replay without --c1-tree"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} input_fnv64={digest:016x}",
-                !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} \
+                 neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} twins={twins} one_ag={one_ag} \
+                 shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
+                !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,
+                !args.no_dead_rows, args.dead_rows_p_cold
             );
         }
         check!(
@@ -341,15 +389,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn both_peers_reject_skew_including_high_words_and_absent_overrides() {
+        let settings = [("neural_max_k", 5), ("seed", 42), ("dead_rows_p_cold", u64::MAX)];
+        let own = settings_words(&settings);
+        assert!(agree(&settings, &[own.clone(), own.clone()]).is_ok());
+        for word in 0..own.len() {
+            let mut other = own.clone();
+            other[word] ^= 1;
+            assert!(agree(&settings, &[own.clone(), other.clone()]).is_err());
+            assert!(agree(&settings, &[other, own.clone()]).is_err());
+        }
+        assert!(agree(&settings, &[own.clone(), own[..4].to_vec()]).is_err());
+        assert!(agree(&settings, &[own]).is_err());
+    }
+
+    #[test]
     fn prompt_id_matches_python_and_distinguishes_same_shape_inputs() {
-        let mut inputs = [("code".into(), vec![0, 23]), ("prose".into(), vec![1, 129279, 5])];
+        let mut inputs = [("code", &[0, 23][..]), ("prose", &[1, 129279, 5][..])];
         let expected = 0xbe69_a524_691b_fff6;
-        assert_eq!(input_fnv64(&inputs), expected);
-        inputs[1].1[0] += 1;
-        assert_ne!(input_fnv64(&inputs), expected);
-        inputs[1].1[0] -= 1;
+        assert_eq!(input_fnv64(inputs), expected);
+        inputs[1].1 = &[2, 129279, 5];
+        assert_ne!(input_fnv64(inputs), expected);
+        inputs[1].1 = &[1, 129279, 5];
         inputs.swap(0, 1);
-        assert_ne!(input_fnv64(&inputs), expected);
+        assert_ne!(input_fnv64(inputs), expected);
     }
 
     #[test]

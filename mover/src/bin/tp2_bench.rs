@@ -818,8 +818,7 @@ fn greedy_sample(seed: u64) -> Sample {
     Sample { seed, temperature: 0.0f32.to_bits(), top_p: 1.0f32.to_bits(), top_k: 1 }
 }
 
-fn run() -> Result<()> {
-    let args = Args::parse()?;
+fn load(args: &Args, cases: &[EvalCase]) -> Result<(Control, StepControl, Mover)> {
     let mode = parse_mode(Some(&args.world_size.to_string()), args.quad_rail, args.tp3_switched)?;
     let pack_path = args.pack.clone().unwrap_or_else(|| args.pack_dir.join(format!("rank{}.ds41", args.rank)));
     check!(pack_path.is_file(), "pack file not found: {}", pack_path.display());
@@ -833,6 +832,7 @@ fn run() -> Result<()> {
     };
 
     let mut ctrl = Control::connect(args.rank, args.world_size, &args.control)?;
+    let step_control = StepControl::connect(&mut ctrl, args, cases)?;
     let connect = connect_for_mode(mode, engram);
     let mut mover = Mover::new(None, connect);
 
@@ -886,7 +886,11 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let mut step_control = StepControl::connect(&mut ctrl, &args)?;
+    Ok((ctrl, step_control, mover))
+}
+
+fn run() -> Result<()> {
+    let args = Args::parse()?;
     let eval_cases: Vec<EvalCase> = if args.speedbench_30 || args.prefill_suite {
         // The built-in prompts are synthetic. A custom file can supply Quick inputs,
         // but this is still an in-process benchmark without SSE transport.
@@ -984,6 +988,7 @@ fn run() -> Result<()> {
             verify_golden: args.verify_golden,
         }]
     };
+    let (mut ctrl, mut step_control, mut mover) = load(&args, &eval_cases)?;
     let mut pages_needed = 0u32;
     for ec in &eval_cases {
         let mut sizing_pool = PagePool::new(args.pages);

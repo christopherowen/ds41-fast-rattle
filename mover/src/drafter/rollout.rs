@@ -65,7 +65,7 @@ const GATHER_ONCE_ALL: usize = RANKS * GATHER_ONCE_EACH;
 /// parallel-block base logits (`[tok_0, NOISE, ...]`) to top-64/shard before adding the Markov head
 /// drops Markov-promoted continuations on `at >= 1`, reducing acceptance (`golden 2.00 -> 1.12`,
 /// `code 2.96 -> 2.35`, `prose 2.32 -> 2.11`). Keep opt-in for A/B studies only.
-fn dspark_1ag_enabled() -> bool {
+pub fn dspark_1ag_enabled() -> bool {
     matches!(
         std::env::var("DS41_DSPARK_1AG").ok().as_deref().map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")

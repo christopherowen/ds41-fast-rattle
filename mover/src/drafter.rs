@@ -34,6 +34,7 @@ use ds41_draft_body::choice::Choice;
 use graphs::Graphs;
 use mover_exec::tree::StreamPriceCurve;
 use rollout::Rollout;
+pub use rollout::dspark_1ag_enabled;
 use std::sync::atomic::{AtomicU32, Ordering};
 use window::{Row, Taps, Tools, Window};
 
@@ -56,7 +57,7 @@ pub struct Drafter {
 /// Whether `draft_for_world` computes extra 2-branch twin continuations (`shape.after() = 2`).
 /// Default OFF on linear paged TP1/TP2 decode (`DS41_DSPARK_TWINS=1` enables tree continuations),
 /// eliminating `start_twin` + double Markov `best2_int8` scans & 2x `gather_small` on steps 1..2.
-fn dspark_twins_enabled() -> bool {
+pub fn dspark_twins_enabled() -> bool {
     matches!(
         std::env::var("DS41_DSPARK_TWINS").ok().as_deref().map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
@@ -616,21 +617,38 @@ pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts:
     mover_exec::spec::batch_gated_draft_depth(active_reqs, consecutive_full_accepts, max_k)
 }
 
-/// Lockstep Prompt-Lookup Decoding (`PLD`, up to `23` copy-drafts on TP2–TP4 / `15` on TP1)
-/// + Candidate-90 batch-gated DSpark depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`, `dead_rows_tau = 0.25` TP2)
-/// + Adaptive 2-Branch `SpecTree` controller backed by our AnTT-proved `mover_exec::{spec, tree}` kernels.
-///
-/// Zero extra drafter GPU compute for PLD: proposes speculative draft tokens from n-gram
-/// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
-/// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
-/// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
-/// Whether single-stream `T=0` draft pruning uses dynamic renewal-priced `DS41_STREAM_PRICES=1`
-/// (opt-out `DS41_STREAM_PRICES=0`) + bounded per-depth OCO calibration instead of fixed `tau = 0.25`.
-fn dspark_stream_prices_enabled() -> bool {
-    !matches!(
-        std::env::var("DS41_STREAM_PRICES").ok().as_deref().map(str::trim),
-        Some("0" | "false" | "FALSE" | "no" | "NO")
-    )
+/// Effective single-stream policy used both for startup agreement and by each controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct C1Policy {
+    pub neural_max_k: u32,
+    pub strict_copy: bool,
+    pub exact_sam: bool,
+    pub curve: Option<StreamPriceCurve>,
+}
+
+impl C1Policy {
+    pub fn from_env(world_size: u8) -> Self {
+        Self::parse(world_size, |key| std::env::var(key).ok())
+    }
+
+    fn parse(world_size: u8, get: impl Fn(&str) -> Option<String>) -> Self {
+        let tp2 = |key: &str| world_size == 2 && get(key).as_deref() == Some("1");
+        let curve = match get("DS41_STREAM_PRICES").as_deref().map(str::trim) {
+            Some("0" | "false" | "FALSE" | "no" | "NO") => None,
+            _ if tp2("DS41_TP2_C1_PRICES_V019") => Some(StreamPriceCurve::Tp2V019),
+            _ => Some(StreamPriceCurve::Legacy),
+        };
+        let neural_max_k = get("DS41_TP2_C1_NEURAL_MAX_K")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|k| world_size == 2 && (1..=mover_exec::spec::MAX_SPEC_K).contains(k))
+            .unwrap_or(mover_exec::spec::MAX_SPEC_K);
+        Self {
+            neural_max_k,
+            strict_copy: tp2("DS41_TP2_C1_STRICT_COPY"),
+            exact_sam: tp2("DS41_TP2_C1_EXACT_SAM"),
+            curve,
+        }
+    }
 }
 
 /// Inputs actually used to cut a neural proposal, before SAM and verifier feedback.
@@ -647,6 +665,14 @@ pub enum DraftCut {
     },
 }
 
+/// Lockstep Prompt-Lookup Decoding (`PLD`, up to `23` copy-drafts on TP2–TP4 / `15` on TP1)
+/// + Candidate-90 batch-gated DSpark depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`, `dead_rows_tau = 0.25` TP2)
+/// + Adaptive 2-Branch `SpecTree` controller backed by our AnTT-proved `mover_exec::{spec, tree}` kernels.
+///
+/// Zero extra drafter GPU compute for PLD: proposes speculative draft tokens from n-gram
+/// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
+/// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
+/// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
@@ -684,28 +710,13 @@ impl PldSpecController {
             mover_exec::WorldSize::Two => 45_000,
             _ => 80_000,
         };
-        // Read once per controller. Set the same values on both ranks for lockstep drafting.
-        let tp2 = world == mover_exec::WorldSize::Two;
-        let c1_curve = if !dspark_stream_prices_enabled() {
-            None
-        } else if tp2 && std::env::var("DS41_TP2_C1_PRICES_V019").as_deref() == Ok("1") {
-            Some(StreamPriceCurve::Tp2V019)
-        } else {
-            Some(StreamPriceCurve::Legacy)
-        };
-        // Five avoids the 7/8-step neural rollout on structured prompts. SAM and PLD
-        // retain their own budgets. Ignore invalid or out-of-range overrides.
-        let c1_neural_max_k = std::env::var("DS41_TP2_C1_NEURAL_MAX_K")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .filter(|k| tp2 && (1..=mover_exec::spec::MAX_SPEC_K).contains(k))
-            .unwrap_or(mover_exec::spec::MAX_SPEC_K);
+        let policy = C1Policy::from_env(world_size);
         Ok(Self {
             world,
-            c1_curve,
-            c1_neural_max_k,
-            c1_strict_copy: tp2 && std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1"),
-            c1_exact_sam: tp2 && std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1"),
+            c1_curve: policy.curve,
+            c1_neural_max_k: policy.neural_max_k,
+            c1_strict_copy: policy.strict_copy,
+            c1_exact_sam: policy.exact_sam,
             step_curve: StreamPriceCurve::Legacy,
             pld: mover_exec::spec::PldPlanner::new(world),
             sam: mover_exec::sam::SamChainDrafter::new(),
@@ -1491,6 +1502,37 @@ impl PldSpecController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effective_c1_policy_ignores_inactive_and_invalid_overrides() {
+        let default = C1Policy::parse(2, |_| None);
+        assert_eq!(default.neural_max_k, mover_exec::spec::MAX_SPEC_K);
+        assert_eq!(default.curve, Some(StreamPriceCurve::Legacy));
+        for value in ["", "0", "9", "invalid", "8"] {
+            assert_eq!(default, C1Policy::parse(2, |key| (key == "DS41_TP2_C1_NEURAL_MAX_K").then(|| value.into())));
+        }
+        let options = |key: &str| {
+            Some(
+                match key {
+                    "DS41_TP2_C1_NEURAL_MAX_K" => " 5 ",
+                    _ => "1",
+                }
+                .to_owned(),
+            )
+        };
+        for world in [1, 3, 4] {
+            assert_eq!(default, C1Policy::parse(world, options));
+        }
+        let active = C1Policy::parse(2, options);
+        assert_eq!(active.neural_max_k, 5);
+        assert!(active.strict_copy && active.exact_sam);
+        assert_eq!(active.curve, Some(StreamPriceCurve::Tp2V019));
+        for value in ["0", " false ", "NO"] {
+            let disabled =
+                C1Policy::parse(2, |key| if key == "DS41_STREAM_PRICES" { Some(value.into()) } else { options(key) });
+            assert_eq!(disabled, C1Policy { curve: None, ..active });
+        }
+    }
 
     #[test]
     fn draft_prefetch_tracks_published_prefix_and_stops_at_completion() {
