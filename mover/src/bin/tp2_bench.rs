@@ -1046,6 +1046,19 @@ fn run() -> Result<()> {
     }
     ctrl.barrier(200)?;
 
+    // Both warm and measured controllers must see the same lockstep
+    // directory, including with --no-warm and asymmetric per-rank budgets.
+    let (avg_cap, min_cap) = if args.world_size == 2 {
+        let caps = mover.tp2_governor_caps()?;
+        eprintln!(
+            "TP2_GOVERNOR rank={} avg_cap={} min_layer_cap={} single_pass_rows={}",
+            args.rank, caps.0, caps.1, caps.1 / mover_paging::TOP_K as u32,
+        );
+        caps
+    } else {
+        (272, 288)
+    };
+
     // Maintain one `Tables` instance for the full persistent `Mover` lifetime so delta page-table
     // tracking stays 100% in sync across warmup `Order::Reset` rounds and the held-out timed run.
     let mut tables = Tables::new(args.pages, args.max_rows as usize);
@@ -1116,7 +1129,7 @@ fn run() -> Result<()> {
             };
             let mut w_pos = wp.len() as u32;
             let mut w_emitted = 0usize;
-            let mut w_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
+            let mut w_ctrl = PldSpecController::new(args.world_size, avg_cap, min_cap)?;
             let mut w_joint = (step_control.joint && joint::eligible(args.spec_mode, args.fixed_k, 1, args.spec_k))
                 .then(joint::Session::default);
             w_ctrl.append_tokens(&wp);
@@ -1536,7 +1549,7 @@ fn run() -> Result<()> {
         } else {
             ctrl.broadcast_u32(0)?
         };
-        let mut pld_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
+        let mut pld_ctrl = PldSpecController::new(args.world_size, avg_cap, min_cap)?;
         pld_ctrl.append_tokens(&prompt);
         pld_ctrl.append_tokens(&[first_tok]);
         total_prefill_tokens += prompt.len();

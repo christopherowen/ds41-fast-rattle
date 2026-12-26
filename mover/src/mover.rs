@@ -131,6 +131,18 @@ impl Mover {
         paged.gpu.ring.gather_host(own)
     }
 
+    /// Average and minimum base capacity after the TP2 startup exchange.
+    /// Workspace loans can be empty on the next batch and cannot raise
+    /// the governor's single-pass guarantee.
+    pub fn tp2_governor_caps(&self) -> Result<(u32, u32)> {
+        let Self::Paged(paged) = self else {
+            return Err(Error::new("TP2 governor requires a paged mover"));
+        };
+        check!(paged.world_size() == 2 && paged.layout_agreed, "TP2 governor requires agreed base caps");
+        governor_caps_from_base(&paged.resident.base_caps())
+            .ok_or_else(|| Error::new("invalid TP2 base capacity after startup"))
+    }
+
     /// Install once, before any capture. A replay probe stays alive across
     /// prompt resets so no cached graph can hold an obsolete device address.
     pub fn enable_tp2_decode_probe(&mut self) -> Result<()> {
@@ -295,6 +307,14 @@ fn reserve_engram_early(world: u8, cap: Option<&str>, avg: Option<&str>, runtime
 
 fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
     all.len() == 2 * local.len() && all.chunks_exact(local.len()).all(|rank| rank == local)
+}
+
+fn governor_caps_from_base(caps: &[u32; LAYERS]) -> Option<(u32, u32)> {
+    let range = mover_paging::TOP_K as u32..=crate::model::EXPERTS as u32;
+    if !caps.iter().all(|cap| range.contains(cap)) {
+        return None;
+    }
+    Some((caps.iter().sum::<u32>() / LAYERS as u32, *caps.iter().min()?))
 }
 
 // Each of these changes the number or size of ring operations. Compare
@@ -917,7 +937,26 @@ impl Obey for Mover {
 
 #[cfg(test)]
 mod cache_tests {
-    use super::{reserve_engram_early, tp2_prefill_agrees, tp2_projection_bits};
+    use super::{LAYERS, governor_caps_from_base, reserve_engram_early, tp2_prefill_agrees, tp2_projection_bits};
+
+    #[test]
+    fn governor_uses_the_minimum_after_per_layer_clamping() {
+        let mut a = [300; LAYERS];
+        let mut b = [312; LAYERS];
+        a[3] = 222;
+        b[28] = 215;
+        let agreed = std::array::from_fn(|i| a[i].min(b[i]));
+        // sum=11,837, so 295.925 floors to 295. The smallest layer
+        // permits at most 35 rows even when the average exceeds 48 rows.
+        assert_eq!(governor_caps_from_base(&agreed), Some((295, 215)));
+        assert_eq!(governor_caps_from_base(&[384; LAYERS]), Some((384, 384)));
+        assert_eq!(governor_caps_from_base(&[6; LAYERS]), Some((6, 6)));
+        for bad in [0, 5, 385, u32::MAX] {
+            let mut caps = agreed;
+            caps[LAYERS - 1] = bad;
+            assert_eq!(governor_caps_from_base(&caps), None);
+        }
+    }
 
     #[test]
     fn tp2_ring_modes_have_unique_layouts_without_changing_legacy_bits() {
