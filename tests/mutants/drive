@@ -391,9 +391,9 @@ return masked.len() <= 1 };
 =>
 
 ----
-    Some((Drive { books, doing, stage, shown, sent, held: None }, order))
+    Some((Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, order))
 =>
-    Some((Drive { books, doing, stage, shown, sent, held: None }, Order::Experts))
+    Some((Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, Order::Experts))
 ----
             (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
 =>
