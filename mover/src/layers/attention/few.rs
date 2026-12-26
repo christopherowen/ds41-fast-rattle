@@ -1015,7 +1015,14 @@ impl Layer {
                 )?
             };
         }
-        if m <= SHARES_MIXES {
+        // For the even TP2 panel count, four warps can share each staged X tile. The raw override above wins.
+        static WOB_MANY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let many = world_size == 2
+            && part == 4096
+            && !turning
+            && (1..=8).contains(&m)
+            && *WOB_MANY.get_or_init(|| std::env::var("DS41_TP2_WOB_MANY").as_deref() == Ok("1"));
+        if m <= SHARES_MIXES && !many {
             let (program, bytes) = (&kernels.moe.few_8_early, 4 * room as u32);
             let blocks = [HIDDEN / 8, 1];
             let shape = kernels.two_sharing(blocks, [32, 1], bytes, |shape| program.prepare_few_8_early(shape))?;

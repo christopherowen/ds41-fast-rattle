@@ -4325,28 +4325,44 @@ impl Experts<Paged> {
         let shared_sums = self.few.shared_sums.as_mut().expect("checked is_some");
         let shared_arrived = self.few.shared_arrived.as_mut().expect("checked is_some");
         let grid = (inner + 192) / 4;
+        // P17E uses 16 K groups per step for up to eight rows. Both variants accumulate in ascending K.
+        static SHARED_8: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        macro_rules! launch {
+            ($name:ident, $prepare:ident) => {{
+                let prog = &kernels.streams.$name;
+                prog.$name(
+                    stream,
+                    &*kernels.one(grid, 128, |s| prog.$prepare(s))?,
+                    &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?,
+                    &*stream.read(&weights.shared.w1.weight, ..)?.of()?,
+                    &*stream.read(&weights.shared.w1.scale, ..)?,
+                    &*stream.read(&weights.shared.w3.weight, ..)?.of()?,
+                    &*stream.read(&weights.shared.w3.scale, ..)?,
+                    &mut *stream.write(shared_sums, ..2 * count * inner)?,
+                    &*stream.write(shared_arrived, ..inner / SCALED)?.shared()?,
+                    &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?,
+                    &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
+                    inner as u32,
+                    &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
+                    &*stream.read(&weights.gate, ..)?.of()?,
+                    &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?,
+                    count as u32,
+                    (HIDDEN / SCALED) as u32,
+                )?;
+            }};
+        }
+        if self.few.world_size == 2
+            && inner == 1152
+            && (1..=8).contains(&count)
+            && *SHARED_8.get_or_init(|| std::env::var("DS41_TP2_SHARED_8").as_deref() == Ok("1"))
         {
-            let prog = &kernels.streams.shared_and_router_16_early;
-            prog.shared_and_router_16_early(
-                stream,
-                &*kernels.one(grid, 128, |s| prog.prepare_shared_and_router_16_early(s))?,
-                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?,
-                &*stream.read(&weights.shared.w1.weight, ..)?.of()?,
-                &*stream.read(&weights.shared.w1.scale, ..)?,
-                &*stream.read(&weights.shared.w3.weight, ..)?.of()?,
-                &*stream.read(&weights.shared.w3.scale, ..)?,
-                &mut *stream.write(shared_sums, ..2 * count * inner)?,
-                &*stream.write(shared_arrived, ..inner / SCALED)?.shared()?,
-                &mut *stream.write(&mut self.pairs.shared_codes, ..count * inner)?,
-                &mut *stream.write(&mut self.pairs.shared_scales, ..count * inner / SCALED)?,
-                inner as u32,
-                &*stream.read(&rows.input, ..count * HIDDEN)?.of()?,
-                &*stream.read(&weights.gate, ..)?.of()?,
-                &mut *stream.write(&mut self.pairs.scores, ..count * EXPERTS)?,
-                count as u32,
-                (HIDDEN / SCALED) as u32,
-            )?;
+            launch!(shared_and_router_8_early, prepare_shared_and_router_8_early);
+        } else {
+            launch!(
+                shared_and_router_16_early,
+                prepare_shared_and_router_16_early
+            );
         }
         stream.record(&self.begins)?;
         side.aux.wait_for(&self.begins)?;
