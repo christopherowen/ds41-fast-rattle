@@ -449,11 +449,20 @@ impl Body {
         let from = if is_once { half.drafts + 1 } else { count };
         let before = results(rows, count * HIDDEN * size_of::<u16>());
         if world_size > 1 {
+            crate::decode_timing::mark(kernels, stream, 0, "draft_body")?;
             let mut output = stream.write(&mut rows.output, ..count * HIDDEN)?;
             match way {
                 Some(way) => Sent::placed(way).sum(ring, stream, &mut output, None)?,
                 None => ring.sum(stream, &mut output, None)?,
             }
+            let phase = if is_once {
+                "draft_first_sum"
+            } else if matches!(&next, Next::Heads(_)) {
+                "draft_last_sum"
+            } else {
+                "draft_other_sum"
+            };
+            crate::decode_timing::mark(kernels, stream, 0, phase)?;
         }
         if beside {
             stream.wait_for(&self.mixes[1])?;

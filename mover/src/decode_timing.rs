@@ -166,6 +166,7 @@ impl<'a> Trace<'a> {
         let Some(kernels) = self.0 else { return };
         let Some(sample) = ACTIVE.take() else { return };
         let mut totals = BTreeMap::new();
+        let mut first_wait = String::new();
         let mut total = 0.0;
         let clock = kernels.decode_clock.get().map(|c| c.borrow());
         let times = if let Some(c) = &clock {
@@ -210,6 +211,10 @@ impl<'a> Trace<'a> {
                     "TP2_DECODE_PHASE rank={rank} kind={kind} rows={rows} layer={layer} phase={phase} ms={ms:.4}"
                 );
             }
+            // Subset of roce_wait_ms, excluded from the additive _ms partition.
+            if *phase == "roce_wait" && first_wait.is_empty() {
+                first_wait = format!(" first_wait_layer={layer} first_wait_us={:.2}", ms * 1e3);
+            }
             *totals.entry(*phase).or_insert(0.0f64) += f64::from(ms);
             total += f64::from(ms);
         }
@@ -238,7 +243,7 @@ impl<'a> Trace<'a> {
         let eager = u8::from(matches!(mode(), 1 | 2));
         let stamped = u8::from(mode() == 4);
         eprintln!(
-            "TP2_DECODE_TIMING rank={rank} kind={kind} rows={rows} captures={captures} total_ms={total:.3} eager={eager} stamped={stamped} depth={depth} {fields}{paging}"
+            "TP2_DECODE_TIMING rank={rank} kind={kind} rows={rows} captures={captures} total_ms={total:.3} eager={eager} stamped={stamped} depth={depth} {fields}{paging}{first_wait}"
         );
     }
 }
