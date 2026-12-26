@@ -392,6 +392,12 @@ fn decode_stream_enabled_env() -> bool {
     )
 }
 
+/// Capture reset and both strip launches as one choice for the lifetime of a graph.
+fn strip_reset_enabled() -> bool {
+    static RESET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RESET.get_or_init(|| std::env::var("DS41_TP2_STRIP_RESET").as_deref() == Ok("1"))
+}
+
 /// Enable true `COLD_BESIDE` hot/cold decode overlap (`DS41_TP2_COLD_BESIDE=1`, default ON):
 /// rings `doorbell_ring_cold` non-blocking, computes ALL hot GPU-resident experts IN PARALLEL
 /// with CPU NVMe cold reads, then waits in `doorbell_wait_done` and computes only the 1..4 cold
@@ -4235,7 +4241,7 @@ impl Experts<Paged> {
         let shared_sums = Some(device.zeros("d_paged_sh_sums", 2 * 16 * inner)?);
         let shared_arrived = Some(device.zeros("d_paged_sh_arrived", inner / SCALED)?);
         let strip_counters = if enable_proxy && inner == 1152 {
-            Some(device.zeros("d_paged_strip_ctrs", 3648)?)
+            Some(device.zeros("d_paged_strip_ctrs", ds41_moe::strips::COUNTER_WORDS)?)
         } else {
             None
         };
@@ -4452,6 +4458,8 @@ impl Experts<Paged> {
             && self.few.cold_state.is_some()
             && self.few.hot_indices.is_some()
             && self.few.cold_indices.is_some();
+        let use_decode_stream = use_cold_beside && decode_stream_enabled_env() && self.few.strip_counters.is_some();
+        let reset_strips = use_decode_stream && strip_reset_enabled();
 
         let use_prefill_w1w3 = prefill_fast_kernels_env() && count >= 32 && self.few.inner.is_multiple_of(96);
         let use_prefill_w1w3_tma = use_prefill_w1w3
@@ -4482,15 +4490,22 @@ impl Experts<Paged> {
             let cold_indices = self.few.cold_indices.as_mut().expect("checked is_some");
             let program = &kernels.moe.doorbell_ring_cold;
             let w1_ref = &self.few.resident_layers[layer][0];
-            program.doorbell_ring_cold(
+            let mut ready = if reset_strips {
+                let counters = self.few.strip_counters.as_mut().expect("checked is_some");
+                stream.write(counters, ..2 * ds41_moe::strips::MAX_GROUPS)?
+            } else {
+                stream.nothing_mut()?
+            };
+            program.doorbell_ring_cold_v2(
                 stream,
-                &*kernels.one(1, 32, |shape| program.prepare_doorbell_ring_cold(shape))?,
+                &*kernels.one(1, 32, |shape| program.prepare_doorbell_ring_cold_v2(shape))?,
                 &*stream.read(&p.active, ..)?,
                 &*stream.read(&p.actives, ..)?,
                 &*w1_ref.read(stream)?,
                 &*proxy.doorbell.read(..)?,
                 &mut *stream.write(cold_state, ..16)?,
                 &mut *stream.write(&mut p.next, ..4)?,
+                &mut *ready,
                 &mut *stream.write(hot_indices, ..)?,
                 &mut *stream.write(cold_indices, ..)?,
                 layer as u32,
@@ -5238,14 +5253,13 @@ impl Experts<Paged> {
                 }};
             }
 
-            let use_decode_stream = decode_stream_enabled_env() && self.few.strip_counters.is_some();
-            macro_rules! launch_strip_subset {
-                ($indices:expr, $cnt_range:expr, $ctr_range:expr) => {{
+            macro_rules! launch_strips {
+                ($indices:expr, $cnt_range:expr, $ctr_range:expr, $offset:expr, $kernel:ident, $prepare:ident) => {{
                     let strip_counters = self.few.strip_counters.as_mut().expect("checked is_some");
-                    let prog = &kernels.moe.split_experts_1152_early;
-                    prog.split_experts_1152_early(
+                    let prog = &kernels.moe.$kernel;
+                    prog.$kernel(
                         stream,
-                        &*kernels.one_sharing(DECODE_BLOCKS, 128, 44032, |s| prog.prepare_split_experts_1152_early(s))?,
+                        &*kernels.one_sharing(DECODE_BLOCKS, 128, 44032, |s| prog.$prepare(s))?,
                         &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
                         &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
                         &*stream.read(&p.rows, ..pairs)?,
@@ -5267,15 +5281,28 @@ impl Experts<Paged> {
                         &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
                         &mut *stream.write(&mut rows.shared, parts.pairs.clone())?.of()?,
                         &*stream.write(&mut p.next, $ctr_range)?.shared()?,
-                        &*stream.write(strip_counters, ..3648)?.shared()?,
+                        &*stream.write(strip_counters, $offset..ds41_moe::strips::COUNTER_WORDS)?.shared()?,
                     )?;
+                }};
+            }
+
+            macro_rules! launch_strip_subset {
+                ($indices:expr, $cnt:expr, $ctr:expr, $offset:expr) => {{
+                    if reset_strips {
+                        launch_strips!(
+                            $indices, $cnt, $ctr, $offset,
+                            split_experts_1152_precleared, prepare_split_experts_1152_precleared
+                        );
+                    } else {
+                        launch_strips!($indices, $cnt, $ctr, 0, split_experts_1152_early, prepare_split_experts_1152_early);
+                    }
                 }};
             }
 
             crate::decode_timing::mark(kernels, stream, layer, "doorbell")?;
             // Pass 1: HOT experts (`hot_indices`) overlap 100% with DoorbellProxy NVMe + DMA!
             if use_decode_stream {
-                launch_strip_subset!(hot_indices, 14..15, 0..2);
+                launch_strip_subset!(hot_indices, 14..15, 0..2, 0);
             } else {
                 launch_first_subset!(hot_indices, 14..15, 0..1);
                 let down_prog = &kernels.moe.down_tiles_16_1152_masked;
@@ -5319,7 +5346,7 @@ impl Experts<Paged> {
             // W2 always waits for the original full completion, including on replay.
             wait_for_planes(0)?;
             if use_decode_stream && !early_w13 {
-                launch_strip_subset!(cold_indices, 12..13, 2..4);
+                launch_strip_subset!(cold_indices, 12..13, 2..4, ds41_moe::strips::MAX_GROUPS);
             } else {
                 if !early_w13 {
                     launch_first_subset!(cold_indices, 12..13, 2..3);

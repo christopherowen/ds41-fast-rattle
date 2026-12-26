@@ -925,13 +925,14 @@ pub mod doorbell_ring_cold {
         active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 800,
         cold_state.len() >= 16, work.len() >= 4, hot_indices.len() == 384, cold_indices.len() == 384,
     ))]
-    pub fn doorbell_ring_cold(
+    pub fn doorbell_ring_cold_v2(
         active: &[u32],
         actives: &[u32],
         w1: &[&[u128]],
         doorbell: &[SystemAtomicU32],
         mut cold_state: DisjointSlice<u32>,
         mut work: DisjointSlice<u32>,
+        mut ready: DisjointSlice<u32>,
         mut hot_indices: DisjointSlice<u32>,
         mut cold_indices: DisjointSlice<u32>,
         layer: u32,
@@ -943,6 +944,13 @@ pub mod doorbell_ring_cold {
         }
         if lane < 4 {
             put!(work, lane, 0);
+        }
+        // Empty for the self-resetting kernel. Otherwise clear both 96-word ready
+        // ranges even on an all-hit replay, before the doorbell's first early exit.
+        let mut i = lane;
+        while i < ready.len() {
+            put!(ready, i, 0);
+            i += 32;
         }
         warp::sync_mask(u32::MAX);
 

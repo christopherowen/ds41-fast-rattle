@@ -1,7 +1,7 @@
 //! Direct-to-register streaming MoE decode (`DS41_TP2_DECODE_STREAM=1`, porting Knapcio v0.19.0
 //! `include/ds41_split_strips.cuh::rt_split_experts_kernel<1152>`): fuses W1, W3, SwiGLU, MXFP8
 //! quantization, and W2 into ONE persistent PDL kernel (`2 CTAs/SM = 96 CTAs` on GB10) with
-//! zero weight SMEM staging, contiguous address-order streaming (`evict_first`), and self-resetting
+//! zero weight SMEM staging, contiguous address-order streaming (`evict_first`), and reusable
 //! per-group counters (0-ULP identical to `first_*_early` + `down_tiles_16_1152_masked`).
 
 use crate::each;
@@ -29,8 +29,14 @@ const W2_TILES: usize = HIDDEN / 32; // 160
 const ROWS_ALL: usize = 8;
 pub const MAX_GROUPS: usize = 96; // 16 decode rows * 6 picks
 /// `counters` layout: `[0..96]` = `ready[group]`, `[96..192]` = `w2_done[group]`,
-/// `[192..3648]` = `strips_done[group * 36 + tile]` (mod-4 forever; `ready` & `w2_done` self-reset!).
+/// `[192..3648]` = `strips_done[group * 36 + tile]` (mod-4 forever). For precleared launches,
+/// the first two ranges are hot and cold readiness, respectively. They share the same suffix.
 pub const COUNTER_WORDS: usize = MAX_GROUPS * (2 + W13_TILES); // 3,648 u32s = 14.6 KiB
+
+#[inline(always)]
+fn strip_base(words: usize, precleared: bool) -> usize {
+    if precleared { words - MAX_GROUPS * W13_TILES } else { 2 * MAX_GROUPS }
+}
 
 #[inline(always)]
 fn fence_gpu() {
@@ -177,8 +183,10 @@ unsafe fn multiply_chunk<const N: usize>(
 
 /// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
 /// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
+macro_rules! strip_launch {
+    ($name:ident, $precleared:literal, $minimum:tt) => {
 #[cuda_module]
-pub mod split_experts_1152_early {
+pub mod $name {
     use super::*;
 
     #[programmatic_dependent_launch]
@@ -188,9 +196,9 @@ pub mod split_experts_1152_early {
         x.len() == 8 * x_scale.len(), rows.len() == shares.len(),
         w1.len() == s1.len(), w3.len() == s3.len(), w2.len() == s2.len(),
         w1.len() == w3.len(), w1.len() == w2.len(),
-        work_ctr.len() >= 2, counters.len() >= 3648,
+        work_ctr.len() >= 2, counters.len() >= $minimum,
     ))]
-    pub fn split_experts_1152_early(
+    pub fn $name(
         x: &[u128],
         x_scale: &[u32],
         rows: &[u32],
@@ -292,8 +300,10 @@ pub mod split_experts_1152_early {
         thread::sync_threads();
 
         let ready = &counters[..MAX_GROUPS];
-        let w2_done = &counters[MAX_GROUPS..2 * MAX_GROUPS];
-        let strips_done = &counters[2 * MAX_GROUPS..];
+        // Cold skips the hot ready words. Both precleared views end at COUNTER_WORDS.
+        let base = strip_base(counters.len(), $precleared);
+        let w2_done = &counters[MAX_GROUPS..base];
+        let strips_done = &counters[base..];
 
         // ---- Phase 1: Direct-register W1 + W3 + SwiGLU + MXFP8 quant ----------------------------
         let total_w13 = n_groups * W13_STRIPS;
@@ -365,7 +375,12 @@ pub mod split_experts_1152_early {
                 let tile = (done_task % W13_STRIPS) / 4;
                 let p0 = unsafe { GROUP_P0[group] } as usize;
                 let g_rows = unsafe { ROWS_AT[p0] } as usize;
-                fence_gpu();
+                // All 32 lanes of warp 0 arrive. bar.warp.sync orders their stores before
+                // lane 0's device-scope RMW. The last AcqRel arrival broadcasts via the
+                // second warp barrier below. The same handoff publishes bytes via ready.
+                if !$precleared {
+                    fence_gpu();
+                }
                 warp::sync_mask(u32::MAX);
                 let before = if lane == 0 {
                     strips_done[group * W13_TILES + tile].fetch_add(1, AcqRel)
@@ -391,7 +406,9 @@ pub mod split_experts_1152_early {
                     }
                     r += 1;
                 }
-                fence_gpu();
+                if !$precleared {
+                    fence_gpu();
+                }
                 warp::sync_mask(u32::MAX);
                 if lane == 0 {
                     ready[group].fetch_add(1, Release);
@@ -597,7 +614,10 @@ pub mod split_experts_1152_early {
                     // Self-reset `ready[cur_group]` and `w2_done[cur_group]` with Release ordering once
                     // all 160 W2 tasks of `cur_group` have passed `stage_w2_rows` + `multiply` (zero
                     // `memset` kernel and safe across back-to-back PDL launches!).
-                    if thread == 0 && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32 {
+                    if !$precleared
+                        && thread == 0
+                        && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32
+                    {
                         ready[cur_group].store(0, Release);
                         w2_done[cur_group].store(0, Release);
                     }
@@ -615,10 +635,52 @@ pub mod split_experts_1152_early {
         start_next_kernel(true);
     }
 }
+    };
+}
+
+strip_launch!(split_experts_1152_early, false, 3648);
+strip_launch!(split_experts_1152_precleared, true, 3552);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn precleared_replays_keep_hot_and_cold_ready_disjoint() {
+        let mut words = [u32::MAX - 3; COUNTER_WORDS];
+        let prefix = 2 * MAX_GROUPS;
+        assert_eq!(strip_base(COUNTER_WORDS, false), prefix);
+        assert_eq!(COUNTER_WORDS - MAX_GROUPS, 3552);
+        // All hot, all cold, mixed, empty, and the early-W13 path skipping cold strips.
+        for (hot, cold) in [(96, 0), (0, 96), (48, 48), (0, 0), (31, 0), (1, 95), (96, 0)] {
+            for lane in 0..32 {
+                for i in (lane..prefix).step_by(32) {
+                    words[i] = 0;
+                }
+            }
+            for (offset, groups) in [(0, hot), (MAX_GROUPS, cold)] {
+                let view = &mut words[offset..];
+                let base = strip_base(view.len(), true);
+                assert_eq!(offset + base, prefix);
+                assert_eq!(view[..MAX_GROUPS], [0; MAX_GROUPS]);
+                for task in 0..groups * W13_STRIPS {
+                    let group = task / W13_STRIPS;
+                    let tile = (task % W13_STRIPS) / 4;
+                    let at = base + group * W13_TILES + tile;
+                    let before = view[at];
+                    view[at] = before.wrapping_add(1);
+                    if before & 3 == 3 {
+                        view[group] += 1;
+                    }
+                }
+                for g in 0..MAX_GROUPS {
+                    assert_eq!(view[g], if g < groups { W13_TILES as u32 } else { 0 });
+                }
+            }
+            assert!(words[prefix..].iter().all(|x| x & 3 == 0));
+            assert!(words[..hot].iter().all(|&x| x == W13_TILES as u32));
+        }
+    }
 
     // Emulate both warp shuffles, including the source lane for the ninth word.
     fn check_warp(bytes: &[u8], offsets: &[u32]) {
