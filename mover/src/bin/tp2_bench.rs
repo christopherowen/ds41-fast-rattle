@@ -107,6 +107,9 @@ struct Args {
     prefill_len: usize,
     decode_steps: usize,
     warmup_steps: usize,
+    warmup_rounds: usize,
+    warmup_decode_steps: usize,
+    warmup_prompts: Option<Vec<Vec<u32>>>,
     concurrency: usize,
     preset: Preset,
     verify_golden: bool,
@@ -140,6 +143,10 @@ impl Args {
         let mut prefill_len: usize = 128;
         let mut decode_steps: Option<usize> = None;
         let mut warmup_steps: usize = 0;
+        let mut speedbench_warm = false;
+        let mut warmup_rounds: Option<usize> = None;
+        let mut warmup_decode_steps: usize = 64;
+        let mut warmup_prompts: Option<Vec<Vec<u32>>> = None;
         let mut concurrency: usize = 1;
         let mut preset = Preset::None;
         let mut verify_golden = false;
@@ -176,6 +183,19 @@ impl Args {
                 "--prefill-len" => prefill_len = parse_num("--prefill-len", &next("--prefill-len", &mut it)?)?,
                 "--decode-steps" => decode_steps = Some(parse_num("--decode-steps", &next("--decode-steps", &mut it)?)?),
                 "--warmup-steps" => warmup_steps = parse_num("--warmup-steps", &next("--warmup-steps", &mut it)?)?,
+                "--speedbench-warm" => speedbench_warm = true,
+                "--warmup-rounds" => {
+                    warmup_rounds = Some(parse_num("--warmup-rounds", &next("--warmup-rounds", &mut it)?)?)
+                }
+                "--warmup-decode-steps" => {
+                    warmup_decode_steps = parse_num("--warmup-decode-steps", &next("--warmup-decode-steps", &mut it)?)?
+                }
+                "--warmup-prompts" => {
+                    let path = next("--warmup-prompts", &mut it)?;
+                    let raw = std::fs::read_to_string(&path)
+                        .map_err(|e| Error(format!("failed to read --warmup-prompts {path}: {e}")))?;
+                    warmup_prompts = Some(parse_prompt_lines("--warmup-prompts", &raw)?);
+                }
                 "--concurrency" => concurrency = parse_num("--concurrency", &next("--concurrency", &mut it)?)?,
                 "--preset" => preset = Preset::parse(&next("--preset", &mut it)?)?,
                 "--verify-golden" => verify_golden = true,
@@ -209,6 +229,7 @@ impl Args {
                     eprintln!(
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
+                         [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
                          [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
                          [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
@@ -235,6 +256,15 @@ impl Args {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
             Preset::None | Preset::Golden => 64,
         });
+        let warmup_rounds = warmup_rounds.unwrap_or_else(|| {
+            if speedbench_warm {
+                warmup_prompts.as_ref().map_or(4, Vec::len).max(1)
+            } else if let Some(ref wp) = warmup_prompts {
+                wp.len()
+            } else {
+                0
+            }
+        });
         // Size max_rows cleanly up to 8192 for single-chunk batched 4K/8K prefill unless explicitly overridden.
         let max_rows = max_rows.unwrap_or_else(|| (prefill_len.min(8192) as u32).max(4096));
         check!(max_rows >= 1, "--max-rows must be >= 1");
@@ -251,6 +281,9 @@ impl Args {
             prefill_len,
             decode_steps,
             warmup_steps,
+            warmup_rounds,
+            warmup_decode_steps,
+            warmup_prompts,
             concurrency,
             preset,
             verify_golden,
@@ -282,6 +315,33 @@ fn parse_token_list(flag: &str, raw: &str) -> Result<Vec<u32>> {
     }
     check!(!toks.is_empty(), "{flag} cannot be empty");
     Ok(toks)
+}
+
+fn parse_prompt_lines(flag: &str, raw: &str) -> Result<Vec<Vec<u32>>> {
+    let mut prompts = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        prompts.push(parse_token_list(flag, trimmed)?);
+    }
+    check!(!prompts.is_empty(), "{flag} contained no prompt lines");
+    Ok(prompts)
+}
+
+fn warmup_prompt_for_round(args: &Args, round: usize) -> Vec<u32> {
+    if let Some(custom) = &args.warmup_prompts {
+        return custom[round % custom.len()].clone();
+    }
+    // Alternate realistic English prose & structured code prompts shifted distinctly per round so
+    // `OffloadState` (`corouted-next` / LRU) warms across broad experts without duplicating the eval prompt.
+    let len = args.prefill_len.clamp(64, 256);
+    if round % 2 == 0 {
+        prose_prompt(round + 17, len)
+    } else {
+        code_prompt(round + 17, args.seed.wrapping_add(0x51A7_u64 * (round as u64 + 1)), len)
+    }
 }
 
 fn parse_num<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T> {
@@ -675,7 +735,16 @@ fn run() -> Result<()> {
         let total_tokens = prompt.len() + total_decode + args.spec_k as usize + 8;
         sizing_pool.ensure_for_tokens(&mut dummy, total_tokens)?;
     }
-    let slabs_needed = sizing_pool.pages_used().div_ceil(args.slab).max(1);
+    let mut pages_needed = sizing_pool.pages_used();
+    for round in 0..args.warmup_rounds {
+        let wp = warmup_prompt_for_round(&args, round);
+        let mut warm_pool = PagePool::new(args.pages);
+        let mut dummy: [Vec<u32>; 4] = Default::default();
+        let total_tokens = wp.len() + args.warmup_decode_steps + args.spec_k as usize + 8;
+        warm_pool.ensure_for_tokens(&mut dummy, total_tokens)?;
+        pages_needed = pages_needed.max(warm_pool.pages_used());
+    }
+    let slabs_needed = pages_needed.div_ceil(args.slab).max(1);
     let slabs: Vec<u32> = (0..slabs_needed).collect();
     let map_ans = mover.obey(Order::Map { slabs })?;
     check!(map_ans == Answer::Done, "failed to map {slabs_needed} KV slab(s): {map_ans:?}");
@@ -689,10 +758,223 @@ fn run() -> Result<()> {
     }
     ctrl.barrier(200)?;
 
-    // Reset page pool so prefill allocates disjoint physical pages cleanly across all `C` slots.
-    let mut page_pool = PagePool::new(args.pages);
+    // Maintain one `Tables` instance for the full persistent `Mover` lifetime so delta page-table
+    // tracking stays 100% in sync across warmup `Order::Reset` rounds and the held-out timed run.
     let mut tables = Tables::new(args.pages, args.max_rows as usize);
     let sample = greedy_sample(args.seed);
+
+    // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
+    // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
+    // `OffloadState` GPU-resident experts & captured CUDA graphs warm (0 warmup tokens counted in timed metrics).
+    if args.warmup_rounds > 0 {
+        let t_warm_session = Instant::now();
+        let mut warm_prefill_toks = 0usize;
+        let mut warm_decode_toks = 0usize;
+        let mut first_round_cold = 0.0f64;
+        let mut last_round_cold = 0.0f64;
+        for round in 0..args.warmup_rounds {
+            let wp = warmup_prompt_for_round(&args, round);
+            warm_prefill_toks += wp.len();
+            let chunks = PagedPrefill::plan_chunks(args.world_size, wp.len() as u32, args.max_rows)?;
+            let mut w_pool = PagePool::new(args.pages);
+            let mut w_tables: [Vec<u32>; 4] = Default::default();
+            let mut first_local: Option<u32> = None;
+            for span in &chunks {
+                let end = (span.start + span.len) as usize;
+                w_pool.ensure_for_tokens(&mut w_tables, end)?;
+                let chunk_work = Work {
+                    copies: Vec::new(),
+                    kind: if span.is_last { Kind::PromptEnd as u32 } else { Kind::Prompt as u32 },
+                    from: 0,
+                    to: LAYERS as u32,
+                    parts: vec![Rows {
+                        slot: 0,
+                        from: span.start,
+                        tokens: wp[span.start as usize..end].to_vec(),
+                        drafts: Vec::new(),
+                        tables: w_tables.clone(),
+                        same: [0; 4],
+                    }],
+                };
+                let chunk_words = tables.write(&chunk_work);
+                tables.follow(&chunk_words)?;
+                let ans = mover.obey(Order::Run {
+                    as_many: false,
+                    as_shown: false,
+                    asked: vec![Asked { prompt: wp.len() as u32, sample }],
+                    work: chunk_words,
+                })?;
+                if span.is_last {
+                    first_local = match ans {
+                        Answer::Tokens(toks) => toks.first().copied().flatten(),
+                        other => return Err(Error(format!("unexpected warmup prefill answer: {other:?}"))),
+                    };
+                }
+            }
+            let mut w_tok = if args.rank == 0 {
+                ctrl.broadcast_u32(first_local.ok_or_else(|| Error::new("warmup prefill produced no token"))?)?
+            } else {
+                ctrl.broadcast_u32(0)?
+            };
+            let mut w_pos = wp.len() as u32;
+            let mut w_emitted = 0usize;
+            let mut w_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
+            w_ctrl.append_tokens(&wp);
+            w_ctrl.append_tokens(&[w_tok]);
+            let mut round_cold_sum = 0u64;
+            let mut round_batches = 0u64;
+            while w_emitted < args.warmup_decode_steps {
+                let left = args.warmup_decode_steps - w_emitted;
+                let max_k = args
+                    .spec_k
+                    .min((MAX_FAST_DECODE_ROWS as u32).saturating_sub(1))
+                    .min(left.saturating_sub(1) as u32);
+                let mut drafts: Vec<u32> = Vec::new();
+                if max_k > 0 {
+                    let pld = match args.spec_mode {
+                        SpecMode::Hybrid | SpecMode::Pld => w_ctrl.propose_pld(1, max_k),
+                        SpecMode::Dspark => Vec::new(),
+                    };
+                    if !pld.is_empty() || args.spec_mode == SpecMode::Pld {
+                        drafts = pld;
+                    } else {
+                        let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
+                        let d_k = if args.fixed_k { capped } else { w_ctrl.choose_batch_gated_k(1, capped) };
+                        if d_k > 0 {
+                            let d_ans = mover.obey(Order::Draft {
+                                count: d_k,
+                                slots: vec![Drafting {
+                                    slot: 0,
+                                    token: w_tok,
+                                    position: w_pos,
+                                    depth: d_k,
+                                    sample,
+                                }],
+                            })?;
+                            let raw_d = match d_ans {
+                                Answer::Drafts(d) => d,
+                                other => return Err(Error(format!("unexpected warmup Draft answer: {other:?}"))),
+                            };
+                            let mut packed = Vec::new();
+                            if args.rank == 0 {
+                                let p_cold = args.dead_rows_p_cold.unwrap_or_else(|| w_ctrl.p_cold_ewma_q16());
+                                let pruned: Vec<u32> = if !args.no_dead_rows {
+                                    w_ctrl.prune_dspark_drafts(&raw_d, p_cold)
+                                } else {
+                                    raw_d.tokens.into_iter().take_while(Option::is_some).flatten().collect()
+                                };
+                                packed.push(pruned.len() as u32);
+                                packed.extend_from_slice(&pruned);
+                            }
+                            let synced = if args.rank == 0 {
+                                ctrl.broadcast_words(&packed)?
+                            } else {
+                                ctrl.broadcast_words(&[])?
+                            };
+                            check!(!synced.is_empty(), "empty warmup draft broadcast");
+                            let dlen = synced[0] as usize;
+                            check!(1 + dlen <= synced.len(), "truncated warmup draft broadcast");
+                            drafts = synced[1..1 + dlen].to_vec();
+                        }
+                    }
+                }
+                let v_rows = 1 + drafts.len();
+                w_pool.ensure_for_tokens(&mut w_tables, w_pos as usize + v_rows)?;
+                let w_work = Work {
+                    copies: Vec::new(),
+                    kind: Kind::Decode as u32,
+                    from: 0,
+                    to: LAYERS as u32,
+                    parts: vec![Rows {
+                        slot: 0,
+                        from: w_pos,
+                        tokens: vec![w_tok],
+                        drafts: drafts.clone(),
+                        tables: w_tables.clone(),
+                        same: [0; 4],
+                    }],
+                };
+                let w_words = tables.write(&w_work);
+                tables.follow(&w_words)?;
+                let ans = mover.obey(Order::Run {
+                    as_many: false,
+                    as_shown: false,
+                    asked: vec![Asked { prompt: 0, sample }],
+                    work: w_words,
+                })?;
+                let mut frame: Vec<u32> = match ans {
+                    Answer::Tokens(toks) => {
+                        check!(toks.len() == v_rows, "warmup expected {v_rows} winners, got {}", toks.len());
+                        toks.into_iter().map(|t| t.unwrap_or(u32::MAX)).collect()
+                    }
+                    other => return Err(Error(format!("unexpected warmup decode answer: {other:?}"))),
+                };
+                let ps = mover.last_paging_stats().unwrap_or_default();
+                frame.push(ps.hot_experts);
+                frame.push(ps.cold_experts);
+                let synced = if args.rank == 0 {
+                    ctrl.broadcast_words(&frame)?
+                } else {
+                    ctrl.broadcast_words(&[])?
+                };
+                check!(synced.len() == v_rows + 2, "truncated warmup verify broadcast");
+                let w_hot = synced[v_rows];
+                let w_cold = synced[v_rows + 1];
+                let w_tel = mover_exec::PagingTelemetry::from_counts(w_hot, w_cold);
+                round_cold_sum += u64::from(w_cold);
+                round_batches += 1;
+                let winners: Vec<Option<u32>> =
+                    synced[..v_rows].iter().map(|&t| (t != u32::MAX).then_some(t)).collect();
+                if drafts.is_empty() {
+                    let next = winners[0].ok_or_else(|| Error::new("warmup decode produced no token"))?;
+                    w_tok = next;
+                    w_ctrl.append_tokens(&[next]);
+                    w_ctrl.observe_telemetry(w_tel);
+                    w_pos += 1;
+                    w_emitted += 1;
+                } else {
+                    let out = w_ctrl.verify_linear_and_observe(&drafts, &winners, None, left, w_tel)?;
+                    check!(
+                        !out.emitted.is_empty(),
+                        "warmup speculative verify returned 0 tokens (reason={:?})",
+                        out.reason
+                    );
+                    let cut_ans = mover.obey(Order::Cut {
+                        slots: vec![Cut { slot: 0, length: w_pos + out.kept_rows, rows: out.kept_rows }],
+                    })?;
+                    check!(cut_ans == Answer::Done, "unexpected warmup Cut answer: {cut_ans:?}");
+                    w_tok = *out.emitted.last().unwrap();
+                    w_pos += out.kept_rows;
+                    w_emitted += out.emitted.len();
+                }
+            }
+            warm_decode_toks += w_emitted;
+            let avg_cold = round_cold_sum as f64 / round_batches.max(1) as f64;
+            if round == 0 {
+                first_round_cold = avg_cold;
+            }
+            last_round_cold = avg_cold;
+            let rst = mover.obey(Order::Reset { slots: vec![0] })?;
+            check!(rst == Answer::Done, "unexpected warmup Reset answer: {rst:?}");
+            ctrl.barrier(2500 + round as u32)?;
+        }
+        if args.rank == 0 {
+            eprintln!(
+                "[tp2_bench r0] speedbench-warm complete: rounds={} prefill_toks={} decode_toks={} elapsed={:.2}s \
+                 avg_cold_experts={:.1}->{:.1}",
+                args.warmup_rounds,
+                warm_prefill_toks,
+                warm_decode_toks,
+                t_warm_session.elapsed().as_secs_f64(),
+                first_round_cold,
+                last_round_cold
+            );
+        }
+        ctrl.barrier(290)?;
+    }
+
+    // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
+    let mut page_pool = PagePool::new(args.pages);
 
     let mut total_prefill_tokens = 0usize;
     let mut slots: Vec<SlotState> = Vec::with_capacity(args.concurrency);
@@ -1173,7 +1455,7 @@ fn run() -> Result<()> {
         let (dg_c, dg_r, dg_cap, dg_e) = gstats.decode;
         let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
         println!(
-            "BENCH_RESULT world_size={} concurrency={} preset={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
+            "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
              warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} \
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
@@ -1184,6 +1466,7 @@ fn run() -> Result<()> {
             args.world_size,
             args.concurrency,
             args.preset.as_str(),
+            args.warmup_rounds,
             total_prefill_tokens,
             prefill_secs,
             prefill_tok_s,
