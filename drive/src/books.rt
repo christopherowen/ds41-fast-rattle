@@ -2,7 +2,8 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.admit.specs.Memory use must };
-ghost { from Rattle.begin.specs use Lists, Stops_some, way_at, way_end };
+ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Stops_some, way_at, way_end };
+ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost {
@@ -18,7 +19,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
-ghost { from Rattle.drive.specs.Fitting use Makes_right };
+ghost { from Rattle.drive.specs.Fitting use Lands, Makes_right };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -997,6 +998,10 @@ impl Books {
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
         ensures others { self.new.others ≡ self.old.others }
         ensures orders { self.new.orders ≡ self.old.orders }
+        ensures right {
+            (engine : _) (world : World) → Fits self.old.pasts engine world → Fits self.new.pasts engine world
+        }
+        ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -1103,6 +1108,12 @@ impl Books {
                   ≡ self.old.orders
                     ++ (join_of part.slot (winner_of run.step.pass.engine part forks.now own forked.now answer.reason answer.tokens)
                       ∷ later))
+        }
+        ensures lands {
+            (it : _) → result ≡ Some it
+            → (orders : List Order) × (self.new.orders ≡ self.old.orders ++ orders)
+                × Lands self.old.pasts self.new.pasts run.step.pass.engine it.inner.engine run.step.pass.parts flight.given
+                  forks.now forked.now orders
         }
     {
         let parts = copy_parts(run.parts());

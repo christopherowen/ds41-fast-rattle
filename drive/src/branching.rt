@@ -141,6 +141,7 @@ pub fn take(
           let won = chosen (job_of part.slot engine) part (text_of part.slot engine) own (branches_of 0 forks.now forked.now) in
           Passed true [ on_branch won part ] [ given_on won own ] result.1 engine result.0.inner.engine
     }
+    ensures nobody { forks.now ≡ [] → result.2 ≡ None }
     ensures ran { Ran_as run.step.pass.engine result.0.inner.engine run.step.pass.parts given.now forks.now forked.now result.1 }
 {
     if forks.len() > 0 && let [own] = given {

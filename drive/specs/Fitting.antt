@@ -2,16 +2,18 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.accept.specs.Along use given_on
-from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, all_bare, is_kept
-from Rattle.begin.specs.Mover use Obeys, World, after
+from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stopped, all_bare, is_kept
+from Rattle.begin.specs.Mover use Obeys, Passes, World, after as world_after
 from Rattle.begin.types use Pasts
-from Rattle.orders.types use Order
+from Rattle.drive.specs.Branches use winner_of
+from Rattle.drive.specs.Split use Keeps_right, cut_by, joins
+from Rattle.orders.types use Cut, Order
 from Rattle.serve.specs use Passed, Planned, job_of, on_branch, text_of
 from Rattle.serve.specs.Forks use branches_of, chosen
-from Rattle.serve.types use Answer, Engine, Fork, Part
+from Rattle.serve.types use Answer, Engine, Fork, Part, Won
 from RattleGenerated.Prelude use None, Option, Some
-from std.Bool use true
-from std.List use List, [], ◌∷◌
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
 
@@ -25,7 +27,7 @@ pub record Empties (before after : Engine) : Type 0 where
 abbrev pub Makes_right : (pasts pasts' : Pasts) → (now now' : Engine) → List Order → Type 0
 Makes_right pasts pasts' now now' orders =
     (before : Engine) (world world' : World) → Fits pasts before world → Lets_go before now → Closed now world world'
-    → Obeys orders world' × Fits pasts' now' (after orders world') × Is_clean pasts' now'
+    → Obeys orders world' × Fits pasts' now' (world_after orders world') × Is_clean pasts' now'
 
 -- What a turn was in the end. If the text goes on with a branch, it is as if its tokens had been the part's drafts.
 pub record Ran_as (before after : Engine) (parts : List Part) (given : List (List (Option ℕ))) (forks : List Fork)
@@ -39,3 +41,28 @@ pub record Ran_as (before after : Engine) (parts : List Part) (given : List (Lis
   pub tried : (part : Part) (own : List (Option ℕ)) → forks ≢ [] → parts ≡ [ part ] → given ≡ [ own ]
       → let won = chosen (job_of part.slot before) part (text_of part.slot before) own (branches_of 0 forks forked) in
         (as_ran ≡ [ on_branch won part ]) × (seen ≡ [ given_on won own ])
+
+-- How a turn ends. First the mover hears which branch and which drafts stay, and then what `begin` asks for. `stopped` is
+-- what there is after the pass once some requests have been stopped, and before parked slots are emptied.
+pub record Lands (old new : Pasts) (before after : Engine) (parts : List Part) (given : List (List (Option ℕ)))
+    (forks : List Fork) (forked : List (List (Option ℕ))) (orders : List Order) : Type 0 where
+  pub answers : List Answer
+  pub middle : Engine
+  pub stopped : Engine
+  pub won : Option Won
+  pub cuts : List Cut
+  pub later : List Order
+  pub alone : List Bool
+  pub are : orders ≡ joins forks parts won ++ (cut_by cuts ++ later)
+  pub ran : Ran_as before middle parts given forks forked answers
+  pub stops : (slot : ℕ) → Stopped slot middle stopped
+  pub none_cut : won ≢ None → cuts ≡ []
+  pub all_lost : won ≡ None → Keeps_right stopped parts cuts
+  pub plain : forks ≡ [] → won ≡ None
+  pub tried : (part : Part) (own : List (Option ℕ)) → forks ≢ [] → parts ≡ [ part ] → given ≡ [ own ]
+      → (answer : Answer) × (answers ≡ [ answer ])
+        × (won ≡ winner_of before part forks own forked answer.reason answer.tokens)
+  -- If the turn has changed the mover as `Passes` says, the later orders are right.
+  pub right : Planned before parts → (world world' : World) → Fits old before world
+      → Passes ran.as_ran alone before stopped world world'
+      → Obeys later world' × Fits new after (world_after later world') × Is_clean new after

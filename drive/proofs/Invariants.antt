@@ -13,7 +13,10 @@ from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
+from Rattle.begin.specs use Fits, Is_clean
+from Rattle.begin.specs.Mover use World
 from Rattle.drive.specs.Fitting use Empties
+from Rattle.serve.types use Engine
 from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
 from Rattle.orders.types use Asked
@@ -121,7 +124,9 @@ abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {�
 books-impl-Books-blame = record {
   loop-at = λ now. (now.self.old.settings ≡ now.args.self.old.settings) × (now.self.old.pasts.slots ≡ now.args.self.old.pasts.slots)
       × (length now.self.old.pasts.origins.slots ≡ length now.args.self.old.pasts.origins.slots)
-      × Blamed now.at now.parts.now now.answers.now now.self.old.pasts.origins.slots;
+      × Blamed now.at now.parts.now now.answers.now now.self.old.pasts.origins.slots
+      × ((engine : Engine) (world : World) → Fits now.args.self.old.pasts engine world → Fits now.self.old.pasts engine world)
+      × ((engine : Engine) → Is_clean now.args.self.old.pasts engine → Is_clean now.self.old.pasts engine);
   loop-at-measure = λ now. length now.parts - now.at;
 }
 

@@ -4,12 +4,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Blame {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Reason
+from Rattle.begin.specs use Fits, Is_clean
 from Rattle.begin.specs.Faults use marked, origin_at
+from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts, faults-Origin as Origin
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs use Blamed
 from Rattle.drive.types use books-Books as Books
-from Rattle.serve.types use Answer, Part
+from Rattle.serve.types use Answer, Engine, Part
 from RattleGenerated.Prelude use None, Some
 from native.Bool use eqb
 from native.List use get_elem?, length
@@ -84,14 +86,16 @@ blamed-all {parts = parts} {answers = answers} ends before at part answer _ is_p
 
 pub books-impl-Books-blame-loop-at-preserved : goal.books-impl-Books-blame-loop-at-preserved-goal
 books-impl-Books-blame-loop-at-preserved it =
-    let (settings, slots, many, before) = it.loop-at.invariant in
+    let (settings, slots, many, before, fits, clean) = it.loop-at.invariant in
     let old = it.loop-at.self-pasts.origins.slots in
     let parts = it.args.parts.now in
     let answers = it.args.answers.now in
     let Goes : Pasts → Type 0 = λ pasts. (it.args.self.old.settings ≡ it.args.self.old.settings)
         × (pasts.slots ≡ it.args.self.old.pasts.slots)
         × (length pasts.origins.slots ≡ length it.args.self.old.pasts.origins.slots)
-        × Blamed it.at.result parts answers pasts.origins.slots in
+        × Blamed it.at.result parts answers pasts.origins.slots
+        × ((engine : Engine) (world : World) → Fits it.args.self.old.pasts engine world → Fits pasts engine world)
+        × ((engine : Engine) → Is_clean it.args.self.old.pasts engine → Is_clean pasts engine) in
     elim it.after-match-reason.branch [
       | inl way ↦
           let family = way.family-family.result in
@@ -101,7 +105,9 @@ books-impl-Books-blame-loop-at-preserved it =
           subst Goes (sym way.self-pasts-is)
             (settings, way.fault.ensures.same.1 ∙ slots, ap length marks ∙ long-marked family old ∙ many,
               subst (λ count. Blamed count parts answers way.borrow-fault.new.origins.slots) (sym it.at.is)
-                (subst (λ slots. Blamed (it.loop-at.at + 1) parts answers slots) (sym marks) more))
+                (subst (λ slots. Blamed (it.loop-at.at + 1) parts answers slots) (sym marks) more),
+              λ engine world first. way.fault.ensures.right engine world (fits engine world first),
+              λ engine first. way.fault.ensures.clean engine (clean engine first))
       | inr way ↦
           let none : it.element-answers.value.reason ≡ Some Reason.Fault → ⊥ = λ fault. elim way.not-in-Some.branch [
               | inl way ↦ cc only (fault, way.in-None.is)
@@ -113,12 +119,13 @@ books-impl-Books-blame-loop-at-preserved it =
           subst Goes (sym way.self-pasts-is)
             (settings, slots, many,
               subst (λ count. Blamed count parts answers old) (sym it.at.is)
-                (blamed-on {parts = parts} {slots = old} it.element-answers.value it.element-answers.is none before))
+                (blamed-on {parts = parts} {slots = old} it.element-answers.value it.element-answers.is none before),
+              fits, clean)
     ]
 
 pub books-impl-Books-blame-returns-clause-bad : goal.books-impl-Books-blame-returns-clause-bad-goal
 books-impl-Books-blame-returns-clause-bad it =
-    let (_, _, _, before) = it.loop-at.invariant in
+    let (_, _, _, before, _, _) = it.loop-at.invariant in
     let parts = it.args.parts.now in
     let answers = it.args.answers.now in
     let ends : (length parts ≤ it.loop-at.at) ⊎ (length answers ≤ it.loop-at.at) = elim it.not-then-at-len.branch [
