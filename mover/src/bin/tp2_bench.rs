@@ -29,6 +29,8 @@ mod paired;
 mod replay;
 #[path = "tp2_bench/step.rs"]
 mod step;
+#[path = "tp2_bench/trace.rs"]
+mod trace;
 use step::{Phase, Proposal, Proposals, StepControl};
 use mover::arguments::{connect_for_mode, parse_mode};
 use mover::cards;
@@ -1562,6 +1564,8 @@ fn run() -> Result<()> {
     let audit_c1 = args.rank == 0 && case_concurrency == 1 && !args.c1_tree
         && std::env::var("DS41_TP2_C1_AUDIT").as_deref() == Ok("1");
     let mut audit_steps = Vec::new();
+    let mut step_trace = (case_concurrency == 1 && std::env::var("DS41_TP2_STEP_TRACE").as_deref() == Ok("1"))
+        .then(|| Vec::with_capacity(total_decode));
     let mut chains = step::ChainStats::default();
     let mut c1_tree_forks = 0usize;
     let mut c1_tree_multi_steps = 0usize;
@@ -1976,10 +1980,12 @@ fn run() -> Result<()> {
         };
         // Piggyback rank-0 per-step `[hot_experts, cold_experts, nvme_us, gpu_put_us]` onto the winner
         // broadcast frame so all ranks feed identical live `DYNAMIC_K` telemetry with zero extra RTT.
-        // Only rank 0 queries `last_paging_stats()` so follower ranks never contend on `DoorbellProxy`'s
-        // `ProxyShared` mutex between `Order::Run` and `Order::Draft`.
+        // Passive tracing also takes the follower's lock-free snapshot. It must
+        // never replace the leader's feedback or alter the broadcast length.
+        let local_stats = (args.rank == 0 || step_trace.is_some())
+            .then(|| mover.last_paging_stats().unwrap_or_default());
         let synced_frame = if args.rank == 0 {
-            let pstats = mover.last_paging_stats().unwrap_or_default();
+            let pstats = local_stats.unwrap();
             if timed_started {
                 sum_resumed_bytes += pstats.resumed_bytes;
                 sum_prefetch_hits += u64::from(pstats.prefetch_hits);
@@ -2009,6 +2015,7 @@ fn run() -> Result<()> {
             .map(|&t| (t != u32::MAX).then_some(t))
             .collect();
         let step_verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
+        let prior_cold = step_trace.as_ref().map(|_| slots[0].pld_ctrl.p_cold_ewma_q16());
 
         // Phase 3: Lossless per-slot verification & `Order::Join` / `Order::Cut`.
         let t_cut = Instant::now();
@@ -2109,6 +2116,20 @@ fn run() -> Result<()> {
             spec_scores.retain_committed(slots[0].emitted)?;
         }
         let step_cut_ms = t_cut.elapsed().as_secs_f64() * 1000.0;
+        if let Some(trace) = &mut step_trace {
+            trace.push(trace::Step {
+                timed: timed_started,
+                end: slots[0].generated.len(),
+                source,
+                proposed: batch_proposed_k,
+                accepted: batch_accepted,
+                rows: total_verify_rows,
+                prior_cold: prior_cold.unwrap(),
+                inputs: trace::parts(&decode_work.parts),
+                winners: trace::words(&local_frame[..total_verify_rows]),
+                stats: local_stats.unwrap(),
+            });
+        }
         if timed_started {
             let elapsed = t_step.elapsed().as_secs_f64() * 1000.0;
             step_ms.push(elapsed);
@@ -2150,6 +2171,9 @@ fn run() -> Result<()> {
         }
     }
     let decode_secs = t_decode.elapsed().as_secs_f64();
+    if let Some(trace) = step_trace {
+        trace::report(args.rank, &eval_case.label, &trace, &slots[0].generated);
+    }
     for step in &audit_steps {
         step.report(&eval_case.label, &slots[0].generated);
     }
