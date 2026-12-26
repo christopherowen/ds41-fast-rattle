@@ -42,7 +42,7 @@ use mover_disk::rules::outside;
 use mover_disk::uring::{Uring, Work};
 use mover_paging::budget::{
     CapProfile, MAX_TOTAL_SLOTS, approve_moe_budget, cap_profile_weights_ppm, compute_layer_caps_for_total_slots,
-    long_prefill_caps, mib_ceil,
+    PrefillCaps, balance_prefill_tail, long_prefill_caps, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
@@ -284,11 +284,10 @@ fn verify_experts_list_env() -> bool {
     )
 }
 
-/// TP2 long-prompt profile. Read once before allocation and include the
-/// same bit in the cross-rank policy comparison. Off for normal decode.
-fn prefill_caps_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("DS41_TP2_PREFILL_CAPS").as_deref() == Ok("1"))
+/// Use the very same choice for allocation and cross-rank agreement.
+fn prefill_caps() -> PrefillCaps {
+    static MODE: std::sync::OnceLock<PrefillCaps> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| PrefillCaps::parse(std::env::var("DS41_TP2_PREFILL_CAPS").ok().as_deref()))
 }
 
 /// Enable background overlapped next-layer NVMe prefill prefetch (`DS41_PREFILL_STREAM=1`, default ON).
@@ -4017,15 +4016,25 @@ impl PagedResident {
             prof_env.as_deref(),
             floor_env.as_deref(),
         )?;
-        let base_caps = if world_size == 2 && prefill_caps_enabled() {
-            let caps = long_prefill_caps(base_caps)?;
+        let base_caps = if world_size == 2 && prefill_caps() != PrefillCaps::Off {
+            let mut caps = long_prefill_caps(base_caps)?;
             let full = mover_paging::budget::TAIL_FIRST_LAYER;
             let before: u32 = base_caps[..full].iter().sum();
             let after: u32 = caps[..full].iter().sum();
-            eprintln!(
-                "TP2_PREFILL_CAPS rank={rank} full_before={before} full_after={after} moved={}",
-                after - before
-            );
+            if prefill_caps() == PrefillCaps::Balanced {
+                let moved = balance_prefill_tail(&mut caps)?;
+                let final_full: u32 = caps[..full].iter().sum();
+                eprintln!(
+                    "TP2_PREFILL_CAPS rank={rank} mode=balanced full_before={before} full_after={final_full} \
+                     to_full={} to_tail={moved}",
+                    after - before
+                );
+            } else {
+                eprintln!(
+                    "TP2_PREFILL_CAPS rank={rank} full_before={before} full_after={after} moved={}",
+                    after - before
+                );
+            }
             caps
         } else {
             base_caps
@@ -4174,7 +4183,7 @@ impl PagedResident {
             | (u32::from(waves::enabled()) << 5)
             | ((ShortSeed::get() as u32) << 6)
             | (read_mode << 8)
-            | (u32::from(prefill_caps_enabled()) << 10)
+            | prefill_caps().agreement_bits()
             // An older peer with a single-slot mailbox trains eviction on
             // hints it can lose. Never mix its policy with forecast-only.
             | (u32::from(proxy.is_some() && !ordered) << 11)

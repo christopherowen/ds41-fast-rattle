@@ -226,6 +226,82 @@ fn long_prefill_moves_only_spare_tail_slots_without_changing_bank_size() {
 }
 
 #[test]
+fn balanced_prefill_policy_preserves_existing_modes() {
+    for raw in [None, Some("0"), Some("true"), Some(" 1"), Some("unknown")] {
+        assert_eq!(PrefillCaps::parse(raw), PrefillCaps::Off);
+    }
+    assert_eq!(PrefillCaps::parse(Some("1")), PrefillCaps::Full);
+    assert_eq!(PrefillCaps::parse(Some("balanced")), PrefillCaps::Balanced);
+    assert_eq!(PrefillCaps::Off.agreement_bits(), 0);
+    assert_eq!(PrefillCaps::Full.agreement_bits(), 1 << 10);
+    assert_eq!(PrefillCaps::Balanced.agreement_bits(), (1 << 10) | (1 << 15));
+}
+
+#[test]
+fn balanced_caps_spend_only_surplus_after_engram() {
+    let weights = cap_profile_weights_ppm(CapProfile::Routed);
+    let base = compute_layer_caps_for_total_slots(10_756, &weights, 192).unwrap();
+    let mut caps = long_prefill_caps(base).unwrap();
+    assert_eq!(balance_prefill_tail(&mut caps).unwrap(), 247);
+    assert_eq!(&caps[15..20], &[256; 5]);
+    assert_eq!(caps[20], 235);
+    assert_eq!(&caps[21..30], &[253; 9]);
+    assert_eq!(&caps[30..35], &[252; 5]);
+    assert_eq!(&caps[35..], &[235; 5]);
+
+    // Near saturation, the last minimum may itself be a receiver.
+    let base = compute_layer_caps_for_total_slots(15_333, &weights, 192).unwrap();
+    let mut nearly_full = long_prefill_caps(base).unwrap();
+    assert_eq!(nearly_full.iter().min(), Some(&376));
+    balance_prefill_tail(&mut nearly_full).unwrap();
+    assert_eq!(nearly_full.iter().min(), Some(&377));
+
+    let mut invalid = [256; LAYERS];
+    for bad in [0, 385, u32::MAX] {
+        invalid[18] = bad;
+        let before = invalid;
+        assert!(balance_prefill_tail(&mut invalid).is_err());
+        assert_eq!(before, invalid);
+    }
+    for uniform in [1, 192, 256, 320, 384] {
+        assert_eq!(balance_prefill_tail(&mut [uniform; LAYERS]).unwrap(), 0);
+    }
+    // A larger donor cannot exchange equal or adjacent capacities.
+    let mut tied = [280; LAYERS];
+    tied[15] = 281;
+    assert_eq!(balance_prefill_tail(&mut tied).unwrap(), 0);
+    tied[15] += 1;
+    assert_eq!(balance_prefill_tail(&mut tied).unwrap(), 1);
+    assert_eq!((tied[15], tied[21], tied[22]), (281, 281, 280));
+}
+
+#[test]
+fn balanced_caps_keep_budget_and_staging_bound_for_all_profiles() {
+    for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
+        let weights = cap_profile_weights_ppm(profile);
+        for total in (7680..=MAX_TOTAL_SLOTS).step_by(37).chain([10_064, 10_756, 15_333, 15_359, MAX_TOTAL_SLOTS]) {
+            let base = compute_layer_caps_for_total_slots(total, &weights, 192).unwrap();
+            let full = long_prefill_caps(base).unwrap();
+            let mut caps = full;
+            let moved = balance_prefill_tail(&mut caps).unwrap();
+            assert_eq!(caps.iter().sum::<u32>(), total);
+            assert!(caps.iter().min() >= full.iter().min());
+            assert!(caps.iter().max() <= full.iter().max());
+            assert!(caps.iter().all(|&v| (192..=MAX_LAYER_CAP).contains(&v)));
+            assert_eq!(&caps[..15], &full[..15]);
+            assert_eq!(caps[20], full[20]);
+            assert_eq!(&caps[35..], &full[35..]);
+            for i in 15..20 {
+                assert!((full[i].min(256)..=full[i]).contains(&caps[i]));
+            }
+            assert_eq!((15..20).map(|i| full[i] - caps[i]).sum::<u32>(), moved);
+            assert_eq!((21..35).map(|i| caps[i] - full[i]).sum::<u32>(), moved);
+            assert_eq!(balance_prefill_tail(&mut caps).unwrap(), 0);
+        }
+    }
+}
+
+#[test]
 fn budget_solver_and_fail_closed_oom_checks() {
     for profile in [CapProfile::Routed, CapProfile::Entropy, CapProfile::Tail] {
         let w = cap_profile_weights_ppm(profile);

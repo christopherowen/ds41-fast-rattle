@@ -268,6 +268,70 @@ pub fn long_prefill_caps(mut caps: [u32; LAYERS]) -> Result<[u32; LAYERS]> {
     Ok(caps)
 }
 
+/// Optional startup policies applied to the approved TP2 base capacities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefillCaps {
+    Off,
+    Full,
+    Balanced,
+}
+
+impl PrefillCaps {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("1") => Self::Full,
+            Some("balanced") => Self::Balanced,
+            _ => Self::Off,
+        }
+    }
+
+    /// Keep the original bit for Full. Bit 14 belongs to the boot prior.
+    pub const fn agreement_bits(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Full => 1 << 10,
+            Self::Balanced => (1 << 10) | (1 << 15),
+        }
+    }
+}
+
+/// After long_prefill_caps, leave all layers through the final Engram
+/// unchanged. Each remaining paired encoder layer can hide roughly 128
+/// cold reads (about 215 ms at 1.68 ms per expert). Move only surplus
+/// capacity to the least resident decoder layers, with lower indices first.
+///
+/// The first decoder layer already has an encoder chunk to hide its reads.
+/// Stop at the CED suffix where reads wait for exact routing. This uses
+/// model geometry only and never changes the live rows or routing order.
+/// Preserve the exact total. The minimum cannot drop, so the worst-case
+/// cold staging allocation can only stay unchanged or shrink.
+pub fn balance_prefill_tail(caps: &mut [u32; LAYERS]) -> Result<u32> {
+    if caps.iter().any(|c| !(1..=MAX_LAYER_CAP).contains(c)) {
+        return Err(Error("invalid prefill resident capacity".into()));
+    }
+    const HIDDEN_READS: u32 = 128;
+    let floor = MAX_LAYER_CAP.saturating_sub(HIDDEN_READS).max(*caps.iter().min().unwrap());
+    let donors = crate::ENGRAM_LAYERS[crate::ENGRAM_LAYERS.len() - 1] + 1..TAIL_FIRST_LAYER;
+    let first = TAIL_FIRST_LAYER + 1;
+    // Mirrors the 128-token attention window in layers::plan::tail.
+    let end = (first..LAYERS)
+        .find(|&layer| crate::prefill_reads::routed_only(true, 1 + 127 * (LAYERS - 1 - layer)))
+        .unwrap_or(LAYERS);
+    let mut moved = 0;
+    for donor in donors {
+        while caps[donor] > floor {
+            let Some(to) = (first..end).min_by_key(|&i| caps[i]) else { break };
+            if caps[to] + 1 >= caps[donor] {
+                break;
+            }
+            caps[donor] -= 1;
+            caps[to] += 1;
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
 /// Fail-closed runtime memory budget approval result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BudgetApproval {
