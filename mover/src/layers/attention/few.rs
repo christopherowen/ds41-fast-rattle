@@ -865,7 +865,7 @@ impl Layer {
         self.send_for_world(on, own, shard, RANKS, m, rows)
     }
 
-    /// World-size-aware packed `wo_b` send:
+    /// World-size-aware `wo_b` send:
     /// - TP1 (`world_size == 1`): writes packed `wo_b` directly to `rows.output` with zero ring calls.
     /// - TP2/TP3 (`world_size in 2..=3`, `m <= TIGHT`): writes directly into ring TX slab (`direct = true`,
     ///   1-wave direct MR) matching `Sent::of(ring, m, false)` (`Sent::Placed` -> `take_sum_tp2`/`take_sum_tp3`).
@@ -909,6 +909,44 @@ impl Layer {
                 0,
                 w_col,
                 columns,
+                k,
+                0,
+                n,
+                0,
+                0,
+                1,
+            )?;
+            return Ok(());
+        }
+        // v0.19.0 launch_wo_b_p12: two warps produce 16 columns directly in the next ring slot.
+        // Unlike the packed path, sent_8_early takes K, offsets and input strides in groups of 32.
+        if world_size == 2 && m <= 8 && tp2_raw_wob_enabled() {
+            let way = ring.way_for(m * HIDDEN, true)?;
+            let memory = ring.memory()?;
+            let program = &kernels.streams.sent_8_early;
+            let k = (part / SCALED) as u32;
+            program.sent_8_early(
+                stream,
+                &*kernels.two([HIDDEN / 16, 1], [64, 1], |shape| program.prepare_sent_8_early(shape))?,
+                &*x.of()?,
+                &*x_scale,
+                &*stream.read(&own.out.weight, ..)?.of()?,
+                &*stream.read(&own.out.scale, ..)?,
+                &*memory.control()?,
+                &*memory.state()?,
+                &*memory.waves()?,
+                &*memory.slab()?,
+                way.op,
+                way.flags,
+                1,
+                0,
+                0,
+                m as u32,
+                n,
+                k,
+                0,
+                (shard.out_col_start / SCALED) as u32,
+                (shard.out_columns / SCALED) as u32,
                 k,
                 0,
                 n,
@@ -1009,6 +1047,12 @@ impl Layer {
 
 /// Up to so many rows, the kernels have packed weights.
 const TIGHT: usize = 48;
+
+/// Compare the resident FP8 projection with packed Z2b for TP2 decode up to eight rows.
+fn tp2_raw_wob_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("DS41_TP2_RAW_WOB").as_deref() == Ok("1"))
+}
 
 /// Enable PDL-chained local `project_queries_*_wide_early` + fused `norm_projections_early` on TP1–TP3
 /// decode attention (default ON; set `DS41_ATTN_FUSED_QKV_PDL=0` to fall back to `whole::down` + dual norms).
