@@ -1214,6 +1214,31 @@ mod tests {
     }
 
     #[test]
+    fn missing_one_layer_hit_changes_the_next_eviction() {
+        // Two readers of a single overwriteable hint can observe different
+        // histories even though the GPU executed identical routes.
+        let victim = |saw_first: bool| {
+            let mut state = boot_cache(false);
+            for id in 0..192 {
+                state.record_gpu_loaded(1, id, id as u16).unwrap();
+            }
+            state.mark_layer_materialized(1).unwrap();
+            if saw_first {
+                state.touch_all_hit(0, &[13, 14, 15, 16, 17, 18]);
+            }
+            state.touch_all_hit(1, &[31, 32, 33, 34, 35, 36]);
+            let PromotionPlan::PromoteInPlace { replacements, .. } =
+                state.plan_in_place_promotions(0, &[0, 1, 2, 3, 4, 300]).unwrap()
+            else {
+                panic!("missing promotion")
+            };
+            replacements[0].old_eid
+        };
+        assert_eq!(victim(false), Some(13));
+        assert_ne!(victim(true), victim(false));
+    }
+
+    #[test]
     fn boot_prior_only_breaks_untouched_ties_and_skips_protected_slots() {
         let mut state = boot_cache(true);
         let hot = state.slot_owner[0][191].unwrap();

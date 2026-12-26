@@ -2735,7 +2735,12 @@ impl HitUpdates {
             let mut guard = shared
                 .lock()
                 .map_err(|_| Error::new("doorbell history lock poisoned"))?;
-            guard.offload.touch_all_hit(layer, active);
+            // The legacy hint payload can be overwritten between two CPU
+            // polls. It may order SSD reads, but using it for eviction would
+            // change recency, co-routing and the next loan on each peer.
+            if hits::updates_eviction(guard.offload.mode() == ResidencyMode::Tp2Offload, words.len()) {
+                guard.offload.touch_all_hit(layer, active);
+            }
             latest = (layer, guard.plan_proxy(layer, active, &[], 0));
             self.applied += 1;
             Ok(())
@@ -2800,10 +2805,11 @@ impl DoorbellProxy {
         let early_w13 = world_size == 2 && cold_beside_enabled_env() && doorbell_uring_enabled_env()
             && std::env::var("DS41_TP2_EARLY_W13").as_deref() == Ok("1");
         let predictor = predict::Predictor::new(device, world_size, &shared)?;
-        let ordered = predictor.is_some()
-            || (world_size == 2
-                && (std::env::var("DS41_TP2_ORDERED_HITS").as_deref() == Ok("1")
-                    || std::env::var_os("DS41_TP2_ROUTE_TRACE").is_some()));
+        let ordered = hits::ordered(
+            world_size,
+            std::env::var("DS41_TP2_ORDERED_HITS").ok().as_deref(),
+            predictor.is_some() || std::env::var_os("DS41_TP2_ROUTE_TRACE").is_some(),
+        );
         let report_history = world_size == 2 && (ordered || std::env::var_os("DS41_TP2_DECODE_TIMING").is_some());
         let words = if ordered {
             hits::WORDS
@@ -4123,6 +4129,9 @@ impl PagedResident {
             | ((ShortSeed::get() as u32) << 6)
             | (read_mode << 8)
             | (u32::from(prefill_caps_enabled()) << 10)
+            // An older peer with a single-slot mailbox trains eviction on
+            // hints it can lose. Never mix its policy with forecast-only.
+            | (u32::from(proxy.is_some() && !ordered) << 11)
             | (u32::from(promotion) << 16)
     }
 

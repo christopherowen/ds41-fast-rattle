@@ -18,6 +18,16 @@ const _: () = {
     assert!(FIRST == 1600 && STRIDE == 386);
 };
 
+/// TP2 eviction observes each routed set exactly once. The compact mailbox
+/// is a lossy SSD hint and must never be used to mutate TP2 residency.
+pub(super) fn ordered(world: u8, setting: Option<&str>, needs_sequence: bool) -> bool {
+    world == 2 && (needs_sequence || setting.map(str::trim) != Some("0"))
+}
+
+pub(super) fn updates_eviction(tp2: bool, words: usize) -> bool {
+    !tp2 || words >= WORDS
+}
+
 /// Called after the previous GPU pass has finished, including when reclaiming loans.
 pub(super) fn pending(words: &[AtomicU32]) -> bool {
     words.len() >= WORDS
@@ -249,6 +259,50 @@ mod tests {
             assert!(!pending(&words));
             drain(&words, &mut last, published, |_, _| panic!("repeated hit")).unwrap();
         }
+    }
+
+    #[test]
+    fn only_lossless_tp2_history_trains_eviction() {
+        for world in 1..=4 {
+            for flag in [None, Some("0"), Some(" 0 "), Some("1")] {
+                assert_eq!(ordered(world, flag, true), world == 2);
+                assert_eq!(
+                    ordered(world, flag, false),
+                    world == 2 && flag.map(str::trim) != Some("0")
+                );
+            }
+        }
+        for len in [DOORBELL_WORDS, 2 * DOORBELL_WORDS, WORDS - 1] {
+            assert!(!updates_eviction(true, len));
+            assert!(updates_eviction(false, len));
+        }
+        assert!(updates_eviction(true, WORDS));
+    }
+
+    #[test]
+    fn different_reader_schedules_observe_identical_tp2_routes() {
+        // A legacy one-slot reader can see only the last of these three
+        // publications. An ordered reader must retain all, even over wrap.
+        let replay = |eager: bool| {
+            let mut seen = Vec::new();
+            let mut cursor = u32::MAX - 1;
+            let words = mailbox(cursor);
+            for layer in [5, 6, 7] {
+                publish(&words, layer, &[layer as u32, 31]);
+                if eager || layer == 7 {
+                    drain(&words, &mut cursor, words[7].load(Acquire), |at, experts| {
+                        seen.push((at, experts.to_vec()));
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            }
+            assert!(!pending(&words));
+            seen
+        };
+        let expected = vec![(5, vec![5, 31]), (6, vec![6, 31]), (7, vec![7, 31])];
+        assert_eq!(replay(true), expected);
+        assert_eq!(replay(false), expected);
     }
 
     #[test]
