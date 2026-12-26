@@ -416,10 +416,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
   calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
   in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
-- 147 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in
-  `mover-disk`, all 44 in `mover-ring` and 65 of 67 in `mover`, where [the other two](mover/README.md#with-bugs-put-in)
-  change nothing. Four of those in `mover-ring` got through until 25 December. One of them gave a wrong result if a rank
-  reads its slot late.
+- 196 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in
+  `mover-disk`, 74 of 75 in `mover-ring` and 83 of 85 in `mover`, where [the other
+  three](mover/README.md#with-bugs-put-in) change nothing. Ten of those in `mover-ring` got through until there was a
+  check for them. One of them gave a wrong result if a rank reads its slot late.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
