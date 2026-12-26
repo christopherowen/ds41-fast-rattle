@@ -536,6 +536,15 @@ where
     Ok(())
 }
 
+/// Only a complete demand batch can wake the cold up projection. Called after
+/// every newly ready plane (including a resumed prefix) has queued its DMA.
+/// Once W2 is complete the normal final signal suffices.
+fn w13_has_tail(remaining: &[[u32; 3]], misses: usize) -> bool {
+    remaining.len() == misses
+        && remaining.iter().all(|[w1, w3, _]| *w1 == 0 && *w3 == 0)
+        && remaining.iter().any(|[_, _, w2]| *w2 != 0)
+}
+
 /// Pure-Rust Linux `io_uring` `O_DIRECT` `READ_FIXED` engine owned exclusively by `DoorbellProxy`.
 ///
 /// Field drop order invariant: `uring` MUST be declared BEFORE `slot_buf` / `pad_buf` /
@@ -643,17 +652,19 @@ impl DoorbellUring {
     /// reuse `slot_buf` so in-flight GPU DMA drains before overwriting `slot_buf`.
     /// A matching partial read stays in registered buffer 2 for its suffix. Its
     /// planes use pinned staging. Returns the byte count already read by lookahead.
-    fn read_demand_pipelined<F, G>(
+    fn read_demand_pipelined<F, G, H>(
         &mut self,
         file: &ExpertFile,
         layer: usize,
         miss_eids: &[u32],
         mut on_plane_ready: F,
         mut on_sub_batch_end: G,
+        mut try_publish_w13: Option<H>,
     ) -> Result<usize>
     where
         F: FnMut(usize, usize, &[u8], bool) -> Result<()>,
         G: FnMut() -> Result<()>,
+        H: FnMut() -> Result<bool>,
     {
         check!(!self.faulted, "DoorbellUring is faulted");
         let w_bytes = self.io.w_bytes;
@@ -816,6 +827,14 @@ impl DoorbellUring {
                         // SAFETY: all SQEs for `(local, plane)` have completed and no other thread touches this slot.
                         let slice = unsafe { disk_bytes(mem, byte_off..byte_off + w_bytes) };
                         on_plane_ready(base_idx + local, plane, slice, direct)?;
+                    }
+                    // No extra synchronization. Poll only while draining the W2 tail.
+                    if let Some(poll) = try_publish_w13.as_mut()
+                        && (plane == 2 || rem_plane[local][plane] == 0)
+                        && w13_has_tail(&rem_plane[..sub_len], miss_eids.len())
+                        && poll()?
+                    {
+                        try_publish_w13 = None;
                     }
                     Ok(())
                 },
@@ -2215,8 +2234,14 @@ impl DoorbellProxy {
         staging: &[MatrixSlots; 3],
         shared: Arc<Mutex<ProxyShared>>,
     ) -> Result<Self> {
-        let doorbell = device.words("h_tp2_doorbell", DOORBELL_WORDS)?;
+        // Capture the policy once. Replays use the same two doorbell addresses and
+        // obtain the current sequence from cold_state, never from the host graph.
+        let early_w13 = world_size == 2 && cold_beside_enabled_env() && doorbell_uring_enabled_env()
+            && std::env::var("DS41_TP2_EARLY_W13").as_deref() == Ok("1");
+        let words = if early_w13 { 2 * DOORBELL_WORDS } else { DOORBELL_WORDS };
+        let doorbell = device.words("h_tp2_doorbell", words)?;
         let doorbell_host = doorbell.host_words();
+        let w13 = doorbell_host.get(DOORBELL_WORDS..2 * DOORBELL_WORDS);
         let ctx = Arc::clone(device.context());
         let resident_ptrs: Vec<[(u64, u64, usize, usize); 3]> = resident_layers
             .iter()
@@ -2235,16 +2260,22 @@ impl DoorbellProxy {
             .name(format!("tp{world_size}-doorbell-r{rank}"))
             .spawn(move || {
                 pin_doorbell_thread();
+                let fault = || {
+                    doorbell_host[2].store(2, Ordering::Release);
+                    if let Some(w) = w13 {
+                        w[2].store(2, Ordering::Release);
+                    }
+                };
                 if let Err(e) = ctx.bind_to_thread() {
                     eprintln!("[tp2_doorbell] bind_to_thread failed: {e}");
-                    doorbell_host[2].store(2, Ordering::Release);
+                    fault();
                     return;
                 }
                 let mut promo_stream: sys::CUstream = null_mut();
                 let flags = sys::CUstream_flags_enum_CU_STREAM_NON_BLOCKING;
                 if let Err(e) = unsafe { sys::cuStreamCreateWithPriority(&mut promo_stream, flags, 0) }.result() {
                     eprintln!("[tp2_doorbell] create s_promo failed: {e}");
-                    doorbell_host[2].store(2, Ordering::Release);
+                    fault();
                     return;
                 }
                 let plane_bytes = resident_ptrs.first().map_or(0, |l| l[0].3);
@@ -2252,7 +2283,7 @@ impl DoorbellProxy {
                     Ok(buf) => buf,
                     Err(e) => {
                         eprintln!("[tp2_doorbell] alloc pinned DMA data failed: {e}");
-                        doorbell_host[2].store(2, Ordering::Release);
+                        fault();
                         let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
                         return;
                     }
@@ -2261,7 +2292,7 @@ impl DoorbellProxy {
                     Ok(buf) => buf,
                     Err(e) => {
                         eprintln!("[tp2_doorbell] alloc pinned DMA addrs failed: {e}");
-                        doorbell_host[2].store(2, Ordering::Release);
+                        fault();
                         let _ = unsafe { sys::cuStreamDestroy_v2(promo_stream) };
                         return;
                     }
@@ -2313,16 +2344,26 @@ impl DoorbellProxy {
                             &staging_ptrs,
                             layer,
                             &active,
+                            w13.map(|w| (&w[1], req)),
                         ) {
                             Ok(targets) => targets,
                             Err(e) => {
                                 eprintln!("[tp2_doorbell] miss fault layer={layer}: {e}");
-                                doorbell_host[2].store(2, Ordering::Release);
+                                // Drain outstanding uploads before unblocking either waiter.
+                                if early_w13 {
+                                    let _ = unsafe { sys::cuStreamSynchronize(promo_stream) };
+                                }
+                                fault();
                                 Vec::new()
                             }
                         };
                         last_req = req;
                         // Wake GPU immediately BEFORE background lookahead prefetching!
+                        if let Some(w) = w13 {
+                            // Fallback for prefetched hits, split batches, or a short W2 tail.
+                            host_to_gpu_dma_fence();
+                            w[1].store(req, Ordering::Release);
+                        }
                         doorbell_host[1].store(req, Ordering::Release);
                         if !lookahead_targets.is_empty()
                             && doorbell_host[0].load(Ordering::Acquire) == last_req
@@ -2397,17 +2438,23 @@ impl DoorbellProxy {
         Ok(Self { doorbell, shared, stop, thread: Some(thread) })
     }
 
+    fn fault_code(&self) -> u32 {
+        let primary = self.doorbell[2].load(Ordering::Acquire);
+        let w13 = self.doorbell.get(DOORBELL_WORDS + 2).map_or(0, |f| f.load(Ordering::Acquire));
+        primary | w13
+    }
+
     /// Waits for any in-flight doorbell request to complete and fails closed on any sticky fault.
     fn drain_and_check(&self) -> Result<()> {
         let req = self.doorbell[0].load(Ordering::Acquire);
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.doorbell[1].load(Ordering::Acquire) != req {
-            let fault = self.doorbell[2].load(Ordering::Acquire);
+            let fault = self.fault_code();
             check!(fault == 0, "GPU doorbell proxy faulted (code {fault})");
             check!(Instant::now() < deadline, "timed out draining GPU doorbell proxy");
             std::hint::spin_loop();
         }
-        let fault = self.doorbell[2].load(Ordering::Acquire);
+        let fault = self.fault_code();
         check!(fault == 0, "GPU doorbell proxy faulted (code {fault})");
         Ok(())
     }
@@ -2534,6 +2581,7 @@ fn service_doorbell_miss(
     staging_ptrs: &[(u64, u64, usize, usize); 3],
     layer: usize,
     active: &[u32],
+    w13: Option<(&AtomicU32, u32)>,
 ) -> Result<Vec<(usize, u32)>> {
     check!(layer < LAYERS, "doorbell invalid layer {layer}");
     let (replacements, overflow_eids, active_for_commit, telemetry, loan_meta, overflow_meta, prefetched_hits) = {
@@ -2627,9 +2675,10 @@ fn service_doorbell_miss(
     let meta: Vec<(usize, Option<u32>, u32)> = replacements.iter().map(|r| (r.slot, r.old_eid, r.new_eid)).collect();
     // Warm can shrink the logical base without reallocating the three device slabs.
     // Promotion and reclaim must agree on the very first workspace-backed slot.
-    let (mut next_hosts, agreed_base) = {
+    let (mut next_hosts, agreed_base, w13) = {
         let guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
-        (guard.host_addrs[layer].clone(), guard.offload.base_caps()[layer] as usize)
+        let w13 = w13.filter(|_| guard.atomic_stats.rows.load(Ordering::Relaxed) <= 16);
+        (guard.host_addrs[layer].clone(), guard.offload.base_caps()[layer] as usize, w13)
     };
     let mut plane_dests: [Vec<(bool, usize)>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let bytes = resident_ptrs[layer][0].3;
@@ -2669,6 +2718,50 @@ fn service_doorbell_miss(
     }
     all_new_eids.extend_from_slice(&overflow_eids);
 
+    // Only new cold experts and their inactive victims change. Keep the pinned
+    // entries immutable through both DMA phases and never rewrite a published plane.
+    let addr_bytes = EXPERTS * size_of::<[u64; 2]>();
+    let entry_bytes = size_of::<[u64; 2]>();
+    let mut dirty_eids: Vec<usize> = Vec::with_capacity(replacements.len() * 2 + overflow_eids.len());
+    for r in &replacements {
+        if let Some(old) = r.old_eid {
+            dirty_eids.push(old as usize);
+        }
+        dirty_eids.push(r.new_eid as usize);
+    }
+    for &eid in &overflow_eids {
+        dirty_eids.push(eid as usize);
+    }
+    dirty_eids.sort_unstable();
+    dirty_eids.dedup();
+    {
+        let pinned = dma_addrs.as_mut_slice();
+        for plane in 0..3 {
+            for &eid in &dirty_eids {
+                let words = next_hosts[plane][eid];
+                let off = plane * addr_bytes + eid * entry_bytes;
+                pinned[off..off + 8].copy_from_slice(&words[0].to_le_bytes());
+                pinned[off + 8..off + 16].copy_from_slice(&words[1].to_le_bytes());
+            }
+        }
+    }
+    let publish_addresses = |planes: std::ops::Range<usize>| -> Result<()> {
+        for plane in planes {
+            let addr_ptr = resident_ptrs[layer][plane].1;
+            for &eid in &dirty_eids {
+                let entry_off = eid * entry_bytes;
+                let src_ptr = unsafe { dma_addrs.ptr.add(plane * addr_bytes + entry_off) };
+                unsafe {
+                    sys::cuMemcpyHtoDAsync_v2(addr_ptr + entry_off as u64, src_ptr.cast(), entry_bytes, promo_stream)
+                }
+                .result()
+                .during("doorbell s_promo pinned addr entry copy")?;
+            }
+        }
+        Ok(())
+    };
+    let mut w13_queued = false;
+
     // Stream chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB) directly from `O_DIRECT` NVMe
     // (reusing persistent `proxy_scratch`, ZERO per-expert `Vec` allocs!) straight into pinned
     // `dma_data` and launch async hardware DMA on `promo_stream`!
@@ -2699,6 +2792,9 @@ fn service_doorbell_miss(
                 // scales) with per-plane early DMA pipelining (`W1` -> `W3` -> `W2`): fires
                 // zero-copy `cuMemcpyDtoDAsync_v2` straight from `HostNumaVmm` the exact microsecond
                 // each plane completes (ZERO CPU `memcpy`!), or pinned `dma_data` bounce fallback.
+                // Mixed hits and multiple batches share the ordinary final barrier.
+                // For a single demand batch W1/W3 transfers all precede this callback.
+                let early = w13.filter(|_| miss_len == k_total && overflow_eids.is_empty());
                 resumed_bytes += u.read_demand_pipelined(
                     file,
                     layer,
@@ -2736,6 +2832,27 @@ fn service_doorbell_miss(
                             .result()
                             .during("doorbell s_promo sub-batch sync")
                     },
+                    early.map(|(ready, req)| {
+                        let queued = &mut w13_queued;
+                        let publish = &publish_addresses;
+                        move || -> Result<bool> {
+                            if !*queued {
+                                publish(0..2)?;
+                                *queued = true;
+                            }
+                            // SAFETY: this thread exclusively owns the promotion stream.
+                            // Query success covers every W1/W3 payload AND pointer DMA.
+                            match unsafe { sys::cuStreamQuery(promo_stream) } {
+                                sys::cudaError_enum_CUDA_SUCCESS => {
+                                    host_to_gpu_dma_fence();
+                                    ready.store(req, Ordering::Release);
+                                    Ok(true)
+                                }
+                                sys::cudaError_enum_CUDA_ERROR_NOT_READY => Ok(false),
+                                other => Err(cuda_core::DriverError(other).into()),
+                            }
+                        }
+                    }),
                 )? as u64;
                 misses_dma_launched = true;
             } else {
@@ -2789,47 +2906,8 @@ fn service_doorbell_miss(
         put_us += t_put.elapsed().as_micros() as u64;
     }
 
-    // Publish ONLY the changed 16-byte `[u64; 2]` pointer entries (`old_eid` and `new_eid`, strictly
-    // disjoint from every active hot expert!) via pinned `dma_addrs` + 1 final `s_promo` sync.
-    // Guarantees ZERO cacheline writes to any active hot expert's pointer during `COLD_BESIDE` overlap!
     let t_addr = Instant::now();
-    let addr_bytes = EXPERTS * size_of::<[u64; 2]>();
-    let entry_bytes = size_of::<[u64; 2]>();
-    let mut dirty_eids: Vec<usize> = Vec::with_capacity(replacements.len() * 2 + overflow_eids.len());
-    for r in &replacements {
-        if let Some(old) = r.old_eid {
-            dirty_eids.push(old as usize);
-        }
-        dirty_eids.push(r.new_eid as usize);
-    }
-    for &eid in &overflow_eids {
-        dirty_eids.push(eid as usize);
-    }
-    dirty_eids.sort_unstable();
-    dirty_eids.dedup();
-    {
-        let pinned = dma_addrs.as_mut_slice();
-        for plane in 0..3 {
-            for &eid in &dirty_eids {
-                let words = next_hosts[plane][eid];
-                let off = plane * addr_bytes + eid * entry_bytes;
-                pinned[off..off + 8].copy_from_slice(&words[0].to_le_bytes());
-                pinned[off + 8..off + 16].copy_from_slice(&words[1].to_le_bytes());
-            }
-        }
-    }
-    for plane in 0..3 {
-        let addr_ptr = resident_ptrs[layer][plane].1;
-        for &eid in &dirty_eids {
-            let entry_off = eid * entry_bytes;
-            let src_ptr = unsafe { dma_addrs.ptr.add(plane * addr_bytes + entry_off) };
-            unsafe {
-                sys::cuMemcpyHtoDAsync_v2(addr_ptr + entry_off as u64, src_ptr.cast(), entry_bytes, promo_stream)
-            }
-            .result()
-            .during("doorbell s_promo pinned addr entry copy")?;
-        }
-    }
+    publish_addresses((if w13_queued { 2 } else { 0 })..3)?;
     unsafe { sys::cuStreamSynchronize(promo_stream) }
         .result()
         .during("doorbell s_promo sync")?;
@@ -4973,23 +5051,32 @@ impl Experts<Paged> {
             }
 
             crate::decode_timing::mark(stream, layer, "moe_hot")?;
-            // Wait only for remaining cold NVMe delta (instant 0.3 us exit on all-hit layers).
-            {
+            // Both waits use the GPU's current request sequence. All-hit layers
+            // return immediately from both waits because cold_state[12] is zero.
+            let wait_for_planes = |start: usize| -> Result<()> {
                 let wait_prog = &kernels.moe.doorbell_wait_done;
                 wait_prog.doorbell_wait_done(
                     stream,
                     &*kernels.one(1, 32, |s| wait_prog.prepare_doorbell_wait_done(s))?,
-                    &*proxy.doorbell.read(..)?,
+                    &*proxy.doorbell.read(start..start + DOORBELL_WORDS)?,
                     &*stream.read(cold_state, ..16)?,
                 )?;
+                crate::decode_timing::mark(stream, layer, "cold_wait")
+            };
+            let early_w13 = proxy.doorbell.len() > DOORBELL_WORDS;
+            if early_w13 {
+                wait_for_planes(DOORBELL_WORDS)?;
+                launch_first_subset!(cold_indices, 12..13, 2..3);
+                crate::decode_timing::mark(stream, layer, "moe_cold")?;
             }
-
-            crate::decode_timing::mark(stream, layer, "cold_wait")?;
-            // Pass 2: COLD experts (`cold_indices`, instant 0.3 us exit on all-hit layers).
-            if use_decode_stream {
+            // W2 always waits for the original full completion, including on replay.
+            wait_for_planes(0)?;
+            if use_decode_stream && !early_w13 {
                 launch_strip_subset!(cold_indices, 12..13, 2..4);
             } else {
-                launch_first_subset!(cold_indices, 12..13, 2..3);
+                if !early_w13 {
+                    launch_first_subset!(cold_indices, 12..13, 2..3);
+                }
                 let down_prog = &kernels.moe.down_tiles_16_1152_masked;
                 down_prog.down_tiles_16_1152_masked(
                     stream,
@@ -5799,6 +5886,28 @@ impl Experts<Paged> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_w13_needs_all_up_planes_in_one_batch_and_outstanding_w2() {
+        // A complete prefix needs no new CQEs for either up plane.
+        assert!(w13_has_tail(&[[0, 0, 1]], 1));
+        assert!(!w13_has_tail(&[[0, 0, 1]], 2));
+        assert!(!w13_has_tail(&[[0, 0, 0]], 1));
+        for slots in 1..=DOORBELL_DMA_CHUNK {
+            for tail in 0..slots {
+                let mut cqes = vec![[0, 0, 0]; slots];
+                cqes[tail][2] = 1;
+                assert!(w13_has_tail(&cqes, slots));
+                for expert in 0..slots {
+                    for plane in 0..2 {
+                        cqes[expert][plane] = 1;
+                        assert!(!w13_has_tail(&cqes, slots));
+                        cqes[expert][plane] = 0;
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn replay_counts_all_hit_experts_and_mixed_layers_once() {
