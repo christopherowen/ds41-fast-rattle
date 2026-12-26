@@ -583,37 +583,43 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   `ppoll` work, and so do arguments and the environment.
 - **Pages of 4 KiB.** The theorem about whole executables is for Linux with pages of 64 KiB. Many Sparks run a kernel with
   4 KiB. Nothing there is known to go wrong, but it isn't proved.
-- **Speed.** The verified backend doesn't optimize, so the ARM64 engine needs far more instructions than the x86-64 one, whose
-  times say nothing about a Spark. Under QEMU's user mode it took 32 times as much CPU time to read the tokenizer, 23 times
-  for a long prompt, and 5 times for a stream, where much of the time is Linux's.
+- **Speed.** The verified backend hardly optimizes, so the ARM64 engine needs far more instructions than the x86-64 one, whose
+  times say nothing about a Spark. Under QEMU's user mode an older one took 32 times as much CPU time to read the tokenizer, 23
+  times for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts had three messages, and before each the GPUs wait for rank 0. Since orders that are only answered with
-  "done" go out [in one message with the next one](engine.md#several-orders-in-one-message), it has two. Four ARM64 engines
-  were counted on 26 December (60cb666d…, f37b7c80…, afc46e67… and cb95117b…, `DS41_KV_TOKENS=20971520`, 300 tokens for each
-  stream, 32 slots, toy movers), in millions of instructions, in the middle of all passes. The third gets the numbers by which `guess`
-  finds copies in a text from those of the place before, where the others add up to 64 tokens again at each place. The fourth turns the words of an order into bytes, and compares texts,
-  sixteen words at a time, and reads its tables of constants where they lie. Before, each look at one copied all of it:
+  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Five ARM64 engines were counted on 26 December,
+  each with one change more, in millions of instructions, in the middle of all passes (`DS41_KV_TOKENS=20971520`, 300 tokens for
+  each stream, 32 slots, toy movers):
+
+  1. 60cb666d… waits for an answer to each order, so a pass had three messages or more.
+  2. f37b7c80… sends orders that are only answered with "done" [in one message with the next one](engine.md#several-orders-in-one-message).
+  3. afc46e67… gets the numbers by which `guess` finds copies in a text from those of the place before. The others added up to 64
+     tokens again at each place.
+  4. cb95117b… turns the words of an order into bytes, and compares texts, sixteen words at a time. It also reads its tables of
+     constants where they lie. Before, each look at one copied all of it.
+  5. 5f0256fa… comes from a better backend. Most locals of a function are read and written by one instruction, where it took two or more.
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
-  | Messages in a pass, on average, one by one | 5.6 | 3.0 | 3.0 |
-  | In rows | 3.2 | 2.0 | 2.0 |
-  | Rank 0, from each answer of its mover to its mover having the next message, all of a pass together, one by one. The GPUs wait for this | 6.2 | 12.0 | 22.0 |
-  | In rows | 5.0 | 11.1 | 20.8 |
-  | In rows, and with these numbers from the last ones | 4.8 | 10.3 | 18.9 |
-  | The same, sixteen words at a time | 4.4 | 9.3 | 16.6 |
-  | Of these before the pass itself | 2.6 | 4.5 | 7.6 |
-  | Rank 0 after the messages: text, JSON and sockets, while the GPUs work | 1.0 | 2.9 | 6.5 |
+  | Messages in a pass, on average, in the first engine | 5.6 | 3.0 | 3.0 |
+  | In the others | 2.6 to 3.2 | 2.0 | 2.0 |
+  | Rank 0, from each answer of its mover to its mover having the next message, all of a pass together. The GPUs wait for this. 1 | 6.2 | 12.0 | 22.0 |
+  | 2 | 5.0 | 11.1 | 20.6 |
+  | 3 | 4.8 | 10.3 | 18.9 |
+  | 4 | 4.4 | 9.3 | 16.6 |
+  | 5 | 3.1 | 6.4 | 11.2 |
+  | Of these before the pass itself, in the fifth | 1.7 | 3.1 | 5.2 |
+  | Rank 0 after the messages, in the fifth: text, JSON and sockets, while the GPUs work | 0.5 | 2.2 | 4.7 |
 
   A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
 
-  So three quarters of a pass or more are on the path that the GPUs wait for, 4 million and 0.8 for each stream. With 32 streams
-  that would be about 30 million. It was a little more than half of that on 24 December. Much of what came since is `guess`, which looks
-  for copies of the last tokens in the text as ds41-fast does, and `chances`, which weighs the drafts. Rank 1 took another 1.1 million from an order's arrival to its mover
-  having it, before the orders went over the network cards. Twice a second the look at the slabs adds 3.2 million on rank 0.
+  So 70 % of a pass or more is on the path that the GPUs wait for, 2.7 million and 0.5 for each stream. With 32 streams that would
+  be about 20 million. Rank 1 took another 1.1 million from an order's arrival to its mover having it, with the older backend and
+  before the orders went over the network cards. Twice a second the look at the slabs added 3.2 million on rank 0 with that backend.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
-  for text (see below). At that speed the GPUs would wait 3.5 to 6.9 milliseconds in each pass with 16 streams. No text for a
+  for text (see below). That was code of the older backend. At the same
+  speed the GPUs would wait 2.3 to 4.7 milliseconds in each pass with 16 streams. No text for a
   client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
   up the other streams only with what follows its reading.
 
@@ -631,8 +637,8 @@ This comes from reading both engines and from the counts above. No time was take
   comparison with the original as it is by default has no draft that starts early in this way.
 - **`Run` needs the drafts.** Which slots run, and which pages they have, is known while the GPUs still draft. How many rows
   each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
-- **The verified backend doesn't optimize.** That is the largest part of all of these numbers, and the only one that nothing in
-  the engine can change.
+- **The verified backend hardly optimizes.** That is still the largest part of all of these numbers. Each call of a small function
+  costs dozens of instructions, and the library has many of them.
 
 Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
 `Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.
