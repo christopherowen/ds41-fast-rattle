@@ -21,6 +21,7 @@ def manifest(ids):
 
 def read_run(lines, cases):
     records = {}
+    sources = defaultdict(dict)
     summaries = []
     exact = False
     for line in lines:
@@ -28,6 +29,23 @@ def read_run(lines, cases):
             exact = True
         if "SPEEDBENCH_30_SUMMARY " in line:
             summaries.append(dict(w.split("=", 1) for w in line.split() if "=" in w))
+        _, counters, payload = line.partition("TP2_PROPOSALS ")
+        if counters:
+            fields = dict(w.split("=", 1) for w in payload.split() if "=" in w)
+            name = fields["name"]
+            if name in cases:
+                source = fields["source"]
+                if source in sources[name]:
+                    raise ValueError(f"duplicate {source} counters for {name}")
+                counts = {k: int(fields[k]) for k in ("steps", "accepted", "emitted", "zero", "draft_rows")}
+                ms = float(fields["ms_per_token"])
+                if (not math.isfinite(ms) or ms < 0 or min(counts.values()) < 0
+                        or not 0 < counts["steps"] <= counts["emitted"]
+                        or not counts["steps"] - counts["zero"] <= counts["accepted"] <= counts["draft_rows"]
+                        or counts["zero"] > counts["steps"] or counts["accepted"] > counts["emitted"]):
+                    raise ValueError(f"invalid {source} counters for {name}")
+                sources[name][source] = dict(ms=ms * counts["emitted"], **counts)
+            continue
         _, marker, text = line.partition("BENCH_RESULT ")
         if not marker:
             continue
@@ -59,6 +77,13 @@ def read_run(lines, cases):
         records[name] = dict(category=cat, tokens=tokens, steps=steps, k=k, **values)
     if list(records) != list(cases) or len(summaries) != 1 or not exact:
         raise ValueError("need one ordered Quick run and the separate 65/65 K0 check")
+    if sources:
+        for name, record in records.items():
+            entries = list(sources[name].values())
+            if (sum(s["emitted"] for s in entries) != 159 or
+                    sum(s["steps"] for s in entries) != record["steps"]):
+                raise ValueError(f"incomplete proposal counters for {name}")
+            record["sources"] = sources[name]
     if len({r["k"] for r in records.values()}) != 1:
         raise ValueError("inconsistent --spec-k across prompts")
     summary = summaries[0]
@@ -92,6 +117,16 @@ def report(records):
         print(f"{name} n={len(rows)} geomean={tps:.2f} emitted/step={emitted/steps:.2f} "
               f"hot/tok={hot:.2f} cold/tok={cold:.2f} packed_MiB/tok={(hot+cold)*8.4375:.1f} "
               f"proxy_ms/tok={per_token('nvme_ms_mean'):.2f} draft_ms/tok={per_token('draft_ms_mean'):.2f}")
+        totals = defaultdict(lambda: defaultdict(float))
+        for r in rows:
+            for source, counts in r.get("sources", {}).items():
+                for k, value in counts.items():
+                    totals[source][k] += value
+        for source, t in sorted(totals.items()):
+            steps, emitted = t["steps"], t["emitted"]
+            print(f"  {source} steps={steps:.0f} zero={t['zero']:.0f} zero_pct={100*t['zero']/steps:.1f} "
+                  f"accepted/step={t['accepted']/steps:.2f} emitted/step={emitted/steps:.2f} "
+                  f"rows/tok={(steps+t['draft_rows'])/emitted:.2f} ms/tok={t['ms']/emitted:.2f}")
     outputs = [r["tokens"] for r in records.values()]
     digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
     print(f"output_sha256={digest} prompts_with_early_eos={sum(1 in t[:-1] for t in outputs)}")

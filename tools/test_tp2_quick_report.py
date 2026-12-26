@@ -26,6 +26,21 @@ class QuickReport(unittest.TestCase):
         self.assertIn("all n=30 geomean=33.25 emitted/step=3.00 hot/tok=260.00 cold/tok=4.00", text.getvalue())
         self.assertIn("proxy_ms/tok=6.00 draft_ms/tok=2.00", text.getvalue())
 
+    def test_proposal_counters_must_cover_all_cases_and_steps(self):
+        counters = [f"TP2_PROPOSALS name={name} source=neural steps=53 draft_rows=212 "
+                    "accepted=106 emitted=159 zero=4 rows_per_token=1.666 ms_per_token=21.5"
+                    for name in self.cases]
+        text = io.StringIO()
+        with redirect_stdout(text):
+            report(read_run(counters + self.lines, self.cases))
+        self.assertIn("neural steps=1590 zero=120 zero_pct=7.5 accepted/step=2.00", text.getvalue())
+        self.assertIn("emitted/step=3.00 rows/tok=1.67 ms/tok=21.50", text.getvalue())
+        for invalid in [counters[1:], counters * 2,
+                        [c.replace("zero=4", "zero=54") for c in counters],
+                        [c.replace("steps=53", "steps=52") for c in counters]]:
+            with self.assertRaises(ValueError):
+                read_run(invalid + self.lines, self.cases)
+
     def test_greedy_baseline_needs_one_verify_per_token(self):
         greedy = [line.replace("spec_k=8", "spec_k=0") for line in self.lines]
         with self.assertRaises(ValueError):
