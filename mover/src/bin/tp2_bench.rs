@@ -19,6 +19,8 @@
 
 #[path = "tp2_bench/audit.rs"]
 mod audit;
+#[path = "tp2_bench/joint.rs"]
+mod joint;
 #[path = "tp2_bench/length.rs"]
 mod length;
 #[path = "tp2_bench/replay.rs"]
@@ -1101,6 +1103,8 @@ fn run() -> Result<()> {
             let mut w_pos = wp.len() as u32;
             let mut w_emitted = 0usize;
             let mut w_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
+            let mut w_joint = (step_control.joint && joint::eligible(args.spec_mode, args.fixed_k, 1, args.spec_k))
+                .then(joint::Session::default);
             w_ctrl.append_tokens(&wp);
             w_ctrl.append_tokens(&[w_tok]);
             if !args.no_corpus_sam {
@@ -1112,6 +1116,7 @@ fn run() -> Result<()> {
             let mut round_cold_sum = 0u64;
             let mut round_batches = 0u64;
             while w_emitted < args.warmup_decode_steps {
+                let before = w_emitted;
                 let left = args.warmup_decode_steps - w_emitted;
                 let max_k = args
                     .spec_k
@@ -1129,6 +1134,11 @@ fn run() -> Result<()> {
                         drafts = pld;
                     } else {
                         let capped = max_k.min(mover_exec::spec::MAX_SPEC_K);
+                        let capped = if w_joint.is_some() {
+                            joint::Session::cap(capped.min(args.max_rows.saturating_sub(1)))
+                        } else {
+                            capped
+                        };
                         let d_k = if args.fixed_k {
                             capped
                         } else {
@@ -1152,7 +1162,10 @@ fn run() -> Result<()> {
                             let mut packed = Vec::new();
                             if args.rank == 0 {
                                 let p_cold = args.dead_rows_p_cold.unwrap_or_else(|| w_ctrl.p_cold_ewma_q16());
-                                let pruned: Vec<u32> = if !args.no_dead_rows {
+                                let pruned: Vec<u32> = if let Some(session) = w_joint.as_mut() {
+                                    // Standalone warmup has no scratch pages or branch packet.
+                                    session.cut(&raw_d, p_cold, w_pos, d_k as usize + 1, false).0
+                                } else if !args.no_dead_rows {
                                     w_ctrl.prune_dspark_drafts_adaptive(&raw_d, 1, p_cold)
                                 } else {
                                     raw_d.tokens.into_iter().take_while(Option::is_some).flatten().collect()
@@ -1254,6 +1267,14 @@ fn run() -> Result<()> {
                     w_pos += out.kept_rows;
                     w_emitted += out.emitted.len();
                 }
+                if let Some(session) = w_joint.as_mut() {
+                    session.finish(
+                        drafts.len(),
+                        v_rows,
+                        w_emitted - before,
+                        w_emitted == args.warmup_decode_steps,
+                    );
+                }
             }
             if !args.no_corpus_sam && w_generated.len() > 3 {
                 spec_memory.ingest_committed(&w_generated);
@@ -1307,6 +1328,9 @@ fn run() -> Result<()> {
         let case_spec_k = eval_case.spec_k;
         let case_fixed_k = eval_case.fixed_k;
         let neural_depth = step_control.neural_depth && case_concurrency == 1 && !case_fixed_k;
+        let c1_joint =
+            step_control.joint && joint::eligible(args.spec_mode, case_fixed_k, case_concurrency, case_spec_k);
+        let mut joint_session = c1_joint.then(joint::Session::default);
 
         // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
         let mut page_pool = PagePool::new(args.pages);
@@ -1642,6 +1666,11 @@ fn run() -> Result<()> {
                     mover_exec::spec::LONG_DRAFT_DEPTH
                 };
                 let capped = max_k.min(depth_cap);
+                let capped = if c1_joint {
+                    joint::Session::cap(capped.min(args.max_rows.saturating_sub(1)))
+                } else {
+                    capped
+                };
                 let d_k = if case_fixed_k {
                     capped
                 } else {
@@ -1695,7 +1724,19 @@ fn run() -> Result<()> {
                         .dead_rows_p_cold
                         .unwrap_or_else(|| slots[slot_idx].pld_ctrl.p_cold_ewma_q16());
                     let mut trace = (audit_c1 && timed_started).then_some(DraftCut::Disabled);
-                    let mut pruned: Vec<u32> = if args.no_dead_rows {
+                    let mut fork_branches: Vec<mover_exec::tree::TreeBranch> = Vec::new();
+                    let mut chain_limit = graph_row_k_cap;
+                    let mut pruned: Vec<u32> = if let Some(session) = joint_session.as_mut() {
+                        let s = &slots[slot_idx];
+                        let rows = (target_limit - s.emitted).min(MAX_FAST_DECODE_ROWS).min(args.max_rows as usize);
+                        let rows = s.pld_ctrl.c1_verify_limit(rows);
+                        chain_limit = chain_limit.min(rows.saturating_sub(1) as u32);
+                        let (primary, branch) = session.cut(
+                            &slice, p_cold_q16, s.pos, rows, multi_fork_scratch_base.is_some(),
+                        );
+                        fork_branches.extend(branch);
+                        primary
+                    } else if args.no_dead_rows {
                         slice.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect()
                     } else if let Some(cut) = trace.as_mut() {
                         slots[slot_idx].pld_ctrl.prune_dspark_drafts_observed(
@@ -1711,11 +1752,11 @@ fn run() -> Result<()> {
                         dead_pruned_drafts += raw_len.saturating_sub(pruned.len());
                     }
                     kept_neural = pruned.len();
-                    if !args.no_sam_chain
+                    if !args.no_sam_chain && fork_branches.is_empty()
                         && step::may_chain(step_control.priced_tail, case_fixed_k, active_c, raw_len, kept_neural)
                     {
                         let phase_left = target_limit - slots[slot_idx].emitted;
-                        let chain_cap = graph_row_k_cap
+                        let chain_cap = chain_limit
                             .min(case_spec_k)
                             .min(phase_left.saturating_sub(1) as u32)
                             .min(mover_exec::spec::MAX_SPEC_K);
@@ -1753,8 +1794,7 @@ fn run() -> Result<()> {
                         && slice.tokens[kept_neural] == Some(pruned[kept_neural]);
                     // Optional single-stream multi-fork `c1_tree` (`1..=3` branches on hot `p_cold <= 0.05`
                     // steps, `<= 1` branch on warmer steps) using DSpark's 2nd/3rd-best candidates + SAM.
-                    let mut fork_branches: Vec<mover_exec::tree::TreeBranch> = Vec::new();
-                    if multi_fork_scratch_base.is_some() && active_c == 1 && !pruned.is_empty() {
+                    if !c1_joint && multi_fork_scratch_base.is_some() && active_c == 1 && !pruned.is_empty() {
                         let phase_left = target_limit - slots[slot_idx].emitted;
                         let tree_max_rows = MAX_FAST_DECODE_ROWS.min(1 + phase_left.saturating_sub(1)).min(16);
                         let corpus_ref = (!args.no_corpus_sam).then_some(&corpus_sam);
@@ -2059,6 +2099,11 @@ fn run() -> Result<()> {
             let cut_ans = mover.obey(Order::Cut { slots: cuts })?;
             check!(cut_ans == Answer::Done, "unexpected Cut answer: {cut_ans:?}");
         }
+        if let Some(session) = joint_session.as_mut() {
+            let s = &slots[0];
+            let terminal = !length.active(s.cur_tok, s.emitted, target_limit);
+            session.finish(batch_pruned_k, total_verify_rows, batch_emitted, terminal);
+        }
         if targeted && args.rank == 0 {
             let end = slots[0].generated.len();
             replay_steps.push((end - batch_emitted, end, source, total_verify_rows, batch_accepted));
@@ -2332,7 +2377,7 @@ fn run() -> Result<()> {
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
              prefill_gpu_ms={:.1} prefill_nvme_ms={:.1} prefill_put_ms={:.1} \
              warmup_steps={} decode_steps={} decode_limit={} length_policy={length_policy} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} corpus={}/{} c1_tree={}/{}/{} \
-             verify_batches={} accepted_per_step={:.2} emitted_per_step={emitted_per_step:.2} accepted_drafts={timed_accepted} emitted_tokens={timed_emitted} mean_proposed_k={:.2} mean_pruned_k={:.2} \
+             c1_joint={c1_joint} verify_batches={} accepted_per_step={:.2} emitted_per_step={emitted_per_step:.2} accepted_drafts={timed_accepted} emitted_tokens={timed_emitted} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
              draft_ms_mean={:.2} draft_ms_p50={:.2} draft_ms_max={:.2} draft_gpu_mean={:.2} draft_gpu_p50={:.2} draft_gpu_max={:.2} verify_ms_mean={:.2} verify_ms_p50={:.2} cut_ms_mean={:.2} \

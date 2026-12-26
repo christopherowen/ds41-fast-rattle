@@ -20,6 +20,8 @@ use crate::spec::{
 use crate::topology::{LAYERS, PagingTelemetry, VOCABULARY, WorldSize};
 use mover_common::error::Result;
 
+pub mod joint;
+
 /// Maximum total verify rows in a single speculative tree (`1 root + primary + alt <= 9`,
 /// matching `MAX_SPEC_K + 1 = 9`, keeping single-pass graph widths tiny).
 pub const MAX_TREE_ROWS: usize = MAX_SPEC_K as usize + 1;
@@ -557,6 +559,16 @@ pub fn keep_shipped_linear_chain(confs_q16: &[u32]) -> bool {
 /// - `q_d = P(primary token d matches target argmax | prefix accepted)`
 /// - `s_d = P(runner-up matches target argmax and primary misses | prefix accepted)`
 pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, depth: usize) -> (u32, u32) {
+    let conf = (conf_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p1 = (p1_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p2 = (p2_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let (q, s) = calibrated_opt_tree_probs(conf, p1, p2, depth);
+    let q_q16 = (q.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    let s_q16 = (s.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    (q_q16.min(Q16_ONE), s_q16.min(Q16_ONE))
+}
+
+fn calibrated_opt_tree_probs(conf: f64, p1: f64, p2: f64, depth: usize) -> (f64, f64) {
     #[inline]
     fn logit(p: f64) -> f64 {
         let c = p.clamp(1e-5, 1.0 - 1e-5);
@@ -566,9 +578,6 @@ pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, de
     fn sigmoid(z: f64) -> f64 {
         1.0 / (1.0 + (-z).exp())
     }
-    let conf = (conf_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
-    let p1 = (p1_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
-    let p2 = (p2_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
     let lc = logit(conf);
     let deep = if depth >= 5 { -1.055 } else { 0.0 };
     let q = sigmoid(-0.4152 + 0.6650 * lc + 0.4123 * logit(p1) + deep);
@@ -578,9 +587,7 @@ pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, de
     } else {
         0.0
     };
-    let q_q16 = (q.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
-    let s_q16 = (s.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
-    (q_q16.min(Q16_ONE), s_q16.min(Q16_ONE))
+    (q, s)
 }
 
 /// Strictly per-request bounded per-depth online OCO calibrator (`ds41_oco_sam_hfd.hpp`):

@@ -623,6 +623,7 @@ pub struct C1Policy {
     pub neural_max_k: u32,
     pub strict_copy: bool,
     pub exact_sam: bool,
+    pub joint: bool,
     pub curve: Option<StreamPriceCurve>,
 }
 
@@ -646,6 +647,7 @@ impl C1Policy {
             neural_max_k,
             strict_copy: tp2("DS41_TP2_C1_STRICT_COPY"),
             exact_sam: tp2("DS41_TP2_C1_EXACT_SAM"),
+            joint: curve.is_some() && tp2("DS41_TP2_C1_JOINT"),
             curve,
         }
     }
@@ -900,6 +902,15 @@ impl PldSpecController {
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
     pub fn update_resident_caps(&mut self, avg_cap: u32, min_layer_cap: u32) {
         self.governor.update_resident_caps(avg_cap, min_layer_cap);
+    }
+
+    /// Bound all verification rows, including a possible sibling, before pruning.
+    pub fn c1_verify_limit(&self, max_rows: usize) -> usize {
+        let cfg = self.governor.config();
+        if !cfg.enforce_single_pass_cap || max_rows == 0 {
+            return max_rows;
+        }
+        1 + mover_exec::spec::single_pass_k_cap(1, cfg.min_layer_cap, (max_rows - 1) as u32).0 as usize
     }
 
     /// Extracts the trained DSpark confidence probability (`Drafts::sure` = `o.conf` from
@@ -1501,6 +1512,9 @@ mod tests {
     fn effective_c1_policy_ignores_inactive_and_invalid_overrides() {
         let default = C1Policy::parse(2, |_| None);
         assert_eq!(default.neural_max_k, mover_exec::spec::MAX_SPEC_K);
+        assert!(!default.joint);
+        let joint = C1Policy::parse(2, |key| (key == "DS41_TP2_C1_JOINT").then(|| "1".to_owned()));
+        assert_eq!(joint, C1Policy { joint: true, ..default });
         assert_eq!(default.curve, Some(StreamPriceCurve::Legacy));
         for value in ["", "0", "9", "invalid", "8"] {
             assert_eq!(default, C1Policy::parse(2, |key| (key == "DS41_TP2_C1_NEURAL_MAX_K").then(|| value.into())));
@@ -1519,12 +1533,12 @@ mod tests {
         }
         let active = C1Policy::parse(2, options);
         assert_eq!(active.neural_max_k, 5);
-        assert!(active.strict_copy && active.exact_sam);
+        assert!(active.strict_copy && active.exact_sam && active.joint);
         assert_eq!(active.curve, Some(StreamPriceCurve::Tp2V019));
         for value in ["0", " false ", "NO"] {
             let disabled =
                 C1Policy::parse(2, |key| if key == "DS41_STREAM_PRICES" { Some(value.into()) } else { options(key) });
-            assert_eq!(disabled, C1Policy { curve: None, ..active });
+            assert_eq!(disabled, C1Policy { curve: None, joint: false, ..active });
         }
     }
 
@@ -1664,6 +1678,16 @@ mod tests {
             let other = PldSpecController::new(world, 267, 192).unwrap();
             assert!(!other.c1_strict_copy);
         }
+    }
+
+    #[test]
+    fn c1_verify_limit_includes_the_anchor_and_updates_with_residency() {
+        let mut ctrl = PldSpecController::new(2, 267, 36).unwrap();
+        assert_eq!(ctrl.c1_verify_limit(0), 0);
+        assert_eq!(ctrl.c1_verify_limit(8), 6);
+        assert_eq!(ctrl.c1_verify_limit(3), 3);
+        ctrl.update_resident_caps(267, 42);
+        assert_eq!(ctrl.c1_verify_limit(8), 7);
     }
 
     #[test]

@@ -97,6 +97,7 @@ fn agree(settings: &[(&str, u64)], peers: &[Vec<u32>]) -> Result<()> {
 
 pub(super) struct StepControl {
     roce: bool,
+    pub(super) joint: bool,
     pub(super) priced_tail: bool,
     pub(super) neural_depth: bool,
     pub(super) replay_layers: bool,
@@ -112,11 +113,17 @@ impl StepControl {
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
         let replay_layers = world == 2 && std::env::var("DS41_TP2_REPLAY_LAYERS").as_deref() == Ok("1");
-        let eos_audit = args.speedbench_eos && std::env::var("DS41_TP2_C1_AUDIT").as_deref() == Ok("1");
+        let audit = std::env::var("DS41_TP2_C1_AUDIT").as_deref() == Ok("1");
+        let eos_audit = args.speedbench_eos && audit;
+        let mut joint = false;
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
-            let C1Policy { neural_max_k, strict_copy, exact_sam, curve } = C1Policy::from_env(world);
+            let C1Policy { neural_max_k, strict_copy, exact_sam, curve, joint: requested } = C1Policy::from_env(world);
+            joint = requested && !args.no_dead_rows && cases.iter().any(|case| {
+                super::joint::eligible(args.spec_mode, case.fixed_k, case.prompts.len(), case.spec_k)
+            });
+            let joint_cap = if joint { super::joint::Session::cap(neural_max_k) } else { 0 };
             let stream_prices = curve.is_some();
             let prices_v019 = curve == Some(StreamPriceCurve::Tp2V019);
             let twins = dspark_twins_enabled();
@@ -145,6 +152,9 @@ impl StepControl {
                 ("neural_max_k", neural_max_k as u64),
                 ("stream_prices", stream_prices as u64),
                 ("prices_v019", prices_v019 as u64),
+                ("c1_joint", joint as u64),
+                ("joint_cap", joint_cap as u64),
+                ("joint_audit", (joint && audit) as u64),
                 ("twins", twins as u64),
                 ("one_ag", one_ag as u64),
                 ("priced_tail", priced_tail as u64),
@@ -190,6 +200,10 @@ impl StepControl {
             ];
             let all = ctrl.allgather_words(rank, world, &settings_words(&settings))?;
             agree(&settings, &all)?;
+            check!(
+                !joint || !audit,
+                "DS41_TP2_C1_AUDIT replays only linear cutoffs. Disable DS41_TP2_C1_JOINT when recording it."
+            );
             check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             check!(
                 !replay_layers || (args.speedbench_replay.is_some() && !args.c1_tree),
@@ -197,7 +211,7 @@ impl StepControl {
             );
             eprintln!(
                 "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} compact_scales={compact_scales} chain={} tree={} replay={:?} speedbench_eos={} \
-                 neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} twins={twins} one_ag={one_ag} \
+                 neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} c1_joint={joint} joint_cap={joint_cap} twins={twins} one_ag={one_ag} \
                  shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,
                 !args.no_dead_rows, args.dead_rows_p_cold
@@ -210,6 +224,7 @@ impl StepControl {
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();
         Ok(Self {
             roce,
+            joint,
             priced_tail,
             neural_depth,
             replay_layers,
@@ -390,7 +405,14 @@ mod tests {
 
     #[test]
     fn both_peers_reject_skew_including_high_words_and_absent_overrides() {
-        let settings = [("neural_max_k", 5), ("seed", 42), ("dead_rows_p_cold", u64::MAX)];
+        let settings = [
+            ("neural_max_k", 5),
+            ("seed", 42),
+            ("dead_rows_p_cold", u64::MAX),
+            ("c1_joint", 1),
+            ("joint_cap", 5),
+            ("joint_audit", 0),
+        ];
         let own = settings_words(&settings);
         assert!(agree(&settings, &[own.clone(), own.clone()]).is_ok());
         for word in 0..own.len() {
