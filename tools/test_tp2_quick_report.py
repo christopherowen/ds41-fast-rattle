@@ -48,6 +48,22 @@ class QuickReport(unittest.TestCase):
         greedy = [line.replace("batches=53", "batches=159") for line in greedy]
         compare(read_run(greedy, self.cases), read_run(self.lines, self.cases))
 
+    def test_chain_hits_cannot_include_the_bonus_or_unissued_rows(self):
+        proposals = [f"TP2_PROPOSALS name={name} source=neural steps=53 draft_rows=212 "
+                     "accepted=106 emitted=159 zero=4 ms_per_token=21.5" for name in self.cases]
+        counters = [f"TP2_CHAINS name={name} steps=53 raw=225 kept=189 hits=100 cuts=26 "
+                    "extra=23 extra_hits=6 refill=12 refill_hits=2 same_first=7" for name in self.cases]
+        text = io.StringIO()
+        with redirect_stdout(text):
+            report(read_run(proposals + counters + self.lines, self.cases))
+        self.assertIn("tail hits/rows=180/690 after_cut=60/360 same_first=210", text.getvalue())
+        for bad in [counters[1:], counters * 2,
+                    [s.replace("hits=100", "hits=101") for s in counters],
+                    [s.replace("refill_hits=2", "refill_hits=7") for s in counters],
+                    [s.replace("extra=23", "extra=22") for s in counters]]:
+            with self.assertRaises(ValueError):
+                read_run(proposals + bad + self.lines, self.cases)
+
     def test_first_different_token(self):
         base = read_run(self.lines, self.cases)
         other = read_run(self.lines, self.cases)

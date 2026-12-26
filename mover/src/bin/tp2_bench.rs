@@ -1496,6 +1496,7 @@ fn run() -> Result<()> {
     let mut corpus_skips = 0usize;
     let mut corpus_chained_drafts = 0usize;
     let mut proposals = [Proposals::default(); 5];
+    let mut chains = step::ChainStats::default();
     let mut c1_tree_forks = 0usize;
     let mut c1_tree_multi_steps = 0usize;
     let mut c1_tree_alt_hits = 0usize;
@@ -1543,6 +1544,8 @@ fn run() -> Result<()> {
         let mut active_tree: Option<mover_exec::tree::MultiForkTree> = None;
         let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
         let mut source = Proposal::Direct;
+        let mut kept_neural = 0;
+        let mut same_first = false;
         let mut batch_proposed_k = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
             let phase_left = target_limit - slots[slot_idx].emitted;
@@ -1648,9 +1651,10 @@ fn run() -> Result<()> {
                     if timed_started {
                         dead_pruned_drafts += raw_len.saturating_sub(pruned.len());
                     }
-                    // Post-DSpark read-only SAM tail chaining (`DS41_SAM_CHAIN=1`, up to +4 free tokens
-                    // inside `MAX_FAST_DECODE_ROWS = 48` when `active_c <= 2` and cold misses are low).
-                    if !args.no_sam_chain && !pruned.is_empty() {
+                    kept_neural = pruned.len();
+                    if !args.no_sam_chain
+                        && step::may_chain(step_control.priced_tail, case_fixed_k, active_c, raw_len, kept_neural)
+                    {
                         let phase_left = target_limit - slots[slot_idx].emitted;
                         let chain_cap = graph_row_k_cap
                             .min(case_spec_k)
@@ -1685,6 +1689,9 @@ fn run() -> Result<()> {
                             pruned.extend_from_slice(&c_chain);
                         }
                     }
+                    same_first = kept_neural < raw_len
+                        && pruned.len() > kept_neural
+                        && slice.tokens[kept_neural] == Some(pruned[kept_neural]);
                     // Optional single-stream multi-fork `c1_tree` (`1..=3` branches on hot `p_cold <= 0.05`
                     // steps, `<= 1` branch on warmer steps) using DSpark's 2nd/3rd-best candidates + SAM.
                     let mut fork_branches: Vec<mover_exec::tree::TreeBranch> = Vec::new();
@@ -1988,6 +1995,9 @@ fn run() -> Result<()> {
             step_ms.push(elapsed);
             if args.rank == 0 && case_concurrency == 1 {
                 proposals[source as usize].record(total_verify_rows, batch_accepted, batch_emitted, elapsed);
+                if matches!(source, Proposal::Neural) {
+                    chains.record(batch_proposed_k, kept_neural, batch_pruned_k, batch_accepted, same_first);
+                }
             }
             draft_ms.push(step_draft_ms);
             draft_gpu_ms.push(step_draft_gpu_ms);
@@ -2126,6 +2136,7 @@ fn run() -> Result<()> {
 
     if args.rank == 0 {
         Proposals::report(&eval_case.label, &proposals);
+        chains.report(&eval_case.label);
         let prefill_tok_s = total_prefill_tokens as f64 / prefill_secs.max(1e-9);
         let agg_tok_s = timed_emitted as f64 / decode_secs.max(1e-9);
         let per_stream_tok_s = agg_tok_s / case_concurrency as f64;

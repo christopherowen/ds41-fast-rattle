@@ -56,6 +56,7 @@ fn unpack(phase: Phase, both: &[u8]) -> Result<Vec<u32>> {
 
 pub(super) struct StepControl {
     roce: bool,
+    pub(super) priced_tail: bool,
     rank: u32,
     timed: bool,
     stats: [(usize, f64); 3],
@@ -65,6 +66,7 @@ impl StepControl {
     pub(super) fn connect(ctrl: &mut Control, args: &super::Args) -> Result<Self> {
         let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
+        let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
@@ -77,6 +79,7 @@ impl StepControl {
                 u32::from(roce),
                 u32::from(strict_copy),
                 u32::from(exact_sam),
+                u32::from(priced_tail),
                 replay,
                 args.spec_k,
                 args.spec_mode as u32,
@@ -89,16 +92,17 @@ impl StepControl {
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, strict copy, exact SAM, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
+                "match TP2 control, strict copy, exact SAM, priced tail, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} chain={} tree={} replay={:?}",
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} chain={} tree={} replay={:?}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay
             );
         }
         let timed = world == 2 && std::env::var_os("DS41_TP2_DECODE_TIMING").is_some();
         Ok(Self {
             roce,
+            priced_tail,
             rank,
             timed,
             stats: [(0, 0.0); 3],
@@ -199,9 +203,93 @@ impl Proposals {
     }
 }
 
+/// A confidence cut prices the entire linear verify prefix. Re-extending it with
+/// a copy still costs a target row even when the proposal itself is free.
+pub(super) fn may_chain(priced: bool, fixed: bool, active: u32, raw: usize, kept: usize) -> bool {
+    kept > 0 && !(priced && active == 1 && !fixed && kept < raw)
+}
+
+/// Only linear single-stream neural proposals. A tail can earn credit only
+/// after every kept neural row matched the target. Exclude the bonus token.
+#[derive(Default)]
+pub(super) struct ChainStats {
+    steps: usize,
+    raw: usize,
+    kept: usize,
+    hits: usize,
+    cuts: usize,
+    extra: usize,
+    extra_hits: usize,
+    refill: usize,
+    refill_hits: usize,
+    same_first: usize,
+}
+
+impl ChainStats {
+    pub(super) fn record(&mut self, raw: usize, kept: usize, proposed: usize, accepted: usize, same_first: bool) {
+        debug_assert!(kept <= raw && kept <= proposed && accepted <= proposed);
+        self.steps += 1;
+        self.raw += raw;
+        self.kept += kept;
+        self.hits += accepted.min(kept);
+        let extra = proposed - kept;
+        let hits = accepted.saturating_sub(kept);
+        self.extra += extra;
+        self.extra_hits += hits;
+        if kept < raw {
+            self.cuts += 1;
+            self.refill += extra;
+            self.refill_hits += hits;
+            self.same_first += usize::from(extra > 0 && same_first);
+        }
+    }
+
+    pub(super) fn report(&self, case: &str) {
+        if self.steps > 0 {
+            println!(
+                "TP2_CHAINS name={case} steps={} raw={} kept={} hits={} cuts={} extra={} extra_hits={} refill={} refill_hits={} same_first={}",
+                self.steps,
+                self.raw,
+                self.kept,
+                self.hits,
+                self.cuts,
+                self.extra,
+                self.extra_hits,
+                self.refill,
+                self.refill_hits,
+                self.same_first
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pricing_caps_only_shortened_dynamic_single_stream_steps() {
+        for raw in 0..=8 {
+            for kept in 0..=raw {
+                assert_eq!(may_chain(true, false, 1, raw, kept), kept != 0 && raw == kept);
+                for (priced, fixed, active) in [(true, true, 1), (true, false, 2), (false, false, 1)] {
+                    assert_eq!(may_chain(priced, fixed, active, raw, kept), kept != 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tally_refill_credit_only_beyond_the_neural_prefix() {
+        let mut s = ChainStats::default();
+        s.record(5, 3, 7, 3, true);
+        s.record(5, 4, 6, 5, false);
+        s.record(5, 5, 7, 7, false);
+        s.record(5, 2, 2, 0, false);
+        assert_eq!((s.steps, s.raw, s.kept, s.hits, s.cuts), (4, 20, 14, 12, 3));
+        assert_eq!((s.extra, s.extra_hits), (8, 3));
+        assert_eq!((s.refill, s.refill_hits, s.same_first), (6, 1, 1));
+    }
 
     #[test]
     fn bonus_and_correction_are_not_accepted_drafts() {

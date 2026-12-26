@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check fixed-length tp2_bench Quick logs, compare every token and price the expert traffic."""
 from argparse import ArgumentParser
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import json
 import math
@@ -22,6 +22,7 @@ def manifest(ids):
 def read_run(lines, cases):
     records = {}
     sources = defaultdict(dict)
+    chains = {}
     summaries = []
     exact = False
     for line in lines:
@@ -29,6 +30,17 @@ def read_run(lines, cases):
             exact = True
         if "SPEEDBENCH_30_SUMMARY " in line:
             summaries.append(dict(w.split("=", 1) for w in line.split() if "=" in w))
+        _, counters, payload = line.partition("TP2_CHAINS ")
+        if counters:
+            fields = dict(w.split("=", 1) for w in payload.split() if "=" in w)
+            name = fields["name"]
+            if name in cases:
+                if name in chains:
+                    raise ValueError(f"duplicate chain counters for {name}")
+                chains[name] = {k: int(fields[k]) for k in (
+                    "steps", "raw", "kept", "hits", "cuts", "extra", "extra_hits", "refill",
+                    "refill_hits", "same_first")}
+            continue
         _, counters, payload = line.partition("TP2_PROPOSALS ")
         if counters:
             fields = dict(w.split("=", 1) for w in payload.split() if "=" in w)
@@ -84,6 +96,22 @@ def read_run(lines, cases):
                     sum(s["steps"] for s in entries) != record["steps"]):
                 raise ValueError(f"incomplete proposal counters for {name}")
             record["sources"] = sources[name]
+    if chains:
+        if set(chains) != {name for name in records if "neural" in sources[name]}:
+            raise ValueError("chain counters must cover exactly the linear neural cases")
+        for name, c in chains.items():
+            n = sources[name]["neural"]
+            if (min(c.values()) < 0 or c["steps"] != n["steps"]
+                    or c["kept"] + c["extra"] != n["draft_rows"]
+                    or c["hits"] + c["extra_hits"] != n["accepted"]
+                    or not c["hits"] <= c["kept"] <= c["raw"]
+                    or not c["same_first"] <= c["cuts"] <= min(c["steps"], c["raw"] - c["kept"])
+                    or c["same_first"] > c["refill"]
+                    or not c["refill_hits"] <= c["refill"] <= c["extra"]
+                    or not 0 <= c["extra_hits"] - c["refill_hits"] <= c["extra"] - c["refill"]
+                    or (c["cuts"] == 0 and (c["refill"] or c["raw"] != c["kept"]))):
+                raise ValueError(f"inconsistent chain counters for {name}")
+            records[name]["chains"] = c
     if len({r["k"] for r in records.values()}) != 1:
         raise ValueError("inconsistent --spec-k across prompts")
     summary = summaries[0]
@@ -127,7 +155,9 @@ def report(records):
               f"hot/tok={hot:.2f} cold/tok={cold:.2f} packed_MiB/tok={(hot+cold)*8.4375:.1f} "
               f"proxy_ms/tok={per_token('nvme_ms_mean'):.2f} draft_ms/tok={per_token('draft_ms_mean'):.2f}")
         totals = defaultdict(lambda: defaultdict(float))
+        chains = Counter()
         for r in rows:
+            chains.update(r.get("chains", {}))
             for source, counts in r.get("sources", {}).items():
                 for k, value in counts.items():
                     totals[source][k] += value
@@ -136,6 +166,10 @@ def report(records):
             print(f"  {source} steps={steps:.0f} zero={t['zero']:.0f} zero_pct={100*t['zero']/steps:.1f} "
                   f"accepted/step={t['accepted']/steps:.2f} emitted/step={emitted/steps:.2f} "
                   f"rows/tok={(steps+t['draft_rows'])/emitted:.2f} ms/tok={t['ms']/emitted:.2f}")
+        if chains:
+            print(f"  neural hits/kept={chains['hits']}/{chains['kept']} cuts={chains['cuts']} "
+                  f"tail hits/rows={chains['extra_hits']}/{chains['extra']} "
+                  f"after_cut={chains['refill_hits']}/{chains['refill']} same_first={chains['same_first']}")
     outputs = [r["tokens"] for r in records.values()]
     digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
     print(f"output_sha256={digest} prompts_with_early_eos={sum(1 in t[:-1] for t in outputs)}")
