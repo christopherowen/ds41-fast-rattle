@@ -320,7 +320,7 @@ works-flown _ (Comes.Rest _) never _ = absurd never
 works-flown _ (Comes.Fault _) _ _ = _
 
 -- All that the driver called says the same of the same things.
-flies-so : {engine engine' engine_too : Engine} {parts parts' rows rows' : List Part} {shapes shapes' : List Shape} {flight : Flight}
+pub flies-so : {engine engine' engine_too : Engine} {parts parts' rows rows' : List Part} {shapes shapes' : List Shape} {flight : Flight}
     → engine' ≡ engine → engine_too ≡ engine → parts' ≡ parts → rows' ≡ rows → shapes' ≡ shapes → flight.parts ≡ rows
     → All_widened engine' parts' rows → Shaped engine_too rows' shapes → length shapes ≡ length rows'
     → Once (length shapes') (all_places flight.forwards)

@@ -37,13 +37,16 @@ engine_in run = run.step.pass.engine
 abbrev pub parts_in : Running → List Part
 parts_in run = run.step.pass.parts
 
--- What the mover had when the turn began. Of those who don't run in it, only a chunk that has stopped is open.
-pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
-  pub planned : Planned (engine_in run) (parts_in run)
+-- What the mover has when a turn begins. Of those who don't run in it, only a chunk that has stopped is open.
+pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 where
   pub fits : Fits pasts (engine_in run) world
   pub shut : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → is_begun slot run.step.begun ≡ false
       → Not_in slot (parts_in run) → world.opens slot ≡ false
   pub short : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ 1048576
+
+pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
+  pub planned : Planned (engine_in run) (parts_in run)
+  pub right : Turn_fits pasts run world
 
 -- `stage` has seen these passes of the turn.
 pub record Ran_to (pasts : Pasts) (run : Running) (flight : Flight) (done : List Forward) (stage : Stage) : Type 0 where

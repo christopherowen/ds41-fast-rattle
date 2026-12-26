@@ -10,11 +10,12 @@
 #![total(derives)]
 
 ghost { from Rattle.begin.specs use Fits };
+ghost { from Rattle.begin.specs.Agrees use Agrees };
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
-ghost { from Rattle.drive.specs.Steps use Comes_so, Steps };
+ghost { from Rattle.drive.specs.Steps use Comes_so, Steps, Turn_fits };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
@@ -502,6 +503,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     ensures means { Means result }
     ensures flown { (world : _) → Fits books.pasts run.step.pass.engine world → Comes_flown result }
     ensures splits { Comes_split result }
+    ensures steps { (world : _) → Agrees world stage → Turn_fits books.pasts run world → books.orders ≡ [] → Comes_so result }
 {
     let rows = books.pasts.rows(run.engine(), run.parts());
     let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());

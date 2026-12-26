@@ -43,7 +43,7 @@ either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
 either true = inl refl
 either false = inr refl
 
-only-one : {A : Type 0} {all : List A} {one : A} → length all ≡ 1 → get_elem? all 0 ≡ Some one → all ≡ [ one ]
+pub only-one : {A : Type 0} {all : List A} {one : A} → length all ≡ 1 → get_elem? all 0 ≡ Some one → all ≡ [ one ]
 only-one {all = []} never _ = absurd (omega only never)
 only-one {all = _ ∷ []} _ is = grind only is
 only-one {all = _ ∷ _ ∷ _} never _ = absurd (omega only never)
