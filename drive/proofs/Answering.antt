@@ -1,0 +1,136 @@
+-- `Steps` holds after each answer.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Answering {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.begin.specs.Lemmas.Runs use if-some
+from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Settled use Plain, Settled
+from Rattle.drive.crate.proofs.Landing use lands-settled
+from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Steps use Goes_so, Steps
+from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.orders.types use Order
+from Rattle.stage.types use Stage
+from Rattle.step.types use Stepper
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use ltb
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-drive : {Why : Type 0} {value : Result Drive Why} {one other : Drive} → value ≡ Ok one → value ≡ Ok other → one ≡ other
+same-drive is is' = grind only (is, is')
+
+no-drive : {Why : Type 0} {value : Result Drive Why} {why : Why} {after : Drive} → value ≡ Err why → value ≡ Ok after → ⊥
+no-drive is is' = absurd (grind only (is, is'))
+
+abbrev In_all : Drive → (doing : Doing) → (sent : Sent) → Type 0
+In_all drive doing sent = Steps doing sent drive.stage drive.held drive.books.orders drive.books.pasts
+
+-- What holds of the driver, by what it does and what has gone out.
+goes-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing ≡ doing → drive.sent ≡ sent → Goes_so drive
+    → In_all drive doing sent
+goes-with drive {doing} {sent} does out goes = subst (λ doing. In_all drive doing sent) does (subst (In_all drive drive.doing) out goes)
+
+-- The turn's rows have been counted, and nothing more goes out for it.
+rests-then : {Good : World → Type 0} {stage : Stage} {held : Option Order} {orders : List Order}
+    → (held ≡ none) ⊎ (held ≡ some Order.Experts) → Settled Good stage orders → Settled Good stage (waiting held orders)
+rests-then {Good} {stage} {held} {orders} (inl none_held) settled =
+    subst (λ held. Settled Good stage (waiting held orders)) (sym none_held) settled
+rests-then {Good} {stage} {held} {orders} (inr experts) settled =
+    subst (λ held. Settled Good stage (waiting held orders)) (sym experts)
+      (settled-before Order.Experts _ (λ next given. sym (if-some (ltb 0 stage.routed) given).1) settled)
+
+pub impl-Drive-heard-returns-2-clause-steps : goal.impl-Drive-heard-returns-2-clause-steps-goal
+impl-Drive-heard-returns-2-clause-steps it after is goes =
+    let old = it.args.self in
+    elim it.after-match-3.branch [
+      | inl way ↦ subst Goes_so (same-drive way.value-is is)
+          (steps-answered old.doing Sent.Plain _ (goes-with old refl way.in-Plain.is goes))
+      | inr (inl way) ↦ elim way.match-doing.branch [
+          | inl rests ↦
+              let (orders, (pasts, fits)) = rests.mapped.ensures.says in
+              let new = rests.borrow-mapped-in-Rests.new in
+              let inner = rests.borrow-mapped.new.inner in
+              let (now, agrees, last, told, good) = goes-with old rests.in-Rests.is way.in-Map.is goes in
+              let plain : Plain (Matches old.books.pasts inner) old.stage (waiting old.held old.books.orders) =
+                (now, agrees, last, told, fits last good) in
+              subst Goes_so (same-drive (way.value-is ∙ rests.value-is) is)
+                (settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
+                  (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain)))
+          | inr other ↦ absurd (no-drive (way.value-is ∙ other.value-is) is)
+        ]
+      | inr (inr (inl way)) ↦ elim way.match-give.branch [
+          | inl taken ↦
+              let (orders, pasts) = way.refused.ensures.says in
+              let new = way.borrow-refused.new in
+              let next = taken.in-Some.field-0 in
+              subst Goes_so (same-drive (way.value-is ∙ taken.value-is) is)
+                (subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
+                  (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
+                    (steps-unmap old.doing way.refused.result (goes-with old refl way.in-Map.is goes)
+                      (sym way.give.ensures.value ∙ taken.in-Some.is))))
+          | inr other ↦ absurd (no-drive (way.value-is ∙ other.value-is) is)
+        ]
+      | inr (inr (inr (inl way))) ↦
+          let new = way.borrow-first.new in
+          subst Goes_so (same-drive way.value-is is)
+            (subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym way.first.ensures.orders)
+              (steps-too old.doing (way.first.ensures.right, way.first.ensures.clean)
+                (steps-answered old.doing Sent.First _ (goes-with old refl way.in-First.is goes))))
+      | inr (inr (inr (inr (inl way)))) ↦ subst Goes_so (same-drive way.value-is is)
+          (steps-answered old.doing Sent.Drafts _ (goes-with old refl way.in-Drafts.is goes))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ subst Goes_so (same-drive way.value-is is)
+          (steps-answered old.doing Sent.Follow _ (goes-with old refl way.in-Follow.is goes))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ elim way.match-doing-in-Experts.branch [
+          | inl asks ↦
+              let (none_wait, (held, ran)) = goes-with old asks.in-Asks.is way.in-Experts.is goes in
+              let stepper = asks.in-Some-land.field-0 in
+              let new = asks.borrow-land.new in
+              let settled : Settled (Matches new.pasts stepper.inner) old.stage new.orders =
+                lands-settled {𝓁} {old = old.books} {new = new} asks.as_slice.ensures.value
+                  (asks.land-stepper.ensures.lands stepper asks.in-Some-land.is)
+                  (asks.land-stepper.ensures.begun stepper asks.in-Some-land.is) none_wait ran in
+              subst Goes_so (same-drive (way.value-is ∙ asks.value-is) is)
+                (rests-then {Good = Matches new.pasts stepper.inner} held settled)
+          | inr other ↦ absurd (no-drive (way.value-is ∙ other.value-is) is)
+        ]
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ subst Goes_so (same-drive way.value-is is)
+          (steps-answered old.doing (Sent.Look way.in-Look.number) _ (goes-with old refl way.in-Look.is goes))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ subst Goes_so (same-drive way.value-is is)
+          (steps-answered old.doing (Sent.Look way.in-Look.number) _ (goes-with old refl way.in-Look.is goes))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ elim way.match-doing-in-Tokens.branch [
+          | inl other ↦ absurd (no-drive (way.value-is ∙ other.value-is) is)
+          | inr (inl layers) ↦
+              let (none_wait, settled) = goes-with old layers.in-Layers.is way.in-Run.is goes in
+              let same : layers.borrow-took.new.inner ≡ layers.in-Layers.field-0.inner =
+                ap (λ (stepper : Stepper). stepper.inner) layers.took.ensures.value in
+              subst Goes_so (same-drive (way.value-is ∙ layers.value-is) is)
+                (subst (λ inner. Settled (Matches old.books.pasts inner) old.stage (waiting old.held old.books.orders)) (sym same)
+                  (subst (λ orders. Settled (Matches old.books.pasts layers.in-Layers.field-0.inner) old.stage (waiting old.held orders))
+                    (sym none_wait) settled))
+          | inr (inr (inl turn)) ↦
+              let (none_wait, (none_held, ran)) = goes-with old turn.in-Turn.is way.in-Run.is goes in
+              let run = turn.in-Turn.field-0 in
+              let flight = turn.in-Some-heard.field-0 in
+              let (_, _, _, at, parts, forwards) = turn.heard-flight.ensures.some flight turn.in-Some-heard.is in
+              let all = turn.forward.ensures.none turn.in-None-forward.is in
+              let went = ran-all {run = run} {flight = flight} all (ran-on {run = run} (at, parts, forwards) ran) in
+              turn.end.ensures.steps after (sym turn.value-is ∙ sym way.value-is ∙ is) none_held none_wait
+                (inl (turn.new.ensures.value, went))
+          | inr (inr (inr (inl tries))) ↦
+              let (none_wait, (none_held, some_tried, ran)) = goes-with old tries.in-Tries.is way.in-Run.is goes in
+              let run = tries.in-Tries.field-0 in
+              let flight = tries.in-Some-heard-2.field-0 in
+              let (_, _, _, at, parts, forwards) = tries.heard-flight-in-Tries.ensures.some flight tries.in-Some-heard-2.is in
+              tries.end-in-Tries.ensures.steps after (sym tries.value-is ∙ sym way.value-is ∙ is) none_held none_wait
+                (inr (some_tried, tried-on {run = run} (at, parts, forwards) ran))
+          | inr (inr (inr (inr other))) ↦ absurd (no-drive (way.value-is ∙ other.value-is) is)
+        ]
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ absurd (no-drive way.value-is is)
+    ]

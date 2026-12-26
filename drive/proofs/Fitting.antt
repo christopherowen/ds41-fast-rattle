@@ -95,7 +95,7 @@ books-impl-Books-land-returns-clause-lands it stepper is =
       all_orders,
       record {
         answers = answers; middle = middle; stopped = stopped;
-        won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
+        won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; fit = it.requires.fit; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
         stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = settled.1.2;
         plain = it.take-stepper.ensures.nobody;
         tried = λ part own some same given.

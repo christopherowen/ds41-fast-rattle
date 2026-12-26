@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌+◌
-from Rattle.drive.crate.proofs.Stepping use masks-wait, ran-more
+from Rattle.drive.crate.proofs.Stepping use ran-more
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.begin.specs.Settled use Settled

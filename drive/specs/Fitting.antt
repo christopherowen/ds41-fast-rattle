@@ -9,7 +9,7 @@ from Rattle.drive.specs.Branches use winner_of
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.orders.types use Cut, Order
 from Rattle.serve.specs use Passed, Planned, job_of, on_branch, text_of
-from Rattle.serve.specs.Forks use branches_of, chosen
+from Rattle.serve.specs.Forks use Forked, branches_of, chosen
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Begun, Loop
@@ -64,6 +64,7 @@ pub record Lands (old new : Pasts) (before after : Engine) (parts : List Part) (
   pub alone : List Bool
   pub each : length given ≡ length parts
   pub small : Small before parts
+  pub fit : forks ≢ [] → Forked before parts forks
   pub size : stopped.memory.count ≡ before.memory.count
   pub are : orders ≡ joins forks parts won ++ (cut_by cuts ++ later)
   pub ran : Ran_as before middle parts given forks forked answers

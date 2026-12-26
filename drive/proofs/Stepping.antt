@@ -3,20 +3,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Stepping ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.begin.specs use All_widened, Fits, Is_clean
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Agrees use used-agrees
 from Rattle.begin.specs.Lemmas.Runs use if-some
-from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-map, settled-tells
+from Rattle.begin.specs.Lemmas.Settled use settled-as, settled-from, settled-map, settled-tells
+from Rattle.begin.specs.Lemmas.Told use neutral-agrees
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Runs use Run_of, Takes_runs, With_masks
-from Rattle.begin.specs.Settled use No_map
+from Rattle.begin.specs.Runs use Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
+from Rattle.begin.specs.Settled use No_map, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Matches use Matches
-from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next
-from Rattle.drive.specs.Steps use All_ran, Asks_so, Forks_so, Ran_to, Steps, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped
+from Rattle.drive.specs.Steps use
+    All_ran, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
 from Rattle.drive.types use Doing, Sent
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use Goes_on, Once
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use fork_rows, nobody, rows_of
 from Rattle.orders.specs use kind
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned
@@ -24,9 +30,10 @@ from Rattle.serve.types use Engine, Fork, Part
 from Rattle.stage.specs use give, run, used
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
+from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use ltb
-from native.List use get_elem?, take
+from native.List use get_elem?, get_or, length, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
@@ -183,19 +190,6 @@ ran-more {run = run} {flight = flight} ran masks (forward, one, _, _, is, _, sen
     taken = takes-more ran.runs one ran.taken masks runs;
   }
 
--- The masks for it go out before. If others are there, nobody has used them.
-pub masks-wait : {ran_out stage : Stage} (rows words : List ℕ) (at : ℕ) → With_masks ran_out stage
-    → Waits_in ran_out stage (some (Order.Mask rows words)) at
-masks-wait {ran_out} {stage} rows words at masks = (masks, inr (Order.Mask rows words, refl, _, λ next given.
-    let new : next ≡ record (used stage) { masked = rows } = sym (same-stage given) in
-    elim masks [
-      | inl same ↦ inl (inr (rows, new ∙ ap (λ stage. record (used stage) { masked = rows }) same))
-      | inr (others, is) ↦ inl (inr (rows, new ∙ ap (λ stage. record (used stage) { masked = rows }) is))
-    ]))
-  where
-    same-stage : {one other : Stage} → some one ≡ some other → one ≡ other
-    same-stage same = grind only same
-
 -- ## A turn begins
 
 pub begins-ran : {pasts : Pasts} {run : Running} {flight : Flight} {shapes : List Shape} {world : World} {stage : Stage}
@@ -211,3 +205,123 @@ begins-ran {pasts} {run} {flight} {shapes} {world} {stage} start planned right a
 pub no-map-ahead : (order : Order) → kind order ≡ kind (Order.Ahead 0 0 []) → No_map [ order ]
 no-map-ahead (Order.Map _) never = absurd (grind only never)
 no-map-ahead _ _ = _
+
+-- ## Answers
+
+-- Whatever fits these records fits those.
+abbrev pub Fit_too : (pasts pasts' : Pasts) → Type 0
+Fit_too pasts pasts' =
+    ((engine : Engine) (world : World) → Fits pasts engine world → Fits pasts' engine world)
+      × ((engine : Engine) → Is_clean pasts engine → Is_clean pasts' engine)
+
+matches-too : {pasts pasts' : Pasts} {inner : Loop} → Fit_too pasts pasts' → (world : World) → Matches pasts inner world
+    → Matches pasts' inner world
+matches-too {inner = inner} (fits, clean) world matches = record {
+  fits = fits inner.engine world matches.fits; clean = clean inner.engine matches.clean; shut = matches.shut; short = matches.short;
+}
+
+begins-too : {pasts pasts' : Pasts} {run : Running} {world : World} → Fit_too pasts pasts' → Begins_turn pasts run world
+    → Begins_turn pasts' run world
+begins-too {run = run} {world = world} (fits, _) begins = record {
+  planned = begins.planned;
+  right = record { fits = fits (engine_in run) world begins.right.fits; shut = begins.right.shut; short = begins.right.short };
+}
+
+ran-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {done : List Forward} {stage : Stage} → Fit_too pasts pasts'
+    → Ran_to pasts run flight done stage → Ran_to pasts' run flight done stage
+ran-too too ran = record {
+  first = ran.first; start = ran.start; runs = ran.runs; agrees = ran.agrees; begins = begins-too too ran.begins;
+  flies = ran.flies; flown = ran.flown; taken = ran.taken;
+}
+
+tried-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} → Fit_too pasts pasts'
+    → Tried_out pasts run flight forks stage → Tried_out pasts' run flight forks stage
+tried-too too ran = record {
+  first = ran.first; start = ran.start; part = ran.part; one = ran.one; asked = ran.asked; agrees = ran.agrees;
+  begins = begins-too too ran.begins; only_part = ran.only_part; flies = ran.flies; goes = ran.goes; idle = ran.idle;
+  tries = ran.tries;
+}
+
+forks-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} {held : Option Order}
+    → Fit_too pasts pasts' → Forks_so stage held pasts run flight forks → Forks_so stage held pasts' run flight forks
+forks-too too tries = record {
+  first = tries.first; start = tries.start; part = tries.part; agrees = tries.agrees; begins = begins-too too tries.begins;
+  only_part = tries.only_part; has_some = tries.has_some; flies = tries.flies; waits = tries.waits;
+}
+
+all-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} → Fit_too pasts pasts'
+    → All_ran pasts run flight forks stage → All_ran pasts' run flight forks stage
+all-too too (inl (nothing_tried, ran)) = inl (nothing_tried, ran-too too ran)
+all-too too (inr (some_tried, ran)) = inr (some_tried, tried-too too ran)
+
+-- With the answer to the first token's `Choose`, some records may get marked.
+pub steps-too : (doing : Doing) {stage : Stage} {held : Option Order} {orders : List Order} {pasts pasts' : Pasts}
+    → Fit_too pasts pasts' → Steps doing Sent.Nothing stage held orders pasts → Steps doing Sent.Nothing stage held orders pasts'
+steps-too (Doing.Rests _) too settled = settled-as (matches-too too) settled
+steps-too (Doing.Layers _ _) too (empty, settled) = (empty, settled-as (matches-too too) settled)
+steps-too (Doing.Turn _ _ _) too (empty, (ran_out, ran, waits)) = (empty, (ran_out, ran-too too ran, waits))
+steps-too (Doing.Tries _ _ _) too (empty, tries) = (empty, forks-too too tries)
+steps-too (Doing.Asks _ _ _ _ _) too (empty, (are, ran)) = (empty, (are, all-too too ran))
+
+plain-unmap : {Good : World → Type 0} {stage next : Stage} {orders : List Order} (slabs : List ℕ) → Plain Good stage orders
+    → give (Order.Unmap slabs) stage ≡ some next → Settled Good next orders
+plain-unmap slabs (now, agrees, last, told, good) given =
+    settled-from (now, neutral-agrees (Order.Unmap slabs) _ given agrees, last, told, good)
+
+-- Some rank had no memory for the slabs, so all give back what they got.
+pub steps-unmap : (doing : Doing) {stage next : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts} (slabs : List ℕ)
+    → Steps doing Sent.Map stage held orders pasts → give (Order.Unmap slabs) stage ≡ some next
+    → Steps doing Sent.Nothing next held orders pasts
+steps-unmap (Doing.Rests _) slabs plain given = plain-unmap slabs plain given
+steps-unmap (Doing.Layers _ _) slabs (empty, plain) given = (empty, plain-unmap slabs plain given)
+steps-unmap (Doing.Turn _ _ _) _ (_, never) _ = absurd never
+steps-unmap (Doing.Tries _ _ _) _ (_, never) _ = absurd never
+steps-unmap (Doing.Asks _ _ _ _ _) _ (_, never) _ = absurd never
+
+-- A pass has its answer. The flight is the same, but for that.
+abbrev pub Heard_one : (flight flight' : Flight) → Type 0
+Heard_one flight flight' =
+    (flight'.at ≡ flight.at + 1) × (flight'.parts ≡ flight.parts) × (flight'.forwards ≡ flight.forwards)
+
+flies-on : {engine : Engine} {parts : List Part} {flight flight' : Flight} {shapes : List Shape} → flight'.parts ≡ flight.parts
+    → flight'.forwards ≡ flight.forwards → Flies engine parts flight shapes → Flies engine parts flight' shapes
+flies-on {engine} {parts} {shapes = shapes} same same_too flies = record {
+  widens = subst (All_widened engine parts) (sym same) flies.widens;
+  shaped = subst (λ rows. Shaped engine rows shapes) (sym same) flies.shaped;
+  count = flies.count ∙ ap length (sym same);
+  all = subst (λ forwards. Once (length shapes) (all_places forwards)) (sym same_too) flies.all;
+  go_on = subst (λ forwards. (at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward → Goes_on shapes forward)
+      (sym same_too) flies.go_on;
+}
+
+pub ran-on : {pasts : Pasts} {run : Running} {flight flight' : Flight} {stage : Stage} → Heard_one flight flight'
+    → Ran_to pasts run flight (take (flight.at + 1) flight.forwards) stage
+    → Ran_to pasts run flight' (take flight'.at flight'.forwards) stage
+ran-on {run = run} {flight} {flight'} (at, same, same_too) ran = record {
+  first = ran.first; start = ran.start; runs = ran.runs; agrees = ran.agrees; begins = ran.begins;
+  flies = (ran.flies.0, flies-on same same_too ran.flies.1);
+  flown = subst (λ rows. Runs_of (engine_in run) rows (take flight'.at flight'.forwards) ran.runs) (sym same)
+      (subst (λ done. Runs_of (engine_in run) flight.parts done ran.runs)
+        (ap (λ at. take at flight.forwards) (sym at) ∙ ap (take flight'.at) (sym same_too)) ran.flown);
+  taken = ran.taken;
+}
+
+pub tried-on : {pasts : Pasts} {run : Running} {flight flight' : Flight} {forks : List Fork} {stage : Stage}
+    → Heard_one flight flight' → Tried_out pasts run flight forks stage → Tried_out pasts run flight' forks stage
+tried-on {run = run} {flight} {flight'} {forks} {stage} (_, same, same_too) ran = record {
+  first = ran.first; start = ran.start; part = ran.part; one = ran.one; asked = ran.asked; agrees = ran.agrees;
+  begins = ran.begins; only_part = ran.only_part; flies = (ran.flies.0, flies-on same same_too ran.flies.1); idle = ran.idle;
+  goes = subst (λ rows. Goes_out (engine_in run) ran.part ran.one (rows_of (engine_in run) (get_or rows 0 nobody))) (sym same) ran.goes;
+  tries = subst (λ rows. Tries ran.start stage (rows_of (engine_in run) (get_or rows 0 nobody)) (fork_rows forks) (said_of forks)
+      ran.asked) (sym same) ran.tries;
+}
+
+-- No pass is left.
+pub ran-all : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage} → flight.at ≡ length flight.forwards
+    → Ran_to pasts run flight (take flight.at flight.forwards) stage → Ran_to pasts run flight flight.forwards stage
+ran-all {pasts} {run} {flight} {stage} all ran =
+    subst (λ done. Ran_to pasts run flight done stage) (ap (λ at. take at flight.forwards) all ∙ take-all flight.forwards) ran
+  where
+    take-all : {A : Type 0} (all : List A) → take (length all) all ≡ all
+    take-all [] = refl
+    take-all (one ∷ rest) = ap (one ∷◌) (take-all rest)
