@@ -565,14 +565,14 @@ impl PagedPrefill {
             }
         }
 
-        // Layer 19 exit: compress Chunk 0 L20 KV, then free `attn_c1` (`16.06 MiB`) immediately!
+        // Layer 19 exit: compress Chunk 0 L20 KV (`attn_c1` stays alive until `on.stream.finish()` on return
+        // so queued Layer 19 Chunk 1 Attention never sees freed `found`/`chosen` buffers!).
         {
             let weights = resident.weights();
             states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
             on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows0 * HIDDEN)?.of()?)?;
             attention.compress(on, 0..rows0, Form::Many, weights, slots, pass0, rows)?;
         }
-        drop(attn_c1);
 
         // Move Chunk 1's `sp_own` from the peer half into `sp_own` ONCE (`320 MiB` D2D = `~1.1 ms`).
         {
