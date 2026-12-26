@@ -160,14 +160,26 @@ impl Rollout {
         Ok(())
     }
 
-    /// Everything after the body.
+    /// Everything after the body (with tree twin continuations enabled — TP4 default).
     pub fn run<E>(
         &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
     ) -> Result<()> {
+        self.run_with_twins(on, weights, head, rows, batch, shape, true)
+    }
+
+    /// Everything after the body, optionally omitting unused `shape.after()` twin continuations
+    /// (`allow_twins = false`) on linear single-stream decode so steps `at == 1..=2` launch
+    /// single-slot `best1_int8` instead of `best2_int8` and halve `gather_small` payloads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_with_twins<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
+        allow_twins: bool,
+    ) -> Result<()> {
         let Shape { drafts, depth } = shape;
+        let after = shape.after_for(allow_twins);
         self.multiply(on, weights, head, &rows.input, drafts * depth)?;
         for at in 0..depth {
-            let twins = 0 < at && at <= shape.after();
+            let twins = 0 < at && at <= after;
             if twins && at == 1 {
                 self.start_twin(on, batch)?;
             }

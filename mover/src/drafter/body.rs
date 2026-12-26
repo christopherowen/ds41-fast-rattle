@@ -17,7 +17,7 @@ use crate::layers::{EPSILON, Rows};
 use crate::long::experts::{PICKED, Pairs};
 use crate::memory::{Buffer, Fixed, Read};
 use crate::model::{HIDDEN, INNER, RANKS, SCALED};
-use crate::ring::{DraftMixing, Sent, Then, Way};
+use crate::ring::{DraftMixing, Mixing, Sent, Then, Way};
 use crate::slots::Slots;
 use crate::weights::{DraftLayer, Mix, Weights};
 use std::mem::swap;
@@ -164,6 +164,15 @@ pub struct Body {
     /// The positions of the guesses that the last layer makes, if it makes fewer. The original keeps them in
     /// `d_dspark_seed_pos`.
     kept_positions: Buffer<i32>,
+}
+
+/// Whether TP2/TP3 drafter interior halves (`!is_once && Next::Half`) fuse collective sum + mHC
+/// post-update + RMSNorm + FP8 quant via world-aware `ring.sum_and_mix` (`DS41_DSPARK_FUSED_MHC=1`).
+fn dspark_fused_mhc_enabled() -> bool {
+    !matches!(
+        std::env::var("DS41_DSPARK_FUSED_MHC").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
 }
 
 impl Body {
@@ -365,8 +374,34 @@ impl Body {
         &mut self, on: On<'_>, rows: &mut Rows, half: Half<'_>, world_size: usize, way: Option<Way>, beside: bool,
         is_once: bool, next: Next<'_>,
     ) -> Result<()> {
+        // On TP2/TP3 (`world_size in 2..=3`), the 4 interior MTP halves (`!is_once`, `Next::Half`)
+        // run world-aware fused PDL `ring.sum_and_mix` (`end_floats_in_10_early` / `end_quarters_in_10_early`)
+        // directly on the placed RDMA TX/RX slabs, eliminating 4 `take_sum` launches + 4 `rows.output`
+        // HBM round-trips + 4 separate `update_draft_streams` launches per draft step (0-ULP identical).
+        if world_size > 1 && world_size != RANKS && !is_once && half.all() <= DIRECT && dspark_fused_mhc_enabled() {
+            if let (Some(way), Next::Half(norm)) = (way, next) {
+                let (On { stream, ring, .. }, count) = (on, half.rows());
+                if beside {
+                    stream.wait_for(&self.mixes[1])?;
+                }
+                let mixing = Mixing {
+                    streams: stream.read(&rows.streams, ..count * 4 * HIDDEN)?,
+                    shares: stream.read(&rows.shares, ..count * 4)?,
+                    crossed: stream.read(&rows.crossed, ..count * 16)?,
+                    weighed: stream.read(&rows.next_weighed, ..count * 4)?,
+                    norm: stream.read(norm, ..)?,
+                    next: stream.write(&mut rows.next, ..count * 4 * HIDDEN)?,
+                    scale: stream.write(&mut rows.scale, ..count)?,
+                    input: stream.write(&mut rows.input, ..count * HIDDEN)?,
+                    codes: stream.write(&mut rows.codes, ..count * HIDDEN)?,
+                    scales: stream.write(&mut rows.scales, ..count * HIDDEN / SCALED)?,
+                    scratch: stream.write(&mut rows.scratch, ..)?,
+                };
+                return ring.sum_and_mix(stream, Sent::placed(way), mixing);
+            }
+        }
         // Only TP4 uses the 4-rank `wait_for_draft`/`sum_and_mix_draft` ring kernels.
-        // TP1/TP2/TP3 reduce via `Sent::placed(way).sum` (-> `take_sum_tp2` / `take_sum_tp3`) + `update_draft_streams`.
+        // Remaining TP1–TP3 halves (`is_once` or `Next::Heads`) reduce via `Sent::placed(way).sum` + `update_draft_streams`.
         if half.all() > DIRECT || world_size != RANKS {
             return self.go_on_alone(on, rows, half, world_size, way, beside, is_once, next);
         }
