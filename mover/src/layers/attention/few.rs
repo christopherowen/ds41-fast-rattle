@@ -328,7 +328,7 @@ impl Attention {
         let shares_mixes_tp2 = sharded_tp2 && m <= SHARES_MIXES && tp2_shard_mhc_enabled();
         if sharded_tp2 {
             // Opt-in TP2 (`DS41_TP2_SHARD_QKV=1`) 0-ULP sharded QKV (640 Q + 256 KV per rank, halving QKV
-            // weight bandwidth across all 40 layers = ~367 MB/step/rank saved) + optional piggybacked 5+5
+            // saves 896 * 5120 * 40 = 183.5 MB/step/rank of FP8 weights) + optional piggybacked 5+5
             // sharded mHC (`m <= 8`, ~39 MB/step/rank saved) over the TP2 Direct-MR RoCE ring, prefetching
             // `wq_b` during the wait and running fused PDL `norm_projections_tp2_early` directly from the slab.
             if shares_mixes_tp2 {
