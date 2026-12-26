@@ -64,6 +64,10 @@ answer it does need, such as `Run`, `Draft` or `Choose` (`Row` in `orders`). The
 once, with the answer of the last one. That saves the way to the mover and to all ranks and back for each of the others.
 ds41-fast does this for one pair: what is cut goes along with the next draft (`DS41_CTRL_COALESCE_TRUNC`).
 
+| Kind | Order | Words | Answer |
+| :--- | :--- | :--- | :--- |
+| 57 | `Row` | how many orders, and for each its kind, how many words it has, and these | that to the last one |
+
 - `Load`, `Map`, `Unmap`, `Warm`, `Look` and `Stop` always go alone. A rank may have no memory for a `Map` or a `Look`, `Warm`
   says how long it took, and the others change what a rank may still do at all.
 - A row has at most 64 orders. They have fewer than 65,536 words together, not counting the pass at its end. A long row would

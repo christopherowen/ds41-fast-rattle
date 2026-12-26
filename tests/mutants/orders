@@ -194,9 +194,9 @@ experts.push(expert_of(word % 65_536));
 =>
         seen: read_list(second),
 ----
-if is_one { (2 * all, goes_on(*count, others.as_slice())) }
+if is_one { (2 * all, goes_on(count, others.as_slice())) }
 =>
-if is_one { (all, goes_on(*count, others.as_slice())) }
+if is_one { (all, goes_on(count, others.as_slice())) }
 ----
 next.len() == more
 =>

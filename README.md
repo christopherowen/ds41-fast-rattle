@@ -6,8 +6,11 @@ function states what it does, and the build fails unless a proof shows that it d
 
 **It runs on four Sparks at a switch, with the real weights, since 25 December 2026**: chats, completions and
 `/v1/responses`, with the engine's drafts. At temperature 0 [it gives the same answers as ds41-fast](#on-four-sparks), and both
-have the same numbers after each layer. It is slower than ds41-fast so far. What isn't there: the engine's trees of drafts.
-Pictures, answers that follow a JSON schema, and a ring of cables, have only run with stand-ins for the GPUs.
+have the same numbers after each layer. It was slower than ds41-fast there.
+
+Much has come since, and has only run with stand-ins for the GPUs: pictures, answers that follow a JSON schema, a ring of
+cables, branches that try other tokens beside the drafts, drafts from the tables of all requests, orders over the network
+cards, threads that read the requests, and [several orders in one message](docs/engine.md#several-orders-in-one-message).
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
@@ -16,7 +19,7 @@ the rows out, is refused by the kernel's contract now. 27 of the 1,255 contracts
 the GPU knows it, and they give the reason. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
-**Two changes haven't run on Sparks yet:** these contracts, and the machine code of all kernels. NVIDIA's optimizer makes it
+**Two changes to the kernels haven't run on Sparks yet either:** these contracts, and the machine code of all kernels. NVIDIA's optimizer makes it
 now, and LLVM's did before. What the sections below say of Sparks and GPUs is about the code before both.
 
 What there is:
@@ -288,6 +291,9 @@ This run found a fault in the engine loop before, in 1 of its schedules. If a re
 because its picture had no memory, the others weren't begun again, and the engine stopped. So in every sixteenth schedule
 all prompts have pictures now, and few of these fit. Of 480 such schedules, the loop from before stopped in 2, and the one
 of today in none.
+
+Since then the loop sends orders that need no answer [in one message with the next one](docs/engine.md#several-orders-in-one-message).
+In 300 more schedules it sent 131,069 such messages, the longest with 52 orders, and each request got the right tokens.
 
 The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 240 schedules
 of 40 requests. In some of them there was nothing of that kind to break.
