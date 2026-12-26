@@ -39,8 +39,8 @@ use mover_paging::budget::{
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
 use mover_paging::prefill_reads::{
-    GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only, speculative_layers,
-    stage_misses,
+    GUESS_ROWS, PrefillRoutes, guess_retained_with_budget, promotion_split, resume_after_hit, routed_only,
+    speculative_layers, stage_misses, staging_order,
 };
 use mover_paging::read_prefix::{
     ReadPrefix, UP_SLOTS, UpSlots, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip,
@@ -3351,6 +3351,8 @@ pub(super) struct Paged {
 
 enum PrefillSubset {
     Hot,
+    /// Resident and already-staged experts from the first encoder chunk.
+    Ready,
     Staged(usize),
     Promoted(usize),
 }
@@ -3377,6 +3379,7 @@ impl Paged {
         self.timeline.mark(stream, layer, "up_setup");
         let (cold, staged, offset) = match subset {
             PrefillSubset::Hot => (false, false, 0),
+            PrefillSubset::Ready => (false, true, 0),
             PrefillSubset::Staged(hot_n) => (true, true, hot_n),
             PrefillSubset::Promoted(hot_n) => (true, false, hot_n),
         };
@@ -3414,6 +3417,10 @@ impl Paged {
                 let mut dst = host.rewrite(stream, desc.clone())?;
                 if cold {
                     fill_tma_descs_subset(tile_desc, inner, addrs, cold_mask, &mut dst)?;
+                } else if staged {
+                    // This is a transient merged table. Never put its addresses
+                    // in the persistent per-layer resident descriptor cache.
+                    fill_tma_descs_subset(tile_desc, inner, addrs, &[true; EXPERTS], &mut dst)?;
                 } else if let Some(cache) = self.tma_cache.get_mut(layer) {
                     fill_tma_descs_cached(tile_desc, inner, addrs, &mut cache[plane], &mut dst)?;
                 } else {
@@ -5117,9 +5124,8 @@ impl Experts<Paged> {
                     //    `PrefillUring` cold NVMe reads hide behind GPU compute!
                     // 2. Consume background `DS41_PREFILL_STREAM=1` zero-alloc `HostNumaVmm` bank
                     //    (in 2-bank mode `take_layer` immediately kicks `L+1` into `spare_bank`).
-                    // 3. Upload ONLY `cold_ids` straight from `HostNumaVmm` into `staging` merged
-                    //    with `resident_layers[layer]` (`src_is_vmm = bank_is_vmm` ALWAYS — ZERO
-                    //    `stage_extra_ids` NVMe victim re-reads!).
+                    // 3. Upload in bank order. Paired chunks can retain additional
+                    //    prefix reads without changing the exact routing or seed counts.
                     // 4. Launch COLD-only W1+W3 TMA + ONE single `down_1152` W2, and defer
                     //    `DS41_TP2_PREFILL_SEED=1` GPU-to-GPU D2D until the next layer overwrites
                     //    `staging` (or layer `LAYERS - 1`) so Chunk 1 reuses all 384 experts!
@@ -5148,9 +5154,39 @@ impl Experts<Paged> {
                         self.few.atomic_stats.staged_hits.fetch_add(
                             (cold_ids.len() - missing_cold.len()) as u32, Ordering::Relaxed,
                         );
+                        if let Some(rank) = self.few.prefill_stream.as_ref().and_then(|pf| pf.trace_rank) {
+                            eprintln!(
+                                "TP2_PREFILL_REUSE rank={rank} layer={layer} staged={start_slot} hits={} delta={}",
+                                cold_ids.len() - missing_cold.len(),
+                                missing_cold.len(),
+                            );
+                        }
                         let mut nvme_us = 0u64;
                         let mut put_us = 0u64;
                         if !missing_cold.is_empty() {
+                            // A paired second chunk can launch all of its ready
+                            // experts while the CPU fetches the exact delta.
+                            let split = if can_split && self.few.paired_prefill && !loan_active {
+                                let mut mask = [false; EXPERTS];
+                                for &eid in &missing_cold {
+                                    mask[eid as usize] = true;
+                                }
+                                let ready = self.few.launch_prefill_subset(
+                                    on,
+                                    p,
+                                    rows,
+                                    experts,
+                                    layer,
+                                    count,
+                                    &active,
+                                    &active_counts,
+                                    &mask,
+                                    PrefillSubset::Ready,
+                                )?;
+                                Some((mask, ready))
+                            } else {
+                                None
+                            };
                             let t_nvme = Instant::now();
                             let loaded = self.few.pool.read_uncached_many(layer, &missing_cold)?;
                             nvme_us = t_nvme.elapsed().as_micros() as u64;
@@ -5182,6 +5218,24 @@ impl Experts<Paged> {
                             put_us = t_put.elapsed().as_micros() as u64;
                             self.few.timeline.mark(stream, layer, "upload");
                             pending_upload = Some((None, extra_map));
+                            if let Some((mask, ready)) = split {
+                                if let Err(err) = self.few.launch_prefill_subset(
+                                    on,
+                                    p,
+                                    rows,
+                                    experts,
+                                    layer,
+                                    count,
+                                    &active,
+                                    &active_counts,
+                                    &mask,
+                                    PrefillSubset::Staged(ready),
+                                ) {
+                                    let _ = stream.finish();
+                                    return Err(err);
+                                }
+                                hot_first_w1w3_done = true;
+                            }
                             if let Some(cache) = &mut self.few.staged_cache {
                                 for (off, &eid) in missing_cold.iter().enumerate() {
                                     cache.slot_of[eid as usize] = start_slot + off;
@@ -5319,10 +5373,56 @@ impl Experts<Paged> {
                         let t_put = Instant::now();
                         let bank_vmm = streamed_bank.as_ref().map_or([false; 3], PrefillStreamBank::vmm_planes);
                         if layer < self.few.resident_layers.len() {
+                            // Adjacent source and destination slots become one DMA.
+                            // Preserve unused reads for a paired second chunk if the
+                            // physical capacity covers every possible cold expert.
+                            let upload = if streamed_bank.is_some() && self.few.tp2_prefill {
+                                check!(
+                                    cold_ids
+                                        .iter()
+                                        .all(|&id| (id as usize) < EXPERTS && stream_pos[id as usize] != usize::MAX),
+                                    "missing exact expert in prefill bank"
+                                );
+                                if self.few.paired_prefill
+                                    && layer < mover_paging::ENCODER_LAYERS
+                                    && let Some(shared) = &self.few.shared
+                                {
+                                    let guard =
+                                        shared.lock().map_err(|_| Error::new("paired prefill lock poisoned"))?;
+                                    let capacity = self.few.matrices[0].raw_device_ptrs().2;
+                                    staging_order(&cold_ids, &stream_pos, Some(capacity), |id| {
+                                        guard.offload.is_resident(layer, id)
+                                    })
+                                } else {
+                                    staging_order(&cold_ids, &stream_pos, None, |_| false)
+                                }
+                            } else {
+                                cold_ids.clone()
+                            };
+                            if streamed_bank.is_some()
+                                && let Some(rank) = self.few.prefill_stream.as_ref().and_then(|pf| pf.trace_rank)
+                            {
+                                let runs = |ids: &[u32]| {
+                                    usize::from(!ids.is_empty())
+                                        + ids
+                                            .windows(2)
+                                            .filter(|pair| {
+                                                stream_pos[pair[0] as usize].checked_add(1)
+                                                    != Some(stream_pos[pair[1] as usize])
+                                            })
+                                            .count()
+                                };
+                                eprintln!(
+                                    "TP2_PREFILL_UPLOAD rank={rank} layer={layer} exact={} staged={} original_runs={} runs={}",
+                                    cold_ids.len(),
+                                    upload.len(),
+                                    runs(&cold_ids),
+                                    runs(&upload),
+                                );
+                            }
                             let upload_res: Result<()> = (|| {
                                 for plane in 0..3 {
-                                    let cold_iter =
-                                        cold_ids.iter().copied().map(|eid| (eid, cold_slice(plane, eid)));
+                                    let cold_iter = upload.iter().copied().map(|eid| (eid, cold_slice(plane, eid)));
                                     self.few.matrices[plane].put_merged_with_resident_on_stream(
                                         stream,
                                         &self.few.resident_layers[layer][plane],
@@ -5343,13 +5443,13 @@ impl Experts<Paged> {
                             self.few.timeline.mark(stream, layer, "upload");
                             pending_upload = Some((streamed_bank, fallback_batch));
                             let mut cold_staging_slot = [usize::MAX; EXPERTS];
-                            for (slot_idx, &eid) in cold_ids.iter().enumerate() {
+                            for (slot_idx, &eid) in upload.iter().enumerate() {
                                 cold_staging_slot[eid as usize] = slot_idx;
                             }
                             self.few.staged_cache = Some(StagedLayerCache {
                                 layer,
                                 slot_of: cold_staging_slot,
-                                used_slots: cold_ids.len(),
+                                used_slots: upload.len(),
                             });
                             if !cold_ids.is_empty() && self.few.shared.is_some() && prefill_seed_enabled_env() {
                                 let mut max_seed = prefill_seed_max_env();

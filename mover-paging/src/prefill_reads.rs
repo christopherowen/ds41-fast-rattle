@@ -18,6 +18,39 @@ pub const fn stage_misses(tp2_prefill: bool, paired: bool, layer: usize, kept: u
     routed_only(tp2_prefill, kept) || (tp2_prefill && paired && layer < crate::ENCODER_LAYERS)
 }
 
+/// Only the upload and the physical slot map use this order. Keep CSR, seed
+/// frequencies, replacement choices and statistics in the exact route order.
+/// If both chunks share the layer, an unused prefix read can serve the second
+/// chunk too, provided the staging allocation fits *all* possible misses.
+pub fn staging_order(
+    exact: &[u32],
+    position: &[usize; EXPERTS],
+    paired_capacity: Option<usize>,
+    resident: impl Fn(u16) -> bool,
+) -> Vec<u32> {
+    let mut upload = exact.to_vec();
+    if let Some(cap) = paired_capacity {
+        let mut eligible = [false; EXPERTS];
+        let mut possible = 0;
+        for (i, flag) in eligible.iter_mut().enumerate() {
+            *flag = !resident(i as u16);
+            possible += usize::from(*flag);
+        }
+        if possible <= cap {
+            for &eid in exact {
+                eligible[eid as usize] = false;
+            }
+            for (i, &at) in position.iter().enumerate() {
+                if at != usize::MAX && eligible[i] {
+                    upload.push(i as u32);
+                }
+            }
+        }
+    }
+    upload.sort_unstable_by_key(|&eid| position[eid as usize]);
+    upload
+}
+
 /// CED only shrinks the retained rows. A shortened tail must not inherit the
 /// speculation policy of the original 16K chunk.
 pub fn speculative_layers(tp2_prefill: bool, kept: impl Iterator<Item = usize>) -> usize {
@@ -230,6 +263,46 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_dma_order_preserves_every_exact_id_and_excludes_residents() {
+        let mut at = [usize::MAX; EXPERTS];
+        for (index, id) in [7, 5, 4, 3, 2].into_iter().enumerate() {
+            at[id] = index;
+        }
+        let routed = [2, 4, 7];
+        let resident = |eid: u16| ![2, 4, 5, 7, 9].contains(&eid);
+        assert_eq!(staging_order(&routed, &at, None, resident), [7, 4, 2]);
+        // A slot for a future miss (9) must remain available on small pools.
+        assert_eq!(staging_order(&routed, &at, Some(4), resident), [7, 4, 2]);
+        assert_eq!(staging_order(&routed, &at, Some(5), resident), [7, 5, 4, 2]);
+    }
+
+    #[test]
+    fn any_second_chunk_can_append_after_a_paired_bank() {
+        for cold in 1..=EXPERTS {
+            let mut at = [usize::MAX; EXPERTS];
+            let mut routed = Vec::new();
+            for i in (0..cold).rev() {
+                if i % 3 != 0 {
+                    routed.push(i as u32);
+                }
+                if i % 3 != 0 || i % 2 == 0 {
+                    at[i] = (i * 17) % EXPERTS;
+                }
+            }
+            let upload = staging_order(&routed, &at, Some(cold), |i| i as usize >= cold);
+            assert!(upload.windows(2).all(|p| at[p[0] as usize] < at[p[1] as usize]));
+            let mut used = [false; EXPERTS];
+            for &id in &upload {
+                assert!(!std::mem::replace(&mut used[id as usize], true));
+            }
+            assert!(routed.iter().all(|&id| used[id as usize]));
+            let delta = used[..cold].iter().filter(|&&b| !b).count();
+            assert_eq!(upload.len() + delta, cold);
+            assert!(!used[cold..].iter().any(|&b| b));
+        }
+    }
 
     #[test]
     fn only_issued_routes_present_in_the_final_mask_count_as_useful() {
