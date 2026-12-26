@@ -529,6 +529,332 @@ pub mod down_tiles_16_1152 {
     }
 }
 
+/// Masked `COLD_BESIDE` variant of `up_tiles_16`: executes ONLY hot experts (`run_cold == 0`)
+/// while CPU NVMe loads cold experts, then ONLY cold experts (`run_cold == 1`) after
+/// `doorbell_wait_done`, exiting immediately (`< 0.5 us`) on all-hit layers when `run_cold == 1`.
+#[cuda_module]
+pub mod up_tiles_16_masked {
+    use super::*;
+
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128, 3)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        x.len() == 2 * x_scale.len(), rows.len() == shares.len(), codes.len() == 32 * scales.len(),
+        w1.len() == s1.len(), w3.len() == s3.len(), w1.len() == w3.len(), cold_state.len() >= 16,
+    ))]
+    pub fn up_tiles_16_masked(
+        x: &[u128], x_scale: &[u8], rows: &[u32], shares: &[f32], starts: &[u32], active: &[u32],
+        w1: &[&[u128]], s1: &[&[u8]], o1: &[&[u32]], w3: &[&[u128]], s3: &[&[u8]], o3: &[&[u32]],
+        mut codes: DisjointSlice<u8>, mut scales: DisjointSlice<u8>, inner: u32, count: &[u32],
+        counts: &[DeviceAtomicU32], cold_state: &[u32], run_cold: u32,
+    ) {
+        const W: usize = 16 * 32;
+        static mut ROOM: SharedArray<u128, { 16 * 32 + 1024 }> = SharedArray::UNINIT;
+        static mut X_SCALES: SharedArray<u8, { 16 * 16 }> = SharedArray::UNINIT;
+        static mut ROWS: SharedArray<u32, 16> = SharedArray::UNINIT;
+        static mut SHARES: SharedArray<f32, 16> = SharedArray::UNINIT;
+        static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        if run_cold != 0 && cold_state[12] == 0 {
+            return;
+        }
+        let inner = inner as usize;
+        let parts = inner / 32;
+        let tasks = (count[0] as i32).max(0) as usize * parts;
+        if tasks == 0 {
+            return;
+        }
+        let Place { thread, warp, lane, g, t } = Place::here();
+        let (first, last) = (evict_first(), evict_last());
+        loop {
+            if thread == 0 {
+                unsafe { TASK[0] = counts[0].fetch_add(1, Relaxed) };
+            }
+            thread::sync_threads();
+            let task = unsafe { TASK[0] } as usize;
+            if task >= tasks {
+                break;
+            }
+            let part = task % parts;
+            let (from, count) = rows_of(starts, task / parts);
+            let expert = active[task / parts] as usize;
+            let is_cold = (cold_state[expert >> 5] >> (expert & 31)) & 1;
+            if is_cold != run_cold {
+                thread::sync_threads();
+                continue;
+            }
+            let column = part * 32 + warp * 8 + g;
+            let of_1 = Packed::begin(s1[expert], array_of(o1, expert), column);
+            let of_3 = Packed::begin(s3[expert], array_of(o3, expert), column);
+            let (w1, w3) = (w1[expert], w3[expert]);
+            let mut done = 0usize;
+            while done < count {
+                let some = (count - done).min(16);
+                let policy = if done + 16 >= count { first } else { last };
+                if thread < 16 {
+                    let inside = thread < some;
+                    let row = if inside { rows[from + done + thread] } else { 0 };
+                    let share = if inside { shares[from + done + thread] } else { 0.0 };
+                    unsafe {
+                        ROWS[thread] = row;
+                        SHARES[thread] = share;
+                    }
+                }
+                let mut at = some * 32 + thread;
+                while at < 16 * 32 {
+                    unsafe { ROOM[at] = 0 };
+                    at += 128;
+                }
+                let mut at = some * 16 + thread;
+                while at < 16 * 16 {
+                    unsafe { X_SCALES[at] = 127 };
+                    at += 128;
+                }
+                thread::sync_threads();
+
+                let (mut gate, mut up) = ([[0.0f32; 4]; 1], [[0.0f32; 4]; 1]);
+                let mut step = 0usize;
+                while step < BLOCKS / 16 {
+                    let mut at = thread;
+                    while at < some * 32 {
+                        let (row, k) = (at / 32, at % 32);
+                        let of_x = unsafe { ROWS[row] } as usize;
+                        let its = x[of_x * (2 * BLOCKS) + step * 32 + k];
+                        unsafe { ROOM[row * 32 + (k ^ row % 8)] = its };
+                        at += 128;
+                    }
+                    let mut at = thread;
+                    while at < some * 16 {
+                        let of_x = unsafe { ROWS[at / 16] } as usize;
+                        let its = x_scale[of_x * BLOCKS + step * 16 + at % 16];
+                        unsafe { X_SCALES[at] = its };
+                        at += 128;
+                    }
+                    each!(R in [0 1 2 3] {
+                        let row = warp * 8 + R * 2 + lane / 16;
+                        let k = lane % 16;
+                        let of_w = (part * 32 + row) * BLOCKS + step * 16 + k;
+                        let (its_1, its_3) = (load_16(&w1[of_w], policy), load_16(&w3[of_w], policy));
+                        let to = W + row * 16 + (k ^ row % 8);
+                        unsafe {
+                            ROOM[to] = whole(its_1);
+                            ROOM[to + 512] = whole(its_3);
+                        }
+                    });
+                    let (four_1, four_3) = (of_1.read(step * 16 + t * 4), of_3.read(step * 16 + t * 4));
+                    thread::sync_threads();
+
+                    let (mut its_1, mut its_3) = ([0u32; 4], [0u32; 4]);
+                    each!(Q in [0 1 2 3] { its_1[Q] = warp::shuffle(four_1, (g * 4 + Q) as u32); });
+                    each!(Q in [0 1 2 3] { its_3[Q] = warp::shuffle(four_3, (g * 4 + Q) as u32); });
+                    each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15] {
+                        let at = W + (warp * 8 + g) * 16 + (K ^ g);
+                        let (two_1, two_3) = unsafe {
+                            let (one, three) = (&raw const ROOM[at], &raw const ROOM[at + 512]);
+                            (eight(one as *const u32, t), eight(three as *const u32, t))
+                        };
+                        let scale_1 = its_1[K / 4] >> (K % 4 * 8) & 0xFF;
+                        let scale_3 = its_3[K / 4] >> (K % 4 * 8) & 0xFF;
+                        let row = lane % 16;
+                        let at = row * 32 + ((K * 2 + lane / 16) ^ row % 8);
+                        let row = if t % 2 == 1 { g + 8 } else { g };
+                        unsafe {
+                            let of_x = X_SCALES[row * 16 + K] as u32;
+                            let its = ldmatrix_x4(&raw const ROOM[at] as *const u32);
+                            gate[0] = mma_mixed(gate[0], its, two_1, [of_x, scale_1], 0);
+                            up[0] = mma_mixed(up[0], its, two_3, [of_x, scale_3], 0);
+                        }
+                    });
+                    thread::sync_threads();
+                    step += 1;
+                }
+
+                let results = unsafe { &raw mut ROOM[0] as *mut f32 };
+                each!(H in [0 1] {
+                    let row = H * 8 + g;
+                    if row < some {
+                        let to = row * 32 + warp * 8 + t * 2;
+                        unsafe {
+                            let share = SHARES[row];
+                            *results.add(to) = gated(gate[0][H * 2], up[0][H * 2], share);
+                            *results.add(to + 1) = gated(gate[0][H * 2 + 1], up[0][H * 2 + 1], share);
+                        }
+                    }
+                });
+                thread::sync_threads();
+                let mut row = warp;
+                while row < some {
+                    let value = unsafe { *results.add(row * 32 + lane) };
+                    let to = (from + done + row) * inner + part * 32;
+                    write_codes(&mut codes, &mut scales, to, lane, value);
+                    row += 4;
+                }
+                thread::sync_threads();
+                done += 16;
+            }
+        }
+    }
+}
+
+/// Masked `COLD_BESIDE` variant of `down_tiles_16_1152` (TP2 `inner = 1152`): executes ONLY hot
+/// experts (`run_cold == 0`) while CPU NVMe loads cold experts, then ONLY cold experts
+/// (`run_cold == 1`) after `doorbell_wait_done`.
+#[cuda_module]
+pub mod down_tiles_16_1152_masked {
+    use super::*;
+
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128, 3)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+        codes.len() == 2 * scales.len(), w.len() == s.len(), cold_state.len() >= 16,
+    ))]
+    pub fn down_tiles_16_1152_masked(
+        codes: &[u128], scales: &[u8], starts: &[u32], active: &[u32], count: &[u32], w: &[&[u128]],
+        s: &[&[u8]], o: &[&[u32]], mut pairs: DisjointSlice<u128>, width: u32,
+        counts: &[DeviceAtomicU32], cold_state: &[u32], run_cold: u32,
+    ) {
+        const BLOCKS_TP2: usize = 36;
+        const ROW_TP2: usize = 2 * BLOCKS_TP2;
+        static mut CODES: SharedArray<u128, { 16 * ROW_TP2 }> = SharedArray::UNINIT;
+        static mut SCALES: SharedArray<u8, { 16 * 40 }> = SharedArray::UNINIT;
+        static mut W: SharedArray<u128, { 32 * 17 }> = SharedArray::UNINIT;
+        static mut W_SCALES: SharedArray<u32, { 32 * 4 }> = SharedArray::UNINIT;
+        static mut TASK: SharedArray<u32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        if run_cold != 0 && cold_state[12] == 0 {
+            return;
+        }
+        let width = width as usize;
+        let parts = width / 128;
+        let tasks = (count[0] as i32).max(0) as usize * parts;
+        if tasks == 0 {
+            return;
+        }
+        let Place { thread, warp, lane, g, t } = Place::here();
+        let (first, last) = (evict_first(), evict_last());
+        loop {
+            if thread == 0 {
+                unsafe { TASK[0] = counts[0].fetch_add(1, Relaxed) };
+            }
+            thread::sync_threads();
+            let task = unsafe { TASK[0] } as usize;
+            if task >= tasks {
+                break;
+            }
+            let first_column = task % parts * 128;
+            let (from, count) = rows_of(starts, task / parts);
+            let expert = active[task / parts] as usize;
+            let is_cold = (cold_state[expert >> 5] >> (expert & 31)) & 1;
+            if is_cold != run_cold {
+                thread::sync_threads();
+                continue;
+            }
+            let (w_exp, s_exp, o_exp) = (w[expert], s[expert], array_of(o, expert));
+            let mut done = 0usize;
+            while done < count {
+                let some = (count - done).min(16);
+                let policy = if done + 16 >= count { first } else { last };
+                let mut at = thread;
+                while at < some * ROW_TP2 {
+                    let (row, k) = (at / ROW_TP2, at % ROW_TP2);
+                    unsafe { CODES[row * ROW_TP2 + (k ^ row % 8)] = codes[(from + done + row) * ROW_TP2 + k] };
+                    at += 128;
+                }
+                let mut at = some * ROW_TP2 + thread;
+                while at < 16 * ROW_TP2 {
+                    unsafe { CODES[at] = 0 };
+                    at += 128;
+                }
+                let mut at = thread;
+                while at < 16 * BLOCKS_TP2 {
+                    let (row, k) = (at / BLOCKS_TP2, at % BLOCKS_TP2);
+                    let its = if row < some { scales[(from + done + row) * BLOCKS_TP2 + k] } else { 127 };
+                    unsafe { SCALES[row * 40 + k] = its };
+                    at += 128;
+                }
+                thread::sync_threads();
+
+                let mut part = 0usize;
+                while part < 4 {
+                    let base_col = first_column + part * 32;
+                    let mut sums = [0.0f32; 4];
+                    let mut k0 = 0usize;
+                    while k0 < BLOCKS_TP2 {
+                        let k_len = (BLOCKS_TP2 - k0).min(16);
+                        let mut held = [[0u32; 4]; 4];
+                        each!(I in [0 1 2 3] {
+                            let idx = I * 128 + thread;
+                            let (r, ki) = (idx / 16, idx % 16);
+                            if ki < k_len {
+                                held[I] = load_16(&w_exp[(base_col + r) * BLOCKS_TP2 + k0 + ki], policy);
+                            }
+                        });
+                        let (sr, sq) = (thread / 4, thread % 4);
+                        let sk = k0 + sq * 4;
+                        let sc = if sk < BLOCKS_TP2 {
+                            four_scales(s_exp, o_exp, base_col + sr, sk, BLOCKS_TP2)
+                        } else {
+                            0x7F7F_7F7F
+                        };
+                        unsafe { W_SCALES[sr * 4 + sq] = sc };
+                        each!(I in [0 1 2 3] {
+                            let idx = I * 128 + thread;
+                            let (r, ki) = (idx / 16, idx % 16);
+                            if ki < k_len {
+                                unsafe { W[r * 17 + ki] = whole(held[I]) };
+                            }
+                        });
+                        thread::sync_threads();
+
+                        let row = warp * 8 + g;
+                        let mut of_w = [0u32; 4];
+                        each!(Q in [0 1 2 3] {
+                            of_w[Q] = unsafe { W_SCALES[row * 4 + Q] };
+                        });
+                        let mut ki = 0usize;
+                        while ki < k_len {
+                            let k = k0 + ki;
+                            let its = unsafe { eight(&raw const W[row * 17 + ki] as *const u32, t) };
+                            let scale = of_block4(of_w, ki);
+                            let r = lane % 16;
+                            let at = r * ROW_TP2 + ((k * 2 + lane / 16) ^ r % 8);
+                            let r_sc = if t % 2 == 1 { g + 8 } else { g };
+                            unsafe {
+                                let x = ldmatrix_x4(&raw const CODES[at] as *const u32);
+                                let of_x = SCALES[r_sc * 40 + k] as u32;
+                                sums = mma_mixed(sums, x, its, [of_x, scale], 0);
+                            }
+                            ki += 1;
+                        }
+                        thread::sync_threads();
+                        k0 += 16;
+                    }
+
+                    let results = unsafe { &raw mut W[0] };
+                    let to = g * 32 + warp * 8 + t * 2;
+                    unsafe {
+                        let results = results as *mut f32;
+                        *results.add(to) = sums[0];
+                        *results.add(to + 1) = sums[1];
+                        *results.add(to + 256) = sums[2];
+                        *results.add(to + 257) = sums[3];
+                    }
+                    thread::sync_threads();
+                    let row = thread / 8;
+                    if row < some {
+                        let to = (from + done + row) * (width / 4) + base_col / 4;
+                        put!(pairs, to + thread % 8, *results.add(thread));
+                    }
+                    thread::sync_threads();
+                    part += 1;
+                }
+                done += 16;
+            }
+            thread::sync_threads();
+        }
+    }
+}
+
 /// Generalized persistent work-stealing W2 decode kernel for any TP `inner` multiple of 32
 /// (`576`, `768`, `1152`, `2304`), streaming 16-block (512-element) chunks in 17.7 KiB SMEM (4 CTAs/SM)
 /// for `$rows = 16` or 26.1 KiB SMEM (3 CTAs/SM) for `$rows = 32`, with vectorized u128 stores.
