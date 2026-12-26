@@ -19,6 +19,7 @@ use crate::long::experts::{PROCESSORS, TILES};
 use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
 use crate::model::{EXPERTS, LAYERS};
 use crate::pack::ExpertFile;
+use crate::ring::Sent;
 use crate::weights::{PagedExperts, Weights};
 use cuda_core::{IntoResult, sys};
 use mover_disk::rules::outside;
@@ -125,6 +126,15 @@ fn prefill_stream_min_rows_env() -> usize {
 fn cold_beside_enabled_env() -> bool {
     !matches!(
         std::env::var("DS41_TP2_COLD_BESIDE").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Enable direct-MR `add_experts_direct` (`Sent::Placed`) writing MoE sums straight into the RDMA
+/// TX slab (eliminating 40 `stage_floats` launches + 40 HBM round-trips/step, default ON).
+fn moe_direct_mr_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_MOE_DIRECT_MR").ok().as_deref().map(str::trim),
         Some("0" | "false" | "FALSE" | "no" | "NO")
     )
 }
@@ -1555,7 +1565,7 @@ impl PagedResident {
         let weights = &layer.forward;
         let images = images.filter(|_| weights.image_bias.is_some());
         self.experts.begin_short(on, weights, half, images, rows)?;
-        let tel = self.experts.paged_with_fast_path(
+        let (tel, sent) = self.experts.paged_with_fast_path(
             on,
             &weights.experts,
             half.layer,
@@ -1564,7 +1574,7 @@ impl PagedResident {
             all_resident_hit,
         )?;
         let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
-        rows.sum_and_share(on, mix, half.kept(), None)?;
+        rows.sum_and_share(on, mix, half.kept(), sent)?;
         if half.layer + 1 == LAYERS && self.weights.rank == 0 && !on.stream.device().recording() && paging_stats_enabled() {
             if let Some(shared) = &self.experts.few.shared
                 && let Ok(mut guard) = shared.lock()
@@ -1856,8 +1866,8 @@ impl Experts<Paged> {
         count: usize,
         rows: &mut Rows,
         all_resident_hit: bool,
-    ) -> Result<PagingTelemetry> {
-        let On { kernels, stream, .. } = on;
+    ) -> Result<(PagingTelemetry, Option<Sent>)> {
+        let On { kernels, stream, ring, .. } = on;
         let device = stream.device();
         check!((1..=self.few.max_rows).contains(&count), "invalid paged row count {count}");
         check!(layer < LAYERS, "invalid layer {layer}");
@@ -2484,6 +2494,25 @@ impl Experts<Paged> {
 
             stream.wait_for(&self.shared_made)?;
             let program = &kernels.moe.shared;
+            if moe_direct_mr_enabled_env() && ring.world_size() >= 2 && let Ok(memory) = ring.memory() {
+                let way = ring.way_for(count * HIDDEN, false)?;
+                program.add_experts_direct(
+                    stream,
+                    &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts_direct(shape))?,
+                    &*stream.read(&rows.shared, parts.pairs)?.of()?,
+                    &*stream.read(&self.places, ..pairs)?,
+                    &*stream.read(&rows.shared, parts.shared)?.of()?,
+                    count as u32,
+                    pairs as u32,
+                    &*memory.control()?,
+                    &*memory.state()?,
+                    &*memory.waves()?,
+                    &*memory.slab()?,
+                    way.op,
+                    way.flags,
+                )?;
+                return Ok((telemetry, Some(Sent::placed(way))));
+            }
             program.add_experts(
                 stream,
                 &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts(shape))?,
@@ -2494,7 +2523,7 @@ impl Experts<Paged> {
                 count as u32,
                 pairs as u32,
             )?;
-            return Ok(telemetry);
+            return Ok((telemetry, None));
         }
 
         let use_prefill_w1w3 = prefill_fast_kernels_env() && count >= 32 && inner.is_multiple_of(96);
@@ -2696,7 +2725,7 @@ impl Experts<Paged> {
                     false,
                 )?;
             }
-            return Ok(telemetry);
+            return Ok((telemetry, None));
         }
 
         let down_blocks = (pairs * (HIDDEN / 128)).min(192);
@@ -2775,6 +2804,25 @@ impl Experts<Paged> {
 
         stream.wait_for(&self.shared_made)?;
         let program = &kernels.moe.shared;
+        if count <= 16 && moe_direct_mr_enabled_env() && ring.world_size() >= 2 && let Ok(memory) = ring.memory() {
+            let way = ring.way_for(count * HIDDEN, false)?;
+            program.add_experts_direct(
+                stream,
+                &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts_direct(shape))?,
+                &*stream.read(&rows.shared, parts.pairs)?.of()?,
+                &*stream.read(&self.places, ..pairs)?,
+                &*stream.read(&rows.shared, parts.shared)?.of()?,
+                count as u32,
+                pairs as u32,
+                &*memory.control()?,
+                &*memory.state()?,
+                &*memory.waves()?,
+                &*memory.slab()?,
+                way.op,
+                way.flags,
+            )?;
+            return Ok((telemetry, Some(Sent::placed(way))));
+        }
         program.add_experts(
             stream,
             &*kernels.two([HIDDEN / 1024, count], [256, 1], |shape| program.prepare_add_experts(shape))?,
@@ -2785,7 +2833,7 @@ impl Experts<Paged> {
             count as u32,
             pairs as u32,
         )?;
-        Ok(telemetry)
+        Ok((telemetry, None))
     }
 
     /// The list kernel has cleared next[0..2]. Use the original expert numbers in all nine tables,
