@@ -309,9 +309,14 @@ body slots deepest limits =
     let body = cond (leb 8 slots && leb deepest 3) 3 (cond (leb deepest 5) 5 deepest) in
     cond (ltb limits.rows (slots * body)) deepest body
 
+abbrev pub place_price : (slots places : ℕ) → ℕ
+place_price slots places =
+    cond (eqb slots 0) 0
+      (cond (ltb (places / slots) 8192) (27 * (places / slots) + 27 * (places % slots) / slots) 221184)
+
 abbrev pub fixed_price : (slots drafting body places : ℕ) → ℕ
 fixed_price slots drafting body places =
-    340000 + 10000 * drafting * body + 27 * lesser (cond (eqb slots 0) 0 (places / slots)) 8192
+    340000 + 10000 * drafting * body + place_price slots places
 
 abbrev pub cut : List Request → List ℕ → List Source → (seen sure : List ℕ) → Limits → (turn : ℕ) → Cut
 cut all who sources seen sure limits turn =

@@ -61,6 +61,7 @@ struct Pass {
     size_t play;
     std::vector<Slot> planned;
     std::vector<int> counts, finer; // the shares, and what they would be if the C++ counted in doubles
+    bool tied = false;              // whether two shares are as good as each other, as far as floats or the port can tell
     std::vector<std::vector<float>> chances;
 };
 
@@ -221,9 +222,11 @@ double time_in_doubles(const ds41::profiled_budget::CostTable& cost, int rows, i
            + written(cost.ctx_ms_per_1k) * std::min(mean, double(cost.ctx_max_tokens)) / 1000;
 }
 
-// How near the nearest choice of the last `plan_in_doubles` was to a tie, as a part of its value. The port counts in whole
-// numbers, so it may choose the other one of two that are as good as each other.
-double nearest = 1;
+// How near the nearest choice of the last `plan_in_doubles` was to a tie. Below 1 the port may choose the other one, since
+// it counts in whole numbers: a pass in units of 10 ns, where it leaves out less than one unit twice, and a chance in parts
+// of 2^30.
+constexpr double kUnits = 2e-5, kParts = 1e-7;
+double nearest = INFINITY;
 
 // `profiled_budget::plan` once more, in doubles.
 std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances, int deepest, int rows_most,
@@ -235,7 +238,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
     std::vector<int> now(chances.size(), 0), best = now;
     std::vector<double> before(chances.size(), 1.0);
     double expected = slots, most = slots, time = time_in_doubles(cost, slots, slots, drafter, mean);
-    nearest = 1;
+    nearest = INFINITY;
     for (int rows = slots + 1; rows <= cap; ++rows) {
         int win = -1;
         double with = 0;
@@ -249,7 +252,7 @@ std::vector<int> plan_in_doubles(const std::vector<std::vector<double>>& chances
         ++now[size_t(win)], before[size_t(win)] = with, expected += with;
         if (!ds41::profiled_budget::feasible_rows_ext(rows, cap)) continue;
         const double ms = time_in_doubles(cost, rows, slots, drafter, mean);
-        nearest = std::min(nearest, std::fabs(expected * time / (most * ms) - 1));
+        nearest = std::min(nearest, std::fabs(expected * time / (most * ms) - 1) / (kUnits / std::min(time, ms) + kParts));
         if (expected * time > most * ms) best = now, most = expected, time = ms;
     }
     return best;
@@ -322,7 +325,8 @@ Pass cut(std::vector<Request>& all, const std::vector<int>& who, std::vector<Slo
                 else copied |= slots[i].neural < 0 && p == (j < pass.finer[i] ? last : next);
             }
         }
-    if (last != next || (copied && next > 0)) nearest = std::min(nearest, std::fabs(last - next));
+    if (last != next || (copied && next > 0)) nearest = std::min(nearest, std::fabs(last - next) / kParts);
+    pass.tied = nearest < 1 || pass.finer != pass.counts;
     return pass;
 }
 } // namespace

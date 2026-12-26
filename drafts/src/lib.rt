@@ -11,7 +11,8 @@ ghost {
     from Rattle.drafts.specs use
         All_there, Each_few, Each_inside, Each_most, Learnt, Whole, added, between, block, body, chances_for, count_of,
         cut, deepest, depths, drafting, drafts_of, equal_part, fits, fixed_price, flat, fresh, lesser, matched_in,
-        next_chance, narrow, number, own_chance, own_depth, pass_time, plan, room_of, source_of, uncopied, with_certain, with_left
+        next_chance, narrow, number, own_chance, own_depth, pass_time, place_price, plan, room_of, source_of, uncopied,
+        with_certain, with_left
 };
 ghost { from Rattle.chances.specs use Within };
 ghost { from Rattle.copies.specs use Right };
@@ -527,6 +528,22 @@ pub fn cut(
     Cut { counts, chances }
 }
 
+/// 27 for each token that the slots have on average, but not for more than 8192. The mean needn't be whole: in the C++ it
+/// is a float.
+#[total]
+fn place_price(slots: u32, places: u64) -> u32
+    requires { slots ≤ 64 }
+    ensures is { result ≡ place_price slots places }
+    ensures few { result ≤ 221184 }
+{
+    if slots == 0 {
+        return 0;
+    }
+    let mean = places / slots as u64;
+    let rest = (places % slots as u64) as u32;
+    if mean < 8192 { 27 * mean as u32 + 27 * rest / slots } else { 221_184 }
+}
+
 /// The part of `step_ms` that the rows don't change, in units of 10 ns: 3.4 ms, 0.1 ms for each token of the drafter,
 /// and 0.27 ms for each 1000 tokens that the slots have on average, up to 8192.
 #[total]
@@ -534,8 +551,7 @@ fn fixed_price(slots: u32, drafting: u32, body: u32, places: u64) -> u32
     requires { slots ≤ 64 × drafting ≤ 64 × body ≤ 8 }
     ensures { result ≡ fixed_price slots drafting body places }
 {
-    let mean = if slots == 0 { 0 } else { places / slots as u64 };
-    340_000 + 10_000 * drafting * body + 27 * (if mean < 8192 { mean as u32 } else { 8192 })
+    340_000 + 10_000 * drafting * body + place_price(slots, places)
 }
 
 /// `StaticSpecCostTable::step_ms`: what a pass with one slot takes, in microseconds, when the next token is at `at`.

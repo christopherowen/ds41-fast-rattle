@@ -178,7 +178,11 @@ int main(int argc, char** argv) {
         if (lost == pass.play) continue;
         for (size_t i = 0; i < many && many > 1; ++i) {
             if (int(counts[i]) == pass.counts[i]) continue;
-            lost = pass.play, ++others;
+            lost = pass.play;
+            (pass.tied ? others : wrong)++;
+            if (!pass.tied && wrong < 6)
+                std::printf("pass %zu, slot %zu of %zu: %u of its drafts are checked, not %d\n", compared, i, many, counts[i],
+                            pass.counts[i]);
             break;
         }
     }

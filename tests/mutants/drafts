@@ -136,3 +136,15 @@ if depth < FEWEST { Source::Drafter(depth) } else
                 Source::Table(_) => {}
 =>
                 Source::Table(_) => self.copying.copied(checked, accepted),
+----
+27 * mean as u32 + 27 * rest / slots
+=>
+27 * mean as u32 + 27 * (rest / slots)
+----
+    let mean = places / slots as u64;
+=>
+    let mean = places / 64;
+----
+{ 27 * mean as u32 + 27 * rest / slots } else { 221_184 }
+=>
+{ 27 * mean as u32 + 27 * rest / slots } else { 221_183 }

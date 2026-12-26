@@ -225,13 +225,13 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `shares` | `profiled_budget::plan` with the default `CostTable` | 100,000 passes with 1,487,054 slots, also ones at their limit: the same shares in all |
 | `chances` | `profiled_budget::accept_probability` | 2 million questions, a quarter of them with a number that is none. At most 0.000023 apart, and the C++ is as far from the same formula in doubles |
 | `habits` | `RunScore`, `AdaptiveWideCopyPolicy` and `copy_survival` | 701 requests with 1.5 million steps: 300,000 lengths of copies all the same, 299,000 means within 0.00014 and 1.2 million chances within 0.00000005 |
-| `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 127,967 passes of 35,926 requests, with 2,007,359 slots and 7,780,309 drafts: the same sources, counts and shares. Four times a depth was at a bound where floats and doubles differ, and the comparison left out the 580 passes after these |
+| `drafts` | The lines 2044 to 2745, 4002 to 4190 and 5691 to 5782 of `step_locked_tp4`, written again around `plan_depths`, `predraft_slot_cap`, `compute_predraft_compaction_plan` and the functions above | 496,176 passes of 133,183 requests, with 7,336,411 slots and 29,096,951 drafts: the same sources, counts and shares. 14 times two choices were so close that floats, doubles and the port's whole numbers can differ, and the comparison left out the 1,635 passes after these |
 | `misses` | `WrongPathReuseState` and `apply_wpr_v2_multi_depth` | 284,877 passes with 1,197,851 guesses, 122,397 of them raised: all within 0.0000000005 |
 | `alone` | `C1AdaptiveDepthState`, `StaticSpecCostTable`, `dual_conf_prefix_limit`, and the tail from the text of `step_locked_tp4` | 1,846,534 questions in 1,000,000 passes, 146,504 of them with a copy and 15,522 with eight drafts, and 61,165 cuts: the same answers |
-| `guesses` | The order in which `step_locked_tp4` uses all of these | 599,538 passes of 102,809 requests that come and go, with 8,199,429 drafts, 118,239 of them from the tables of all requests, 61,353 cuts, 65,591 greedy trees, 28,234 of them with fewer drafts, 75,396 drawn trees and 17,096 branches, 3,519 of them taken: the same orders for the drafter, the same questions, and the same drafts and branches for each pass. 11 times a share was so close that the C++'s floats chose otherwise than the same rule in doubles, and the comparison left out the 2,366 answers after these. Both sides are without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
+| `guesses` | The order in which `step_locked_tp4` uses all of these | 598,220 passes of 102,695 requests that come and go, with 8,053,309 drafts, 123,657 of them from the tables of all requests, 61,167 cuts, 68,217 greedy trees, 30,046 of them with fewer drafts, 71,984 drawn trees and 16,685 branches, 3,427 of them taken: the same orders for the drafter, the same questions, and the same drafts and branches for each pass. 4 times two choices were so close that floats, doubles and the port's whole numbers can differ, and the comparison left out the 1,632 answers after these. Both sides are without [a few more things](docs/drafts.md#between-the-drafters-answer-and-the-pass) |
 | `tree` | `select_verify_k_linear`, `plan_greedy_adapt_k_v2`, `plan_opt_tree` and `should_choose_linear_k8` | 3,400,000 plans, 720,811 of them with a branch and 89,733 with eight drafts: all the same |
 | `branch` and `routes` | `Planner` and `History` of `ds41_c1_routing_tree.hpp`, and `should_choose_linear_k8` | 600,000 passes. 234,854 plans have a branch, 111,292 of them with more than one token, and 9,958 have eight drafts. 162,219 times they ask the drafter first. 322 times two plans were as good as each other, up to 0.000000015, and `branch` took the other one. All else is the same but for 23 passes with [a chance that is no number](docs/port.md) |
-| `guess` | `TageRasPredictor` without its rules for brackets and names, which [nothing turns on](docs/ds41-fast-bugs.md#35-small-ones) | 6,000 texts with 5,803,310 answers, 2,314,608 of them with drafts: the same 16,380,167 drafts |
+| `guess` | `TageRasPredictor` without its rules for brackets and names, which [nothing turns on](docs/ds41-fast-bugs.md#35-small-ones) | 6,000 texts with 5,848,500 answers, 2,311,660 of them with drafts: the same 16,391,218 drafts. The port gets [the numbers of the next place from the last ones](docs/drafts.md#how-the-tables-are-asked) |
 | `earns` | `TreeRenewalState` | 300,000 requests with 3,745,805 answers: at most one part in 9 million apart |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
 | `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
@@ -397,7 +397,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `chances` | 18 of 18 | |
 | `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
 | `alone` | 24 of 24 | |
-| `drafts` | 34 of 34 | |
+| `drafts` | 37 of 37 | |
 | `misses` | 18 of 18 | |
 | `json` | 24 of 24, older rule | |
 | `decimal` | 90 of 90 | |
@@ -417,7 +417,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `limbs` | 24 of 24 | |
 | `branch` | 30 of 30 | |
 | `routes` | 19 of 19 | |
-| `guess` | 28 of 28 | |
+| `guess` | 42 of 42 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and

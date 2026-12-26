@@ -512,8 +512,7 @@ int main(int argc, char** argv) {
             } else {
                 const bool was = near;
                 Pass pass = cut(all, who, slots, heard.seen, heard.sure, limits, steps);
-                const bool tie = who.size() > 1 && nearest < 1e-7;
-                near = was || tie || pass.finer != pass.counts;
+                near = was || pass.tied;
                 rounded += near && !was;
                 bool whole = held <= 2;
                 if (who.size() == 1 && slots[0].neural >= 0) {
