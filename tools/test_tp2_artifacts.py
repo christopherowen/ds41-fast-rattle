@@ -19,7 +19,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_standalone_declarations(self):
         source = standalone()
-        self.assertEqual(source.count("pub "), 17)
+        self.assertEqual(source.count("pub "), 21)
         self.assertNotIn("Rattle", source)
         for names in DECLS.values():
             for name in names:

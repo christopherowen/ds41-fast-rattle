@@ -14,6 +14,7 @@ DECLS = {
         "w2-strip-fits", "w2-strip-unique", "tp2-clock-slot-unique",
         "tp2-hit-word-fits", "tp2-hit-pass-unique",
         "tp2-group4-ticket-unique", "tp2-group4-tail-disjoint",
+        "tp2-pipe-hint-bounds", "tp2-pipe-hint-unique", "tp2-pipe-scale-offset", "tp2-pipe-cursor-disjoint",
     ],
     "paging/proofs/Loan.antt": [
         "agreed-slot-reclaim", "agreed-slot-unique", "tp2-loan-stage-bounds",

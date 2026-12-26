@@ -870,3 +870,36 @@ tp2-group4-ticket-unique a b i j hi hj eq =
 pub tp2-group4-tail-disjoint : (cut a b i : ℕ)
     → a < cut → cut ≤ b → i < 4 → a * 4 + i < b + cut * 3
 tp2-group4-tail-disjoint cut a b i ha hb hi = omega only (ha, hb, hi)
+
+-- The persistent TP2 W1/W3 reader distributes the 96 activation row
+-- hints across six panels. Only the lower 16 lanes own a hint.
+pub tp2-pipe-hint-bounds : (lane panel : ℕ)
+    → panel < 6
+    → ((lane < 16 → lane * 6 + panel < 96) × (16 ≤ lane → 96 ≤ lane * 6 + panel))
+tp2-pipe-hint-bounds lane panel hp =
+    ((λ hl. omega only (hl, hp)), (λ hl. omega only hl))
+
+pub tp2-pipe-hint-unique : (a b p q : ℕ)
+    → p < 6 → q < 6 → a * 6 + p ≡ b * 6 + q
+    → (a ≡ b) × (p ≡ q)
+tp2-pipe-hint-unique a b p q hp hq eq =
+    (omega only (hp, hq, eq), omega only (hp, hq, eq))
+
+-- A separate scale row has ten 16-byte runs. The kernel divides the
+-- offset from the start of the activation plane by 32 before adding it
+-- to the base of the scale plane.
+pub tp2-pipe-scale-offset : (row rows part byte : ℕ)
+    → row < rows → part < 10
+    → byte * 32 ≤ row * 5120 → row * 5120 < (byte + 1) * 32
+    → (byte ≡ row * 160) × (byte + part * 16 + 15 < rows * 160)
+tp2-pipe-scale-offset row rows part byte hr hp lo hi =
+    (omega only (lo, hi), omega only (hr, hp, lo, hi))
+
+-- Every expert contributes at most 95 empty rows of padding. If the
+-- conservative work bound fits, no task pair can touch the cursor.
+pub tp2-pipe-cursor-disjoint : (pairs blocks tiles task : ℕ)
+    → pairs ≤ blocks * 96 → (blocks + 384) * 6 ≤ 24575
+    → tiles * 96 ≤ pairs + 384 * 95 → task < tiles * 6
+    → task * 2 + 1 < 49150
+tp2-pipe-cursor-disjoint pairs blocks tiles task hb hc ht hi =
+    omega only (hb, hc, ht, hi)
