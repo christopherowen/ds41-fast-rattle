@@ -72,12 +72,16 @@ reads bits digits place =
 abbrev pub low_at : (bits place : ℕ) → ℕ
 low_at bits place = size bits / step place
 
--- The nearer one of the two, if both read as the float. In the middle it is the one above.
+-- Whether the lower one of two digits is the nearer one, or the even one in the middle.
+abbrev pub below_wins : (twice low one : ℕ) → Bool
+below_wins twice low one = leb (twice + low % 2) ((2 * low + 1) * one)
+
+-- The nearer one of the two, if both read as the float. In the middle it is the even one.
 abbrev pub picked : (bits place : ℕ) → ℕ
 picked bits place =
     cond (reads bits (low_at bits place) place
       && (not (reads bits (low_at bits place + 1) place)
-        || ltb (2 * size bits) ((2 * low_at bits place + 1) * step place)))
+        || below_wins (2 * size bits) (low_at bits place) (step place)))
       (low_at bits place) (low_at bits place + 1)
 
 abbrev pub found : (bits place : ℕ) → Bool
@@ -94,14 +98,14 @@ abbrev pub short_of : (bits : ℕ) → Short
 short_of bits = short_from bits 750
 
 -- What makes digits the shortest ones: they read as the float, none at a larger place do, and none at the same place
--- are nearer to it. Of two that are as near, it is the larger one.
+-- are nearer to it. Of two that are as near, it is the even one.
 abbrev pub IsShortest : (bits : ℕ) → Short → Type 0
 IsShortest bits short =
     Reads bits short.digits short.place
       × ((digits more : ℕ) → short.place < more → Reads bits digits more → ⊥)
       × ((digits : ℕ) → Reads bits digits short.place →
-          (digits < short.digits → (digits + short.digits) * step short.place ≤ 2 * size bits)
-            × (short.digits < digits → 2 * size bits < (digits + short.digits) * step short.place))
+          (digits < short.digits → (digits + short.digits) * step short.place + short.digits % 2 ≤ 2 * size bits)
+            × (short.digits < digits → 2 * size bits + short.digits % 2 ≤ (digits + short.digits) * step short.place))
 
 -- The float before the one with these bits is a multiple of 2 to this, and so are this one and the next.
 abbrev pub twos : (bits : ℕ) → ℕ
@@ -127,6 +131,7 @@ AreEnds bits ends =
       × ((many : ℕ) →
           within bits (many * step ends.place) (size (bits - 1) + size bits) (size bits + size (bits + 1))
             ≡ (leb ends.first many && leb many ends.last))
+      × (ends.is_whole ≡ leb (2 * size bits) (ends.twice * step ends.place))
 
 -- The search is at a place. It begins where digits read as the float, and goes on as long as there are some.
 abbrev pub Going : (bits place : ℕ) → (best : Short) → Type 0

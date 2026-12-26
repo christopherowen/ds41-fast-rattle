@@ -2,7 +2,7 @@
 //!
 //! It makes texts of floats, of the middle of two floats, a little beside it, very long ones and broken ones. Then it
 //! compares quotients and `{:.6}`, for as many fractions and for as many floats of any size. It compares the fewest
-//! digits with `{:e}`, for the same texts and for as many with few digits.
+//! digits with `{:e}`, for the same texts, for as many with few digits, and for floats in the middle of two digits.
 include!("rust_diff_common.rs");
 
 /// The exact text of `mantissa * 2 ^ exponent`, in whole numbers.
@@ -52,8 +52,13 @@ fn middle(r: &mut Random) -> String {
 }
 
 fn text(r: &mut Random) -> String {
-    let mut out = match r.below(8) {
+    let mut out = match r.below(9) {
         0 => middle(r),
+        // Its shortest digits often come in two that are as near.
+        8 => {
+            let (most, by) = (1 << r.below(16), r.below(60) as i32);
+            format!("{:.50e}", (2 * r.below(most) + 1) as f64 * 2f64.powi(-20 - by))
+        }
         1 => format!("{:e}", f64::from_bits(r.next())),
         2 => format!("{:e}", f32::from_bits(r.next() as u32)),
         3 => format!("{}", f64::from_bits(r.next())),
@@ -147,11 +152,12 @@ fn few_digits(r: &mut Random) -> String {
     format!("{sign}{}{point}{}{power}", &all[..at], &all[at..])
 }
 
-/// The fewest digits, by way of `{:e}`.
+/// The fewest digits, by way of `{:e}`. Of two that are as near, Rust takes the upper one, and we the even one, as Python
+/// does. So does Rust itself if it rounds to that many digits.
 fn fewest(program: &str, texts: &[String]) {
     let frames: Vec<Vec<u8>> = texts.iter().map(|text| [b"\x02", text.as_bytes()].concat()).collect();
     let mut answers = Answers::of(program, frames.iter().map(|it| it.as_slice()));
-    let mut kinds = [0; 3];
+    let (mut kinds, mut even) = ([0; 3], 0);
     for text in texts {
         let Some(float) = double(text) else {
             answers.want_number(0, text);
@@ -163,7 +169,13 @@ fn fewest(program: &str, texts: &[String]) {
         kinds[kind] += 1;
         answers.want_number(kind, text);
         if kind == 2 {
-            let short = format!("{:e}", float.abs());
+            let mut short = format!("{:e}", float.abs());
+            let decimals = short.split_once('e').unwrap().0.split_once('.').map_or(0, |it| it.1.len());
+            let rounded = format!("{:.decimals$e}", float.abs());
+            if rounded != short && rounded.parse() == Ok(float.abs()) {
+                even += 1;
+                short = rounded;
+            }
             let (digits, power) = short.split_once('e').unwrap();
             let digits = digits.replace('.', "");
             answers.want_long(digits.parse().unwrap(), text);
@@ -172,7 +184,10 @@ fn fewest(program: &str, texts: &[String]) {
         }
     }
     answers.end();
-    println!("{} texts: {} zeros, {} too large, and {} with the same digits", texts.len(), kinds[0], kinds[1], kinds[2]);
+    println!(
+        "{} texts: {} zeros, {} too large, and {} with the same digits, {even} of them not those of Rust",
+        texts.len(), kinds[0], kinds[1], kinds[2]
+    );
 }
 
 /// The float of a text by the stricter rules: a point has digits on both sides, no `+` stands in front, and there is no

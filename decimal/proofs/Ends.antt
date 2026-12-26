@@ -5,10 +5,10 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.decimal.crate.proofs.Bigs use leb-common
 from Rattle.decimal.crate.proofs.Digits use low-is, step-more, step-some, units-double
 from Rattle.decimal.crate.proofs.Near use units-large, units-rise, units-small
-from Rattle.decimal.specs use AreEnds, common, low_at, reads, size, step, twos, unit, within
+from Rattle.decimal.specs use AreEnds, below_wins, common, low_at, reads, size, step, twos, unit, within
 from Rattle.decimal.types use shortest-Ends
-from RattleGenerated.Prelude use inl, inr, leb, not, ◌&&◌, ◌⊎◌
-from native.Bool use ltb
+from RattleGenerated.Prelude use inl, inr, leb, not, ◌&&◌, ◌||◌, ◌⊎◌
+from native.Bool use eqb, ltb
 from native.Nat use div-mul-le_self, lt_of_mul-lt-mul_right, mul-le-mul_right, mul-lt-mul_of_pos_right, pow-add
 from std.Bool use Bool, cond, false, true
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -245,21 +245,45 @@ mod _ (bits : ℕ) (ends : shortest-Ends) (are : AreEnds bits ends) (more tens :
         (times-here digits, ap (λ n. n * s) many-is) in
       ap (λ n. within bits n (size (bits - 1) + size bits) (size bits + size (bits + 1))) product ∙ are.7 many
 
+  abbrev pub Wins : (middle : ℕ) → Bool
+  Wins middle = ltb ends.twice middle || (eqb ends.twice middle && (ends.is_whole && eqb (low % 2) 0))
+
   pub nearer-here : (middle : ℕ) → middle ≡ 2 * low * tens + tens
-    → ltb ends.twice middle ≡ ltb (2 * size bits) ((2 * low + 1) * step place)
+    → Wins middle ≡ below_wins (2 * size bits) low (step place)
   nearer-here middle middle-is = go (omega only)
     where
       product : (2 * low + 1) * step place ≡ middle * s
       product = omega only (times-here (2 * low + 1), ap (λ n. n * s) middle-is)
-      go : (ends.twice < middle) ⊎ (middle ≤ ends.twice)
-          → ltb ends.twice middle ≡ ltb (2 * size bits) ((2 * low + 1) * step place)
+      go : (ends.twice < middle) ⊎ ((ends.twice ≡ middle) ⊎ (middle < ends.twice))
+          → Wins middle ≡ below_wins (2 * size bits) low (step place)
       go (inl less) =
           let far : (ends.twice + 1) * s ≤ middle * s = mul-le-mul_right s (omega only (less)) in
-          let below : 2 * size bits < (2 * low + 1) * step place = omega only (far, product, are.4) in
+          let below : 2 * size bits + low % 2 ≤ (2 * low + 1) * step place = omega only (far, product, are.4) in
           grind only (less, below)
-      go (inr greater) =
-          let far : middle * s ≤ ends.twice * s = mul-le-mul_right s greater in
-          let above : (2 * low + 1) * step place ≤ 2 * size bits = omega only (far, product, are.3) in
+      go (inr (inl same)) =
+          let here : ends.twice * s ≡ (2 * low + 1) * step place = ap (λ n. n * s) same ∙ sym product in
+          let above : (2 * low + 1) * step place ≤ 2 * size bits = omega only (here, are.3) in
+          by-end (eqb (low % 2) 0) refl ends.is_whole (are.8 ∙ ap (λ n. leb (2 * size bits) n) here) above
+        where
+          by-end : (even : Bool) → eqb (low % 2) 0 ≡ even → (whole : Bool)
+            → whole ≡ leb (2 * size bits) ((2 * low + 1) * step place) → (2 * low + 1) * step place ≤ 2 * size bits
+              → (ltb ends.twice middle || (eqb ends.twice middle && (whole && eqb (low % 2) 0)))
+                ≡ below_wins (2 * size bits) low (step place)
+          by-end true even true all above =
+              let none : low % 2 ≡ 0 = grind only (even) in
+              let within : 2 * size bits + low % 2 ≤ (2 * low + 1) * step place = grind only (all, none) in
+              grind only (same, even, within)
+          by-end false odd true all above =
+              let one : 0 < low % 2 = grind only (odd) in
+              let beyond : (2 * low + 1) * step place < 2 * size bits + low % 2 = omega only (above, one) in
+              grind only (same, odd, beyond)
+          by-end _ _ false all above =
+              let beyond : (2 * low + 1) * step place < 2 * size bits + low % 2 = grind only (all) in
+              grind only (same, beyond)
+      go (inr (inr greater)) =
+          let far : (middle + 1) * s ≤ ends.twice * s = mul-le-mul_right s (omega only (greater)) in
+          let above : (2 * low + 1) * step place < 2 * size bits + low % 2 =
+            omega only (far, product, are.3, step-some ends.place) in
           grind only (greater, above)
 
 -- Digits that aren't 0 are below 10 ^ 19, and so is what one of them counts.
@@ -393,10 +417,11 @@ mod _ (bits : ℕ) (there : 0 < bits) (unit-one one place d0 d1 d2 : ℕ)
     → Quotient (one * (2 * d1)) twice t-all → Quotient (one * (d0 + d1)) b b-all → Quotient (one * (d1 + d2)) a a-all
     → ((first ≡ b + 1) × ((bits % 2 ≡ 1) ⊎ (b-all ≡ false))) ⊎ ((first ≡ b) × (bits % 2 ≡ 0) × (b-all ≡ true))
     → ((last ≡ a - 1) × (bits % 2 ≡ 1) × (a-all ≡ true)) ⊎ ((last ≡ a) × ((bits % 2 ≡ 0) ⊎ (a-all ≡ false)))
-    → AreEnds bits (record { twice = twice; first = first; last = last; place = place; })
-  ends-are twice b a first last b-all a-all t-all near (t-under, t-over, _) (b-under, b-over, b-is)
+    → AreEnds bits (record { twice = twice; is_whole = t-all; first = first; last = last; place = place; })
+  ends-are twice b a first last b-all a-all t-all near (t-under, t-over, t-is) (b-under, b-over, b-is)
     (a-under, a-over, a-is) first-is last-is =
-      (above, near, few, twice-under, twice-over, first-some, last-few, decides)
+      (above, near, few, twice-under, twice-over, first-some, last-few, decides,
+        t-is ∙ all-same (one * (2 * d1)) (2 * size bits) twice twice-top)
     where
       twice-under : twice * here ≤ 2 * size bits
       twice-under = under-top (one * (2 * d1)) (2 * size bits) twice twice-top t-under

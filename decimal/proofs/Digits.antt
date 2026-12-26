@@ -4,7 +4,7 @@ mod Digits where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.decimal.crate.proofs.Near use units-first, units-grow, units-large, units-next, units-rise, units-small
 from Rattle.decimal.specs use
-    Above, Below, Going, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked,
+    Above, Below, Going, below_wins, IsNearest, IsShortest, Reads, found, infinite, infinity, is_below, low_at, nearest_to, picked,
     reads, scaled, short_of, size, step, unit, units, within
 from Rattle.decimal.specs.Shortest use first_below, short_from
 from Rattle.decimal.types use Short
@@ -56,33 +56,33 @@ mod _ (bits one value before after : ℕ) (small : before + bits % 2 ≤ 2 * val
 
     abbrev pub pick : ℕ
     pick = cond (within bits (2 * (low * one)) before after
-      && (not (within bits (2 * ((low + 1) * one)) before after) || ltb (2 * value) ((2 * low + 1) * one))) low (low +
-        1)
+      && (not (within bits (2 * ((low + 1) * one)) before after) || below_wins (2 * value) low one)) low (low + 1)
 
     abbrev pub Nearest-at : (picked : ℕ) → Type 0
     Nearest-at picked = Is picked × ((digits : ℕ) → Is digits →
-        (digits < picked → (digits + picked) * one ≤ 2 * value)
-          × (picked < digits → 2 * value < (digits + picked) * one))
+        (digits < picked → (digits + picked) * one + picked % 2 ≤ 2 * value)
+          × (picked < digits → 2 * value + picked % 2 ≤ (digits + picked) * one))
 
-    low-nearest : Is low → (Is (low + 1) → 2 * value < (2 * low + 1) * one) → Nearest-at low
+    low-nearest : Is low → (Is (low + 1) → 2 * value + low % 2 ≤ (2 * low + 1) * one) → Nearest-at low
     low-nearest is middle = (is, λ digits reads. (λ less. under digits less, λ more. over digits more reads))
       where
-        under : (digits : ℕ) → digits < low → (digits + low) * one ≤ 2 * value
-        under digits less = let product : (digits + low) * one ≤ (low + low) * one = mul-le-mul_right one
-          (omega only (less)) in omega only (product, is-low)
-        over : (digits : ℕ) → low < digits → Is digits → 2 * value < (digits + low) * one
+        under : (digits : ℕ) → digits < low → (digits + low) * one + low % 2 ≤ 2 * value
+        under digits less = let product : (digits + low + 1) * one ≤ (low + low) * one = mul-le-mul_right one
+          (omega only (less)) in omega only (product, is-low, is-high)
+        over : (digits : ℕ) → low < digits → Is digits → 2 * value + low % 2 ≤ (digits + low) * one
         over digits more reads =
             let product : (2 * low + 1) * one ≤ (digits + low) * one = mul-le-mul_right one (omega only (more)) in
             omega only (product, middle (reads-high digits more reads))
 
-    high-nearest : Is (low + 1) → (Is low → (2 * low + 1) * one ≤ 2 * value) → Nearest-at (low + 1)
+    high-nearest : Is (low + 1) → (Is low → (2 * low + 1) * one + (low + 1) % 2 ≤ 2 * value) → Nearest-at (low + 1)
     high-nearest is middle = (is, λ digits reads. (λ less. under digits less reads, λ more. over digits more))
       where
-        under : (digits : ℕ) → digits < low + 1 → Is digits → (digits + (low + 1)) * one ≤ 2 * value
+        under : (digits : ℕ) → digits < low + 1 → Is digits
+          → (digits + (low + 1)) * one + (low + 1) % 2 ≤ 2 * value
         under digits less reads =
             let product : (digits + (low + 1)) * one ≤ (2 * low + 1) * one = mul-le-mul_right one (omega only (less)) in
             omega only (product, middle (reads-low digits (omega only (less)) reads))
-        over : (digits : ℕ) → low + 1 < digits → 2 * value < (digits + (low + 1)) * one
+        over : (digits : ℕ) → low + 1 < digits → 2 * value + (low + 1) % 2 ≤ (digits + (low + 1)) * one
         over digits more =
             let product : ((low + 1) + (low + 1)) * one ≤ (digits + (low + 1)) * one = mul-le-mul_right one
               (omega only (more)) in omega only (product, is-high)
@@ -90,16 +90,18 @@ mod _ (bits one value before after : ℕ) (small : before + bits % 2 ≤ 2 * val
     pub pick-nearest : (within bits (2 * (low * one)) before after || within bits (2 * ((low + 1) * one)) before after)
       ≡ true → Nearest-at pick
     pick-nearest some = go (within bits (2 * (low * one)) before after)
-      (within bits (2 * ((low + 1) * one)) before after) (ltb (2 * value) ((2 * low + 1) * one)) refl refl refl some
+      (within bits (2 * ((low + 1) * one)) before after) (below_wins (2 * value) low one) refl refl refl some
       where
         go : (below above nearer : Bool) → within bits (2 * (low * one)) before after ≡ below
           → within bits (2 * ((low + 1) * one)) before after ≡ above
-            → ltb (2 * value) ((2 * low + 1) * one) ≡ nearer → (below || above) ≡ true
+            → below_wins (2 * value) low one ≡ nearer → (below || above) ≡ true
               → Nearest-at (cond (below && (not above || nearer)) low (low + 1))
         go true false _ below above _ _ =
             low-nearest (to-reads low below) (λ reads. absurd (grind only (above, from-reads (low + 1) reads)))
         go true true true below _ nearer _ = low-nearest (to-reads low below) (λ _. grind only (nearer))
-        go true true false _ above nearer _ = high-nearest (to-reads (low + 1) above) (λ _. grind only (nearer))
+        go true true false _ above nearer _ =
+            let over : (2 * low + 1) * one < 2 * value + low % 2 = grind only (nearer) in
+            high-nearest (to-reads (low + 1) above) (λ _. omega only (over))
         go false true _ below above _ _ =
             high-nearest (to-reads (low + 1) above) (λ reads. absurd (grind only (below, from-reads low reads)))
         go false false _ _ _ _ never = absurd (grind only (never))
@@ -533,8 +535,8 @@ mod _ (bits : ℕ) (there : 0 < bits) (inside : bits < infinite) where
           go (inl near) = none-at more (facts.3 more far near) digits reads
           go (inr beyond-it) = beyond start more above beyond-it digits reads
       nearer : (digits : ℕ) → Reads bits digits it.place
-          → (digits < it.digits → (digits + it.digits) * step it.place ≤ 2 * size bits)
-            × (it.digits < digits → 2 * size bits < (digits + it.digits) * step it.place)
+          → (digits < it.digits → (digits + it.digits) * step it.place + it.digits % 2 ≤ 2 * size bits)
+            × (it.digits < digits → 2 * size bits + it.digits % 2 ≤ (digits + it.digits) * step it.place)
       nearer digits reads = good.1 digits (from-nearest 4503599627370496 1074 2047 two bits (10 ^ it.place)
         (10 ^ 400) there less digits reads)
 

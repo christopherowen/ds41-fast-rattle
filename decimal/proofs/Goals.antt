@@ -31,11 +31,11 @@ from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural, value_after
 from Rattle.decimal.specs.Shortest use short_from
 from Rattle.decimal.specs use
     IsPlain, IsShortest, Parts, Sees, SizeOf, found, low_at, significant, size_in, picked, reads, short_of, size, step,
-    behind, common, twos, units,
+    behind, below_wins, common, twos, units,
     drop_one, front, high_first, is_e, millionths, six_places, unit, is_minus, is_sign, number, with_exponent, big,
     limb, weight
 from RattleGenerated.Prelude use Err, None, Ok, cond, false, leb, not, true, Some, inl, inr, ◌&&◌, ◌||◌, ◌⊎◌
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use drop, drop-take, drop_of_length-le, length, length-append, length-drop, take
 from native.Nat use mul-le-mul_right, mul_assoc, mul_comm, pow-le-pow_right
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
@@ -506,16 +506,17 @@ shortest-digits_at-returns-clause-found it = λ bits more are tens-is.
         elim it.after-if-first-above.branch [ inl way ↦ grind (other, cut, way) | inr way ↦ grind (other, cut, way) ] in
     let nearer = nearer-here bits ends are more tens tens-is (below + tens)
       (omega only (it.below.is, ap (λ n. n * tens) it.low.is)) in
-    let nearer-low : ltb ends.twice (below + tens) ≡ ltb (2 * size bits) ((2 * low + 1) * step place) =
-        subst (λ n. ltb ends.twice (below + tens) ≡ ltb (2 * size bits) ((2 * n + 1) * step place)) (sym it.low.is)
-          nearer in
+    let nearer-low : it.is_nearer.result ≡ below_wins (2 * size bits) low (step place) =
+        it.is_nearer.ensures.value ∙ subst (λ n. (ltb ends.twice (below + tens)
+          || (eqb ends.twice (below + tens) && (ends.is_whole && eqb (n % 2) 0)))
+            ≡ below_wins (2 * size bits) n (step place)) (sym it.low.is) nearer in
     let all : it.chosen.result ≡ cond (reads bits low place || reads bits (low + 1) place)
         (Some (cond (reads bits low place && (not (reads bits (low + 1) place)
-          || ltb (2 * size bits) ((2 * low + 1) * step place))) low (low + 1))) None =
+          || below_wins (2 * size bits) low (step place))) low (low + 1))) None =
         grind only (it.chosen.ensures.value, is-one, is-other, nearer-low) in
     subst (λ n. it.chosen.result ≡ cond (reads bits n place || reads bits (n + 1) place)
         (Some (cond (reads bits n place && (not (reads bits (n + 1) place)
-          || ltb (2 * size bits) ((2 * n + 1) * step place))) n (n + 1))) None) low-same all
+          || below_wins (2 * size bits) n (step place))) n (n + 1))) None) low-same all
 
 pub shortest-shortest-place-init : goal.shortest-shortest-place-init-goal
 shortest-shortest-place-init it =

@@ -291,7 +291,7 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
     where
       low : low_at bits place ≡ digits
       low = low-is digits under (omega only (near.1))
-      nearer : 2 * size bits < (2 * digits + 1) * s
+      nearer : 2 * size bits + digits % 2 ≤ (2 * digits + 1) * s
       nearer = omega only (near.1)
   by_side (inl over) = (grind only (low, reads-next), grind only (low, reads-next, farther, next))
     where
@@ -303,7 +303,7 @@ mod _ (digits place bits : ℕ) (digits-some : 0 < digits) (few : digits < 10000
       low = low-is (digits - 1) (omega only (product, near.0)) (omega only (product, over))
       reads-next : reads bits (digits - 1 + 1) place ≡ true
       reads-next = subst (λ n. reads bits n place ≡ true) (sym next) reads-here
-      farther : (2 * (digits - 1) + 1) * s ≤ 2 * size bits
+      farther : (2 * (digits - 1) + 1) * s < 2 * size bits
       farther = omega only (product, near.0)
 
   -- Digits at a larger place are a multiple of ten at this one, and this isn't.

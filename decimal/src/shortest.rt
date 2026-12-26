@@ -5,6 +5,7 @@ ghost {
         AreEnds, AreScales, IsShortest, big, found, picked, short_of, size, step, twos, unit
 };
 ghost { from RattleGenerated.Prelude use None, Some, leb };
+ghost { from native.Bool use eqb, ltb };
 ghost { from std.Bool use cond, not };
 
 use crate::big::{at_most, shifted, times_long};
@@ -41,6 +42,8 @@ struct Quotient {
 pub struct Ends {
     /// Twice the float, without what is behind the point.
     pub twice: u64,
+    /// If there is nothing behind the point.
+    pub is_whole: bool,
     /// Twice the least number that reads as the float.
     pub first: u64,
     /// Twice the largest one.
@@ -173,7 +176,17 @@ fn ends_of(bits: u64) -> Ends
     let is_odd = bits % 2 == 1;
     let first = if is_odd || !before.is_all { before.whole + 1 } else { before.whole };
     let last = if is_odd && after.is_all { after.whole.saturating_sub(1) } else { after.whole };
-    Ends { twice: twice.whole, first, last, place: scales.place }
+    Ends { twice: twice.whole, is_whole: twice.is_all, first, last, place: scales.place }
+}
+
+/// If `low` is nearer to the float than the next digits, or as near and even. `middle` is twice the one between them.
+#[total]
+fn is_nearer(ends: &Ends, low: u64, middle: u64) -> bool
+    ensures {
+        result ≡ (ltb ends.now.twice middle || (eqb ends.now.twice middle && (ends.now.is_whole && eqb (low % 2) 0)))
+    }
+{
+    ends.twice < middle || (ends.twice == middle && ends.is_whole && low % 2 == 0)
 }
 
 /// `low` or the next one, or neither. `is_nearer` says that `low` is the nearer one of them.
@@ -207,12 +220,13 @@ fn digits_at(ends: &Ends, tens: u64) -> Option<u64>
     let above = below.saturating_add(tens).saturating_add(tens);
     let is_below = ends.first <= below && below <= ends.last;
     let is_above = ends.first <= above && above <= ends.last;
-    chosen(low, is_below, is_above, ends.twice < below + tens)
+    chosen(low, is_below, is_above, is_nearer(ends, low, below + tens))
 }
 
 /// The shortest decimal number that reads as the `f64` with these bits, and the one nearest to it if there are several.
+/// Of two that are as near, it is the one with an even last digit.
 ///
-/// `{:e}` of the original writes the same digits. 17 of them are always enough. If fewer are too, they are found one
+/// `repr` of Python writes the same digits, but `{:e}` of Rust takes the upper one of two that are as near. 17 of them are always enough. If fewer are too, they are found one
 /// place after the other. Only `ends_of` takes long numbers.
 #[total]
 pub fn shortest(bits: u64) -> Short
