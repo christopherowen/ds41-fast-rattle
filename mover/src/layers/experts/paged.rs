@@ -689,8 +689,26 @@ impl DoorbellUring {
         for (file_start, buf_start, region_len) in regions {
             let mut off = 0usize;
             while off < region_len {
-                if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
+                if stop.load(Ordering::Acquire) {
                     return Ok(false);
+                }
+                if doorbell_host[0].load(Ordering::Acquire) != last_req {
+                    // Check whether the arriving GPU demand miss ACTUALLY wants THIS `(layer, eid)`!
+                    // If so, finish the last 1-2 MiB instead of throwing away 70-85% already read!
+                    let req_layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
+                    let mut wanted_now = false;
+                    if req_layer == layer {
+                        let req_n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
+                        for k in 0..req_n {
+                            if doorbell_host[8 + k].load(Ordering::Relaxed) == eid {
+                                wanted_now = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !wanted_now {
+                        return Ok(false);
+                    }
                 }
                 let q_len = URING_LOOKAHEAD_QUANTUM_BYTES.min(region_len - off);
                 let mut sqes = 0usize;
@@ -1521,6 +1539,25 @@ impl DoorbellProxy {
                     if req != last_req {
                         idle_spins = 0;
                         let layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
+                        // Drain any preceding all-hit layer hint (`h_layer < layer`) BEFORE servicing
+                        // `layer`'s miss so `prev_layer + 1 == layer` holds across `Hit(L) -> Miss(L+1)`
+                        // transitions and `MultiHopPrefetcher` actually learns & scores those misses!
+                        let hit = doorbell_host[7].load(Ordering::Acquire);
+                        if hit != last_hit {
+                            let h_layer = doorbell_host[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
+                            if h_layer < layer && h_layer < LAYERS {
+                                last_hit = hit;
+                                let h_n = (doorbell_host[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
+                                let mut h_active = Vec::with_capacity(h_n);
+                                for k in 0..h_n {
+                                    h_active.push(doorbell_host[DOORBELL_HINT_EIDS_BASE + k].load(Ordering::Relaxed));
+                                }
+                                if let Ok(mut g) = shared_bg.lock() {
+                                    g.offload.touch_all_hit(h_layer, &h_active);
+                                    let _ = g.plan_lookahead(h_layer, &h_active, &[]);
+                                }
+                            }
+                        }
                         let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
                         let mut active = Vec::with_capacity(n);
                         for k in 0..n {
@@ -3453,7 +3490,15 @@ impl Experts<Paged> {
                         Vec::new()
                     } else {
                         let t_e = Instant::now();
-                        let loaded = self.few.pool.read_uncached_many(layer, &stage_extra_ids)?;
+                        let loaded = match self.few.pool.read_uncached_many(layer, &stage_extra_ids) {
+                            Ok(v) => v,
+                            Err(err) => {
+                                if seeded_count > 0 {
+                                    let _ = stream.finish();
+                                }
+                                return Err(err);
+                            }
+                        };
                         nvme_us += t_e.elapsed().as_micros() as u64;
                         loaded
                     };
