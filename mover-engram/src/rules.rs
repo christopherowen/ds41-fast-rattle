@@ -474,12 +474,12 @@ pub fn drafts(streams: u32, depth: u32) -> u32 {
     }
 }
 
-/// Default per-table Engram row cache cap on TP1/TP2 NVMe-offload shapes (`262,144` rows/table =
-/// `142 MiB` total across L1 + L14, matching Candidate 90 `r10h` so TP1/TP2 keeps hot Engram rows
-/// in RAM without starving GPU-resident MoE experts or `PrefillStreamBank`).
+/// TP1 keeps 262,144 rows per table across layers 1 and 14.
 pub const OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE: u64 = 262_144;
 /// Total MiB for `2 * OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE` rows (`2 * 262_144 * (264 + 20) / 2^20 = 142`).
 pub const OFFLOAD_ENGRAM_CACHE_MIB: u64 = 142;
+/// Combined TP2 budget for the two tables and their row indexes.
+pub const TP2_ENGRAM_CACHE_MIB: u64 = 300;
 /// Minimum free host RAM (MiB) preserved when sizing the TP1/TP2 Engram row cache.
 pub const OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB: u64 = 512;
 
@@ -493,18 +493,19 @@ pub fn budget(available: u64, later: u64) -> u64 {
     if wanted >= 64 { wanted / 64 * 64 } else { wanted }
 }
 
-/// World-aware Engram cache budget (`ranks in 1..=4`):
-/// - TP3/TP4 (`ranks >= 3`): identical to `budget(available, later)` (optionally capped by `override_mib`).
-/// - TP1/TP2 (`ranks <= 2`): caps the Engram row cache to `OFFLOAD_ENGRAM_CACHE_MIB` (`142 MiB` =
-///   `262,144` rows/table, or explicit `DS41_ENGRAM_CACHE_MIB` override), bounded by
-///   `available - OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB` so TP1/TP2 gets a warm 524K-row Engram cache
-///   while freeing ~2+ GiB for resident MoE experts and staying strictly OOM-safe.
+/// Use the same target for the resident expert planner and the subsequent cache allocation.
+pub fn offload_cache_target_mib(ranks: u32, override_mib: Option<u64>) -> u64 {
+    let default = if ranks == 2 { TP2_ENGRAM_CACHE_MIB } else { OFFLOAD_ENGRAM_CACHE_MIB };
+    override_mib.unwrap_or(default).min(24_576)
+}
+
+/// TP1 and TP2 reserve free host memory after loading weights. TP3 and TP4 also account for later slabs.
 pub fn budget_for_world(available: u64, later: u64, ranks: u32, override_mib: Option<u64>) -> u64 {
     if ranks >= 3 {
         let base = budget(available, later);
         return override_mib.map_or(base, |cap| base.min(cap));
     }
-    let target = override_mib.unwrap_or(OFFLOAD_ENGRAM_CACHE_MIB).min(24_576);
+    let target = offload_cache_target_mib(ranks, override_mib);
     let safe_spare = available.saturating_sub(OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB);
     target.min(safe_spare)
 }
@@ -542,23 +543,25 @@ mod tests {
     }
 
     #[test]
-    fn tp1_tp2_engram_budget_caps_to_262k_rows_and_preserves_tp4() {
-        // Exact row count check: 142 MiB -> 262,144 rows/table across 2 tables (ROW=264, Cache::EACH=20).
-        let rows_per_table = (OFFLOAD_ENGRAM_CACHE_MIB << 20) / 2 / (ROW + Cache::EACH as u64);
-        assert_eq!(rows_per_table, OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE);
-
-        // TP2 with 5,500 MiB available and 12 GiB unmapped virtual slabs gets exact 142 MiB (not 0 and not 24 GiB).
-        assert_eq!(budget_for_world(5_500, 12_288, 2, None), OFFLOAD_ENGRAM_CACHE_MIB);
-        // Explicit DS41_ENGRAM_CACHE_MIB=384 override works within safe spare.
-        assert_eq!(budget_for_world(5_500, 12_288, 2, Some(384)), 384);
-        // Under tight memory (<= 512 MiB free), fails safe to 0 MiB.
+    fn engram_cache_targets_and_safety_limits() {
+        let rows = |mib: u64| (mib << 20) / 2 / (ROW + Cache::EACH as u64);
+        assert_eq!(rows(budget_for_world(5_500, 12_288, 1, None)), OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE);
+        assert_eq!(rows(budget_for_world(5_500, 12_288, 2, None)), 553_825);
+        assert_eq!(budget_for_world(812, 12_288, 2, None), 300);
+        assert_eq!(budget_for_world(811, 12_288, 2, None), 299);
         assert_eq!(budget_for_world(512, 0, 2, None), 0);
-        assert_eq!(budget_for_world(564, 0, 2, None), 52);
-        // Even at 900 MiB free post-load (after Rows(8192) + DraftHead on Mimir), grants full 142 MiB.
-        assert_eq!(budget_for_world(900, 12_288, 2, None), OFFLOAD_ENGRAM_CACHE_MIB);
-        // TP4 remains bit-identical to `budget`.
-        assert_eq!(budget_for_world(40_000, 12_288, 4, None), budget(40_000, 12_288));
-        assert_eq!(budget_for_world(40_000, 12_288, 4, Some(512)), 512);
+        assert_eq!(budget_for_world(564, 0, 2, Some(384)), 52);
+        for ranks in [1, 2] {
+            for target in [0, 142, 384, u64::MAX] {
+                let expected = target.min(24_576);
+                assert_eq!(offload_cache_target_mib(ranks, Some(target)), expected);
+                assert_eq!(budget_for_world(40_000, 12_288, ranks, Some(target)), expected);
+            }
+        }
+        for ranks in [3, 4] {
+            assert_eq!(budget_for_world(40_000, 12_288, ranks, None), budget(40_000, 12_288));
+            assert_eq!(budget_for_world(40_000, 12_288, ranks, Some(512)), 512);
+        }
     }
 
     #[test]

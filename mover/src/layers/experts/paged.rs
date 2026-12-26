@@ -1649,10 +1649,8 @@ impl Drop for PrefillStreamWorker {
     }
 }
 
-/// Fixed post-`load_auto` runtime allocations (MiB) for `142 MiB` Engram cache + `Head` logits +
-/// `DoorbellProxy` DMA buffers (`DS41_DSPARK_HEAD_G16=1` shares `Head` BF16 weights with zero extra
-/// draft head table).
-const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 160;
+/// Fixed head and doorbell allocations in MiB. The Engram cache is budgeted separately.
+const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 18;
 /// Approximate per-row GPU activation/scratch footprint (KiB/row) across `Rows`, `Pairs`,
 /// `Attention`, and `Engram` pinned staging (`~115 KiB/row` -> `460 MiB` @ 4K, `920 MiB` @ 8K,
 /// `1840 MiB` @ 16K).
@@ -1676,18 +1674,23 @@ pub(crate) fn staging_slots_for(world: WorldSize, max_rows: usize, min_layer_cap
     max_cold.max(DOORBELL_OVERFLOW_SLOTS).min(max_possible).max(1)
 }
 
-/// Row-scaled runtime headroom (MiB) reserved AFTER weights + staging (`DS41_TP2_RUNTIME_RESERVE_MIB`
-/// override). Scales cleanly from `620 MiB` at `max_rows=4096` and `1080 MiB` at `8192` up to
-/// `2000 MiB` at `16384` so decode reaches `11,200–11,400+` total slots while 16K/32K prefill keeps
-/// full `3.0 GiB` OS safety margin!
-pub(crate) fn runtime_reserve_mib_for(max_rows: usize, override_env: Option<&str>) -> u64 {
+/// TP2 reserves the configured Engram cache before assigning resident experts. An explicit
+/// `DS41_TP2_RUNTIME_RESERVE_MIB` already covers all runtime allocations.
+pub(crate) fn runtime_reserve_mib_for(
+    world: WorldSize, max_rows: usize, override_env: Option<&str>, cache_override_mib: Option<u64>,
+) -> u64 {
     if let Some(raw) = override_env.map(str::trim).filter(|s| !s.is_empty())
         && let Ok(val) = raw.parse::<u64>()
     {
         return val;
     }
     let rows_mib = (max_rows.max(1) as u64).saturating_mul(PER_ROW_RUNTIME_KIB).div_ceil(1024);
-    FIXED_RUNTIME_OVERHEAD_MIB.saturating_add(rows_mib)
+    let cache_mib = if world == WorldSize::Two {
+        mover_engram::rules::offload_cache_target_mib(2, cache_override_mib)
+    } else {
+        mover_engram::rules::OFFLOAD_ENGRAM_CACHE_MIB
+    };
+    FIXED_RUNTIME_OVERHEAD_MIB.saturating_add(cache_mib).saturating_add(rows_mib)
 }
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
@@ -1772,7 +1775,12 @@ pub(crate) fn solve_caps_from_budget(
         None => ABS_MIN_FREE_RAM_MIB,
     };
     let runtime_reserve_env = std::env::var("DS41_TP2_RUNTIME_RESERVE_MIB").ok();
-    let runtime_reserve_mib = runtime_reserve_mib_for(max_rows, runtime_reserve_env.as_deref());
+    let runtime_reserve_mib = runtime_reserve_mib_for(
+        world,
+        max_rows,
+        runtime_reserve_env.as_deref(),
+        mover_engram::store::cache_override_mib(),
+    );
     let requested_floor_mib = os_floor_mib
         .saturating_add(staging_mib)
         .saturating_add(runtime_reserve_mib)
@@ -5523,7 +5531,7 @@ mod tests {
         assert_eq!(parse_mem_available_mib(sample), Some(100_500));
 
         // 100,500 MiB available post-weights on 128 GiB GB10 -> ~11,400 base + 192 WS_LOAN = ~11,590
-        // total decode experts (beating Knapcio's 11,155!) with exact 192-slot staging and 620 MiB
+        // total decode experts (beating Knapcio's 11,155!) with exact 192-slot staging and 778 MiB
         // calibrated runtime reserve at max_rows=4096.
         let (caps, profile) =
             solve_caps_from_budget(2, Some(100_500), 4096, 0, None, None, None, None).unwrap();
@@ -5534,7 +5542,7 @@ mod tests {
         assert!(caps[0] >= 360, "L0 hot layer should get high routed allocation, got {}", caps[0]);
         assert!(caps[0] > caps[9], "routed profile weights L0 above L9");
 
-        // Wide 16K prefill budget retains full 3072 MiB OS floor + 192 staging + 2000 MiB runtime.
+        // Wide 16K prefill budget retains full 3072 MiB OS floor + 192 staging + 2158 MiB runtime.
         let (caps16k, _) =
             solve_caps_from_budget(2, Some(100_500), 16384, 0, None, None, None, None).unwrap();
         let total16k: u32 = caps16k.iter().sum();
@@ -5544,10 +5552,13 @@ mod tests {
         assert_eq!(staging_slots_for(WorldSize::Four, 16384, 384), 1);
 
         // Row-scaled runtime reserve grows cleanly with max_rows (4K < 8K < 16K).
-        assert_eq!(runtime_reserve_mib_for(4096, None), 160 + 460);
-        assert_eq!(runtime_reserve_mib_for(8192, None), 160 + 920);
-        assert_eq!(runtime_reserve_mib_for(16384, None), 160 + 1840);
-        assert_eq!(runtime_reserve_mib_for(4096, Some("2048")), 2048);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::One, 4096, None, None), 620);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, None), 778);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 8192, None, None), 1238);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 16384, None, None), 2158);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(142)), 620);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, None, Some(384)), 862);
+        assert_eq!(runtime_reserve_mib_for(WorldSize::Two, 4096, Some("2048"), Some(384)), 2048);
 
         // Explicit DS41_TP2_AVG_CAP=267 -> exact 10,680 slots with deterministic routed profile.
         let (avg_caps, _) =

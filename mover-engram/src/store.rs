@@ -256,26 +256,29 @@ fn split(places: &[Place], pass: &Pass, me: u32, ranks: u32) -> (Lists, Share) {
     (lists, share)
 }
 
-/// How large the cache of both layers may be, in MiB, by what the system has left: `MemAvailable` counts what it would
-/// give back. `later` MiB are still going to be taken by others.
-pub fn cache_mib(later: u64) -> Result<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?;
+fn parse_available_mib(text: &str) -> Result<u64> {
     let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"));
     let kib = line.and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok());
-    kib.map(|kib| budget(kib / 1024, later)).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
+    kib.map(|kib| kib / 1024).ok_or_else(|| Error("the system doesn't say what memory is left".into()))
 }
 
-/// World-aware Engram row-cache budget (`ranks in 1..=4`), honoring optional `DS41_ENGRAM_CACHE_MIB`
-/// and capping TP1/TP2 NVMe offload shapes to `262,144` rows/table (`142 MiB`).
+fn available_mib() -> Result<u64> {
+    parse_available_mib(&std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?)
+}
+
+/// The optional cache target in MiB, shared by startup reservation and allocation.
+pub fn cache_override_mib() -> Option<u64> {
+    std::env::var("DS41_ENGRAM_CACHE_MIB").ok().and_then(|v| v.trim().parse().ok())
+}
+
+/// How large both tables may be together after reserving `later` MiB.
+pub fn cache_mib(later: u64) -> Result<u64> {
+    Ok(budget(available_mib()?, later))
+}
+
+/// World-aware Engram cache budget, honoring `DS41_ENGRAM_CACHE_MIB` within available memory.
 pub fn cache_mib_for_world(later: u64, ranks: u32) -> Result<u64> {
-    let override_mib = std::env::var("DS41_ENGRAM_CACHE_MIB")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok());
-    let text = std::fs::read_to_string("/proc/meminfo").during("/proc/meminfo")?;
-    let line = text.lines().find_map(|line| line.strip_prefix("MemAvailable:"));
-    let kib = line.and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok());
-    kib.map(|kib| budget_for_world(kib / 1024, later, ranks, override_mib))
-        .ok_or_else(|| Error("the system doesn't say what memory is left".into()))
+    Ok(budget_for_world(available_mib()?, later, ranks, cache_override_mib()))
 }
 
 impl Store {
@@ -608,6 +611,17 @@ mod tests {
     use super::*;
     use crate::rules::sent;
 
+    #[test]
+    fn meminfo_uses_available_kib_and_rounds_down() {
+        let text = "MemFree: 123 kB\nMemAvailable:    3071 kB\nCached: 500 kB\n";
+        assert_eq!(parse_available_mib(text), Ok(2));
+        assert_eq!(parse_available_mib("MemAvailable: 0 kB"), Ok(0));
+        for invalid in ["MemFree: 3072 kB", "MemAvailable: abc kB", "MemAvailable: 3 MB", "MemAvailable: 3"] {
+            assert!(parse_available_mib(invalid).is_err());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_system_says_what_memory_is_left() {
         let all = cache_mib(0).unwrap();
