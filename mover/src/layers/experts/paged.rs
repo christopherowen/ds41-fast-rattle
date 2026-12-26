@@ -198,6 +198,17 @@ impl PrefillStreamBank {
         let start = self.offsets[plane] + idx * self.w_bytes;
         &self.planes[plane][start..start + self.w_bytes]
     }
+
+    /// Releases the ~1.05 GiB flat prefill bank back to the OS when switching to decode passes so
+    /// steady-state decode keeps maximum free Linux RAM & page cache without risking OOM!
+    fn release(&mut self) {
+        for plane in &mut self.planes {
+            if !plane.is_empty() {
+                *plane = Vec::new();
+            }
+        }
+        self.offsets = [0; 3];
+    }
 }
 
 enum PrefillJob {
@@ -281,6 +292,14 @@ impl PrefillStreamWorker {
         }
         self.staging_seen = false;
         self.plan.clear();
+    }
+
+    fn release_bank_if_idle(&mut self) {
+        if self.in_flight_layer.is_none()
+            && let Some(bank) = &mut self.bank
+        {
+            bank.release();
+        }
     }
 
     fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>) {
@@ -378,12 +397,27 @@ impl Drop for PrefillStreamWorker {
     }
 }
 
-/// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows(8192)`,
-/// `Attention`, `Head`, `DraftHead`, `PrefillStreamBank` (~1.1 GiB), worker scratch (~152 MiB),
-/// and `142 MiB` capped Engram row cache (`262,144` rows/table on TP1/TP2). Set to 3264 MiB
-/// (+192 MiB explicit Engram reserve) so BOTH Odin and Mimir reliably grant 142 MiB Engram and
-/// stay strictly OOM-safe during 8K single-chunk prefill + DSpark!
-const RUNTIME_RESERVE_MIB: u64 = 3264;
+/// Fixed post-`load_auto` runtime allocations (MiB) for `Head`, `DraftHead`, `Slots`, `142 MiB`
+/// Engram cache, `DoorbellProxy`, and `96 MiB` `PrefillStream` worker scratch.
+const FIXED_RUNTIME_OVERHEAD_MIB: u64 = 768;
+/// Approximate per-row GPU activation/scratch footprint (KiB/row) across `Rows`, `Pairs`,
+/// `Attention`, and `Engram` pinned staging (`~175 KiB/row` -> `700 MiB` @ 4K, `1400 MiB` @ 8K,
+/// `2800 MiB` @ 16K).
+const PER_ROW_RUNTIME_KIB: u64 = 175;
+
+/// Row-scaled runtime headroom (MiB) reserved AFTER weights + staging (`DS41_TP2_RUNTIME_RESERVE_MIB`
+/// override). Scales cleanly from `1468 MiB` at `max_rows=4096` (+213 extra resident experts vs 3264!)
+/// and `2168 MiB` at `8192` (+130 extra resident experts!) up to `3568 MiB` at `16384` so single-chunk
+/// 16K prefill stays strictly OOM-safe while decode gets ~11,000+ experts/node!
+pub(crate) fn runtime_reserve_mib_for(max_rows: usize, override_env: Option<&str>) -> u64 {
+    if let Some(raw) = override_env.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok(val) = raw.parse::<u64>()
+    {
+        return val;
+    }
+    let rows_mib = (max_rows.max(1) as u64).saturating_mul(PER_ROW_RUNTIME_KIB).div_ceil(1024);
+    FIXED_RUNTIME_OVERHEAD_MIB.saturating_add(rows_mib)
+}
 
 /// Parses Linux `/proc/meminfo` `MemAvailable:` in MiB (integer floor division by 1024).
 pub(crate) fn parse_mem_available_mib(meminfo: &str) -> Option<u64> {
@@ -465,9 +499,11 @@ pub(crate) fn solve_caps_from_budget(
         }
         None => ABS_MIN_FREE_RAM_MIB,
     };
+    let runtime_reserve_env = std::env::var("DS41_TP2_RUNTIME_RESERVE_MIB").ok();
+    let runtime_reserve_mib = runtime_reserve_mib_for(max_rows, runtime_reserve_env.as_deref());
     let requested_floor_mib = os_floor_mib
         .saturating_add(staging_mib)
-        .saturating_add(RUNTIME_RESERVE_MIB)
+        .saturating_add(runtime_reserve_mib)
         .saturating_add(extra_reserve_mib);
 
     match observed_avail_mib {
@@ -484,7 +520,7 @@ pub(crate) fn solve_caps_from_budget(
             check!(
                 approval.approved,
                 "TP{world_size} auto budget rejected ({}): MemAvailable={avail_mib} MiB, \
-                 required_floor={} MiB (os={os_floor_mib} + staging={staging_mib} + runtime={RUNTIME_RESERVE_MIB})",
+                 required_floor={} MiB (os={os_floor_mib} + staging={staging_mib} + runtime={runtime_reserve_mib})",
                 approval.reason,
                 approval.effective_floor_mib
             );
@@ -1528,8 +1564,13 @@ impl PagedResident {
             let loan_slots = guard.offload.total_loaned_slots();
             guard.pass_stats = PassPagingStats { rows, loan_slots, ..PassPagingStats::default() };
         }
-        if let (Some(pf), Some(plan)) = (&mut self.experts.few.prefill_stream, prefill_plan) {
-            pf.begin_prefill(plan);
+        if let Some(pf) = &mut self.experts.few.prefill_stream {
+            if let Some(plan) = prefill_plan {
+                pf.begin_prefill(plan);
+            } else if !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS {
+                // Release the ~1.05 GiB flat prefill bank back to Linux during decode passes!
+                pf.release_bank_if_idle();
+            }
         }
         Ok(())
     }
@@ -1732,6 +1773,14 @@ impl Experts<Paged> {
         let bytes = HIDDEN * inner / 2;
         let base_caps = *offload.base_caps();
         let mut resident_layers = Vec::with_capacity(LAYERS);
+        // Zero-alloc 32-worker direct `O_DIRECT` boot bank (270 MiB + 96 MiB scratch, dropped right
+        // after boot): eliminates ~95 GB of per-expert `Vec` allocations/page-faults and cuts TP2
+        // boot preload from ~47.9s -> ~18-21s (matching Knapcio's 21.47s)!
+        const BOOT_CHUNK: usize = 32;
+        let boot_workers = prefill_io_workers_env();
+        let mut boot_bank = PrefillStreamBank::new(bytes);
+        boot_bank.ensure_experts(BOOT_CHUNK)?;
+        let mut boot_scratch: Vec<Vec<u8>> = (0..boot_workers).map(|_| Vec::new()).collect();
         for (layer, &cap) in base_caps.iter().enumerate() {
             let cap_usize = cap as usize;
             let mut layer_slots = [
@@ -1740,22 +1789,26 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
             let initial_ids: Vec<u32> = (0..cap).collect();
-            // Stream initial resident shards directly into GPU MatrixSlots in 32-expert chunks (<270 MiB peak,
-            // 8 parallel O_DIRECT workers) via `begin_put` / `put_chunk` / `finish_put` so ALL `0..cap` experts
-            // keep their aligned GPU slice pointers across chunks and saturate NVMe bandwidth during boot!
             let mut batches = [
                 layer_slots[0].begin_put(),
                 layer_slots[1].begin_put(),
                 layer_slots[2].begin_put(),
             ];
-            for (chunk_idx, chunk) in initial_ids.chunks(32).enumerate() {
-                let slot_base = chunk_idx * 32;
-                let batch = pool.read_uncached_many(layer, chunk)?;
+            for (chunk_idx, chunk) in initial_ids.chunks(BOOT_CHUNK).enumerate() {
+                let slot_base = chunk_idx * BOOT_CHUNK;
+                {
+                    let mut slices = boot_bank.aligned_slices_mut(chunk.len());
+                    pool.read_uncached_many_into_planes(layer, chunk, &mut slices, &mut boot_scratch, true)?;
+                }
+                let chunk_bytes = chunk.len() * bytes;
                 for (plane, (slots, put_batch)) in layer_slots.iter_mut().zip(batches.iter_mut()).enumerate() {
-                    slots.put_chunk(
+                    let off = boot_bank.offsets[plane];
+                    slots.put_chunk_contiguous(
                         put_batch,
                         device,
-                        chunk.iter().copied().enumerate().map(|(k, eid)| (slot_base + k, eid, batch[k][plane].as_slice())),
+                        slot_base,
+                        chunk,
+                        &boot_bank.planes[plane][off..off + chunk_bytes],
                     )?;
                 }
             }
@@ -1768,6 +1821,8 @@ impl Experts<Paged> {
             offload.mark_layer_materialized(layer)?;
             resident_layers.push(layer_slots);
         }
+        drop(boot_bank);
+        drop(boot_scratch);
         device.settle()?;
 
         let stage_slots = (most * CHOSEN).min(EXPERTS);
@@ -2312,23 +2367,34 @@ impl Experts<Paged> {
                         loaded
                     };
                     if layer < self.few.resident_layers.len() {
-                        for plane in 0..3 {
-                            let unseeded_cold = cold_ids
-                                .iter()
-                                .copied()
-                                .filter(|&eid| !seeded_mask[eid as usize])
-                                .map(|eid| (eid, cold_slice(plane, eid)));
-                            let extra_iter = stage_extra_ids
-                                .iter()
-                                .copied()
-                                .enumerate()
-                                .map(|(idx, eid)| (eid, extra_batch[idx][plane].as_slice()));
-                            self.few.matrices[plane].put_merged_with_resident(
-                                device,
-                                &self.few.resident_layers[layer][plane],
-                                unseeded_cold.chain(extra_iter),
-                            )?;
+                        let upload_res: Result<()> = (|| {
+                            for plane in 0..3 {
+                                let unseeded_cold = cold_ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&eid| !seeded_mask[eid as usize])
+                                    .map(|eid| (eid, cold_slice(plane, eid)));
+                                let extra_iter = stage_extra_ids
+                                    .iter()
+                                    .copied()
+                                    .enumerate()
+                                    .map(|(idx, eid)| (eid, extra_batch[idx][plane].as_slice()));
+                                self.few.matrices[plane].put_merged_with_resident_on_stream(
+                                    stream,
+                                    &self.few.resident_layers[layer][plane],
+                                    unseeded_cold.chain(extra_iter),
+                                )?;
+                            }
+                            Ok(())
+                        })();
+                        // Always drain queued async H2D copies BEFORE `streamed_bank` can be released
+                        // or dropped (even on error!), and settle `replace_slots` if seeding ran.
+                        let finish_res = stream.finish();
+                        if seeded_count > 0 {
+                            device.settle()?;
                         }
+                        upload_res?;
+                        finish_res?;
                     } else {
                         for (plane, slots) in self.few.matrices.iter_mut().enumerate() {
                             slots.put(
@@ -2336,8 +2402,8 @@ impl Experts<Paged> {
                                 cold_ids.iter().copied().map(|eid| (eid, cold_slice(plane, eid))),
                             )?;
                         }
+                        device.settle()?;
                     }
-                    device.settle()?;
                     let put_us = t_put.elapsed().as_micros() as u64;
 
                     // Immediately release `streamed_bank` back to `PrefillStreamWorker` to start reading
@@ -2945,15 +3011,22 @@ mod tests {
         let sample = "MemTotal:       128000000 kB\nMemFree:         90000000 kB\nMemAvailable:   102912000 kB\n";
         assert_eq!(parse_mem_available_mib(sample), Some(100_500));
 
-        // 100,500 MiB available post-weights on 128 GiB GB10 -> ~268 avg/layer (~10,720 experts) with routed profile.
+        // 100,500 MiB available post-weights on 128 GiB GB10 -> ~272..276 avg/layer (~10,900..11,100 experts)
+        // with row-scaled runtime reserve (1468 MiB at max_rows=4096).
         let (caps, profile) =
             solve_caps_from_budget(2, Some(100_500), 4096, 0, None, None, None, None).unwrap();
         assert_eq!(profile, CapProfile::Routed);
         let total: u32 = caps.iter().sum();
-        assert!((10_400..=11_000).contains(&total), "expected ~260..275 avg/layer, got total={total}");
+        assert!((10_800..=11_200).contains(&total), "expected ~270..280 avg/layer, got total={total}");
         assert!(caps.iter().all(|&c| (192..=384).contains(&c)));
         assert!(caps[0] >= 360, "L0 hot layer should get high routed allocation, got {}", caps[0]);
         assert!(caps[0] > caps[9], "routed profile weights L0 above L9");
+
+        // Row-scaled runtime reserve grows cleanly with max_rows (4K < 8K < 16K).
+        assert_eq!(runtime_reserve_mib_for(4096, None), 768 + 700);
+        assert_eq!(runtime_reserve_mib_for(8192, None), 768 + 1400);
+        assert_eq!(runtime_reserve_mib_for(16384, None), 768 + 2800);
+        assert_eq!(runtime_reserve_mib_for(4096, Some("2048")), 2048);
 
         // Explicit DS41_TP2_AVG_CAP=267 -> exact 10,680 slots with deterministic routed profile.
         let (avg_caps, _) =

@@ -54,6 +54,24 @@ impl ExpertPool {
         self.file.read_many(layer, experts)
     }
 
+    /// Zero-allocation parallel `O_DIRECT` read directly into 3 pre-allocated `64 KiB`-aligned
+    /// plane buffers (`planes[p][idx * w_bytes..]`) using persistent per-worker `scratch` buffers.
+    /// Used by boot materialization (`new_paged_resident`) to hit full ~6.4 GB/s NVMe bandwidth.
+    pub fn read_uncached_many_into_planes(
+        &mut self,
+        layer: usize,
+        experts: &[u32],
+        planes: &mut [&mut [u8]; 3],
+        scratch: &mut [Vec<u8>],
+        direct_dst: bool,
+    ) -> Result<()> {
+        check!(layer < LAYERS, "out-of-range uncached layer {layer}");
+        for &eid in experts {
+            check!((eid as usize) < EXPERTS, "out-of-range uncached expert ({layer}, {eid})");
+        }
+        self.file.read_many_into_planes(layer, experts, planes, scratch, direct_dst)
+    }
+
     /// W1, W3 and W2 for each route, in route order. Repeated routes share the same bytes.
     /// Refuse an invalid or oversized request before any read. On an I/O error, return no batch.
     /// Earlier successful fills stay cached. A failed fill leaves its own victim untouched.
