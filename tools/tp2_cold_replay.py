@@ -10,6 +10,11 @@ histograms. 'additions' models each observed new resident as two uses,
 applying the repeat gate on short prompts and assuming no prompt pruning.
 It cannot reconstruct prefill exactly. Results compare fixed-route counts.
 Device timing and available memory require separate measurements.
+
+With --compare-boot, train on the earlier requests only. Compare two fresh
+starts on the held-out suffix, with identical slot counts and eviction
+settings except for the ranked boot tiebreak on the trained side. Bypass
+recorded initial masks and retain modeled admissions across the suffix.
 """
 import argparse
 import os
@@ -73,14 +78,17 @@ def payload(groups, lengths):
     return data, observed
 
 
-def run(exe, args, data, count, enabled):
+def run(exe, args, data, count, enabled, initial=None):
     env = {key: value for key, value in os.environ.items() if not key.startswith("DS41_")}
     env["DS41_TP2_DECODE_SUPPORT"] = str(int(enabled))
     if args.seeding == "additions":
         env["DS41_TP2_SHORT_SEED"] = "repeat"
-    proc = subprocess.run([exe, str(args.total_slots), str(args.loans), args.profile,
-                           str(args.smooth_ppm), str(args.ordered).lower(), args.seeding],
-                          env=env, input=data, stdout=subprocess.PIPE, check=True)
+    cmd = [exe, str(args.total_slots), str(args.loans), args.profile,
+           str(args.smooth_ppm), str(args.ordered).lower(), args.seeding]
+    if initial is not None:
+        cmd.append("trained" if initial else "numeric")
+        data = initial + data
+    proc = subprocess.run(cmd, env=env, input=data, stdout=subprocess.PIPE, check=True)
     rows = [tuple(map(int, line.split())) for line in proc.stdout.splitlines()]
     if len(rows) != count or any(len(row) != 3 or min(row) < 0 for row in rows):
         raise ValueError("incomplete paging replay")
@@ -92,12 +100,25 @@ def compare(exe, args, groups, lengths):
     held = n // 2 if args.holdout is None else args.holdout
     if not 0 < held < n:
         raise ValueError("need at least one earlier and one held-out request")
+    boot = getattr(args, "compare_boot", None)
+    if boot:
+        from tp2_boot_profile import encode, fit
+        orders, steps, _ = fit(list(groups.values()), held)
+        profile = encode(orders, n - held, steps)
+        groups = dict(list(groups.items())[-held:])
+        n = held
     data, observed = payload(groups, lengths)
-    off, on = (run(exe, args, data, n, flag) for flag in (False, True))
+    if boot:
+        off, on = (run(exe, args, data, n, boot == "support", order) for order in (b"", profile))
+    else:
+        off, on = (run(exe, args, data, n, flag) for flag in (False, True))
     print(f"slots={args.total_slots} loans={args.loans} profile={args.profile} smooth_ppm={args.smooth_ppm} "
           f"ordered={args.ordered} seeding={args.seeding} holdout={held}")
     print("Fixed recorded routes. Modeled admission and budgets. Not a wall-time estimate.")
-    print("Pairs give DS41_TP2_DECODE_SUPPORT off/on. Observed counts are from the original trace.")
+    if boot:
+        print(f"Pairs give numeric/trained boot, eviction={boot}. Observed counts are from the original trace.")
+    else:
+        print("Pairs give DS41_TP2_DECODE_SUPPORT off/on. Observed counts are from the original trace.")
     names = list(groups)
 
     def report(label, indices):
@@ -113,9 +134,11 @@ def compare(exe, args, groups, lengths):
 
     for i, name in enumerate(names):
         report(name, [i])
-    report("earlier", range(n - held))
+    if not boot:
+        report("earlier", range(n - held))
     report("held", range(n - held, n))
-    report("all", range(n))
+    if not boot:
+        report("all", range(n))
 
 
 def main():
@@ -131,6 +154,8 @@ def main():
     p.add_argument("--profile", choices=("routed", "entropy", "tail"), default="routed")
     p.add_argument("--smooth-ppm", type=int, default=0, help="add this value to each profile weight")
     p.add_argument("--holdout", type=int, help="final requests to report separately (default second half)")
+    p.add_argument("--compare-boot", choices=("default", "support"),
+                   help="compare numeric and calibrated boot on held-out runs with a fixed eviction policy")
     args = p.parse_args()
     try:
         cases = manifest(verified(args.ids, IDS_SHA))

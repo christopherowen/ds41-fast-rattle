@@ -16,7 +16,7 @@ from native.Bool use ltb
 from native.List use get_elem?
 from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- Theorem 1 (Workspace Exclusivity):
 -- Whenever a pass demands more rows than `head_rows` (including ANY split or sliced prefill),
@@ -324,3 +324,12 @@ pub tp2-preclamp-footprint : (before after oldMin newMin stage extra : ℕ)
     → after + (stage + extra) ≤ before + stage
 tp2-preclamp-footprint before after oldMin newMin stage extra hs he =
     omega only (hs, he)
+
+-- Boot checks the reverse slot for every loaded expert. The invariant
+-- implies that two entries in the agreed prefix cannot alias one expert,
+-- even when their permutation comes from a calibration profile.
+pub tp2-profile-injective : (expert slot : ℕ → ℕ) (cap a b : ℕ)
+    → ((i : ℕ) → i < cap → slot (expert i) ≡ i)
+    → a < cap → b < cap → expert a ≡ expert b → a ≡ b
+tp2-profile-injective expert slot cap a b back ha hb same =
+    sym (back a ha) ∙ ap slot same ∙ back b hb

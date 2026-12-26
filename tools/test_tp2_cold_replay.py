@@ -52,6 +52,15 @@ class ColdReplay(unittest.TestCase):
             data, _ = payload(self.groups, dict(self.lengths, b=rows))
             self.assertEqual(run(self.exe, self.args, data, 2, True)[1][2], wanted)
 
+    def test_cold_start_uses_binary_profile_but_excludes_training_frames(self):
+        self.groups["b"] = [sample(4, 3, 1 << 383)]
+        for mode in ("default", "support"):
+            self.args.compare_boot = mode
+            with redirect_stdout(StringIO()) as out:
+                compare(self.exe, self.args, self.groups, self.lengths)
+            self.assertIn("held steps=1 observed=1 cold=1/0", out.getvalue())
+            self.assertNotIn("earlier steps=", out.getvalue())
+
     def test_distinct_policies_and_loans_under_pressure(self):
         rng = Random(11)
         def mask():

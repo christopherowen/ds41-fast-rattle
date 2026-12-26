@@ -4174,6 +4174,7 @@ impl PagedResident {
             // An older peer with a single-slot mailbox trains eviction on
             // hints it can lose. Never mix its policy with forecast-only.
             | (u32::from(proxy.is_some() && !ordered) << 11)
+            | (u32::from(std::env::var_os("DS41_TP2_BOOT_PROFILE").is_some()) << 12)
             | (u32::from(promotion) << 16)
     }
 
@@ -4906,8 +4907,28 @@ impl Experts<Paged> {
             matches!(inner, 576 | 768 | 1152 | 2304),
             "unsupported TP inner width {inner}"
         );
+        let boot_profile = if world_size == 2
+            && let Some(path) = std::env::var_os("DS41_TP2_BOOT_PROFILE")
+        {
+            use mover_paging::boot::{BYTES, BootOrder};
+            use std::io::Read;
+            let path = Path::new(&path);
+            let file = std::fs::File::open(path).during(path.display())?;
+            let mut bytes = Vec::with_capacity(BYTES + 1);
+            file.take(BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .during(path.display())?;
+            let order = BootOrder::parse(&bytes).during(path.display())?;
+            eprintln!(
+                "TP2_BOOT_PROFILE rank={rank} runs={} frames={} digest={:016x}",
+                order.runs, order.frames, order.digest
+            );
+            Some(order)
+        } else {
+            None
+        };
         if world_size == 2 {
-            let sorted = pool.ranked_boot();
+            let sorted = boot_profile.is_some() || pool.ranked_boot();
             let ranked = match std::env::var("DS41_TP2_BOOT_RANK").as_deref() {
                 Ok("0") => false,
                 Ok("1") => true,
@@ -4951,7 +4972,10 @@ impl Experts<Paged> {
                 MatrixSlots::new(device, &format!("resident.l{layer}.w3"), cap_usize, bytes, EXPERTS)?,
                 MatrixSlots::new(device, &format!("resident.l{layer}.w2"), cap_usize, bytes, EXPERTS)?,
             ];
-            let initial_ids = pool.boot_experts(layer, cap)?;
+            let initial_ids = match &boot_profile {
+                Some(profile) => profile.prefix(layer, cap)?,
+                None => pool.boot_experts(layer, cap)?,
+            };
             let mut batches = [
                 layer_slots[0].begin_put(),
                 layer_slots[1].begin_put(),

@@ -24,9 +24,16 @@ fn ids(input: &mut impl Read) -> io::Result<Vec<u32>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [total, loans, profile, smooth, ordered, seeding] = args.as_slice() else {
+    let [total, loans, profile, smooth, ordered, seeding, initial @ ..] = args.as_slice() else {
         return Err("use tp2_cold_replay.py".into());
     };
+    if initial.len() > 1
+        || initial
+            .first()
+            .is_some_and(|s| !matches!(s.as_str(), "numeric" | "trained"))
+    {
+        return Err("unknown boot policy".into());
+    }
     let (total, loans) = (total.parse::<u32>()?, loans.parse::<u32>()?);
     if !matches!(seeding.as_str(), "none" | "additions") {
         return Err("unknown seeding mode".into());
@@ -46,12 +53,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = OffloadState::new(ResidencyMode::Tp2Offload, caps, true, true)?;
     let limit = offload::prefill_seed_max_env();
     let mut input = io::stdin().lock();
-    // Wire order: initial resident masks, then (frame count, prompt length, new masks,
+    let boot = if initial.first().is_some_and(|s| s == "trained") {
+        let mut data = vec![0; model::boot::BYTES];
+        input.read_exact(&mut data)?;
+        Some(model::boot::BootOrder::parse(&data)?)
+    } else {
+        None
+    };
+    state.set_ranked_boot(boot.is_some());
+    // After the optional profile: initial masks, then (frame count, prompt length, new masks,
     // frame-major active masks) for each prompt, ending in a zero count.
     // The trace lacks boot slot order. Truncate by ascending expert ID,
     // leaving any extra slots empty until a real admission.
     for (layer, &cap) in caps.iter().enumerate() {
-        for (slot, eid) in ids(&mut input)?.into_iter().take(cap as usize).enumerate() {
+        let observed = ids(&mut input)?;
+        let entries = match &boot {
+            Some(boot) => boot.prefix(layer, cap)?,
+            None if !initial.is_empty() => (0..cap).collect(),
+            None => observed,
+        };
+        for (slot, eid) in entries.into_iter().take(cap as usize).enumerate() {
             state.record_gpu_loaded(layer, eid, slot as u16)?;
         }
         state.mark_layer_materialized(layer)?;
