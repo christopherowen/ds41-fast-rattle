@@ -4,6 +4,7 @@
 //
 // COUNT is the count of runs. In each, up to four ranks get up to 60 orders. What comes when is random, and so is who
 // has no memory. Some runs have a rank that fails, is silent, or says something that makes no sense.
+#include <chrono>
 #include "ds41_kv_vmm.hpp"
 
 #include <algorithm>

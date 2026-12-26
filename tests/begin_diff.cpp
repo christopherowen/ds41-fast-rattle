@@ -41,6 +41,14 @@
 #include "ds41_prefix_limits.hpp"
 #include "ds41_prefix_resume.hpp"
 #include "ds41_spec.hpp"
+// Since v0.19.0. A part of a prompt that is there may be left alone if it costs another pass over the experts, but only
+// where these come from a disk. And requests of the engine itself can prepare what several prompts have in common, but
+// only with one Spark or two. So neither does anything here.
+#if __has_include("ds41_prefix_split.hpp")
+#include "ds41_prefix_split.hpp"
+#include "ds41_reuse_cost.hpp"
+#define SINCE_19 1
+#endif
 
 namespace pr = ds41::prefix_resume;
 using u32 = uint32_t;
@@ -73,9 +81,11 @@ struct FakeCheckpoint {
     bool valid() const { return seq_len > 0; }
 };
 struct FakeSlice {
+    struct Part { int rows = 0; };
     u64 request_id = 0;
     bool active() const { return false; }
     int rows() const { return 0; }
+    const Part *suspended_part(u64) const { return nullptr; }
 };
 struct ActiveReq {
     int32_t slot_id = -1;
@@ -104,6 +114,7 @@ struct FakeStats {
 struct ds41_engine_t {
     bool use_tp4_runtime = true, prefix_park_enabled = true, batch_invariant_exact = true, l20_ckpt_enabled = false;
     bool prefix_micro_cont_enabled = true, prefix_share_enabled = true, prefix_inflight_share_enabled = true;
+    bool prefix_split_enabled = false;
     int prefix_resume_level = 2;
     int32_t max_prefill_chunk = 8192;
     u64 cache_namespace_id = 0;
@@ -124,6 +135,20 @@ static pr::Plan plan_l20_resume_locked(ds41_engine_t *, const int32_t *, size_t,
 }
 
 #include "begin_functions.inc"
+
+#ifdef SINCE_19
+struct FakeOptions {};
+static bool grammar_follows(const FakeOptions &) { return false; }
+// Every rank has its experts in memory.
+static ds41::reuse_cost::Passes expert_passes_locked(const ds41_engine_t *) { return {}; }
+static bool reuse_pays(u64, int32_t prompt, const char *, int32_t start, int32_t first,
+                       const ds41::reuse_cost::Passes &passes, int64_t margin) {
+    return ds41::reuse_cost::pays(prompt, start, first, passes, margin);
+}
+static std::vector<ds41::prefix_split::Leader> split_leaders_locked(const ds41_engine_t *, u64, u64) { return {}; }
+static bool split_short_only_locked(const ds41_engine_t *, bool) { return false; }
+static pr::InflightChoice split_hold_choice(const ds41::prefix_split::Leader &) { return {}; }
+#endif
 
 // ---- The differences that are meant
 
@@ -188,6 +213,10 @@ static int original(ds41_engine_t *engine, const Tokens &prompt, const ds41::pre
     const int32_t *prompt_tokens = prompt.data();
     const size_t prompt_len = prompt.size();
     const bool prefix_ok = true;
+#ifdef SINCE_19
+    const bool has_vision = !img_marks.empty();
+    const FakeOptions opts;
+#endif
     struct { u64 request_id = 0; } request, *params = &request;
     auto image_reuse_cap = [&](int32_t slot, int32_t common) {
         const int64_t limit = (size_t)slot < limits.size() ? limits[slot] : 0;

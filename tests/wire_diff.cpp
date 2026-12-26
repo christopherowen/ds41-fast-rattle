@@ -35,9 +35,18 @@
 #include <unistd.h>
 #include <vector>
 
-// These two are in headers that need CUDA.
+// Since v0.19.0. The commands with these are for one Spark or two.
+#if __has_include("ds41_tp2_cold_shield.hpp")
+#include "ds41_tp1_layer_major.hpp"
+#include "ds41_tp2_cold_shield.hpp"
+#endif
+
+// These three are in headers that need CUDA.
 namespace ds41::c1_pipe { constexpr uint32_t kCommandMask = 0xffu << 12; }
-namespace ds41::runtime { struct Ds41KvPool { static constexpr int kMaxForkBranches = 4; }; }
+namespace ds41::runtime {
+struct Ds41KvPool { static constexpr int kMaxForkBranches = 4; };
+constexpr int kMaxPrefillBatch = 16384;
+}
 #define DS41_ENGINE_TU
 #include "engine/05_ctrl_protocol.cuh"
 

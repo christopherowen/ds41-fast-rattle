@@ -1,6 +1,10 @@
 // The production loop over a pass's rows, for one slot with a grammar and without a packet, a fork or a block check.
 // prefix.inc, guard.inc and loop.inc are lines of 12_step_tp4.cuh, unchanged. Everything around them is a stand-in.
 #include "ds41_grammar_mask.hpp"
+// Since v0.19.0. It cuts rows only with two Sparks.
+#if __has_include("ds41_tp2_cold_shield.hpp")
+#include "ds41_tp2_cold_shield.hpp"
+#endif
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
@@ -93,7 +97,10 @@ static Got pass(ActiveReq& r, const V& draft_toks, const std::vector<Row>& rows)
     int32_t step_emit_toks[16]{};
     int step_emit_n = 0, accepted_primary = 0;
     bool took_sibling = false;
+    [[maybe_unused]] const int32_t live_rows = INT32_MAX;
+    [[maybe_unused]] int32_t cut_hit = 0;
 #include "prefix.inc"
+    need(cut_hit == 0);
 #include "guard.inc"
     need(grammar_inc_check);
 #include "loop.inc"
