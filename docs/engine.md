@@ -420,10 +420,12 @@ afterwards. A copy also runs if its request was cancelled meanwhile: a later cop
 `lose_a_page` in `tests/drive_check.cpp` plays this by hand, and an engine whose `shrink` takes such slabs fails there.
 Random schedules don't come by it: 600 of them didn't, though some were made to prefer it.
 
-Not proved yet: that the pages of a copy that waits have memory when it is made. `shrink` never takes it, and the pool
-gives out no page without it, but `drive`'s contracts don't carry that from one event to the next. `stage` looks at it
-before each `Run` goes out, and `tests/drive_check.cpp` has a mover that refuses a copy from a slab that lost its
-memory since the last pass, also if it has some again.
+So the pages of a copy that waits have memory from the moment when it is owed until it is made. The pool gives out no page
+without it (`have_memory` of `Slots::fork`), `shrink` never takes it, and nothing else takes any. `Follows` in
+`drive/specs/Follows.antt` says so, and it holds for the driver after every event. That is about what rank 0 has noted of the
+slabs. `stage` follows the orders for them on its own, and looks at each page again before a `Run` goes out. And
+`tests/drive_check.cpp` has a mover that refuses a copy from a slab that lost its memory since the last pass, also if it has
+some again.
 
 ## The HTTP side
 

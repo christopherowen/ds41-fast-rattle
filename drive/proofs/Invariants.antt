@@ -11,7 +11,7 @@ from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
-from Rattle.lead.specs use Knows
+from Rattle.drive.specs.Follows use Follows
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use cond, true, ⊤
@@ -54,11 +54,11 @@ abbrev pub books-impl-Books-prepare {𝓁} : given.books-impl-Books-prepare-give
 books-impl-Books-prepare = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-2-measure = λ now. now.tries;
 }
 
@@ -66,7 +66,7 @@ abbrev pub books-impl-Books-go_on {𝓁} : given.books-impl-Books-go_on-given {�
 books-impl-Books-go_on = record {
   loop-slot = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
   loop-slot-measure = λ now. now.count - now.slot;
 }
@@ -74,14 +74,14 @@ books-impl-Books-go_on = record {
 abbrev pub books-impl-Books-mapped {𝓁} : given.books-impl-Books-mapped-given {𝓁, _}
 books-impl-Books-mapped = record {
   loop-slab = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
 }
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
 books-impl-Books-shrink = record {
   loop-slabs = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
-    × Knows now.args.self.old.others now.stepper.old.inner.engine
+    × Follows now.args.self.old.others now.stepper.old.inner.engine
     × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (length now.slabs ≤ now.most);
   loop-slabs-measure = λ now. length now.left;
@@ -103,11 +103,11 @@ books-impl-Books-end_one = record {
 abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
 books-impl-Books-tidy = record {
   loop-slot = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
   loop-slot-2 = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
   loop-one = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Knows now.args.self.old.others now.stepper.old.inner.engine;
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine;
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
@@ -134,7 +134,7 @@ abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {�
 books-impl-Books-admit = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Knows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
   loop-self-measure = λ now. length now.self.waiting;
 }
 

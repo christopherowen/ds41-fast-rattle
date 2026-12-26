@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Branching {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.crate.proofs.Known use passed, passed-one, still-knows
+from Rattle.drive.crate.proofs.Backed use still-follows
+from Rattle.drive.crate.proofs.Known use passed, passed-one
 from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Branches use Rows_of, join_of
 from Rattle.orders.types use Order
@@ -25,13 +26,13 @@ branching-take-returns-then-len-eq1-clause-knows it others knows =
     let after = it.take_branched-stepper.result.0.inner.engine in
     let fit = it.requires.fit (some-there it.args.forks.now (omega only (it.len.ensures.value, it.if-len-gt0.is))) in
     let did = it.take_branched-stepper.ensures.took fit.part fit.alone in
-    still-knows {others = others} {before = before} {after = after} (passed-one did.0 did.1) knows
+    still-follows {others = others} {before = before} {after = after} (passed-one did.0 did.1) it.take_branched-stepper.ensures.backing knows
 
 pub branching-take-returns-clause-knows : goal.branching-take-returns-clause-knows-goal
 branching-take-returns-clause-knows it others knows =
     let before = it.args.run.step.pass.engine in
     let after = it.take-stepper.result.0.inner.engine in
-    still-knows {others = others} {before = before} {after = after} (passed it.take-stepper.ensures.passed) knows
+    still-follows {others = others} {before = before} {after = after} (passed it.take-stepper.ensures.passed) it.take-stepper.ensures.backing knows
 
 -- The answer is split where the rows of a branch end.
 pub branching-apart-loop-fork-preserved : goal.branching-apart-loop-fork-preserved-goal

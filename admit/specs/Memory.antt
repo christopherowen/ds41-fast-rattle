@@ -5,7 +5,7 @@ from Rattle.admit.types use
     memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
 from Rattle.pool.specs use CannotTake, count
 from Rattle.pool.specs.Slots use
-    Carries, Clean, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
+    Backed, Carries, Clean, Holds, IsEmpty, Only, Unshared, entries_of, fork_takes, lacks, pages, table_of
 from Rattle.pool.types use Copied, slots-Slots as Slots
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, max, true, ⊤, ℕ,
@@ -269,6 +269,7 @@ donor_tokens _ = 0
 pub record Granted (start : Start) (end slot : ℕ) (copies : List Copied) (before after : Memory) : Type 0 where
   pub gets : Gets start slot copies before after
   pub has_pages : HasPages end slot after.slots.pool.tables
+  pub have_memory : Backed copies after.slots.pool.backing
   pub runs : after.active
       ≡ before.active ++ [ record { slot = slot; end = end; donor = donor_number start before.parked; shared = donor_tokens start; } ]
   -- Nobody else notices.

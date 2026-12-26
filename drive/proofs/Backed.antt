@@ -1,0 +1,84 @@
+-- The pages of a copy that waits keep their memory: only `shrink` takes some, and never of a slab with such a page.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Backed ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Known use Keeps, still-knows
+from Rattle.drive.specs.Follows use Follows
+from Rattle.lead.specs.Owed use is_owed
+from Rattle.lead.types use Others
+from Rattle.pool.specs use AddsSlab, TakesSlab, has_memory, slab_of
+from Rattle.pool.specs.Slots use Backed, Listed
+from Rattle.pool.types use Backing, Copied, Pool
+from Rattle.serve.specs use backing_of
+from Rattle.serve.types use Engine
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub still-follows : {others : Others} {before after : Engine} → Keeps before after → backing_of after ≡ backing_of before
+    → Follows others before → Follows others after
+still-follows {others} {before} {after} keeps same (knows, backed) =
+    (still-knows {others = others} {before = before} {after = after} keeps knows, subst (Backed others.copies) (sym same) backed)
+
+-- Some copies, and then others.
+pub backed-more : (some more : List Copied) {backing : Backing} → Backed some backing → Backed more backing → Backed (some ++ more) backing
+backed-more [] _ _ those copy listed = those copy listed
+backed-more (_ ∷ _) _ these _ copy (inl here) = these copy (inl here)
+backed-more (_ ∷ some) more {backing} these those copy (inr there) =
+    backed-more some more {backing = backing} (λ copy listed. these copy (inr listed)) those copy there
+
+-- A request begins, and its copies wait behind the others.
+pub backed-begun : {others others' : Others} {copies : List Copied} {before after : Backing} → others'.copies ≡ others.copies ++ copies
+    → after ≡ before → Backed others.copies before → Backed copies after → Backed others'.copies after
+backed-begun {others} {copies = copies} {after = after} are same old new =
+    subst (λ copies. Backed copies after) (sym are)
+      (backed-more others.copies copies {backing = after} (subst (Backed others.copies) (sym same) old) new)
+
+-- ## A slab gets memory
+
+added : {slab page : ℕ} {before after : Pool} → AddsSlab slab before after → has_memory page before.backing ≡ true
+    → has_memory page after.backing ≡ true
+added {slab} {page} {before} {after} adds had =
+    let mapped = before.backing.mapped in
+    let at = slab_of page before.backing.slab in
+    let now : has_memory page after.backing ≡ get_or (set mapped slab true) at false =
+      ap (λ size. get_or after.backing.mapped (slab_of page size) false) adds.same.size
+        ∙ ap (λ mapped. get_or mapped at false) adds.mapped in
+    now ∙ elim (same_or_not slab at) [
+      | inl same ↦ ap (λ at. get_or (set mapped slab true) at false) (sym same) ∙ get_or-set_same mapped slab true false adds.was.0
+      | inr differs ↦ get_or-set-ne mapped slab at true false differs ∙ had
+    ]
+
+pub backed-added : {slab : ℕ} {copies : List Copied} {before after : Pool} → AddsSlab slab before after
+    → Backed copies before.backing → Backed copies after.backing
+backed-added adds backed copy listed =
+    let (from, to) = backed copy listed in (added adds from, added adds to)
+
+-- ## A slab loses it
+
+not-owed : (slab size : ℕ) (copies : List Copied) (copy : Copied) → is_owed slab size copies ≡ false → Listed copy copies
+    → (slab ≢ slab_of copy.from size) × (slab ≢ slab_of copy.to size)
+not-owed slab size (one ∷ rest) copy free (inl is) =
+    subst (λ (copy : Copied). (slab ≢ slab_of copy.from size) × (slab ≢ slab_of copy.to size)) is
+      (λ same. absurd (grind only (free, same)), λ same. absurd (grind only (free, same)))
+not-owed slab size (one ∷ rest) copy free (inr there) = not-owed slab size rest copy (grind only (free)) there
+not-owed _ _ [] _ _ none = absurd none
+
+taken : {slab page : ℕ} {before after : Pool} → TakesSlab slab before after → slab ≢ slab_of page before.backing.slab
+    → has_memory page before.backing ≡ true → has_memory page after.backing ≡ true
+taken {slab} {page} {before} {after} takes differs had =
+    let at = slab_of page before.backing.slab in
+    ap (λ size. get_or after.backing.mapped (slab_of page size) false) takes.same.size
+      ∙ ap (λ mapped. get_or mapped at false) takes.mapped
+      ∙ get_or-set-ne before.backing.mapped slab at false false differs ∙ had
+
+pub backed-taken : {slab : ℕ} {copies : List Copied} {before after : Pool} → TakesSlab slab before after
+    → is_owed slab before.backing.slab copies ≡ false → Backed copies before.backing → Backed copies after.backing
+backed-taken {slab} {copies} {before} takes free backed copy listed =
+    let (from, to) = backed copy listed in
+    let (not_from, not_to) = not-owed slab before.backing.slab copies copy free listed in
+    (taken takes not_from from, taken takes not_to to)

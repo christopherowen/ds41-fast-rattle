@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Backed
 pub mod Blame
 pub mod Branching
 pub mod Goals

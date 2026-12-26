@@ -416,6 +416,7 @@ memory-impl-Memory-adopt-returns it =
         it.without-parked.ensures.value ∙ ap (without slot) it.as_slice.ensures.value);
       has_pages = fills (λ source below. omega only (sizes source below, pages-grow few source))
         (it.reserve.ensures.sizes full);
+      have_memory = λ _ none. absurd none;
       runs = it.push.ensures.value;
       others = (λ table differs. it.reserve.ensures.others table differs ∙ it.truncate.ensures.others.0 table differs,
         λ table differs. ap (λ entries. get_or entries table 0) it.reserve.ensures.same

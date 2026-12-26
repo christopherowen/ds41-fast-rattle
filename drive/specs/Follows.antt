@@ -1,0 +1,11 @@
+-- What holds of rank 0's notes on the other ranks from one event to the next. A copy that waits for the next pass finds its two
+-- pages with memory, and they have had it ever since it was owed.
+
+from Rattle.lead.specs use Knows
+from Rattle.lead.types use Others
+from Rattle.pool.specs.Slots use Backed
+from Rattle.serve.specs use backing_of
+from Rattle.serve.types use Engine
+
+abbrev pub Follows : Others → Engine → Type 0
+Follows others engine = Knows others engine × Backed others.copies (backing_of engine)

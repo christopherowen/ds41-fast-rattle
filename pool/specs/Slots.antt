@@ -1,8 +1,8 @@
 -- What a slot may write to. Start at `Kept`.
 
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.pool.specs use count, uses
-from Rattle.pool.types use Copied
+from Rattle.pool.specs use count, has_memory, uses
+from Rattle.pool.types use Backing, Copied
 from native.List use drop, get_elem?, get_or, length, set
 from RattleGenerated.Prelude use None, Option, Some, cond, ltb
 from std.Bool use Bool, false, true
@@ -40,6 +40,11 @@ pub record Clean (tables : List (List ℕ)) (copies : List Copied) : Type 0 wher
   pub from_held : (copy : Copied) → Listed copy copies → 0 < uses copy.from tables
   pub to_free : (copy : Copied) → Listed copy copies → uses copy.to tables ≡ 0
   pub once : (one other : Copied) → Listed one copies → Listed other copies → one.to ≡ other.to → one ≡ other
+
+-- Every page that one of the copies reads or writes has memory.
+abbrev pub Backed : List Copied → Backing → Type 0
+Backed copies backing = (copy : Copied) → Listed copy copies
+    → (has_memory copy.from backing ≡ true) × (has_memory copy.to backing ≡ true)
 
 -- What the fork of table `from` adds to the list: nothing, or one such copy.
 abbrev pub AddsClean : (from : ℕ) → (before after : List (List ℕ)) → (copies copies' : List Copied) → Type 0

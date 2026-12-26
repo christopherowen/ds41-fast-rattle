@@ -458,3 +458,12 @@ return masked.len() <= 1 };
         while row.len() < MOST {
 =>
         while row.len() < 3 {
+----
+            if !self.others.owes(slab, size) && stepper.take_slab(slab) {
+=>
+            if (!self.others.owes(slab, size) || slabs.len() == 0) && stepper.take_slab(slab) {
+----
+            stepper.add_slab(slab);
+=>
+            stepper.add_slab(slab);
+            stepper.take_slab(0);

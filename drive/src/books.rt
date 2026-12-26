@@ -16,7 +16,8 @@ ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News 
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.guesses.specs use Right };
-ghost { from Rattle.lead.specs use Idle, Knows, Sized, picked, with_forks, work_of };
+ghost { from Rattle.drive.specs.Follows use Follows };
+ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use spare_in, wants_in };
@@ -154,7 +155,7 @@ impl Books {
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires some { 0 < settings.slab }
         ensures same { result.settings ≡ settings }
-        ensures knows { (engine : _) → Knows result.others engine }
+        ensures knows { (engine : _) → Follows result.others engine }
     {
         let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
@@ -239,8 +240,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, stage, shown, id, End::Cancelled);
@@ -276,8 +277,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
         while slot < count {
@@ -330,8 +331,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         for &slab in self.mapping.as_slice() {
             stepper.add_slab(slab);
@@ -366,8 +367,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
         ensures waits {
             self.old.ran ≡ false → 0 < length stepper.old.inner.engine.memory.active
             → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
@@ -487,8 +488,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         let mut at = 0;
         while at < self.waiting.len() {
@@ -553,8 +554,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         let bad = self.pasts.spoiled(stepper.engine());
         for &slot in bad.as_slice() {
@@ -577,8 +578,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         let Some(job) = stepper.engine().job(slot) else {
             return;
@@ -617,8 +618,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];
@@ -779,8 +780,8 @@ impl Books {
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
     {
         if has_idle(stepper.engine()) || !self.has_side(stepper.engine(), stage) {
             return;
@@ -911,10 +912,10 @@ impl Books {
     ) -> Option<(Books, Stage, Shown, Order)>
         requires idle { Idle engine.now forks.now }
         requires size { engine.now.memory.count ≡ self.settings.slots }
-        requires knows { Knows self.others engine.now }
+        requires knows { Follows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
-        ensures knows { (sent : _) → result ≡ Some sent → Knows sent.0.others engine.now }
+        ensures knows { (sent : _) → result ≡ Some sent → Follows sent.0.others engine.now }
         ensures told {
             (sent : _) → result ≡ Some sent
             → Told self.others sent.0.others
@@ -993,8 +994,8 @@ impl Books {
     fn tell(&mut self, stepper: &mut Stepper, parts: &[Part], answers: &[Answer], told: &mut Vec<News>) -> bool
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
-        requires knows { Knows self.old.others stepper.old.inner.engine }
-        ensures knows { Knows self.new.others stepper.new.inner.engine }
+        requires knows { Follows self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.others stepper.new.inner.engine }
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
         ensures vocabulary { self.new.forms.vocabulary ≡ self.old.forms.vocabulary }
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
@@ -1064,8 +1065,8 @@ impl Books {
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
-        requires knows { Knows self.old.others run.step.pass.engine }
-        ensures knows { (it : _) → result ≡ Some it → Knows self.new.others it.inner.engine }
+        requires knows { Follows self.old.others run.step.pass.engine }
+        ensures knows { (it : _) → result ≡ Some it → Follows self.new.others it.inner.engine }
         ensures ran { (it : _) → result ≡ Some it → self.new.ran ≡ true }
         ensures joined {
             (it : _) (part : _) (own : _) → result ≡ Some it → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → flight.given ≡ [ own ]

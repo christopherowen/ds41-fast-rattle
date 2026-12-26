@@ -7,7 +7,7 @@ ghost { from native.List use get_elem?, length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_in, said_of, winner_of };
 ghost { from Rattle.orders.types use Order };
-ghost { from Rattle.lead.specs use Knows };
+ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 
@@ -125,7 +125,7 @@ pub fn take(
     requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
     requires each { length forked.now ≡ length forks.now }
     ensures size { result.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count }
-    ensures knows { (others : _) → Knows others run.step.pass.engine → Knows others result.0.inner.engine }
+    ensures knows { (others : _) → Follows others run.step.pass.engine → Follows others result.0.inner.engine }
     ensures won {
         (part : _) (own : _) → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ]
         → (answer : Answer) × (result.1 ≡ [ answer ])

@@ -5,7 +5,7 @@
 
 ghost {
     from Rattle.pool.specs.Slots use
-        AddsClean, Clean, Cut, Extends, ForkFree, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Reserved,
+        AddsClean, Backed, Clean, Cut, Extends, ForkFree, Forked, ForkedSlot, HasLess, HasMore, HasRoom, Holds, IsEmpty, Kept, Lone, Only, Reserved,
         Shared, Truncated, Unshared, beyond, entries_of, fork_takes, lacks, pages, zeros
 };
 ghost { from Rattle.pool.specs use count, held, uses };
@@ -269,6 +269,7 @@ impl Slots {
         requires are_there { HasMore tokens from self.old.entries }
         ensures forks { ForkedSlot result tokens room to from self.old.pool.tables self.new.pool.tables self.new.entries }
         ensures clean { (copies : _) → result ≡ Some copies → Clean self.old.pool.tables copies }
+        ensures have_memory { (copies : _) → result ≡ Some copies → Backed copies self.new.pool.backing }
         ensures takes { ForkFree result (fork_takes tokens room) (length self.old.pool.free) (length self.new.pool.free) }
         ensures others { Only to [] self.old.pool.tables self.new.pool.tables × Only to 0 self.old.entries self.new.entries }
         ensures size { length self.new.entries ≡ length self.old.entries }

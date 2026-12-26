@@ -9,9 +9,11 @@ from Rattle.pool.crate.proofs.Four use
     get-empties, get-zeros, kept-empty, moves-more, next, one-more, set-here, set-others, turn
 from Rattle.pool.crate.proofs.Keeps use kept-whole
 from Rattle.pool.crate.proofs.Shared use fewer-uses, grown-here, one-more-of, still-lone
-from Rattle.pool.specs use empties
+from Rattle.pool.crate.proofs.Split use used-has
+from Rattle.pool.specs use empties, has_memory, uses
 from Rattle.pool.specs.Slots use
-    Holds, IsEmpty, Kept, Lone, beyond_of, entries_of, fork_takes_of, lacks_of, pages, zeros
+    Backed, Holds, IsEmpty, Kept, Lone, beyond_of, entries_of, fork_takes_of, lacks_of, pages, zeros
+from Rattle.pool.types use slots-Slots as Slots
 from RattleGenerated.Prelude use cond, ltb
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-set, set, take
 from std.Bool use Bool, false, true
@@ -204,3 +206,16 @@ slots-impl-Slots-fork-loop-source-preserved it =
         it.fork_table.ensures.no_page_lost ∙ all_there,
         it.fork_table.ensures.backing ∙ backing,
         so-far-next so_far it.fork_table.ensures.adds it.fork_table.ensures.drops_none (tables.rest from (inl another)))
+
+pub slots-impl-Slots-fork-returns-clause-have_memory : goal.slots-impl-Slots-fork-returns-clause-have_memory-goal
+slots-impl-Slots-fork-returns-clause-have_memory it copies is =
+    let (_, _, _, _, _, _, _, so_far) = it.loop-source.invariant in
+    let pool = it.loop-source.self.pool in
+    let used : (page : ℕ) → 0 < uses page pool.tables → has_memory page pool.backing ≡ true =
+      used-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables}
+        it.ranges-loop-source.self-pool-invariant.accounts it.ranges-loop-source.self-pool-invariant.apart in
+    let all : Backed it.loop-source.copies pool.backing =
+      λ copy listed. (used copy.from (omega only (so_far.clean.from_held copy listed, so_far.grown copy.from)),
+        used copy.to (so_far.are_used copy listed)) in
+    subst (λ (self : Slots). Backed copies self.pool.backing) (sym it.end-self)
+      (subst (λ copies. Backed copies pool.backing) (grind only (is)) all)

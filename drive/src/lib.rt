@@ -15,7 +15,7 @@ ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Next };
 ghost { from Rattle.orders.specs use kind, may_end };
-ghost { from Rattle.lead.specs use Knows };
+ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from native.List use length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
@@ -130,7 +130,7 @@ pub struct Drive {
     /// The order that comes next, if that is decided. It stays here until it goes out.
     held: Option<Order>,
     ghost size: { slots_of doing ≡ books.settings.slots },
-    ghost knows: { Knows books.others (engine_of doing) },
+    ghost knows: { Follows books.others (engine_of doing) },
     ghost tried: { Tried doing },
 }
 
@@ -430,7 +430,7 @@ fn end(
     shown: Shown, held: Option<Order>,
 ) -> Result<Drive, Fault>
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Knows books.others run.step.pass.engine }
+    requires knows { Follows books.others run.step.pass.engine }
     requires fit { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks }
     requires all { length forked ≡ length forks }
     ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
@@ -450,7 +450,7 @@ fn end(
 #[total]
 fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
-    requires knows { Knows books.others stepper.inner.engine }
+    requires knows { Follows books.others stepper.inner.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
@@ -506,7 +506,7 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
 #[total]
 fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> Comes
     requires size { slots_of doing ≡ books.settings.slots }
-    requires knows { Knows books.others (engine_of doing) }
+    requires knows { Follows books.others (engine_of doing) }
     requires tried { Tried doing }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait (order ∷ books.orders) result }
@@ -593,7 +593,7 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
 #[total]
 fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Knows books.others run.step.pass.engine }
+    requires knows { Follows books.others run.step.pass.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
@@ -629,7 +629,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
 #[total]
 fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Knows books.others run.step.pass.engine }
+    requires knows { Follows books.others run.step.pass.engine }
     requires fit { Forked run.step.pass.engine run.step.pass.parts forks }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
@@ -652,7 +652,7 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
 #[total]
 fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
-    requires knows { Knows books.others stepper.inner.engine }
+    requires knows { Follows books.others stepper.inner.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }

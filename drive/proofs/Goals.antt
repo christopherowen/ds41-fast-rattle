@@ -9,11 +9,13 @@ from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.lead.specs use Knows, Sized
+from Rattle.drive.specs.Follows use Follows
+from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
 from Rattle.orders.types use Asked, Cut, Order
 from Rattle.pool.types use Backing, slots-Slots as Slots
 from Rattle.resume.types use Engine as Rules
+from Rattle.drive.crate.proofs.Backed use backed-taken
 from Rattle.drive.crate.proofs.Known use still-knows, unmoved
 from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
 from Rattle.drive.specs use Asks, cached_by, origin_by, slots_of_cuts, unmaps
@@ -174,7 +176,7 @@ books-impl-Books-shrink-loop-slabs-preserved it =
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
     let So : List ℕ → Engine → Type 0 = λ gone now. SoFar owed gone first now in
-    let They : Stepper → Type 0 = λ stepper. Knows it.args.self.old.others stepper.inner.engine in
+    let They : Stepper → Type 0 = λ stepper. Follows it.args.self.old.others stepper.inner.engine in
     elim it.after-if-not-owes.branch [
       | inl way ↦
           let now = it.loop-slabs.stepper.inner.engine in
@@ -194,7 +196,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
               ∙ way.take_slab.ensures.same.limits.0 ∙ count,
             subst They (sym way.stepper-is)
               (still-knows {others = it.args.self.old.others} {before = now} {after = then}
-                (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows),
+                  (unmoved {before = now} {after = then} way.take_slab.ensures.same way.take_slab.ensures.same_texts.1) knows.0,
+                backed-taken taken (ap (λ size. is_owed slab size owed) so_far.size ∙ free) knows.1),
             subst (λ gone. So gone it.after-if-not-owes.stepper.inner.engine) (sym grown)
               (subst (λ (stepper : Stepper). So (slab ∷ it.loop-slabs.slabs) stepper.inner.engine)
                 (sym way.stepper-is) more),
