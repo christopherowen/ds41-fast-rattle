@@ -30,6 +30,7 @@ pub mod prefill;
 pub mod ring;
 pub mod router;
 pub mod shared;
+pub mod strips;
 #[allow(dead_code, unused_imports, unused_macros)]
 #[path = "../../ring/src/span.rs"]
 pub mod span;
@@ -48,6 +49,7 @@ ds41_common::programs! {
     first_32 = burst::first_32,
     first_16_short = burst::first_16_short,
     first_16_short_early = burst::first_16_short_early,
+    split_experts_1152_early = strips::split_experts_1152_early,
     burst = burst::burst,
     last_8 = burst::last_8,
     last_8_early = burst::last_8_early,
