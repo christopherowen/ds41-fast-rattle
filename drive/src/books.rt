@@ -280,6 +280,7 @@ impl Books {
     /// Those that have waited for another request begin again, now that it has got far enough or is gone.
     #[total]
     fn go_on(&mut self, stepper: &mut Stepper)
+        ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -584,9 +585,11 @@ impl Books {
         self.orders.append(&mut orders);
     }
 
-    /// The request that this one waited for has got far enough, or is gone.
+    /// The request that this one waited for has got far enough, or is gone. Only one that has run nothing yet can begin anew,
+    /// and others don't wait.
     #[total]
     fn restart(&mut self, stepper: &mut Stepper, slot: u32)
+        ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires there { slot < self.old.settings.slots }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -600,6 +603,9 @@ impl Books {
         let Some(line) = line_of(self.lines.as_slice(), job.id) else {
             return;
         };
+        if !self.pasts.past(slot).waits {
+            return;
+        }
         let salt = line.salt;
         let marks = self.album.marks(slot);
         let limits = self.album.limits(self.pasts.rules.chunk, marks, job.prompt, self.limits.as_slice());

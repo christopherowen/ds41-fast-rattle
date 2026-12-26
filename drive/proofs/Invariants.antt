@@ -16,6 +16,7 @@ from Rattle.guesses.specs use Right
 from Rattle.begin.specs use Fits, Is_clean
 from Rattle.begin.specs.Mover use World
 from Rattle.drive.specs.Fitting use Empties
+from Rattle.drive.specs.Matches use Says
 from Rattle.serve.types use Engine
 from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
@@ -74,7 +75,8 @@ books-impl-Books-go_on = record {
   loop-slot = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
       × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
-      × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count);
+      × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count)
+      × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
