@@ -82,6 +82,49 @@ struct Later {
     read: usize,
 }
 
+/// Successful work, counted once per ticket (or per ahead slice), not per GPU copy block.
+#[derive(Default)]
+struct Totals {
+    calls: u64,
+    lookups: u64,
+    misses: u64,
+    worker: Duration,
+    wait: Duration,
+    stage: Duration,
+}
+
+impl Totals {
+    fn add(&mut self, (lookups, misses): (usize, usize), worker: Duration) {
+        self.calls += 1;
+        self.lookups += lookups as u64;
+        self.misses += misses as u64;
+        self.worker += worker;
+    }
+
+    fn report(&self, out: &mut impl std::io::Write, rank: u32, layer: u32, kind: &str) {
+        if self.calls > 0 {
+            let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+            let _ = writeln!(
+                out,
+                "[engram_timing] rank={rank} layer={layer} kind={kind} calls={} lookups={} unique_misses={} \
+                 worker_ms={:.3} wait_ms={:.3} stage_exchange_ms={:.3}",
+                self.calls,
+                self.lookups,
+                self.misses,
+                ms(self.worker),
+                ms(self.wait),
+                ms(self.stage)
+            );
+        }
+    }
+}
+
+struct Loaded {
+    entries: Entries,
+    rows: (usize, usize),
+    worker: Duration,
+}
+
 /// What a thread has to do, and what it has done.
 #[derive(Default)]
 struct Work {
@@ -94,7 +137,9 @@ struct Work {
     busy: bool,
     /// Rows that are needed later: those of a few tokens, which come first, and those of many.
     ahead: [VecDeque<Later>; 2],
-    done: Vec<(u64, Result<Entries>)>,
+    done: Vec<(u64, Result<Loaded>)>,
+    demand: [Totals; 2],
+    prefetched: Totals,
     /// A pass whose rows nobody waits for any more, though they may be read now.
     unwanted: Option<u64>,
     /// Why rows couldn't be read ahead.
@@ -116,6 +161,7 @@ struct State {
 /// them has such a hand-over: this one rests on `Mutex` alone.
 #[derive(Default)]
 struct Shared {
+    timing: bool,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -150,7 +196,12 @@ impl Shared {
                     let mut entries = own.spare.pop().unwrap_or_default();
                     own.busy = true;
                     drop(state);
-                    let read = layer.fetch(&lists, &mut entries, beat).map(|()| entries);
+                    let start = self.timing.then(Instant::now);
+                    let read = layer.fetch_counted(&lists, &mut entries, beat).map(|rows| Loaded {
+                        entries,
+                        rows,
+                        worker: start.map_or(Duration::ZERO, |start| start.elapsed()),
+                    });
                     state = self.lock();
                     let own = &mut state.layers[late];
                     own.busy = false;
@@ -167,14 +218,20 @@ impl Shared {
                         queue.push_front(Later { fours: fours.clone(), read: end });
                     }
                     drop(state);
+                    let start = self.timing.then(Instant::now);
                     let read = places(hash, table, late == 1, &fours[read..end]).and_then(|places| {
                         let own = places.into_iter().filter(|place| place.owner == me);
                         let lists = [own.map(|place| (0, place.local)).collect(), vec![], vec![], vec![]];
-                        layer.fetch(&lists, &mut scratch, beat)
+                        layer.fetch_counted(&lists, &mut scratch, beat)
                     });
+                    let elapsed = start.map(|start| start.elapsed());
                     state = self.lock();
-                    if let Err(error) = read {
-                        state.layers[late].failed.get_or_insert(error);
+                    match (read, elapsed) {
+                        (Ok(rows), Some(time)) => state.layers[late].prefetched.add(rows, time),
+                        (Err(error), _) => {
+                            state.layers[late].failed.get_or_insert(error);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -297,7 +354,8 @@ impl Store {
         let table = |late| Table::open_for_world(folder, late, me, ranks, hash.keys(late)).map(Arc::new);
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
-        let shared = Arc::new(Shared::default());
+        let timing = ranks == 2 && std::env::var("DS41_TP2_ENGRAM_TIMING").as_deref() == Ok("1");
+        let shared = Arc::new(Shared { timing, ..Shared::default() });
         let mut store = Self {
             me,
             ranks,
@@ -418,7 +476,8 @@ impl Store {
         self.tickets
     }
 
-    fn wait(&self, late: bool, ticket: u64) -> Result<Entries> {
+    fn wait(&self, late: bool, ticket: u64, prompt: bool) -> Result<Entries> {
+        let start = self.shared.timing.then(Instant::now);
         let mut state = self.shared.lock();
         let (mut beats, mut since) = (state.beats, Instant::now());
         loop {
@@ -430,7 +489,13 @@ impl Store {
                 return Err(Error(format!("rows couldn't be read ahead: {error}")));
             }
             if let Some(at) = own.done.iter().position(|(done, _)| *done == ticket) {
-                return own.done.swap_remove(at).1;
+                let loaded = own.done.swap_remove(at).1?;
+                if let Some(start) = start {
+                    let totals = &mut own.demand[usize::from(prompt)];
+                    totals.wait += start.elapsed();
+                    totals.add(loaded.rows, loaded.worker);
+                }
+                return Ok(loaded.entries);
             }
             if state.beats != beats {
                 (beats, since) = (state.beats, Instant::now());
@@ -442,8 +507,14 @@ impl Store {
     }
 
     /// Gives the memory of a pass back.
-    fn reuse(&self, late: bool, entries: Entries) {
-        self.shared.lock().layers[usize::from(late)].spare.push(entries);
+    fn reuse(&self, late: bool, entries: Entries, prompt: bool, stage: Option<Instant>) {
+        let elapsed = stage.map(|start| start.elapsed());
+        let mut state = self.shared.lock();
+        let own = &mut state.layers[usize::from(late)];
+        if let Some(time) = elapsed {
+            own.demand[usize::from(prompt)].stage += time;
+        }
+        own.spare.push(entries);
     }
 
     /// A prompt's pass begins: both layers' rows are read from now on. `first` tokens are in the first half, if there
@@ -530,10 +601,11 @@ impl Store {
         let (lists, _) =
             split(&self.places(late, fours)?, &Pass { tokens, first: tokens, whole: true }, self.me, self.ranks);
         let ticket = self.read(late, lists);
-        let entries = self.wait(late, ticket)?;
+        let entries = self.wait(late, ticket, false)?;
         self.had = Some(SystemTime::now());
+        let stage = self.shared.timing.then(Instant::now);
         to.write(late, false, fours.len() * TOKEN, &mut |to| hosts.compact(&entries[0], to))?;
-        self.reuse(late, entries);
+        self.reuse(late, entries, false, stage);
         Ok(Found { prompt: false, tokens: 0..fours.len(), from: 0 })
     }
 
@@ -542,8 +614,9 @@ impl Store {
     fn exchange(&mut self, hosts: &mut Hosts<'_>, late: bool, to: &mut dyn Staging) -> Result<()> {
         let prompt = self.prompt.as_ref().ok_or_else(|| Error("no prompt's pass has begun".into()))?;
         let share = &prompt.layers[usize::from(late)];
-        let entries = self.wait(late, share.ticket)?;
+        let entries = self.wait(late, share.ticket, true)?;
         self.had = Some(SystemTime::now());
+        let stage = self.shared.timing.then(Instant::now);
         if prompt.pass.whole {
             let len = prompt.fours.len() * TOKEN;
             to.write(late, true, len, &mut |to| hosts.compact(&entries[0], to))?;
@@ -577,7 +650,7 @@ impl Store {
                 Ok(())
             })?;
         }
-        self.reuse(late, entries);
+        self.reuse(late, entries, true, stage);
         Ok(())
     }
 
@@ -603,6 +676,14 @@ impl Drop for Store {
             // It has said why, if it has panicked.
             let _ = thread.join();
         }
+        if self.shared.timing {
+            let mut out = std::io::stderr().lock();
+            for (work, layer) in self.shared.lock().layers.iter().zip(LAYERS) {
+                work.demand[0].report(&mut out, self.me, layer, "few");
+                work.demand[1].report(&mut out, self.me, layer, "prompt");
+                work.prefetched.report(&mut out, self.me, layer, "ahead");
+            }
+        }
     }
 }
 
@@ -610,6 +691,24 @@ impl Drop for Store {
 mod tests {
     use super::*;
     use crate::rules::sent;
+
+    #[test]
+    fn timing_skips_unused_paths_and_separates_worker_and_foreground_time() {
+        let mut totals = Totals::default();
+        let mut out = Vec::new();
+        totals.report(&mut out, 0, 1, "ahead");
+        assert!(out.is_empty());
+        totals.add((120, 28), Duration::from_millis(3));
+        totals.add((50, 0), Duration::from_micros(250));
+        totals.wait = Duration::from_micros(350);
+        totals.stage = Duration::from_millis(1);
+        totals.report(&mut out, 1, 14, "prompt");
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "[engram_timing] rank=1 layer=14 kind=prompt calls=2 lookups=170 unique_misses=28 \
+             worker_ms=3.250 wait_ms=0.350 stage_exchange_ms=1.000\n"
+        );
+    }
 
     #[test]
     fn meminfo_uses_available_kib_and_rounds_down() {

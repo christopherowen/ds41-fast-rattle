@@ -37,6 +37,17 @@ Any error does. It says when this rank asked, when it had its own rows, and when
 the messages of all ranks together show who was late, and whether that was because of its disk. The other ranks notice
 that nothing comes, and stop too: in the tests below after 7 s at most.
 
+## TP2 timing
+
+Set `DS41_TP2_ENGRAM_TIMING=1` to print cumulative `[engram_timing]` lines on store shutdown. Each rank reports
+layers 1 and 14 separately for prompt tickets, small fetches (`few`) and completed read-ahead slices (`ahead`).
+Empty groups are omitted. `lookups` counts local rows requested, including duplicates. `unique_misses` sums the
+distinct missing rows in each job before page coalescing. It does not count physical reads.
+
+`wait_ms` measures foreground time waiting for local rows. `stage_exchange_ms` covers host staging and exchange
+with peers. Both exclude subsequent GPU copies and kernels. `worker_ms` measures background cache lookup and fill,
+including disk reads and, for read-ahead, row discovery. Worker time overlaps foreground work.
+
 ## What stops the start
 
 With these the answer to `Load` is `Failed`, and the message has the file's path. ds41-fast checks the first three too:

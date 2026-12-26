@@ -107,6 +107,16 @@ impl Layer {
     /// Fills `out` with the rows of `lists`. `beat` is called whenever the disk has answered. If this fails, nothing
     /// new is kept, and `out` has no meaning.
     pub fn fetch(&mut self, lists: &Lists, out: &mut Entries, beat: impl Fn()) -> Result<()> {
+        self.fetch_counted(lists, out, beat).map(|_| ())
+    }
+
+    /// Returns the local lookup count and the distinct rows that needed a disk read.
+    pub(crate) fn fetch_counted(
+        &mut self,
+        lists: &Lists,
+        out: &mut Entries,
+        beat: impl Fn(),
+    ) -> Result<(usize, usize)> {
         let asked: Vec<u64> = lists.iter().flatten().map(|&(_, local)| local).collect();
         check!(asked.iter().all(|&local| local < self.own), "a row that this rank doesn't have");
         // The bytes of each row in `out`, in the order of `asked`.
@@ -143,7 +153,7 @@ impl Layer {
         for (slot, &index) in self.cache.keep(&missing.rows[skipped..]).into_iter().zip(&first[skipped..]) {
             self.kept[slot * ROW..(slot + 1) * ROW].copy_from_slice(to[index]);
         }
-        Ok(())
+        Ok((asked.len(), missing.rows.len()))
     }
 
     /// Reads rows that differ, and gives each to `take` with its place in `rows`.
