@@ -366,9 +366,16 @@ return masked.len() <= 1 };
                     row = Vec::new();
                     row.push(order);
 ----
-        if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Plain) }
+                Comes::Rest(after) => {
+                    drive = after;
+                    break;
+                }
 =>
-        Next::Rest(drive)
+                Comes::Rest(after) => {
+                    drive = after;
+                    row = Vec::new();
+                    break;
+                }
 ----
     let order = if row.len() == 1 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
 =>
