@@ -13,6 +13,9 @@
     }
     let shared
 =>
+    if is(gone, one.slot) {
+        return one.tokens;
+    }
     let shared
 ----
 Some(donor) => if is(gone, all[donor].slot) { 0 } else { one.shared },
@@ -32,6 +35,9 @@ Some(_) => one.shared,
     }
 
 =>
+    if all[at].shared == 0 {
+        return Some(at);
+    }
 
 ----
         if all[before].number == number {
@@ -46,7 +52,7 @@ Some(_) => one.shared,
 ----
         if !is(keep, all[at].slot) {
 =>
-        if true {
+        if !is(keep, all[0].slot) {
 ----
 goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(at) } else { Some(other) }
 =>
@@ -54,7 +60,7 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
 ----
     let (last, last_other) = (newest[roots[at]], newest[roots[best]]);
 =>
-    let (last, last_other) = (one.time, other.time);
+    let (last, last_other) = (newest[roots[at]], newest[roots[0]]);
 ----
         last < last_other
 
@@ -89,6 +95,9 @@ goes_before(all, roots.as_slice(), newest.as_slice(), at, other) { Some(other) }
 
 =>
         newest.push(time);
+        if newest[root] < time {
+            newest[root] = 0;
+        }
 
 ----
     let entries = (5 * capacity as u64 + 1) / 2;
@@ -146,7 +155,7 @@ victim(self.parked.as_slice(), self.keep(choices, 0))
             if self.usable(start, end) {
                 if self.fits(start, end) {
 =>
-            if true {
+            if self.usable(end, end) {
                 if self.fits(start, end) {
 ----
                 if tokens > one.end || tokens < self.slots.count(slot as usize, 3) {
@@ -166,13 +175,15 @@ victim(self.parked.as_slice(), self.keep(choices, 0))
 =>
 
 ----
-        if !keep || tokens == 0 || self.clock == u64::MAX {
+            self.slots.reset(slot as usize);
+            return false;
 =>
-        if tokens == 0 || self.clock == u64::MAX {
+            self.slots.reset(slot as usize);
+            return !keep;
 ----
         if !keep || tokens == 0 || self.clock == u64::MAX {
 =>
-        if !keep || self.clock == u64::MAX {
+        if !keep || tokens == 0 && self.clock == u64::MAX {
 ----
         if !keep || tokens == 0 || self.clock == u64::MAX {
 =>
@@ -181,16 +192,19 @@ victim(self.parked.as_slice(), self.keep(choices, 0))
             self.slots.reset(slot as usize);
             return false;
 =>
+            self.slots.reset(0);
             return false;
 ----
         self.active = without_active(self.active.as_slice(), slot);
 
 =>
+        self.active = without_active(self.active.as_slice(), 0);
 
 ----
         self.slots.truncate(slot as usize, tokens);
         let (number, donor, shared) =
 =>
+        self.slots.truncate(slot as usize, 0);
         let (number, donor, shared) =
 ----
 (self.clock, one.donor, one.shared);
@@ -345,11 +359,13 @@ donor: donor as u64, shared: tokens / 128 * 128 });
         self.parked = without(self.parked.as_slice(), slot);
         self.slots.truncate
 =>
+        self.parked = without(self.parked.as_slice(), 0);
         self.slots.truncate
 ----
         self.slots.truncate(slot as usize, tokens);
         self.slots.reserve
 =>
+        self.slots.truncate(slot as usize, 0);
         self.slots.reserve
 ----
         self.slots.truncate(slot as usize, tokens);
@@ -357,14 +373,16 @@ donor: donor as u64, shared: tokens / 128 * 128 });
 
 =>
         self.slots.truncate(slot as usize, tokens);
+        self.slots.reserve(slot as usize, tokens);
+
 ----
 let all = parked.split_at(one + 1).0;
 =>
-let all = parked;
+let all = parked.split_at(one + 2).0;
 ----
 let mut gone = too_many(all, one, limits.line);
 =>
-let mut gone = Vec::new();
+let mut gone = too_many(all, one, 0);
 ----
 let mut gone = too_many(all, one, limits.line);
 =>
@@ -389,6 +407,7 @@ victim(left.as_slice(), None) else { break }
         has = clear(has.as_slice(), slot);
 
 =>
+        has = clear(has.as_slice(), 0);
 
 ----
     while before > 0 {
@@ -401,7 +420,7 @@ victim(left.as_slice(), None) else { break }
 ----
 if most == 0 || members.len() <= most as usize { 0 }
 =>
-if members.len() <= most as usize { 0 }
+if most == 0 || members.len() <= most as usize { 1 }
 ----
 { 0 } else { members.len() - most as usize };
 =>
@@ -409,19 +428,21 @@ if members.len() <= most as usize { 0 }
 ----
 while at < members.len() && gone.len() < many {
 =>
-while at < members.len() && at < many {
+while at < members.len() && gone.len() <= many {
 ----
         if members[at] != one {
             gone.push(all[members[at]].slot);
         }
 
 =>
-        gone.push(all[members[at]].slot);
+        if members[at] != one {
+            gone.push(all[members[0]].slot);
+        }
 
 ----
 if roots[at] == roots[one] {
 =>
-if at == one || roots[at] != roots[one] {
+if roots[at] == roots[0] {
 ----
 if !is_in && before(&all[one], &all[line[at]]) {
 =>
@@ -439,6 +460,9 @@ if !is_in && before(&all[line[at]], &all[one]) {
     }
 
 =>
+    if !is_in {
+        longer.push(0);
+    }
 
 ----
 one.time == other.time && !(other.slot < one.slot)
@@ -454,7 +478,9 @@ one.time > other.time || one.time
         }
 
 =>
-        sum += 1;
+        if has[0] {
+            sum += 1;
+        }
 
 ----
         left[slot as usize] = false;

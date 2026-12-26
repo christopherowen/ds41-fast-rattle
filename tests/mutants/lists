@@ -58,7 +58,7 @@ part_of(model, b"merge", Part::Merges)
 ----
     if *own == **text { Some(id as u32) } else { None }
 =>
-    Some(id as u32)
+    if *own == **text { Some(id as u32) } else { Some(id as u32) }
 ----
         Json::Str(text) => Some(characters(text)),
 =>

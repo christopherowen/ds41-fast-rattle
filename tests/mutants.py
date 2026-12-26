@@ -4,7 +4,7 @@
 tests/mutants/PACKAGE has the bugs. A bug that the proofs accept is one that changes no result, or shows
 that a contract says too little. A failure alone doesn't show that the contract is what refused it, because
 the proofs also name the code's steps, so read the goal that failed. BUGS=FROM:TO takes only some of them, counted
-from 0.
+from 0, and BUGS=3,5,9 just these.
 """
 import os
 import pathlib
@@ -17,8 +17,11 @@ package, options = sys.argv[1], sys.argv[2:]
 startup = [f"--output_user_root={os.environ['BAZEL_ROOT']}"] if "BAZEL_ROOT" in os.environ else []
 sources = sorted((root / package / "src").glob("*.rt"))
 bugs = [bug.split("\n=>\n") for bug in (root / "tests/mutants" / package).read_text().rstrip("\n").split("\n----\n")]
-some = slice(*(int(part) if part else None for part in os.environ.get("BUGS", ":").split(":")))
-bugs = bugs[some]
+some = os.environ.get("BUGS", ":")
+if ":" in some:
+    bugs = bugs[slice(*(int(part) if part else None for part in some.split(":")))]
+else:
+    bugs = [bugs[int(part)] for part in some.split(",")]
 caught = 0
 
 

@@ -337,25 +337,26 @@ come too early or are wrong, and movers break. In 20,000 runs with 384,000 order
 all ranks got the same orders, but for those of a `Map` without memory.
 
 - With bugs put in, one at a time, to see if the proofs refuse them. A bug counts as refused if a contract or a proof
-  fails because of it, and not if the proofs only miss the name of a step that the bug took away. With "older rule" such
-  bugs were counted too, so that number can be too high until the package has run again:
+  fails because of it, and not if the proofs only miss the name of a step that the bug took away. Until 26 December such bugs
+  were counted too in twelve packages. There, 50 of 562 were refused only for a name. They are written anew, so that the steps
+  keep their names, and all are refused:
 
 | Part | Refused | The others |
 | :--- | :--- | :--- |
 | `pool` | 55 of 55 | |
-| `admit` | 95 of 95, older rule | |
+| `admit` | 95 of 95 | |
 | `resume` | 59 of 59 | |
 | `begin` | 52 of 52 | |
 | `slabs` | 28 of 28 | |
-| `store` | 88 of 88, older rule | |
+| `store` | 88 of 88 | |
 | `accept` | 19 of 19 | |
 | `serve` | 103 of 103 | |
 | `order` | 3 of 4 | Those in `next_after`. The other one forgets how many short turns there were. Then the engine only reads less ahead, and `tests/order_diff.cpp` notices |
-| `turn` | 48 of 48, 43 of them by the older rule | |
+| `turn` | 48 of 48 | |
 | `weave` | 27 of 27 | |
-| `cut` | 73 of 73, older rule | |
+| `cut` | 73 of 73 | |
 | `step` | 77 of 77 | |
-| `share` | 32 of 32 | 28 ran before the slots had their marks |
+| `share` | 32 of 32 | |
 | `forwards` | 44 of 44 | |
 | `drive` | 92 of 92 | A 93rd got through: it forgets an order that waits for the next message, in the same step in which it was made. `tests/drive_check.cpp` stops at the first one, since `stage` refuses what comes after |
 | `tree` | 33 of 33 | |
@@ -366,7 +367,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stage` | 82 of 82 | |
 | `orders` | 72 of 72 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
-| `engram` | 29 of 29, 27 of them by the older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
+| `engram` | 29 of 29 | |
 | `reads` | 51 of 51 | |
 | `calls` | 27 of 27 | |
 | `stops` | 20 of 20 | |
@@ -384,7 +385,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `crew` | 45 of 45 | |
 | `settings` | 15 of 15 | One got through at first: `--map none` could have been read as a file of that name. The contract says now that it means no file |
 | `rounds` | 67 of 67 | |
-| `pace` | 30 of 30, older rule | |
+| `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `images` | 54 of 54 | |
 | `gallery` | 65 of 65 | |
@@ -392,10 +393,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `digest` | 24 of 24 | |
 | `tokens` | 65 of 65 | |
 | `chat` | 23 of 23 | |
-| `shelf` | 30 of 30, older rule | |
-| `label` | 26 of 26, older rule | |
-| `recall` | 46 of 46, older rule | |
-| `lists` | 26 of 26, older rule | |
+| `shelf` | 30 of 30 | |
+| `label` | 26 of 26 | |
+| `recall` | 46 of 46 | |
+| `lists` | 26 of 26 | |
 | `copies` | 28 of 28 | |
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
@@ -403,7 +404,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `alone` | 24 of 24 | |
 | `drafts` | 37 of 37 | |
 | `misses` | 18 of 18 | |
-| `json` | 24 of 24, older rule | |
+| `json` | 24 of 24 | |
 | `decimal` | 90 of 90 | |
 | `http` | 34 of 34 | |
 | `responses` | 42 of 42 | |
@@ -412,7 +413,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `ask` | 70 of 70 | |
 | `wire` | 60 of 60 | |
 | `schema` | 45 of 45 | |
-| `grammar` | 47 of 47, older rule | |
+| `grammar` | 47 of 47 | |
 | `masks` | 71 of 71 | |
 | `shown` | 30 of 30 | |
 | `looks` | 18 of 18 | |

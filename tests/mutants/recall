@@ -17,7 +17,7 @@ while at < one.len() && at < other.len() && one[at] == other[at] {
 ----
 hash(chain[steps - 1], tokens.split_at(count).0.split_at(from).1)
 =>
-hash(chain[steps - 1], tokens.split_at(from).1)
+hash(chain[steps - 1], tokens.split_at(tokens.len()).0.split_at(from).1)
 ----
 let most = if same_class < checkpoint { checkpoint } else { same_class };
 =>
@@ -191,7 +191,7 @@ Vote::Reset => Then::Use,
 ----
 hash_of_first(&chain(some), some, len as usize) == order.digest
 =>
-order.digest != 0
+hash_of_first(&chain(some), some, 0) == order.digest
 ----
         && order.space == record.space
 

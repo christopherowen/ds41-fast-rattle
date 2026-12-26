@@ -146,9 +146,9 @@ if at - digits.len() < free { None } else { Some(b'9') }
 =>
             return edge[at] <= digit + 1;
 ----
-return most - least > 1 || rises(
+return most - least > 1 || rises(span.from.as_slice(), zeros, digits, free, at + 1)
 =>
-return most - least > 2 || rises(
+return most - least > 1 || rises(span.from.as_slice(), zeros, digits, 0, at + 1)
 ----
 return digit != most || falls(
 =>

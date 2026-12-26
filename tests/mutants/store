@@ -6,6 +6,7 @@
         self.kept[slot] = limited(&self.kept[slot], chunk.start);
         let Some
 =>
+        self.kept[slot] = limited(&self.kept[slot], chunk.end);
         let Some
 ----
 limited(&self.kept[slot], chunk.start)
@@ -58,7 +59,7 @@ block: Block { at, size } }, windows: Vec::new() })
 ----
 joined(&self.kept[new.slot], &new, self.clock)
 =>
-joined(&nothing(), &new, self.clock)
+joined(&self.kept[0], &new, self.clock)
 ----
 self.kept[new.slot] = joined(
 =>
@@ -102,7 +103,7 @@ self.kept[slot].used_at = 0;
 ----
 found.push(Boundary { at, kept_from: covered(&kept.parts, at) });
 =>
-found.push(Boundary { at, kept_from: 0 });
+found.push(Boundary { at, kept_from: covered(&kept.parts, 0) });
 ----
 let window = window_of(&kept.windows, at)?;
 =>
@@ -110,7 +111,7 @@ let window = window_of(&self.kept[0].windows, at)?;
 ----
 let rows = rows_between(&kept.parts, from, at)?;
 =>
-let rows = rows_between(&kept.parts, from, at).unwrap_or(Vec::new());
+let rows = rows_between(&kept.parts, at, at)?;
 ----
             if writing.slot == slot {
 
@@ -120,14 +121,16 @@ let rows = rows_between(&kept.parts, from, at).unwrap_or(Vec::new());
 ----
 free_place(self.room, size, &self.kept[slot..slot + 1])
 =>
-free_place(self.room, size, &self.kept)
+free_place(self.room, size, &self.kept[0..slot + 1])
 ----
         if free_place(self.room, size, &self.kept[slot..slot + 1]).is_none() {
             return None;
         }
 
 =>
-
+        if free_place(self.room, 0, &self.kept[slot..slot + 1]).is_none() {
+            return None;
+        }
 ----
 free_place(self.room, size, &self.kept) {
 =>
@@ -208,7 +211,7 @@ Some((at - start) / stride(end - start))
 ----
 let from = larger(larger(chunk.start, valid_from), needed_from(all[all.len() - 1]));
 =>
-let from = larger(chunk.start, needed_from(all[all.len() - 1]));
+let from = larger(larger(chunk.start, 0), needed_from(all[all.len() - 1]));
 ----
 let from = larger(larger(chunk.start, valid_from), needed_from(all[all.len() - 1]));
 =>
@@ -236,16 +239,17 @@ let from = larger(larger(chunk.start, valid_from), needed_from(all[0]));
 ----
 if chunk.is_split { (chunk.start, chunk.middle) } else { (from, chunk.end) }
 =>
-(chunk.start, chunk.middle)
+if chunk.is_split { (chunk.start, chunk.middle) } else { (chunk.start, chunk.end) }
 ----
 if chunk.is_split { (chunk.start, chunk.middle) } else { (from, chunk.end) }
 =>
-(from, chunk.end)
+if chunk.is_split { (from, chunk.middle) } else { (from, chunk.end) }
 ----
     layout.rows = most_rows(&layout);
 
 =>
-
+    layout.rows = most_rows(&layout);
+    layout.rows = 0;
 ----
 at - 2540 } else { 0 }
 =>
@@ -298,7 +302,9 @@ other.at < one.at + one.size
             found.push(Part { piece: part.piece, from, to });
         }
 =>
-        found.push(Part { piece: part.piece, from, to });
+        if from <= to {
+            found.push(Part { piece: part.piece, from, to });
+        }
 ----
 windows.len() < 8 &&
 =>
@@ -314,11 +320,11 @@ end.saturating_sub(2176)
 ----
 let mut parts = parts_within(&kept.parts, from, end);
 =>
-let mut parts = Vec::new();
+let mut parts = parts_within(&kept.parts, end, end);
 ----
 from: larger(new.piece.layout.from, from), to: end }
 =>
-from: new.piece.layout.from, to: end }
+from: larger(new.piece.layout.from, 0), to: end }
 ----
 slot.used_at < slots[other].used_at
 =>
@@ -338,7 +344,7 @@ slot.parts.len() > 0
 ----
 if part.from < from && from <= part.to {
 =>
-if part.from < from {
+if part.from < from && from < part.to {
 ----
 if part.from < from && from <= part.to {
 =>
@@ -382,15 +388,16 @@ windows.push(Placed { window: new.windows[index], block: new.piece.block });
 ----
         if at >= valid_from + 128 {
 =>
-        if at >= valid_from + 128 && index == 0 {
+        if at >= valid_from + 256 {
 ----
         if size > self.room as u64 {
 =>
-        if size > 640 || size > self.room as u64 {
+        if size >= self.room as u64 {
 ----
     layout.rows = most_rows(&layout);
 =>
-    layout.rows = most_rows(&layout) + 1;
+    layout.rows = most_rows(&layout);
+    layout.rows += 1;
 ----
 windows: most, rows: 0 };
 =>

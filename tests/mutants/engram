@@ -17,7 +17,7 @@
 ----
 found.push(mixed % keys.sizes[head] as u64 + keys.starts[head] as u64);
 =>
-found.push(mixed % keys.sizes[head] as u64);
+found.push(mixed % keys.sizes[head] as u64 + keys.starts[head] as u64 / 2);
 ----
         if rows[index] > MOST - from {
             return None;
@@ -28,7 +28,7 @@ found.push(mixed % keys.sizes[head] as u64);
 ----
         let before = held(&found, owner);
 =>
-        let before = from;
+        let before = held(&found, 0);
 ----
     let each = (rows + 3) / 4;
 =>
@@ -79,7 +79,9 @@ found.push(mixed % keys.sizes[head] as u64);
     }
 =>
     if slot >= room {
-        slot = 0;
+        if let Some(last) = kept.pop() {
+            slot = last.slot / 2;
+        }
     }
 ----
     if slot >= room {
@@ -93,6 +95,9 @@ found.push(mixed % keys.sizes[head] as u64);
     }
 
 =>
+    if let Some(slot) = look(kept, room, 0) {
+        return slot;
+    }
 
 ----
     let more = if each < left - start { each } else { left - start };

@@ -154,11 +154,11 @@ left < least
 ----
 holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
 =>
-holds.push(hold_of(waits.holds.as_slice(), slot));
+holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { hold_of(waits.holds.as_slice(), slot) });
 ----
 holds.push(if stays { hold_of(waits.holds.as_slice(), slot) } else { None });
 =>
-holds.push(None);
+holds.push(if stays { hold_of(waits.holds.as_slice(), 0) } else { None });
 ----
     waits.holds = holds;
 
