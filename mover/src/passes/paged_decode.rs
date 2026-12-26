@@ -21,6 +21,7 @@ use crate::drafter::{Drafter, PldSpecController};
 use crate::engram::Engram;
 use crate::error::Result;
 use crate::kernels::{Kernels, On};
+use crate::layers::ahead;
 use crate::layers::attention::Attention;
 use crate::layers::experts::PagedResident;
 use crate::layers::mixes::Half;
@@ -144,25 +145,44 @@ impl PagedDecode {
         let paging_elig = resident.graph_eligibility(all_resident_hit);
         let gate = GraphGate::from_contracts(&on.ring.capabilities(), &paging_elig);
 
-        let halves = plan::plan_for_world(world_size, Kind::Decode, m, None)?;
+        let mut halves = plan::plan_for_world(world_size, Kind::Decode, m, None)?;
         let engram_active = engram.is_present();
         if engram_active {
             engram.begin(on, take(&mut slots.fours), Form::Few, None)?;
         } else {
             slots.fours.clear();
+            // Without live Engram tables at layers 1 and 14, keep `goes_on = true` across 0->1 and
+            // 13->14 so all 40 layers fuse into ONE single CUDA graph with 80/80 unbroken PDL!
+            for &eng_layer in &ENGRAM_LAYERS {
+                if eng_layer > 0 && eng_layer < halves.len() {
+                    halves[eng_layer - 1].goes_on = true;
+                    halves[eng_layer].starts = false;
+                }
+            }
         }
         if world_size > 1 {
             on.ring.check()?;
         }
 
         let rank = resident.weights().rank;
-        for (at, first) in FIRST.into_iter().enumerate() {
+        let wait_l2pf = world_size > 1 && ring_wait_l2pf_enabled();
+        let segments: &[(usize, usize)] = if engram_active {
+            &[(FIRST[0], FIRST[1]), (FIRST[1], FIRST[2]), (FIRST[2], LAYERS)]
+        } else {
+            &[(0, LAYERS)]
+        };
+        for &(first, end) in segments {
             if engram_active {
                 engram.bring(on, first, resident.weights())?;
             }
-            let end = FIRST.get(at + 1).copied().unwrap_or(LAYERS);
-            let engram_way = if engram_active { engram.way(first) } else { 0 };
-            let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram_way };
+            let (alike_key, engram_way) = if engram_active {
+                (pass.alike()?.of_layers(first), engram.way(first))
+            } else {
+                // Single 40-layer unified graph: keep full un-masked `Alike` across all 40 layers
+                // and distinct `engram = 2` so its key never aliases 3-segment Engram graphs.
+                (pass.alike()?.clone(), 2)
+            };
+            let key = Key { first, alike: alike_key, engram: engram_way };
             self.graphs.run_gated(on.stream, key, gate, || {
                 if first == 0 {
                     super::embed_into(on, resident.weights(), pass, rows, attention)?;
@@ -181,11 +201,13 @@ impl PagedDecode {
                         let sent = attention.run_few_for_world(on, *half, weights, slots, pass, rows)?;
                         // `run_few_for_world` placed `wo_b` directly into the RDMA TX slab (`Sent::Placed`) and
                         // launched `rows.share_beside(..., Half::Attention, ...)` recording `mixed[Attention]`.
-                        // On multi-rank (`W in {2, 3, 4}`), fuse wait + canonical rank sum + 4-stream mHC + RMSNorm +
-                        // NVFP4 quantize via `rows.sum_and_go_on` (PDL `end_after_wait` for M=1, 10-CTA/row
-                        // `end_floats_in_10_early`/`end_quarters_in_10_early` for M=2..=12), skipping 40 full-hidden
-                        // HBM round-trips and 40 kernel launches/step.
+                        // On multi-rank (`W in {2, 3, 4}`), arm L2 weight prefetch for `forward.gate + shared.w1`
+                        // during the RoCE wait, then fuse wait + canonical rank sum + 4-stream mHC + RMSNorm +
+                        // NVFP4 quantize via `rows.sum_and_go_on`, skipping 40 full-hidden HBM round-trips.
                         if world_size > 1 {
+                            if wait_l2pf {
+                                ahead::before_forward(on, layer, m)?;
+                            }
                             rows.sum_and_go_on(on, &layer.forward_mix, Half::Attention, m, sent)?;
                         } else {
                             rows.sum(on, Half::Attention, m, sent)?;
@@ -197,15 +219,25 @@ impl PagedDecode {
                         if let Some(sent) =
                             resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?
                         {
-                            let next = &resident.weights().layers[half.layer + 1];
+                            let weights = resident.weights();
+                            if wait_l2pf {
+                                ahead::before_next_for_world(on, weights, half.layer + 1, m, engram_active)?;
+                            }
+                            let next = &weights.layers[half.layer + 1];
                             rows.sum_and_go_on(on, &next.attention_mix, Half::Forward, m, sent)?;
                         } else {
+                            if wait_l2pf {
+                                ahead::before_next_for_world(on, resident.weights(), half.layer + 1, m, engram_active)?;
+                            }
                             rows.sum_and_share(on, None, m, None)?;
                             on.stream.wait_for(&rows.mixed[Half::Forward as usize])?;
                             let next = &resident.weights().layers[half.layer + 1];
                             rows.go_on(on, &next.attention_mix, m, true)?;
                         }
                     } else {
+                        if wait_l2pf {
+                            ahead::before_next_for_world(on, resident.weights(), half.layer + 1, m, engram_active)?;
+                        }
                         resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
                         on.stream.wait_for(&rows.mixed[Half::Forward as usize])?;
                         if half.goes_on {
@@ -335,9 +367,20 @@ impl PagedPrefill {
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
         resident.before_pass_layers(rows_count as u32, false, false, halves.len())?;
+        // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
+        // keeps `wo_b`, `mHC` (`start_wide_at`/`go_on_wide_at`/`update_at`), `engram` (layers 1 & 14),
+        // and `streams` strictly local to each rank's `own_len = rows_count / world_size` slice,
+        // gathers compact BF16 `rows.input` once before MoE, and reduces MoE outputs via 1-round
+        // `ring.sum_to_owners` Reduce-Scatter (eliminating Round-2 AllGather + post-`wo_b` gather!).
+        let full_sp_chunk = full_sp_prefill_enabled()
+            && world_size >= 2
+            && rows_count.is_multiple_of(world_size)
+            && plan::sp_stride_for_world(world_size, rows_count) == rows_count / world_size
+            && attention.can_run_sp_to_output(world_size, rows_count, rows);
         let engram_active = engram.is_present();
         if engram_active {
-            engram.begin(on, take(&mut slots.fours), Form::Many, None)?;
+            let engram_form = if full_sp_chunk { Form::Blocks } else { Form::Many };
+            engram.begin(on, take(&mut slots.fours), engram_form, None)?;
         } else {
             slots.fours.clear();
         }
@@ -352,16 +395,6 @@ impl PagedPrefill {
         // anywhere in `20..39` (so layer 20's per-rank `blocks` partition matches layers 24/28/32/36 identically).
         let sp_upper_ok = halves.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
         let layer_sp_ok = |layer: usize| layer < TRIMS || sp_upper_ok;
-        // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
-        // keeps `wo_b`, `mHC` (`start_wide_at`/`go_on_wide_at`/`update_at`), and `streams` strictly
-        // local to each rank's `own_len = rows_count / world_size` slice, gathers compact BF16 `rows.input`
-        // once before MoE (and re-quantizes bit-identically across ranks), and reduces MoE outputs via
-        // 1-round `ring.sum_to_owners` Reduce-Scatter (eliminating Round-2 AllGather + post-`wo_b` gather!).
-        let full_sp_chunk = full_sp_prefill_enabled()
-            && world_size >= 2
-            && rows_count.is_multiple_of(world_size)
-            && plan::sp_stride_for_world(world_size, rows_count) == rows_count / world_size
-            && attention.can_run_sp_to_output(world_size, rows_count, rows);
         let sp_own_len = if full_sp_chunk { rows_count / world_size } else { 0 };
         let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
 
@@ -385,7 +418,7 @@ impl PagedPrefill {
                 {
                     let weights = resident.weights();
                     if engram_active && weights.layers[number].engram.is_some() {
-                        engram.run(on, *half, weights, pass.images(), rows)?;
+                        engram.run(on, Halves { form: Form::Blocks, ..*half }, weights, pass.images(), rows)?;
                     }
                     let layer = &weights.layers[number];
                     let whole = layer.chooser.is_some() || layer.compressor.is_some();
@@ -677,6 +710,18 @@ impl PagedSpecRunner {
         }
         Ok(outcome)
     }
+}
+
+/// Enable L2 weight prefetching (`ahead::before_forward` / `ahead::before_next_for_world`) during
+/// all 80 decode RoCE waits via `wait_for_peers_early_and_fetch` (`DS41_RING_WAIT_L2PF=0` opts out, default ON).
+fn ring_wait_l2pf_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_RING_WAIT_L2PF").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
 }
 
 /// Enable true end-to-end `Form::Blocks` SP prefill on bottom 20 layers (local `wo_b`, `m / W`-row

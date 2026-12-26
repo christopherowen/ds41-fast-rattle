@@ -1,6 +1,6 @@
 //! What the layers of a pass have in common. `src/runtime/27_layer_forward.cuh`.
 
-mod ahead;
+pub mod ahead;
 pub mod attention;
 pub mod experts;
 pub mod mixes;

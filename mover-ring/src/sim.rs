@@ -1634,5 +1634,27 @@ mod tests {
         let form_many_wire = 2 * ((M / 2) * HIDDEN * 4 + (M / 2) * HIDDEN * 2);
         let full_sp_wire = (M / 2) * 528 + (M / 2) * HIDDEN * 2 + (M / 2) * HIDDEN * 4;
         assert!(full_sp_wire * 100 / form_many_wire <= 52, "full_sp_wire={full_sp_wire} vs {form_many_wire}");
+
+        // 4. Verify Engram `Form::Blocks` SP partition on TP2/TP3/TP4 never creates tiny `<= 8` row
+        //    block slices inside `BLOCK = 1024`-row Engram fetch blocks for any eligible `full_sp_chunk`.
+        const BLOCK: usize = 1024;
+        for (w, m) in [(2usize, 1024usize), (2, 2048), (2, 8192), (2, 16384), (3, 1536), (3, 12288), (4, 2048), (4, 16384)]
+        {
+            let each = m / w;
+            for r in 0..w {
+                let own_start = r * each;
+                let own_end = (r + 1) * each;
+                let mut covered = 0usize;
+                for blk_start in (0..m).step_by(BLOCK) {
+                    let blk_end = (blk_start + BLOCK).min(m);
+                    let from = own_start.clamp(blk_start, blk_end);
+                    let to = own_end.clamp(from, blk_end);
+                    let len = to - from;
+                    assert!(len == 0 || len > 8 || (from == blk_start && to == blk_end), "w={w} m={m} r={r} len={len}");
+                    covered += len;
+                }
+                assert_eq!(covered, each, "w={w} m={m} r={r} Engram SP coverage mismatch");
+            }
+        }
     }
 }

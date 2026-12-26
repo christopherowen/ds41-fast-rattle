@@ -174,7 +174,7 @@ impl Engram {
         check!(0 < middle && middle <= rows, "{middle} of {rows} rows are in the first half");
         let (mut blocks, mut chosen, mut sources) = (Vec::new(), Vec::new(), Vec::new());
         for half in [0..middle, middle..rows].into_iter().filter(|half| !half.is_empty()) {
-            let own = plan::own(form, self.rank, half.start, half.end);
+            let own = plan::own_for_world(self.world_size, form, self.rank, half.start, half.end);
             for block in fours::blocks(half.len()) {
                 let block = half.start + block.start..half.start + block.end;
                 let from = own.start.clamp(block.start, block.end);
