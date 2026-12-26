@@ -1196,6 +1196,7 @@ struct PrefillStreamBank {
     planes: [PrefillPlaneBuf; 3],
     offsets: [usize; 3],
     w_bytes: usize,
+    pending_w2: Option<refill::PendingW2>,
 }
 
 impl PrefillStreamBank {
@@ -1207,6 +1208,7 @@ impl PrefillStreamBank {
             planes: [PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty, PrefillPlaneBuf::Empty],
             offsets: [0; 3],
             w_bytes,
+            pending_w2: None,
         }
     }
 
@@ -1228,7 +1230,13 @@ impl PrefillStreamBank {
     /// Ensures each plane holds at least `count` experts while preserving the first
     /// `keep_experts` already-read experts if the buffer must grow.
     fn ensure_experts_preserving(&mut self, keep_experts: usize, count: usize) -> Result<()> {
-        let need = count.checked_mul(self.w_bytes).ok_or_else(|| Error::new("prefill bank size overflow"))?;
+        check!(
+            self.pending_w2.is_none(),
+            "cannot resize prefill bank during W2 transfer"
+        );
+        let need = count
+            .checked_mul(self.w_bytes)
+            .ok_or_else(|| Error::new("prefill bank size overflow"))?;
         if need == 0 {
             return Ok(());
         }
@@ -1285,6 +1293,7 @@ impl PrefillStreamBank {
     }
 
     fn plane_slice(&self, plane: usize, idx: usize) -> &[u8] {
+        debug_assert!(plane != 2 || self.pending_w2.is_none());
         let start = self.offsets[plane] + idx * self.w_bytes;
         &self.planes[plane].as_slice()[start..start + self.w_bytes]
     }
@@ -1297,6 +1306,23 @@ impl PrefillStreamBank {
         }
         self.offsets = [0; 3];
     }
+}
+
+fn prefill_cold_slices<'a>(
+    bank: Option<&'a PrefillStreamBank>,
+    fallback: &'a HashMap<u32, [Vec<u8>; 3]>,
+    positions: &'a [usize; EXPERTS],
+    plane: usize,
+    ids: &'a [u32],
+) -> impl Iterator<Item = (u32, &'a [u8])> {
+    ids.iter().copied().map(move |eid| {
+        let slot = positions[eid as usize];
+        let data = match bank {
+            Some(bank) if slot != usize::MAX => bank.plane_slice(plane, slot),
+            _ => fallback[&eid][plane].as_slice(),
+        };
+        (eid, data)
+    })
 }
 
 enum PrefillJob {
@@ -1593,13 +1619,14 @@ impl PrefillStreamWorker {
                 let _ = ctx_bg.bind_to_thread();
                 let mut pf_uring = PrefillUring::try_new(&file, w_bytes, world_size);
                 let refill = refill::enabled(world_size, pf_uring.as_ref());
+                let split_w13 = refill && std::env::var("DS41_TP2_PREFILL_SPLIT_W13").as_deref() == Ok("1");
                 if world_size == 2 {
                     let stripe = match &pf_uring {
                         Some(u) if u.large => "large",
                         Some(_) => "mdts128k",
                         None => "pread",
                     };
-                    eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe} refill={refill}");
+                    eprintln!("TP2_PREFILL_IO rank={rank} stripe={stripe} refill={refill} split_w13={split_w13}");
                 }
                 let track_reads = mover_engram::store::track_bank_reads(world_size as u32);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
@@ -1617,12 +1644,32 @@ impl PrefillStreamWorker {
                             let t0 = Instant::now();
                             let mut parked = Duration::ZERO;
                             let mut done = 0usize;
+                            let mut down_start = None;
                             let mut result = bank.ensure_experts(cold_ids.len());
                             if result.is_ok() && refill {
-                                result = pf_uring.as_mut().expect("refill requires uring").read_replenished(
-                                    &file, layer, &mut cold_ids, &mut bank, &mut routes, &cancel_bg, track_reads,
-                                    &mut done, &mut before_exact, &mut pruned, &mut parked,
-                                );
+                                let mode = if split_w13 {
+                                    refill::Read::SplitUp
+                                } else {
+                                    refill::Read::Full
+                                };
+                                result = pf_uring
+                                    .as_mut()
+                                    .expect("refill requires uring")
+                                    .read_replenished(
+                                        &file,
+                                        layer,
+                                        &mut cold_ids,
+                                        &mut bank,
+                                        &mut routes,
+                                        &cancel_bg,
+                                        track_reads,
+                                        &mut done,
+                                        &mut before_exact,
+                                        &mut pruned,
+                                        &mut parked,
+                                        mode,
+                                    )
+                                    .map(|start| down_start = start);
                             } else if result.is_ok() {
                                 while done < cold_ids.len() {
                                     if cancel_bg.load(Ordering::Acquire) {
@@ -1669,6 +1716,7 @@ impl PrefillStreamWorker {
                             bank.publish_reads();
                             let nvme_us = t0.elapsed().saturating_sub(parked).as_micros() as u64;
                             let read_eids = cold_ids[..done].to_vec();
+                            let down = down_start.map(|start| (start, bank.defer_w2(layer, done - start)));
                             if done_tx
                                 .send(PrefillReady {
                                     layer,
@@ -1683,6 +1731,20 @@ impl PrefillStreamWorker {
                                 .is_err()
                             {
                                 break;
+                            }
+                            if let Some((start, (third, tx))) = down {
+                                cold_ids.truncate(done);
+                                let read = pf_uring.as_mut().expect("refill requires uring").finish_down(
+                                    &file,
+                                    layer,
+                                    &mut cold_ids,
+                                    third,
+                                    start,
+                                    track_reads,
+                                );
+                                // An abandoned consumer can drop the result. All CQEs
+                                // are already drained or the DMA storage quarantined.
+                                let _ = tx.send(read);
                             }
                         }
                     }
@@ -1743,7 +1805,8 @@ impl PrefillStreamWorker {
     fn drain(&mut self) {
         if self.in_flight_layer.take().is_some() {
             self.cancel_read();
-            if let Ok(ready) = self.rx.recv() {
+            if let Ok(mut ready) = self.rx.recv() {
+                let _ = ready.bank.join_w2(self.trace_rank);
                 self.bank = Some(ready.bank);
             }
         }
@@ -1882,22 +1945,29 @@ impl PrefillStreamWorker {
             None
         };
         let unused = useful.map_or(-1, |n| (before - n) as i64);
-        let vmm_planes = ready.bank.vmm_planes().into_iter().filter(|&v| v).count();
+        let vmm_planes =
+            ready.bank.vmm_planes().into_iter().filter(|&v| v).count() + usize::from(ready.bank.pending_vmm());
         eprintln!(
             "TP2_PREFILL_BANK rank={rank} layer={} read={read} before_exact={before} unused={unused} \
-             pruned={} ssd_us={} parked_us={} wait_us={wait_us} bytes={} vmm={} vmm_planes={vmm_planes}",
+             pruned={} ssd_us={} parked_us={} wait_us={wait_us} bytes={} vmm={} vmm_planes={vmm_planes} down_later={}",
             ready.layer,
             ready.pruned,
             ready.nvme_us,
             ready.parked_us,
             read * 3 * self.w_bytes,
-            vmm_planes == 3
+            vmm_planes == 3,
+            ready.bank.pending_w2.is_some(),
         );
     }
 
     /// Consume the routed bank. Short passes without route pruning can cancel speculation
     /// and repair the missing IDs on demand. A spare bank starts the next layer immediately.
-    fn take_layer(&mut self, layer: usize, cancel_spec: bool) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
+    fn take_layer(
+        &mut self,
+        layer: usize,
+        cancel_spec: bool,
+        early_up: bool,
+    ) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
         self.staging_seen = true;
         while let Some(in_flight) = self.in_flight_layer {
             if in_flight > layer {
@@ -1907,7 +1977,7 @@ impl PrefillStreamWorker {
                 self.cancel_read();
             }
             let t_wait = Instant::now();
-            let ready = self
+            let mut ready = self
                 .rx
                 .recv()
                 .map_err(|_| Error::new("PrefillStreamWorker exited unexpectedly"))?;
@@ -1923,9 +1993,15 @@ impl PrefillStreamWorker {
                 if let Some(spare) = self.spare_bank.take() {
                     self.kick_from(layer + 1, spare);
                 }
-                return Ok(Some((ready.cold_ids, ready.bank, ready.nvme_us, wait_us)));
+                let (ssd, wait) = if early_up {
+                    (0, 0)
+                } else {
+                    ready.bank.join_w2(self.trace_rank)?
+                };
+                return Ok(Some((ready.cold_ids, ready.bank, ready.nvme_us + ssd, wait_us + wait)));
             }
             // Stale earlier layer: reclaim bank and loop (no further in-flight).
+            ready.bank.join_w2(self.trace_rank)?;
             self.bank = Some(ready.bank);
         }
         Ok(None)
@@ -1940,10 +2016,11 @@ impl PrefillStreamWorker {
             self.cancel_read();
             if resume_after_hit(tp2_prefill, self.staging_seen, layer) {
                 let started = self.trace_rank.map(|_| Instant::now());
-                if let Ok(ready) = self.rx.recv() {
+                if let Ok(mut ready) = self.rx.recv() {
                     if let Some(started) = started {
                         self.trace_bank(&ready, started.elapsed().as_micros() as u64);
                     }
+                    let _ = ready.bank.join_w2(self.trace_rank);
                     self.in_flight_layer = None;
                     self.pruned += ready.pruned;
                     self.kick_from(layer + 1, ready.bank);
@@ -4926,7 +5003,7 @@ impl Experts<Paged> {
                     // prefills (`rows >= 128`, where 29/40 layers at 1K hit `PromoteInPlace`!),
                     // uploading directly from `bank` and immediately kicking layer `L+1` before GPU MoE!
                     let streamed = match &mut self.few.prefill_stream {
-                        Some(pf) => pf.take_layer(layer, count < 96)?,
+                        Some(pf) => pf.take_layer(layer, count < 96, false)?,
                         None => None,
                     };
                     if let Some((ready_eids, mut bank, bg_us, wait_us)) = streamed {
@@ -5302,15 +5379,16 @@ impl Experts<Paged> {
                             None
                         };
 
+                        let trace_rank = self.few.prefill_stream.as_ref().and_then(|pf| pf.trace_rank);
                         let streamed = match &mut self.few.prefill_stream {
                             Some(pf) if short_prefill => {
                                 pf.read_routed(layer, &cold_ids)?;
-                                pf.take_layer(layer, false)?
+                                pf.take_layer(layer, false, false)?
                             }
-                            Some(pf) => pf.take_layer(layer, count < 96)?,
+                            Some(pf) => pf.take_layer(layer, count < 96, split.is_some())?,
                             None => None,
                         };
-                        let (nvme_us, bg_nvme_us, streamed_bank, stream_pos, fallback_batch) =
+                        let (mut nvme_us, mut bg_nvme_us, mut streamed_bank, stream_pos, fallback_batch) =
                             if let Some((ready_eids, mut bank, bg_us, wait_us)) = streamed {
                                 let mut pos = [usize::MAX; EXPERTS];
                                 for (idx, &eid) in ready_eids.iter().enumerate() {
@@ -5324,7 +5402,12 @@ impl Experts<Paged> {
                                     .filter(|&eid| pos[eid as usize] == usize::MAX)
                                     .collect();
                                 let mut extra_wait = wait_us;
+                                let mut bg_us = bg_us;
                                 if !delta_ids.is_empty() {
+                                    // Delta repair grows and borrows all three planes.
+                                    let (ssd, wait) = bank.join_w2(trace_rank)?;
+                                    extra_wait += wait;
+                                    bg_us += ssd;
                                     let t_d = Instant::now();
                                     let workers = prefill_io_workers_env();
                                     if self.few.prefill_delta_scratch.len() < workers {
@@ -5360,20 +5443,9 @@ impl Experts<Paged> {
                                 (elapsed, elapsed, None, [usize::MAX; EXPERTS], map)
                             };
 
-                        let cold_slice = |plane: usize, eid: u32| -> &[u8] {
-                            let idx = stream_pos[eid as usize];
-                            if idx != usize::MAX
-                                && let Some(bank) = streamed_bank.as_ref()
-                            {
-                                bank.plane_slice(plane, idx)
-                            } else {
-                                fallback_batch[&eid][plane].as_slice()
-                            }
-                        };
-
                         self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
-                        let bank_vmm = streamed_bank.as_ref().map_or([false; 3], PrefillStreamBank::vmm_planes);
+                        let mut down_wait = 0;
                         if layer < self.few.resident_layers.len() {
                             // Adjacent source and destination slots become one DMA.
                             // Preserve unused reads for a paired second chunk if the
@@ -5424,12 +5496,40 @@ impl Experts<Paged> {
                             }
                             let upload_res: Result<()> = (|| {
                                 for plane in 0..3 {
-                                    let cold_iter = upload.iter().copied().map(|eid| (eid, cold_slice(plane, eid)));
+                                    if plane == 2
+                                        && let Some(bank) = &mut streamed_bank
+                                        && bank.pending_w2.is_some()
+                                    {
+                                        // W1 and W3 are already queued. Their addresses and
+                                        // the CSR do not depend on the detached W2 plane.
+                                        let (mask, offset) =
+                                            split.as_ref().ok_or_else(|| Error::new("missing prefill split"))?;
+                                        self.few.timeline.mark(stream, layer, "upload");
+                                        self.few.launch_prefill_subset(
+                                            on,
+                                            p,
+                                            rows,
+                                            experts,
+                                            layer,
+                                            count,
+                                            &active,
+                                            &active_counts,
+                                            mask,
+                                            PrefillSubset::Staged(*offset),
+                                        )?;
+                                        hot_first_w1w3_done = true;
+                                        let (ssd, wait) = bank.join_w2(trace_rank)?;
+                                        bg_nvme_us += ssd;
+                                        nvme_us += wait;
+                                        down_wait = wait;
+                                        self.few.timeline.mark(stream, layer, "bank_gap");
+                                    }
+                                    let bank = streamed_bank.as_ref();
                                     self.few.matrices[plane].put_merged_with_resident_on_stream(
                                         stream,
                                         &self.few.resident_layers[layer][plane],
-                                        cold_iter,
-                                        bank_vmm[plane],
+                                        prefill_cold_slices(bank, &fallback_batch, &stream_pos, plane, &upload),
+                                        bank.is_some_and(|b| b.planes[plane].is_vmm()),
                                     )?;
                                 }
                                 Ok(())
@@ -5472,7 +5572,7 @@ impl Experts<Paged> {
                                     });
                                 }
                             }
-                            if let Some((mask, hot_n)) = split {
+                            if !hot_first_w1w3_done && let Some((mask, hot_n)) = split {
                                 if let Err(err) = self.few.launch_prefill_subset(
                                     on, p, rows, experts, layer, count, &active, &active_counts, &mask,
                                     PrefillSubset::Staged(hot_n),
@@ -5486,7 +5586,13 @@ impl Experts<Paged> {
                             for (plane, slots) in self.few.matrices.iter_mut().enumerate() {
                                 slots.put(
                                     device,
-                                    cold_ids.iter().copied().map(|eid| (eid, cold_slice(plane, eid))),
+                                    prefill_cold_slices(
+                                        streamed_bank.as_ref(),
+                                        &fallback_batch,
+                                        &stream_pos,
+                                        plane,
+                                        &cold_ids,
+                                    ),
                                 )?;
                             }
                             device.settle()?;
@@ -5494,7 +5600,7 @@ impl Experts<Paged> {
                                 pf.kick_after(layer, bank);
                             }
                         }
-                        let put_us = t_put.elapsed().as_micros() as u64;
+                        let put_us = (t_put.elapsed().as_micros() as u64).saturating_sub(down_wait);
 
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()

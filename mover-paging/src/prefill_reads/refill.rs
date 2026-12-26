@@ -11,9 +11,42 @@ const DEPTH: usize = 12;
 const STEP: usize = 8;
 const COMMANDS: usize = 3 * PLANE.div_ceil(MDTS);
 
+/// A speculative prefix is immutable once submitted. Only the exact suffix
+/// may be split across the W1/W3 and W2 transfers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Planes {
+    All,
+    Up,
+    Down,
+}
+
+impl Planes {
+    pub const fn indices(self) -> Range<usize> {
+        match self {
+            Self::All => 0..3,
+            Self::Up => 0..2,
+            Self::Down => 2..3,
+        }
+    }
+
+    pub fn padding(self, count: usize) -> usize {
+        irq_padding(count * self.indices().len() * PLANE.div_ceil(MDTS))
+    }
+
+    pub fn sqes(self, count: usize, large: bool) -> usize {
+        let chunks = if large { 1 } else { PLANE.div_ceil(MDTS) };
+        count * self.indices().len() * chunks + self.padding(count)
+    }
+}
+
+/// Avoid a second submission and callback on very small suffixes.
+pub fn split_suffix(enabled: bool, before_exact: Option<usize>, count: usize) -> Option<usize> {
+    before_exact.filter(|&prefix| enabled && count.saturating_sub(prefix) >= STEP)
+}
+
 /// Both large requests and individual MDTS stripes count the same device commands.
 pub fn padding(count: usize) -> usize {
-    irq_padding(count * COMMANDS)
+    Planes::All.padding(count)
 }
 
 fn per_expert(large: bool) -> usize {
@@ -21,7 +54,7 @@ fn per_expert(large: bool) -> usize {
 }
 
 pub fn sqes(count: usize, large: bool) -> usize {
-    count * per_expert(large) + padding(count)
+    Planes::All.sqes(count, large)
 }
 
 /// Check an entire expert before putting any destination addresses on the SQ.
@@ -101,6 +134,40 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_suffix_reads_each_plane_once_at_both_stripe_sizes() {
+        for n in [0, 1, 7, 8, 9, 11, 12, 13, 32, 96, 267, crate::EXPERTS] {
+            for prefix in 0..=n {
+                let split = split_suffix(true, Some(prefix), n);
+                assert_eq!(split.is_some(), n - prefix >= STEP);
+                assert_eq!(split_suffix(false, Some(prefix), n), None);
+                assert_eq!(split_suffix(true, None, n), None);
+                let end = split.unwrap_or(n);
+                let mut seen = [[false; 3]; crate::EXPERTS];
+                for (slots, planes) in [(0..end, Planes::All), (end..n, Planes::Up), (end..n, Planes::Down)] {
+                    for slot in slots {
+                        for plane in planes.indices() {
+                            assert!(!std::mem::replace(&mut seen[slot][plane], true));
+                        }
+                    }
+                }
+                assert!(seen[..n].iter().all(|&s| s == [true; 3]));
+            }
+        }
+        for planes in [Planes::All, Planes::Up, Planes::Down] {
+            for count in 1..=DEPTH {
+                assert_eq!(planes.sqes(count, false) % 8, 0);
+                assert_eq!(
+                    planes.sqes(count, true),
+                    planes.indices().len() * count + planes.padding(count)
+                );
+                assert!(planes.sqes(count, false) <= 1024);
+                assert!(planes.padding(count) < 8);
+            }
+            assert_eq!(planes.padding(STEP), 0);
+        }
+    }
 
     #[test]
     fn check_direct_io_geometry_before_submitting() {
