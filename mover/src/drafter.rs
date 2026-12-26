@@ -48,6 +48,16 @@ pub struct Drafter {
     last: Option<usize>,
 }
 
+/// Whether `draft_for_world` computes extra 2-branch twin continuations (`shape.after() = 2`).
+/// Default OFF on linear paged TP1/TP2 decode (`DS41_DSPARK_TWINS=1` enables tree continuations),
+/// eliminating `start_twin` + double Markov `best2_int8` scans & 2x `gather_small` on steps 1..2.
+fn dspark_twins_enabled() -> bool {
+    matches!(
+        std::env::var("DS41_DSPARK_TWINS").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 impl Drafter {
     /// `on` has to finish before anybody drafts. Works for TP1–TP4 (`&Weights<E>`, including `PagedExperts`).
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
@@ -99,16 +109,19 @@ impl Drafter {
     ) -> Result<Drafts> {
         let depth = count as usize;
         check!(0 < depth && depth <= DEEPEST && !drafting.is_empty(), "{count} guesses for {} slots", drafting.len());
+        let allow_twins = dspark_twins_enabled();
         let most = ROWS / Shape { drafts: drafting.len(), depth }.length();
         let mut drafts = Drafts::default();
         for some in drafting.chunks(most) {
             let shape = Shape { drafts: some.len(), depth };
-            self.run_for_world(on, weights, slots, rows, attention, engram, draft_head, shape, some)?;
-            let choices = self.rollout.read(shape.drafts * depth + shape.after())?;
+            let after = shape.after_for(allow_twins);
+            self.run_for_world(on, weights, slots, rows, attention, engram, draft_head, shape, some, allow_twins)?;
+            let choices = self.rollout.read(shape.drafts * depth + after)?;
             add(&mut drafts, &choices, shape)?;
         }
         if drafting.len() == 1 {
-            let choices = self.rollout.read(depth + Shape { drafts: 1, depth }.after())?;
+            let after = Shape { drafts: 1, depth }.after_for(allow_twins);
+            let choices = self.rollout.read(depth + after)?;
             (drafts.other, drafts.after) = others(&choices, depth)?;
             drop(choices);
             self.last = Some(depth);
@@ -128,6 +141,7 @@ impl Drafter {
         head: &DraftHead,
         shape: Shape,
         slots: &[Drafting],
+        allow_twins: bool,
     ) -> Result<()> {
         let speeds = attention.speeds_of(on.stream, 0)?;
         let mut tools = Tools { on, weights, speeds, rows };
@@ -151,15 +165,16 @@ impl Drafter {
             .ok_or_else(|| crate::error::Error::new("Drafter::draft_for_world requires non-TP4 DraftScratch"))?;
         batch.fill(on.stream, shape, &known)?;
         rollout.prepare(on, head, shape)?;
+        let after = shape.after_for(allow_twins);
         graphs.run(on.stream, shape, || {
             batch.send(on, shape)?;
             let speeds = attention.speeds_of(on.stream, 0)?;
             let workspace = scratch.workspace();
             body.run(on, &mut With { weights, speeds, slots: its, rows, workspace, batch }, shape)?;
-            rollout.run(on, weights, head, rows, batch, shape)?;
+            rollout.run_with_twins(on, weights, head, rows, batch, shape, allow_twins)?;
             on.side.join(on.stream)
         })?;
-        rollout.fetch(on.stream, shape.drafts * shape.depth + shape.after())?;
+        rollout.fetch(on.stream, shape.drafts * shape.depth + after)?;
         if engram.is_present() && weights.ranks == RANKS {
             engram.early.read_layer_0(on, weights, weights.rank)?;
         }
