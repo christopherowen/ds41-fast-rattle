@@ -520,61 +520,62 @@ pub mod split_experts_1152_early {
                 unsafe { (*sm2).next[0] = (first_w2 + grid) as u32 };
             }
 
-            let mut step = 0usize;
+            // Match run_w2's step(0), step(1). Constant indices let the compiler keep both
+            // weight tiles in registers. Either phase can finish the last task and exit.
             loop {
-                let idx = step & 1;
-                thread::sync_threads();
-                let next = unsafe { (*sm2).next[idx] } as usize;
-                let more = next < total_w2;
-                let cur_group = cur / W2_TILES;
-                let mut next_half = half;
-                let mut got = 0u32;
-                if more {
-                    issue_w2(next, &mut buf_w[idx ^ 1], &mut buf_sf[idx ^ 1]);
+                each!(IDX in [0 1] {
+                    thread::sync_threads();
+                    let next = unsafe { (*sm2).next[IDX] } as usize;
+                    let more = next < total_w2;
+                    let cur_group = cur / W2_TILES;
+                    let mut next_half = half;
+                    let mut got = 0u32;
+                    if more {
+                        issue_w2(next, &mut buf_w[IDX ^ 1], &mut buf_sf[IDX ^ 1]);
+                        if thread == 0 {
+                            got = work_ctr[1].fetch_add(1, Relaxed);
+                        }
+                        if next / W2_TILES != cur_group {
+                            next_half = half ^ 1;
+                            stage_w2_rows(next / W2_TILES, next_half);
+                        }
+                    }
+                    let p0 = unsafe { GROUP_P0[cur_group] } as usize;
+                    let g_rows = unsafe { ROWS_AT[p0] } as usize;
+                    let col = (cur % W2_TILES) * 32 + warp * 8;
+                    let acc = unsafe {
+                        multiply_chunk::<W2_N>(
+                            [0.0; 4],
+                            &buf_w[IDX],
+                            buf_sf[IDX],
+                            (&raw const (*sm2).rows[half].a[0][0]) as *const Four,
+                            (&raw const (*sm2).rows[half].sf[0][0]) as *const u32,
+                            W2_BLKS * 2,
+                            W2_N,
+                            g_rows,
+                            place,
+                        )
+                    };
+                    if g < g_rows {
+                        let out_ptr = unsafe { partials_ptr.add((p0 + g) * HIDDEN + col + 2 * t) };
+                        store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, acc[0], acc[1], last);
+                    }
+                    // Self-reset `ready[cur_group]` and `w2_done[cur_group]` with Release ordering once
+                    // all 160 W2 tasks of `cur_group` have passed `stage_w2_rows` + `multiply` (zero
+                    // `memset` kernel and safe across back-to-back PDL launches!).
+                    if thread == 0 && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32 {
+                        ready[cur_group].store(0, Release);
+                        w2_done[cur_group].store(0, Release);
+                    }
+                    if !more {
+                        break;
+                    }
+                    cur = next;
+                    half = next_half;
                     if thread == 0 {
-                        got = work_ctr[1].fetch_add(1, Relaxed);
+                        unsafe { (*sm2).next[IDX ^ 1] = (2 * grid) as u32 + got };
                     }
-                    if next / W2_TILES != cur_group {
-                        next_half = half ^ 1;
-                        stage_w2_rows(next / W2_TILES, next_half);
-                    }
-                }
-                let p0 = unsafe { GROUP_P0[cur_group] } as usize;
-                let g_rows = unsafe { ROWS_AT[p0] } as usize;
-                let col = (cur % W2_TILES) * 32 + warp * 8;
-                let acc = unsafe {
-                    multiply_chunk::<W2_N>(
-                        [0.0; 4],
-                        &buf_w[idx],
-                        buf_sf[idx],
-                        (&raw const (*sm2).rows[half].a[0][0]) as *const Four,
-                        (&raw const (*sm2).rows[half].sf[0][0]) as *const u32,
-                        W2_BLKS * 2,
-                        W2_N,
-                        g_rows,
-                        place,
-                    )
-                };
-                if g < g_rows {
-                    let out_ptr = unsafe { partials_ptr.add((p0 + g) * HIDDEN + col + 2 * t) };
-                    store_pair_cg(unsafe { &mut *(out_ptr as *mut [f32; 2]) }, acc[0], acc[1], last);
-                }
-                // Self-reset `ready[cur_group]` and `w2_done[cur_group]` with Release ordering once
-                // all 160 W2 tasks of `cur_group` have passed `stage_w2_rows` + `multiply` (zero
-                // `memset` kernel and safe across back-to-back PDL launches!).
-                if thread == 0 && w2_done[cur_group].fetch_add(1, AcqRel) == (W2_TILES - 1) as u32 {
-                    ready[cur_group].store(0, Release);
-                    w2_done[cur_group].store(0, Release);
-                }
-                if !more {
-                    break;
-                }
-                cur = next;
-                half = next_half;
-                if thread == 0 {
-                    unsafe { (*sm2).next[idx ^ 1] = (2 * grid) as u32 + got };
-                }
-                step += 1;
+                });
             }
         }
         start_next_kernel(true);
