@@ -6,10 +6,13 @@ from Rattle.rounds.crate.proofs.Order use is-safe
 from Rattle.rounds.crate.proofs.Ranks use
     alone, differ, each-once, halves-land, held-once, hop-back, lands, pair-once, partner-back, scattered-fits, scattered-once,
       source-there, turn-from-me
+from Rattle.rounds.crate.proofs.Routes use all-begun, has-it, pairs-back, pairs-near, parts-whole
 from Rattle.rounds.crate.proofs.Shares use all-chunks, all-shares, first-fits, second-fits
-from Rattle.rounds.specs use Piece_fits, count, first, held, hop, landed, partner, piece, posts_of, second, source, span, turn
+from Rattle.rounds.specs use Piece_fits, are_neighbours, count, first, gives, heard, held, hop, in_pairs, is_there,
+  landed, partner, piece, posts_of, reads, route, second, source, span, turn
 from RattleGenerated.Prelude use Some, inl, inr
-from std.Bool use false, true
+from native.Bool use eqb
+from std.Bool use false, true, ◌||◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub partner-returns-clause-back : goal.partner-returns-clause-back-goal
@@ -61,6 +64,64 @@ around-overflow_sub-result it =
             (omega only to, omega only from, λ same. omega only (same, to, from, inside))
         ] in
     differ it.if-back.value-field-0 apart.0 it.if-back.value-field-1 apart.1 apart.2
+
+pub route-returns-clause-all_begun : goal.route-returns-clause-all_begun-goal
+route-returns-clause-all_begun it me other phased here there =
+    let args = it.args in
+    let is : route args.op args.flags args.len args.in_phases args.cables ≡ it.after-if-cables.value = grind_qf in
+    subst (λ way. is_there other (heard way 3 me) ≡ true) is
+      (all-begun args.op args.flags args.len args.in_phases args.cables phased me here other there)
+
+pub passed_on-overflow_sub-result : goal.passed_on-overflow_sub-result-goal
+passed_on-overflow_sub-result it =
+    let inside = it.requires.inside in
+    let apart : (it.if-back.value-field-0 < 4) × (it.if-back.value-field-1 < 4)
+        × (¬ (it.if-back.value-field-0 ≡ it.if-back.value-field-1)) = elim it.if-back.branch [
+          inl way ↦
+            let to = way.value-field-0-is in
+            let from = way.value-field-1-is in
+            (omega only to, omega only from, λ same. omega only (same, to, from, inside))
+        | inr way ↦
+            let to = way.value-field-0-is in
+            let from = way.value-field-1-is in
+            (omega only to, omega only from, λ same. omega only (same, to, from, inside))
+        ] in
+    differ it.if-back.value-field-0 apart.0 it.if-back.value-field-1 apart.1 apart.2
+
+pub passed_on-overflow_sub-result-2 : goal.passed_on-overflow_sub-result-2-goal
+passed_on-overflow_sub-result-2 it =
+    let inside = it.requires.inside in
+    let apart : (it.if-back.value-field-1 < 4) × (¬ (it.args.me ≡ it.if-back.value-field-1)) = elim it.if-back.branch [
+          inl way ↦
+            let from = way.value-field-1-is in
+            (omega only from, λ same. omega only (same, from, inside))
+        | inr way ↦
+            let from = way.value-field-1-is in
+            (omega only from, λ same. omega only (same, from, inside))
+        ] in
+    differ it.args.me inside it.if-back.value-field-1 apart.0 apart.1
+
+pub in_pairs-returns-clause-back : goal.in_pairs-returns-clause-back-goal
+in_pairs-returns-clause-back it =
+    let (here, few) = it.requires.inside in
+    let is : in_pairs it.args.me it.args.area ≡ it.if-area-eq2.value = grind_qf in
+    subst (λ to. in_pairs to it.args.area ≡ it.args.me) is (pairs-back it.args.me here it.args.area few)
+
+pub in_pairs-returns-clause-near : goal.in_pairs-returns-clause-near-goal
+in_pairs-returns-clause-near it =
+    let (here, few) = it.requires.inside in
+    let is : in_pairs it.args.me it.args.area ≡ it.if-area-eq2.value = grind_qf in
+    subst (λ to. are_neighbours it.args.me to ≡ true) is (pairs-near it.args.me here it.args.area few)
+
+pub part-returns-clause-all_of_it : goal.part-returns-clause-all_of_it-goal
+part-returns-clause-all_of_it it = parts-whole it.args.piece.now
+
+pub gives-returns-clause-has_it : goal.gives-returns-clause-has_it-goal
+gives-returns-clause-has_it it sent =
+    let (_, (there, few)) = it.requires.inside in
+    let args = it.args in
+    let is : gives args.me args.to args.from ≡ it.after-if-reads.value = grind_qf in
+    has-it args.to there args.from few args.me (is ∙ sent)
 
 pub halves-returns-then-not-both-clause-all_of_it : goal.halves-returns-then-not-both-clause-all_of_it-goal
 halves-returns-then-not-both-clause-all_of_it it = halves-land 0 0 0 0 false it.args.piece.now

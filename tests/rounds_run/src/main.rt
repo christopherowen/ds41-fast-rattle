@@ -3,11 +3,18 @@
 //! The input and the output are words of four bytes, the lowest first. A long number has its low half first.
 //!
 //! - 0, `op`, a long `items`, `width`, `extra`, `flags`, and whether this is a ring of cables. The answer is 0, or 1
-//!   with the count of waves, whether it goes in phases, whether there is a sum, whether it goes around, and then for each
-//!   rank and each wave its three steps, and three more for the sums. A step is the rank that gets something, the area
-//!   that it gets it in, and the first rail's piece and the second's: `from`, `at`, `len`. If it goes around, then each
-//!   rank has three steps this way and three back instead. Such a step is the rank that gets something, its area, where
-//!   the sender has it (0 for its payload, or the number of its area and 1), and `from`, `at`, `len`.
+//!   with the count of waves, whether it goes in phases, whether there is a sum, and the route.
+//!   - 0, straight to all others: for each rank and each wave its three steps, and three more for the sums. A step is the
+//!     rank that gets something, the area that it gets it in, and the first rail's piece and the second's: `from`, `at`,
+//!     `len`.
+//!   - 1, around: for each rank three steps this way and three back. Such a step is the rank that gets something, its
+//!     area, where the sender has it (0 for its payload, or the number of its area and 1), and `from`, `at`, `len`.
+//!   - 2, passed on: as with 0, but the last three steps are two, and then come the two halves that a rank passes on,
+//!     each with who gets it, its area, where the sender has it, and both rails' pieces.
+//!   - 3, sums in pairs: for each rank five steps, each with who gets it, its area, whether it is the last one there, and
+//!     both rails' pieces.
+//!   - 4, to those that read it: for each rank, for the one after it and the one before, and for the rows of each rank,
+//!     whether it gives them. If so, then their area, where the sender has them, and both rails' pieces.
 //! - 1, a long `all`, a long `count`, `rounded`. The answer is the operation for this sum.
 //! - 2, a long `all`, a long `most`, a long `nth`. The answer is 0, or 1 with a long start and a long length.
 //! - 3, a long `len`. The answer is whether the next operation may be asked for ahead.
@@ -18,8 +25,8 @@
 #![targets("x86_64-linux")]
 
 use rounds::{
-    around, both_rails, check, chunk, goes_around, halves, hop, host_block, host_steps, may_overlap, op_for_sum,
-    quarter_sent, source, turn, way, Job, Piece,
+    around, both_rails, check, chunk, gives, halves, hop, host_block, host_steps, in_pairs, may_overlap, op_for_sum,
+    part, partner, passed_on, passes_on, quarter_sent, rail_passed_on, route, source, turn, Job, Piece, Route, Way,
 };
 use std::io;
 use std::vec::Vec;
@@ -40,7 +47,7 @@ fn main() -> u8 {
             put(&mut output, op_for_sum(all, count, next(&input, &mut at) != 0));
         } else if kind == 2 {
             let (all, most, nth) = (long(&input, &mut at), long(&input, &mut at), long(&input, &mut at));
-            part(all, most, nth, &mut output);
+            put_chunk(all, most, nth, &mut output);
         } else if kind == 3 {
             put(&mut output, may_overlap(long(&input, &mut at)) as u32);
         } else if kind == 4 {
@@ -94,28 +101,132 @@ fn plan(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     put(output, job.in_phases as u32);
     put(output, job.has_sum() as u32);
     let whole = job.first(0, 0, 0);
-    let circles = goes_around(op, job.in_phases, cables, both_rails(flags, whole.len, cables));
-    put(output, circles as u32);
-    if circles {
-        for me in 0..4 {
-            put_circle(me, &whole, false, output);
-            put_circle(me, &whole, true, output);
+    let everybodys = if job.has_sum() { job.second(0, 0).len } else { whole.len };
+    let passes = passes_on(op, everybodys, cables);
+    let way = match route(op, flags, whole.len, job.in_phases, cables) {
+        Route::Straight(way) => {
+            put(output, if passes { 2 } else { 0 });
+            way
         }
-        return;
-    }
-    let way = way(op, job.in_phases, cables);
+        Route::Around => {
+            put(output, 1);
+            for me in 0..4 {
+                put_circle(me, &whole, false, output);
+                put_circle(me, &whole, true, output);
+            }
+            return;
+        }
+        Route::PassedOn => {
+            put(output, 2);
+            Way::FarFirst
+        }
+        Route::InPairs => {
+            put(output, 3);
+            for me in 0..4 {
+                put_pairs(me, &job, flags, cables, output);
+            }
+            return;
+        }
+        Route::ToReaders => {
+            put(output, 4);
+            for me in 0..4 {
+                put_readers(me, (me + 1) % 4, whole, flags, cables, output);
+                put_readers(me, (me + 3) % 4, whole, flags, cables, output);
+            }
+            return;
+        }
+    };
     for me in 0..4 {
         for wave in 0..job.waves() {
-            for step in 0..3 {
-                let (to, area) = turn(me, step, way);
-                put_step(to, area, job.first(wave, to, area), flags, cables, output);
-            }
             if job.has_sum() {
                 for step in 0..3 {
                     let (to, area) = turn(me, step, way);
-                    put_step(to, area, job.second(wave, me), flags, cables, output);
+                    put_step(to, area, job.first(wave, to, area), flags, cables, output);
                 }
             }
+            // The opposite rank comes first, but gets nothing from here if its neighbours pass it on.
+            for step in passes as u32..3 {
+                let (to, area) = turn(me, step, way);
+                let piece = if job.has_sum() { job.second(wave, me) } else { job.first(wave, to, area) };
+                put_step(to, area, piece, flags, cables, output);
+            }
+            if passes {
+                let piece = if job.has_sum() { job.second(wave, me) } else { job.first(wave, me, 0) };
+                let both = both_rails(flags, piece.len, cables);
+                put_passed_on(me, false, rail_passed_on(job.waves(), wave, false, both), &piece, output);
+                put_passed_on(me, true, rail_passed_on(job.waves(), wave, true, both), &piece, output);
+            }
+        }
+    }
+}
+
+/// What `me` passes on of a piece, over one rail or both. It lies where it will lie.
+fn put_passed_on(me: u32, back: bool, rail: Option<u32>, piece: &Piece, output: &mut Vec<u8>)
+    requires few { me < 4 }
+    requires short { (piece.now.from + piece.now.len < 2 ^ 64) × (piece.now.at + piece.now.len < 2 ^ 64) }
+{
+    let (to, there, here) = passed_on(me, back);
+    put(output, to);
+    put(output, there);
+    put(output, here + 1);
+    let (one, two) = halves(piece, true);
+    let half = match two {
+        Some(other) => if back { other } else { one },
+        None => one,
+    };
+    let half = Piece { from: half.at, at: half.at, len: half.len };
+    let nothing = Piece { from: 0, at: 0, len: 0 };
+    match rail {
+        None => put_split(&half, true, output),
+        Some(0) => {
+            put_piece(&half, output);
+            put_piece(&nothing, output);
+        }
+        Some(_) => {
+            put_piece(&nothing, output);
+            put_piece(&half, output);
+        }
+    }
+}
+
+/// A rank's sends for a sum in pairs. What the partner needs for its own sums comes first.
+fn put_pairs(me: u32, job: &Job, flags: u32, cables: bool, output: &mut Vec<u8>)
+    requires few { me < 4 }
+{
+    for nth in 0..5 {
+        let area = if nth < 2 { 1 } else if nth == 2 { 0 } else { 2 };
+        let whole = job.first(0, partner(me, area), area);
+        let last = nth != 0 && nth != 3;
+        put(output, in_pairs(me, area));
+        put(output, area);
+        put(output, last as u32);
+        let both = both_rails(flags, whole.len, cables);
+        if nth == 2 {
+            put_split(&whole, both, output);
+        } else {
+            put_split(&part(&whole, last), both, output);
+        }
+    }
+}
+
+/// The last rows that `me` gives to `to`.
+fn put_readers(me: u32, to: u32, whole: Piece, flags: u32, cables: bool, output: &mut Vec<u8>)
+    requires few { (me < 4) × (to < 4) }
+    requires short { (whole.from + whole.len < 2 ^ 64) × (whole.at + whole.len < 2 ^ 64) }
+{
+    for from in 0..4 {
+        let given = gives(me, to, from);
+        put(output, given as u32);
+        if given {
+            put(output, match source(to, from) {
+                Some(area) => area % 3,
+                None => 3,
+            });
+            put(output, match source(me, from) {
+                Some(area) => area % 3 + 1,
+                None => 0,
+            });
+            put_split(&whole, both_rails(flags, whole.len, cables), output);
         }
     }
 }
@@ -148,7 +259,14 @@ fn put_step(to: u32, area: u32, piece: Piece, flags: u32, cables: bool, output: 
 {
     put(output, to);
     put(output, area);
-    let (one, two) = halves(&piece, both_rails(flags, piece.len, cables));
+    put_split(&piece, both_rails(flags, piece.len, cables), output);
+}
+
+/// Both rails' pieces.
+fn put_split(piece: &Piece, both: bool, output: &mut Vec<u8>)
+    requires short { (piece.now.from + piece.now.len < 2 ^ 64) × (piece.now.at + piece.now.len < 2 ^ 64) }
+{
+    let (one, two) = halves(piece, both);
     put_piece(&one, output);
     match two {
         Some(other) => put_piece(&other, output),
@@ -162,7 +280,7 @@ fn put_piece(piece: &Piece, output: &mut Vec<u8>) {
     put(output, (piece.len % 4294967296) as u32);
 }
 
-fn part(all: u64, most: u64, nth: u64, output: &mut Vec<u8>) {
+fn put_chunk(all: u64, most: u64, nth: u64, output: &mut Vec<u8>) {
     if most == 0 {
         put(output, 0);
         return;

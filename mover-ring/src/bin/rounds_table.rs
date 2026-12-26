@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 use mover_ring::rounds::{
-    Piece, around, both_rails, check, chunk, goes_around, halves, hop, host_block, host_steps, may_overlap, op_for_sum,
-    quarter_sent, source, turn, way,
+    Job, Piece, Route, Way, around, both_rails, check, chunk, gives, halves, hop, host_block, host_steps, in_pairs,
+    may_overlap, op_for_sum, part, partner, passed_on, passes_on, quarter_sent, rail_passed_on, route, source, turn,
 };
 use std::io::{Read, Write};
 
@@ -23,11 +23,62 @@ impl Input {
     }
 }
 
+const NOTHING: Piece = Piece { from: 0, at: 0, len: 0 };
+
+fn put_pieces(output: &mut Vec<u32>, pieces: [Piece; 2]) {
+    for piece in pieces {
+        output.extend([piece.from, piece.at, piece.len].map(|value| value as u32));
+    }
+}
+
+fn put_split(output: &mut Vec<u32>, piece: Piece, both: bool) {
+    let (one, two) = halves(piece, both);
+    put_pieces(output, [one, two.unwrap_or(NOTHING)]);
+}
+
 fn put_step(output: &mut Vec<u32>, (to, area): (u32, u32), piece: Piece, both: bool) {
     output.extend([to, area]);
-    let (one, two) = halves(piece, both);
-    for piece in [one, two.unwrap_or(Piece { from: 0, at: 0, len: 0 })] {
-        output.extend([piece.from, piece.at, piece.len].map(|value| value as u32));
+    put_split(output, piece, both);
+}
+
+/// What `me` passes on of a wave whose pieces are like this one.
+fn put_passed_on(output: &mut Vec<u32>, me: u32, waves: u32, wave: u32, piece: Piece, both: bool) {
+    let (one, two) = halves(piece, true);
+    for (back, half) in [(false, one), (true, two.unwrap_or(one))] {
+        let (to, there, here) = passed_on(me, back);
+        output.extend([to, there, here + 1]);
+        // What it passes on lies where it will lie.
+        let half = Piece { from: half.at, ..half };
+        match rail_passed_on(waves, wave, back, both) {
+            None => put_split(output, half, true),
+            Some(0) => put_pieces(output, [half, NOTHING]),
+            Some(_) => put_pieces(output, [NOTHING, half]),
+        }
+    }
+}
+
+fn put_pairs(output: &mut Vec<u32>, job: &Job, both: bool) {
+    for me in 0..4 {
+        for (area, which) in [(1, Some(false)), (1, Some(true)), (0, None), (2, Some(false)), (2, Some(true))] {
+            let whole = job.first(0, partner(me, area), area);
+            let to = in_pairs(me, area);
+            output.extend([to, area, u32::from(which != Some(false))]);
+            put_split(output, which.map_or(whole, |second| part(whole, second)), both);
+        }
+    }
+}
+
+fn put_readers(output: &mut Vec<u32>, whole: Piece, both: bool) {
+    for me in 0..4 {
+        for to in [(me + 1) % 4, (me + 3) % 4] {
+            for from in 0..4 {
+                output.push(u32::from(gives(me, to, from)));
+                if gives(me, to, from) {
+                    output.extend([(to ^ from) - 1, source(me, from).map_or(0, |area| area + 1)]);
+                    put_split(output, whole, both);
+                }
+            }
+        }
     }
 }
 
@@ -35,11 +86,26 @@ fn plan(input: &mut Input, output: &mut Vec<u32>) {
     let (op, items, width, extra, flags) = (input.next(), input.long(), input.next(), input.next(), input.next());
     let cables = input.next() != 0;
     let Some(job) = check(op, items, width, extra) else { return output.push(0) };
-    let way = way(op, job.in_phases, cables);
     let both = |piece: Piece| both_rails(flags, piece.len, cables);
-    let circles = goes_around(op, job.in_phases, cables, both(job.first(0, 0, 0)));
-    output.extend([1, job.waves(), u32::from(job.in_phases), u32::from(job.has_sum()), u32::from(circles)]);
-    if circles {
+    let whole = job.first(0, 0, 0);
+    let gathered = |wave, to, area| if job.has_sum() { job.second(wave, to) } else { job.first(wave, to, area) };
+    let route = route(op, flags, whole.len, job.in_phases, cables);
+    let passes = passes_on(op, gathered(0, 0, 0).len, cables);
+    output.extend([1, job.waves(), u32::from(job.in_phases), u32::from(job.has_sum())]);
+    output.push(match route {
+        Route::Straight(_) => if passes { 2 } else { 0 },
+        Route::Around => 1,
+        Route::PassedOn => 2,
+        Route::InPairs => 3,
+        Route::ToReaders => 4,
+    });
+    let way = match route {
+        Route::InPairs => return put_pairs(output, &job, both(whole)),
+        Route::ToReaders => return put_readers(output, whole, both(whole)),
+        Route::Straight(way) => way,
+        Route::Around | Route::PassedOn => Way::FarFirst,
+    };
+    if route == Route::Around {
         let (one, two) = halves(job.first(0, 0, 0), true);
         for me in 0..4 {
             for (back, piece) in [(false, Some(one)), (true, two)] {
@@ -54,14 +120,20 @@ fn plan(input: &mut Input, output: &mut Vec<u32>) {
     }
     for me in 0..4 {
         for wave in 0..job.waves() {
-            for step in 0..3 {
+            for step in 0..if job.has_sum() { 3 } else { 0 } {
                 let (to, area) = turn(me, step, way);
                 let piece = job.first(wave, to, area);
                 put_step(output, (to, area), piece, both(piece));
             }
-            for step in 0..if job.has_sum() { 3 } else { 0 } {
-                let piece = job.second(wave, me);
-                put_step(output, turn(me, step, way), piece, both(piece));
+            // The opposite rank comes first, but gets nothing from here if its neighbours pass it on.
+            for step in u32::from(passes)..3 {
+                let (to, area) = turn(me, step, way);
+                let piece = if job.has_sum() { job.second(wave, me) } else { job.first(wave, to, area) };
+                put_step(output, (to, area), piece, both(piece));
+            }
+            if passes {
+                let piece = gathered(wave, me, 0);
+                put_passed_on(output, me, job.waves(), wave, piece, both(piece));
             }
         }
     }

@@ -3,5 +3,6 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Goals
 pub mod Order
 pub mod Ranks
+pub mod Routes
 pub mod Shares
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

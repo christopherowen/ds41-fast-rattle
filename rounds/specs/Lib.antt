@@ -1,7 +1,7 @@
 -- What the ranks exchange, piece by piece.
 
 from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.rounds.types use Job, Piece, Way, Work
+from Rattle.rounds.types use Job, Piece, Route, Way, Work
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -160,6 +160,130 @@ passed _ zero _ _ = []
 passed back (suc step) there area =
     let sent = passes (passed back step) back step there area in
     passed back step there area ++ (sent 0 ++ (sent 1 ++ (sent 2 ++ sent 3)))
+
+-- ## Other routes in a ring of cables
+
+abbrev pub passes_on : (op len : ℕ) → (cables : Bool) → Bool
+passes_on op len cables = cables && ((eqb op 7 || (eqb op 11 || eqb op 12)) && leb 65536 len)
+
+abbrev pub rail_passed_on : (waves wave : ℕ) → (back both : Bool) → Option ℕ
+rail_passed_on waves wave back both =
+    cond both (cond (eqb waves 4) (Some ((wave + cond back 1 0) % 2)) None) (Some 0)
+
+abbrev pub route : (op flags len : ℕ) → (in_phases cables : Bool) → Route
+route op flags len in_phases cables =
+    cond (cables && (eqb op 8 && eqb (flags / 64 % 2) 1)) Route.ToReaders
+      (cond (cables && (eqb op 8 && (ltb 131072 len && (eqb (flags % 2) 1 && leb 4096 len)))) Route.Around
+      (cond (eqb op 7 && passes_on op len cables) Route.PassedOn
+      (cond (cables && (eqb op 6 && in_phases)) Route.InPairs
+        (Route.Straight (way op in_phases cables)))))
+
+abbrev pub is_there : ℕ → List ℕ → Bool
+is_there _ [] = false
+is_there one (other ∷ rest) = eqb one other || is_there one rest
+
+-- From whom `me` waits for something in a step, before it is done with an operation. They only send that once they have
+-- waited for what they need in the steps before. In phases, a rank sends word before each one. On the other routes, both
+-- neighbours first send word or their bytes, and then something that they had to wait for:
+--
+-- - `TwoPhases`, `Around`: their own bytes, which go out after the word of both of their neighbours.
+-- - `PassedOn`: the opposite rank's bytes.
+-- - `InPairs`: the numbers of `me ^ 1`, without which the GPU can't add up what `me` still has to send.
+-- - `ToReaders`: the second word of the rank before.
+abbrev pub hears : Route → (me step : ℕ) → List ℕ
+hears (Route.Straight Way.Turns) _ _ = []
+hears (Route.Straight Way.FarFirst) _ _ = []
+hears (Route.Straight Way.Phases) me step = partner me step ∷ []
+hears (Route.Straight Way.TwoPhases) me step = cond (ltb step 2) ((me + 1) % 4 ∷ (me + 3) % 4 ∷ []) []
+hears Route.Around me step = cond (ltb step 2) ((me + 1) % 4 ∷ (me + 3) % 4 ∷ []) []
+hears Route.PassedOn me step = cond (ltb step 2) ((me + 1) % 4 ∷ (me + 3) % 4 ∷ []) []
+hears Route.InPairs me step =
+    cond (eqb step 0) (partner me 0 ∷ partner me 2 ∷ []) (cond (eqb step 1) (partner me 0 ∷ []) [])
+hears Route.ToReaders me step =
+    cond (eqb step 0) ((me + 1) % 4 ∷ (me + 3) % 4 ∷ []) (cond (eqb step 1) ((me + 3) % 4 ∷ []) [])
+
+abbrev pub all_of : (ℕ → List ℕ) → List ℕ → List ℕ
+all_of _ [] = []
+all_of has (one ∷ rest) = has one ++ all_of has rest
+
+-- The ranks of which `me` knows after some steps that they have begun the operation.
+abbrev pub heard : Route → (steps me : ℕ) → List ℕ
+heard _ zero me = me ∷ []
+heard route (suc step) me = heard route step me ++ all_of (heard route step) (hears route me step)
+
+abbrev pub passed_on : (back : Bool) → (me : ℕ) → ℕ × ℕ × ℕ
+passed_on back me =
+    let to = cond back ((me + 3) % 4) ((me + 1) % 4) in
+    let from = cond back ((me + 1) % 4) ((me + 3) % 4) in
+    (to, bit_xor to from - 1, bit_xor me from - 1)
+
+-- Whose bytes get into an area straight from their rank, if only the neighbours get them so.
+abbrev pub straight_by : (there area me : ℕ) → List ℕ
+straight_by there area me =
+    let one = turn Way.FarFirst me 1 in
+    let other = turn Way.FarFirst me 2 in
+    cond (eqb one.0 there && eqb one.1 area) (me ∷ []) [] ++ cond (eqb other.0 there && eqb other.1 area) (me ∷ []) []
+
+abbrev pub straight : (there area : ℕ) → List ℕ
+straight there area =
+    straight_by there area 0 ++ (straight_by there area 1 ++ (straight_by there area 2 ++ straight_by there area 3))
+
+abbrev pub passed_by : (back : Bool) → (there area me : ℕ) → List ℕ
+passed_by back there area me =
+    let (to, into, here) = passed_on back me in
+    cond (eqb to there && eqb into area) (straight me here) []
+
+-- And with what the neighbours pass on: one half of the bytes, or with `back` the other one.
+abbrev pub given : (back : Bool) → (there area : ℕ) → List ℕ
+given back there area =
+    straight there area ++ (passed_by back there area 0 ++ (passed_by back there area 1
+      ++ (passed_by back there area 2 ++ passed_by back there area 3)))
+
+abbrev pub in_pairs : (me area : ℕ) → ℕ
+in_pairs me area = bit_xor me (cond (eqb area 2) 3 1)
+
+-- What a rank adds up: the number that a rank has for another one, or a sum. How sums are rounded depends on the order.
+pub data Number : Type 0 where
+  of : (rank for : ℕ) → Number
+  plus : (one other : Number) → Number
+
+-- A rank's three pieces.
+abbrev pub for_partner : (me area : ℕ) → Number
+for_partner me area = of me (partner me area)
+
+-- What comes from `me ^ 1` goes to the side on which that rank is.
+abbrev pub of_pair : (me : ℕ) → (own its : Number) → Number
+of_pair me own its = cond (eqb (me % 2) 0) (plus own its) (plus its own)
+
+-- What a rank sends in place of its third piece.
+abbrev pub half_summed : (me : ℕ) → Number
+half_summed me = of_pair me (for_partner me 2) (for_partner (in_pairs me 1) 1)
+
+abbrev pub summed : (me : ℕ) → Number
+summed me =
+    let own = of_pair me (of me me) (for_partner (in_pairs me 0) 0) in
+    let its = half_summed (in_pairs me 2) in
+    cond (ltb me 2) (plus own its) (plus its own)
+
+abbrev pub all_four : (for : ℕ) → Number
+all_four for = plus (plus (of 0 for) (of 1 for)) (plus (of 2 for) (of 3 for))
+
+abbrev pub part : (second : Bool) → Piece → Piece
+part false whole = piece whole.from whole.at (whole.len / 512 * 256)
+part true whole =
+    let first = whole.len / 512 * 256 in
+    piece (whole.from + first) (whole.at + first) (whole.len - first)
+
+abbrev pub reads : (me from : ℕ) → Bool
+reads me from = not (eqb from me) && (eqb (from + 1) me || eqb from 3)
+
+abbrev pub gives : (me to from : ℕ) → Bool
+gives me to from = reads to from && eqb me (cond (eqb (bit_xor from to) 2) (to + 1) from)
+
+-- How many ranks give `to` the last rows of `from`.
+abbrev pub givers : (to from : ℕ) → ℕ
+givers to from = cond (gives 0 to from) 1 0 + (cond (gives 1 to from) 1 0 + (cond (gives 2 to from) 1 0
+  + cond (gives 3 to from) 1 0))
 
 -- ## Bytes on their way
 

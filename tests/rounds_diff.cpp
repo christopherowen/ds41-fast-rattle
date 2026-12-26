@@ -66,12 +66,22 @@ void start() {
         GpuDirectRingProxyConfig config;
         config.rank = r; config.sched_fifo_prio = 0; config.initial_seq = seq; config.idle_spin_ns = 50'000'000;
         // What `ClusterMesh` sets if no switch joins the ranks.
-        if (cables) config.rsbal_min_bytes = 4096;
+        if (cables) {
+            config.rsbal_min_bytes = 4096;
+            const ds41::ring4_opt::Options options = ds41::ring4_opt::from_env(true);
+            config.ring4_bf16_ag_min_bytes = options.bf16_ag_min_bytes;
+            config.ring4_decode_ar_min_bytes = options.decode_ar_min_bytes;
+            config.ring4_wormhole_paired_rs = options.wormhole_paired_rs;
+            config.ring4_ag_min_bytes = ring4_ag_config(true, nullptr, nullptr, nullptr).min_bytes;
+        }
         if (!proxies[r].start(&control(r), &nets[r], config)) stop("no proxy");
     }
 }
 
-size_t refused = 0, planned = 0, pieces = 0, late = 0;
+size_t refused = 0, planned = 0, pieces = 0, late = 0, routes[5] = {};
+
+// Bytes of each number, for the operations that have a route of their own in a ring of cables.
+uint64_t width_of(uint32_t op) { return op == 6 ? 4 : 1; }
 
 // Where each answer begins, and what was asked.
 struct Asked { size_t at; std::string what; };
@@ -102,7 +112,9 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
             nets[r].posts.clear();
             GpuDirectRingSlot& slot = control(r).slots[index];
             slot.op = GpuDirectRingOp(op); slot.elem_count = items; slot.dtype_bytes = width; slot.reserved0 = extra;
-                slot.flags = flags;
+            // `ClusterMesh` asks for pairs whenever it can: `ring4_paired_rs_flags`.
+            const bool pairs = cables && op == 6 && ring4_paired_rs_eligible(items, kGpuDirectRingPairwiseMinBytes);
+            slot.flags = flags | (pairs ? kRingFlagRing4Paired : kRingFlagNone);
             for (auto& wave : slot.gpu_wave_ready_seq) ring_host_store_release(&wave.seq, seq);
             control(r).gpu_seq_counter = seq;
         }
@@ -152,12 +164,87 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
     };
     bool in_phases = false;
     for (const Post& post : nets[0].posts) in_phases = in_phases || post.bytes == 0;
-    // Bytes that go around raise the flags of waves, which this operation doesn't have.
-    bool circles = false;
-    for (const Post& post : nets[0].posts) circles = circles
-        || (waves == 1 && roles[index].count(post.flag) && roles[index].at(post.flag).wave != 0);
-    out.insert(out.end(), {1, waves, in_phases, has_sum, circles});
-    if (circles) {
+    // Where something lies: 0 for what goes out, or the number of an area and 1, and the place in there.
+    const auto place = [&](size_t at) -> std::pair<uint32_t, uint32_t> {
+        for (uint32_t area = 0; area < 3; ++area) if (at >= offset(slot.rx_buf[area])
+            && at < offset(slot.rx_buf[area]) + kRingSlotRxBytes) return {area + 1, at - offset(slot.rx_buf[area])};
+        return {0, uint32_t(at - offset(slot.tx_buf))};
+    };
+    // Bytes that go around raise the flags of waves, which this operation doesn't have. So do the first parts of sums in
+    // pairs. If not all ranks send three pieces, then only those get some that read them.
+    bool waved = false, handed = false;
+    size_t sent = 0;
+    for (const Net& net : nets) for (const Post& post : net.posts) {
+        if (post.bytes == 0) continue;
+        waved = waved || (waves == 1 && roles[index].count(post.flag) && roles[index].at(post.flag).wave != 0);
+        handed = handed || place(post.from).first != 0;
+        sent += post.rail == 0;
+    }
+    const uint32_t route = op == 6 && waved ? 3 : op == 8 && waved ? 1 : op == 8 && sent == 6 ? 4 : handed ? 2 : 0;
+    // The program tells what the size says.
+    if (route == 1 || route == 3 || route == 4) in_phases = items * width_of(op) > kGpuDirectRingPairwiseMinBytes;
+    ++routes[route];
+    out.insert(out.end(), {1, waves, in_phases, has_sum, route});
+    // Both rails' pieces.
+    struct Pieces { int to = -1; uint32_t area = 0, here = 0; Words rails[2] = {{0, 0, 0}, {0, 0, 0}}; };
+    const auto add = [&](Pieces& pieces_of, const Post& post) {
+        const auto from = place(post.from), at = place(post.at);
+        if (at.first == 0 || (pieces_of.to >= 0
+            && (pieces_of.to != post.to || pieces_of.area != at.first - 1 || pieces_of.here != from.first)))
+            stop("the rails go apart");
+        pieces_of.to = post.to; pieces_of.area = at.first - 1; pieces_of.here = from.first;
+        pieces_of.rails[post.rail] = {from.second, at.second, uint32_t(post.bytes)};
+        ++pieces;
+    };
+    const auto put_rails = [&](const Pieces& pieces_of) {
+        for (const Words& rail : pieces_of.rails) out.insert(out.end(), rail.begin(), rail.end());
+    };
+    if (route == 3) {
+        for (int me = 0; me < 4; ++me) {
+            // In the order in which they go out.
+            std::vector<std::pair<uint32_t, Pieces>> steps;
+            for (const Post& post : nets[me].posts) {
+                if (post.bytes == 0) continue;
+                const Role role = roles[index].at(post.flag);
+                if (role.round != 2 || role.rail != post.rail || (role.wave != 0 && role.wave != 4))
+                    stop("a pair raises another flag");
+                if (post.rail == 0) steps.push_back({role.wave == 0, {}});
+                if (steps.empty() || steps.back().first != uint32_t(role.wave == 0)) stop("the rails go apart");
+                add(steps.back().second, post);
+                if (steps.back().second.area != uint32_t(role.area)) stop("a flag of another area");
+            }
+            if (steps.size() != 5) stop("rank " + std::to_string(me) + " sends " + std::to_string(steps.size())
+                + " parts");
+            for (const auto& [last, step] : steps) {
+                if (step.here != 0) stop("a pair passes something on");
+                out.insert(out.end(), {uint32_t(step.to), step.area, last});
+                put_rails(step);
+            }
+        }
+        return;
+    }
+    if (route == 4) {
+        for (int me = 0; me < 4; ++me) {
+            // What goes out first depends on who is ready first.
+            Pieces given[2][4];
+            for (const Post& post : nets[me].posts) {
+                if (post.bytes == 0) continue;
+                const Role role = roles[index].at(post.flag);
+                const bool back = post.to != (me + 1) % 4;
+                if (back && post.to != (me + 3) % 4) stop("something goes to the opposite rank");
+                if (role.round != 2 || role.wave != 0 || role.rail != post.rail) stop("last rows raise another flag");
+                add(given[back][post.to ^ (role.area + 1)], post);
+            }
+            for (auto& to : given) for (const Pieces& step : to) {
+                out.push_back(step.to >= 0);
+                if (step.to < 0) continue;
+                out.insert(out.end(), {step.area, step.here});
+                put_rails(step);
+            }
+        }
+        return;
+    }
+    if (route == 1) {
         for (int me = 0; me < 4; ++me) for (int back = 0; back < 2; ++back) {
             int steps = 0;
             for (const Post& post : nets[me].posts) {
@@ -190,12 +277,15 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
     for (int me = 0; me < 4; ++me) for (uint32_t wave = 0; wave < waves; ++wave)
         for (int round = has_sum ? 1 : 2; round <= 2; ++round) {
         std::vector<uint32_t> words;
+        const int all = route == 2 && round == 2 ? 2 : 3;
         int steps = 0;
         for (const Post& post : nets[me].posts) {
             if (post.bytes == 0) continue;
             const auto role = roles[index].find(post.flag);
             if (role == roles[index].end()) stop("a write with an unknown flag");
             if (role->second.round != round || role->second.wave != int(waves == 1 ? 0 : 4 + wave)) continue;
+            // What is passed on raises these flags too if there are four waves.
+            if (place(post.from).first != 0) continue;
             const size_t source = offset(has_sum && round == 2 ? slot.aux_buf : slot.tx_buf);
             const Words piece = {uint32_t(post.from - source),
                 uint32_t(post.at - offset(slot.rx_buf[role->second.area])), uint32_t(post.bytes)};
@@ -211,8 +301,25 @@ void ask(Words& in, Words& out, uint32_t op, uint64_t items, uint32_t width, uin
                 std::copy(piece.begin(), piece.end(), words.end() - 3);
             }
         }
-        if (steps != 3) stop("rank " + std::to_string(me) + " has " + std::to_string(steps) + " steps");
+        if (steps != all) stop("rank " + std::to_string(me) + " has " + std::to_string(steps) + " steps");
         out.insert(out.end(), words.begin(), words.end());
+        if (all == 3) continue;
+        // The halves that it passes on raise flags that nobody else looks at.
+        Pieces halves[2];
+        for (const Post& post : nets[me].posts) {
+            if (post.bytes == 0 || place(post.from).first == 0) continue;
+            const Role role = roles[index].at(post.flag);
+            const uint32_t its_wave = waves < 4 ? role.area : role.round == 1 ? 3 : role.area;
+            const int back = waves < 4 ? role.wave - 6 : int(role.rail);
+            if (back < 0 || back > 1 || (waves == 4 && role.wave != 0) || (waves < 4 && role.rail != post.rail))
+                stop("a half raises another flag");
+            if (its_wave == wave) add(halves[back], post);
+        }
+        for (const Pieces& half : halves) {
+            if (half.to < 0) stop("a half stays behind");
+            out.insert(out.end(), {uint32_t(half.to), half.area, half.here});
+            put_rails(half);
+        }
     }
 }
 
@@ -293,6 +400,7 @@ int main(int argc, char** argv) {
             ask(in, expected, 12, 5120 * rows, 4, rows, flags);
                 ask(in, expected, 12, 5120 * rows, 4, rows + (2560 << 16), flags);
             ask(in, expected, 8, 5280 * rows, 1, 0, flags); ask(in, expected, 4, 2112 * rows, 1, 0, flags);
+                ask(in, expected, 8, 5280 * rows, 1, 0, flags | kRingFlagSwaBoundary);
                 ask(in, expected, 6, 5120 * rows, 4, 0, flags);
             ask(in, expected, 4, 2304 * rows, 1, 0, flags); ask(in, expected, 4, 2064 * rows, 1, 0, flags);
         }
@@ -306,7 +414,8 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < count; ++i) {
             if (below(2)) { choices(in, expected); continue; }
             static const uint32_t widths[] = {4, 4, 0, 2, 1, 1, 3};
-            const uint32_t op = uint32_t(below(15)), flags = uint32_t(below(4) ? 1 : 0) | uint32_t(below(4) << 2);
+            const uint32_t op = uint32_t(below(15)), flags = uint32_t(below(4) ? 1 : 0) | uint32_t(below(4) << 2)
+                | (below(4) ? 0 : kRingFlagSwaBoundary);
             uint32_t width = widths[below(7)], extra = 0;
             uint64_t items = 0;
             switch (below(6)) {
@@ -351,6 +460,7 @@ int main(int argc, char** argv) {
             + word(expected));
     }
     printf("the same: %zu sizes of the engine and %zu other questions, %zu planned with %zu pieces, %zu refused; "
-        "the original gave up %zu times because the computer was busy\n",
-        fixed, 2 * count, planned, pieces, refused, late);
+        "%zu went around, %zu were passed on, %zu went in pairs, and %zu to those who read them; the original gave up "
+        "%zu times because the computer was busy\n",
+        fixed, 2 * count, planned, pieces, refused, routes[1], routes[2], routes[3], routes[4], late);
 }

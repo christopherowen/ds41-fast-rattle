@@ -1,0 +1,66 @@
+-- What gets where on the routes that only a ring of cables has.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Routes ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.rounds.crate.proofs.Ranks use four, run-on, three
+from Rattle.rounds.specs use are_neighbours, gives, heard, in_pairs, is_there, part, reads, route, run, span
+from Rattle.rounds.types use Piece, Route, Way
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Whether a rank waits for others before it is done.
+abbrev waits : Route → Bool
+waits (Route.Straight Way.Turns) = false
+waits (Route.Straight Way.FarFirst) = false
+waits _ = true
+
+hears-all : (route : Route) → waits route ≡ true → (me : ℕ) → me < 4 → (other : ℕ) → other < 4
+    → is_there other (heard route 3 me) ≡ true
+hears-all (Route.Straight Way.Turns) never = absurd (grind only (never))
+hears-all (Route.Straight Way.FarFirst) never = absurd (grind only (never))
+hears-all (Route.Straight Way.Phases) _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+hears-all (Route.Straight Way.TwoPhases) _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+hears-all Route.Around _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+hears-all Route.PassedOn _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+hears-all Route.InPairs _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+hears-all Route.ToReaders _ = four _ (four _ refl refl refl refl) (four _ refl refl refl refl)
+  (four _ refl refl refl refl) (four _ refl refl refl refl)
+
+in-phases-waits : (op flags len : ℕ) (cables : Bool) → waits (route op flags len true cables) ≡ true
+in-phases-waits op flags len cables = grind
+
+pub all-begun : (op flags len : ℕ) (in_phases cables : Bool) → in_phases ≡ true → (me : ℕ) → me < 4 → (other : ℕ)
+    → other < 4 → is_there other (heard (route op flags len in_phases cables) 3 me) ≡ true
+all-begun op flags len in_phases cables phased =
+    hears-all (route op flags len in_phases cables)
+      (subst (λ yes. waits (route op flags len yes cables) ≡ true) (sym phased) (in-phases-waits op flags len cables))
+
+pub pairs-back : (me : ℕ) → me < 4 → (area : ℕ) → area < 3 → in_pairs (in_pairs me area) area ≡ me
+pairs-back = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+  (three _ refl refl refl)
+
+pub pairs-near : (me : ℕ) → me < 4 → (area : ℕ) → area < 3 → are_neighbours me (in_pairs me area) ≡ true
+pairs-near = four _ (three _ refl refl refl) (three _ refl refl refl) (three _ refl refl refl)
+  (three _ refl refl refl)
+
+pub parts-whole : (whole : Piece) → span (part false whole) ++ span (part true whole) ≡ span whole
+parts-whole whole =
+    let first = whole.len / 512 * 256 in
+    let all : first + (whole.len - first) ≡ whole.len = omega only in
+    run-on whole.from whole.at first (whole.len - first) ∙ ap (run whole.from whole.at) all
+
+-- Rank 2 passes on what it reads itself. All others give what is their own.
+pub has-it : (to : ℕ) → to < 4 → (from : ℕ) → from < 4 → (me : ℕ) → gives me to from ≡ true
+    → (eqb me from || reads me from) ≡ true
+has-it = four _ (four _ (λ _ is. grind) (λ _ is. grind) (λ _ is. grind) (λ _ is. grind))
+  (four _ (λ _ is. grind) (λ _ is. grind) (λ _ is. grind) (λ _ is. grind))
+  (four _ (λ _ is. grind) (λ _ is. grind) (λ _ is. grind) (λ _ is. grind))
+  (four _ (λ _ is. grind) (λ _ is. grind) (λ _ is. grind) (λ _ is. grind))

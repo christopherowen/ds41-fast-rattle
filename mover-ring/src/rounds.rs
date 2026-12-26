@@ -14,6 +14,13 @@ pub const BOTH_RAILS: u64 = 24_576;
 pub const BOTH_CABLES: u64 = 4_096;
 /// Pieces with more bytes than this go in phases: `kGpuDirectRingPairwiseMinBytes`.
 pub const ONE_PHASE: u64 = 524_288;
+/// In a ring of cables, everybody's bytes go around if they are more than this: `kRing4AgDefaultMinBytes`.
+pub const AROUND: u64 = 131_072;
+/// There, the neighbours pass everybody's numbers on if a rank has this many bytes of them:
+/// `kDefaultBf16AgMinBytes`.
+pub const PASSED_ON: u64 = 65_536;
+/// The bit of `flags` that says that a rank reads only some of the others' rows: `kRingFlagSwaBoundary`.
+pub const LAST_ROWS: u32 = 64;
 
 /// What an operation sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,13 +175,93 @@ pub fn turn(me: u32, step: u32, way: Way) -> (u32, u32) {
     (to, (to ^ me) - 1)
 }
 
-/// Whether everybody's bytes go around a ring of cables, one half each way, instead of straight to all others:
-/// `run_direct_ring4_allgather`. `both` says whether they may use both rails.
-pub fn goes_around(op: u32, in_phases: bool, cables: bool, both: bool) -> bool {
-    op == 8 && in_phases && cables && both
+/// How the pieces of an operation get to where they belong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Straight from each rank to all others.
+    Straight(Way),
+    /// Around a ring of cables, one half each way: `run_direct_ring4_allgather`.
+    Around,
+    /// To both neighbours in a ring of cables, and each of them passes one half on: `ring4_add_gather`.
+    PassedOn,
+    /// To the neighbours in a ring of cables, first numbers and then sums of two: `run_ring4_paired_rs`.
+    InPairs,
+    /// To those ranks that read them: `run_ring4_swa_boundary`.
+    ToReaders,
 }
 
-/// Whom `me` sends to in a step if they do, in which area that one gets it, and in which area `me` has it, or `None` for
+/// The route of an operation whose pieces have `len` bytes. In a ring of cables only `Straight` needs a processor of
+/// another rank to pass something on.
+pub fn route(op: u32, flags: u32, len: u64, in_phases: bool, cables: bool) -> Route {
+    if cables && op == 8 && flags / LAST_ROWS % 2 == 1 {
+        Route::ToReaders
+    } else if cables && op == 8 && len > AROUND && both_rails(flags, len, cables) {
+        Route::Around
+    } else if op == 7 && passes_on(op, len, cables) {
+        Route::PassedOn
+    } else if cables && op == 6 && in_phases {
+        Route::InPairs
+    } else {
+        Route::Straight(way(op, in_phases, cables))
+    }
+}
+
+/// Whether the neighbours pass on what everybody gets, `len` bytes of each rank: `ring4_native_ag`. That may be the
+/// second round of a sum in waves too, but not that of a sum in one go, nor numbers that every rank adds up itself.
+pub fn passes_on(op: u32, len: u64, cables: bool) -> bool {
+    cables && matches!(op, 7 | 11 | 12) && len >= PASSED_ON
+}
+
+/// The only rail that a half takes if it is passed on, or `None` if it takes both. Four waves have flags for one rail
+/// each, and so they take turns: `ring4_add_gather`.
+pub fn rail_passed_on(waves: u32, wave: u32, back: bool, both: bool) -> Option<u32> {
+    match (both, waves) {
+        (false, _) => Some(0),
+        (true, 4) => Some((wave + u32::from(back)) % 2),
+        (true, _) => None,
+    }
+}
+
+/// What `me` passes on after both neighbours got everything: to whom, into which area, and in which area it has it. That
+/// is the first half of what came from the rank before, or, `back`, the second half of what came from the one after.
+pub fn passed_on(me: u32, back: bool) -> (u32, u32, u32) {
+    let (to, from) = if back { ((me + 3) % 4, (me + 1) % 4) } else { ((me + 1) % 4, (me + 3) % 4) };
+    (to, (to ^ from) - 1, (me ^ from) - 1)
+}
+
+/// To whom `me` sends this one of its three pieces if sums go in pairs. It gets into the area with the same number.
+///
+/// The pieces are the numbers for the ranks `me ^ 1`, `me ^ 2` and `me ^ 3`, and `me ^ 1` gets the first two. Then `me`
+/// adds what it got of the second kind to its third piece, and sends that sum. So each rank adds the numbers up in the
+/// same order as everywhere else: `(0 + 1) + (2 + 3)`.
+pub fn in_pairs(me: u32, area: u32) -> u32 {
+    if area == 2 { me ^ 3 } else { me ^ 1 }
+}
+
+/// The first or the second part of a piece of a sum in pairs. The first one ends at a cache line, and what is added to
+/// it can go on while the second one still comes: `ring4_paired_segment`.
+pub fn part(piece: Piece, second: bool) -> Piece {
+    let first = piece.len / 512 * 256;
+    if second {
+        Piece { from: piece.from + first, at: piece.at + first, len: piece.len - first }
+    } else {
+        Piece { len: first, ..piece }
+    }
+}
+
+/// Whether `me` reads the last rows of rank `from`: `swa_boundary_needed`. The window of its first rows begins in those of
+/// the rank before it, and what stays for the next pass is all in those of rank 3.
+pub fn reads(me: u32, from: u32) -> bool {
+    from != me && (from + 1 == me || from == 3)
+}
+
+/// Whether it is `me` that sends the last rows of rank `from` to `to`, if only those get them that read them:
+/// `swa_boundary_sender`. Only rank 1 reads rows of the rank opposite to it, and gets them from rank 2.
+pub fn gives(me: u32, to: u32, from: u32) -> bool {
+    reads(to, from) && me == if from ^ to == 2 { to + 1 } else { from }
+}
+
+/// Whom `me` sends to in a step if everything goes around, in which area that one gets it, and in which area `me` has it, or `None` for
 /// its own bytes. The second half goes `back`, to the rank before.
 pub fn around(me: u32, step: u32, back: bool) -> (u32, u32, Option<u32>) {
     let (to, from) = if back { ((me + 3) % 4, (me + step) % 4) } else { ((me + 1) % 4, (me + 4 - step) % 4) };

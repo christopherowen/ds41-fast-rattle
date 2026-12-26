@@ -104,7 +104,7 @@ scattered-fits = four _ (λ _. grind) (λ _. grind) (λ _. grind) (λ _. grind)
 
 -- ## Bytes
 
-run-on : (from at some more : ℕ) → run from at some ++ run (from + some) (at + some) more ≡ run from at (some + more)
+pub run-on : (from at some more : ℕ) → run from at some ++ run (from + some) (at + some) more ≡ run from at (some + more)
 run-on from at zero more = grind only
 run-on from at (suc some) more =
     let left : suc from + some ≡ from + suc some = omega only in
