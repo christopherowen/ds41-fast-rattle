@@ -174,7 +174,7 @@ impl Engram {
         check!(0 < middle && middle <= rows, "{middle} of {rows} rows are in the first half");
         let (mut blocks, mut chosen, mut sources) = (Vec::new(), Vec::new(), Vec::new());
         for half in [0..middle, middle..rows].into_iter().filter(|half| !half.is_empty()) {
-            let own = plan::own(form, self.rank, half.start, half.end);
+            let own = plan::own_for_world(self.world_size, form, self.rank, half.start, half.end);
             for block in fours::blocks(half.len()) {
                 let block = half.start + block.start..half.start + block.end;
                 let from = own.start.clamp(block.start, block.end);
@@ -251,6 +251,17 @@ impl Engram {
         &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
         of: Range<usize>,
     ) -> Result<()> {
+        self.add_with_stream_delta(on, layer, weights, images, rows, of, 0)
+    }
+
+    /// Like `add`, shifting the destination row range inside `rows.streams` by `stream_delta` rows
+    /// (`0` for standard prefill, `(1 - rank) * sp_own_len - (rows0 + rank * sp_own_len)` for zero-VRAM
+    /// TP2 2×16K Layer-Major Chunk 1 living in the idle peer half of `rows.streams`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_with_stream_delta<E>(
+        &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
+        of: Range<usize>, stream_delta: isize,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let engram = engram_of(weights, layer)?;
         let many = self.many.as_ref().ok_or_else(|| Error::new("a prompt goes on that hasn't begun"))?;
@@ -284,11 +295,15 @@ impl Engram {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
                 multiply(on, &mut rows.large, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
+            let dst_start = own.start.checked_add_signed(stream_delta).ok_or_else(|| {
+                Error::new(format!("engram stream_delta {stream_delta} underflowed own.start {}", own.start))
+            })?;
+            let dst_end = dst_start + own.len();
             let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
-                &mut *stream.write(&mut rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+                &mut *stream.write(&mut rows.streams, dst_start * 4 * HIDDEN..dst_end * 4 * HIDDEN)?.of()?,
                 &*stream.read(&rows.shared, ..unlike * MADE * size_of::<u16>())?.of()?,
                 &*stream.read(&engram.query, ..)?.of()?,
                 &*stream.read(&engram.key, ..)?.of()?,
@@ -318,6 +333,23 @@ impl Engram {
                 let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
                 multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
                 gather(on, count, rows)?;
+            } else if self.world_size == 2 && count <= EARLY {
+                // TP2 column-sharded Layer 1 Engram GEMM: halves `25600 x 6144` FP8 weight traffic
+                // (`157.3 MiB -> 78.6 MiB`) and gathers each row's `12800` BF16 half (`<= FEW_HALVES`)
+                // directly into row-major `rows.shared` via 1-CTA RoCE with zero `join_rows` kernel.
+                let half = MADE / 2;
+                let cols = self.rank * half..(self.rank + 1) * half;
+                let to = stream.write(&mut rows.quarter, ..count * half)?;
+                multiply_few_cols(on, &engram.table, cols, count, &rows.codes, &rows.scales, to)?;
+                let row_bytes = MADE * size_of::<u16>();
+                for r in 0..count {
+                    let own = stream.read(&rows.quarter, r * half..(r + 1) * half)?;
+                    on.ring.gather_rows(
+                        stream,
+                        &own,
+                        &mut stream.write(&mut rows.shared, r * row_bytes..(r + 1) * row_bytes)?.of()?,
+                    )?;
+                }
             } else {
                 let to = stream.write(&mut rows.shared, ..count * MADE * size_of::<u16>())?;
                 multiply_few_cols(on, &engram.table, 0..MADE, count, &rows.codes, &rows.scales, to)?;

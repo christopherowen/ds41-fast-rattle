@@ -15,9 +15,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod Equivalence ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
 from Rattle.tp_exec.specs use
-    CoversRange, Follows, FollowsAlt, FollowsTree, KeptExact, Model, VerifyWhole, accepted_count, ced_dead, ced_tail,
-    dead_loop, ends, engram_four, faulted, kv_page, next_chunk, run, stop_reason, subpasses, subpasses_go,
-    tree_takes_alt, tree_walked, walked
+    CoversRange, DagBranch, Follows, FollowsAlt, FollowsDag, FollowsDagBranches, FollowsTree, KeptExact, Model,
+    VerifyWhole, accepted_count, batch_draft_depth, ced_dead, ced_tail, dag_match_branch, dag_walked, dead_loop, ends,
+    engram_four, faulted, kv_page, next_chunk, pld_copy_cap, run, shift_dag_branches, stop_reason, subpasses,
+    subpasses_go, tree_takes_alt, tree_walked, walked
 from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -608,3 +609,209 @@ tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) (suc f) alt (Some t
     go true true _ _ _ = refl
     go true false false _ _ = refl
     go true false true h ih = ap (λ rest. tok ∷ rest) (ih h)
+
+-- ## 10. Candidate-90 batch-gated draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`) & 48-row graph fit
+
+pub length-take-le : {A : Type 0} (n : ℕ) (xs : List A) → length (take n xs) ≤ n
+length-take-le zero _ = omega
+length-take-le (suc _) [] = omega
+length-take-le (suc n) (_ ∷ xs) = omega only (length-take-le n xs)
+
+pub accepted-count-le-len : (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → accepted_count eos left drafts given ≤ length drafts
+accepted-count-le-len _ zero _ _ = omega
+accepted-count-le-len _ (suc _) _ [] = omega
+accepted-count-le-len _ (suc _) _ (None ∷ _) = omega
+accepted-count-le-len _ (suc _) [] _ = omega
+accepted-count-le-len eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    go (ltb tok 129280) (ends eos tok || eqb left 0 || not (eqb draft tok))
+      (accepted-count-le-len eos left drafts given)
+  where
+    go : (v stop : Bool) → accepted_count eos left drafts given ≤ length drafts
+        → cond v (cond stop 0 (suc (accepted_count eos left drafts given))) 0 ≤ suc (length drafts)
+    go false _ _ = omega
+    go true true _ = omega
+    go true false ih = omega only ih
+
+pub verify-accepted-le-live : {drafts : List ℕ} {given : List (Option ℕ)} {last_live : ℕ}
+    {eos : Option ℕ} {left : ℕ} {it : VerifyStep}
+    → VerifyWhole drafts given last_live eos left it
+    → it.accepted_drafts ≤ last_live
+verify-accepted-le-live {drafts} {given} {last_live} {eos} {left} {it} whole =
+    go (faulted eos left (take last_live drafts) given) whole
+  where
+    go : (b : Bool)
+        → cond b
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ walked eos left (take last_live drafts) given)
+                × (it.kept_rows ≡ length (walked eos left (take last_live drafts) given))
+                × (it.accepted_drafts ≡ accepted_count eos left (take last_live drafts) given)
+                × (it.reason ≡ stop_reason false eos left (walked eos left (take last_live drafts) given)))
+        → it.accepted_drafts ≤ last_live
+    go true (_, _, is_zero, _) = omega only is_zero
+    go false (_, _, is_acc, _) =
+        let le_take = accepted-count-le-len eos left (take last_live drafts) given in
+        let take_le = length-take-le last_live drafts in
+        omega only (is_acc, le_take, take_le)
+
+pub batch-depth-fast-graph-fit : (active_reqs streak max_k : ℕ)
+    → 1 ≤ active_reqs → active_reqs ≤ 8 → max_k ≤ 7
+    → active_reqs * (batch_draft_depth active_reqs streak max_k + 1) ≤ 48
+batch-depth-fast-graph-fit active_reqs streak max_k ge1 le8 le7 =
+    grind only (ge1, le8, le7)
+
+-- ## 11. Multi-fork hot-path DAG equivalence & zero KV scratch page aliasing
+
+pub dag-scratch-page-disjoint : (base b1 s1 h1 b2 s2 h2 : ℕ)
+    → b1 < 4 → s1 < 4 → h1 < 2 → b2 < 4 → s2 < 4 → h2 < 2
+    → base + b1 * 8 + s1 * 2 + h1 ≡ base + b2 * 8 + s2 * 2 + h2
+    → (b1 ≡ b2) × (s1 ≡ s2) × (h1 ≡ h2)
+dag-scratch-page-disjoint base b1 s1 h1 b2 s2 h2 hb1 hs1 hh1 hb2 hs2 hh2 eq =
+    (omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq))
+
+pub follows-dag-shift : (model : Model) (history : List ℕ) (draft : ℕ) (drafts : List ℕ)
+    (branches : List DagBranch)
+    → FollowsDagBranches model history (draft ∷ drafts) branches
+    → FollowsDagBranches model (history ++ [ draft ]) drafts (shift_dag_branches branches)
+follows-dag-shift _ _ _ _ [] _ = tt
+follows-dag-shift model history draft drafts ((zero, _, _) ∷ rest) (_, hr) =
+    follows-dag-shift model history draft drafts rest hr
+follows-dag-shift model history draft drafts ((suc f, alt, given_a) ∷ rest) (ha, hr) =
+    (shift alt ha, follows-dag-shift model history draft drafts rest hr)
+  where
+    shift : (al : List ℕ) → FollowsAlt model history (draft ∷ drafts) (suc f) al given_a
+        → FollowsAlt model (history ++ [ draft ]) drafts f al given_a
+    shift [] _ = tt
+    shift (a0 ∷ al_rest) h =
+        subst (λ prefix. Follows model prefix al_rest given_a)
+          (sym (append_assoc history [ draft ] (take f drafts ++ [ a0 ]))) h
+
+pub dag-match-branch-k0-exact : (model : Model) (history primary : List ℕ) (eos : Option ℕ)
+    (left tok : ℕ) (branches : List DagBranch)
+    → tok ≡ model history
+    → FollowsDagBranches model history primary branches
+    → dag_match_branch eos left tok branches
+      ≡ run model (history ++ [ model history ]) (length (dag_match_branch eos left tok branches))
+dag-match-branch-k0-exact _ _ _ _ _ _ [] _ _ = refl
+dag-match-branch-k0-exact model history primary eos left tok ((zero, [], _) ∷ rest) is_tok (_, hr) =
+    dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
+dag-match-branch-k0-exact model history primary eos left tok ((zero, a0 ∷ alt_rest, given_a) ∷ rest) is_tok (ha, hr) =
+    pick (eqb a0 tok) refl (dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr)
+  where
+    pick : (eq_a : Bool) → eqb a0 tok ≡ eq_a
+        → dag_match_branch eos left tok rest
+          ≡ run model (history ++ [ model history ]) (length (dag_match_branch eos left tok rest))
+        → cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)
+          ≡ run model (history ++ [ model history ])
+              (length (cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)))
+    pick true is_a _ =
+        let same : a0 ≡ tok = grind only is_a in
+        let w : walked eos left alt_rest given_a
+                ≡ run model (history ++ [ a0 ]) (length (walked eos left alt_rest given_a))
+            = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a ha in
+        subst (λ one. walked eos left alt_rest given_a
+                ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+          (same ∙ is_tok) w
+    pick false _ ih = ih
+dag-match-branch-k0-exact model history primary eos left tok ((suc _, _, _) ∷ rest) is_tok (_, hr) =
+    dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
+
+pub dag-verify-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (given_p : List (Option ℕ)) (branches : List DagBranch)
+    → FollowsDag model history primary given_p branches
+    → dag_walked eos left primary given_p branches
+      ≡ run model history (length (dag_walked eos left primary given_p branches))
+dag-verify-k0-exact _ _ _ zero _ _ _ _ = refl
+dag-verify-k0-exact _ _ _ (suc _) _ [] _ _ = refl
+dag-verify-k0-exact _ _ _ (suc _) _ (None ∷ _) _ _ = refl
+dag-verify-k0-exact model history eos (suc left) [] (Some tok ∷ _) branches (fp, fb) =
+    go (ltb tok 129280) fp
+  where
+    pick_eos : (e : Bool) → tok ≡ model history
+        → (tok ∷ cond e [] (dag_match_branch eos left tok branches))
+          ≡ run model history (length (tok ∷ cond e [] (dag_match_branch eos left tok branches)))
+    pick_eos true is_tok = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok =
+        let rest_eq = dag-match-branch-k0-exact model history [] eos left tok branches is_tok fb in
+        ap (λ one. one ∷ dag_match_branch eos left tok branches) is_tok
+          ∙ ap (λ rest. model history ∷ rest) rest_eq
+
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) []))
+    go false _ = refl
+    go true is_tok = pick_eos (ends eos tok) is_tok
+dag-verify-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) branches (fp, fb) =
+    go (ltb tok 129280) fp
+      (dag-verify-k0-exact model (history ++ [ draft ]) eos left drafts given_p (shift_dag_branches branches))
+  where
+    pick_prim : (ep : Bool) → eqb draft tok ≡ ep → tok ≡ model history
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → (tok ∷ cond ep (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))
+          ≡ run model history (length (tok ∷ cond ep (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches)))
+    pick_prim true eq_p is_tok rest_fp ih =
+        let same : draft ≡ tok = grind only eq_p in
+        let next = ih (rest_fp, follows-dag-shift model history draft drafts branches fb) in
+        ap (λ one. one ∷ dag_walked eos left drafts given_p (shift_dag_branches branches)) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. dag_walked eos left drafts given_p (shift_dag_branches branches)
+                        ≡ run model (history ++ [ one ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+                (same ∙ is_tok) next)
+    pick_prim false _ is_tok _ _ =
+        let rest_eq = dag-match-branch-k0-exact model history (draft ∷ drafts) eos left tok branches is_tok fb in
+        ap (λ one. one ∷ dag_match_branch eos left tok branches) is_tok
+          ∙ ap (λ rest. model history ∷ rest) rest_eq
+
+    pick_eos : (e : Bool) → tok ≡ model history
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → (tok ∷ cond e [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches)))
+          ≡ run model history (length (tok ∷ cond e [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))))
+    pick_eos true is_tok _ _ = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok rest_fp ih = pick_prim (eqb draft tok) refl is_tok rest_fp ih
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) []))
+    go false _ _ = refl
+    go true (is_tok, rest_fp) ih = pick_eos (ends eos tok) is_tok rest_fp ih
+
+pub dag-dominates-linear : (eos : Option ℕ) (left : ℕ) (primary : List ℕ)
+    (given_p : List (Option ℕ)) (branches : List DagBranch)
+    → length (walked eos left primary given_p)
+      ≤ length (dag_walked eos left primary given_p branches)
+dag-dominates-linear _ zero _ _ _ = omega
+dag-dominates-linear _ (suc _) _ [] _ = omega
+dag-dominates-linear _ (suc _) _ (None ∷ _) _ = omega
+dag-dominates-linear eos (suc left) [] (Some tok ∷ _) branches =
+    go (ltb tok 129280)
+  where
+    go : (b : Bool)
+        → length (cond b [ tok ] [])
+          ≤ length (cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) [])
+    go false = omega
+    go true = omega
+dag-dominates-linear eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) branches =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok)
+      (dag-dominates-linear eos left drafts given_p (shift_dag_branches branches))
+  where
+    go : (b e eq_d : Bool)
+        → length (walked eos left drafts given_p)
+          ≤ length (dag_walked eos left drafts given_p (shift_dag_branches branches))
+        → length (cond b (tok ∷ cond (e || not eq_d) [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond e [] (cond eq_d (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) [])
+    go false _ _ _ = omega
+    go true true _ _ = omega
+    go true false true ih = omega only ih
+    go true false false _ = omega

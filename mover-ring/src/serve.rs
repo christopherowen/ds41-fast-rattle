@@ -99,8 +99,17 @@ impl Server {
         if let Wires::World(w, ref links) = wires {
             crate::check!(w == world && links.len() == world.peers(), "world wires mismatch for {world:?}");
         }
-        // Keep `Control.ranks` (`Control.world` in kernels/ring) in sync before any kernel starts.
+        // Keep `Control.ranks` (`Control.world` in kernels/ring) and optional `DS41_RING_RSBAL_MIN_BYTES`
+        // in sync before any kernel starts so CPU proxy and GPU kernels agree 1:1 on dual-rail splits.
         slab.control().ranks.store(world.as_u32(), Release);
+        if world != WorldSize::Tp4
+            && let Some(bytes) = std::env::var("DS41_RING_RSBAL_MIN_BYTES").ok().and_then(|s| s.parse::<u64>().ok())
+            && bytes >= 2
+        {
+            slab.control().both_rails_from.store(bytes, Release);
+        }
+        let both_rails_on = slab.control().both_rails.load(Relaxed) != 0;
+        let both_rails_from = slab.control().both_rails_from.load(Relaxed);
         // The helpers start first, so that they don't take this thread's CPU and priority over.
         let summer = match cpus {
             Some(Cpus { helpers: None, .. }) => Summer::alone(),
@@ -122,6 +131,8 @@ impl Server {
                 me,
                 slab: its_slab,
                 cables: matches!(wires, Wires::Cables(_)),
+                both_rails_on,
+                both_rails_from,
                 wires,
                 seen: its_seen,
                 summer,
@@ -217,6 +228,8 @@ struct Worker {
     slab: Arc<Slab>,
     wires: Wires,
     cables: bool,
+    both_rails_on: bool,
+    both_rails_from: u64,
     seen: Arc<Seen>,
     summer: Summer,
     sends: [Sends; SLOTS],
@@ -293,15 +306,12 @@ impl Worker {
     }
 
     /// Dual-rail predicate matching `kernels/ring/src/state.rs::State::both_rails` 1:1.
+    #[inline]
     fn uses_both_rails_world(&self, flags: u32, bytes: u64) -> bool {
         if flags & 2 != 0 {
             return bytes >= 2;
         }
-        let control = self.slab.control();
-        control.both_rails.load(Relaxed) != 0
-            && flags & 1 != 0
-            && bytes >= control.both_rails_from.load(Relaxed)
-            && bytes >= 2
+        self.both_rails_on && flags & 1 != 0 && bytes >= self.both_rails_from && bytes >= 2
     }
 
     /// One operation: `dispatch_slot`.
@@ -365,9 +375,14 @@ impl Worker {
         extra: u32,
     ) -> Step {
         let job = check_world(self.world, op, items, width, extra).ok_or(fault::BAD_REQUEST)?;
+        // On TP2 (single peer, point-to-point direct cable), incast from other slots is impossible:
+        // waiting only for `sends[at].pending == 0` preserves slot-reuse safety (with `run_world`'s
+        // `phase` barrier enforcing remote RX credit) while allowing full `lag = 1` pipelining on
+        // bulk collectives (`ALLGATHER_BYTES_1HOP`, `PREFILL_RS_F32_TO_BF16`, `ALLTOALL_FP8_1HOP`).
+        let drain_other_slots = job.in_phases && self.world != WorldSize::Tp2;
         self.wait(|it, looks| {
             it.reap_now_and_then(looks)?;
-            Ok(it.sends[at].pending == 0 && !(job.in_phases && it.total > 0))
+            Ok(it.sends[at].pending == 0 && !(drain_other_slots && it.total > 0))
         })?;
         self.sends[at] = Sends { seq, pending: 0, posting: true };
         let ended = self.run_world(slot, at, seq, &job, flags);

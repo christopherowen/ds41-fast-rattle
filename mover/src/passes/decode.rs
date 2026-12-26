@@ -97,36 +97,31 @@ pub fn run_for_world(all: &mut Loaded, work: &Work, world_size: u8, gate: GraphG
         all.gpu.ring.check()?;
     }
     let local = all.passes.head.sent(rows)?;
-    // On TP4 (`world_size == 4`), `choose_for_world` already gathered and ran GPU `reduce4_argmax`.
-    // On TP1 (`world_size == 1`), `local` is already the global winner with zero cross-rank I/O.
-    // On TP2 / TP3, avoid launching the 4-rank GPU `reduce4_argmax` kernel; reduce deterministically
-    // across `world_size` ranks via `best_by_host_for_world` (canonical rank order, NaN/Inf-symmetric).
-    if world_size == 2 || world_size == 3 {
-        super::head::best_by_host_for_world(all.gpu.on().ring, all.weights.rank, world_size as usize, &local)
-    } else {
-        Ok(local)
-    }
+    // `choose_for_world` already ran world-parameterized GPU lower-bound sharing + `gather_for_world` +
+    // canonical `best_of_ranks` across `W in {2, 3, 4}` (and TP1 is local identity), so `local` already
+    // holds the exact global winners with zero synchronous host `gather_host` RTT.
+    Ok(local)
 }
 
 /// The end of the last graph: the best token of each row across `world_size` ranks.
-/// - TP4 (`world_size == 4`): full GPU threshold sharing + 4-rank GPU `gather` + `reduce4_argmax`.
+/// - TP2/TP3/TP4 (`world_size > 1`): full GPU threshold sharing (`join_bounds_{16,64}`) +
+///   GPU `gather_for_world` + canonical `best_of_ranks` inside the captured CUDA graph.
 /// - TP1 (`world_size == 1`): pure local identity (zero cross-rank I/O).
-/// - TP2 / TP3: local G16 selection + pack (never launches 4-rank `gather`/`reduce4_argmax`);
-///   cross-rank reduction runs via `best_by_host_for_world` after `head.send`.
 fn choose_for_world(
     on: On<'_>, weights: &Weights, slots: &mut Slots, pass: &Pass, rows: &mut Rows, head: &mut Head, world_size: u8,
 ) -> Result<()> {
     let count = pass.rows();
     let early = count <= EARLY;
-    let gpu_reduce4 = world_size as usize == crate::model::RANKS;
+    let world = world_size as usize;
+    let gpu_reduce = world > 1;
     states::keep_last(on, 0..count, rows, pass, slots, early)?;
     states::norm(on, &weights.norm, rows, 0..count, 0, early)?;
     rows.show_heads(on, 0..count)?;
-    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, gpu_reduce4, world_size as usize)?;
+    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, gpu_reduce, world)?;
     head.pack(on, pass, &slots.faults, count, Suspects::All, early)?;
-    if gpu_reduce4 {
-        head.gather(on, count)?;
-        head.reduce(on, count)?;
+    if gpu_reduce {
+        head.gather_for_world(on, count, world)?;
+        head.reduce_for_world(on, count, world)?;
     }
     Ok(())
 }

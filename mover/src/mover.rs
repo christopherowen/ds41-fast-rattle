@@ -12,15 +12,15 @@ use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
 use crate::layers::attention::Attention;
 use crate::layers::experts::PagedResident;
-use crate::layers::plan::{self, Form, TRIMS};
 use crate::layers::{Layers, Rows};
 use crate::memory::Pinned;
 use crate::model::{HIDDEN, LAYERS, VOCABULARY};
 use crate::orders::{Answer, Asked, Order, Sampling};
 use crate::pack::{ExpbFile, Pack};
-use crate::pass::{Part, Pass};
-use crate::passes::head::{self, Head, Suspects};
-use crate::passes::paged_decode::PagedDecode;
+use crate::pass::Pass;
+use crate::passes::draft_head::DraftHead;
+use crate::passes::head::{self, Head, Suspects, head_rows_for_world};
+use crate::passes::paged_decode::{PagedDecode, PagedPrefill};
 use crate::passes::{self, Passes, pause, states};
 use crate::pictures::{self, Pictures};
 use crate::pipe::Obey;
@@ -30,7 +30,6 @@ use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, SLOTS, Tables};
 use ds41_core::slots::Candidate;
-use std::mem::take;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -74,10 +73,87 @@ pub struct Loaded {
     pub pictures: Pictures,
 }
 
+/// Per-pass paging telemetry summary exposed by `Mover::last_paging_stats` for live `DYNAMIC_K`
+/// and `dead_rows` telemetry feedback without coupling callers to private `layers::experts::paged` internals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoverPagingSummary {
+    pub rows: u32,
+    pub hit_layers: u32,
+    pub promoted_layers: u32,
+    pub staging_fallback_layers: u32,
+    pub hot_experts: u32,
+    pub cold_experts: u32,
+    pub prefetch_hits: u32,
+    pub loan_slots: u32,
+    pub doorbell_layers: u32,
+    pub nvme_us: u64,
+    pub gpu_put_us: u64,
+}
+
+/// CUDA graph execution counters `(cached_entries, replays, captures, eager_runs)` for decode & draft.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MoverGraphStats {
+    pub decode: (usize, u64, u64, u64),
+    pub draft: (usize, u64, u64, u64),
+}
+
 impl Mover {
     /// If there is no way to connect, the answer to the first order says why, before the weights are read.
     pub fn new(names: Option<Names>, connect: Result<Connect>) -> Self {
         Self::Waits(Some((names, connect)))
+    }
+
+    /// Returns per-pass paging counters (`hot_experts`, `cold_experts`, `nvme_us`, `gpu_put_us`, ...)
+    /// from the most recent paged pass so callers can feed real live `cold_experts` telemetry into
+    /// `DynamicKGovernor` and `dead_rows` pruning.
+    pub fn last_paging_stats(&self) -> Option<MoverPagingSummary> {
+        match self {
+            Self::Paged(paged) => {
+                let s = paged.resident.last_pass_stats();
+                Some(MoverPagingSummary {
+                    rows: s.rows,
+                    hit_layers: s.hit_layers,
+                    promoted_layers: s.promoted_layers,
+                    staging_fallback_layers: s.staging_fallback_layers,
+                    hot_experts: s.hot_experts,
+                    cold_experts: s.cold_experts,
+                    prefetch_hits: s.prefetch_hits,
+                    loan_slots: s.loan_slots,
+                    doorbell_layers: s.doorbell_layers,
+                    nvme_us: s.nvme_us,
+                    gpu_put_us: s.gpu_put_us,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns CUDA graph `(cached, replays, captures, eager)` counters for decode & DSpark draft.
+    pub fn graph_stats(&self) -> Option<MoverGraphStats> {
+        match self {
+            Self::Paged(paged) => Some(MoverGraphStats {
+                decode: paged.decode.graph_stats(),
+                draft: paged.drafter.as_ref().map_or((0, 0, 0, 0), Drafter::graph_stats),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Runs two contiguous equal-sized TP2 prefill chunks (`c0`, `c1`) in `L0..L19` lockstep
+    /// layer-major order (`PagedPrefill::run_prefill_layer_major_pair`, `DS41_TP2_PREFILL_LAYER_MAJOR=1`),
+    /// sharing each encoder layer's loaded cold experts once across both chunks (`0 MiB` extra `streams` VRAM).
+    pub fn run_prefill_pair(
+        &mut self,
+        as_shown: bool,
+        asked0: &[Asked],
+        work0: &[u32],
+        asked1: &[Asked],
+        work1: &[u32],
+    ) -> Result<Answer> {
+        match self {
+            Self::Paged(paged) => paged.run_prefill_pair(as_shown, asked0, work0, asked1, work1),
+            _ => Err(Error::new("run_prefill_pair is only supported on paged TP2 runtime")),
+        }
     }
 }
 
@@ -138,6 +214,8 @@ pub struct PagedLoaded {
     pub engram: Engram,
     pub head: Head,
     decode: PagedDecode,
+    draft_head: Option<DraftHead>,
+    drafter: Option<Drafter>,
     first: Pinned<f32>,
 }
 
@@ -161,6 +239,22 @@ impl PagedLoaded {
         let attention = Attention::new(&device, on, resident.weights(), most)?;
         let engram = Engram::new_for_world(&device, most, rank as usize, world_size as usize, Rc::clone(&store))?;
         let head = Head::new_for_world(&device, rank as usize, world_size as usize)?;
+        let enable_drafter = std::env::var("DS41_TP2_DRAFTER").ok().as_deref() != Some("0")
+            && !resident.weights().draft.layers.is_empty();
+        let (draft_head, drafter) = if enable_drafter {
+            let head_rows = head_rows_for_world(rank as usize, world_size as usize)
+                .ok_or_else(|| Error::new(format!("invalid head_rows for rank={rank} world={world_size}")))?;
+            let dh = DraftHead::for_world(&device, &kernels, &resident.weights().head, head_rows, world_size as usize)?;
+            eprintln!(
+                "[tp{world_size}_drafter r{rank}] DraftHead mode={} extra_mib={:.1}",
+                if dh.is_shared_g16() { "shared_g16_bf16" } else { "packed_draft5_7b" },
+                dh.memory_bytes() as f64 / (1024.0 * 1024.0)
+            );
+            let dr = Drafter::new(&device, on, resident.weights())?;
+            (Some(dh), Some(dr))
+        } else {
+            (None, None)
+        };
         let mut first = device.pinned("h_first_stream", 4 * SLOTS)?;
         first.values_mut(..)?.iter_mut().step_by(4).for_each(|weight| *weight = 1.0);
         device.settle()?;
@@ -178,6 +272,8 @@ impl PagedLoaded {
             engram,
             head,
             decode: PagedDecode::new(),
+            draft_head,
+            drafter,
             first,
         })
     }
@@ -240,7 +336,6 @@ impl PagedLoaded {
     }
 
     fn run_pass(&mut self, as_shown: bool, asked: &[Asked], work: &[u32], scores: bool) -> Result<Answer> {
-        let world_size = self.world_size();
         let work = self.tables.follow(work)?;
         check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
         let kind = work.kind()?;
@@ -248,172 +343,81 @@ impl PagedLoaded {
         let (from, to) = (work.from as usize, work.to as usize);
         check!((from, to) == (0, LAYERS), "paged pass requires full 0..{LAYERS} layers, got {from}..{to}");
 
-        let all_resident_hit = self.resident.all_resident();
-        self.resident.before_pass(rows_count as u32, false, false)?;
-
-        let Self { gpu, resident, slots, pass, rows, attention, engram, head, decode, .. } = self;
+        let Self { gpu, resident, slots, pass, rows, attention, engram, head, decode, drafter, .. } = self;
         let on = gpu.on();
+        if let Some(d) = drafter.as_mut() {
+            d.catch_up_for_world(on, resident.weights(), slots, rows, attention)?;
+        }
         slots.save(on, &work)?;
         slots.send(on.stream, &work)?;
         pass.send(on.stream, &work, asked, slots, Vec::new(), as_shown)?;
 
         if PagedDecode::supports(kind, rows_count, from, to) {
-            let chosen = decode.run_decode(on, resident, slots, pass, rows, attention, engram, head, &work)?;
+            let chosen = decode.run_decode_with_drafter(
+                on,
+                resident,
+                slots,
+                pass,
+                rows,
+                attention,
+                engram,
+                head,
+                drafter.as_mut(),
+                Some(&gpu.device),
+                &work,
+            )?;
             return reply_paged(&chosen, scores);
         }
 
-        let after = match (kind, &work.parts[..], asked) {
-            (Kind::Prompt | Kind::PromptEnd, [part], [asked]) => {
-                Some((asked.prompt as usize).saturating_sub(part.from as usize + part.len()))
-            }
-            _ => None,
-        };
-        // Route paged TP1/TP2 passes through unified `Form::Many` so attention and MoE both reduce via
-        // `rows.sum_and_share` (`ring.sum` / TP2 direct pair all-reduce) with zero 4-rank `sum_and_mix` assumptions.
-        let plan_kind = if kind == Kind::Decode { Kind::PromptEnd } else { kind };
-        let halves = plan::plan_for_world(1, plan_kind, rows_count, after)?;
-
-        let engram_active = engram.is_present();
-        if engram_active {
-            engram.begin(on, take(&mut slots.fours), Form::Many, None)?;
-        } else {
-            slots.fours.clear();
-        }
-
-        embed_paged(on, &resident.weights().embed, pass, rows, attention)?;
-        pass.send_marks(on.stream)?;
-
-        for half in &halves {
-            if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
-                if half.layer == TRIMS {
-                    let weights = resident.weights();
-                    let own = before.from..before.end;
-                    states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
-                    attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
-                }
-                pass.leave_out(on, before.from, half.from)?;
-            }
-
-            let (number, count, kept) = (half.layer, half.rows(), half.kept());
-            let parted = half.is_parted();
-            {
-                let weights = resident.weights();
-                if engram_active && weights.layers[number].engram.is_some() {
-                    engram.run(on, *half, weights, pass.images(), rows)?;
-                }
-                let layer = &weights.layers[number];
-                let whole = layer.chooser.is_some();
-                if half.starts && parted {
-                    rows.start(on, &layer.attention_mix, count, whole)?;
-                } else if half.starts {
-                    rows.start_wide(on, &layer.attention_mix, half.from, count, whole)?;
-                }
-                if rows.projected && kept > 0 {
-                    rows.balance(on, &layer.attention_mix, half.first - half.from, 0, kept, false)?;
-                } else if !parted && kept > 0 {
-                    rows.share(on, &layer.attention_mix, count, kept)?;
-                }
-                attention.run(on, *half, weights, slots, pass, rows)?;
-                if kept == 0 {
-                    continue;
-                }
-                if parted {
-                    rows.go_on(on, &layer.forward_mix, count, true)?;
-                } else {
-                    rows.go_on_wide(on, &layer.forward_mix, half.first, 0, kept, true)?;
-                    rows.balance(on, &layer.forward_mix, 0, half.first, kept, false)?;
-                }
-            }
-            resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
-            if !half.goes_on {
-                rows.update(on, half.first, kept)?;
-            } else {
-                let next = &resident.weights().layers[number + 1];
-                let whole_next = next.chooser.is_some();
-                if parted {
-                    rows.go_on(on, &next.attention_mix, count, whole_next)?;
-                } else {
-                    rows.go_on_wide(on, &next.attention_mix, 0, half.first, kept, whole_next)?;
-                }
-            }
-        }
-        // Mirror `passes/prompt.rs`: if multi-chunk prefill stops at layer 20 (`halves.len() == TRIMS`),
-        // still compress all rows for layer 20's KV source before exiting.
-        if halves.len() == TRIMS {
-            let before = halves[TRIMS - 1];
-            let weights = resident.weights();
-            let own = before.from..before.end;
-            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
-            attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
-        }
-
-        let last = halves.last().filter(|half| half.layer + 1 == LAYERS && half.kept() > 0);
-        if let Some(last) = last {
-            states::keep_last(on, last.first..last.end, rows, pass, slots, false)?;
-        }
-        let chooses = last.is_some() && (kind == Kind::PromptEnd || kind == Kind::Decode);
-        if !chooses {
-            on.side.join(on.stream)?;
-            on.stream.finish()?;
-            if world_size > 1 {
-                on.ring.check()?;
-            }
-            if engram_active {
-                engram.end()?;
-            }
-            return Ok(Answer::Tokens(Vec::new()));
-        }
-
-        let mut wanted = Vec::new();
-        if kind == Kind::Decode {
-            states::norm(on, &resident.weights().norm, rows, 0..rows_count, 0, false)?;
-            for part in &work.parts {
-                for off in 0..part.len() {
-                    wanted.push((part.slot as usize, part.from + off as u32));
-                }
-            }
-        } else {
-            let mut end = 0usize;
-            let mut samples = Vec::with_capacity(work.parts.len());
-            for (at, (part, asked)) in work.parts.iter().zip(asked).enumerate() {
-                end += part.len();
-                states::norm(on, &resident.weights().norm, rows, end - 1..end, at, false)?;
-                let position = part.from + part.len() as u32 - 1;
-                wanted.push((part.slot as usize, position));
-                samples.push((position, asked.sample));
-            }
-            pass.send_samples(on.stream, &samples)?;
-        }
-
-        head.choose_for_world(
+        let chosen = PagedPrefill::run_prefill(
             on,
-            resident.weights(),
-            &rows.input,
+            resident,
+            slots,
             pass,
-            &slots.faults,
-            wanted.len(),
-            false,
-            world_size,
+            rows,
+            attention,
+            engram,
+            head,
+            drafter.as_mut(),
+            &work,
+            asked,
         )?;
-        on.side.join(on.stream)?;
-        head.pack(on, pass, &slots.faults, wanted.len(), Suspects::None, false)?;
-        head.send(on, wanted.len())?;
-        on.stream.finish()?;
-        if world_size > 1 {
-            on.ring.check()?;
-        }
-        let mut own = head.sent(wanted.len())?;
-        check!(own.len() == wanted.len(), "wrong number of candidates");
-        for (candidate, &(slot, position)) in own.iter_mut().zip(&wanted) {
-            if slots.faults.first(slot).is_some_and(|first| first <= position) {
-                candidate.0 = f64::INFINITY.to_bits();
-            }
-        }
-        let chosen = head::best_by_host_for_world(on.ring, resident.weights().rank, world_size, &own)?;
-        if engram_active {
-            engram.end()?;
-        }
         reply_paged(&chosen, scores)
+    }
+
+    fn run_prefill_pair(
+        &mut self,
+        as_shown: bool,
+        asked0: &[Asked],
+        work0: &[u32],
+        asked1: &[Asked],
+        work1: &[u32],
+    ) -> Result<Answer> {
+        if let Some(d) = self.drafter.as_mut() {
+            d.moves_on();
+        }
+        let work0 = self.tables.follow(work0)?;
+        let work1 = self.tables.follow(work1)?;
+        let Self { gpu, resident, slots, pass, rows, attention, engram, head, drafter, .. } = self;
+        let on = gpu.on();
+        let chosen = PagedPrefill::run_prefill_layer_major_pair(
+            &gpu.device,
+            on,
+            resident,
+            slots,
+            pass,
+            rows,
+            attention,
+            engram,
+            head,
+            drafter.as_mut(),
+            &work0,
+            asked0,
+            &work1,
+            asked1,
+            as_shown,
+        )?;
+        reply_paged(&chosen, false)
     }
 
     fn sample(&mut self, asked: &[Sampling]) -> Result<Answer> {
@@ -449,6 +453,11 @@ impl PagedLoaded {
     }
 
     fn obey(&mut self, order: Order) -> Result<Answer> {
+        if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
+            if let Some(d) = self.drafter.as_mut() {
+                d.moves_on();
+            }
+        }
         let slabs = |slabs: Vec<u32>| slabs.into_iter().map(|slab| slab as usize).collect::<Vec<_>>();
         match order {
             Order::Load { .. } => return Err(Error::new("it has loaded already")),
@@ -463,6 +472,49 @@ impl PagedLoaded {
             Order::Warm => return self.warm(),
             Order::Run { as_shown, asked, work, .. } => return self.run_pass(as_shown, &asked, &work, false),
             Order::RunScored { as_shown, asked, work, .. } => return self.run_pass(as_shown, &asked, &work, true),
+            Order::Draft { count, slots: drafting } => {
+                let Self { gpu, resident, slots, rows, attention, engram, draft_head, drafter, .. } = self;
+                let (Some(d), Some(dh)) = (drafter.as_mut(), draft_head.as_ref()) else {
+                    return Err(Error::new("neural DSpark drafter is disabled or missing draft weights"));
+                };
+                let on = gpu.on();
+                d.catch_up_for_world(on, resident.weights(), slots, rows, attention)?;
+                let drafts =
+                    d.draft_for_world(on, resident.weights(), slots, rows, attention, engram, dh, count, &drafting)?;
+                return Ok(Answer::Drafts(drafts));
+            }
+            Order::Cut { slots: cuts } => {
+                let Self { gpu, slots, drafter, .. } = self;
+                if let Some(d) = drafter.as_mut() {
+                    cuts.iter().try_for_each(|cut| d.forget_slot(cut.slot, cut.length))?;
+                }
+                let on = gpu.on();
+                let stay = cuts.iter().map(|cut| slots.cut(on, cut)).collect::<Result<Vec<_>>>()?;
+                let stay: Vec<(u32, u32, u32, u32)> = stay.into_iter().filter(|&(.., count)| count > 0).collect();
+                if !stay.is_empty() {
+                    if let Some(d) = drafter.as_mut() {
+                        d.take_rows_for_world(on, slots, &stay)?;
+                    }
+                }
+            }
+            Order::Branch { slot, base, branches } => {
+                self.slots.split(&self.gpu.stream, slot, base, branches)?;
+            }
+            Order::Join { slot, winner, kept } => {
+                let Self { gpu, slots, drafter, .. } = self;
+                let on = gpu.on();
+                if let Some(stay) = slots.join(on, slot, winner, kept)? {
+                    if let Some(d) = drafter.as_mut() {
+                        d.take_rows_for_world(on, slots, &stay)?;
+                    }
+                }
+            }
+            Order::Reset { slots: ids } => {
+                if let Some(d) = self.drafter.as_mut() {
+                    ids.iter().try_for_each(|&slot| d.forget_slot(slot, 0))?;
+                }
+                ids.iter().try_for_each(|&slot| self.slots.reset(&self.gpu.stream, slot as usize))?;
+            }
             Order::Sample { slots } => return self.sample(&slots),
             Order::Ahead { slot, from, tokens } => {
                 let fours = self.slots.learn(slot as usize, from, &tokens)?;
@@ -480,26 +532,6 @@ impl PagedLoaded {
         }
         Ok(Answer::Done)
     }
-}
-
-fn embed_paged(
-    on: On<'_>, embed: &crate::memory::Fixed<u16>, pass: &Pass, rows: &mut Rows, attention: &mut Attention,
-) -> Result<()> {
-    let On { kernels, stream, .. } = on;
-    let (count, program) = (pass.rows(), &kernels.core.small);
-    program.embed_tokens(
-        stream,
-        &*kernels.two([4 * HIDDEN / 256, count], [256, 1], |shape| program.prepare_embed_tokens(shape))?,
-        &*pass.read(stream, Part::Tokens)?,
-        &*stream.nothing()?,
-        &*stream.read(embed, ..)?,
-        &mut *stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?,
-        &mut *stream.write(&mut rows.weighed, ..count * 4)?,
-        &mut *stream.write(&mut attention.chosen, ..count)?,
-        &mut *stream.write(&mut attention.candidates, ..count)?,
-        VOCABULARY as u32,
-    )?;
-    rows.show_embedded(on, count)
 }
 
 fn reply_paged(rows: &[Candidate], scores: bool) -> Result<Answer> {

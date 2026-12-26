@@ -4,15 +4,16 @@
 
 use crate::bounds::finite;
 use crate::device::*;
-use crate::packed::{Coarse, ROW, Scan, TOKENS};
+use crate::packed::{Coarse, ROW, Scan};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
+use cuda_device::bf16x2::Bf16x2;
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
     thread, warp, wmma,
 };
 use ds41_common::{Grid, put};
 
-/// The logits of the whole vocabulary by the first plane.
+/// The logits of the whole vocabulary by the first plane (supports any TP1–TP4 shard width).
 macro_rules! scan_draft {
     ($($name:ident $rows:literal $tiles:literal $words:literal $parts:literal $bytes:literal $doc:literal)*) => {$(
         #[cuda_module]
@@ -25,20 +26,24 @@ macro_rules! scan_draft {
             // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes,
-                requires = (x.len() == 640 * rows, logits.len() == 32320 * rows)
+                requires = (x.len() == 640 * rows)
             )]
             pub fn $name(x: &[u128], codes: &[u128], mut logits: DisjointSlice<f32>, rows: u32) {
                 let _ = launch;
                 let (lane, rows) = (thread::threadIdx_x() as usize % 32, rows as usize);
-                let mut scan = Scan::<_, $tiles, $words, $parts, 2, 512>::start(Coarse(codes), x, rows, TOKENS / 8);
+                let tokens = codes.len() / 180;
+                if rows == 0 || tokens == 0 || tokens * rows != logits.len() {
+                    return;
+                }
+                let mut scan = Scan::<_, $tiles, $words, $parts, 2, 512>::start(Coarse(codes), x, rows, tokens / 8);
                 scan.begin();
                 while let Some((tile, sums)) = scan.step() {
                     each!(H in [0 1 2 3 4 5 6 7] {
                         let row = lane / 4 + 8 * H;
                         if H < $rows / 8 && row < rows {
                             let token = tile * 8 + lane % 4 * 2;
-                            put!(logits, row * TOKENS + token, sums[H / 2 % $tiles][H % 2 * 2]);
-                            put!(logits, row * TOKENS + token + 1, sums[H / 2 % $tiles][H % 2 * 2 + 1]);
+                            put!(logits, row * tokens + token, sums[H / 2 % $tiles][H % 2 * 2]);
+                            put!(logits, row * tokens + token + 1, sums[H / 2 % $tiles][H % 2 * 2 + 1]);
                         }
                     });
                 }
@@ -70,13 +75,13 @@ fn bin_of(logit: f32, high: f32, scale: f32) -> usize {
 
 /// Every finite logit of a row that falls to this thread, eight loads at a time.
 macro_rules! each_logit {
-    ($logits:ident, $thread:ident, |$token:ident, $logit:ident| $body:block) => {
+    ($logits:ident, $base:ident, $tokens:ident, $thread:ident, |$token:ident, $logit:ident| $body:block) => {
         let mut from = $thread;
-        while from < TOKENS {
+        while from < $tokens {
             let mut values = [f32::NAN; 8];
             each!(J in [0 1 2 3 4 5 6 7] {
-                if from + J * 512 < TOKENS {
-                    values[J] = $logits[from + J * 512];
+                if from + J * 512 < $tokens {
+                    values[J] = $logits[$base + from + J * 512];
                 }
             });
             each!(J in [0 1 2 3 4 5 6 7] {
@@ -98,7 +103,7 @@ pub mod choose_likely {
     #[kernel(launch_context = launch)]
     #[launch_bounds(512)]
     #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
-        logits.len() == 32320 * rows, ids.len() == most * rows, rows <= grid.x,
+        ids.len() == most * rows, rows <= grid.x,
     ))]
     pub fn choose_likely(logits: &[f32], mut ids: DisjointSlice<i32>, most: u32, rows: u32) {
         static mut COUNTS: SharedArray<BlockAtomicU32, BINS> = SharedArray::UNINIT;
@@ -113,7 +118,11 @@ pub mod choose_likely {
         if row >= rows as usize {
             return;
         }
-        let logits: &[f32; TOKENS] = line(logits, row * TOKENS);
+        let tokens = logits.len() / rows as usize;
+        if tokens == 0 || tokens * rows as usize != logits.len() {
+            return;
+        }
+        let base = row * tokens;
         each!(I in [0 1 2 3] {
             unsafe { COUNTS[thread + I * 512].store(0, Relaxed) };
         });
@@ -122,7 +131,7 @@ pub mod choose_likely {
         }
 
         let (mut high, mut low) = (f32::NEG_INFINITY, f32::INFINITY);
-        each_logit!(logits, thread, |_token, logit| {
+        each_logit!(logits, base, tokens, thread, |_token, logit| {
             high = high.max(logit);
             low = low.min(logit);
         });
@@ -144,7 +153,7 @@ pub mod choose_likely {
         let span = high - low;
         let scale = if span > 0.0 && span <= f32::MAX { BINS as f32 / span } else { 0.0 };
 
-        each_logit!(logits, thread, |_token, logit| {
+        each_logit!(logits, base, tokens, thread, |_token, logit| {
             unsafe { COUNTS[bin_of(logit, high, scale)].fetch_add(1, Relaxed) };
         });
         thread::sync_threads();
@@ -173,7 +182,7 @@ pub mod choose_likely {
         thread::sync_threads();
 
         let cut = unsafe { CUT[0] } as usize;
-        each_logit!(logits, thread, |token, logit| {
+        each_logit!(logits, base, tokens, thread, |token, logit| {
             if bin_of(logit, high, scale) < cut {
                 let place = unsafe { TAKEN[0].fetch_add(1, Relaxed) } as usize;
                 assert!(place < most);
@@ -245,8 +254,8 @@ pub mod refine_few {
     #[launch_bounds(128, 6)]
     #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
         x.len() == 640 * rows, tiles.len() == 10 * scales.len(), low.len() == 960 * scales.len(),
-        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows, most <= 4 * grid.x,
-        rows <= grid.y,
+        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == scales.len() * rows,
+        most <= 4 * grid.x, rows <= grid.y,
     ))]
     pub fn refine_few(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],
@@ -281,7 +290,7 @@ pub mod refine_few {
             sum += warp::shuffle_down_f32(sum, OFF as u32);
         });
         if lane == 0 {
-            put!(logits, row * TOKENS + id, sum * scales[id]);
+            put!(logits, row * scales.len() + id, sum * scales[id]);
         }
     }
 }
@@ -298,8 +307,8 @@ pub mod refine_many {
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
         x.len() == 640 * rows, tiles.len() == 10 * scales.len(), low.len() == 960 * scales.len(),
-        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == 32320 * rows, most <= 8 * grid.x,
-        rows <= grid.y,
+        seventh.len() == 320 * scales.len(), ids.len() == rows * most, logits.len() == scales.len() * rows,
+        most <= 8 * grid.x, rows <= grid.y,
     ))]
     pub fn refine_many(
         x: &[u128], scales: &[f32], tiles: &[[u32; 2]], low: &[u32], seventh: &[u16], patches: &[u16], ids: &[i32],
@@ -366,9 +375,65 @@ pub mod refine_many {
             each!(E in [0 1] {
                 let id = unsafe { CHOSEN[2 * thread + E] };
                 if id >= 0 {
-                    put!(logits, row * TOKENS + id as usize, sums[E] * scales[id as usize]);
+                    put!(logits, row * scales.len() + id as usize, sums[E] * scales[id as usize]);
                 }
             });
+        }
+    }
+}
+
+#[cuda_module]
+pub mod refine_bf16_few {
+    use super::*;
+
+    /// Exact BF16 shortlist refine (`DS41_DSPARK_HEAD_G16=1` + `DS41_DSPARK_HEAD_BF16_REFINE=1`):
+    /// computes exact dot products directly against the target LM head `weights.head` for the
+    /// `most` tokens chosen per row by `choose_likely`, eliminating the separate `Draft5` +
+    /// `SevenBits` draft-head buffers (~502 MiB/rank saved on TP2, ~1004 MiB on TP1).
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(128, 6)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (32, 4, 1), requires = (
+        x.len() == 640 * rows, head.len() == 640 * tokens, ids.len() == rows * most,
+        logits.len() == tokens * rows, most <= 4 * grid.x, rows <= grid.y,
+    ))]
+    pub fn refine_bf16_few(
+        x: &[u128], head: &[u128], ids: &[i32], mut logits: DisjointSlice<f32, Grid>,
+        most: u32, rows: u32, tokens: u32,
+    ) {
+        let _ = launch;
+        begin!(chained);
+        let (lane, row) = (thread::threadIdx_x() as usize, thread::blockIdx_y() as usize);
+        let place = thread::blockIdx_x() as usize * 4 + thread::threadIdx_y() as usize;
+        let (rows_u, most_u, tokens_u) = (rows as usize, most as usize, tokens as usize);
+        if row >= rows_u || place >= most_u {
+            return;
+        }
+        let id = ids[row * most_u + place];
+        if id < 0 || id as usize >= tokens_u {
+            return;
+        }
+        let id = id as usize;
+        let x_row: &[u128; ROW] = line(x, row * ROW);
+        let w_row: &[u128; ROW] = line(head, id * ROW);
+        let policy = evict_first();
+        let mut sum = 0.0f32;
+        let mut k = lane;
+        while k < ROW {
+            let xv = words(x_row[k]);
+            let wv = load_16(&w_row[k], policy);
+            each!(J in [0 1 2 3] {
+                let (xa, xb) = Bf16x2::from_bits(xv[J]).to_f32_pair();
+                let (wa, wb) = Bf16x2::from_bits(wv[J]).to_f32_pair();
+                sum = wa.mul_add(xa, wb.mul_add(xb, sum));
+            });
+            k += 32;
+        }
+        each!(OFF in [16 8 4 2 1] {
+            sum += warp::shuffle_down_f32(sum, OFF as u32);
+        });
+        if lane == 0 {
+            put!(logits, row * tokens_u + id, sum);
         }
     }
 }

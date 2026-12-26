@@ -30,6 +30,9 @@ pub struct Graphs {
     /// How often a rare one ran without a graph.
     seen: HashMap<Key, u32>,
     runs: u64,
+    replays: u64,
+    captures: u64,
+    eager: u64,
 }
 
 /// Cross-track CUDA graph eligibility gate (`PARITY_PLAN.md` Section 5 & `tp_exec/src/lib.rt::is_graph_eligible`).
@@ -91,6 +94,20 @@ impl GraphGate {
 }
 
 impl Graphs {
+    /// Number of captured decode graphs currently cached.
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// `(cached_entries, replays, captures, eager_runs)`.
+    pub fn stats(&self) -> (usize, u64, u64, u64) {
+        (self.kept.len(), self.replays, self.captures, self.eager)
+    }
+
     /// Runs what `give` puts on a stream, and that is always the same for a key. If there is a graph of it, `give`
     /// isn't called. `exec_decode_segment`.
     ///
@@ -111,16 +128,19 @@ impl Graphs {
     ) -> Result<()> {
         self.runs += 1;
         if !gate.is_capturable() {
+            self.eager += 1;
             return give();
         }
         if let Some(kept) = self.kept.get_mut(&key) {
             kept.used = self.runs;
+            self.replays += 1;
             return stream.run(&kept.graph);
         }
         if !is_usual(&key) {
             let seen = self.seen.entry(key).or_default();
             if *seen < RARE {
                 *seen += 1;
+                self.eager += 1;
                 return give();
             }
         }
@@ -130,16 +150,43 @@ impl Graphs {
             let oldest = self.kept.iter().min_by_key(|(key, kept)| (is_usual(key), kept.used)).map(|(key, _)| *key);
             oldest.map(|key| self.kept.remove(&key));
         }
+        self.captures += 1;
         let kept = self.kept.entry(key).insert_entry(Kept { graph, used: self.runs });
         stream.run(&kept.get().graph)
     }
 }
 
 /// Whether many passes have such a width. `is_canonical_decode_bucket` and `hot_bucket`.
-fn is_usual(key: &Key) -> bool {
-    match key.alike.rows {
+/// Every `C = 1..=8` speculative decode verify width (`1..=48` rows) and every `C = 1..=8` K=0 width (`1..=8` rows)
+/// is canonical and captures on the 1st run without rare-width warmup delay.
+pub const fn is_usual_width(rows: usize, has_drafts: bool) -> bool {
+    match rows {
         ..=8 | 12 | 16 | 20 | 24 | 28 | 32 | 36 | 40 | 48 | 56 | 64 | 80 | 96 | 128 | 160 | 192 => true,
-        9..=48 => key.alike.drafts != Drafts::No,
+        9..=48 => has_drafts,
         _ => false,
+    }
+}
+
+fn is_usual(key: &Key) -> bool {
+    is_usual_width(key.alike.rows, key.alike.drafts != Drafts::No)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c1_to_c8_up_to_48_verify_rows_are_canonical_hot_buckets() {
+        for c in 1..=8usize {
+            assert!(is_usual_width(c, false), "C={c} K=0 must be canonical");
+            let max_k = if c <= 2 { 7 } else { 5 };
+            for k in 1..=max_k {
+                let rows = c * (k + 1);
+                assert!(rows <= 48);
+                assert!(is_usual_width(rows, true), "C={c} K={k} (rows={rows}) must be canonical");
+            }
+        }
+        assert!(is_usual_width(48, false));
+        assert!(is_usual_width(48, true));
     }
 }

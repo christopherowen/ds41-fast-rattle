@@ -228,6 +228,20 @@ impl Cluster {
         }
     }
 
+    /// PDL-overlapping variant of `wait_for_placed` used strictly inside `wait_for_rows` when `rows <= EARLY`
+    /// and the very next kernel in `mix` is an audited PDL consumer (`end_{floats,quarters}_in_{10,5}_early`).
+    fn wait_for_placed_early(&self, on: &Stream, values: usize, sent: Sent) -> Result<()> {
+        if !wait_pdl_enabled() {
+            return self.wait_for_placed(on, values, sent);
+        }
+        let hints = self.ahead.take();
+        check!(0 < values && values <= IN_A_SLOT, "a sum of {values} numbers in one slot");
+        match sent {
+            Sent::Placed { halves: true } => self.wait_for_quarters_early(on, values, &hints),
+            _ => self.wait_for_bytes_early(on, 4 * values, &hints),
+        }
+    }
+
     /// Waits until `mix` can add up what the ranks have sent of so many rows.
     pub(super) fn wait_for_rows(&self, on: &Stream, rows: usize, sent: Sent) -> Result<()> {
         // A kernel for a single row waits by itself, if it has nothing to read ahead.
@@ -238,6 +252,7 @@ impl Cluster {
             return Ok(());
         }
         match sent {
+            Sent::Placed { .. } if rows <= EARLY => self.wait_for_placed_early(on, rows * HIDDEN, sent),
             Sent::Placed { .. } => self.wait_for_placed(on, rows * HIDDEN, sent),
             Sent::Waves { .. } => self.wait_for_four_waves(on, rows, &self.ahead.take()),
             Sent::TwoWaves => self.wait_for_two_waves(on, rows, rows <= EARLY, &self.ahead.take()),
@@ -253,6 +268,7 @@ impl Cluster {
             Sent::Waves { halves } => (FOUR_WAVES, halves),
             Sent::TwoWaves => (TWO_WAVES, true),
         };
+        let way_world = way | (self.topology.world.as_u32() << 8);
         let (streams, norm, codes) = (it.streams.of::<u128>()?, it.norm.of::<u128>()?, it.codes.of::<u64>()?);
         let (mut next, mut input, mut codes) = (it.next.of::<u128>()?, it.input.of::<u128>()?, codes);
         let (mut scale, mut scales) = (it.scale, it.scales);
@@ -304,7 +320,7 @@ impl Cluster {
                     &mut input,
                     &mut codes,
                     &mut scales,
-                    way,
+                    way_world,
                     EPSILON,
                 )?;
             }};
@@ -330,7 +346,7 @@ impl Cluster {
                     &mut codes,
                     &mut scales,
                     &meeting,
-                    way,
+                    way_world,
                     EPSILON,
                 )?;
             }};
@@ -406,4 +422,15 @@ fn rows_of(values: &Write<'_, f32>) -> Result<usize> {
     let count = values.len();
     check!(count > 0 && count.is_multiple_of(HIDDEN), "{count} numbers aren't rows");
     Ok(count / HIDDEN)
+}
+
+/// Enable PDL wait->mHC overlap (`wait_for_{peers,quarters}_early[_and_fetch]`), default ON (`DS41_RING_WAIT_PDL=0` opts out).
+fn wait_pdl_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_RING_WAIT_PDL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
 }

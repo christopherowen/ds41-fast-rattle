@@ -110,8 +110,7 @@ macro_rules! coded {
 pub fn sum<T: Plain>(on: On<'_>, x: &Coded<'_>, w: &Part<'_>, to: Write<'_, T>) -> Result<()> {
     match x.rows() {
         rows if is_small(rows, w.makes.len()) => coded!(on, x, w, to, coded_64x64, prepare_coded_64x64, 64, false),
-        ..=FEW => coded!(on, x, w, to, coded_128x128, prepare_coded_128x128, 128, false),
-        rows => Err(Error::new(format!("no prompt has {rows} rows with a product that is a sum over the ranks"))),
+        _ => coded!(on, x, w, to, coded_128x128, prepare_coded_128x128, 128, false),
     }
 }
 
@@ -121,8 +120,8 @@ pub fn rounded<T: Plain>(
 ) -> Result<()> {
     match x.rows() {
         rows if is_small(rows, w.makes.len()) => coded!(on, x, w, to, coded_64x64_bf16, prepare_coded_64x64_bf16, 64),
-        ..=FEW => coded!(on, x, w, to, coded_128x128_bf16, prepare_coded_128x128_bf16, 128),
-        _ => large.coded(on, x, w, to),
+        rows if rows > FEW && large.has_coded(x, w) => large.coded(on, x, w, to),
+        _ => coded!(on, x, w, to, coded_128x128_bf16, prepare_coded_128x128_bf16, 128),
     }
 }
 
@@ -209,7 +208,7 @@ pub fn plain<T: Plain>(
             Ok(())
         }
         (_, ..64) => plain!(on, x, w, to, scale, rows, columns, linear_32x32, prepare_linear_32x32, [32, 32]),
-        (FEW_AND_ONE.., _) => large.plain(on, &x, w, false, to),
+        (FEW_AND_ONE.., _) if large.has_plain(rows, columns, false) => large.plain(on, &x, w, false, to),
         (65.., 128..) => plain!(on, x, w, to, scale, rows, columns, linear_128x128, prepare_linear_128x128, [128, 128]),
         _ => plain!(on, x, w, to, scale, rows, columns, linear_64x128, prepare_linear_64x128, [64, 128]),
     }
@@ -221,7 +220,7 @@ pub fn plain_rounded<T: Plain>(
 ) -> Result<()> {
     let ((rows, columns), scale) = (sizes(&x, w)?, 1.0);
     match rows {
-        FEW_AND_ONE.. => large.plain(on, &x, w, true, to),
+        FEW_AND_ONE.. if large.has_plain(rows, columns, true) => large.plain(on, &x, w, true, to),
         65.. => {
             plain!(on, x, w, to, scale, rows, columns, linear_128x128_bf16, prepare_linear_128x128_bf16, [128, 128])
         }
@@ -448,6 +447,29 @@ impl Large {
         let scales = scales.map(|(_, matrix)| scales_of(on, shape, matrix, &self.tiled, &self.tiles)).transpose()?;
         let room = &mut on.stream.write(&mut self.room, ..)?;
         self.library.multiply(on.stream, way, w, x, scales.as_ref(), &mut to, room)
+    }
+
+    /// Whether cuBLASLt was pre-planned for this exact shape and row count.
+    fn has_way(&self, shape: Shape) -> bool {
+        let Some(at) = shape.rows.checked_sub(FEW_AND_ONE) else {
+            return false;
+        };
+        self.ways
+            .iter()
+            .find(|(kind, _)| *kind == Shape { rows: 0, ..shape })
+            .is_some_and(|(_, ways)| at < ways.len())
+    }
+
+    fn has_coded(&self, x: &Coded<'_>, w: &Part<'_>) -> bool {
+        let Part { of, ref makes, ref reads, columns } = *w;
+        *reads == (0..columns)
+            && *makes == (0..of.weight.len() / columns)
+            && x.columns == columns
+            && self.has_way(Shape { rows: x.rows(), makes: makes.len(), reads: columns, coded: true, rounded: true })
+    }
+
+    fn has_plain(&self, rows: usize, makes: usize, rounded: bool) -> bool {
+        self.has_way(Shape { rows, makes, reads: HIDDEN, coded: false, rounded })
     }
 
     /// `launch_prefill_rowsplit_mxfp8`. It would cut 8,192 rows and more into parts, which no rank ever has.

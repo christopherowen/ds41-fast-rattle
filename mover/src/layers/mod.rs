@@ -1,6 +1,6 @@
 //! What the layers of a pass have in common. `src/runtime/27_layer_forward.cuh`.
 
-mod ahead;
+pub mod ahead;
 pub mod attention;
 pub mod experts;
 pub mod mixes;
@@ -128,10 +128,20 @@ impl Rows {
     /// many, and has eight more in `d_h4_b`.
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let large = Large::new(device, on, weights, most)?;
-        let most = (most + 3).next_multiple_of(4);
-        let heads_row = crate::model::heads_for_world(weights.rank, weights.ranks)
-            .unwrap_or(crate::model::HEADS / RANKS)
-            * crate::model::HEAD_WIDTH;
+        let own_heads = crate::model::heads_for_world(weights.rank, weights.ranks)
+            .unwrap_or(crate::model::HEADS / RANKS);
+        let heads_row = own_heads * crate::model::HEAD_WIDTH;
+        // Guarantee `Rows::shared` accommodates full 48-row (`8 slots * 6 verify rows`) fast decode
+        // queries & 3-split flash-decode partials across TP1–TP4 while keeping TP4 sizes identical.
+        const FAST_DECODE_MAX_ROWS: usize = 48;
+        const DECODE_SPLITS: usize = 3;
+        const DECODE_SPLIT_BYTES: usize = 2048;
+        let min_most = (FAST_DECODE_MAX_ROWS * 2 * heads_row).div_ceil(SHARED_JOINED);
+        let most = most.max(min_most).saturating_add(3).next_multiple_of(4);
+        let decode_split_bytes = (FAST_DECODE_MAX_ROWS * own_heads * DECODE_SPLITS * DECODE_SPLIT_BYTES)
+            .next_multiple_of(256)
+            + FAST_DECODE_MAX_ROWS * own_heads * DECODE_SPLITS * 8;
+        let shared_bytes = (most * SHARED_ROW + SHARED_SCORES).max(most * SHARED_SEARCH + decode_split_bytes);
         let code_width = heads_row.max(8192);
         let scale_width = (code_width / crate::model::SCALED).max(256);
         Ok(Self {
@@ -163,7 +173,7 @@ impl Rows {
             scales: device.zeros("d_act_scale", most * scale_width)?,
             quarter: device.zeros("d_sharded_ag_tx", plan::FEW * MADE / RANKS)?,
             quarters: device.zeros("d_sharded_ag_buf", plan::FEW * MADE)?,
-            shared: device.zeros("d_q_local", most * SHARED_ROW + SHARED_SCORES)?,
+            shared: device.zeros("d_q_local", shared_bytes)?,
         })
     }
 }

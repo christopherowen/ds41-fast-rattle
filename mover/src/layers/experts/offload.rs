@@ -248,11 +248,11 @@ pub fn plan_ws_loan_caps_adaptive(
     }
     let static_w = cap_profile_weights_ppm(CapProfile::Routed);
     let total_misses: u64 = layer_misses.iter().sum();
-    let weights: [u32; LAYERS] = if total_misses == 0 {
+    let weights: [u64; LAYERS] = if total_misses == 0 {
         static_w
     } else {
         std::array::from_fn(|l| {
-            let miss_ppm = ((u128::from(layer_misses[l]) * 1_000_000u128) / u128::from(total_misses)) as u32;
+            let miss_ppm = ((u128::from(layer_misses[l]) * 1_000_000u128) / u128::from(total_misses)) as u64;
             (static_w[l] / 2).saturating_add(miss_ppm / 2).max(1)
         })
     };

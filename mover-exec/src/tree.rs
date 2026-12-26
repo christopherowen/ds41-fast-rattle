@@ -236,7 +236,7 @@ pub fn expected_alt_gain_q16(primary_confs_q16: &[u32], fork_at: usize, alt_conf
 /// Estimate single-step verify latency in microseconds (integer math, zero floats) using the
 /// calibrated `spec.rs` Padé expert-occupancy physics model (root = 6.00 draws, each primary draft
 /// row = +2.45 distinct draws, each sibling alt-branch row = +1.80 distinct draws due to shared prefix).
-fn estimate_verify_step_us(
+pub fn estimate_verify_step_us(
     primary_rows: usize,
     alt_rows: usize,
     dk_cfg: &DynamicKConfig,
@@ -514,6 +514,638 @@ pub fn verify_tree_greedy(
     }
 }
 
+/// Maximum concurrent fork branches supported by `Slots::split` (`mover/src/pass.rs::BRANCHES = 4`).
+pub const MAX_MULTI_FORKS: usize = 4;
+/// Maximum cold-miss EWMA (Q16, `0.05 = 3_277`) under which multi-fork (`2..=3` branches) activates.
+pub const MULTI_FORK_MAX_P_COLD_Q16: u32 = 3_277;
+/// Minimum 2nd-best candidate probability (Q16, `0.25 = 16_384`) to trigger a `c1_tree` fork
+/// (tightened from 0.15 so low-hit prose splits don't waste fork verify rows while code keeps 50% hit rate).
+pub const C1_TREE_MIN_P2_Q16: u32 = 16_384;
+/// Minimum online EMA alt-branch hit rate (Q16, `0.25 = 16_384`) required after warmup to keep forking.
+pub const C1_TREE_MIN_EMA_HIT_Q16: u32 = 16_384;
+/// Minimum observed forked steps before `AltBranchGovernor` may throttle low-hit prose trajectories.
+pub const C1_TREE_WARMUP_FORKS: u32 = 4;
+/// Cooldown steps after low alt-branch hit rate before probing a fresh fork again.
+pub const C1_TREE_COOLDOWN_STEPS: u32 = 16;
+/// Maximum tokens allowed on primary branch 0 (`mover/src/branches.rs::BRANCH = 3`); branches 1.. allow 1.
+pub const PRIMARY_BRANCH_MAX_LEN: usize = 3;
+/// Minimum linear depth & cumulative confidence (`0.40 = 26_214` Q16) above which confident chains
+/// skip siblings to preserve `5/5` full accepts and trigger the `K = 5 -> 7` width ladder (`ds41_c1_opt_tree.hpp`).
+pub const KEEP_SHIPPED_FROM_K: usize = 5;
+pub const KEEP_SHIPPED_REACH_Q16: u32 = 26_214;
+
+/// Pure-integer guard (`ds41_c1_opt_tree.hpp::kKeepShippedReach`): returns `true` when `confs_q16.len() >= 5`
+/// and `prod_{d < 5} conf[d] >= 0.40`, signaling that adding siblings on an already confident chain hurts
+/// more than it helps and risks breaking the `K = 5 -> 7` full-accept promotion ladder.
+#[inline]
+pub fn keep_shipped_linear_chain(confs_q16: &[u32]) -> bool {
+    if confs_q16.len() < KEEP_SHIPPED_FROM_K {
+        return false;
+    }
+    let mut reach = Q16_ONE as u64;
+    for &c in &confs_q16[..KEEP_SHIPPED_FROM_K] {
+        if c > Q16_ONE {
+            return false;
+        }
+        reach = (reach * c as u64) / Q16_ONE as u64;
+    }
+    reach >= KEEP_SHIPPED_REACH_Q16 as u64
+}
+
+/// Frozen calibrated logistic model (`ds41_c1_opt_tree.hpp::kOptTreeWeights`, fitted on 79,712 TRC3 steps)
+/// mapping `(conf_q16, p1_q16, p2_q16, depth)` -> calibrated `(q_d_q16, s_d_q16)`:
+/// - `q_d = P(primary token d matches target argmax | prefix accepted)`
+/// - `s_d = P(runner-up matches target argmax and primary misses | prefix accepted)`
+pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, depth: usize) -> (u32, u32) {
+    #[inline]
+    fn logit(p: f64) -> f64 {
+        let c = p.clamp(1e-5, 1.0 - 1e-5);
+        (c / (1.0 - c)).ln()
+    }
+    #[inline]
+    fn sigmoid(z: f64) -> f64 {
+        1.0 / (1.0 + (-z).exp())
+    }
+    let conf = (conf_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p1 = (p1_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p2 = (p2_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let lc = logit(conf);
+    let deep = if depth >= 5 { -1.055 } else { 0.0 };
+    let q = sigmoid(-0.4152 + 0.6650 * lc + 0.4123 * logit(p1) + deep);
+    let s = if p2 > 0.0 {
+        let share = p2 / (1.0 - p1).max(1e-5);
+        (1.0 - q) * sigmoid(-0.6747 + 0.5876 * logit(share) + 0.4436 * lc)
+    } else {
+        0.0
+    };
+    let q_q16 = (q.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    let s_q16 = (s.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    (q_q16.min(Q16_ONE), s_q16.min(Q16_ONE))
+}
+
+/// Strictly per-request bounded per-depth online OCO calibrator (`ds41_oco_sam_hfd.hpp`):
+/// adapts `(tau_j, bias_j)` for depths `j in 0..8` (`tau in [0.65, 1.50]`, `bias in [-0.50, +0.50]`)
+/// from ONLY this request's committed verify outcomes (`< 200 ns/step` CPU, zero cross-request leakage).
+#[derive(Clone, Debug)]
+pub struct OcoDepthCalibrator {
+    tau: [f64; 8],
+    bias: [f64; 8],
+}
+
+impl Default for OcoDepthCalibrator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OcoDepthCalibrator {
+    pub const TAU_MIN: f64 = 0.65;
+    pub const TAU_MAX: f64 = 1.50;
+    pub const BIAS_MIN: f64 = -0.50;
+    pub const BIAS_MAX: f64 = 0.50;
+    pub const ETA_TAU: f64 = 0.15;
+    pub const ETA_BIAS: f64 = 0.15;
+
+    pub const fn new() -> Self {
+        Self { tau: [1.0; 8], bias: [0.0; 8] }
+    }
+
+    pub fn reset(&mut self) {
+        self.tau = [1.0; 8];
+        self.bias = [0.0; 8];
+    }
+
+    /// Applies bounded `(tau_j, bias_j)` calibration to a Q16 acceptance probability `q_q16`.
+    pub fn calibrate_q_q16(&self, depth: usize, q_q16: u32) -> u32 {
+        let j = depth.min(7);
+        let p = ((q_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64)).clamp(1e-5, 1.0 - 1e-5);
+        let z = (p / (1.0 - p)).ln();
+        let adj = (z / self.tau[j] + self.bias[j]).clamp(-12.0, 12.0);
+        let out = 1.0 / (1.0 + (-adj).exp());
+        ((out.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32).min(Q16_ONE)
+    }
+
+    /// Causal post-verify EG/GD update on ONLY the reached depths `0..min(accepted + 1, raw_qs_q16.len())`.
+    pub fn observe_outcome(&mut self, raw_qs_q16: &[u32], accepted_drafts: usize) {
+        let reached = (accepted_drafts + 1).min(raw_qs_q16.len()).min(8);
+        for j in 0..reached {
+            let p_raw = ((raw_qs_q16[j].min(Q16_ONE) as f64) / (Q16_ONE as f64)).clamp(1e-5, 1.0 - 1e-5);
+            let z = (p_raw / (1.0 - p_raw)).ln();
+            let adj = (z / self.tau[j] + self.bias[j]).clamp(-12.0, 12.0);
+            let pred = 1.0 / (1.0 + (-adj).exp());
+            let y = if j < accepted_drafts { 1.0 } else { 0.0 };
+            let err = pred - y; // d(BCE)/d(adj)
+            // Bounded bias step & multiplicative EG step on tau_j.
+            self.bias[j] = (self.bias[j] - Self::ETA_BIAS * err).clamp(Self::BIAS_MIN, Self::BIAS_MAX);
+            let grad_log_tau = -err * (z / self.tau[j]);
+            let next_tau = self.tau[j] * (-Self::ETA_TAU * grad_log_tau.clamp(-2.0, 2.0)).exp();
+            self.tau[j] = next_tau.clamp(Self::TAU_MIN, Self::TAU_MAX);
+        }
+    }
+
+    pub fn params(&self, depth: usize) -> (f64, f64) {
+        let j = depth.min(7);
+        (self.tau[j], self.bias[j])
+    }
+}
+
+/// Calibrated single-stream (`C=1`) verify latency in microseconds (integer math, zero floats)
+/// anchored to measured GB10 silicon (`TP2`: `39.0 ms` base + `2.0 ms/row` hot, `~16 ms` NVMe
+/// at `p_cold = 0.10` -> `+3.8 ms/row`; `p_cold` clamped `<= 0.40` matching `ds41_tp3_cost_scale.hpp`).
+/// Used by `select_stream_prices_k` and lockstep renewal-rate tracking so `C=1` Dinkelbach
+/// pruning reflects real marginal row cost instead of multi-stream worst-case cold penalties.
+#[inline]
+pub const fn stream_verify_step_us(world: WorldSize, k: usize, p_cold_q16: u32) -> u64 {
+    // Cap cold rate at 0.40 (26_214 / 65_536) to avoid pathological early-warmup spikes.
+    let pc = if p_cold_q16 > 26_214 { 26_214 } else { p_cold_q16 } as u64;
+    let q16 = Q16_ONE as u64;
+    let (base_us, row_us) = match world {
+        WorldSize::One => (75_000 + (pc * 160_000) / q16, 4_500 + (pc * 36_000) / q16),
+        WorldSize::Two => (39_000 + (pc * 80_000) / q16, 2_000 + (pc * 18_000) / q16),
+        WorldSize::Three | WorldSize::Four => (21_000 + (pc * 20_000) / q16, 1_900 + (pc * 5_000) / q16),
+    };
+    base_us + (k as u64) * row_us
+}
+
+/// Pure-integer Dinkelbach renewal-priced linear cutoff for `C=1, T=0` (`DS41_STREAM_PRICES=1`):
+/// selects `k_star in 0..=q_confs_q16.len()` maximizing `E[emit(k)] - lambda * T_ver(1 + k, p_cold)`
+/// using OCO-calibrated per-depth `Drafts::sure` probabilities `q_confs_q16` and the calibrated
+/// single-stream silicon curve (`stream_verify_step_us`).
+/// On hot steps (`+2.0 ms/row`), keeps profitable depth-4/5 drafts down to `S_5 >= 0.09`;
+/// on cold steps (`+3.8..6.5 ms/row`), prunes dead tails cleanly without collapsing `C=1` to `K=1..2`.
+/// Mirrors `tp_exec/src/lib.rt::stream_prices_clamp_k` (`result <= q_confs_q16.len()`).
+pub fn select_stream_prices_k(
+    q_confs_q16: &[u32],
+    world: WorldSize,
+    p_cold_q16: u32,
+    renewal_tps_x1000: u64,
+) -> usize {
+    let k_avail = q_confs_q16.len();
+    if k_avail == 0 {
+        return 0;
+    }
+    // Fail-safe on invalid confidences (> Q16_ONE): keep all drafts alive.
+    if q_confs_q16.iter().any(|&q| q > Q16_ONE) {
+        return k_avail;
+    }
+    let lambda_mtps = renewal_tps_x1000.clamp(5_000, 250_000) as i128; // millitokens/s
+    let mut best_k = 0usize;
+    let mut best_val = i128::MIN;
+    let mut reach_q16 = Q16_ONE as u64;
+    let mut emit_q16 = Q16_ONE as u64;
+
+    for k in 0..=k_avail {
+        if k > 0 {
+            reach_q16 = (reach_q16 * q_confs_q16[k - 1] as u64) / Q16_ONE as u64;
+            emit_q16 += reach_q16;
+        }
+        let ver_us = stream_verify_step_us(world, k, p_cold_q16) as i128;
+        // Scale by 10^9 so both terms are exact integer units of (Q16 * 10^-9 tokens):
+        //   E_q16 * 10^9 - (lambda_mtps * ver_us * Q16)
+        // since (millitokens/s) * (us) = 10^-3 * 10^-6 = 10^-9 tokens!
+        let val = (emit_q16 as i128) * 1_000_000_000i128 - lambda_mtps * ver_us * (Q16_ONE as i128);
+        if k == 0 || val > best_val {
+            best_val = val;
+            best_k = k;
+        }
+    }
+    best_k
+}
+
+/// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation.
+/// Mirrors `tp_exec/src/lib.rt::c1_tree_alt_gate` 1:1.
+#[inline]
+pub const fn c1_tree_alt_gate(
+    p2_q16: u32,
+    observed_forks: u32,
+    ema_hit_q16: u32,
+    cooldown_left: u32,
+) -> bool {
+    if p2_q16 < C1_TREE_MIN_P2_Q16 || cooldown_left > 0 {
+        return false;
+    }
+    if observed_forks >= C1_TREE_WARMUP_FORKS && ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+        return false;
+    }
+    true
+}
+
+/// Lockstep pure-integer online EMA tracker for `c1_tree` alt-branch hit rate:
+/// keeps forks 100% active on code (~50% hit rate) while automatically cooling down on
+/// low-hit prose (~14% hit rate) and re-probing every `C1_TREE_COOLDOWN_STEPS` steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AltBranchGovernor {
+    observed_forks: u32,
+    ema_hit_q16: u32,
+    cooldown_left: u32,
+}
+
+impl Default for AltBranchGovernor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AltBranchGovernor {
+    pub const fn new() -> Self {
+        // Optimistic initial prior (0.35 = 22_938 Q16) so initial steps can probe freely.
+        Self { observed_forks: 0, ema_hit_q16: 22_938, cooldown_left: 0 }
+    }
+
+    pub const fn observed_forks(&self) -> u32 {
+        self.observed_forks
+    }
+
+    pub const fn ema_hit_q16(&self) -> u32 {
+        self.ema_hit_q16
+    }
+
+    pub const fn cooldown_left(&self) -> u32 {
+        self.cooldown_left
+    }
+
+    /// Returns true if a candidate with probability `p2_q16` is allowed to fork on this step.
+    pub const fn allow_fork(&self, p2_q16: u32) -> bool {
+        c1_tree_alt_gate(p2_q16, self.observed_forks, self.ema_hit_q16, self.cooldown_left)
+    }
+
+    /// Advances cooldown on a non-forked step; when cooldown reaches 0, re-arms a fresh probe.
+    pub fn tick_non_fork_step(&mut self) {
+        if self.cooldown_left > 0 {
+            self.cooldown_left -= 1;
+            if self.cooldown_left == 0 && self.ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+                // Re-arm probe at threshold so one fresh fork can measure regime shift (prose -> code).
+                self.ema_hit_q16 = C1_TREE_MIN_EMA_HIT_Q16;
+            }
+        }
+    }
+
+    /// Observes a completed forked step (`hit = winning_branch.is_some()`) deterministically on all ranks.
+    pub fn observe_fork_outcome(&mut self, hit: bool) {
+        self.observed_forks = self.observed_forks.saturating_add(1);
+        let sample = if hit { Q16_ONE as u64 } else { 0u64 };
+        // EWMA alpha = 0.20 (13_107 / 65_536).
+        let alpha = 13_107u64;
+        let next = ((65_536 - alpha) * (self.ema_hit_q16 as u64) + alpha * sample) / 65_536;
+        self.ema_hit_q16 = next.min(Q16_ONE as u64) as u32;
+        if self.observed_forks >= C1_TREE_WARMUP_FORKS && self.ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+            self.cooldown_left = C1_TREE_COOLDOWN_STEPS;
+        }
+    }
+}
+
+/// Pure-integer cold-miss gate for multi-fork `SpecTree` branch count.
+/// Mirrors `tp_exec/src/lib.rt::multi_fork_limit` 1:1.
+#[inline]
+pub const fn multi_fork_limit(p_cold_q16: u32, max_forks: u32) -> u32 {
+    if max_forks == 0 {
+        return 0;
+    }
+    let cap = if p_cold_q16 <= MULTI_FORK_MAX_P_COLD_Q16 { 3 } else { 1 };
+    let capped = if max_forks < cap { max_forks } else { cap };
+    if capped > MAX_MULTI_FORKS as u32 { MAX_MULTI_FORKS as u32 } else { capped }
+}
+
+/// Pure-integer pairwise-disjoint scratch KV page allocator for multi-fork branches (`b < 4`, `src < 4`, `half < 2`).
+/// Mirrors `tp_exec/src/lib.rt::dag_scratch_page_id` 1:1 (zero page aliasing across branches/sources/primary!).
+#[inline]
+pub const fn dag_scratch_page_id(base_scratch: u32, branch_idx: u32, src_idx: u32, half_idx: u32) -> u32 {
+    base_scratch + branch_idx * 8 + src_idx * 2 + half_idx
+}
+
+/// One speculative fork branch attached to `primary` at depth `fork_at`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeBranch {
+    pub fork_at: usize,
+    pub tokens: Vec<u32>,
+}
+
+/// Candidate fork passed to `plan_multi_fork_q16`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkCandidate {
+    pub fork_at: usize,
+    pub tokens: Vec<u32>,
+    pub confs_q16: Vec<u32>,
+}
+
+/// Hardware-exact multi-fork speculative DAG matching `Slots::split` (`BRANCHES = 4`, branch 0 len `1..=3`,
+/// branches `1..` len `1`, pairwise distinct `(fork_at, tokens[0])`, zero duplicate fork tokens).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkTree {
+    pub primary: Vec<u32>,
+    pub branches: Vec<TreeBranch>,
+}
+
+impl MultiForkTree {
+    pub fn new(primary: Vec<u32>, branches: Vec<TreeBranch>, max_rows: usize) -> Result<Self> {
+        if branches.len() > MAX_MULTI_FORKS {
+            return Err(err(format!("too many fork branches {} > {MAX_MULTI_FORKS}", branches.len())));
+        }
+        let mut total = 1 + primary.len();
+        for (idx, b) in branches.iter().enumerate() {
+            let max_len = if idx == 0 { PRIMARY_BRANCH_MAX_LEN } else { 1 };
+            if b.tokens.is_empty() || b.tokens.len() > max_len {
+                return Err(err(format!("branch {idx} len {} not in 1..={max_len}", b.tokens.len())));
+            }
+            if b.fork_at > primary.len() {
+                return Err(err(format!("branch {idx} fork_at {} > primary.len() {}", b.fork_at, primary.len())));
+            }
+            if b.fork_at < primary.len() && b.tokens[0] == primary[b.fork_at] {
+                return Err(err(format!("branch {idx} duplicates primary token at depth {}", b.fork_at)));
+            }
+            for prev in &branches[..idx] {
+                if prev.fork_at == b.fork_at && prev.tokens[0] == b.tokens[0] {
+                    return Err(err(format!(
+                        "branch {idx} duplicates sibling fork token {} at depth {}",
+                        b.tokens[0], b.fork_at
+                    )));
+                }
+            }
+            total += b.tokens.len();
+        }
+        if total > max_rows {
+            return Err(err(format!("multi-fork tree rows {total} exceeds max_rows {max_rows}")));
+        }
+        Ok(Self { primary, branches })
+    }
+
+    #[inline]
+    pub fn total_rows(&self) -> usize {
+        1 + self.primary.len() + self.branches.iter().map(|b| b.tokens.len()).sum::<usize>()
+    }
+
+    #[inline]
+    pub fn has_forks(&self) -> bool {
+        !self.branches.is_empty()
+    }
+
+    /// Starting verify-pass row offset of branch `b_idx` (`>= 1 + primary.len()`).
+    pub fn branch_row_offset(&self, b_idx: usize) -> usize {
+        let mut off = 1 + self.primary.len();
+        for b in &self.branches[..b_idx] {
+            off += b.tokens.len();
+        }
+        off
+    }
+}
+
+/// Lossless verification outcome for a multi-fork speculative DAG (`MultiForkTree`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiForkVerifyOutcome {
+    pub tokens: Vec<u32>,
+    pub accepted_drafts: usize,
+    pub winning_branch: Option<usize>,
+    pub kept_branch_rows: usize,
+    pub reason: Option<StopReason>,
+}
+
+/// Pure-integer Q16 multi-fork planner (`1..=3` branches on hot `p_cold <= 0.05` steps, `1` branch when warmer,
+/// linear fallback when cost/gain hysteresis does not pass).
+pub fn plan_multi_fork_q16(
+    primary: &[u32],
+    primary_confs_q16: &[u32],
+    candidates: &[MultiForkCandidate],
+    tree_cfg: SpecTreeConfig,
+    dk_cfg: &DynamicKConfig,
+    telemetry: PagingTelemetry,
+    max_total_rows: usize,
+) -> Result<Option<MultiForkTree>> {
+    if !tree_cfg.enabled || primary.is_empty() || candidates.is_empty() || primary.len() != primary_confs_q16.len() {
+        return Ok(None);
+    }
+    let p_cold = telemetry.p_cold_q16;
+    if p_cold > tree_cfg.max_cold_rate_q16 {
+        return Ok(None);
+    }
+    let max_forks = multi_fork_limit(p_cold, 3) as usize;
+    if max_forks == 0 {
+        return Ok(None);
+    }
+
+    let k1 = primary.len();
+    let max_rows = max_total_rows.min(16);
+    if 1 + k1 + 1 > max_rows {
+        return Ok(None);
+    }
+
+    // Score each candidate by expected marginal accepted tokens (`expected_alt_gain_q16`).
+    let mut ranked: Vec<(u64, usize)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            if c.tokens.is_empty() || c.tokens.len() != c.confs_q16.len() || c.fork_at > k1 {
+                return None;
+            }
+            if c.fork_at < k1 && c.tokens[0] == primary[c.fork_at] {
+                return None;
+            }
+            let gain = expected_alt_gain_q16(primary_confs_q16, c.fork_at, &c.confs_q16);
+            (gain > 0).then_some((gain, i))
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let draft_us = dk_cfg.draft_pass_us as u64
+        + (k1 as u64) * (dk_cfg.draft_depth_us as u64 + dk_cfg.draft_token_us as u64);
+    let cost_lin = estimate_verify_step_us(k1, 0, dk_cfg, p_cold) + draft_us;
+    let exp_lin = expected_linear_tokens_q16(primary_confs_q16);
+
+    let mut chosen: Vec<TreeBranch> = Vec::new();
+    let mut cur_rows = 1 + k1;
+    let mut cur_exp = exp_lin;
+    let mut cur_cost = cost_lin;
+
+    for (_, idx) in ranked {
+        if chosen.len() >= max_forks {
+            break;
+        }
+        let cand = &candidates[idx];
+        // Enforce pairwise distinct `(fork_at, tokens[0])`.
+        if chosen.iter().any(|b| b.fork_at == cand.fork_at && b.tokens[0] == cand.tokens[0]) {
+            continue;
+        }
+        let max_len = if chosen.is_empty() { PRIMARY_BRANCH_MAX_LEN } else { 1 };
+        let avail = max_rows.saturating_sub(cur_rows).min(max_len).min(cand.tokens.len());
+        if avail == 0 {
+            continue;
+        }
+        // Pick the best prefix length `1..=avail` by throughput ratio `E[tokens] / T_verify(rows)`.
+        let mut best_len = 0usize;
+        let mut best_exp = cur_exp;
+        let mut best_cost = cur_cost;
+        for take_len in 1..=avail {
+            let gain = expected_alt_gain_q16(primary_confs_q16, cand.fork_at, &cand.confs_q16[..take_len]);
+            let cand_exp = cur_exp + gain;
+            let extra_alt = (cur_rows + take_len).saturating_sub(1 + k1);
+            let cand_cost = estimate_verify_step_us(k1, extra_alt, dk_cfg, p_cold) + draft_us;
+            if cand_cost == 0 {
+                continue;
+            }
+            let min_bps = if chosen.is_empty() { tree_cfg.min_gain_bps as u128 } else { 150u128 };
+            let lhs = (cand_exp as u128) * (best_cost as u128) * 10_000u128;
+            let rhs = (best_exp as u128) * (cand_cost as u128) * (10_000u128 + min_bps);
+            if lhs >= rhs {
+                best_len = take_len;
+                best_exp = cand_exp;
+                best_cost = cand_cost;
+            }
+        }
+        if best_len > 0 {
+            chosen.push(TreeBranch { fork_at: cand.fork_at, tokens: cand.tokens[..best_len].to_vec() });
+            cur_rows += best_len;
+            cur_exp = best_exp;
+            cur_cost = best_cost;
+        }
+    }
+
+    if chosen.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(MultiForkTree::new(primary.to_vec(), chosen, max_rows)?))
+    }
+}
+
+/// Exact lossless greedy verification for a multi-fork speculative DAG (`MultiForkTree`).
+///
+/// Guarantees:
+/// - Output `tokens` is 100% bit-identical to `K=0` greedy target decode across all branches.
+/// - Faults strictly inside unchosen branches are NEVER read and NEVER poison the winning path.
+/// - Any fault on the winning path rolls back atomically to `([], 0, None, 0, Some(Fault))`.
+pub fn verify_multi_fork_greedy(
+    tree: &MultiForkTree,
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> MultiForkVerifyOutcome {
+    if left == 0 {
+        return MultiForkVerifyOutcome {
+            tokens: Vec::new(),
+            accepted_drafts: 0,
+            winning_branch: None,
+            kept_branch_rows: 0,
+            reason: Some(StopReason::Length),
+        };
+    }
+
+    let k1 = tree.primary.len();
+    let mut tokens = Vec::with_capacity(left.min(tree.total_rows()));
+    let mut accepted_drafts = 0usize;
+
+    let rollback = || MultiForkVerifyOutcome {
+        tokens: Vec::new(),
+        accepted_drafts: 0,
+        winning_branch: None,
+        kept_branch_rows: 0,
+        reason: Some(StopReason::Fault),
+    };
+
+    let mut row = 0usize;
+    while row <= k1 {
+        let Some(Some(tok)) = given.get(row).copied() else {
+            return rollback();
+        };
+        if tok >= VOCABULARY {
+            return rollback();
+        }
+        tokens.push(tok);
+
+        if eos == Some(tok) {
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: None,
+                kept_branch_rows: 0,
+                reason: Some(StopReason::End),
+            };
+        }
+        if tokens.len() >= left {
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: None,
+                kept_branch_rows: 0,
+                reason: Some(StopReason::Length),
+            };
+        }
+
+        if row < k1 && tok == tree.primary[row] {
+            accepted_drafts += 1;
+            row += 1;
+            continue;
+        }
+
+        // Check if any fork branch starts at `row` with `tokens[0] == tok` (guaranteed unique!).
+        if let Some((b_idx, branch)) = tree
+            .branches
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.fork_at == row && b.tokens[0] == tok)
+        {
+            accepted_drafts += 1;
+            let base_off = tree.branch_row_offset(b_idx);
+            let mut j = 0usize;
+            while j < branch.tokens.len() {
+                let b_row = base_off + j;
+                let Some(Some(b_tok)) = given.get(b_row).copied() else {
+                    return rollback();
+                };
+                if b_tok >= VOCABULARY {
+                    return rollback();
+                }
+                tokens.push(b_tok);
+                let kept_b = j + 1;
+                if eos == Some(b_tok) {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: Some(StopReason::End),
+                    };
+                }
+                if tokens.len() >= left {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: Some(StopReason::Length),
+                    };
+                }
+                if j + 1 < branch.tokens.len() && b_tok == branch.tokens[j + 1] {
+                    accepted_drafts += 1;
+                    j += 1;
+                } else {
+                    return MultiForkVerifyOutcome {
+                        tokens,
+                        accepted_drafts,
+                        winning_branch: Some(b_idx),
+                        kept_branch_rows: kept_b,
+                        reason: None,
+                    };
+                }
+            }
+            return MultiForkVerifyOutcome {
+                tokens,
+                accepted_drafts,
+                winning_branch: Some(b_idx),
+                kept_branch_rows: branch.tokens.len(),
+                reason: None,
+            };
+        }
+
+        break;
+    }
+
+    MultiForkVerifyOutcome {
+        tokens,
+        accepted_drafts,
+        winning_branch: None,
+        kept_branch_rows: 0,
+        reason: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,5 +1323,183 @@ mod tests {
         let (_, cold_dec) =
             plan_spec_tree_q16(&primary, &primary_confs, 1, &alt, &alt_confs, tree_cfg, &dk_cfg, cold_tel).unwrap();
         assert!(!cold_dec.use_fork);
+    }
+
+    #[test]
+    fn multi_fork_verify_matches_k0_across_all_3_branches_and_isolates_unchosen_faults() {
+        let history = vec![7u32, 13, 29, 41];
+        let truth = run_k0(&history, 8);
+
+        // Primary misses at depth 0, 1, or 2; attach 3 concurrent branches covering depth 0 (top-2, 2 toks),
+        // depth 0 (top-3, 1 tok), and depth 1 (top-2, 1 tok).
+        let primary = vec![truth[0], 900, 901, 902];
+        let branches = vec![
+            TreeBranch { fork_at: 1, tokens: vec![truth[1], truth[2]] },
+            TreeBranch { fork_at: 0, tokens: vec![800] },
+            TreeBranch { fork_at: 1, tokens: vec![801] },
+        ];
+        let tree = MultiForkTree::new(primary, branches, 16).unwrap();
+        assert_eq!(tree.total_rows(), 1 + 4 + 2 + 1 + 1);
+
+        // Evaluate ground truth on every row of the multi-fork DAG.
+        let mut given = vec![None; tree.total_rows()];
+        let mut h = history.clone();
+        given[0] = Some(run_k0(&h, 1)[0]);
+        for (i, &d) in tree.primary.iter().enumerate() {
+            h.push(d);
+            given[i + 1] = Some(run_k0(&h, 1)[0]);
+        }
+        for (b_idx, b) in tree.branches.iter().enumerate() {
+            let off = tree.branch_row_offset(b_idx);
+            let mut hb = history.clone();
+            hb.extend_from_slice(&tree.primary[..b.fork_at]);
+            for (j, &t) in b.tokens.iter().enumerate() {
+                hb.push(t);
+                given[off + j] = Some(run_k0(&hb, 1)[0]);
+            }
+        }
+        // Poison unchosen branches (1 and 2) AND unchosen primary tail (rows 2..=4): must NOT affect winning branch 0!
+        given[2] = None;
+        given[3] = Some(u32::MAX);
+        given[tree.branch_row_offset(1)] = None;
+        given[tree.branch_row_offset(2)] = Some(u32::MAX);
+
+        let out = verify_multi_fork_greedy(&tree, &given, None, 10);
+        assert_eq!(out.winning_branch, Some(0));
+        assert_eq!(out.kept_branch_rows, 2);
+        assert_eq!(out.reason, None);
+        assert_eq!(out.tokens, run_k0(&history, 4));
+    }
+
+    #[test]
+    fn multi_fork_planner_expands_to_3_forks_when_hot_and_gates_to_1_when_cold() {
+        let dk_cfg = DynamicKConfig::for_world(WorldSize::Two);
+        let tree_cfg = SpecTreeConfig::for_world(WorldSize::Two);
+        let hot_tel = PagingTelemetry::from_counts(40, 0); // 0% cold (<= 5%)
+        let warm_tel = PagingTelemetry::from_counts(36, 4); // 10% cold (> 5%)
+
+        let primary = [10u32, 20, 30, 40, 50];
+        let primary_confs = [32_768u32, 32_768, 45_875, 45_875, 45_875]; // [0.50, 0.50, 0.70, ...]
+        let cands = vec![
+            MultiForkCandidate { fork_at: 0, tokens: vec![91, 92], confs_q16: vec![22_938, 52_429] },
+            MultiForkCandidate { fork_at: 0, tokens: vec![93], confs_q16: vec![16_384] },
+            MultiForkCandidate { fork_at: 1, tokens: vec![94], confs_q16: vec![22_938] },
+        ];
+
+        let hot_tree = plan_multi_fork_q16(&primary, &primary_confs, &cands, tree_cfg, &dk_cfg, hot_tel, 16)
+            .unwrap()
+            .expect("hot step should pick multi-fork tree");
+        assert!(hot_tree.branches.len() >= 2, "expected multi-fork on 0% cold step, got {:?}", hot_tree.branches);
+        assert!(hot_tree.branches.len() <= 3);
+        assert!(hot_tree.branches[0].tokens.len() <= 3);
+        for b in &hot_tree.branches[1..] {
+            assert_eq!(b.tokens.len(), 1);
+        }
+
+        // At 10% cold (> 5%), `multi_fork_limit` strictly caps to <= 1 branch.
+        if let Some(warm_tree) =
+            plan_multi_fork_q16(&primary, &primary_confs, &cands, tree_cfg, &dk_cfg, warm_tel, 16).unwrap()
+        {
+            assert!(warm_tree.branches.len() <= 1);
+        }
+
+        // Verify scratch KV page IDs are strictly pairwise disjoint across all 4 branches x 4 sources x 2 pages.
+        let mut seen = std::collections::BTreeSet::new();
+        for b in 0..4u32 {
+            for s in 0..4u32 {
+                for h in 0..2u32 {
+                    let p = dag_scratch_page_id(100, b, s, h);
+                    assert!(p >= 100);
+                    assert!(seen.insert(p), "duplicate scratch page {p}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn alt_branch_governor_throttles_low_hit_prose_and_keeps_code_active() {
+        let mut gov = AltBranchGovernor::new();
+        // p2 < 0.25 (16_384) is always rejected.
+        assert!(!gov.allow_fork(15_000));
+        assert!(gov.allow_fork(C1_TREE_MIN_P2_Q16));
+
+        // Simulate code-like 50% hit rate across 8 forks -> stays 100% active!
+        for i in 0..8 {
+            gov.observe_fork_outcome(i % 2 == 0);
+        }
+        assert_eq!(gov.cooldown_left(), 0);
+        assert!(gov.allow_fork(C1_TREE_MIN_P2_Q16));
+
+        // Simulate prose-like misses (1/6 hit = 16.7%): enters cooldown automatically!
+        let mut prose_gov = AltBranchGovernor::new();
+        for i in 0..6 {
+            prose_gov.observe_fork_outcome(i == 0);
+        }
+        assert_eq!(prose_gov.cooldown_left(), C1_TREE_COOLDOWN_STEPS);
+        assert!(!prose_gov.allow_fork(32_768));
+        // After cooldown expires, re-arms a fresh probe.
+        for _ in 0..C1_TREE_COOLDOWN_STEPS {
+            prose_gov.tick_non_fork_step();
+        }
+        assert_eq!(prose_gov.cooldown_left(), 0);
+        assert!(prose_gov.allow_fork(32_768));
+    }
+
+    #[test]
+    fn calibrated_opt_tree_probs_and_keep_shipped_chain_match_v019() {
+        // Confident 5-token chain (0.90^5 = 0.59 >= 0.40) skips siblings to preserve K=5->7 promotion.
+        assert!(keep_shipped_linear_chain(&[58_982; 5]));
+        // Uncertain chain (0.75^5 = 0.237 < 0.40) allows sibling tree planning.
+        assert!(!keep_shipped_linear_chain(&[49_152; 5]));
+        // Short chain (< 5) does not trigger keep_shipped.
+        assert!(!keep_shipped_linear_chain(&[62_000; 4]));
+
+        // High conf (0.85) + modest raw softmax p1 (0.55) lifts calibrated q above raw p1,
+        // and depth >= 5 applies the -1.055 deep penalty.
+        let (q_shallow, s_shallow) = calibrated_opt_tree_probs_q16(55_706, 36_045, 19_661, 1);
+        let (q_deep, _) = calibrated_opt_tree_probs_q16(55_706, 36_045, 19_661, 5);
+        assert!(q_shallow > 36_045, "calibrated q={q_shallow} should lift above raw p1=36045");
+        assert!(q_deep < q_shallow, "depth >= 5 penalty should reduce calibrated q");
+        assert!(s_shallow > 0 && s_shallow + q_shallow <= Q16_ONE + 1);
+    }
+
+    #[test]
+    fn stream_prices_and_oco_adapt_hot_vs_cold_and_regime_shifts() {
+        // Calibrated GB10 TP2 curve: hot K=0=39.0ms, K=5=49.0ms (+2.0ms/row); 10% cold -> +3.8ms/row.
+        assert_eq!(stream_verify_step_us(WorldSize::Two, 0, 0), 39_000);
+        assert_eq!(stream_verify_step_us(WorldSize::Two, 5, 0), 49_000);
+        assert!(stream_verify_step_us(WorldSize::Two, 5, 6_554) > stream_verify_step_us(WorldSize::Two, 5, 0));
+
+        // Moderate prose confidences `[0.72; 5]` at typical 10% cold (6_554 Q16) MUST NOT collapse
+        // to K=1..2: keeps full depth 5 at 0..10% cold and >= 3 even at 25% cold!
+        let prose_med = [47_186u32; 5]; // 0.72
+        let k_hot = select_stream_prices_k(&prose_med, WorldSize::Two, 0, 42_000);
+        let k_warm = select_stream_prices_k(&prose_med, WorldSize::Two, 6_554, 42_000);
+        let k_cold = select_stream_prices_k(&prose_med, WorldSize::Two, 16_384, 42_000);
+        assert_eq!(k_hot, 5, "hot zero-miss prose should keep full K=5, got {k_hot}");
+        assert_eq!(k_warm, 5, "10% cold prose should keep K=5 (never over-prune to 1..2), got {k_warm}");
+        assert!(k_cold >= 3 && k_cold <= k_hot, "25% cold prose should trim gracefully to 3..=5, got {k_cold}");
+
+        // Truly dead tail `[0.88, 0.80, 0.72, 0.55, 0.20]` trims depth 5 cleanly on warm/cold steps.
+        let dead_tail = [57_672u32, 52_429, 47_186, 36_045, 13_107];
+        let k_tail = select_stream_prices_k(&dead_tail, WorldSize::Two, 6_554, 42_000);
+        assert_eq!(k_tail, 4, "dead 0.20 tail should trim to 4 on warm step, got {k_tail}");
+
+        // Hard low-confidence step `[0.45; 5]` prunes dead tail without starving K=0/1.
+        let hard_step = [29_491u32; 5];
+        let k_hard = select_stream_prices_k(&hard_step, WorldSize::Two, 16_384, 42_000);
+        assert!(k_hard <= 2, "hard cold step should prune dead tail <= 2, got {k_hard}");
+
+        // OCO calibrator lowers over-confident estimates after repeated misses & stays bounded.
+        let mut oco = OcoDepthCalibrator::new();
+        let before = oco.calibrate_q_q16(0, 52_429); // 0.80
+        for _ in 0..8 {
+            oco.observe_outcome(&[52_429, 52_429, 52_429], 0);
+        }
+        let after = oco.calibrate_q_q16(0, 52_429);
+        assert!(after < before, "OCO should reduce over-confident q after misses ({before} -> {after})");
+        let (tau, bias) = oco.params(0);
+        assert!((OcoDepthCalibrator::TAU_MIN..=OcoDepthCalibrator::TAU_MAX).contains(&tau));
+        assert!((OcoDepthCalibrator::BIAS_MIN..=OcoDepthCalibrator::BIAS_MAX).contains(&bias));
     }
 }

@@ -95,6 +95,11 @@ unsafe impl Plain for ds41_draft_body::choice::Choice {}
 unsafe impl Plain for ds41_draft_body::logits::Choice {}
 // SAFETY: 28 words.
 unsafe impl Plain for ds41_draft_body::picks::Found {}
+const _: () = assert!(
+    size_of::<ds41_draft_head::candidates::Candidates>() == size_of::<ds41_draft_body::picks::Found>()
+);
+// SAFETY: 28 words, identical #[repr(C, align(16))] layout to `Found` (`RankTop12LseCand`).
+unsafe impl Plain for ds41_draft_head::candidates::Candidates {}
 // SAFETY: an array has no gaps that its elements don't have.
 unsafe impl<T: Plain, const N: usize> Plain for [T; N] {}
 

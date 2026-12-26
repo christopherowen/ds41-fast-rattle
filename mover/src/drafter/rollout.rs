@@ -8,7 +8,7 @@
 //! third best, from which the planner makes branches. If a slot drafts alone, the two guesses after its first one are
 //! made a second time, as if the first one had been the second best token.
 
-use super::batch::{Batch, ROWS, Shape};
+use super::batch::{Batch, DEEPEST, ROWS, Shape};
 use super::body::results;
 use crate::check;
 use crate::device::{Device, Stream};
@@ -17,11 +17,12 @@ use crate::kernels::On;
 use crate::layers::Rows;
 use crate::memory::{Buffer, Pinned, Values};
 use crate::model::{HIDDEN, RANKS, VOCABULARY};
-use crate::passes::draft_head::DraftHead;
+use crate::passes::draft_head::{DraftHead, SharedG16Policy};
 use crate::passes::head::{head_row_offset_for_world, head_rows_for_world};
 use crate::weights::Weights;
 use ds41_common::Quad;
 use ds41_draft_body::{choice::Choice, picks::Found};
+use ds41_draft_head::candidates::Candidates;
 use std::ops::Range;
 
 /// The columns of the small head. `D_mk`.
@@ -52,6 +53,48 @@ const WHOLE: [f64; 3] = [1.1, 0.05, 3.5];
 /// How far the drafter's logits are from the model's. `posterior_sigma`.
 const SPREAD: f64 = 0.85;
 
+/// Virtual shard vocabulary width expected by `kernels.draft_head.gather_once` (`129_280 / 4 = 32_320`).
+const GATHER_ONCE_SHARD_VOCAB: usize = VOCABULARY / RANKS;
+/// Tiles per virtual shard (`16 * 2048 = 32_768 >= 32_320`) and top candidates per shard (`64`).
+const GATHER_ONCE_TILES: usize = 16;
+const GATHER_ONCE_EACH: usize = 64;
+const GATHER_ONCE_ALL: usize = RANKS * GATHER_ONCE_EACH;
+
+/// Whether single-stream linear DSpark rollout uses 1-AllGather shortlist (`DS41_DSPARK_1AG=1` opt-in,
+/// default OFF matching `ds41-fast` v0.19.0 `ds41_dspark_gumbel_1ag.hpp:28`): truncating unconditioned
+/// parallel-block base logits (`[tok_0, NOISE, ...]`) to top-64/shard before adding the Markov head
+/// drops Markov-promoted continuations on `at >= 1`, reducing acceptance (`golden 2.00 -> 1.12`,
+/// `code 2.96 -> 2.35`, `prose 2.32 -> 2.11`). Keep opt-in for A/B studies only.
+fn dspark_1ag_enabled() -> bool {
+    matches!(
+        std::env::var("DS41_DSPARK_1AG").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
+/// Scratch buffers for 1-AllGather multi-shard shortlist rollout (`~1.86 MiB` total VRAM on TP2).
+struct GatherOnce {
+    shards: usize,
+    tile_keys: Buffer<u64>,
+    own_listed: Buffer<[u128; 17]>,
+    all_listed: Buffer<[u128; 17]>,
+    scored: Buffer<u64>,
+}
+
+impl GatherOnce {
+    fn new(device: &Device, shards: usize, world_size: usize) -> Result<Self> {
+        let own_entries = shards * DEEPEST * GATHER_ONCE_EACH;
+        let all_entries = if world_size == 1 { 1 } else { RANKS * DEEPEST * GATHER_ONCE_EACH };
+        Ok(Self {
+            shards,
+            tile_keys: device.zeros("d_dspark_1ag_tile_keys", shards * DEEPEST * GATHER_ONCE_TILES * GATHER_ONCE_EACH)?,
+            own_listed: device.zeros("d_dspark_1ag_own_listed", own_entries)?,
+            all_listed: device.zeros("d_dspark_1ag_all_listed", all_entries)?,
+            scored: device.zeros("d_dspark_1ag_scored", GATHER_ONCE_ALL)?,
+        })
+    }
+}
+
 pub struct Rollout {
     head_rows: usize,
     head_offset: usize,
@@ -62,6 +105,10 @@ pub struct Rollout {
     small_scales: Buffer<f32>,
     /// The head with eight bits, for more than `FEW` guesses. The first such batch makes it.
     head: Option<Buffer<Quad>>,
+    /// Top-K shortlisted token IDs per draft row for `DraftHead::SharedG16` (`ROWS * 128`, 64 KiB).
+    shortlist: Buffer<i32>,
+    /// 1-AllGather multi-shard shortlist scratch (Some for TP1/TP2/TP4 where `head_rows % 32_320 == 0`).
+    gather_once: Option<GatherOnce>,
     /// `d_logits_local`.
     logits: Buffer<f32>,
     /// The best tokens of each part, those of this rank, and those of all ranks. `d_dspark_part_top2`,
@@ -116,6 +163,15 @@ impl Rollout {
             head_rows as u32,
             NARROW as u32,
         )?;
+        let gather_once = if dspark_1ag_enabled()
+            && world_size != RANKS
+            && head_rows.is_multiple_of(GATHER_ONCE_SHARD_VOCAB)
+            && (head_rows / GATHER_ONCE_SHARD_VOCAB) * world_size == RANKS
+        {
+            Some(GatherOnce::new(device, head_rows / GATHER_ONCE_SHARD_VOCAB, world_size)?)
+        } else {
+            None
+        };
         Ok(Self {
             head_rows,
             head_offset,
@@ -123,6 +179,8 @@ impl Rollout {
             small,
             small_scales,
             head: None,
+            shortlist: device.zeros("d_dspark_g16_ids", ROWS * 128)?,
+            gather_once,
             logits: device.zeros("d_logits_local", ROWS * head_rows)?,
             found: device.zeros("d_dspark_part_top2", 4096)?,
             own: device.zeros("d_dspark_step_pack", 64)?,
@@ -135,6 +193,9 @@ impl Rollout {
 
     /// Unpacks the head if a batch needs it, which no graph can do. `restore_raw_head`.
     pub fn prepare(&mut self, on: On<'_>, head: &DraftHead, shape: Shape) -> Result<()> {
+        let DraftHead::Packed(head) = head else {
+            return Ok(());
+        };
         if self.head.is_some() || shape.drafts * shape.depth <= FEW {
             return Ok(());
         }
@@ -154,14 +215,35 @@ impl Rollout {
         Ok(())
     }
 
-    /// Everything after the body.
+    /// Everything after the body (with tree twin continuations enabled — TP4 default).
     pub fn run<E>(
         &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
     ) -> Result<()> {
+        self.run_with_twins(on, weights, head, rows, batch, shape, true)
+    }
+
+    /// Everything after the body, optionally omitting unused `shape.after()` twin continuations
+    /// (`allow_twins = false`) on linear single-stream decode so steps `at == 1..=2` launch
+    /// single-slot `best1_int8` instead of `best2_int8` and halve `gather_small` payloads.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_with_twins<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, rows: &Rows, batch: &mut Batch, shape: Shape,
+        allow_twins: bool,
+    ) -> Result<()> {
         let Shape { drafts, depth } = shape;
-        self.multiply(on, head, &rows.input, drafts * depth)?;
+        let after = shape.after_for(allow_twins);
+        self.multiply(on, weights, head, &rows.input, drafts * depth)?;
+        if drafts == 1
+            && !allow_twins
+            && self.world_size != RANKS
+            && depth <= DEEPEST
+            && self.gather_once.is_some()
+            && dspark_1ag_enabled()
+        {
+            return self.run_gather_once(on, weights, rows, batch, shape);
+        }
         for at in 0..depth {
-            let twins = 0 < at && at <= shape.after();
+            let twins = 0 < at && at <= after;
             if twins && at == 1 {
                 self.start_twin(on, batch)?;
             }
@@ -176,6 +258,158 @@ impl Rollout {
                 publishes: shape.is_mailed(),
             };
             self.step(on, weights, rows, batch, step)?;
+        }
+        Ok(())
+    }
+
+    /// Single-stream 1-AllGather shortlist rollout for TP1/TP2/TP4 (`DS41_DSPARK_1AG=1`):
+    /// selects top-64 candidates per 32,320-token virtual shard across all `depth` steps,
+    /// performs ONE `ring.gather_from` (`~170 KiB` at `K=5`), then scores only 256 candidates/step
+    /// with the Markov head while keeping `confidence` (`Drafts::sure`) and `choose_drafts` (`Drafts::other`)
+    /// 100% intact and CUDA-graph capturable.
+    fn run_gather_once<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, rows: &Rows, batch: &mut Batch, shape: Shape,
+    ) -> Result<()> {
+        let On { kernels, stream, ring, .. } = on;
+        let depth = shape.depth;
+        let Self {
+            head_rows,
+            head_offset,
+            world_size,
+            small,
+            small_scales,
+            gather_once,
+            logits,
+            all,
+            sure,
+            choices,
+            ..
+        } = self;
+        let (head_rows, head_offset, world_size) = (*head_rows, *head_offset, *world_size);
+        let its = &weights.draft;
+        let GatherOnce { shards, tile_keys, own_listed, all_listed, scored } =
+            gather_once.as_mut().ok_or_else(|| Error::new("missing 1-AG shortlist buffers"))?;
+        let shards = *shards;
+        let tile_rows = shards * depth;
+        let program = &kernels.draft_head.gather_once;
+
+        // 1. Top-64 per 2048-token tile across all `(depth, shard)` virtual rows (`row = d * shards + s`).
+        program.best_of_tile(
+            stream,
+            &*kernels.two([GATHER_ONCE_TILES, tile_rows], [256, 1], |s| program.prepare_best_of_tile(s))?,
+            &*stream.read(logits, ..depth * head_rows)?,
+            &mut *stream.write(tile_keys, ..tile_rows * GATHER_ONCE_TILES * GATHER_ONCE_EACH)?,
+            GATHER_ONCE_SHARD_VOCAB as u32,
+        )?;
+
+        // 2. Merge 16 tiles -> top-64 per `(shard, depth)` packed with int8 Markov rows into `[shard][depth][64]`.
+        let small_shard_u64 = GATHER_ONCE_SHARD_VOCAB * (NARROW / 8);
+        let prep_pack = kernels.one(1, 256, |s| program.prepare_best_of_tiles(s))?;
+        for s in 0..shards {
+            let first_token = (head_offset + s * GATHER_ONCE_SHARD_VOCAB) as u32;
+            let head_range = s * small_shard_u64..(s + 1) * small_shard_u64;
+            let scale_range = s * GATHER_ONCE_SHARD_VOCAB..(s + 1) * GATHER_ONCE_SHARD_VOCAB;
+            for d in 0..depth {
+                let row = d * shards + s;
+                let key_range = row * (GATHER_ONCE_TILES * GATHER_ONCE_EACH)
+                    ..(row + 1) * (GATHER_ONCE_TILES * GATHER_ONCE_EACH);
+                let out_range = (s * depth + d) * GATHER_ONCE_EACH..(s * depth + d + 1) * GATHER_ONCE_EACH;
+                program.best_of_tiles(
+                    stream,
+                    &*prep_pack,
+                    &*stream.read(tile_keys, key_range)?,
+                    &*stream.read(small, head_range.clone())?.of::<u128>()?,
+                    &*stream.read(small_scales, scale_range.clone())?,
+                    &mut *stream.write(own_listed, out_range)?,
+                    first_token,
+                )?;
+            }
+        }
+
+        // 3. ONE collective AllGather across ranks for all depths (`0` network ops on TP1).
+        let own_count = shards * depth * GATHER_ONCE_EACH;
+        let all_count = RANKS * depth * GATHER_ONCE_EACH;
+        if world_size > 1 {
+            let own = stream.read(own_listed, ..own_count)?.of::<u8>()?;
+            ring.gather_from(stream, &own, &mut stream.write(all_listed, ..all_count)?.of::<u8>()?)?;
+        }
+
+        // 4. Local per-depth Markov scoring over 256 shortlisted candidates + confidence + choose_drafts.
+        let prep_conf = kernels.one(1, 256, |s| kernels.draft_body.logits.prepare_confidence(s))?;
+        let prep_score = kernels.one(GATHER_ONCE_ALL / 8, 256, |s| program.prepare_score_listed(s))?;
+        let prep_listed = kernels.one(1, 256, |s| program.prepare_pack_listed(s))?;
+        let prep_choice = kernels.one(1, 32, |s| kernels.draft_body.choice.prepare_choose_drafts(s))?;
+        let listed_buf = if world_size == 1 { &*own_listed } else { &*all_listed };
+        let alone = shape.is_mailed();
+
+        for at in 0..depth {
+            let goes_on = at + 1 < depth;
+            kernels.draft_body.logits.confidence(
+                stream,
+                &*prep_conf,
+                &*stream.read(&rows.shared, results(rows, depth * HIDDEN * size_of::<u16>()))?.of()?,
+                &*stream.read(&batch.last_tokens, ..1)?,
+                &*stream.nothing()?,
+                &*stream.read(&its.markov_embed, ..)?,
+                &*stream.nothing()?,
+                &*stream.read(&its.confidence, ..)?,
+                &mut *stream.write(sure, ..1)?,
+                depth as u32,
+                at as u32,
+                NARROW as u32,
+            )?;
+            program.score_listed(
+                stream,
+                &*prep_score,
+                &*stream.read(listed_buf, ..all_count)?.of::<[u64; 34]>()?,
+                &*stream.read(&batch.last_tokens, ..1)?,
+                &*stream.read(&its.markov_embed, ..)?,
+                &mut *stream.write(scored, ..GATHER_ONCE_ALL)?,
+                depth as u32,
+                at as u32,
+                1.0,
+                1.0,
+            )?;
+            program.pack_listed(
+                stream,
+                &*prep_listed,
+                &*stream.read(scored, ..GATHER_ONCE_ALL)?,
+                &*stream.read(&batch.temperatures, ..1)?,
+                &mut *stream.write(all, ..RANKS)?.of::<Candidates>()?,
+            )?;
+            kernels.draft_body.choice.choose_drafts(
+                stream,
+                &*prep_choice,
+                &*stream.read(all, ..RANKS)?,
+                &*stream.read(&batch.seeds, ..1)?,
+                &*stream.read(&batch.steps, ..1)?,
+                &*stream.read(&batch.temperatures, ..1)?,
+                &*stream.read(&batch.most_likely, ..1)?,
+                &*stream.read(sure, ..1)?,
+                &mut *stream.write(choices, ..at + 1)?,
+                &mut *stream.write(&mut batch.last_tokens, ..if goes_on { 1 } else { 0 })?,
+                &*batch.mail.shared(if alone { 0..batch.mail.len() } else { 0..0 })?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                &*stream.nothing()?,
+                BELOW[0],
+                BELOW[1],
+                BELOW[2],
+                WHOLE[0],
+                WHOLE[1],
+                WHOLE[2],
+                SPREAD,
+                true,
+                true,
+                false,
+                false,
+                RANKS as u32,
+                1,
+                at as u32,
+                at as u32,
+                0,
+                -1,
+            )?;
         }
         Ok(())
     }
@@ -213,13 +447,74 @@ impl Rollout {
         self.here.values(..count)
     }
 
-    /// The logits of all guesses. `launch_dspark_int8_head`.
-    fn multiply(&mut self, on: On<'_>, head: &DraftHead, input: &Buffer<u16>, count: usize) -> Result<()> {
+    /// The logits of all guesses:
+    /// - `DraftHead::SharedG16`: Tensor Core `scan_draft_*` over `weights.packed_head.coarse` ->
+    ///   `choose_likely` (top 128/96/64) -> `refine_bf16_few` directly over `weights.head` BF16
+    ///   (PDL-chained, zero duplicate Draft5/SevenBits allocation, works for all TP1–TP4 shards).
+    /// - `DraftHead::Packed`: legacy `Draft5` + `SevenBits` / unpacked int8 path (TP4 default).
+    fn multiply<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, head: &DraftHead, input: &Buffer<u16>, count: usize,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         check!(0 < count && count <= ROWS, "the logits of {count} guesses");
-        let x = stream.read(input, ..count * HIDDEN)?.of()?;
         let head_rows = self.head_rows;
         let logits = ..count * head_rows;
+        if let DraftHead::SharedG16(_) = head {
+            check!(count <= 64, "SharedG16 draft head supports up to 64 rows, got {count}");
+            let x_u128 = stream.read(input, ..count * HIDDEN)?.of::<u128>()?;
+            let codes = stream.read(&weights.packed_head.coarse, ..)?.of::<u128>()?;
+            macro_rules! scan_g16 {
+                ($($limit:literal $name:ident $prepare:ident $bytes:literal)*) => {
+                    match count {
+                        $(..=$limit => {
+                            let program = &kernels.head.$name;
+                            program.$name(
+                                stream,
+                                &*kernels.one_sharing(48, 512, $bytes, |shape| program.$prepare(shape))?,
+                                &*x_u128,
+                                &*codes,
+                                &mut *stream.write(&mut self.logits, logits)?,
+                                count as u32,
+                            )?;
+                        })*
+                        _ => unreachable!(),
+                    }
+                };
+            }
+            scan_g16! {
+                8  scan_draft_8  prepare_scan_draft_8  81920
+                16 scan_draft_16 prepare_scan_draft_16 81920
+                32 scan_draft_32 prepare_scan_draft_32 65536
+                48 scan_draft_48 prepare_scan_draft_48 98304
+                64 scan_draft_64 prepare_scan_draft_64 65536
+            }
+            drop(codes);
+            let most = SharedG16Policy::refine_cap(count);
+            let select = &kernels.head.choose_likely;
+            select.choose_likely(
+                stream,
+                &*kernels.one(count, 512, |shape| select.prepare_choose_likely(shape))?,
+                &*stream.read(&self.logits, logits)?,
+                &mut *stream.write(&mut self.shortlist, ..count * most)?,
+                most as u32,
+                count as u32,
+            )?;
+            let refine = &kernels.head.refine_bf16_few;
+            refine.refine_bf16_few(
+                stream,
+                &*kernels.two([most.div_ceil(4), count], [32, 4], |shape| refine.prepare_refine_bf16_few(shape))?,
+                &*x_u128,
+                &*stream.read(&weights.head, ..)?.of::<u128>()?,
+                &*stream.read(&self.shortlist, ..count * most)?,
+                &mut *stream.write(&mut self.logits, logits)?,
+                most as u32,
+                count as u32,
+                head_rows as u32,
+            )?;
+            return Ok(());
+        }
+        let DraftHead::Packed(head) = head else { unreachable!() };
+        let x = stream.read(input, ..count * HIDDEN)?.of()?;
         let n = head_rows as u32;
         macro_rules! few {
             ($($name:ident $prepare:ident $rows:literal)*) => {

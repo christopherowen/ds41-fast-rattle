@@ -4,11 +4,12 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Determinism ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_xor, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.tp_collective.specs use
     Expr, all_parts, all_quad_rails, are_ring4_neighbours, canonical_expr, count, fused_tp2_expr,
     line, load_is_cached, num_peers, paired_rs_expr, part_base, peer_index, peer_rank,
-    quad_rail_base, reduce_expr_at, remote_peer_index, sources, tp1_wire_ops, valid_world
+    quad_rail_base, reduce_expr_at, remote_peer_index, sources, sp_all_rows, sp_stride,
+    tp1_wire_ops, valid_world
 from RattleGenerated.Prelude use None, Some
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -245,3 +246,59 @@ tp2-quad-rail-cover-all total =
           (joined (1 * b) b (2 * b) (total - 2 * b) (total - b) (omega only) (omega only bound))
       ∙ joined (0 * b) b (1 * b) (total - b) total (omega only) (omega only bound)
       ∙ ap (λ from. line from total) (omega only)
+
+-- ## Sequence-Parallel (`Form::Blocks`) Prefill Partition & Gather Proofs Across W in {1, 2, 3, 4}
+
+-- TP2 and TP3 always choose an even row stride so 2:1 compressed KV pairs never straddle rank boundaries.
+pub sp-stride-even-tp2 : (m : ℕ) → sp_stride 2 m % 2 ≡ 0
+sp-stride-even-tp2 m = omega only
+
+pub sp-stride-even-tp3 : (m : ℕ) → sp_stride 3 m % 2 ≡ 0
+sp-stride-even-tp3 m = omega only
+
+-- Across all W in {1, 2, 3, 4}, `w * sp_stride w m >= m` so the rank slices cover every row.
+pub sp-stride-covers : (w : ℕ) → valid_world w ≡ true → (m : ℕ) → m ≤ w * sp_stride w m
+sp-stride-covers = worlds _
+    (λ m. omega only)
+    (λ m. omega only)
+    (λ m. omega only)
+    (λ m. omega only)
+
+-- Lossless W-way sequence-parallel partition & gather equivalence across W in {1, 2, 3, 4}:
+-- concatenating rank 0..w-1's clamped `[min(r*s, m) .. min((r+1)*s, m))` spans reproduces `0..m`
+-- contiguously and disjointly (zero dropped rows, zero duplicate rows).
+pub sp-gather-exact : (w : ℕ) → valid_world w ≡ true → (m : ℕ) → sp_all_rows w m ≡ line 0 m
+sp-gather-exact = worlds _
+    (λ m.
+      ap (λ from. line from (min (1 * m) m - min (0 * m) m)) (omega only)
+        ∙ ap (line 0) (omega only))
+    (λ m.
+      let s = sp_stride 2 m in
+      let a0 = min (0 * s) m in
+      let a1 = min (1 * s) m in
+      let a2 = min (2 * s) m in
+      joined a0 (a1 - a0) a1 (a2 - a1) m (omega only) (omega only)
+        ∙ ap (λ from. line from m) (omega only))
+    (λ m.
+      let s = sp_stride 3 m in
+      let a0 = min (0 * s) m in
+      let a1 = min (1 * s) m in
+      let a2 = min (2 * s) m in
+      let a3 = min (3 * s) m in
+      ap (λ rest. line a0 (a1 - a0) ++ rest)
+        (joined a1 (a2 - a1) a2 (a3 - a2) (m - a1) (omega only) (omega only))
+        ∙ joined a0 (a1 - a0) a1 (m - a1) m (omega only) (omega only)
+        ∙ ap (λ from. line from m) (omega only))
+    (λ m.
+      let s = sp_stride 4 m in
+      let a0 = min (0 * s) m in
+      let a1 = min (1 * s) m in
+      let a2 = min (2 * s) m in
+      let a3 = min (3 * s) m in
+      let a4 = min (4 * s) m in
+      ap (λ rest. line a0 (a1 - a0) ++ (line a1 (a2 - a1) ++ rest))
+        (joined a2 (a3 - a2) a3 (a4 - a3) (m - a2) (omega only) (omega only))
+        ∙ ap (λ rest. line a0 (a1 - a0) ++ rest)
+            (joined a1 (a2 - a1) a2 (m - a2) (m - a1) (omega only) (omega only))
+        ∙ joined a0 (a1 - a0) a1 (m - a1) m (omega only) (omega only)
+        ∙ ap (λ from. line from m) (omega only))

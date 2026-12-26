@@ -100,7 +100,7 @@ impl Attention {
         self.queries_sharded(on, half, shard, own, pass, rows)
     }
 
-    fn queries_sharded(
+    pub(super) fn queries_sharded(
         &self, on: On<'_>, half: Halves, shard: Shard, own: &weights::Attention, pass: &Pass, rows: &mut Rows,
     ) -> Result<()> {
         let stream = on.stream;
@@ -154,7 +154,7 @@ impl Attention {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn attend_whole_sharded(
+    pub(super) fn attend_whole_sharded(
         &self, on: On<'_>, half: Halves, shard: Shard, own: &weights::Attention, slots: &Slots, pass: &Pass,
         rows: &mut Rows,
     ) -> Result<()> {

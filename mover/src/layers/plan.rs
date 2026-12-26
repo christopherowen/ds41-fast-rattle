@@ -91,10 +91,26 @@ impl Halves {
         self.layer == TRIMS && self.form != Form::Few
     }
 
-    /// Where a rank has the rows from `first` on in the buffers of the streams.
+    /// Where a rank has the rows from `first` on in the buffers of the streams (TP4 default).
     pub fn own(&self, rank: usize, first: usize) -> Range<usize> {
         own(self.form, rank, first, self.end)
     }
+
+    /// World-size-aware row ownership (`world_size in 1..=4`, matches `tp_collective::sp_stride`).
+    pub fn own_for_world(&self, world_size: usize, rank: usize, first: usize) -> Range<usize> {
+        own_for_world(world_size, self.form, rank, first, self.end)
+    }
+}
+
+/// Sequence-parallel (`Form::Blocks`) row stride per rank across `world_size in 1..=4`.
+/// TP2 and TP3 round `ceil(rows / world_size)` up to an even count so 2:1 compressed KV pairs
+/// never straddle a rank boundary (`tp_collective::sp_stride`).
+pub const fn sp_stride_for_world(world_size: usize, rows: usize) -> usize {
+    if world_size <= 1 {
+        return rows;
+    }
+    let raw = rows.div_ceil(world_size);
+    if world_size == 2 || world_size == 3 { (raw + 1) & !1 } else { raw }
 }
 
 /// Where a rank has the rows from `first` to `end`, in the buffers of the streams. In blocks these are at their own
@@ -114,8 +130,7 @@ pub fn own_for_world(world_size: usize, form: Form, rank: usize, first: usize, e
         Form::Few | Form::Many => first..end,
         Form::Blocks | Form::Two => {
             let len = end.saturating_sub(first);
-            let raw = len.div_ceil(world_size);
-            let each = if world_size == 2 || world_size == 3 { (raw + 1) & !1 } else { raw };
+            let each = sp_stride_for_world(world_size, len);
             let at = |r: usize| (first + r * each).min(end);
             at(rank)..at(rank + 1)
         }

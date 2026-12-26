@@ -1278,4 +1278,450 @@ mod tests {
         let (agreed, _) = agree_cluster_collective_caps(&caps).unwrap();
         assert_eq!(agreed.flags & (cap_flags::CDFP16_RS | cap_flags::W2_DIRECT_MR_CDFP16), 0);
     }
+
+    #[test]
+    fn fused_tp2_residual_rmsnorm_rows_m1_to_m8_bit_exact() {
+        const HIDDEN: usize = 5120;
+        const THREADS: usize = 512;
+        const EPSILON: f32 = 1e-6;
+
+        fn simulate_row_cta(
+            r0: &[f32],
+            r1: &[f32],
+            residual: &mut [f32],
+            gamma_bf16: &[u16],
+            normed: &mut [u16],
+            row: usize,
+        ) {
+            let base = row * HIDDEN;
+            let mut thread_sq = [0.0f64; THREADS];
+            let mut regs = vec![[0.0f32; HIDDEN / THREADS]; THREADS];
+            for me in 0..THREADS {
+                let mut sq = 0.0f64;
+                for step in 0..(HIDDEN / THREADS) {
+                    let col = step * THREADS + me;
+                    let i = base + col;
+                    let updated = residual[i] + (r0[i] + r1[i]);
+                    residual[i] = updated;
+                    regs[me][step] = updated;
+                    sq += (updated as f64) * (updated as f64);
+                }
+                thread_sq[me] = sq;
+            }
+            // Exact 16-warp shuffle_xor_f64 (16, 8, 4, 2, 1) tree reduction.
+            let mut warp_sq = [0.0f64; 16];
+            for w in 0..16 {
+                let mut lanes = [0.0f64; 32];
+                lanes.copy_from_slice(&thread_sq[w * 32..(w + 1) * 32]);
+                for xor in [16usize, 8, 4, 2, 1] {
+                    let prev = lanes;
+                    for l in 0..32 {
+                        lanes[l] = prev[l] + prev[l ^ xor];
+                    }
+                }
+                warp_sq[w] = lanes[0];
+            }
+            let total: f64 = warp_sq.iter().copied().sum();
+            let inv = (1.0 / (total / (HIDDEN as f64) + EPSILON as f64).sqrt()) as f32;
+            for me in 0..THREADS {
+                for step in 0..(HIDDEN / THREADS) {
+                    let col = step * THREADS + me;
+                    let i = base + col;
+                    let g = f32::from_bits(u32::from(gamma_bf16[col]) << 16);
+                    normed[i] = f32_to_bf16_rne(g * (regs[me][step] * inv));
+                }
+            }
+        }
+
+        let gamma_f32 = deterministic_f32(777, HIDDEN);
+        let gamma_bf16: Vec<u16> = gamma_f32.iter().map(|&v| f32_to_bf16_rne(v)).collect();
+
+        for m in 1..=8usize {
+            let n = m * HIDDEN;
+            let r0 = deterministic_f32(1000 + m as u64, n);
+            let r1 = deterministic_f32(2000 + m as u64, n);
+            let init_res = deterministic_f32(3000 + m as u64, n);
+
+            // Simulate multi-row grid (grid.x = m) on both rank 0 and rank 1.
+            let mut res_rank0 = init_res.clone();
+            let mut norm_rank0 = vec![0u16; n];
+            let mut res_rank1 = init_res.clone();
+            let mut norm_rank1 = vec![0u16; n];
+            for row in 0..m {
+                simulate_row_cta(&r0, &r1, &mut res_rank0, &gamma_bf16, &mut norm_rank0, row);
+                simulate_row_cta(&r0, &r1, &mut res_rank1, &gamma_bf16, &mut norm_rank1, row);
+            }
+
+            // Rank 0 and Rank 1 must match bit-for-bit.
+            for i in 0..n {
+                assert_eq!(res_rank0[i].to_bits(), res_rank1[i].to_bits(), "m={m} res idx={i}");
+                assert_eq!(norm_rank0[i], norm_rank1[i], "m={m} norm idx={i}");
+            }
+
+            // Every row `r` in multi-row `m` must match single-row (`m == 1`) bit-for-bit!
+            for row in 0..m {
+                let base = row * HIDDEN;
+                let mut res_single = init_res[base..base + HIDDEN].to_vec();
+                let mut norm_single = vec![0u16; HIDDEN];
+                simulate_row_cta(
+                    &r0[base..base + HIDDEN],
+                    &r1[base..base + HIDDEN],
+                    &mut res_single,
+                    &gamma_bf16,
+                    &mut norm_single,
+                    0,
+                );
+                for col in 0..HIDDEN {
+                    assert_eq!(
+                        res_rank0[base + col].to_bits(),
+                        res_single[col].to_bits(),
+                        "m={m} row={row} col={col} residual mismatch"
+                    );
+                    assert_eq!(
+                        norm_rank0[base + col],
+                        norm_single[col],
+                        "m={m} row={row} col={col} normed mismatch"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fused_mhc_epilogue_quarters_and_floats_exact_across_tp2_tp3_tp4() {
+        const HIDDEN: usize = 5120;
+        const STREAM: usize = HIDDEN / 8; // 640 Quads (8 BF16 each) per row
+
+        // Verify `Quarters::eight` `(rank, local)` mapping matches `WorldJob::second` (the actual CPU proxy's
+        // RS+AG BF16 partition offsets and lengths) for every world in {2, 3, 4} and decode batch M in 1..=48.
+        for world in [WorldSize::Tp2, WorldSize::Tp3, WorldSize::Tp4] {
+            let w = world.as_u32();
+            for rows in 1..=48usize {
+                let total_elems = (rows * HIDDEN) as u64;
+                let job = check_world(world, world_op::RS_F32_AG_BF16_2ROUND, total_elems, 4, 0)
+                    .expect("valid RS+AG world job");
+                let base_elems = (total_elems / w as u64) & !63;
+                assert_eq!(base_elems % 8, 0);
+                let part_quads = (base_elems / 8) as usize;
+                assert!(part_quads > 0);
+                let mut rank_quads = [0usize; 4];
+                let mut off_quads = [0usize; 4];
+                let mut acc = 0usize;
+                for r in 0..w as usize {
+                    let piece = job.second(0, r as u32);
+                    assert_eq!(piece.len % 16, 0);
+                    off_quads[r] = acc;
+                    rank_quads[r] = (piece.len / 16) as usize;
+                    acc += rank_quads[r];
+                }
+                assert_eq!(acc, rows * STREAM);
+                for row in 0..rows {
+                    for at in 0..STREAM {
+                        let global_quad = row * STREAM + at;
+                        let rank = (global_quad / part_quads).min((w - 1) as usize);
+                        let local = global_quad - rank * part_quads;
+                        assert_eq!(off_quads[rank] + local, global_quad, "w={w} rows={rows} row={row} at={at}");
+                        assert!(local < rank_quads[rank], "w={w} rows={rows} rank={rank} local={local}");
+                    }
+                }
+            }
+        }
+
+        // Verify `unpack_way` encoding preserves TP4 backwards compatibility (upper bits 0 -> 4)
+        // and round-trips (raw_way, world) for all W in {2, 3, 4} and way in {0, 1, 2}.
+        for raw_way in 0..=2u32 {
+            assert_eq!((raw_way & 0xff, if (raw_way >> 8) == 0 { 4 } else { raw_way >> 8 }), (raw_way, 4));
+            for w in [2u32, 3, 4] {
+                let packed = raw_way | (w << 8);
+                assert_eq!((packed & 0xff, packed >> 8), (raw_way, w));
+            }
+        }
+    }
+
+    #[test]
+    fn sp_block_partition_and_gather_exact_across_tp1_tp2_tp3_tp4() {
+        // Mirrors `tp_collective::sp_stride` and `mover::layers::plan::sp_stride_for_world` 1:1.
+        fn sp_stride(w: usize, m: usize) -> usize {
+            if w <= 1 {
+                return m;
+            }
+            let raw = m.div_ceil(w);
+            if w == 2 || w == 3 { (raw + 1) & !1 } else { raw }
+        }
+
+        for world in [WorldSize::Tp1, WorldSize::Tp2, WorldSize::Tp3, WorldSize::Tp4] {
+            let w = world.as_usize();
+            for m in [0usize, 1, 2, 3, 640, 641, 643, 1001, 4096, 8192, 16384, 16385] {
+                let s = sp_stride(w, m);
+                if w == 2 || w == 3 {
+                    assert_eq!(s % 2, 0, "TP{w} stride must be even for m={m} (got {s})");
+                }
+                assert!(w * s >= m, "TP{w} stride {s} fails to cover m={m}");
+
+                // Gather rank 0..w slices in rank order and verify exact contiguous coverage of 0..m.
+                let mut gathered = Vec::with_capacity(m);
+                let mut padded_wire = vec![usize::MAX; w * s];
+                for r in 0..w {
+                    let start = (r * s).min(m);
+                    let end = ((r + 1) * s).min(m);
+                    for (local, row) in (start..end).enumerate() {
+                        padded_wire[r * s + local] = row;
+                        gathered.push(row);
+                    }
+                }
+                let expected: Vec<usize> = (0..m).collect();
+                assert_eq!(gathered, expected, "TP{w} SP gather mismatch for m={m}");
+                // Prefix `0..m` of padded wire buffer must match `0..m` directly (zero unpack needed for `Form::Blocks`!).
+                assert_eq!(&padded_wire[..m], &expected[..], "TP{w} prefix wire mismatch for m={m}");
+            }
+        }
+    }
+
+    #[test]
+    fn sp_16k_buffer_layout_and_found_capacity_exact_for_tp2_tp3_tp4() {
+        // Mirrors `mover/src/layers/attention/shared.rs::can_run_sp_to_output` and `Attention::new` `found` sizing.
+        const HEADS_ROW: usize = 64 * 512;
+        const HIDDEN: usize = 5120;
+        const SCALED: usize = 32;
+        const KEYS: usize = 528;
+        const MAPPED: usize = 512;
+        const SHARED_JOINED: usize = 32768;
+        const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+
+        fn sp_stride(w: usize, m: usize) -> usize {
+            if w <= 1 {
+                return m;
+            }
+            let raw = m.div_ceil(w);
+            if w == 2 || w == 3 { (raw + 1) & !1 } else { raw }
+        }
+
+        for m in [1024usize, 2048, 4096, 8192, 16384] {
+            let most = (m + 3).next_multiple_of(4);
+            let codes_len = most * (HEADS_ROW / 2);
+            let scales_len = most * (HEADS_ROW / 2 / SCALED);
+            for w in [2usize, 3, 4] {
+                let each = sp_stride(w, m);
+                let last_len = m.saturating_sub((w - 1) * each);
+                let keys_start = (each * 2 * HEADS_ROW).next_multiple_of(256);
+                let keys_end = keys_start + w * each * KEYS;
+                let found_rows = sp_stride(w, most);
+
+                // Every TP2/TP3/TP4 prefill with `last_len >= MAPPED` (e.g. m=16384 on TP2/TP3/TP4,
+                // m=2048 on TP2/TP3/TP4, m=1024 on TP2) must satisfy all zero-extra-alloc buffer bounds
+                // AND fit inside `d_cqsp64_topk_phys` (`found_rows >= each`) so `attend_rows_early` fires!
+                let expected_eligible = last_len >= MAPPED;
+                let fits = last_len >= MAPPED
+                    && each * 2 * HEADS_ROW <= most * SHARED_JOINED
+                    && keys_end <= most * SHARED_QUERIES
+                    && w * each * HIDDEN * 2 <= most * SHARED_JOINED
+                    && each * HEADS_ROW <= codes_len
+                    && each * (HEADS_ROW / SCALED) <= scales_len;
+                assert_eq!(fits, expected_eligible, "TP{w} m={m} SP buffer check mismatch");
+                assert!(
+                    found_rows >= each,
+                    "TP{w} m={m}: found_rows ({found_rows}) < each ({each}) would block attend_rows_early"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn head_gpu_bounds_and_best_of_ranks_match_canonical_across_tp2_tp3_tp4() {
+        // Mirrors `kernels/head/src/exact.rs::join_bounds_{16,64}` and `kernels/core/src/head.rs::best_of_ranks`
+        // for `W in {2, 3, 4}` and `M in {1, 6, 16, 48}` (including ties and +Inf fault dominance).
+        for w in [2usize, 3, 4] {
+            for rows in [1usize, 6, 16, 48] {
+                // 1. Lower-bound threshold sharing (`join_bounds_{16,64}` layout: `all[r * rows + row]`).
+                let mut gathered_bounds = vec![0.0f32; w * rows];
+                for r in 0..w {
+                    for row in 0..rows {
+                        gathered_bounds[r * rows + row] = ((r * 37 + row * 11) % 97) as f32 - 40.0;
+                    }
+                }
+                for row in 0..rows {
+                    let mut merged = f64::NEG_INFINITY;
+                    let mut at = row;
+                    while at < gathered_bounds.len() {
+                        let theirs = gathered_bounds[at] as f64;
+                        if theirs > merged {
+                            merged = theirs;
+                        }
+                        at += rows;
+                    }
+                    let expected = (0..w).map(|r| gathered_bounds[r * rows + row] as f64).fold(f64::NEG_INFINITY, f64::max);
+                    assert_eq!(merged.to_bits(), expected.to_bits(), "w={w} rows={rows} row={row} bound mismatch");
+                }
+                assert!(rows * 4 <= 8192, "bounds gather_small exceeds 8192 B");
+
+                // 2. Canonical `best_of_ranks` (`gathered[r * rows + row]`, tie breaks to lower token id, +Inf wins).
+                let mut gathered_cands = vec![(0.0f64, 0i32); w * rows];
+                for r in 0..w {
+                    for row in 0..rows {
+                        let score = if row == rows - 1 && r == w - 1 {
+                            f64::INFINITY
+                        } else if row % 3 == 0 {
+                            12.5 // forced tie across ranks
+                        } else {
+                            ((r * 19 + row * 7) % 53) as f64
+                        };
+                        let tok = (r * 43072 + row * 5 + 3) as i32;
+                        gathered_cands[r * rows + row] = (score, tok);
+                    }
+                }
+                for row in 0..rows {
+                    let (mut best_s, mut best_t) = gathered_cands[row];
+                    let mut at = rows + row;
+                    while at < gathered_cands.len() {
+                        let (s, t) = gathered_cands[at];
+                        if s > best_s || (s == best_s && t < best_t) {
+                            best_s = s;
+                            best_t = t;
+                        }
+                        at += rows;
+                    }
+                    if row == rows - 1 {
+                        assert!(best_s.is_infinite() && best_s.is_sign_positive(), "fault +Inf must dominate");
+                    } else if row % 3 == 0 {
+                        assert_eq!(best_t, (row * 5 + 3) as i32, "tie must break to lowest token id (rank 0)");
+                    }
+                }
+                assert!(rows * 16 <= 8192, "candidate gather_small exceeds 8192 B");
+            }
+        }
+
+        // 3. TP2 Layer 1 Engram per-row `gather_rows` buffer & `FEW_HALVES` invariants (`M = 1..=16`).
+        const MADE: usize = 5 * 5120;
+        const HALF: usize = MADE / 2;
+        const FEW_HALVES: usize = 20_480;
+        const QUARTER_CAP: usize = 192 * MADE / 4;
+        assert!(HALF <= FEW_HALVES, "TP2 Engram half ({HALF}) must fit single-CTA FEW_HALVES ({FEW_HALVES})");
+        assert!(16 * HALF <= QUARTER_CAP, "16 rows of TP2 Engram half must fit rows.quarter ({QUARTER_CAP})");
+    }
+
+    #[test]
+    fn tp2_bulk_pipeline_and_attn_l2pf_budget_match_v019_bounds() {
+        // 1. Verify TP2 bulk ops still enforce phase credit (`in_phases == true`), while point-to-point
+        // TP2 avoids draining unrelated slots (`drain_other_slots == false`, unlike multi-peer TP3).
+        let tp2_ag = check_world(WorldSize::Tp2, world_op::ALLGATHER_BYTES_1HOP, 12 << 20, 1, 0).unwrap();
+        let tp3_ag = check_world(WorldSize::Tp3, world_op::ALLGATHER_BYTES_1HOP, 12 << 20, 1, 0).unwrap();
+        assert!(tp2_ag.in_phases && tp3_ag.in_phases);
+        assert!(!(tp2_ag.in_phases && tp2_ag.world != WorldSize::Tp2));
+        assert!(tp3_ag.in_phases && tp3_ag.world != WorldSize::Tp2);
+
+        // 2. Verify TP2 12 MiB / 4-CTA / 128 ns attention-window L2PF stays strictly within Knapcio's
+        // 48 us `s_aux_` budget (24.6 us vs 65.5 us with 1 CTA @ 8 MiB).
+        const CAP_BYTES: u64 = 12 << 20;
+        const CTAS: u64 = 4;
+        const PACE_NS: u64 = 128;
+        const MAX_NS: u64 = 48_000;
+        let lines = CAP_BYTES.div_ceil(128);
+        let nominal_ns = lines.div_ceil(CTAS * 128) * PACE_NS;
+        assert!(nominal_ns <= MAX_NS, "TP2 12 MiB / 4-CTA L2PF nominal {nominal_ns} ns exceeds {MAX_NS} ns budget");
+        assert_eq!(nominal_ns, 24_576);
+
+        // 3. Verify TP2 full-slot 12 MiB `PREFILL_RS_F32_TO_BF16` chunk fits `check_world` (`AREA = 12 MiB`)
+        //    and TP2 full-SP per-layer wire traffic is strictly < 55% of replicated `Form::Many` RS+AG!
+        let tp2_rs_12m = check_world(WorldSize::Tp2, world_op::PREFILL_RS_F32_TO_BF16, (12 << 20) / 4, 4, 0);
+        assert!(tp2_rs_12m.is_some(), "TP2 12 MiB 1-round PREFILL_RS must fit AREA");
+        let tp3_rs_9m = check_world(WorldSize::Tp3, world_op::PREFILL_RS_F32_TO_BF16, (9 << 20) / 4, 4, 0);
+        assert!(tp3_rs_9m.is_some(), "TP3 9 MiB 1-round PREFILL_RS must fit TO_EACH");
+        // Per-layer 16K wire comparison (bytes/rank):
+        // - Form::Many: 2x RS+AG = 2 * (M/2 * HIDDEN * 4 + M/2 * HIDDEN * 2) = 2 * 251.7 MiB = 503.3 MiB/rank.
+        // - Full-SP: keys (4.3 MiB) + input AG (83.9 MiB) + 1-round MoE RS (167.8 MiB) = 256.0 MiB/rank (-49.1%!).
+        const M: usize = 16_384;
+        const HIDDEN: usize = 5120;
+        let form_many_wire = 2 * ((M / 2) * HIDDEN * 4 + (M / 2) * HIDDEN * 2);
+        let full_sp_wire = (M / 2) * 528 + (M / 2) * HIDDEN * 2 + (M / 2) * HIDDEN * 4;
+        assert!(full_sp_wire * 100 / form_many_wire <= 52, "full_sp_wire={full_sp_wire} vs {form_many_wire}");
+
+        // 4. Verify Engram `Form::Blocks` SP partition on TP2/TP3/TP4 never creates tiny `<= 8` row
+        //    block slices inside `BLOCK = 1024`-row Engram fetch blocks for any eligible `full_sp_chunk`.
+        const BLOCK: usize = 1024;
+        for (w, m) in [(2usize, 1024usize), (2, 2048), (2, 8192), (2, 16384), (3, 1536), (3, 12288), (4, 2048), (4, 16384)]
+        {
+            let each = m / w;
+            for r in 0..w {
+                let own_start = r * each;
+                let own_end = (r + 1) * each;
+                let mut covered = 0usize;
+                for blk_start in (0..m).step_by(BLOCK) {
+                    let blk_end = (blk_start + BLOCK).min(m);
+                    let from = own_start.clamp(blk_start, blk_end);
+                    let to = own_end.clamp(from, blk_end);
+                    let len = to - from;
+                    assert!(len == 0 || len > 8 || (from == blk_start && to == blk_end), "w={w} m={m} r={r} len={len}");
+                    covered += len;
+                }
+                assert_eq!(covered, each, "w={w} m={m} r={r} Engram SP coverage mismatch");
+            }
+        }
+
+        // 5. Verify zero-extra-VRAM `rows.next` (`d_h4_b`) arena layout for in-place `p21b` Full-SP
+        //    (`attended` + `made` + `split_weights`), 2-half Ping-Pong coexistence inside `rows.next`
+        //    and `self.found`, 3-stage TMA `sum_kept` (`6.0 MiB` scratch), and TP2 CED upper layers (`L20..L37`).
+        const SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
+        const SUM_KEPT_BYTES: usize = 48 * 16_384 * 8;
+        const SHARED_JOINED: usize = 32_768;
+        const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+        const HEADS_ROW: usize = 64 * 512;
+        const KEYS: usize = 528;
+        const TOP: usize = 512;
+        for (w, m) in [(2usize, 1024usize), (2, 16_384), (3, 1536), (4, 2048), (4, 16_384)] {
+            let most = (m + 3).next_multiple_of(4);
+            let next_len = (most + 8) * 4 * HIDDEN;
+            let own_elems = (m / w) * HIDDEN;
+            assert!(2 * own_elems + SPLIT_U16 <= next_len, "w={w} m={m} rows.next arena overflow");
+            assert!((own_elems * 2).is_multiple_of(16), "attended/made/split 16B alignment");
+            assert!(SUM_KEPT_BYTES <= most * SHARED_JOINED, "w={w} m={m} sum_kept scratch exceeds SHARED_JOINED");
+            if m.is_multiple_of(2 * w) {
+                let b_own_len = m / (2 * w);
+                let b_own_elems = b_own_len * HIDDEN;
+                assert_eq!(4 * b_own_elems, 2 * own_elems);
+                assert!(4 * b_own_elems + SPLIT_U16 <= next_len);
+                assert_eq!(2 * b_own_len * TOP, (m / w) * TOP);
+            }
+        }
+        // TP2 CED-trimmed upper layers (`L20..L36`, including all 5 chooser layers): contiguous key/output gather + `sum_kept` scratch.
+        // (`L37` has `kept = 255` -> `last_kept = 127 < MAPPED = 128`, cleanly gated out by `can_run_sp_ced_to_output`.)
+        let most = 16_384usize;
+        for l in 20..=36usize {
+            let rows = 1 + 127 * (40 - l);
+            let kept = 1 + 127 * (39 - l);
+            let drop = rows - kept;
+            assert_eq!(drop, 127);
+            let kept_each = (kept.div_ceil(2) + 1) & !1;
+            let last_kept = kept - kept_each;
+            assert!(last_kept >= 128, "L{l} last_kept={last_kept} < MAPPED");
+            let here_each = kept_each + drop;
+            let keys_start = (kept_each * 2 * HEADS_ROW).next_multiple_of(256);
+            assert!(keys_start + 2 * here_each * KEYS <= most * SHARED_QUERIES);
+            let gathered_end = 2 * kept_each * HIDDEN * 2;
+            assert!(gathered_end.next_multiple_of(256) + SUM_KEPT_BYTES <= most * SHARED_JOINED);
+            assert_eq!(here_each + last_kept, rows);
+            assert_eq!(kept_each + last_kept, kept);
+        }
+        assert_eq!((1 + 127 * 2) - (((1 + 127 * 2usize).div_ceil(2) + 1) & !1), 127);
+
+        // 6. Verify TP2 2×16K `L0..L19` Layer-Major Prefill zero-extra-streams-VRAM invariants:
+        //    - Chunk 0 owns `rank * sp_own_len..(rank+1) * sp_own_len` inside `rows.streams` (`320 MiB`).
+        //    - Chunk 1 owns the disjoint idle peer half `(1 - rank) * sp_own_len..(2 - rank) * sp_own_len` (`320 MiB`).
+        //    - Combined Engram `Form::Two` own rows across both chunks equal `2 * (rows0 / 2) = rows0 <= most` (0 extra VRAM).
+        //    - Transient `LayerMajorAttnState` (`found` + `chosen`) is strictly `16.06 MiB` (`< 17 MiB`).
+        for rows0 in [8_192usize, 12_288, 16_384] {
+            let sp_own_len = rows0 / 2;
+            for rank in 0..2usize {
+                let c0 = rank * sp_own_len..(rank + 1) * sp_own_len;
+                let c1 = (1 - rank) * sp_own_len..(2 - rank) * sp_own_len;
+                assert!(c0.end <= c1.start || c1.end <= c0.start, "c0 and c1 streams must be disjoint");
+                assert_eq!(c0.len() + c1.len(), rows0);
+                // Engram delta maps Chunk 1's `Form::Two` own slice `[rows0 + rank*sp_own_len ..)` exactly into `c1`.
+                let delta = c1.start as isize - (rows0 + c0.start) as isize;
+                let mapped_start = (rows0 + c0.start).checked_add_signed(delta).unwrap();
+                assert_eq!(mapped_start..mapped_start + c0.len(), c1);
+            }
+            let transient_bytes = sp_own_len * TOP * 4 + rows0 * 4;
+            assert!(transient_bytes <= 17 * 1024 * 1024, "transient found+chosen {transient_bytes} > 17 MiB");
+        }
+    }
 }

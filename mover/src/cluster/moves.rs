@@ -317,19 +317,21 @@ impl Cluster {
 
     /// `ring_reducescatter_f32_to_bf16`: each rank gets the sums of its partition of `values` (`W in {2, 3, 4}`).
     pub(super) fn sum_quarters(&self, on: &Stream, values: &Read<'_, f32>, own: &mut Write<'_, u16>) -> Result<()> {
-        const MOST: usize = TO_EACH / 4 & !3;
         let (ranks, peers, w) =
             (self.topology.world.as_usize(), self.topology.world.peers(), self.topology.world.as_u32());
+        // On TP2 (`peers == 1`), one peer occupies the entire `12 MiB` `AREA` (vs `9 MiB` `TO_EACH`
+        // for TP3/TP4), cutting 16K prefill Reduce-Scatter chunks from 19 -> 14 (-26% phase acks).
+        let most_chunk = if peers == 1 { (IN_A_SLOT / 4) & !3 } else { (TO_EACH / 4) & !3 };
         let (each, flags, most) = (values.len() / ranks, self.flags()? | TO_HALVES, most_blocks(on).min(32));
         let fits = values.len().is_multiple_of(ranks) && own.len() == each && values.len() <= u32::MAX as usize;
         check!(fits, "{ranks} parts of {} numbers for {}", values.len(), own.len());
         if self.slab.control().ranks.load(Relaxed) != w {
             self.slab.control().ranks.store(w, Release);
         }
-        let count = |piece: usize| MOST.min(each - piece * MOST);
+        let count = |piece: usize| most_chunk.min(each - piece * most_chunk);
         in_pieces(
-            each.div_ceil(MOST),
-            4 * MOST.min(each),
+            each.div_ceil(most_chunk),
+            4 * most_chunk.min(each),
             |piece| {
                 let n = count(piece);
                 self.sends(on, op::PREFILL_SCATTER, n, 4, None)?;
@@ -337,11 +339,11 @@ impl Cluster {
                 let (Parts { state, slab, .. }, blocks) = (self.parts()?, for_words(peers * n, most));
                 if self.topology.world == WorldSize::Tp4 {
                     launch!(self, on, blocks x 256, send.prepare_stage_quarters, stage_quarters(
-                        &*values.part(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32,
+                        &*values.part(..)?, &slab, &state, each as u32, (piece * most_chunk) as u32, n as u32,
                     ));
                 } else {
                     launch!(self, on, blocks x 256, send.prepare_stage_quarters_world, stage_quarters_world(
-                        &*values.part::<u32>(..)?, &slab, &state, each as u32, (piece * MOST) as u32, n as u32, w,
+                        &*values.part::<u32>(..)?, &slab, &state, each as u32, (piece * most_chunk) as u32, n as u32, w,
                     ));
                 }
                 self.ring(on, op::PREFILL_SCATTER, n, 4, flags, -1)
@@ -353,12 +355,12 @@ impl Cluster {
                     wait_for_floats(&control, &state, n as u64, lag, LOOKS));
                 if self.topology.world == WorldSize::Tp4 {
                     launch!(self, on, blocks x 256, receive.prepare_add_quarters, add_quarters(
-                        &state, &slab, &*values.part(..)?, own, each as u64, (piece * MOST) as u64, n as u64, lag,
+                        &state, &slab, &*values.part(..)?, own, each as u64, (piece * most_chunk) as u64, n as u64, lag,
                     ));
                 } else {
                     launch!(self, on, blocks x 256, receive.prepare_add_quarters_world, add_quarters_world(
-                        &state, &slab, &*values.part::<u32>(..)?, own, each as u64, (piece * MOST) as u64, n as u64,
-                        lag, w,
+                        &state, &slab, &*values.part::<u32>(..)?, own, each as u64, (piece * most_chunk) as u64,
+                        n as u64, lag, w,
                     ));
                 }
                 self.takes(on, Which::Last(lag), false)

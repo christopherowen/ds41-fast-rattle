@@ -48,6 +48,16 @@ pub struct Drafter {
     last: Option<usize>,
 }
 
+/// Whether `draft_for_world` computes extra 2-branch twin continuations (`shape.after() = 2`).
+/// Default OFF on linear paged TP1/TP2 decode (`DS41_DSPARK_TWINS=1` enables tree continuations),
+/// eliminating `start_twin` + double Markov `best2_int8` scans & 2x `gather_small` on steps 1..2.
+fn dspark_twins_enabled() -> bool {
+    matches!(
+        std::env::var("DS41_DSPARK_TWINS").ok().as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 impl Drafter {
     /// `on` has to finish before anybody drafts. Works for TP1–TP4 (`&Weights<E>`, including `PagedExperts`).
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
@@ -77,6 +87,11 @@ impl Drafter {
         self.last = None;
     }
 
+    /// `(cached_entries, replays, captures, eager_runs)` for the drafter's CUDA graph cache.
+    pub fn graph_stats(&self) -> (usize, u64, u64, u64) {
+        self.graphs.stats()
+    }
+
     /// Generic TP1–TP4 neural DSpark drafting for `PagedLoaded` (`Weights<PagedExperts>` or any `Weights<E>`),
     /// using our compiled SM121a `*_1152` kernels on TP2 and standalone `DraftScratch`.
     #[allow(clippy::too_many_arguments)]
@@ -94,16 +109,19 @@ impl Drafter {
     ) -> Result<Drafts> {
         let depth = count as usize;
         check!(0 < depth && depth <= DEEPEST && !drafting.is_empty(), "{count} guesses for {} slots", drafting.len());
+        let allow_twins = dspark_twins_enabled();
         let most = ROWS / Shape { drafts: drafting.len(), depth }.length();
         let mut drafts = Drafts::default();
         for some in drafting.chunks(most) {
             let shape = Shape { drafts: some.len(), depth };
-            self.run_for_world(on, weights, slots, rows, attention, engram, draft_head, shape, some)?;
-            let choices = self.rollout.read(shape.drafts * depth + shape.after())?;
+            let after = shape.after_for(allow_twins);
+            self.run_for_world(on, weights, slots, rows, attention, engram, draft_head, shape, some, allow_twins)?;
+            let choices = self.rollout.read(shape.drafts * depth + after)?;
             add(&mut drafts, &choices, shape)?;
         }
         if drafting.len() == 1 {
-            let choices = self.rollout.read(depth + Shape { drafts: 1, depth }.after())?;
+            let after = Shape { drafts: 1, depth }.after_for(allow_twins);
+            let choices = self.rollout.read(depth + after)?;
             (drafts.other, drafts.after) = others(&choices, depth)?;
             drop(choices);
             self.last = Some(depth);
@@ -123,6 +141,7 @@ impl Drafter {
         head: &DraftHead,
         shape: Shape,
         slots: &[Drafting],
+        allow_twins: bool,
     ) -> Result<()> {
         let speeds = attention.speeds_of(on.stream, 0)?;
         let mut tools = Tools { on, weights, speeds, rows };
@@ -146,15 +165,16 @@ impl Drafter {
             .ok_or_else(|| crate::error::Error::new("Drafter::draft_for_world requires non-TP4 DraftScratch"))?;
         batch.fill(on.stream, shape, &known)?;
         rollout.prepare(on, head, shape)?;
+        let after = shape.after_for(allow_twins);
         graphs.run(on.stream, shape, || {
             batch.send(on, shape)?;
             let speeds = attention.speeds_of(on.stream, 0)?;
             let workspace = scratch.workspace();
             body.run(on, &mut With { weights, speeds, slots: its, rows, workspace, batch }, shape)?;
-            rollout.run(on, weights, head, rows, batch, shape)?;
+            rollout.run_with_twins(on, weights, head, rows, batch, shape, allow_twins)?;
             on.side.join(on.stream)
         })?;
-        rollout.fetch(on.stream, shape.drafts * shape.depth + shape.after())?;
+        rollout.fetch(on.stream, shape.drafts * shape.depth + after)?;
         if engram.is_present() && weights.ranks == RANKS {
             engram.early.read_layer_0(on, weights, weights.rank)?;
         }
@@ -208,6 +228,30 @@ impl Drafter {
         check!((slot as usize) < SLOTS, "there is no slot {slot}");
         self.window.forget(slot, from);
         Ok(())
+    }
+
+    /// Stages keys for a speculative verify pass before acceptance is known (`stage_dspark_seed`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_for_world<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, slots: &mut Slots, pass: &Pass, rows: &mut Rows,
+        attention: &Attention, work: &Work,
+    ) -> Result<()> {
+        let speeds = attention.speeds_of(on.stream, 0)?;
+        let mut tools = Tools { on, weights, speeds, rows };
+        self.window.stage(&mut tools, slots, pass)?;
+        self.window.has_staged(rows_of(work).map(|row| row.position));
+        Ok(())
+    }
+
+    /// Commits accepted rows from the last speculative pass into the drafter's 128-row window (`Order::Cut`).
+    pub fn take_rows_for_world(
+        &mut self, on: On<'_>, slots: &mut Slots, rows: &[(u32, u32, u32, u32)],
+    ) -> Result<()> {
+        check!(rows.iter().all(|&(slot, ..)| (slot as usize) < SLOTS), "there is no such slot");
+        let rows = rows.iter().flat_map(|&(slot, first, from, count)| {
+            (0..count).map(move |at| (Row { slot, position: from + at }, first + at))
+        });
+        self.window.take(on, slots, rows)
     }
 }
 
@@ -467,27 +511,62 @@ pub fn dead_rows_last_live_q16(confs_q16: &[u32], tau_q16: u32, min_live: u32) -
     last_live
 }
 
-/// Maximum PLD copy depth by world size (`DS41_C1_PLD_MAX_K=8` on TP2/TP3/TP4 when previous copy held 100%).
-pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u32 {
+/// Default Q16 dead-row survival threshold by world size (`0.25 = 16_384` on TP2, `0.30 = 19_661` on TP1).
+pub const fn default_dead_rows_tau_q16(world_size: u8) -> u32 {
     match world_size {
-        2..=4 if prev_copy_full_hit => 8,
-        1..=4 => 5,
+        1 => mover_exec::spec::TP1_DEAD_ROWS_TAU_Q16,
+        2 => mover_exec::spec::TP2_DEAD_ROWS_TAU_Q16,
         _ => 0,
     }
 }
 
-/// Lockstep Prompt-Lookup Decoding (`PLD` K=1..8) + Adaptive 2-Branch `SpecTree` controller backed by
-/// our AnTT-proved `mover_exec::{spec, tree}` kernels.
+/// Maximum PLD copy depth by world size (Candidate 90 `copy_drafts_max_drafts`: `23` on TP2–TP4,
+/// `15` on TP1 when previous copy held 100%, `5` otherwise).
+pub const fn pld_max_k_for_world(world_size: u8, prev_copy_full_hit: bool) -> u32 {
+    match world_size {
+        1 if prev_copy_full_hit => mover_exec::spec::TP1_COPY_DRAFTS_MAX,
+        2..=4 if prev_copy_full_hit => mover_exec::spec::TP2_COPY_DRAFTS_MAX,
+        1..=4 => mover_exec::spec::USUAL_DRAFT_DEPTH,
+        _ => 0,
+    }
+}
+
+/// Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`).
+pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts: u32, max_k: u32) -> u32 {
+    mover_exec::spec::batch_gated_draft_depth(active_reqs, consecutive_full_accepts, max_k)
+}
+
+/// Lockstep Prompt-Lookup Decoding (`PLD`, up to `23` copy-drafts on TP2–TP4 / `15` on TP1)
+/// + Candidate-90 batch-gated DSpark depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`, `dead_rows_tau = 0.25` TP2)
+/// + Adaptive 2-Branch `SpecTree` controller backed by our AnTT-proved `mover_exec::{spec, tree}` kernels.
 ///
-/// Zero extra drafter GPU compute: proposes up to `K=5..8` speculative draft tokens from n-gram
+/// Zero extra drafter GPU compute for PLD: proposes speculative draft tokens from n-gram
 /// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
 /// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
 /// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
+/// Whether single-stream `T=0` draft pruning uses dynamic renewal-priced `DS41_STREAM_PRICES=1`
+/// (opt-out `DS41_STREAM_PRICES=0`) + bounded per-depth OCO calibration instead of fixed `tau = 0.25`.
+fn dspark_stream_prices_enabled() -> bool {
+    !matches!(
+        std::env::var("DS41_STREAM_PRICES").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
+    sam: mover_exec::sam::SamChainDrafter,
     governor: mover_exec::spec::DynamicKGovernor,
+    depth_tracker: mover_exec::spec::SlotDraftDepthTracker,
+    dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
     tree_cfg: mover_exec::tree::SpecTreeConfig,
+    alt_gov: mover_exec::tree::AltBranchGovernor,
+    oco: mover_exec::tree::OcoDepthCalibrator,
+    /// Lockstep EMA renewal rate in millitokens/s (modeled step time, zero wall-clock jitter).
+    renewal_tps_x1000: u64,
+    /// Calibrated pre-OCO `q_d` probabilities from the most recent DSpark draft for causal OCO update.
+    last_draft_qs_q16: Vec<u32>,
 }
 
 impl PldSpecController {
@@ -497,11 +576,23 @@ impl PldSpecController {
         let mut cfg = mover_exec::spec::DynamicKConfig::for_world(world);
         cfg.avg_resident_cap = avg_resident_cap;
         cfg.min_layer_cap = min_layer_cap;
+        let init_tps_x1000 = match world {
+            mover_exec::WorldSize::One => 18_000,
+            mover_exec::WorldSize::Two => 45_000,
+            _ => 80_000,
+        };
         Ok(Self {
             world,
             pld: mover_exec::spec::PldPlanner::new(world),
+            sam: mover_exec::sam::SamChainDrafter::new(),
             governor: mover_exec::spec::DynamicKGovernor::new(cfg),
+            depth_tracker: mover_exec::spec::SlotDraftDepthTracker::new(),
+            dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
             tree_cfg: mover_exec::tree::SpecTreeConfig::for_world(world),
+            alt_gov: mover_exec::tree::AltBranchGovernor::new(),
+            oco: mover_exec::tree::OcoDepthCalibrator::new(),
+            renewal_tps_x1000: init_tps_x1000,
+            last_draft_qs_q16: Vec::new(),
         })
     }
 
@@ -509,19 +600,266 @@ impl PldSpecController {
         self.world
     }
 
-    /// Feeds prompt or newly committed tokens into the lockstep PLD n-gram table.
-    pub fn append_tokens(&mut self, tokens: &[u32]) {
-        self.pld.append_slice(tokens);
+    pub fn dead_rows_config(&self) -> mover_exec::spec::DeadRowsConfig {
+        self.dead_rows_cfg
     }
 
-    /// Truncates the PLD history on slot rollback so zero rejected speculative tokens leak.
+    pub fn consecutive_full_accepts(&self) -> u32 {
+        self.depth_tracker.consecutive_full_accepts()
+    }
+
+    pub fn p_cold_ewma_q16(&self) -> u32 {
+        self.governor.p_cold_ewma_q16()
+    }
+
+    pub fn accept_prob_q16(&self) -> u32 {
+        self.governor.accept_prob_q16()
+    }
+
+    /// Resets the per-slot full-accept promotion streak (e.g. on slot reset or fault).
+    pub fn reset_streak(&mut self) {
+        self.depth_tracker.reset();
+    }
+
+    /// Feeds prompt or newly committed tokens into the lockstep PLD & SAM indices.
+    pub fn append_tokens(&mut self, tokens: &[u32]) {
+        self.pld.append_slice(tokens);
+        self.sam.append_slice(tokens);
+    }
+
+    /// Truncates the PLD & SAM history on slot rollback so zero rejected speculative tokens leak.
     pub fn truncate_to(&mut self, len: usize) {
         self.pld.truncate_to(len);
+        self.sam.truncate_to(len);
+    }
+
+    /// Read-only post-DSpark SAM tail chaining (`DS41_SAM_CHAIN=1`, `sam_chain_max=4`, `sam_chain_max_b=2`):
+    /// appends up to 4 free suffix continuation tokens onto pruned DSpark drafts using the committed
+    /// `SuffixAutomaton` + `SkeletonSam` without mutating any state or running extra GPU draft passes.
+    pub fn chain_sam_after_dspark(
+        &self,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        self.sam
+            .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
+    }
+
+    /// Zero-GPU-cost cross-session `CorpusSam` skip: returns up to `min(max_k, 16)` tokens when
+    /// the slot's committed tail matches `>= 6` contiguous tokens in the persistent session corpus.
+    pub fn propose_corpus_skip(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::CORPUS_SAM_MAX_SKIP_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        corpus.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only cross-session `CorpusSam` post-DSpark tail extension fallback (`match >= 4`).
+    pub fn chain_corpus_after_dspark(
+        &self,
+        corpus: &mover_exec::sam::CorpusSam,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        corpus.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
+    /// Zero-GPU-cost O(1) `SpecMemory` (`{3, 5, 8}` 2-way N-gram table) cross-session skip fallback.
+    pub fn propose_spec_memory_skip(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::SPEC_MEM_MAX_DRAFT_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        spec_mem.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only `SpecMemory` post-DSpark tail extension fallback (`{8, 5, 3}` N-gram chain).
+    pub fn chain_spec_memory_after_dspark(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        spec_mem.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
+    /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
+    /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, min_k, base_k)` so low-survival
+    /// steps skip GPU rollout steps that `dead_rows` would immediately prune.
+    /// For single-stream (`active_reqs == 1`), keeps `min_k = min(base_k, 5)` (`Shape::LEAST = 5`,
+    /// which MTP layers 0–1 already execute in parallel) so `C=1` prose is never pre-starved below
+    /// `K=5` before per-token `Drafts::sure` (`dead_rows`) inspects the actual step confidences.
+    pub fn choose_early_stop_k(&mut self, active_reqs: u32, max_k: u32, enable_early_stop: bool) -> u32 {
+        let base_k = self.choose_batch_gated_k(active_reqs, max_k);
+        let min_k = if active_reqs == 1 {
+            base_k.min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        } else {
+            2
+        };
+        if !enable_early_stop || base_k <= min_k {
+            return base_k;
+        }
+        mover_exec::sam::early_stop_draft_depth(
+            self.governor.accept_prob_q16(),
+            self.dead_rows_cfg.tau_q16,
+            min_k,
+            base_k,
+        )
     }
 
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
     pub fn update_resident_caps(&mut self, avg_cap: u32, min_layer_cap: u32) {
         self.governor.update_resident_caps(avg_cap, min_layer_cap);
+    }
+
+    /// Extracts the trained DSpark confidence probability (`Drafts::sure` = `o.conf` from
+    /// `rt_dspark_confidence_step_kernel`, matching `ds41-fast` `out_conf` in `32_dspark_draft.cuh:25`)
+    /// as Q16, falling back to raw softmax `Drafts::seen` (`o.p_top1`) only when `sure` is absent
+    /// or negative sentinel (`-1.0`). Returns `Q16_ONE + 1` fail-safe sentinel on invalid floats.
+    fn draft_conf_q16(drafts: &Drafts, idx: usize) -> u32 {
+        if let Some(&bits) = drafts.sure.get(idx) {
+            let c = f32::from_bits(bits);
+            if c.is_finite() && (0.0..=1.0).contains(&c) {
+                return (c * mover_exec::spec::Q16_ONE as f32).round() as u32;
+            }
+        }
+        if let Some(&bits) = drafts.seen.get(idx) {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                return (p * mover_exec::spec::Q16_ONE as f32).round() as u32;
+            }
+            return mover_exec::spec::Q16_ONE + 1;
+        }
+        mover_exec::spec::Q16_ONE
+    }
+
+    /// Computes strictly causal pre-L0 dead verification row cutoff using the world's default
+    /// Candidate-90 threshold (`0.25` TP2, `0.30` TP1) adjusted by `p_cold_q16`.
+    pub fn dead_rows_last_live(&self, confs_q16: &[u32], p_cold_q16: u32) -> usize {
+        mover_exec::spec::compute_dead_rows_plan_q16(confs_q16, self.dead_rows_cfg, p_cold_q16, false)
+            .last_live_k as usize
+    }
+
+    /// Prunes low-survival tail drafts from a neural `DSpark` proposal using the trained confidence
+    /// head (`Drafts::sure` = `o.conf`, with `Drafts::seen` fallback) BEFORE launching the 40-layer
+    /// target verify pass, eliminating wasted cold NVMe misses on truly dead tail rows while
+    /// preserving live prose drafts and `K=0` exactness.
+    pub fn prune_dspark_drafts(&self, drafts: &Drafts, p_cold_q16: u32) -> Vec<u32> {
+        let mut tokens = Vec::with_capacity(drafts.tokens.len());
+        let mut confs_q16 = Vec::with_capacity(drafts.tokens.len());
+        for (idx, tok) in drafts.tokens.iter().enumerate() {
+            let Some(id) = *tok else { break };
+            tokens.push(id);
+            confs_q16.push(Self::draft_conf_q16(drafts, idx));
+        }
+        let last_live = self.dead_rows_last_live(&confs_q16, p_cold_q16);
+        tokens.truncate(last_live);
+        tokens
+    }
+
+    /// Prunes a neural `DSpark` proposal for `active_reqs`:
+    /// - On `active_reqs == 1` with `DS41_STREAM_PRICES=1` (default ON): feeds DSpark's trained
+    ///   per-token confidence head (`Drafts::sure` = `o.conf`, with `Drafts::seen` fallback) into
+    ///   the per-request bounded `OcoDepthCalibrator` + silicon-calibrated Dinkelbach renewal
+    ///   pricing (`select_stream_prices_k` using `stream_verify_step_us`), keeping profitable
+    ///   depth-4/5 drafts while trimming truly dead tails without double-penalizing prose.
+    /// - On `active_reqs > 1` or `DS41_STREAM_PRICES=0`: falls back cleanly to `prune_dspark_drafts`.
+    pub fn prune_dspark_drafts_adaptive(&mut self, drafts: &Drafts, active_reqs: u32, p_cold_q16: u32) -> Vec<u32> {
+        if active_reqs != 1 || !dspark_stream_prices_enabled() {
+            self.last_draft_qs_q16.clear();
+            return self.prune_dspark_drafts(drafts, p_cold_q16);
+        }
+        let mut tokens = Vec::with_capacity(drafts.tokens.len());
+        let mut raw_qs = Vec::with_capacity(drafts.tokens.len());
+        let mut cal_qs = Vec::with_capacity(drafts.tokens.len());
+        for (idx, tok) in drafts.tokens.iter().enumerate() {
+            let Some(id) = *tok else { break };
+            tokens.push(id);
+            let conf = Self::draft_conf_q16(drafts, idx);
+            if conf > mover_exec::spec::Q16_ONE {
+                // Invalid sentinel -> fail-safe keep all drafts alive.
+                self.last_draft_qs_q16.clear();
+                return drafts.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect();
+            }
+            raw_qs.push(conf);
+            cal_qs.push(self.oco.calibrate_q_q16(idx, conf));
+        }
+        let keep = mover_exec::tree::select_stream_prices_k(
+            &cal_qs,
+            self.world,
+            p_cold_q16,
+            self.renewal_tps_x1000,
+        );
+        raw_qs.truncate(keep);
+        self.last_draft_qs_q16 = raw_qs;
+        tokens.truncate(keep);
+        tokens
+    }
+
+    /// Updates lockstep EMA renewal rate (millitokens/s) and bounded OCO depth calibration
+    /// strictly from committed outcomes and deterministic silicon-calibrated step latency (zero wall clock).
+    fn observe_renewal_and_oco(
+        &mut self,
+        emitted_tokens: usize,
+        accepted_drafts: usize,
+        verify_rows: u32,
+        telemetry: mover_exec::PagingTelemetry,
+    ) {
+        if !self.last_draft_qs_q16.is_empty() {
+            self.oco.observe_outcome(&self.last_draft_qs_q16, accepted_drafts);
+            self.last_draft_qs_q16.clear();
+        }
+        let dk_cfg = self.governor.config();
+        let ver_us = mover_exec::tree::stream_verify_step_us(
+            self.world,
+            verify_rows.saturating_sub(1) as usize,
+            telemetry.p_cold_q16,
+        );
+        let draft_us = if verify_rows > 1 {
+            dk_cfg.draft_pass_us as u64 + (verify_rows as u64 - 1) * dk_cfg.draft_depth_us as u64
+        } else {
+            0
+        };
+        let step_us = (ver_us + draft_us).max(1_000);
+        let inst_mtps = ((emitted_tokens.max(1) as u64) * 1_000_000_000 / step_us).clamp(5_000, 250_000);
+        // EMA decay 0.125 (1/8) for smooth, strictly lockstep integer renewal tracking.
+        self.renewal_tps_x1000 = (self.renewal_tps_x1000 * 7 + inst_mtps) / 8;
     }
 
     /// Returns the lockstep `DynamicKGovernor` speculative depth `K` for this step, bounded by
@@ -530,15 +868,279 @@ impl PldSpecController {
         self.governor.choose_k(active_reqs, max_k).chosen_k
     }
 
-    /// Proposes up to `K` speculative draft tokens via PLD, bounded by `DynamicKGovernor`,
-    /// single-pass residency cap, and remaining output room.
+    /// Returns the Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+    /// - Promotes to `7` only after 2 consecutive full accepts AND `active_reqs <= 2`, keeping
+    ///   `C = 3..=8` strictly `<= 5` so multi-stream decode fits inside the 48-row CUDA-graph tier.
+    /// - For single-stream (`active_reqs == 1`): never lets `DynamicKGovernor` pre-starve `proposed_k`
+    ///   below `USUAL_DRAFT_DEPTH (5)` (bounded only by `max_k` and `single_pass_k_cap`), because
+    ///   `Shape::LEAST = 5` already runs MTP-0/1 on 5 rows and per-token post-draft pruning
+    ///   (`prune_dspark_drafts_adaptive` / `dead_rows`) inspects the actual `Drafts::sure` confidences
+    ///   before launching the 40-layer verify pass.
+    pub fn choose_batch_gated_k(&mut self, active_reqs: u32, max_k: u32) -> u32 {
+        let streak = self.depth_tracker.consecutive_full_accepts();
+        let chosen = self.governor.choose_k_batch_gated(active_reqs, streak, max_k).chosen_k;
+        if active_reqs == 1 && max_k > 0 {
+            let cfg = self.governor.config();
+            let capped = max_k.min(mover_exec::spec::MAX_SPEC_K);
+            let single_cap = if cfg.enforce_single_pass_cap {
+                mover_exec::spec::single_pass_k_cap(1, cfg.min_layer_cap, capped).0
+            } else {
+                capped
+            };
+            let floor = mover_exec::spec::USUAL_DRAFT_DEPTH.min(single_cap);
+            chosen.max(floor)
+        } else {
+            chosen
+        }
+    }
+
+    /// Proposes up to `K` speculative draft tokens via PLD:
+    /// - For `active_reqs == 1`: unlocks Candidate-90 `copy_drafts_max_drafts` (`23` TP2–TP4, `15` TP1)
+    ///   when the previous copy held 100%, bounded by single-pass residency cap and `remaining_room`.
+    /// - For `active_reqs >= 2`: bounded by `DynamicKGovernor` and the 48-row fast CUDA-graph tier.
     pub fn propose_pld(&mut self, active_reqs: u32, remaining_room: u32) -> Vec<u32> {
-        let cap = self.choose_k(active_reqs, mover_exec::spec::MAX_SPEC_K);
-        let room = cap.min(remaining_room);
+        if active_reqs == 0 || remaining_room == 0 {
+            return Vec::new();
+        }
+        let room = if active_reqs == 1 {
+            let cfg = self.governor.config();
+            let copy_cap = self.pld.max_k();
+            let (layer_cap, _, _) = if cfg.enforce_single_pass_cap {
+                mover_exec::spec::single_pass_k_cap(1, cfg.min_layer_cap, copy_cap)
+            } else {
+                (copy_cap, false, false)
+            };
+            layer_cap.min(remaining_room)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            let cap = self.choose_k(active_reqs, mover_exec::spec::USUAL_DRAFT_DEPTH).min(graph_cap);
+            cap.min(remaining_room)
+        };
         if room == 0 {
             return Vec::new();
         }
+        let sam_toks = self.sam.propose_standalone(room as usize);
+        if !sam_toks.is_empty() {
+            return sam_toks;
+        }
         self.pld.propose(room).tokens
+    }
+
+    /// Proposes a multi-fork hot-path `MultiForkTree` (`1..=3` concurrent branches on `p_cold <= 0.05`,
+    /// `<= 1` branch on warmer steps) at zero extra GPU draft pass cost:
+    /// - Collects competitive top-2 and top-3 candidates from `Drafts::other` across all uncertain depths
+    ///   (`p1 <= 0.80`, `p_cand >= 0.15`),
+    /// - Extends the highest-value candidate up to `BRANCH = 3` tokens via read-only `SamChainDrafter` + `CorpusSam`,
+    /// - Filters via pure-integer Q16 throughput planner `plan_multi_fork_q16`.
+    pub fn propose_c1_multi_fork(
+        &self,
+        raw_drafts: &Drafts,
+        pruned_primary: &[u32],
+        corpus: Option<&mover_exec::sam::CorpusSam>,
+        telemetry: mover_exec::PagingTelemetry,
+        max_total_rows: usize,
+    ) -> Result<Option<mover_exec::tree::MultiForkTree>> {
+        if pruned_primary.is_empty() || 1 + pruned_primary.len() + 1 > max_total_rows {
+            return Ok(None);
+        }
+        let to_q16 = |bits: u32| -> u32 {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                0
+            }
+        };
+        let mut raw_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut raw_p1_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        for idx in 0..pruned_primary.len() {
+            let conf = Self::draft_conf_q16(raw_drafts, idx).min(mover_exec::spec::Q16_ONE);
+            let p1 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(conf);
+            let (q_cal, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
+            raw_confs_q16.push(conf);
+            raw_p1_q16.push(p1);
+            primary_confs_q16.push(q_cal);
+        }
+        // Preserve confident K >= 5 linear chains (`prod(conf) >= 0.40`, `ds41_c1_opt_tree.hpp`)
+        // so full 5/5 accepts promote to `K = 7` without paying sibling row overhead.
+        if mover_exec::tree::keep_shipped_linear_chain(&raw_confs_q16) {
+            return Ok(None);
+        }
+
+        let mut cands: Vec<mover_exec::tree::MultiForkCandidate> = Vec::new();
+        for fork_at in 0..pruned_primary.len() {
+            if primary_confs_q16[fork_at] > 52_429 {
+                continue; // primary already > 0.80 calibrated acceptance probability
+            }
+            for rank_off in 0..2usize {
+                let Some(guess) = raw_drafts.other.get(2 * fork_at + rank_off) else {
+                    continue;
+                };
+                let Some(alt0) = guess.token else {
+                    continue;
+                };
+                if alt0 == pruned_primary[fork_at] {
+                    continue;
+                }
+                let p_alt_raw = to_q16(guess.chance);
+                if !self.alt_gov.allow_fork(p_alt_raw) {
+                    continue; // tightened p2 >= 0.25 floor + online EMA alt_hit_rate governor
+                }
+                let (_, s_cal) = mover_exec::tree::calibrated_opt_tree_probs_q16(
+                    raw_confs_q16[fork_at],
+                    raw_p1_q16[fork_at],
+                    p_alt_raw,
+                    fork_at,
+                );
+                let mut toks = vec![alt0];
+                let mut confs = vec![s_cal.max(1)];
+                // Prefer DSpark's real neural twin continuations (`Drafts::after` when DS41_DSPARK_TWINS=1)
+                // at `(fork_at == 0, rank_off == 0)`, falling back to read-only SAM / CorpusSam.
+                if fork_at == 0 && rank_off == 0 && !raw_drafts.after.is_empty() {
+                    for g in raw_drafts.after.iter().take(2) {
+                        if let Some(t) = g.token {
+                            toks.push(t);
+                            confs.push(to_q16(g.chance).max(1));
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if toks.len() == 1 {
+                    // Try read-only SAM / CorpusSam continuation (up to 2 extra tokens for potential Branch 0).
+                    let mut prefix = Vec::with_capacity(fork_at + 1);
+                    prefix.extend_from_slice(&pruned_primary[..fork_at]);
+                    prefix.push(alt0);
+                    let max_total = (prefix.len() + 2) as u32;
+                    let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+                    if ext.is_empty() {
+                        if let Some(cs) = corpus {
+                            ext = cs.extend_post_dspark(
+                                1,
+                                self.sam.tail_slice(),
+                                &prefix,
+                                max_total,
+                                self.governor.p_cold_ewma_q16(),
+                            );
+                        }
+                    }
+                    for tok in ext.into_iter().take(2) {
+                        toks.push(tok);
+                        confs.push(42_598);
+                    }
+                }
+                cands.push(mover_exec::tree::MultiForkCandidate { fork_at, tokens: toks, confs_q16: confs });
+            }
+        }
+        if cands.is_empty() {
+            return Ok(None);
+        }
+        let dk_cfg = self.governor.config();
+        mover_exec::tree::plan_multi_fork_q16(
+            pruned_primary,
+            &primary_confs_q16,
+            &cands,
+            self.tree_cfg,
+            &dk_cfg,
+            telemetry,
+            max_total_rows,
+        )
+        .map_err(|e| crate::error::Error(e.0))
+    }
+
+    /// Proposes a zero-extra-draft-pass 2-branch `c1_tree` (`SpecTree`) using DSpark's already-computed
+    /// 2nd-best candidate (`Drafts::other`) at the first uncertain depth (`p1 <= 0.80`, `p2 >= 0.15`),
+    /// optionally extended to `1..=3` tokens via read-only `SamChainDrafter`, and gated by pure-integer
+    /// Q16 throughput economics (`plan_spec_tree_q16`).
+    pub fn propose_c1_tree_alt(
+        &self,
+        raw_drafts: &Drafts,
+        pruned_primary: &[u32],
+        telemetry: mover_exec::PagingTelemetry,
+        max_total_rows: usize,
+    ) -> Result<Option<(mover_exec::tree::SpecTree, mover_exec::tree::SpecTreePlanDecision)>> {
+        if pruned_primary.is_empty() || 1 + pruned_primary.len() + 1 > max_total_rows {
+            return Ok(None);
+        }
+        let to_q16 = |bits: u32| -> u32 {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+            } else {
+                0
+            }
+        };
+        let mut raw_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut raw_p1_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        for idx in 0..pruned_primary.len() {
+            let conf = Self::draft_conf_q16(raw_drafts, idx).min(mover_exec::spec::Q16_ONE);
+            let p1 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(conf);
+            let (q_cal, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
+            raw_confs_q16.push(conf);
+            raw_p1_q16.push(p1);
+            primary_confs_q16.push(q_cal);
+        }
+        if mover_exec::tree::keep_shipped_linear_chain(&raw_confs_q16) {
+            return Ok(None);
+        }
+        // Find the first uncertain depth where DSpark's 2nd-best token is competitive.
+        let mut best_fork: Option<(usize, u32, u32)> = None;
+        for fork_at in 0..pruned_primary.len() {
+            let p1 = primary_confs_q16[fork_at];
+            if p1 > 52_429 {
+                continue; // primary already > 0.80 calibrated acceptance probability
+            }
+            let Some(second) = raw_drafts.other.get(2 * fork_at) else {
+                continue;
+            };
+            let Some(alt0) = second.token else {
+                continue;
+            };
+            if alt0 == pruned_primary[fork_at] {
+                continue;
+            }
+            let p2_raw = to_q16(second.chance);
+            if self.alt_gov.allow_fork(p2_raw) {
+                let (_, s_cal) = mover_exec::tree::calibrated_opt_tree_probs_q16(
+                    raw_confs_q16[fork_at],
+                    raw_p1_q16[fork_at],
+                    p2_raw,
+                    fork_at,
+                );
+                best_fork = Some((fork_at, alt0, s_cal.max(1)));
+                break;
+            }
+        }
+        let Some((fork_at, alt0, p2_q16)) = best_fork else {
+            return Ok(None);
+        };
+        let alt_room = (max_total_rows.saturating_sub(1 + pruned_primary.len())).min(crate::branches::BRANCH as usize);
+        if alt_room == 0 {
+            return Ok(None);
+        }
+        let mut alt_tokens = vec![alt0];
+        let mut alt_confs_q16 = vec![p2_q16];
+        if alt_room > 1 {
+            // Walk read-only SAM along `[...history, primary[..fork_at], alt0]` for up to 2 free alt tokens.
+            let mut prefix = Vec::with_capacity(fork_at + 1);
+            prefix.extend_from_slice(&pruned_primary[..fork_at]);
+            prefix.push(alt0);
+            let max_total = (prefix.len() + alt_room - 1) as u32;
+            let ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+            for tok in ext.into_iter().take(alt_room - 1) {
+                alt_tokens.push(tok);
+                alt_confs_q16.push(42_598); // conservative 0.65 continuation prior
+            }
+        }
+        let (tree, decision) =
+            self.plan_tree(pruned_primary, &primary_confs_q16, fork_at, &alt_tokens, &alt_confs_q16, telemetry)?;
+        if decision.use_fork && tree.has_fork() && tree.alt.len() <= crate::branches::BRANCH as usize {
+            Ok(Some((tree, decision)))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Plans a compact 2-branch speculative tree (`SpecTree`) using pure integer Q16 throughput
@@ -568,9 +1170,17 @@ impl PldSpecController {
         .map_err(|e| crate::error::Error(e.0))
     }
 
+    /// Feeds live per-step paging telemetry into `DynamicKGovernor` on `K=0` / empty-draft steps
+    /// so `p_cold_ewma_q16` and `k0_probe` stay current even when no speculative drafts were proposed.
+    pub fn observe_telemetry(&mut self, telemetry: mover_exec::PagingTelemetry) {
+        self.governor.observe_step(telemetry, 0, 0, 1, None);
+        self.alt_gov.tick_non_fork_step();
+        self.observe_renewal_and_oco(1, 0, 1, telemetry);
+    }
+
     /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
-    /// AnTT-proved greedy `K=0` exactness, updates PLD & `DynamicKGovernor` state, and appends
-    /// committed tokens to the PLD history.
+    /// AnTT-proved greedy `K=0` exactness, updates PLD, `DynamicKGovernor`, renewal rate & OCO state,
+    /// and appends committed tokens to the PLD history.
     pub fn verify_linear_and_observe(
         &mut self,
         drafts: &[u32],
@@ -588,13 +1198,53 @@ impl PldSpecController {
         )
         .map_err(|e| crate::error::Error(e.0))?;
         self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
+        self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
+        self.alt_gov.tick_non_fork_step();
+        self.observe_renewal_and_oco(
+            outcome.emitted.len(),
+            outcome.accepted_drafts as usize,
+            1 + drafts.len() as u32,
+            telemetry,
+        );
         self.pld.append_slice(&outcome.emitted);
+        self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
     }
 
+    /// Verifies a multi-fork `MultiForkTree` (`1..=4` branches) with AnTT-proved greedy `K=0` exactness
+    /// and zero cross-branch state leakage, updating governor, PLD, SAM, renewal rate & OCO state.
+    pub fn verify_multi_fork_and_observe(
+        &mut self,
+        tree: &mover_exec::tree::MultiForkTree,
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+    ) -> mover_exec::tree::MultiForkVerifyOutcome {
+        let outcome = mover_exec::tree::verify_multi_fork_greedy(tree, target_winners, eos, max_left);
+        let proposed = tree.primary.len() as u32;
+        self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
+        self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        if tree.has_forks() {
+            self.alt_gov.observe_fork_outcome(outcome.winning_branch.is_some());
+        } else {
+            self.alt_gov.tick_non_fork_step();
+        }
+        self.observe_renewal_and_oco(
+            outcome.tokens.len(),
+            outcome.accepted_drafts,
+            tree.total_rows() as u32,
+            telemetry,
+        );
+        self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
+        outcome
+    }
+
     /// Verifies a 2-branch `SpecTree` against target winners with AnTT-proved greedy `K=0` exactness
-    /// and zero cross-branch state leakage, updating governor & PLD history.
+    /// and zero cross-branch state leakage, updating governor, PLD, renewal rate & OCO state.
     pub fn verify_tree_and_observe(
         &mut self,
         tree: &mover_exec::tree::SpecTree,
@@ -606,8 +1256,21 @@ impl PldSpecController {
         let outcome = mover_exec::tree::verify_tree_greedy(tree, target_winners, eos, max_left);
         let proposed = tree.primary.len() as u32;
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
+        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        if tree.has_fork() {
+            self.alt_gov.observe_fork_outcome(outcome.taken_alt);
+        } else {
+            self.alt_gov.tick_non_fork_step();
+        }
+        self.observe_renewal_and_oco(
+            outcome.tokens.len(),
+            outcome.accepted_drafts,
+            tree.total_rows() as u32,
+            telemetry,
+        );
         self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
         outcome
     }
 }
@@ -633,6 +1296,62 @@ mod tests {
         assert_eq!(out.emitted, vec![40, 50, 99]);
         assert_eq!(out.accepted_drafts, 2);
         assert_eq!(out.kept_rows, 3);
+    }
+
+    #[test]
+    fn pld_spec_controller_candidate90_policies() {
+        assert_eq!(default_dead_rows_tau_q16(2), 16_384);
+        assert_eq!(default_dead_rows_tau_q16(1), 19_661);
+        assert_eq!(pld_max_k_for_world(2, false), 5);
+        assert_eq!(pld_max_k_for_world(2, true), 23);
+        assert_eq!(pld_max_k_for_world(1, true), 15);
+
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        let tel = mover_exec::PagingTelemetry { layer_hits: 40, layer_misses: 0, p_cold_q16: 0 };
+        // Two consecutive full 5-draft accepts unlock depth 7 for C<=2 while keeping C>=3 at <=5.
+        for _ in 0..2 {
+            let d = [10u32, 11, 12, 13, 14];
+            let w = [Some(10), Some(11), Some(12), Some(13), Some(14), Some(15)];
+            let out = ctrl.verify_linear_and_observe(&d, &w, None, 32, tel).unwrap();
+            assert_eq!(out.accepted_drafts, 5);
+        }
+        assert_eq!(ctrl.consecutive_full_accepts(), 2);
+        assert_eq!(ctrl.choose_batch_gated_k(1, 7), 7);
+        assert_eq!(ctrl.choose_batch_gated_k(2, 7), 7);
+        for c in 3..=8u32 {
+            assert!(ctrl.choose_batch_gated_k(c, 7) <= 5);
+        }
+
+        // Pre-L0 dead-row pruning truncates low-survival tail drafts (tau = 0.25 on TP2).
+        let prop = Drafts {
+            tokens: vec![Some(10), Some(11), Some(12), Some(13), Some(14)],
+            sure: vec![],
+            seen: [0.9f32, 0.8, 0.2, 0.9, 0.9].map(f32::to_bits).to_vec(),
+            other: vec![],
+            after: vec![],
+        };
+        // surv[1]=0.9 >= 0.25, surv[2]=0.72 >= 0.25, surv[3]=0.144 < 0.25 -> prunes to 2 drafts!
+        assert_eq!(ctrl.prune_dspark_drafts(&prop, 0), vec![10, 11]);
+
+        // Regression test (#424): even under elevated cold miss pressure (25% cold) and misses,
+        // C=1 never starves proposed_k below USUAL_DRAFT_DEPTH (5), and stream-priced pruning on
+        // realistic prose confidences (`Drafts::sure = 0.72`, `seen = 0.50`) keeps K >= 4 at 10% cold.
+        let cold_tel = mover_exec::PagingTelemetry::from_counts(30, 10);
+        for _ in 0..8 {
+            let d = [10u32, 11, 12, 13, 14];
+            let w = [Some(10), Some(99), Some(99), Some(99), Some(99), Some(99)];
+            let _ = ctrl.verify_linear_and_observe(&d, &w, None, 32, cold_tel).unwrap();
+        }
+        assert_eq!(ctrl.choose_batch_gated_k(1, 7), 5);
+        assert_eq!(ctrl.choose_early_stop_k(1, 7, true), 5);
+        let prose_prop = Drafts {
+            tokens: vec![Some(10), Some(11), Some(12), Some(13), Some(14)],
+            sure: [0.72f32; 5].map(f32::to_bits).to_vec(),
+            seen: [0.50f32; 5].map(f32::to_bits).to_vec(),
+            other: vec![],
+            after: vec![],
+        };
+        assert!(ctrl.prune_dspark_drafts_adaptive(&prose_prop, 1, 6_554).len() >= 4);
     }
 
     fn choice(token: i32, second: i32, third: i32) -> Choice {

@@ -3,7 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.tp_collective.crate.needs {𝓁} as goal
 from Rattle.tp_collective.crate.proofs.Agreement use
     agree-bounds, agree-commutative, agree-fail-closed, close-rule1, close-rule2, close-rule3,
@@ -12,12 +12,13 @@ from Rattle.tp_collective.crate.proofs.Agreement use
 from Rattle.tp_collective.crate.proofs.Determinism use
     each-source-once, paired-rs-canonical, parts-cover-all, peer-index-from, peer-rank-in-bounds,
     peer-rank-not-self, peer-roundtrip, reduce-matches-canonical, reduce-symmetric,
-    remote-involutive, remote-matches, tp1-zero, tp3-diff-sub-safe, tp4-xor-sub-safe
+    remote-involutive, remote-matches, sp-gather-exact, sp-stride-covers, sp-stride-even-tp2,
+    sp-stride-even-tp3, tp1-zero, tp3-diff-sub-safe, tp4-xor-sub-safe
 from Rattle.tp_collective.crate.proofs.Monotonicity use
     adjacent-slots-distinct, epoch-strictly-increases, no-overwrite-by-policy, rooted-always-credit,
     rounds-disjoint, slot-in-bounds, slot-period-three, tp3-always-credit, wr-id-injective,
     wr-id-roundtrip
-from Rattle.tp_collective.specs use uses_rx_credit
+from Rattle.tp_collective.specs use sp_stride, uses_rx_credit
 from std.Bool use false, true
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -78,6 +79,22 @@ canonical_rank_order_ok-returns-clause-paired_rs_exact it w4 =
 pub partition_share-returns-clause-full_coverage : goal.partition_share-returns-clause-full_coverage-goal
 partition_share-returns-clause-full_coverage it =
     parts-cover-all it.args.world it.requires.inside.0 it.args.total
+
+pub sp_stride-returns-clause-even_tp2 : goal.sp_stride-returns-clause-even_tp2-goal
+sp_stride-returns-clause-even_tp2 it is =
+    subst (λ w. sp_stride w it.args.m % 2 ≡ 0) (sym is) (sp-stride-even-tp2 it.args.m)
+
+pub sp_stride-returns-clause-even_tp3 : goal.sp_stride-returns-clause-even_tp3-goal
+sp_stride-returns-clause-even_tp3 it is =
+    subst (λ w. sp_stride w it.args.m % 2 ≡ 0) (sym is) (sp-stride-even-tp3 it.args.m)
+
+pub sp_stride-returns-clause-covers : goal.sp_stride-returns-clause-covers-goal
+sp_stride-returns-clause-covers it =
+    sp-stride-covers it.args.world it.requires.inside.0 it.args.m
+
+pub sp_stride-returns-clause-gather_exact : goal.sp_stride-returns-clause-gather_exact-goal
+sp_stride-returns-clause-gather_exact it =
+    sp-gather-exact it.args.world it.requires.inside.0 it.args.m
 
 pub slot_of-returns-clause-in_bounds : goal.slot_of-returns-clause-in_bounds-goal
 slot_of-returns-clause-in_bounds it = slot-in-bounds it.args.seq it.requires.positive

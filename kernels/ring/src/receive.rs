@@ -5,7 +5,7 @@
 //! The card has written the receive buffers since the last time that a kernel read them, so all loads from there go
 //! past the caches. All sums are (rank 0 + rank 1) + (rank 2 + rank 3), so that every rank gets the same bytes.
 
-use crate::arrive::{fetch, wait_for_bytes};
+use crate::arrive::{fetch, wait_for_bytes, wait_for_bytes_multiblock};
 use crate::link::{add, narrow};
 use crate::span::{Loaded, Sink, Span, Word, first, pick, stride};
 use crate::state::{
@@ -488,7 +488,7 @@ pub mod kernels {
         }
     }
 
-    /// World-parameterized `add_floats_of_ranks` for `world in {2, 3, 4}`:
+    /// World-parameterized `add_floats_of_ranks` for `world in {2, 3, 4}` (supports `lag` for 2-in-flight pipelining):
     /// `W=2`: `r0 + r1`, `W=3`: `(r0 + r1) + r2`, `W=4`: `(r0 + r1) + (r2 + r3)`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -496,11 +496,13 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, 2 <= world, world <= 4,
     ))]
-    pub fn add_floats_of_ranks_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+    pub fn add_floats_of_ranks_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, lag: u64, world: u32,
+    ) {
         let _ = launch;
         let state = &state[0];
         if state.failed.get() == 0 {
-            let slot = state.slot_of(state.seq.get());
+            let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
             let own = Slab(slab).at(state.send[slot].get()).read();
             add_ranks_world(
                 &parts_world(slab, state, slot, own, world),
@@ -632,7 +634,7 @@ pub mod kernels {
         }
     }
 
-    /// World-parameterized `widen_quarters` for `world in {2, 3, 4}`:
+    /// World-parameterized `widen_quarters` for `world in {2, 3, 4}` (supports `lag` for 2-in-flight pipelining):
     /// widens each rank's bf16 RS+AG partition (halves for W=2, thirds for W=3, quarters for W=4) into `out`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -640,14 +642,16 @@ pub mod kernels {
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, 2 <= world, world <= 4,
     ))]
-    pub fn widen_parts_world(state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, world: u32) {
+    pub fn widen_parts_world(
+        state: &[State], slab: &[Word<u8>], mut out: DisjointSlice<u32>, lag: u64, world: u32,
+    ) {
         let _ = launch;
         let state = &state[0];
         if state.failed.get() != 0 {
             return;
         }
         let w = world_ranks(world);
-        let slot = state.slot_of(state.seq.get());
+        let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
         let own = state.aux[slot].get();
         let (n, out) = (out.len(), Sink::of(&mut out));
         let mut rank = 0;
@@ -1073,6 +1077,138 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
         while step < HIDDEN / 512 {
             let i = step * 512 + me;
             let y = convert::bf16_to_f32(gam.get(i)) * (reg[step] * inv);
+            out.put(i, convert::f32_to_bf16_rne(y));
+            step += 1;
+        }
+    }
+}
+
+/// Multi-row (`grid.x = m` in `1..=8`) fused TP2 speculative-decode collective + residual-add + RMSNorm
+/// (`W = 2`, `PEERS = 1`) with PDL early-launch:
+/// - Each CTA `r = blockIdx_x` (`0..m`) waits on peer arrival flags via multi-CTA-safe `wait_for_bytes_multiblock`
+///   (atomic fault check/record, dual-rail `lane < 2` or quad-rail `lane < 4`), with CTA 0 prefetching L2 hints.
+/// - Immediately after peer-arrival Acquire (`ok == true`), each CTA calls `trigger_dependents()` for PDL overlap.
+/// - CTA `r` reads row `r` (`row_base = r * 5120`) using L1-cached self-TX (`get`) + NIC-fresh peer-RX (`fresh`),
+///   computes canonical `residual[r] + (rank0[r] + rank1[r])` (10 FP32 regs/thread), runs canonical 16-warp `f64`
+///   sum-of-squares RMSNorm (bit-identical to single-row `wait_and_add_residual_rmsnorm_tp2`), and writes `normed[r]`.
+#[cuda_module]
+pub mod wait_and_add_residual_rmsnorm_tp2_rows {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(512)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), requires = (
+        control.len() == 1,
+        state.len() == 1,
+        1 <= grid.x,
+        grid.x <= 8,
+        residual.len() == 5120 * grid.x,
+        gamma.len() == 5120,
+        normed.len() == 5120 * grid.x,
+    ))]
+    pub fn wait_and_add_residual_rmsnorm_tp2_rows(
+        control: &[Control], state: &[State], slab: &[Word<u8>], mut residual: DisjointSlice<f32>, gamma: &[u16],
+        mut normed: DisjointSlice<u16>, first: &[u8], second: &[u8], epsilon: f32, spins: u32,
+    ) {
+        static mut PARTS: SharedArray<u64, 2> = SharedArray::UNINIT;
+        static mut SELF_RANK: SharedArray<u32, 1> = SharedArray::UNINIT;
+        static mut WARP_SQ: SharedArray<f64, 16> = SharedArray::UNINIT;
+        static mut INV_RMS: SharedArray<f32, 1> = SharedArray::UNINIT;
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let row = thread::blockIdx_x();
+        let rows = thread::gridDim_x();
+        let me = thread::threadIdx_x() as usize;
+        let stop = unsafe { &STOP[0] };
+        let fetches = row == 0 && first.len() + second.len() > 0;
+        if fetches {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            let total_elems = (rows as u64) * (HIDDEN as u64);
+            let ok = wait_for_bytes_multiblock(control, state, 4 * total_elems, total_elems, spins, row);
+            if me == 0 {
+                let slot = state.slot_of(state.seq.get());
+                let send = state.send[slot].get();
+                let p0 = if ok { state.part_world(slot, 0, send, 2) } else { 0 };
+                let p1 = if ok { state.part_world(slot, 1, send, 2) } else { 0 };
+                unsafe {
+                    PARTS[0] = p0;
+                    PARTS[1] = p1;
+                    SELF_RANK[0] = state.rank.get();
+                }
+                if fetches {
+                    stop.store(1, Release);
+                }
+                if ok {
+                    // SAFETY: all peer arrival flags have reached `seq` with Acquire ordering; dependent
+                    // kernels execute `griddepcontrol.wait` before reading `residual` or `normed`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+            }
+        } else if fetches && !fetch(first, stop) {
+            fetch(second, stop);
+        }
+        thread::sync_threads();
+        let (p0, p1, self_rank) = unsafe { (PARTS[0], PARTS[1], SELF_RANK[0]) };
+        if p0 == 0 {
+            return;
+        }
+        let r0 = Slab(slab).at(p0).read().cast::<u32>();
+        let r1 = Slab(slab).at(p1).read().cast::<u32>();
+        let res = Sink::of(&mut residual);
+        let gam = Span::of(gamma);
+        let out = Sink::of(&mut normed);
+        let row_base = (row as usize) * HIDDEN;
+
+        let mut sq = 0.0f64;
+        let mut reg = [0.0f32; HIDDEN / 512];
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let col = step * 512 + me;
+            let i = row_base + col;
+            let a = f32::from_bits(if self_rank == 0 { r0.get(i) } else { r0.fresh(i) });
+            let b = f32::from_bits(if self_rank == 1 { r1.get(i) } else { r1.fresh(i) });
+            let updated = res.get(i) + (a + b);
+            res.put(i, updated);
+            reg[step] = updated;
+            sq += (updated as f64) * (updated as f64);
+            step += 1;
+        }
+
+        // Canonical warp reduction -> canonical 16-warp reduction (bit-identical across ranks 0 and 1).
+        sq += warp::shuffle_xor_f64(sq, 16);
+        sq += warp::shuffle_xor_f64(sq, 8);
+        sq += warp::shuffle_xor_f64(sq, 4);
+        sq += warp::shuffle_xor_f64(sq, 2);
+        sq += warp::shuffle_xor_f64(sq, 1);
+        if me % 32 == 0 {
+            unsafe { WARP_SQ[me / 32] = sq };
+        }
+        thread::sync_threads();
+        if me == 0 {
+            let mut total = 0.0f64;
+            let mut w = 0usize;
+            while w < 16 {
+                total += unsafe { WARP_SQ[w] };
+                w += 1;
+            }
+            unsafe {
+                INV_RMS[0] = (1.0 / (total / (HIDDEN as f64) + epsilon as f64).sqrt()) as f32;
+            }
+        }
+        thread::sync_threads();
+        let inv = unsafe { INV_RMS[0] };
+        let mut step = 0usize;
+        while step < HIDDEN / 512 {
+            let col = step * 512 + me;
+            let i = row_base + col;
+            let y = convert::bf16_to_f32(gam.get(col)) * (reg[step] * inv);
             out.put(i, convert::f32_to_bf16_rne(y));
             step += 1;
         }

@@ -24,9 +24,17 @@ pub struct Graphs {
     /// How often a batch of many slots came without a graph.
     seen: HashMap<Shape, u32>,
     runs: u64,
+    replays: u64,
+    captures: u64,
+    eager: u64,
 }
 
 impl Graphs {
+    /// `(cached_entries, replays, captures, eager_runs)`.
+    pub fn stats(&self) -> (usize, u64, u64, u64) {
+        (self.kept.len(), self.replays, self.captures, self.eager)
+    }
+
     /// Runs what `give` puts on a stream, and that is always the same for a shape. If there is a graph of it, `give`
     /// isn't called.
     ///
@@ -35,10 +43,12 @@ impl Graphs {
         self.runs += 1;
         if let Some(kept) = self.kept.get_mut(&shape) {
             kept.used = self.runs;
+            self.replays += 1;
             return stream.run(&kept.graph);
         }
         // The sums of so many rows aren't made in the ring's memory, and need the host.
         if shape.rows() > DIRECT || !is_due(&mut self.seen, shape) {
+            self.eager += 1;
             return give();
         }
         // If there is no graph, the original goes on without one on this rank alone. Here the mover stops.
@@ -47,6 +57,7 @@ impl Graphs {
             let oldest = self.kept.iter().min_by_key(|(shape, kept)| (is_usual(shape), kept.used));
             oldest.map(|(shape, _)| *shape).map(|shape| self.kept.remove(&shape));
         }
+        self.captures += 1;
         let kept = self.kept.entry(shape).insert_entry(Kept { graph, used: self.runs });
         stream.run(&kept.get().graph)
     }

@@ -18,8 +18,8 @@
 
 ghost {
     from Rattle.tp_exec.specs use
-        CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, ced_dead, ced_tail,
-        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, run, subpasses
+        CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, batch_draft_depth, ced_dead, ced_tail,
+        dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, pld_copy_cap, run, subpasses
 };
 ghost { from native.List use get_elem?, get_or, length, take };
 ghost { from std.Bool use false, true };
@@ -56,6 +56,22 @@ pub const DEAD_ROW_SENTINEL: u32 = 4_294_967_295;
 pub const VOCABULARY: u32 = 129_280;
 /// Engram BOS/pad token ID used before position 0.
 pub const ENGRAM_PAD: u32 = 2;
+/// Nominal DSpark speculative depth (`usual_drafts = 5`).
+pub const USUAL_DRAFT_DEPTH: u32 = 5;
+/// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= 2` after 2 full accepts.
+pub const LONG_DRAFT_DEPTH: u32 = 7;
+/// Maximum active requests eligible for promoted depth 7 (`MAX_LONG_REQUESTS = 2`).
+pub const MAX_LONG_REQUESTS: u32 = 2;
+/// Consecutive full 5-draft accepts required before promoting to depth 7.
+pub const LONG_PROMOTE_STREAK: u32 = 2;
+/// Maximum PLD copy-drafts on TP2–TP4 (`copy_drafts_max_drafts = 23`).
+pub const TP2_COPY_DRAFTS_MAX: u32 = 23;
+/// Maximum PLD copy-drafts on TP1 (`copy_drafts_max_drafts = 15`).
+pub const TP1_COPY_DRAFTS_MAX: u32 = 15;
+/// Default Q16 dead-row threshold on TP2 (`0.25 * 65536 = 16384`).
+pub const TP2_DEAD_ROWS_TAU_Q16: u32 = 16_384;
+/// Default Q16 dead-row threshold on TP1 (`round(0.30 * 65536) = 19661`).
+pub const TP1_DEAD_ROWS_TAU_Q16: u32 = 19_661;
 
 /// Stop reason for a speculative verification step.
 #[derive(Clone, Copy, Drop)]
@@ -313,6 +329,328 @@ pub fn k0_probe_step(chosen_k: u32, max_allowed_k: u32, steps_since_draft: u32, 
     }
 }
 
+/// Candidate-90 batch-gated dynamic draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+/// promotes from 5 to 7 ONLY after 2 consecutive full accepts AND `active_reqs <= 2`.
+/// Guarantees `active_reqs > 2 -> result <= 5` and `1 <= active_reqs <= 8 && max_k <= 7 -> active_reqs * (result + 1) <= 48`.
+#[total]
+pub fn batch_gated_draft_depth(
+    active_reqs: u32,
+    consecutive_full_accepts: u32,
+    max_k: u32,
+) -> u32
+    ensures exact { result ≡ batch_draft_depth active_reqs consecutive_full_accepts max_k }
+    ensures bounded_max { result ≤ max_k }
+    ensures high_batch_capped { 2 < active_reqs → result ≤ 5 }
+    ensures fast_graph_tier_fit {
+        (1 ≤ active_reqs) × (active_reqs ≤ 8) × (max_k ≤ 7)
+        → active_reqs * (result + 1) ≤ 48
+    }
+{
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs <= MAX_LONG_REQUESTS && consecutive_full_accepts >= LONG_PROMOTE_STREAK {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
+}
+
+/// Candidate-90 PLD copy-draft cap (`23` on TP2–TP4, `15` on TP1 once previous copy held 100%, else `5`).
+#[total]
+pub fn pld_copy_max_drafts(world_size: u32, prev_copy_full_hit: bool) -> u32
+    ensures exact { result ≡ pld_copy_cap world_size prev_copy_full_hit }
+    ensures bounded { result ≤ 23 }
+    ensures tp1_bounded { world_size ≡ 1 → result ≤ 15 }
+{
+    if world_size == 0 || world_size > 4 {
+        return 0;
+    }
+    if !prev_copy_full_hit {
+        return USUAL_DRAFT_DEPTH;
+    }
+    if world_size == 1 { TP1_COPY_DRAFTS_MAX } else { TP2_COPY_DRAFTS_MAX }
+}
+
+/// Default Q16 dead-row survival threshold (`0.25 = 16384` on TP2, `0.30 = 19661` on TP1, `0` on TP3/TP4).
+#[total]
+pub fn dead_rows_default_tau(world_size: u32) -> u32
+    ensures bounded_tau { result ≤ 64880 }
+    ensures tp2_exact { world_size ≡ 2 → result ≡ 16384 }
+    ensures tp1_exact { world_size ≡ 1 → result ≡ 19661 }
+{
+    if world_size == 1 {
+        TP1_DEAD_ROWS_TAU_Q16
+    } else if world_size == 2 {
+        TP2_DEAD_ROWS_TAU_Q16
+    } else {
+        0
+    }
+}
+
+/// End-to-end Candidate-90 batch-gated greedy verification:
+/// preserves both `active_reqs > 2 -> accepted_drafts <= 5` AND exact `K=0` greedy equivalence.
+#[total]
+pub fn verify_batch_gated_greedy(
+    active_reqs: u32,
+    streak: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 23 }
+    ensures high_batch_capped { 2 < active_reqs → result.accepted_drafts ≤ 5 }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let k = drafts.len() as u32;
+    let depth = batch_gated_draft_depth(active_reqs, streak, k);
+    verify_greedy(drafts, given, depth as usize, eos, left)
+}
+
+/// Maximum extra tokens chained onto the tail of a DSpark draft (`DS41_SAM_CHAIN_MAX = 4`).
+const SAM_CHAIN_MAX: u32 = 4;
+/// Maximum concurrent active requests allowed for post-DSpark SAM chaining (`DS41_SAM_CHAIN_MAX_B = 2`).
+const SAM_CHAIN_MAX_B: u32 = 2;
+/// Maximum cold-miss EWMA (Q16, `0.25 = 16384`) under which post-DSpark SAM chaining is enabled.
+const SAM_CHAIN_MAX_P_COLD_Q16: u32 = 16384;
+
+/// Pure-integer total live draft depth after post-DSpark SAM tail chaining (`DS41_SAM_CHAIN=1`):
+/// allows up to `+SAM_CHAIN_MAX (4)` extra tokens ONLY when `1 <= active_reqs <= 2` and
+/// `p_cold_q16 <= 16384`, never exceeding `max_total_k`.
+#[total]
+pub fn sam_chain_total_k(
+    active_reqs: u32,
+    k_neural: u32,
+    max_total_k: u32,
+    p_cold_q16: u32,
+) -> u32
+    requires bounded_total { max_total_k ≤ 48 }
+    requires neural_le_total { k_neural ≤ max_total_k }
+    ensures bounded_total_out { result ≤ max_total_k }
+    ensures high_batch_neural_only { 2 < active_reqs → result ≡ k_neural }
+    ensures high_cold_neural_only { 16384 < p_cold_q16 → result ≡ k_neural }
+    ensures bounded_extra { result ≤ k_neural + 4 }
+{
+    if active_reqs == 0 || active_reqs > SAM_CHAIN_MAX_B || p_cold_q16 > SAM_CHAIN_MAX_P_COLD_Q16 {
+        return k_neural;
+    }
+    let cap = k_neural + SAM_CHAIN_MAX;
+    if cap < max_total_k { cap } else { max_total_k }
+}
+
+/// End-to-end lossless verification for DSpark + read-only post-DSpark SAM tail chaining:
+/// proves concurrency gating (`active_reqs > 2 -> accepted_drafts <= k_neural`), exact `K=0`
+/// greedy equivalence, and zero leaked rollback rows across any SAM-chained suffix.
+#[total]
+pub fn verify_sam_chained_greedy(
+    active_reqs: u32,
+    k_neural: u32,
+    p_cold_q16: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 23 }
+    requires neural_le_drafts { k_neural ≤ length drafts.now }
+    ensures high_batch_neural_only { 2 < active_reqs → result.accepted_drafts ≤ k_neural }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let total_k = drafts.len() as u32;
+    let live = sam_chain_total_k(active_reqs, k_neural, total_k, p_cold_q16);
+    verify_greedy(drafts, given, live as usize, eos, left)
+}
+
+/// Minimum exact suffix match length in cross-session `CorpusSam` to skip GPU DSpark (`0.00 ms` draft).
+const CORPUS_SAM_SKIP_MIN_MATCH: u32 = 5;
+/// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
+const CORPUS_SAM_MAX_SKIP_K: u32 = 16;
+
+/// Pure-integer length gate for zero-GPU-cost cross-session `CorpusSam` skips:
+/// fail-closed (`0`) when `match_len < min_match` or `cand_len < 2`, never exceeds `min(max_k, 16)`.
+#[total]
+pub fn corpus_sam_skip_k(match_len: u32, min_match: u32, cand_len: u32, max_k: u32) -> u32
+    ensures short_match_zero { match_len < min_match → result ≡ 0 }
+    ensures bounded_max { result ≤ max_k }
+    ensures bounded_cap { result ≤ 16 }
+    ensures bounded_cand { result ≤ cand_len }
+{
+    if match_len < min_match || cand_len < 2 || max_k == 0 {
+        return 0;
+    }
+    let cap = if max_k < CORPUS_SAM_MAX_SKIP_K { max_k } else { CORPUS_SAM_MAX_SKIP_K };
+    if cand_len < cap { cand_len } else { cap }
+}
+
+/// End-to-end lossless verification for cross-session `CorpusSam` zero-GPU-cost skips:
+/// proves fail-closed short-match safety (`match_len < 5 -> accepted_drafts == 0`), exact `K=0`
+/// greedy equivalence, and zero leaked rollback rows.
+#[total]
+pub fn verify_corpus_sam_greedy(
+    match_len: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 16 }
+    ensures short_match_no_skip { match_len < 5 → result.accepted_drafts ≡ 0 }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let cand_len = drafts.len() as u32;
+    let live = corpus_sam_skip_k(match_len, CORPUS_SAM_SKIP_MIN_MATCH, cand_len, CORPUS_SAM_MAX_SKIP_K);
+    verify_greedy(drafts, given, live as usize, eos, left)
+}
+
+/// Pure-integer confidence-gated DSpark early-stop headroom clamp:
+/// adds `+1` optimistic headroom over `last_live` while clamping strictly within `[min(min_k, max_k), max_k]`.
+#[total]
+pub fn early_stop_clamp_k(last_live: u32, min_k: u32, max_k: u32) -> u32
+    requires bounded_live { last_live ≤ 16 }
+    ensures bounded_max { result ≤ max_k }
+    ensures keeps_min { min_k ≤ max_k → min_k ≤ result }
+{
+    if max_k == 0 {
+        return 0;
+    }
+    let floor_k = if min_k < max_k { min_k } else { max_k };
+    let with_headroom = last_live + 1;
+    if with_headroom < floor_k {
+        floor_k
+    } else if with_headroom > max_k {
+        max_k
+    } else {
+        with_headroom
+    }
+}
+
+/// Maximum concurrent fork branches supported by `Slots::split` (`pass::BRANCHES = 4`).
+const MAX_MULTI_FORKS: u32 = 4;
+/// Cold-miss EWMA threshold (Q16, `0.05 = 3277`) below which multi-fork (`2..=3` branches) activates.
+const MULTI_FORK_MAX_P_COLD_Q16: u32 = 3277;
+
+/// Pure-integer cold-miss gate for multi-fork `SpecTree` branch count:
+/// allows up to 3 concurrent zero-draft-cost forks on hot steps (`p_cold_q16 <= 3277`),
+/// caps to `<= 1` branch on warmer steps, and never exceeds hardware `BRANCHES = 4`.
+#[total]
+pub fn multi_fork_limit(p_cold_q16: u32, max_forks: u32) -> u32
+    ensures bounded_hw { result ≤ 4 }
+    ensures bounded_req { result ≤ max_forks }
+    ensures hot_capped_3 { p_cold_q16 ≤ 3277 → result ≤ 3 }
+    ensures cold_capped_1 { 3277 < p_cold_q16 → result ≤ 1 }
+{
+    if max_forks == 0 {
+        return 0;
+    }
+    let cap = if p_cold_q16 <= MULTI_FORK_MAX_P_COLD_Q16 { 3 } else { 1 };
+    let capped = if max_forks < cap { max_forks } else { cap };
+    if capped > MAX_MULTI_FORKS { MAX_MULTI_FORKS } else { capped }
+}
+
+/// Pairwise-disjoint scratch KV page allocator for multi-fork branches (`branch < 4`, `src < 4`, `half < 2`):
+/// guarantees zero KV page aliasing between any two branches, between any two KV sources, and against
+/// all primary slot pages `< base_scratch`.
+#[total]
+pub fn dag_scratch_page_id(base_scratch: u32, branch_idx: u32, src_idx: u32, half_idx: u32) -> u32
+    requires valid_base { base_scratch ≤ 1000000 }
+    requires valid_branch { branch_idx < 4 }
+    requires valid_src { src_idx < 4 }
+    requires valid_half { half_idx < 2 }
+    ensures disjoint_from_primary { base_scratch ≤ result }
+    ensures exact_slot { result ≡ base_scratch + branch_idx * 8 + src_idx * 2 + half_idx }
+    ensures bounded_span { result < base_scratch + 32 }
+{
+    base_scratch + branch_idx * 8 + src_idx * 2 + half_idx
+}
+
+/// Minimum 2nd-best candidate probability (`0.25 = 16384` Q16) & EMA alt-branch hit rate floor.
+const C1_TREE_MIN_P2_Q16: u32 = 16384;
+const C1_TREE_MIN_EMA_HIT_Q16: u32 = 16384;
+const C1_TREE_WARMUP_FORKS: u32 = 4;
+
+/// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation:
+/// rejects low-probability candidates (`p2 < 0.25`), active cooldowns, and low-hit prose regimes
+/// (`observed_forks >= 4 && ema_hit_q16 < 0.25`).
+#[total]
+pub fn c1_tree_alt_gate(p2_q16: u32, observed_forks: u32, ema_hit_q16: u32, cooldown_left: u32) -> bool
+    ensures low_p2_rejects { p2_q16 < 16384 → result ≡ false }
+    ensures cooldown_rejects { 0 < cooldown_left → result ≡ false }
+    ensures low_ema_rejects { 4 ≤ observed_forks → ema_hit_q16 < 16384 → result ≡ false }
+{
+    if p2_q16 < C1_TREE_MIN_P2_Q16 || cooldown_left > 0 {
+        return false;
+    }
+    if observed_forks >= C1_TREE_WARMUP_FORKS && ema_hit_q16 < C1_TREE_MIN_EMA_HIT_Q16 {
+        return false;
+    }
+    true
+}
+
+/// Pure-integer depth bound for `DS41_STREAM_PRICES=1` renewal-priced single-stream cutoff:
+/// clamps any chosen renewal depth strictly within `[0, min(avail_k, max_k)]`.
+#[total]
+pub fn stream_prices_clamp_k(selected_k: u32, avail_k: u32, max_k: u32) -> u32
+    ensures bounded_selected { result ≤ selected_k }
+    ensures bounded_avail { result ≤ avail_k }
+    ensures bounded_max { result ≤ max_k }
+{
+    let cap = if avail_k < max_k { avail_k } else { max_k };
+    if selected_k < cap { selected_k } else { cap }
+}
+
+/// End-to-end lossless greedy verification for `DS41_STREAM_PRICES=1` + bounded OCO calibration:
+/// proves that dynamic renewal truncation (`selected_k`) produces output strictly bit-identical
+/// to `K=0` sequential greedy decode, never accepts past `selected_k`, and rolls back atomically on Fault.
+#[total]
+pub fn verify_stream_prices_greedy(
+    drafts: &[u32],
+    given: &[Option<u32>],
+    selected_k: u32,
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 16 }
+    ensures accepted_le_selected { result.accepted_drafts ≤ selected_k }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let live = stream_prices_clamp_k(selected_k, drafts.len() as u32, MAX_SPEC_K);
+    verify_greedy(drafts, given, live as usize, eos, left)
+}
+
 // ============================================================================
 // 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
 // ============================================================================
@@ -531,4 +869,55 @@ pub fn subpass_slices(active_slots: u32, max_per_pass: u32) -> Vec<ChunkSpan>
         start += len;
     }
     out
+}
+
+/// TP2 2×16K `L0..L19` Layer-Major Prefill eligibility gate (`#447`):
+/// ensures 2-chunk encoder pairing activates ONLY on `world_size == 2`, with `chunk0` dropping
+/// completely before layer 20 (`chunk0_len + CED_L20_TAIL <= total_tokens`) and transient SP
+/// checkpoint RAM (`321 MiB`) fitting strictly above `min_free_mib + 512`.
+#[total]
+pub fn tp2_layer_major_eligible(
+    world_size: u32,
+    chunk0_len: u32,
+    chunk1_len: u32,
+    total_tokens: u32,
+    free_mib: u32,
+    min_free_mib: u32,
+) -> bool
+    requires no_overflow_tok { chunk0_len + 2541 < 2 ^ 32 }
+    requires no_overflow_ram { min_free_mib + 833 < 2 ^ 32 }
+    ensures only_tp2 { result ≡ true → world_size ≡ 2 }
+    ensures chunk0_drops_at_l20 { result ≡ true → chunk0_len + 2541 ≤ total_tokens }
+    ensures ram_safe { result ≡ true → min_free_mib + 833 ≤ free_mib }
+{
+    world_size == 2
+        && chunk0_len >= 8192
+        && chunk1_len >= 8192
+        && chunk0_len % 2 == 0
+        && chunk1_len % 2 == 0
+        && chunk0_len + 2541 <= total_tokens
+        && min_free_mib + 833 <= free_mib
+}
+
+/// Single-stream `5 -> 7 -> 8` (`1 + 8 = 9 == Slots::UNSURE`) streak-promoted draft depth (`#461`):
+/// unlocks `K = 8` on `C = 1` hot code/structured streaks (`streak >= 3`, zero extra KV slots)
+/// while keeping `C = 2` strictly `<= 7` and `C >= 3` strictly `<= 5` (`<= 48` fast-graph rows).
+#[total]
+pub fn c1_streak_draft_depth(active_reqs: u32, streak: u32, max_k: u32) -> u32
+    ensures bounded_max { result ≤ max_k }
+    ensures c1_unsure_fit { active_reqs ≡ 1 → result + 1 ≤ 9 }
+    ensures c2_capped { active_reqs ≡ 2 → result ≤ 7 }
+    ensures high_batch_capped { 2 < active_reqs → result ≤ 5 }
+{
+    if active_reqs == 0 || max_k == 0 {
+        return 0;
+    }
+    let target = if active_reqs == 1 && streak >= 3 {
+        MAX_SPEC_K
+    } else if active_reqs <= MAX_LONG_REQUESTS && streak >= LONG_PROMOTE_STREAK {
+        LONG_DRAFT_DEPTH
+    } else {
+        USUAL_DRAFT_DEPTH
+    };
+    if target < max_k { target } else { max_k }
 }
