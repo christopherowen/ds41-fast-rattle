@@ -104,9 +104,20 @@ pub struct PrefillRoutes {
 }
 
 impl PrefillRoutes {
-    /// Put likely misses first, keeping disk order within each group. No ID is
-    /// removed until the actual route is known, even if the guess is empty.
+    /// Put likely misses first. DS41_TP2_GUESS_ORDER=confidence prioritizes
+    /// frequently sampled experts before exact routing can prune the queue.
+    /// No ID is removed until the actual route is known, even for an empty guess.
     pub fn sampled(cold: &mut [u32], ids: &[u32], threshold: usize) -> Self {
+        let order = std::env::var("DS41_TP2_GUESS_ORDER").ok();
+        Self::sampled_with_order(cold, ids, threshold, order.as_deref())
+    }
+
+    fn sampled_with_order(
+        cold: &mut [u32],
+        ids: &[u32],
+        threshold: usize,
+        order: Option<&str>,
+    ) -> Self {
         let mut counts = [0usize; EXPERTS];
         if threshold == 0 || cold.iter().any(|&e| e as usize >= EXPERTS) {
             return Self::default();
@@ -117,7 +128,16 @@ impl PrefillRoutes {
             };
             *count += 1;
         }
-        cold.sort_by_key(|&e| counts[e as usize] < threshold);
+        if order.map(str::trim) == Some("confidence") {
+            // Keep ties and the entire below-threshold suffix in expert ID order.
+            cold.sort_unstable_by_key(|&e| {
+                let hits = counts[e as usize];
+                let priority = if hits >= threshold { hits } else { 0 };
+                (std::cmp::Reverse(priority), e)
+            });
+        } else {
+            cold.sort_by_key(|&e| counts[e as usize] < threshold);
+        }
         let prefix = cold.partition_point(|&e| counts[e as usize] >= threshold);
         Self {
             prefix: Some(prefix),
@@ -290,7 +310,7 @@ mod tests {
         let ids = [17, 63, 17, 383, 200, 383, 63, 1];
         for threshold in 1..=3 {
             let mut cold = plan;
-            let routes = PrefillRoutes::sampled(&mut cold, &ids, threshold);
+            let routes = PrefillRoutes::sampled_with_order(&mut cold, &ids, threshold, None);
             let prefix = routes.prefix.unwrap();
             assert_eq!(prefix, [4, 3, 0][threshold - 1]);
             assert!(cold[..prefix].is_sorted());
@@ -307,7 +327,7 @@ mod tests {
             // The exact route may arrive before, at, or after the boundary.
             for done in 0..=cold.len() {
                 let mut reordered = plan.to_vec();
-                let r = PrefillRoutes::sampled(&mut reordered, &ids, threshold);
+                let r = PrefillRoutes::sampled_with_order(&mut reordered, &ids, threshold, None);
                 assert_eq!(r.prune(&mut reordered, done), None);
                 r.publish(&[0, 63, 64, 92]);
                 r.prune(&mut reordered, done).unwrap();
@@ -319,6 +339,82 @@ mod tests {
                         expected as usize
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn confidence_prioritizes_only_the_predicted_prefix() {
+        let ids = [63, 383, 64, 383, 120, 64, 63, 383, 17, 64, 383, 17];
+        let plan = [0, 17, 63, 64, 87, 120, 383];
+        for order in [None, Some(""), Some("unknown")] {
+            let mut cold = plan;
+            let routes = PrefillRoutes::sampled_with_order(&mut cold, &ids, 2, order);
+            assert_eq!(routes.prefix, Some(4));
+            assert_eq!(cold, [17, 63, 64, 383, 0, 87, 120]);
+        }
+        let mut cold = plan;
+        cold.reverse();
+        let order = Some("confidence");
+        let routes = PrefillRoutes::sampled_with_order(&mut cold, &ids, 2, order);
+        assert_eq!(routes.prefix, Some(4));
+        assert_eq!(cold, [383, 64, 17, 63, 0, 87, 120]);
+        assert_eq!(routes.batch_size(0, 2), 2);
+        assert_eq!(routes.batch_size(3, 12), 1);
+        assert_eq!(routes.batch_size(4, 12), 12);
+        for (sample, threshold) in [(&ids[..], 0), (&[383, 384][..], 1)] {
+            let mut cold = plan;
+            let routes = PrefillRoutes::sampled_with_order(&mut cold, sample, threshold, order);
+            assert_eq!(routes.prefix, None);
+            assert_eq!(cold, plan);
+        }
+    }
+
+    #[test]
+    fn confidence_batches_preserve_filled_slots_and_all_exact_misses() {
+        let plan: Vec<u32> = (0..EXPERTS as u32).filter(|e| e % 3 != 1).collect();
+        let ids: Vec<u32> = plan
+            .iter()
+            .flat_map(|&e| (0..e % 7).map(move |_| e))
+            .collect();
+        let active: Vec<u32> = (0..EXPERTS as u32).rev().step_by(3).collect();
+        for batch in [1, 12, 32] {
+            // Simulate publication at each possible submission boundary, including
+            // after a timeout has already allowed reads from the suffix.
+            let mut issued = Vec::new();
+            loop {
+                let mut cold = plan.clone();
+                let routes =
+                    PrefillRoutes::sampled_with_order(&mut cold, &ids, 3, Some("confidence"));
+                let mut bank = issued.clone();
+                let publish_at = bank.len();
+                let next = (publish_at + routes.batch_size(publish_at, batch)).min(cold.len());
+                issued.extend_from_slice(&cold[publish_at..next]);
+                routes.publish(&active);
+                let skipped = routes.prune(&mut cold, publish_at).unwrap();
+                assert_eq!(skipped + cold.len(), plan.len());
+                assert_eq!(bank, cold[..publish_at]);
+                for chunk in cold[publish_at..].chunks(batch) {
+                    bank.extend_from_slice(chunk);
+                }
+                // Both staging and promotion resolve the bank by expert ID.
+                let mut pos = [usize::MAX; EXPERTS];
+                for (slot, &e) in cold.iter().enumerate() {
+                    assert_eq!(pos[e as usize], usize::MAX);
+                    pos[e as usize] = slot;
+                }
+                for &e in &plan {
+                    let slot = pos[e as usize];
+                    if active.contains(&e) {
+                        assert_eq!(bank.get(slot), Some(&e));
+                    } else {
+                        assert!(slot < publish_at || slot == usize::MAX);
+                    }
+                }
+                if publish_at == plan.len() {
+                    break;
+                }
+                assert!(next > publish_at);
             }
         }
     }
