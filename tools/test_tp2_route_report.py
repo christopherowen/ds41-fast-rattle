@@ -7,7 +7,8 @@ from random import Random
 from struct import pack
 import unittest
 
-from tp2_route_report import Frame, Layer, analyze, boundary, parse, report, room, simulate
+from tp2_quick_report import manifest
+from tp2_route_report import Frame, Layer, analyze, boundary, entry_costs, parse, quick_groups, quick_report, report, room, simulate
 
 
 def mask(ids):
@@ -33,6 +34,61 @@ def visit(index, residents, actives, cap=2, rows=1):
     x = Layer(cap, 100 if a & ~r else 0, r, a, a & ~r)
     hot = Layer(8, 0, 1, 1, 0)
     return Frame(index, rows, (x,) + (hot,)*39)
+
+
+class QuickTrace(unittest.TestCase):
+    def setUp(self):
+        self.cases = manifest(b"code|0,23\n" * 30)
+        self.frames = []
+        self.lines = ["TP2_STEP_CONFIG rank=0 input_fnv64=a7d3f35e2a20a0c5"]
+        index = 1
+        for name in [*self.cases, "golden_exact", "k0"]:
+            self.lines.append(f"[tp2_paging] pass#{index} rows=2 doorbell=0 loan=0")
+            steps = 64 if name in ("golden_exact", "k0") else 53
+            if name != "k0":
+                self.lines.append(f"BENCH_RESULT preset={name} world_size=2 concurrency=1 prefill_len=2 "
+                                  f"warmup_steps=0 spec_k=8 decode_steps={64 if steps == 64 else 159} "
+                                  f"verify_batches={steps} per_stream_tok_s=33 avg_hot_experts=40 "
+                                  f"avg_cold_experts=0 nvme_ms_mean=0 draft_ms_mean=6 tokens={[2]*160}")
+            self.frames.extend(visit(index + j + 1, (0, 1), (1,)) for j in range(steps))
+            index += 1 + steps
+        self.lines.extend(["SPEC_EXACT_VS_K0 PASS (65/65 tokens bit-exact)",
+                           "SPEEDBENCH_30_SUMMARY source=file prompts=30 spec_exact=PASS warmup_steps=0 decode_steps=159",
+                           f"TP2_ROUTE_TRACE rank=0 frames={len(self.frames)}"])
+
+    def test_complete_quick_excludes_both_golden_passes(self):
+        groups = quick_groups(self.frames, self.lines, self.cases)
+        self.assertEqual(list(groups), list(self.cases))
+        output = StringIO()
+        with redirect_stdout(output):
+            quick_report(groups)
+        self.assertIn("case=all steps=1590 cold=0 entry_absent=0", output.getvalue())
+
+    def test_trace_rejects_unmatched_log_or_truncated_sentinel(self):
+        text = "\n".join(self.lines)
+        for source, replacement in [
+            ("pass#1 ", "pass#2 "), ("rank=0", "rank=1"), ("frames=1718", "frames=1717"),
+            ("rows=2", "rows=3"), ("verify_batches=53", "verify_batches=52"),
+            ("avg_hot_experts=40", "avg_hot_experts=40.1"), ("avg_cold_experts=0", "avg_cold_experts=0.1"),
+            ("nvme_ms_mean=0", "nvme_ms_mean=0.01"), ("input_fnv64", "no_id"),
+        ]:
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                quick_groups(self.frames, text.replace(source, replacement, 1).splitlines(), self.cases)
+        with self.assertRaisesRegex(ValueError, "golden_k0"):
+            quick_groups(self.frames[:-1], text.replace("frames=1718", "frames=1717").splitlines(), self.cases)
+        self.frames[-1] = self.frames[-1]._replace(rows=2)
+        with self.assertRaisesRegex(ValueError, "golden K0"):
+            quick_groups(self.frames, self.lines, self.cases)
+
+    def test_first_absences_exclude_evicted_entry_residents_and_repeated_misses(self):
+        cases = {"a": [visit(1, (0, 1), (2,)), visit(2, (0, 2), (1,)), visit(3, (0, 1), (2,))],
+                 "b": [visit(5, (2, 3), (3,))]}
+        stats = dict(entry_costs(cases))
+        self.assertEqual([stats["a"][k] for k in ("cold", "entry_absent", "other", "single_us")], [3, 1, 2, 300])
+        self.assertEqual((stats["b"]["new_min"], stats["b"]["new_used_min"]), (1, 1))
+        cases["a"][1] = visit(2, (2, 3), (1,))
+        with self.assertRaisesRegex(ValueError, "discontinuous admission"):
+            list(entry_costs(cases))
 
 
 def optimum(initial, cap, demands):

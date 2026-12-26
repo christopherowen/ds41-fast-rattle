@@ -13,10 +13,17 @@ admission, equal expert sizes and the entire current set pinned. LRU breaks
 recency ties by evicting the lower expert ID first. Extra slots start empty.
 Recorded NVMe time is a proxy and can overlap other work. No policy here
 predicts wall time, changed routing or a throughput gain.
+
+Use --quick IDS RANK0_LOG for a matched, cold-start Quick30 run. This
+validates the trace against each case and excludes both golden passes
+before scoring. A case must have one visible prefill and continuous
+decode coverage across all layers, without overflow or external additions.
 """
 import argparse
 from collections import Counter, OrderedDict, defaultdict
+import math
 from pathlib import Path
+import re
 from struct import Struct
 from typing import NamedTuple
 
@@ -225,6 +232,121 @@ def room(s):
     return s["modeled"] - s["min0"]
 
 
+def quick_groups(frames, lines, cases):
+    """Match one complete rank-0 trace, including the two non-timed sentinel passes."""
+    from tp2_quick_report import read_run
+
+    def fields(line):
+        return dict(word.split("=", 1) for word in line.split() if "=" in word)
+
+    configs = [fields(line) for line in lines if "TP2_STEP_CONFIG " in line]
+    counts = [fields(line) for line in lines if "TP2_ROUTE_TRACE " in line and "frames=" in line]
+    if len(configs) != 1 or configs[0].get("rank") != "0" or not configs[0].get("input_fnv64"):
+        raise ValueError("need one fingerprinted rank-0 configuration")
+    if len(counts) != 1 or counts[0].get("rank") != "0" or int(counts[0]["frames"]) != len(frames):
+        raise ValueError("rank-0 route footer does not match trace")
+    records = read_run(lines, cases)
+    markers = [(int(hit[1]), int(hit[2])) for line in lines
+               if (hit := re.search(r"\[tp2_paging\] pass#(\d+) rows=(\d+) doorbell=0\b", line))]
+    golden = [fields(line) for line in lines if "BENCH_RESULT " in line and "preset=golden_exact " in line]
+    if (len(markers) != len(records) + 2 or len(golden) != 1 or int(golden[0]["decode_steps"]) != 64
+            or not 1 <= int(golden[0]["verify_batches"]) <= 64):
+        raise ValueError("expected one prefill per prompt and two golden prefills")
+
+    cursor = scan = 0
+
+    def take(i, name, width, steps, values):
+        nonlocal cursor, scan
+        if markers[i] != (cursor + 1, width):
+            raise ValueError(f"{name}: missing or unexpected prefill at pass {cursor + 1}")
+        cursor += 1
+        group = frames[scan:scan + steps]
+        if len(group) != steps or any(f.index != cursor + j + 1 for j, f in enumerate(group)):
+            raise ValueError(f"{name}: verify passes are missing or out of order")
+        scan += steps
+        cursor += steps
+        if values is None:
+            if any(f.rows != 1 for f in group):
+                raise ValueError("golden K0 pass has more than one row")
+        elif steps:
+            cold = hot = us = 0
+            for frame in group:
+                for state in frame.layers:
+                    n = state.cold.bit_count()
+                    cold += n
+                    hot += state.active.bit_count() - n
+                    us += state.nvme_us
+            for key, total, tol in (("avg_hot_experts", hot, 0.05001), ("avg_cold_experts", cold, 0.05001),
+                                    ("nvme_ms_mean", us / 1000, 0.00501)):
+                if not math.isclose(total / steps, float(values[key]), abs_tol=tol, rel_tol=0):
+                    raise ValueError(f"{name}: trace {key} disagrees with rank-0 log")
+        return group
+
+    groups = {}
+    for i, (name, data) in enumerate(records.items()):
+        groups[name] = take(i, name, len(cases[name][1]), data["steps"], data)
+    sentinel = golden[0]
+    width = int(sentinel["prefill_len"])
+    take(len(records), "golden_spec", width, int(sentinel["verify_batches"]), sentinel)
+    take(len(records) + 1, "golden_k0", width, 64, None)
+    if scan != len(frames):
+        raise ValueError("extra passes after golden K0")
+    return groups
+
+
+def entry_costs(groups):
+    """One miss per used ID absent at entry is unavoidable for a demand-only cache.
+
+    The final frame records pre-admission residents. The union with its active
+    experts bounds the post-admission set from above, so additions beyond that
+    union are a lower bound on new residents between two measured cases.
+    """
+    previous = None
+    for name, group in groups.items():
+        stats = Counter(steps=len(group))
+        if not group:
+            previous = None
+            yield name, stats
+            continue
+        for layer, first in enumerate(group[0].layers):
+            seen = 0
+            for j, frame in enumerate(group):
+                state = frame.layers[layer]
+                if state.active.bit_count() > state.cap or (j and boundary(group[j-1], frame, layer)):
+                    raise ValueError(f"{name}: discontinuous admission at pass {frame.index} layer {layer}")
+                seen |= state.active
+                misses = state.cold.bit_count()
+                stats["cold"] += misses
+                stats["proxy_us"] += state.nvme_us
+                if misses:
+                    stats["cold_layers"] += 1
+                    if misses == 1:
+                        stats["single_layers"] += 1
+                        stats["single_us"] += state.nvme_us
+                if j < 5:
+                    stats["first_five"] += misses
+            stats["entry_absent"] += (seen & ~first.resident).bit_count()
+            if previous is not None:
+                last = previous.layers[layer]
+                new = first.resident & ~(last.resident | last.active)
+                stats["new_min"] += new.bit_count()
+                stats["new_used_min"] += (seen & new).bit_count()
+        stats["other"] = stats["cold"] - stats["entry_absent"]
+        previous = group[-1]
+        yield name, stats
+
+
+def quick_report(groups):
+    results = list(entry_costs(groups))
+    total = sum((stats for _, stats in results), Counter())
+    print("Timed Quick prompts only. new_min and new_used_min bound additions between cases from below.")
+    for name, s in results + [("all", total)]:
+        print(f"case={name} steps={s['steps']} cold={s['cold']} entry_absent={s['entry_absent']} "
+              f"other={s['other']} first_five={s['first_five']} new_min={s['new_min']} "
+              f"new_used_min={s['new_used_min']} single_layers={s['single_layers']}/{s['cold_layers']} "
+              f"single_ms={s['single_us']/1000:.3f} proxy_ms={s['proxy_us']/1000:.3f}")
+
+
 def report(frames):
     total, layers, by_rows = analyze(frames)
     print(f"passes={total['passes']} rows={total['rows']} layer_visits={total['visits']} "
@@ -263,9 +385,18 @@ def report(frames):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("trace", type=Path, help="one complete rank-local binary trace")
+    parser.add_argument("--quick", nargs=2, type=Path, metavar=("IDS", "RANK0_LOG"),
+                        help="check Quick30 case boundaries and exclude golden checks")
     args = parser.parse_args()
     try:
         with args.trace.open("rb") as stream:
-            report(parse(stream))
-    except (OSError, ValueError) as error:
+            frames = parse(stream)
+        if args.quick:
+            from tp2_quick_report import IDS_SHA, manifest, verified
+            ids, log = args.quick
+            groups = quick_groups(frames, log.read_text().splitlines(), manifest(verified(ids, IDS_SHA)))
+            quick_report(groups)
+            frames = [frame for group in groups.values() for frame in group]
+        report(frames)
+    except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
