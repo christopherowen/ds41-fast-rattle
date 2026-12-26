@@ -1658,10 +1658,15 @@ mod tests {
         }
 
         // 5. Verify zero-extra-VRAM `rows.next` (`d_h4_b`) arena layout for in-place `p21b` Full-SP
-        //    (`attended` + `made` + `split_weights`) and 3-stage TMA `sum_kept` (`6.0 MiB` scratch).
+        //    (`attended` + `made` + `split_weights`), 2-half Ping-Pong coexistence inside `rows.next`
+        //    and `self.found`, 3-stage TMA `sum_kept` (`6.0 MiB` scratch), and TP2 CED upper layers (`L20..L37`).
         const SPLIT_U16: usize = 24 * 4 * HIDDEN * 3;
         const SUM_KEPT_BYTES: usize = 48 * 16_384 * 8;
         const SHARED_JOINED: usize = 32_768;
+        const SHARED_QUERIES: usize = SHARED_JOINED + 4096;
+        const HEADS_ROW: usize = 64 * 512;
+        const KEYS: usize = 528;
+        const TOP: usize = 512;
         for (w, m) in [(2usize, 1024usize), (2, 16_384), (3, 1536), (4, 2048), (4, 16_384)] {
             let most = (m + 3).next_multiple_of(4);
             let next_len = (most + 8) * 4 * HIDDEN;
@@ -1669,6 +1674,33 @@ mod tests {
             assert!(2 * own_elems + SPLIT_U16 <= next_len, "w={w} m={m} rows.next arena overflow");
             assert!((own_elems * 2).is_multiple_of(16), "attended/made/split 16B alignment");
             assert!(SUM_KEPT_BYTES <= most * SHARED_JOINED, "w={w} m={m} sum_kept scratch exceeds SHARED_JOINED");
+            if m.is_multiple_of(2 * w) {
+                let b_own_len = m / (2 * w);
+                let b_own_elems = b_own_len * HIDDEN;
+                assert_eq!(4 * b_own_elems, 2 * own_elems);
+                assert!(4 * b_own_elems + SPLIT_U16 <= next_len);
+                assert_eq!(2 * b_own_len * TOP, (m / w) * TOP);
+            }
         }
+        // TP2 CED-trimmed upper layers (`L20..L36`, including all 5 chooser layers): contiguous key/output gather + `sum_kept` scratch.
+        // (`L37` has `kept = 255` -> `last_kept = 127 < MAPPED = 128`, cleanly gated out by `can_run_sp_ced_to_output`.)
+        let most = 16_384usize;
+        for l in 20..=36usize {
+            let rows = 1 + 127 * (40 - l);
+            let kept = 1 + 127 * (39 - l);
+            let drop = rows - kept;
+            assert_eq!(drop, 127);
+            let kept_each = (kept.div_ceil(2) + 1) & !1;
+            let last_kept = kept - kept_each;
+            assert!(last_kept >= 128, "L{l} last_kept={last_kept} < MAPPED");
+            let here_each = kept_each + drop;
+            let keys_start = (kept_each * 2 * HEADS_ROW).next_multiple_of(256);
+            assert!(keys_start + 2 * here_each * KEYS <= most * SHARED_QUERIES);
+            let gathered_end = 2 * kept_each * HIDDEN * 2;
+            assert!(gathered_end.next_multiple_of(256) + SUM_KEPT_BYTES <= most * SHARED_JOINED);
+            assert_eq!(here_each + last_kept, rows);
+            assert_eq!(kept_each + last_kept, kept);
+        }
+        assert_eq!((1 + 127 * 2) - (((1 + 127 * 2usize).div_ceil(2) + 1) & !1), 127);
     }
 }
