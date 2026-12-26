@@ -649,15 +649,34 @@ impl OcoDepthCalibrator {
     }
 }
 
+/// Calibrated single-stream (`C=1`) verify latency in microseconds (integer math, zero floats)
+/// anchored to measured GB10 silicon (`TP2`: `39.0 ms` base + `2.0 ms/row` hot, `~16 ms` NVMe
+/// at `p_cold = 0.10` -> `+3.8 ms/row`; `p_cold` clamped `<= 0.40` matching `ds41_tp3_cost_scale.hpp`).
+/// Used by `select_stream_prices_k` and lockstep renewal-rate tracking so `C=1` Dinkelbach
+/// pruning reflects real marginal row cost instead of multi-stream worst-case cold penalties.
+#[inline]
+pub const fn stream_verify_step_us(world: WorldSize, k: usize, p_cold_q16: u32) -> u64 {
+    // Cap cold rate at 0.40 (26_214 / 65_536) to avoid pathological early-warmup spikes.
+    let pc = if p_cold_q16 > 26_214 { 26_214 } else { p_cold_q16 } as u64;
+    let q16 = Q16_ONE as u64;
+    let (base_us, row_us) = match world {
+        WorldSize::One => (75_000 + (pc * 160_000) / q16, 4_500 + (pc * 36_000) / q16),
+        WorldSize::Two => (39_000 + (pc * 80_000) / q16, 2_000 + (pc * 18_000) / q16),
+        WorldSize::Three | WorldSize::Four => (21_000 + (pc * 20_000) / q16, 1_900 + (pc * 5_000) / q16),
+    };
+    base_us + (k as u64) * row_us
+}
+
 /// Pure-integer Dinkelbach renewal-priced linear cutoff for `C=1, T=0` (`DS41_STREAM_PRICES=1`):
 /// selects `k_star in 0..=q_confs_q16.len()` maximizing `E[emit(k)] - lambda * T_ver(1 + k, p_cold)`
-/// using calibrated per-depth probabilities `q_confs_q16` and the lockstep verify physics curve.
-/// On zero-miss steps (`+1.8 ms/row`), keeps profitable depth-4/5 drafts down to `S_5 >= 0.08`;
-/// on cold steps (`+5..6 ms/row`), prunes aggressively to avoid wasted NVMe reads.
+/// using OCO-calibrated per-depth `Drafts::sure` probabilities `q_confs_q16` and the calibrated
+/// single-stream silicon curve (`stream_verify_step_us`).
+/// On hot steps (`+2.0 ms/row`), keeps profitable depth-4/5 drafts down to `S_5 >= 0.09`;
+/// on cold steps (`+3.8..6.5 ms/row`), prunes dead tails cleanly without collapsing `C=1` to `K=1..2`.
 /// Mirrors `tp_exec/src/lib.rt::stream_prices_clamp_k` (`result <= q_confs_q16.len()`).
 pub fn select_stream_prices_k(
     q_confs_q16: &[u32],
-    dk_cfg: &DynamicKConfig,
+    world: WorldSize,
     p_cold_q16: u32,
     renewal_tps_x1000: u64,
 ) -> usize {
@@ -680,7 +699,7 @@ pub fn select_stream_prices_k(
             reach_q16 = (reach_q16 * q_confs_q16[k - 1] as u64) / Q16_ONE as u64;
             emit_q16 += reach_q16;
         }
-        let ver_us = estimate_verify_step_us(k, 0, dk_cfg, p_cold_q16) as i128;
+        let ver_us = stream_verify_step_us(world, k, p_cold_q16) as i128;
         // Scale by 10^9 so both terms are exact integer units of (Q16 * 10^-9 tokens):
         //   E_q16 * 10^9 - (lambda_mtps * ver_us * Q16)
         // since (millitokens/s) * (us) = 10^-3 * 10^-6 = 10^-9 tokens!
@@ -1446,15 +1465,30 @@ mod tests {
 
     #[test]
     fn stream_prices_and_oco_adapt_hot_vs_cold_and_regime_shifts() {
-        let dk_cfg = DynamicKConfig::for_world(WorldSize::Two);
-        // Moderate prose probabilities `[0.65; 5]`: S_4 = 0.178, S_5 = 0.116 (< 0.25 hard tau!).
-        // On hot step (p_cold = 0%), stream_prices keeps more depth than on cold step (p_cold = 25%).
-        let prose_qs = [42_598u32; 5];
-        let k_hot = select_stream_prices_k(&prose_qs, &dk_cfg, 0, 45_000);
-        let k_cold = select_stream_prices_k(&prose_qs, &dk_cfg, 16_384, 45_000);
-        assert!(k_hot >= 4, "hot zero-miss step should keep profitable depth >= 4, got {k_hot}");
-        assert!(k_cold <= k_hot, "cold step k={k_cold} must be <= hot step k={k_hot}");
-        assert!(k_hot <= prose_qs.len() && k_cold <= prose_qs.len());
+        // Calibrated GB10 TP2 curve: hot K=0=39.0ms, K=5=49.0ms (+2.0ms/row); 10% cold -> +3.8ms/row.
+        assert_eq!(stream_verify_step_us(WorldSize::Two, 0, 0), 39_000);
+        assert_eq!(stream_verify_step_us(WorldSize::Two, 5, 0), 49_000);
+        assert!(stream_verify_step_us(WorldSize::Two, 5, 6_554) > stream_verify_step_us(WorldSize::Two, 5, 0));
+
+        // Moderate prose confidences `[0.72; 5]` at typical 10% cold (6_554 Q16) MUST NOT collapse
+        // to K=1..2: keeps full depth 5 at 0..10% cold and >= 3 even at 25% cold!
+        let prose_med = [47_186u32; 5]; // 0.72
+        let k_hot = select_stream_prices_k(&prose_med, WorldSize::Two, 0, 42_000);
+        let k_warm = select_stream_prices_k(&prose_med, WorldSize::Two, 6_554, 42_000);
+        let k_cold = select_stream_prices_k(&prose_med, WorldSize::Two, 16_384, 42_000);
+        assert_eq!(k_hot, 5, "hot zero-miss prose should keep full K=5, got {k_hot}");
+        assert_eq!(k_warm, 5, "10% cold prose should keep K=5 (never over-prune to 1..2), got {k_warm}");
+        assert!(k_cold >= 3 && k_cold <= k_hot, "25% cold prose should trim gracefully to 3..=5, got {k_cold}");
+
+        // Truly dead tail `[0.88, 0.80, 0.72, 0.55, 0.20]` trims depth 5 cleanly on warm/cold steps.
+        let dead_tail = [57_672u32, 52_429, 47_186, 36_045, 13_107];
+        let k_tail = select_stream_prices_k(&dead_tail, WorldSize::Two, 6_554, 42_000);
+        assert_eq!(k_tail, 4, "dead 0.20 tail should trim to 4 on warm step, got {k_tail}");
+
+        // Hard low-confidence step `[0.45; 5]` prunes dead tail without starving K=0/1.
+        let hard_step = [29_491u32; 5];
+        let k_hard = select_stream_prices_k(&hard_step, WorldSize::Two, 16_384, 42_000);
+        assert!(k_hard <= 2, "hard cold step should prune dead tail <= 2, got {k_hard}");
 
         // OCO calibrator lowers over-confident estimates after repeated misses & stays bounded.
         let mut oco = OcoDepthCalibrator::new();
