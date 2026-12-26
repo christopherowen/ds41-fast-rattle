@@ -20,6 +20,7 @@ use crate::pictures::PATCH;
 use crate::tiles::Tile;
 use std::path::Path;
 
+#[path = "weights/compact.rs"]
 mod compact;
 pub use crate::embed::Embedding;
 

@@ -11,7 +11,9 @@ use crate::sha256::Sha256;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::FileExt;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -236,8 +238,11 @@ pub struct Pack {
 
 /// Opens the file so that reads go past the system's cache, or as usual if the disk can't do that.
 fn open(path: &Path) -> std::io::Result<File> {
-    let direct = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT).open(path);
-    direct.or_else(|_| File::open(path))
+    #[cfg(target_os = "linux")]
+    if let Ok(file) = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT).open(path) {
+        return Ok(file);
+    }
+    File::open(path)
 }
 
 /// Room for `len` bytes that starts at a multiple of `ALIGNED`.
@@ -1416,6 +1421,7 @@ impl Pack {
             entries[next..].iter().try_for_each(|entry| Sum::new(entry).end().map(drop))?;
         }
         // SAFETY: the file is open, and this only says that its pages needn't stay in memory.
+        #[cfg(target_os = "linux")]
         unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         device.settle()?;
         let names = by_name(entries)?;
