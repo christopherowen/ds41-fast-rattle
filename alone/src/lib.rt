@@ -27,7 +27,7 @@ const USUAL: u32 = 5;
 /// How many outcomes are remembered: `CensoredSurvivalWindow::kCap`.
 const OUTCOMES: usize = 16;
 /// `TreeCostV2Config`: what a pass takes with 0 to 8 drafts, in microseconds.
-const PRICES: [u32; 9] = [21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
+const PRICES: &[u32; 9] = &[21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
 /// 0.8: how likely the drafter's tokens are right before there are any.
 const DRAFTED: u32 = 858_993_459;
 /// `DualConfCutoffConfig`: the drafts end where all of them are right with a chance below 0.2 and the model gives the

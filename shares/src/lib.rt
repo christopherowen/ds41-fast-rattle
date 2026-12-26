@@ -27,7 +27,7 @@ pub const ROWS: u32 = 192;
 const FIXED: u32 = 8_388_608;
 
 /// `CostTable::ms`: tenths of a millisecond for 1, 8, 9, 16, 17, 24, 32, 48 and 64 rows, for 2, 4, 8 and 16 slots.
-const PRICES: [u32; 36] = [
+const PRICES: &[u32; 36] = &[
     194, 367, 401, 538, 582, 704, 843, 1029, 1203,
     212, 400, 447, 608, 655, 785, 882, 1051, 1225,
     286, 442, 487, 650, 693, 837, 980, 1149, 1323,

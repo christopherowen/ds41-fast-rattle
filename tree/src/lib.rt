@@ -26,7 +26,7 @@ pub const DRAFTS: usize = 8;
 /// A pass with a branch has at most 8 rows, and one is the last token's: `kMaxTreeK`.
 const DEEPEST: usize = 7;
 /// `kDefaultStepMs`: what a pass takes with 0 to 8 drafts, in microseconds.
-const PRICES: [u32; 9] = [21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
+const PRICES: &[u32; 9] = &[21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
 /// `kDefaultSiblingMs`: what the row of a branch takes.
 const BRANCH: u32 = 1_780;
 

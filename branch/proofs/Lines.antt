@@ -67,9 +67,9 @@ price-few (suc (suc (suc (suc (suc (suc (suc zero))))))) = omega only
 price-few (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) = omega only
 price-few (suc (suc (suc (suc (suc (suc (suc (suc (suc _))))))))) = omega only
 
-pub found-shared : (at : ℕ) {one : ℕ} → get_elem? SHARED-value at ≡ Some one → get_or shared at 0 ≡ one
+pub found-shared : (at : ℕ) {one : ℕ} → get_elem? SHARED-value.now at ≡ Some one → get_or shared at 0 ≡ one
 unfolding shared
-found-shared at found = chance-found SHARED-value at found
+found-shared at found = chance-found SHARED-value.now at found
 
 pub line-costs : (drafted : Drafted) (routes : Routes) (extra depth : ℕ) {known-now spread-now : ℕ} → depth ≤ 7
     → extra ≤ 1000000 → known-now ≡ known (line_rows drafted depth)

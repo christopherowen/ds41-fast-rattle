@@ -68,13 +68,13 @@ kind-there (one ∷ rest) first zero all is = grind only (all, is)
 kind-there (one ∷ rest) first (suc at) {one = found} all is =
     kind-there rest (suc first) at {one = found} (grind only (all)) is ∙ ap kind (omega only)
 
-ascii-kinds : kinds-from kinds-ASCII-value 0 ≡ true
+ascii-kinds : kinds-from kinds-ASCII-value.now 0 ≡ true
 unfolding kinds-from kind in_runs runs
 ascii-kinds = refl
 
 pub kinds-kind_of-returns-then-c-len : goal.kinds-kind_of-returns-then-c-len-goal
 kinds-kind_of-returns-then-c-len it =
-    kind-there kinds-ASCII-value 0 it.args.c {one = it.element-value.value} ascii-kinds it.element-value.is
+    kind-there kinds-ASCII-value.now 0 it.args.c {one = it.element-value.value} ascii-kinds it.element-value.is
       ∙ ap kind {x = 0 + it.args.c} {y = it.args.c} (omega only)
 
 pub kinds-kind_of-in_bounds-value-2 : goal.kinds-kind_of-in_bounds-value-2-goal
@@ -100,9 +100,9 @@ kinds-kind_of-loop-high-preserved it =
     let value : get_elem? runs it.middle.result ≡ Some it.element-value.value = it.element-value.is in
     let middle = it.middle.is in
     let test = it.loop-high-test.is in
-    elim it.if-c.branch [
-      | inl way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-c.is, value, after)
-      | inr way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-c.is, value, before)
+    elim it.if-KINDS-c.branch [
+      | inl way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-KINDS-c.is, value, after)
+      | inr way ↦ grind only (order, bound, middle, test, way.high-is, way.low-is, way.if-KINDS-c.is, value, before)
     ]
 
 -- What is found if the run at `low` begins at `c` or before it, and the next one after it.

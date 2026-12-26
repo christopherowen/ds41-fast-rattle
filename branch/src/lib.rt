@@ -38,7 +38,7 @@ const BRANCH: u32 = 1_780;
 const AFTER: u32 = 1_890;
 /// `union_size`: the time that the experts of one to eight rows take in the prices, in parts of a million of a
 /// microsecond, and a quarter of it.
-const SHARED: [u64; 8] = [
+const SHARED: &[u64; 8] = &[
     1_129_634_812, 1_917_056_725, 2_564_492_520, 3_141_935_256, 3_666_883_198, 4_104_339_816, 4_541_796_434,
     4_979_253_052,
 ];

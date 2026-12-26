@@ -30,9 +30,9 @@ or-found [] _ never = absurd (grind only never)
 or-found (_ ∷ _) zero found = grind only found
 or-found (_ ∷ rest) (suc at) found = or-found rest at found
 
-found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value at ≡ Some one → get_or prices at 0 ≡ one
+found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value.now at ≡ Some one → get_or prices at 0 ≡ one
 unfolding prices
-found-price at found = or-found PRICES-value at found
+found-price at found = or-found PRICES-value.now at found
 
 pub forward-returns-clause-is : goal.forward-returns-clause-is-goal
 forward-returns-clause-is it =

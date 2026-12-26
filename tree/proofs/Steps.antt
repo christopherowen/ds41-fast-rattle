@@ -24,9 +24,9 @@ or-found [] _ never = absurd (grind only never)
 or-found (_ ∷ _) zero found = grind only found
 or-found (_ ∷ rest) (suc at) found = or-found rest at found
 
-pub found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value at ≡ Some one → get_or prices at 0 ≡ one
+pub found-price : (at : ℕ) {one : ℕ} → get_elem? PRICES-value.now at ≡ Some one → get_or prices at 0 ≡ one
 unfolding prices
-found-price at found = or-found PRICES-value at found
+found-price at found = or-found PRICES-value.now at found
 
 -- The part of a chance that a number of a list is.
 pub part-of : (list : List ℕ) (at : ℕ) {result now old value : ℕ} → result ≡ now * value / 1073741824 → now ≡ old

@@ -22,11 +22,11 @@ pub const SURE: u32 = 1_073_741_824;
 const PLACES: usize = 4;
 /// What is added by the place's distance from the first one: 0.07 for the drafter's own token and 0.14 for another one,
 /// times 1, 0.82, 0.65 and 0.5.
-const OWN: [u32; 4] = [75_161_928, 61_632_781, 48_855_253, 37_580_964];
-const OTHER: [u32; 4] = [150_323_855, 123_265_561, 97_710_506, 75_161_928];
+const OWN: &[u32; 4] = &[75_161_928, 61_632_781, 48_855_253, 37_580_964];
+const OTHER: &[u32; 4] = &[150_323_855, 123_265_561, 97_710_506, 75_161_928];
 /// No more than this is reached so: 0.34 and 0.28, and 0.14 times the same.
-const SECOND: [u32; 4] = [515_396_076, 488_337_782, 462_782_726, 440_234_148];
-const THIRD: [u32; 4] = [450_971_566, 423_913_272, 398_358_217, 375_809_638];
+const SECOND: &[u32; 4] = &[515_396_076, 488_337_782, 462_782_726, 440_234_148];
+const THIRD: &[u32; 4] = &[450_971_566, 423_913_272, 398_358_217, 375_809_638];
 /// A chance of the drafter's own token isn't raised above 0.94, or 0.9 if the chances aren't those of the draw itself.
 const DRAWN: u32 = 1_009_317_315;
 const GUESSED: u32 = 966_367_642;
