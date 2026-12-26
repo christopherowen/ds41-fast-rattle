@@ -111,6 +111,18 @@ rule, and the mover refuses the old bands. On 24 December:
 | ds41-fast | 19,398 | 453,640 | 0 |
 | The old exam's bands | 18 | 212 | 24 |
 
+And on 26 December, against v0.19.0 and with more kinds of passes:
+
+| Recording | Operations of each rank | Reads that were checked | Too early |
+| :--- | ---: | ---: | ---: |
+| The mover, at a switch | 25,755 | 603,444 | 0 |
+| ds41-fast, at a switch | 25,039 | 585,440 | 0 |
+| The mover, in a ring of cables | 25,755 | 855,860 | 0 |
+| ds41-fast, in a ring of cables | 25,039 | 829,088 | 0 |
+
+Over cables there are more reads, since the kernels that add up for a partner read a slot too. The mover has a few
+passes that ds41-fast doesn't have, and the other way around.
+
 In a ring of cables all of this holds too. A rank's thread is only done with a band that goes in pairs once all four have
 begun it: the partner's numbers only go out when the opposite rank has said that it is ready. With the last rows, a rank
 raises the flags of the pieces that never come only when it has heard of all others. `slots.py` also finds out if the
@@ -118,9 +130,10 @@ kernels that add for a partner come too late, so that the ranks wait for each ot
 
 A kernel that waits sees a flag as raised if it has the operation's number or a higher one. `slots.py` also counts the
 waits that could see the number of the third operation after theirs, which would hide that a piece is missing. There are
-none among the 1,400,052 waits of 744 phases.
+none among the 1,400,052 waits of 744 phases of 24 December, nor among the 310,116 at a switch and 382,940 over cables
+that the mover had on 26 December.
 
-This holds for what was recorded, through a switch and over cables, with the same counts:
+This holds for what was recorded, through a switch and over cables:
 
 - decode passes of 1 to 192 rows: 1 to 5, 8, 9, 12, 16, 17, 24, 32, 33, 48, 49, 64, 65, 96, 128, 129, 192, and of 1 to 64
   slots;
