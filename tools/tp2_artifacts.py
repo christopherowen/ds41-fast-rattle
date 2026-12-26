@@ -17,6 +17,8 @@ DECLS = {
         "tp2-group4-ticket-unique", "tp2-group4-tail-disjoint",
         "tp2-pipe-hint-bounds", "tp2-pipe-hint-unique", "tp2-pipe-scale-offset", "tp2-pipe-cursor-disjoint",
         "tp2-strip-w13-load", "tp2-strip-w2-load", "tp2-wave-task-order",
+        "tp2-stride-up-uniform", "tp2-stride-down-uniform",
+        "tp2-stride-up-byte", "tp2-stride-down-byte", "tp2-stride-disjoint",
     ],
     "paging/proofs/Loan.antt": [
         "agreed-slot-reclaim", "agreed-slot-unique", "tp2-loan-stage-bounds",

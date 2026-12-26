@@ -231,6 +231,52 @@ fn plane_bases(w1: &[u128], w3: &[u128], w2: &[u128]) -> [u64; 3] {
     [w1.as_ptr() as u64, w3.as_ptr() as u64, w2.as_ptr() as u64]
 }
 
+// For <=8 rows the second half of BASES is free. Stage the byte pointers
+// alongside the three weight pointers, without resizing the shared array.
+const SCALE_START: usize = MAX_GROUPS / 2;
+const UP_STRIDE: usize = 2 + W13_BLKS / 4;
+const DOWN_STRIDE: usize = 2 + W2_BLKS / 4;
+const _: () = assert!(SCALE_START == 48 && UP_STRIDE == 42 && DOWN_STRIDE == 11);
+
+/// Only valid for matrices produced by the TP2 external compact encoder.
+/// A single wide row increases the length. Keep both up planes on the
+/// general reader when either has an escape. Down is independent.
+#[inline(always)]
+fn compact_bases(one: &[u8], three: &[u8], two: &[u8]) -> [u64; 3] {
+    let mut bases = [0; 3];
+    if one.len() == INNER_1152 * UP_STRIDE && three.len() == INNER_1152 * UP_STRIDE {
+        bases[0] = one.as_ptr() as u64;
+        bases[1] = three.as_ptr() as u64;
+    }
+    if two.len() == HIDDEN * DOWN_STRIDE {
+        bases[2] = two.as_ptr() as u64;
+    }
+    bases
+}
+
+#[inline(always)]
+fn compact_up(matrix: &[u8; INNER_1152 * UP_STRIDE], row: usize, quarter: usize, t: usize) -> [u32; 3] {
+    let at = row * UP_STRIDE;
+    let base = matrix[at + 1] as u32 * 0x0101_0101;
+    let first = at + 2 + quarter * W13_N + t;
+    let a = matrix[first] as u32;
+    let b = matrix[first + 4] as u32;
+    let c = if t < 2 { matrix[first + 8] as u32 } else { 0 };
+    [by_twos(base, a), by_twos(base, b), by_twos(base, c)]
+}
+
+#[inline(always)]
+fn compact_down(matrix: &[u8; HIDDEN * DOWN_STRIDE], row: usize, t: usize) -> [u32; 3] {
+    let at = row * DOWN_STRIDE;
+    // Preserve the marker in lanes 1..3 for expand_w2_scales, including base 255.
+    let last = if t == 0 {
+        matrix[at + 10] as u32
+    } else {
+        matrix[at + 1] as u32 + 1
+    };
+    [matrix[at + 2 + t] as u32, matrix[at + 6 + t] as u32, last]
+}
+
 // Emit the original table access unless the launch explicitly stages bases.
 macro_rules! strip_plane {
     ($table:ident, $eid:ident, $p0:ident, $plane:literal) => {
@@ -247,7 +293,7 @@ macro_rules! strip_plane {
 /// Fused single-launch direct-register streaming MoE (`W1 + W3 + SwiGLU + Quant + W2`) for TP2
 /// `inner = 1152`, `count <= 16` (`96` max pairs), PDL-chained, `2 CTAs/SM` (`96` CTAs on GB10).
 macro_rules! strip_launch {
-    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal, $unroll:literal $(, $bases:ident)?) => {
+    ($name:ident, $precleared:literal, $minimum:tt, $group4:literal, $unroll:literal $(, $bases:ident, $stride:literal)?) => {
 #[cuda_module]
 pub mod $name {
     use super::*;
@@ -330,7 +376,13 @@ pub mod $name {
                 unsafe {
                     // Empty ranges and experts outside this subset can have
                     // empty table entries during concurrent cold promotion.
-                    $($bases[r] = plane_bases(w1[eid as usize], w3[eid as usize], w2[eid as usize]);)?
+                    $(
+                        if $stride {
+                            assert!(p1 <= SCALE_START);
+                            $bases[SCALE_START + r] = compact_bases(s1[eid as usize], s3[eid as usize], s2[eid as usize]);
+                        }
+                        $bases[r] = plane_bases(w1[eid as usize], w3[eid as usize], w2[eid as usize]);
+                    )?
                     EXPERT_AT[r] = eid;
                     ROWS_AT[r] = (p1 - r).min(ROWS_ALL) as u8;
                     STARTS_BM[r >> 5].fetch_or(1u32 << (r & 31), Relaxed);
@@ -404,6 +456,19 @@ pub mod $name {
                     w3_c[j] = load_16_past_l1(&w3_mat[w3_base + 4 * j + t], first);
                 });
                 // Issue both weight quarters before chasing the scale row offsets.
+                $(
+                    if $stride {
+                        // SAFETY: the group owner checked both lengths before
+                        // the CTA barrier. Nonzero bases are a matched pair.
+                        let at = unsafe { $bases[SCALE_START + p0][0] };
+                        if at != 0 {
+                            let other = unsafe { $bases[SCALE_START + p0][1] };
+                            *s1_out = compact_up(unsafe { &*(at as *const _) }, row, q0, t);
+                            *s3_out = compact_up(unsafe { &*(other as *const _) }, row, q1, t);
+                            return;
+                        }
+                    }
+                )?
                 let p1_sc = Packed::begin(s1[eid], array_of(o1, eid), row);
                 let p3_sc = Packed::begin(s3[eid], array_of(o3, eid), row);
                 each!(I in [0 1 2] {
@@ -589,13 +654,21 @@ pub mod $name {
                 let eid = unsafe { EXPERT_AT[p0] } as usize;
                 let row = col + g;
                 let w2_mat = strip_plane!(w2, eid, p0, 2 $(, $bases)?);
-                let s2_mat = s2[eid];
-                let o2_mat = array_of(o2, eid);
                 let w_base = row * W2_BLKS;
                 strip_chunks!($unroll, W2_N, j, {
                     w_out[j] = load_16_past_l1(&w2_mat[w_base + 4 * j + t], first);
                 });
-                *sf_out = issue_w2_scales(s2_mat, o2_mat, row, t);
+                $(
+                    if $stride {
+                        // SAFETY: as for W1/W3, checked independently for W2.
+                        let at = unsafe { $bases[SCALE_START + p0][2] };
+                        if at != 0 {
+                            *sf_out = compact_down(unsafe { &*(at as *const _) }, row, t);
+                            return;
+                        }
+                    }
+                )?
+                *sf_out = issue_w2_scales(s2[eid], array_of(o2, eid), row, t);
             };
 
             let sm2_p = sm2;
@@ -704,8 +777,9 @@ pub mod $name {
 }
 
 strip_launch!(split_experts_1152_early, false, 3648, false, false);
-strip_launch!(split_experts_1152_staged, false, 3648, false, false, BASES);
-strip_launch!(split_experts_1152_unrolled, false, 3648, false, true, BASES);
+strip_launch!(split_experts_1152_staged, false, 3648, false, false, BASES, false);
+strip_launch!(split_experts_1152_unrolled, false, 3648, false, true, BASES, false);
+strip_launch!(split_experts_1152_stride, false, 3648, false, true, BASES, true);
 strip_launch!(split_experts_1152_precleared, true, 3552, false, false);
 strip_launch!(split_experts_1152_group4, false, 3648, true, false);
 strip_launch!(split_experts_1152_group4_precleared, true, 3552, true, false);
@@ -713,6 +787,57 @@ strip_launch!(split_experts_1152_group4_precleared, true, 3552, true, false);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_stride_reads_match_every_scale_group() {
+        fn matrix<const N: usize>(stride: usize) -> Box<[u8; N]> {
+            let mut data = vec![0u8; N];
+            for (i, row) in data.chunks_exact_mut(stride).enumerate() {
+                row[0] = 2;
+                row[1] = i as u8;
+                for (j, byte) in row[2..].iter_mut().enumerate() {
+                    // Include all 256 delta words and bases, without overflow.
+                    *byte = if i % 256 <= 252 { (i * 13 + j * 7) as u8 } else { 0 };
+                }
+            }
+            data.into_boxed_slice().try_into().unwrap()
+        }
+        let up = matrix::<{ INNER_1152 * UP_STRIDE }>(UP_STRIDE);
+        let down = matrix::<{ HIDDEN * DOWN_STRIDE }>(DOWN_STRIDE);
+        let offsets = |rows: usize, stride: usize| (0..rows).map(|r| (r * stride) as u32).collect::<Vec<_>>();
+        let o1 = offsets(INNER_1152, UP_STRIDE);
+        let o2 = offsets(HIDDEN, DOWN_STRIDE);
+        for row in 0..INNER_1152 {
+            for quarter in 0..4 {
+                for t in 0..4 {
+                    let got = compact_up(&up, row, quarter, t);
+                    for j in (t..W13_N).step_by(4) {
+                        let k = (quarter * W13_N + j) * 4;
+                        assert_eq!(got[j / 4], four_scales(&up[..], &o1, row, k, W13_BLKS));
+                    }
+                }
+            }
+        }
+        for row in 0..HIDDEN {
+            for t in 0..4 {
+                assert_eq!(compact_down(&down, row, t), issue_w2_scales(&down[..], &o2, row, t));
+            }
+        }
+    }
+
+    #[test]
+    fn compact_stride_requires_both_up_planes_and_independent_down() {
+        let up = vec![2; INNER_1152 * UP_STRIDE];
+        let down = vec![2; HIDDEN * DOWN_STRIDE];
+        let escaped_up = vec![0; up.len() + 1 + W13_BLKS - UP_STRIDE];
+        let escaped_down = vec![0; down.len() + 1 + W2_BLKS - DOWN_STRIDE];
+        let all = compact_bases(&up, &up, &down);
+        assert!(all.iter().all(|&p| p != 0));
+        assert_eq!(compact_bases(&up, &escaped_up, &down), [0, 0, all[2]]);
+        assert_eq!(compact_bases(&escaped_up, &up, &down), [0, 0, all[2]]);
+        assert_eq!(compact_bases(&up, &up, &escaped_down), [all[0], all[1], 0]);
+        assert_eq!(compact_bases(&up[1..], &up, &down[1..]), [0; 3]);
+    }
 
     #[test]
     fn unrolled_tiles_have_the_same_register_and_mma_order() {

@@ -408,19 +408,25 @@ struct StripPolicy {
     group4: bool,
     staged: bool,
     unrolled: bool,
+    stride: bool,
 }
 
 impl StripPolicy {
     fn select(reset: bool, group4: bool, mode: Option<&str>) -> Self {
         // Staging is a separate trial against the original strip scheduler. It
         // requires the full counters and has no precleared or grouped variant.
-        let staged = matches!(mode, Some("1" | "unroll")) && !reset && !group4;
+        let staged = matches!(mode, Some("1" | "unroll" | "stride")) && !reset && !group4;
         Self {
             reset,
             group4,
             staged,
-            unrolled: staged && mode == Some("unroll"),
+            unrolled: staged && matches!(mode, Some("unroll" | "stride")),
+            stride: staged && mode == Some("stride"),
         }
+    }
+
+    fn compact(self, count: usize, external_compact: bool) -> bool {
+        self.stride && (1..=8).contains(&count) && external_compact
     }
 
     fn get() -> Self {
@@ -430,7 +436,7 @@ impl StripPolicy {
             let mode = std::env::var("DS41_TP2_STRIP_STAGED").ok();
             let mode = mode.as_deref().map(str::trim);
             let policy = Self::select(enabled("DS41_TP2_STRIP_RESET"), enabled("DS41_TP2_STRIP_GROUP4"), mode);
-            if matches!(mode, Some("1" | "unroll")) && !policy.staged {
+            if matches!(mode, Some("1" | "unroll" | "stride")) && !policy.staged {
                 eprintln!("TP2_STRIP_STAGED disabled because STRIP_RESET or STRIP_GROUP4 is enabled");
             }
             policy
@@ -2822,9 +2828,9 @@ impl DoorbellProxy {
                     let up = uring.as_ref().is_some_and(|u| u.up_slots.is_some());
                     let vmm = uring.as_ref().is_some_and(|u| u.slot_buf.is_vmm());
                     eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered} lookahead_w13={up} vmm={vmm} {flags}");
-                    let StripPolicy { reset, group4, staged, unrolled } = StripPolicy::get();
+                    let StripPolicy { reset, group4, staged, unrolled, stride } = StripPolicy::get();
                     let enabled = decode_stream_enabled_env() && cold_beside_enabled_env();
-                    eprintln!("TP2_STRIPS rank={rank} enabled={enabled} reset={reset} group4={group4} staged={staged} unrolled={unrolled}");
+                    eprintln!("TP2_STRIPS rank={rank} enabled={enabled} reset={reset} group4={group4} staged={staged} unrolled={unrolled} stride_requested={stride}");
                 }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
@@ -6141,7 +6147,12 @@ impl Experts<Paged> {
             if use_decode_stream {
                 // The GPU checks the actual hot count on every replay. Cold subsets
                 // keep the original schedule and both paths use the same reset policy.
-                if strip_policy.unrolled {
+                if strip_policy.compact(count, experts.compact_strides()) {
+                    launch_strips!(
+                        hot_indices, 14..15, 0..2, 0,
+                        split_experts_1152_stride, prepare_split_experts_1152_stride
+                    );
+                } else if strip_policy.unrolled {
                     launch_strips!(
                         hot_indices, 14..15, 0..2, 0,
                         split_experts_1152_unrolled, prepare_split_experts_1152_unrolled
@@ -7072,12 +7083,29 @@ mod tests {
     #[test]
     fn staged_strips_never_consume_precleared_or_grouped_counters() {
         for bits in 0..4 {
-            for mode in [None, Some("0"), Some("1"), Some("unroll"), Some("other")] {
+            for mode in [
+                None,
+                Some("0"),
+                Some("1"),
+                Some("unroll"),
+                Some("stride"),
+                Some("other"),
+            ] {
                 let policy = StripPolicy::select(bits & 1 != 0, bits & 2 != 0, mode);
                 assert_eq!(policy.reset, bits & 1 != 0);
                 assert_eq!(policy.group4, bits & 2 != 0);
-                assert_eq!(policy.staged, bits == 0 && matches!(mode, Some("1" | "unroll")));
-                assert_eq!(policy.unrolled, bits == 0 && mode == Some("unroll"));
+                assert_eq!(
+                    policy.staged,
+                    bits == 0 && matches!(mode, Some("1" | "unroll" | "stride"))
+                );
+                assert_eq!(policy.unrolled, bits == 0 && matches!(mode, Some("unroll" | "stride")));
+                for count in 0..=16 {
+                    assert!(!policy.compact(count, false));
+                    assert_eq!(
+                        policy.compact(count, true),
+                        bits == 0 && mode == Some("stride") && (1..=8).contains(&count)
+                    );
+                }
             }
         }
     }

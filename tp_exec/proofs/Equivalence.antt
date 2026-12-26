@@ -945,3 +945,30 @@ pub tp2-wave-task-order : (base n m i j : ℕ)
     → ((base + i) * 2 + 1 < (base + n + j) * 2)
       × ((base + n + j) * 2 + 1 < (base + n + m) * 2)
 tp2-wave-task-order base n m i j hi hj = (omega only hi, omega only hj)
+
+-- The TP2 external encoder emits only two-bit rows and wide escapes.
+-- Embedded one-bit tables are excluded by the launch guard.
+pub tp2-stride-up-uniform : (n w : ℕ)
+    → n * 42 + w * 161 ≡ (n + w) * 42 → w ≡ 0
+tp2-stride-up-uniform n w size = omega only size
+
+pub tp2-stride-down-uniform : (n w : ℕ)
+    → n * 11 + w * 37 ≡ (n + w) * 11 → w ≡ 0
+tp2-stride-down-uniform n w size = omega only size
+
+pub tp2-stride-up-byte : (row quarter chunk : ℕ)
+    → row < 1152 → quarter < 4 → chunk < 10
+    → row * 42 + 2 + quarter * 10 + chunk < 48384
+tp2-stride-up-byte row quarter chunk hr hq hc = omega only (hr, hq, hc)
+
+pub tp2-stride-down-byte : (row chunk : ℕ)
+    → row < 5120 → chunk < 9
+    → row * 11 + 2 + chunk < 56320
+tp2-stride-down-byte row chunk hr hc = omega only (hr, hc)
+
+-- A staged scale pointer cannot overwrite a staged weight pointer.
+pub tp2-stride-disjoint : (pairs i j : ℕ)
+    → pairs ≤ 48 → i < pairs → j < pairs
+    → (i < 48 + j) × (48 + j < 96)
+tp2-stride-disjoint pairs i j hp hi hj =
+    (omega only (hp, hi), omega only (hp, hj))

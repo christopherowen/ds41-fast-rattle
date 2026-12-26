@@ -56,6 +56,7 @@ ds41_common::programs! {
     split_experts_1152_early = strips::split_experts_1152_early,
     split_experts_1152_staged = strips::split_experts_1152_staged,
     split_experts_1152_unrolled = strips::split_experts_1152_unrolled,
+    split_experts_1152_stride = strips::split_experts_1152_stride,
     split_experts_1152_precleared = strips::split_experts_1152_precleared,
     split_experts_1152_group4 = strips::split_experts_1152_group4,
     split_experts_1152_group4_precleared = strips::split_experts_1152_group4_precleared,

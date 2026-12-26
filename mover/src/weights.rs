@@ -107,6 +107,16 @@ pub struct PagedExperts {
     pub w2: Scales,
 }
 
+impl PagedExperts {
+    /// Only compact::Slab owns a row backing. Its encoder emits tag 2
+    /// (2 + blocks/4 bytes) or tag 0 (1 + blocks bytes). No shorter
+    /// representation can mask an escape in a minimum-length matrix.
+    /// Embedded tables can contain legacy one-bit rows and must not opt in.
+    pub(crate) fn compact_strides(&self) -> bool {
+        self.w1._row_backing.is_some() && self.w3._row_backing.is_some() && self.w2._row_backing.is_some()
+    }
+}
+
 pub struct FeedForward<E = Experts> {
     pub gate: Fixed<u16>,
     pub bias: Fixed<f32>,
