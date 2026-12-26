@@ -12,6 +12,7 @@ mod shared;
 mod whole;
 
 pub use bounds::Certified;
+pub(crate) use few::{tp2_shard_mhc_enabled, tp2_shard_qkv_enabled};
 
 use super::plan::sp_stride_for_world;
 use super::{Form, Halves, Rows};

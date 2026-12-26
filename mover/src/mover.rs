@@ -297,6 +297,12 @@ fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
     all.len() == 2 * local.len() && all.chunks_exact(local.len()).all(|rank| rank == local)
 }
 
+// Each of these changes the number or size of ring operations. Compare
+// effective modes in the existing layout frame before either peer launches.
+fn tp2_projection_bits(qkv: bool, mhc: bool, drafter: bool) -> u64 {
+    (u64::from(qkv) << 8) | (u64::from(qkv && mhc) << 9) | (u64::from(drafter) << 10)
+}
+
 impl PagedLoaded {
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -437,12 +443,18 @@ impl PagedLoaded {
                 Some(DraftHead::Packed(_)) => 1,
                 Some(DraftHead::SharedG16(p)) => 2 + u64::from(p.requantize_int8),
             };
+            let projection = if world_size == 2 {
+                use crate::layers::attention::{tp2_shard_mhc_enabled, tp2_shard_qkv_enabled};
+                tp2_projection_bits(tp2_shard_qkv_enabled(), tp2_shard_mhc_enabled(), drafter::tp2_shard_drafter_enabled())
+            } else {
+                0
+            };
             let own = [
                 self.pass.most() as u64,
                 self.slots.pages.count() as u64,
                 self.slots.pages.slab() as u64,
                 self.rows.large.chosen(),
-                draft | (u64::from(self.resident.weights().embed.offloaded()) << 63),
+                draft | projection | (u64::from(self.resident.weights().embed.offloaded()) << 63),
             ];
             let bytes: Vec<u8> = own.iter().flat_map(|number| number.to_le_bytes()).collect();
             let said = self.gpu.ring.gather_host(&bytes)?;
@@ -450,7 +462,8 @@ impl PagedLoaded {
             for (rank, theirs) in said.chunks_exact(bytes.len()).enumerate() {
                 check!(
                     theirs == bytes,
-                    "rank {rank} disagrees on rows, pages, cuBLASLt, loaded draft head or embedding offload, local={own:?}"
+                    "rank {rank} disagrees on rows, pages, cuBLASLt, draft head, embedding offload \
+                     or SHARD_QKV/SHARD_MHC/SHARD_DRAFTER, local={own:?}"
                 );
             }
             // Exchange per-layer resident capacities across ranks and clamp to exact element-wise
@@ -901,7 +914,25 @@ impl Obey for Mover {
 
 #[cfg(test)]
 mod cache_tests {
-    use super::{reserve_engram_early, tp2_prefill_agrees};
+    use super::{reserve_engram_early, tp2_prefill_agrees, tp2_projection_bits};
+
+    #[test]
+    fn tp2_ring_modes_have_unique_layouts_without_changing_legacy_bits() {
+        let mut seen = std::collections::BTreeSet::new();
+        for draft in [false, true] {
+            assert_eq!(tp2_projection_bits(false, false, draft), tp2_projection_bits(false, true, draft));
+            for (qkv, mhc) in [(false, false), (true, false), (true, true)] {
+                let bits = tp2_projection_bits(qkv, mhc, draft);
+                for embed in [0u64, 1 << 63] {
+                    for head in 0..4 {
+                        assert!(seen.insert(bits | head | embed));
+                    }
+                }
+            }
+        }
+        assert_eq!(tp2_projection_bits(false, true, false), 0);
+        assert_eq!(seen.len(), 48);
+    }
 
     #[test]
     fn tp2_startup_requires_two_matching_prefill_frames() {

@@ -1410,14 +1410,14 @@ fn parse_opt_out_bool(value: Option<&str>) -> bool {
 }
 
 /// Opt-in TP2 sharded QKV attention down-projection (`DS41_TP2_SHARD_QKV=1`, default OFF).
-fn tp2_shard_qkv_enabled() -> bool {
+pub(crate) fn tp2_shard_qkv_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| parse_opt_in_bool(std::env::var("DS41_TP2_SHARD_QKV").ok().as_deref()))
 }
 
 /// Piggyback TP2 5+5 sharded mHC onto the QKV Direct-MR wave for `m <= 8` when `DS41_TP2_SHARD_QKV=1`
 /// (default ON when QKV sharding is enabled; set `DS41_TP2_SHARD_MHC=0` to isolate QKV-only).
-fn tp2_shard_mhc_enabled() -> bool {
+pub(crate) fn tp2_shard_mhc_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| parse_opt_out_bool(std::env::var("DS41_TP2_SHARD_MHC").ok().as_deref()))
 }

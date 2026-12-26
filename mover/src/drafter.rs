@@ -35,6 +35,7 @@ use graphs::Graphs;
 use mover_exec::tree::StreamPriceCurve;
 use rollout::Rollout;
 pub use rollout::dspark_1ag_enabled;
+pub(crate) use attention::tp2_shard_drafter_enabled;
 use std::sync::atomic::{AtomicU32, Ordering};
 use window::{Row, Taps, Tools, Window};
 

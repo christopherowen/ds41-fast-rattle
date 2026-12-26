@@ -31,7 +31,7 @@ fn parse_opt_in_bool(value: Option<&str>) -> bool {
 }
 
 /// Opt-in TP2 sharded drafter QKV attention down-projection (`DS41_TP2_SHARD_DRAFTER=1`, default OFF).
-pub(super) fn tp2_shard_drafter_enabled() -> bool {
+pub(crate) fn tp2_shard_drafter_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| parse_opt_in_bool(std::env::var("DS41_TP2_SHARD_DRAFTER").ok().as_deref()))
 }
