@@ -774,29 +774,33 @@ route!(route_to_8_rows, 8, false, [0 1 2 3 4 5 6 7]);
 
 /// 1-warp GPU-side resident hit/miss check + coherent doorbell wait (`DS41_TP2_GPU_DOORBELL`).
 ///
-/// Doorbell layout (`&[SystemAtomicU32]`, 144 u32 words in host-mapped pinned memory):
+/// Doorbell layout (`&[SystemAtomicU32]`, 800 u32 words in host-mapped pinned memory, supporting
+/// all `1..=384` active experts for `C = 1..=8` batched speculative decode up to `48` verify rows!):
 /// - `0`: `req_seq` (GPU -> CPU monotonic request counter, Release)
 /// - `1`: `done_seq` (CPU -> GPU completion counter, Acquire)
 /// - `2`: `fault` (sticky non-zero fault code, Acquire/Release)
 /// - `3`: `layer` (layer index 0..40)
-/// - `4`: `n_active` (active expert count `1..=64`)
+/// - `4`: `n_active` (active expert count `1..=384`)
 /// - `5`: `hit_count` (all-hit layer counter)
 /// - `6`: `miss_count` (cold-miss layer counter)
 /// - `7`: `hit_seq` (non-blocking lookahead hint sequence for all-hit layers, Release)
-/// - `8..72`: `active_eids[0..64]` (miss request experts)
-/// - `72..136`: `hint_eids[0..64]` (all-hit lookahead experts)
-/// - `136`: `hint_layer`, `137`: `hint_n`
+/// - `8..392`: `active_eids[0..384]` (miss request experts)
+/// - `392..776`: `hint_eids[0..384]` (all-hit lookahead experts)
+/// - `776`: `hint_layer`, `777`: `hint_n`
 #[cuda_module]
 pub mod doorbell_wait_cold {
     use super::*;
 
-    const MAX_DOORBELL_ACTIVE: usize = 64;
+    const MAX_DOORBELL_ACTIVE: usize = EXPERTS;
+    const HINT_EIDS_BASE: usize = 8 + MAX_DOORBELL_ACTIVE;
+    const HINT_LAYER_WORD: usize = HINT_EIDS_BASE + MAX_DOORBELL_ACTIVE;
+    const HINT_N_WORD: usize = HINT_LAYER_WORD + 1;
     const MAX_SPIN_ITERS: u32 = 400_000_000;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 144,
+        active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 800,
     ))]
     pub fn doorbell_wait_cold(
         active: &[u32],
@@ -825,13 +829,13 @@ pub mod doorbell_wait_cold {
             // with ZERO host sync, ZERO `stream.finish()`, and 100% CUDA Graph compatibility!
             let mut k = lane;
             while k < n {
-                doorbell[72 + k].store(active[k], Relaxed);
+                doorbell[HINT_EIDS_BASE + k].store(active[k], Relaxed);
                 k += 32;
             }
             warp::sync_mask(u32::MAX);
             if lane == 0 {
-                doorbell[136].store(layer, Relaxed);
-                doorbell[137].store(n as u32, Relaxed);
+                doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
+                doorbell[HINT_N_WORD].store(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
                 fence::threadfence_system();
                 doorbell[7].fetch_add(1, Release);

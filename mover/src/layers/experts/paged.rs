@@ -36,14 +36,21 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Doorbell word count (`kernels/moe/src/router.rs::doorbell_wait_cold`).
-const DOORBELL_WORDS: usize = 144;
-/// Maximum decode rows routed through the zero-`stream.finish()` GPU doorbell (`8 * 6 = 48 <= 64`).
-const DOORBELL_MAX_ROWS: usize = 8;
-/// Bounded RAM prefetch cache for `MultiHopPrefetcher` (`16 * 8.44 MiB = ~135 MiB` max).
-const PREFETCH_CACHE_MAX: usize = 16;
+/// Doorbell word count (`kernels/moe/src/router.rs::doorbell_wait_cold`, supports all 384 experts).
+const DOORBELL_WORDS: usize = 800;
+const DOORBELL_HINT_EIDS_BASE: usize = 8 + EXPERTS;
+const DOORBELL_HINT_LAYER_WORD: usize = DOORBELL_HINT_EIDS_BASE + EXPERTS;
+const DOORBELL_HINT_N_WORD: usize = DOORBELL_HINT_LAYER_WORD + 1;
+/// Maximum decode rows routed through the zero-`stream.finish()` GPU doorbell (`C = 1..=8`,
+/// `8 * 6 = 48` verify rows inside 100% captured CUDA graphs!).
+const DOORBELL_MAX_ROWS: usize = 48;
+/// Transient overflow slots reserved in `staging[256..384]` when `32 < rows <= 48` (`C = 6..=8`)
+/// so even a worst-case 288-unique-expert layer never exceeds `min_eff_cap (198) + 128 = 326 >= 288`.
+const DOORBELL_OVERFLOW_SLOTS: usize = 128;
+/// Bounded recycled RAM prefetch cache for `MultiHopPrefetcher` (`24 * 8.44 MiB = ~202 MiB` max).
+const PREFETCH_CACHE_MAX: usize = 24;
 /// Experts per pinned DMA chunk inside `DoorbellProxy` (`8 * 3 * 2.81 MiB = 67.5 MiB` pinned host RAM;
-/// chunked cleanly for arbitrary speculative decode misses `k <= 48` at `M = 8` with TRUE async DMA!).
+/// chunked cleanly for arbitrary cold misses `k <= 384` across `C = 1..=8` with TRUE async DMA!).
 const DOORBELL_DMA_CHUNK: usize = 8;
 
 /// RAII wrapper for a `cuMemHostAlloc` pinned host buffer owned by the `DoorbellProxy` thread so
@@ -497,7 +504,18 @@ struct ProxyShared {
     prefetcher: MultiHopPrefetcher,
     prefetched: HashMap<(usize, u32), [Vec<u8>; 3]>,
     prefetch_order: VecDeque<(usize, u32)>,
+    /// Recycled `[w1, w3, w2]` weight buffers so `MultiHopPrefetcher` never `malloc`/`free`s
+    /// `8.44 MiB` per lookahead prefetch/hit during steady-state decode!
+    prefetch_free_pool: Vec<[Vec<u8>; 3]>,
     lookahead_max: usize,
+    /// Disjoint transient overflow window inside `staging[overflow_base_slot..overflow_base_slot + overflow_cap]`
+    /// for `33..=48`-row `C = 6..=8` decode layers whose `active.len() > effective_cap`.
+    overflow_base_slot: usize,
+    overflow_cap: usize,
+    /// Currently mapped transient overflow `(layer, eids)` that MUST be cleared back to `nowhere`
+    /// in `resident_layers[layer].addresses` before reusing `staging[overflow_base_slot..]` or
+    /// starting the next pass.
+    active_overflow: Option<(usize, Vec<u32>)>,
     pass_stats: PassPagingStats,
     last_hit_count: u32,
 }
@@ -509,13 +527,34 @@ impl ProxyShared {
         Some(got)
     }
 
+    fn alloc_prefetch_buf(&mut self, bytes: usize) -> [Vec<u8>; 3] {
+        if let Some(mut buf) = self.prefetch_free_pool.pop() {
+            for plane in &mut buf {
+                if plane.len() != bytes {
+                    plane.resize(bytes, 0);
+                }
+            }
+            return buf;
+        }
+        [vec![0u8; bytes], vec![0u8; bytes], vec![0u8; bytes]]
+    }
+
+    fn recycle_prefetch_buf(&mut self, buf: [Vec<u8>; 3]) {
+        if self.prefetch_free_pool.len() < PREFETCH_CACHE_MAX {
+            self.prefetch_free_pool.push(buf);
+        }
+    }
+
     fn insert_prefetched(&mut self, layer: usize, eid: u32, data: [Vec<u8>; 3]) {
         if self.prefetched.contains_key(&(layer, eid)) {
+            self.recycle_prefetch_buf(data);
             return;
         }
         while self.prefetch_order.len() >= PREFETCH_CACHE_MAX {
-            if let Some(old) = self.prefetch_order.pop_front() {
-                self.prefetched.remove(&old);
+            if let Some(old) = self.prefetch_order.pop_front()
+                && let Some(evicted) = self.prefetched.remove(&old)
+            {
+                self.recycle_prefetch_buf(evicted);
             }
         }
         self.prefetch_order.push_back((layer, eid));
@@ -644,7 +683,7 @@ impl DoorbellProxy {
                     if req != last_req {
                         idle_spins = 0;
                         let layer = doorbell_host[3].load(Ordering::Relaxed) as usize;
-                        let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(64);
+                        let n = (doorbell_host[4].load(Ordering::Relaxed) as usize).min(EXPERTS);
                         let mut active = Vec::with_capacity(n);
                         for k in 0..n {
                             active.push(doorbell_host[8 + k].load(Ordering::Relaxed));
@@ -678,6 +717,8 @@ impl DoorbellProxy {
                             prefetch_targets_parallel(
                                 &shared_bg,
                                 &mut proxy_file,
+                                &mut proxy_scratch,
+                                plane_bytes,
                                 &lookahead_targets,
                                 doorbell_host,
                                 last_req,
@@ -691,11 +732,11 @@ impl DoorbellProxy {
                     if hit != last_hit {
                         idle_spins = 0;
                         last_hit = hit;
-                        let h_layer = doorbell_host[136].load(Ordering::Relaxed) as usize;
-                        let h_n = (doorbell_host[137].load(Ordering::Relaxed) as usize).min(64);
+                        let h_layer = doorbell_host[DOORBELL_HINT_LAYER_WORD].load(Ordering::Relaxed) as usize;
+                        let h_n = (doorbell_host[DOORBELL_HINT_N_WORD].load(Ordering::Relaxed) as usize).min(EXPERTS);
                         let mut h_active = Vec::with_capacity(h_n);
                         for k in 0..h_n {
-                            h_active.push(doorbell_host[72 + k].load(Ordering::Relaxed));
+                            h_active.push(doorbell_host[DOORBELL_HINT_EIDS_BASE + k].load(Ordering::Relaxed));
                         }
                         let targets = shared_bg
                             .lock()
@@ -705,6 +746,8 @@ impl DoorbellProxy {
                             prefetch_targets_parallel(
                                 &shared_bg,
                                 &mut proxy_file,
+                                &mut proxy_scratch,
+                                plane_bytes,
                                 &targets,
                                 doorbell_host,
                                 last_req,
@@ -745,44 +788,101 @@ impl DoorbellProxy {
     }
 }
 
-/// Prefetches predicted next-layer/2-hop cold experts grouped by layer using parallel `O_DIRECT`
-/// reads (`file.read_many`), yielding immediately if a new GPU miss request arrives.
+/// Prefetches predicted next-layer/2-hop cold experts using zero-alloc recycled buffers and the
+/// persistent aligned `proxy_scratch` `O_DIRECT` pool, yielding immediately on any new GPU miss!
+#[allow(clippy::too_many_arguments)]
 fn prefetch_targets_parallel(
     shared: &Arc<Mutex<ProxyShared>>,
     file: &mut ExpertFile,
+    proxy_scratch: &mut [Vec<u8>],
+    plane_bytes: usize,
     targets: &[(usize, u32)],
     doorbell_host: &[std::sync::atomic::AtomicU32],
     last_req: u32,
     stop: &AtomicBool,
 ) {
-    let mut by_layer: Vec<(usize, Vec<u32>)> = Vec::new();
-    for &(l, e) in targets {
-        if let Some((_, list)) = by_layer.iter_mut().find(|(layer, _)| *layer == l) {
-            if !list.contains(&e) {
-                list.push(e);
-            }
-        } else {
-            by_layer.push((l, vec![e]));
-        }
+    if plane_bytes == 0 {
+        return;
     }
-    for (t_layer, eids) in by_layer {
+    for &(t_layer, eid) in targets {
         if doorbell_host[0].load(Ordering::Acquire) != last_req || stop.load(Ordering::Acquire) {
             break;
         }
-        if let Ok(batch) = file.read_many(t_layer, &eids)
-            && let Ok(mut guard) = shared.lock()
-        {
-            for (eid, weights) in eids.into_iter().zip(batch.into_iter()) {
-                guard.insert_prefetched(t_layer, eid, weights);
+        let mut buf = match shared.lock() {
+            Ok(mut guard) => {
+                if guard.prefetched.contains_key(&(t_layer, eid)) || guard.offload.is_resident(t_layer, eid as u16) {
+                    continue;
+                }
+                guard.alloc_prefetch_buf(plane_bytes)
             }
+            Err(_) => break,
+        };
+        let [p0, p1, p2] = &mut buf;
+        let mut slices = [p0.as_mut_slice(), p1.as_mut_slice(), p2.as_mut_slice()];
+        if file.read_many_into_planes(t_layer, &[eid], &mut slices, proxy_scratch).is_ok() {
+            if let Ok(mut guard) = shared.lock() {
+                guard.insert_prefetched(t_layer, eid, buf);
+            }
+        } else if let Ok(mut guard) = shared.lock() {
+            guard.recycle_prefetch_buf(buf);
         }
     }
 }
 
+/// Clears any previously mapped transient overflow experts from `resident_layers[prev_l].addresses`
+/// on `promo_stream` before overwriting `staging[overflow_base_slot..]`.
+fn clear_active_overflow_on_stream(
+    guard: &mut ProxyShared,
+    promo_stream: sys::CUstream,
+    dma_addrs: &mut ProxyPinnedBuf,
+    resident_ptrs: &[[(u64, u64, usize, usize); 3]],
+) -> Result<()> {
+    let Some((prev_l, prev_eids)) = guard.active_overflow.take() else {
+        return Ok(());
+    };
+    if prev_eids.is_empty() || prev_l >= resident_ptrs.len() {
+        return Ok(());
+    }
+    let empty: [u64; 2] = [std::ptr::dangling::<u128>() as u64, 0];
+    for &eid in &prev_eids {
+        if (eid as usize) < EXPERTS {
+            for plane in 0..3 {
+                guard.host_addrs[prev_l][plane][eid as usize] = empty;
+            }
+        }
+    }
+    let addr_bytes = EXPERTS * size_of::<[u64; 2]>();
+    {
+        let pinned = dma_addrs.as_mut_slice();
+        for plane in 0..3 {
+            let src_bytes: &[u8] = unsafe {
+                std::slice::from_raw_parts(
+                    guard.host_addrs[prev_l][plane].as_ptr().cast::<u8>(),
+                    guard.host_addrs[prev_l][plane].len() * size_of::<[u64; 2]>(),
+                )
+            };
+            pinned[plane * addr_bytes..(plane + 1) * addr_bytes].copy_from_slice(src_bytes);
+        }
+    }
+    for plane in 0..3 {
+        let addr_ptr = resident_ptrs[prev_l][plane].1;
+        let src_ptr = unsafe { dma_addrs.ptr.add(plane * addr_bytes) };
+        unsafe { sys::cuMemcpyHtoDAsync_v2(addr_ptr, src_ptr.cast(), addr_bytes, promo_stream) }
+            .result()
+            .during("doorbell clear transient overflow addrs")?;
+    }
+    unsafe { sys::cuStreamSynchronize(promo_stream) }
+        .result()
+        .during("doorbell clear transient overflow sync")?;
+    Ok(())
+}
+
 /// Services one synchronous GPU doorbell cold-miss request on `s_promo` using zero-allocation
 /// `O_DIRECT` reads directly into pinned `ProxyPinnedBuf` (`dma_data`, chunked cleanly up to
-/// `k <= 48` for `M = 2..8` speculative decode — eliminating per-expert `9 MB` `Vec` allocations
-/// and minor page faults on every decode cold miss!), returning next-layer lookahead targets.
+/// `k <= 384` for `C = 1..=8` batched speculative decode up to `48` verify rows!).
+/// If a `33..=48`-row `C = 6..=8` layer ever exceeds `effective_cap`, cold experts beyond
+/// `effective_cap` spill cleanly into disjoint transient slots `staging[overflow_base_slot..]`
+/// and are strictly cleared before any subsequent reuse or pass.
 #[allow(clippy::too_many_arguments)]
 fn service_doorbell_miss(
     shared: &Arc<Mutex<ProxyShared>>,
@@ -797,8 +897,15 @@ fn service_doorbell_miss(
     active: &[u32],
 ) -> Result<Vec<(usize, u32)>> {
     check!(layer < LAYERS, "doorbell invalid layer {layer}");
-    let (replacements, telemetry, loan_meta, prefetched_hits) = {
+    let (replacements, overflow_eids, active_for_commit, telemetry, loan_meta, overflow_meta, prefetched_hits) = {
         let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+        clear_active_overflow_on_stream(&mut guard, promo_stream, dma_addrs, resident_ptrs)?;
+        let loan_meta = if guard.offload.is_loan_active() && guard.offload.loaned_caps()[layer] > 0 {
+            Some((guard.offload.loan_offsets()[layer], guard.offload.loaned_caps()[layer] as usize))
+        } else {
+            None
+        };
+        let overflow_meta = (guard.overflow_base_slot, guard.overflow_cap);
         match guard.offload.plan_in_place_promotions(layer, active)? {
             PromotionPlan::AllResidentHit(tel) => {
                 guard.pass_stats.hit_layers += 1;
@@ -806,15 +913,7 @@ fn service_doorbell_miss(
                 let targets = guard.plan_lookahead(layer, active, &[]);
                 return Ok(targets);
             }
-            PromotionPlan::StagingFallback(_) => {
-                return Err(Error(format!("doorbell active.len() {} exceeded cap at layer {layer}", active.len())));
-            }
             PromotionPlan::PromoteInPlace { replacements, telemetry } => {
-                let loan_meta = if guard.offload.is_loan_active() && guard.offload.loaned_caps()[layer] > 0 {
-                    Some((guard.offload.loan_offsets()[layer], guard.offload.loaned_caps()[layer] as usize))
-                } else {
-                    None
-                };
                 let mut hits: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
                 for r in &replacements {
                     if let Some(hit) = guard.take_prefetched(layer, r.new_eid) {
@@ -824,7 +923,64 @@ fn service_doorbell_miss(
                         hits.push(None);
                     }
                 }
-                (replacements, telemetry, loan_meta, hits)
+                (replacements, Vec::new(), active.to_vec(), telemetry, loan_meta, overflow_meta, hits)
+            }
+            PromotionPlan::StagingFallback(telemetry) => {
+                // Rare `C = 6..=8` (`33..=48` rows) layer where `active.len() > effective_cap`:
+                // promote as many cold experts as fit into non-active resident/loan slots, and spill
+                // the remainder into disjoint `staging[overflow_base_slot..overflow_base_slot + overflow_cap]`.
+                let eff_cap = guard.offload.base_caps()[layer] as usize
+                    + if guard.offload.is_loan_active() {
+                        guard.offload.loaned_caps()[layer] as usize
+                    } else {
+                        0
+                    };
+                let mut resident_active = Vec::with_capacity(active.len());
+                let mut cold_active = Vec::new();
+                for &eid in active {
+                    if guard.offload.is_resident(layer, eid as u16) {
+                        resident_active.push(eid);
+                    } else {
+                        cold_active.push(eid);
+                    }
+                }
+                let can_promote = eff_cap.saturating_sub(resident_active.len());
+                let split_at = cold_active.len().min(can_promote);
+                let mut active_fitting = resident_active;
+                active_fitting.extend_from_slice(&cold_active[..split_at]);
+                let overflow_eids = cold_active[split_at..].to_vec();
+                check!(
+                    overflow_eids.len() <= overflow_meta.1,
+                    "doorbell layer {layer} overflow {} > transient staging cap {} (active={}, eff_cap={eff_cap})",
+                    overflow_eids.len(),
+                    overflow_meta.1,
+                    active.len()
+                );
+                let replacements = match guard.offload.plan_in_place_promotions(layer, &active_fitting)? {
+                    PromotionPlan::PromoteInPlace { replacements, .. } => replacements,
+                    PromotionPlan::AllResidentHit(_) => Vec::new(),
+                    PromotionPlan::StagingFallback(_) => {
+                        return Err(Error(format!("doorbell active_fitting {} exceeded eff_cap {eff_cap}", active_fitting.len())));
+                    }
+                };
+                let mut hits: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len() + overflow_eids.len());
+                for r in &replacements {
+                    if let Some(hit) = guard.take_prefetched(layer, r.new_eid) {
+                        guard.pass_stats.prefetch_hits += 1;
+                        hits.push(Some(hit));
+                    } else {
+                        hits.push(None);
+                    }
+                }
+                for &eid in &overflow_eids {
+                    if let Some(hit) = guard.take_prefetched(layer, eid) {
+                        guard.pass_stats.prefetch_hits += 1;
+                        hits.push(Some(hit));
+                    } else {
+                        hits.push(None);
+                    }
+                }
+                (replacements, overflow_eids, active_fitting, telemetry, loan_meta, overflow_meta, hits)
             }
         }
     };
@@ -844,7 +1000,7 @@ fn service_doorbell_miss(
         let (base_ptr, _, base_cap, p_bytes) = resident_ptrs[layer][plane];
         check!(p_bytes == bytes, "plane byte mismatch");
         let loan_backing = loan_meta.map(|(start, cap)| (staging_ptrs[plane].0, start, cap));
-        plane_dests[plane] = apply_slot_replacements_with_loan(
+        let mut dests = apply_slot_replacements_with_loan(
             &mut next_hosts[plane],
             base_ptr,
             bytes,
@@ -852,14 +1008,35 @@ fn service_doorbell_miss(
             loan_backing,
             &meta,
         )?;
+        // Append any transient overflow mappings into disjoint `staging[overflow_base_slot..]`.
+        if !overflow_eids.is_empty() {
+            let (ov_base_slot, ov_cap) = overflow_meta;
+            let stage_base = staging_ptrs[plane].0;
+            let stage_cap = staging_ptrs[plane].2;
+            check!(ov_base_slot + overflow_eids.len() <= stage_cap && overflow_eids.len() <= ov_cap, "overflow out of staging bounds");
+            for (j, &eid) in overflow_eids.iter().enumerate() {
+                let slot = ov_base_slot + j;
+                let off = slot * bytes;
+                let addr = stage_base + off as u64;
+                next_hosts[plane][eid as usize] = [addr, (bytes / 16) as u64];
+                dests.push((true, off));
+            }
+        }
+        plane_dests[plane] = dests;
     }
+
+    let mut all_new_eids: Vec<u32> = Vec::with_capacity(replacements.len() + overflow_eids.len());
+    for r in &replacements {
+        all_new_eids.push(r.new_eid);
+    }
+    all_new_eids.extend_from_slice(&overflow_eids);
 
     // Stream chunks of `DOORBELL_DMA_CHUNK` (8 experts = 67.5 MiB) directly from `O_DIRECT` NVMe
     // (reusing persistent `proxy_scratch`, ZERO per-expert `Vec` allocs!) straight into pinned
     // `dma_data` and launch async hardware DMA on `promo_stream`!
     let mut nvme_us = 0u64;
     let mut put_us = 0u64;
-    let k_total = replacements.len();
+    let k_total = all_new_eids.len();
     let plane_stride = DOORBELL_DMA_CHUNK * bytes;
     for chunk_start in (0..k_total).step_by(DOORBELL_DMA_CHUNK) {
         let chunk_end = (chunk_start + DOORBELL_DMA_CHUNK).min(k_total);
@@ -870,7 +1047,7 @@ fn service_doorbell_miss(
             if prefetched_hits[global_idx].is_some() {
                 hit_global_idx.push(global_idx);
             } else {
-                miss_eids.push(replacements[global_idx].new_eid);
+                miss_eids.push(all_new_eids[global_idx]);
                 miss_global_idx.push(global_idx);
             }
         }
@@ -949,15 +1126,20 @@ fn service_doorbell_miss(
     put_us += t_addr.elapsed().as_micros() as u64;
 
     let mut guard = shared.lock().map_err(|_| Error::new("doorbell mutex poisoned"))?;
+    for buf in prefetched_hits.into_iter().flatten() {
+        guard.recycle_prefetch_buf(buf);
+    }
     guard.host_addrs[layer] = next_hosts;
-    guard.offload.commit_in_place_promotions(layer, active, &replacements)?;
+    if !overflow_eids.is_empty() {
+        guard.active_overflow = Some((layer, overflow_eids));
+    }
+    guard.offload.commit_in_place_promotions(layer, &active_for_commit, &replacements)?;
     guard.pass_stats.promoted_layers += 1;
     guard.pass_stats.hot_experts += telemetry.layer_hits;
-    guard.pass_stats.cold_experts += telemetry.layer_misses;
+    guard.pass_stats.cold_experts += k_total as u32;
     guard.pass_stats.nvme_us += nvme_us;
     guard.pass_stats.gpu_put_us += put_us;
-    let cold_ids: Vec<u32> = replacements.iter().map(|r| r.new_eid).collect();
-    let targets = guard.plan_lookahead(layer, active, &cold_ids);
+    let targets = guard.plan_lookahead(layer, active, &all_new_eids);
     Ok(targets)
 }
 
@@ -1191,10 +1373,37 @@ impl PagedResident {
         let mut prefill_plan: Option<Vec<Vec<u32>>> = None;
         if let Some(shared) = &self.experts.few.shared {
             let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
+            // Strictly clear any transient `C=6..=8` overflow pointers from the prior pass BEFORE
+            // changing `WS_LOAN` or launching the next pass!
+            if let Some((ov_layer, ov_eids)) = guard.active_overflow.take()
+                && !ov_eids.is_empty()
+                && ov_layer < self.experts.few.resident_layers.len()
+            {
+                for plane in 0..3 {
+                    self.experts.few.resident_layers[ov_layer][plane]
+                        .set_host_addresses(guard.host_addrs[ov_layer][plane].clone());
+                    self.experts.few.resident_layers[ov_layer][plane].clear_experts(&device, &ov_eids)?;
+                    guard.host_addrs[ov_layer][plane] =
+                        self.experts.few.resident_layers[ov_layer][plane].host_addresses_clone();
+                }
+                device.settle()?;
+            }
             let is_decode_pass = !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
-            if is_decode_pass && ws_loan_enabled_env() {
-                guard.offload.activate_ws_loan(stage_slots);
-            } else if guard.offload.is_loan_active() {
+            // For `C = 1..=5` (`rows <= 32`), `rows * 6 <= 192 <= min_cap`, so ALL `stage_slots` (384)
+            // go to permanent `WS_LOAN`. For `C = 6..=8` (`33..=48` rows), reserve `128` disjoint
+            // transient overflow slots (`staging[256..384]`) so `min_eff_cap + 128 >= 326 >= 288`
+            // is mathematically guaranteed never to overflow inside captured CUDA graphs!
+            let overflow_slots = if is_decode_pass && (rows as usize) > 32 {
+                stage_slots.min(DOORBELL_OVERFLOW_SLOTS)
+            } else {
+                0
+            };
+            let loan_budget = stage_slots.saturating_sub(overflow_slots);
+            // If transitioning between `384`-slot loan (`rows <= 32`) and `256`-slot loan (`33..=48`),
+            // reclaim first so no loan slot can ever overlap the `staging[256..384]` overflow window!
+            let need_reclaim_for_budget_shrink =
+                is_decode_pass && guard.offload.is_loan_active() && (guard.offload.total_loaned_slots() as usize) > loan_budget;
+            if (!is_decode_pass || need_reclaim_for_budget_shrink) && guard.offload.is_loan_active() {
                 let mut evicted = vec![Vec::new(); LAYERS];
                 guard.offload.force_reclaim_ws_loan(&mut evicted)?;
                 let mut cleared_any = false;
@@ -1213,6 +1422,17 @@ impl PagedResident {
                 if cleared_any {
                     device.settle()?;
                 }
+            }
+            if is_decode_pass && ws_loan_enabled_env() {
+                guard.offload.activate_ws_loan(loan_budget);
+                guard.overflow_base_slot = loan_budget;
+                guard.overflow_cap = overflow_slots;
+            } else if is_decode_pass {
+                guard.overflow_base_slot = 0;
+                guard.overflow_cap = overflow_slots;
+            } else {
+                guard.overflow_base_slot = 0;
+                guard.overflow_cap = 0;
             }
             // Kick `DS41_PREFILL_STREAM=1` BEFORE layer 0 Attention/Router ONLY when the pass is wide
             // enough to trigger `StagingFallback` (`rows >= prefill_stream_min_rows_env()` AND
@@ -1519,7 +1739,11 @@ impl Experts<Paged> {
             prefetcher: MultiHopPrefetcher::new(),
             prefetched: HashMap::new(),
             prefetch_order: VecDeque::new(),
+            prefetch_free_pool: Vec::new(),
             lookahead_max,
+            overflow_base_slot: 0,
+            overflow_cap: 0,
+            active_overflow: None,
             pass_stats: PassPagingStats::default(),
             last_hit_count: 0,
         }));
@@ -2043,9 +2267,9 @@ impl Experts<Paged> {
         } else {
             &self.few.matrices
         };
-        // Track reads on the secondary backing buffer: `staging` during `WS_LOAN` decode, OR
-        // `resident_layers[layer]` during merged `StagingFallback` prefill!
-        let aux_backing = if use_resident_layer && loan_active {
+        // Track reads on the secondary backing buffer: `staging` during `WS_LOAN` or `33..=48`-row
+        // transient overflow decode, OR `resident_layers[layer]` during merged `StagingFallback` prefill!
+        let aux_backing = if use_resident_layer && (loan_active || count > 32) {
             Some(&self.few.matrices)
         } else if !use_resident_layer && layer < self.few.resident_layers.len() {
             Some(&self.few.resident_layers[layer])
