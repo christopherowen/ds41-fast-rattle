@@ -82,6 +82,7 @@ ds41_common::programs! {
     narrow_f32 = dense::narrow_f32,
     narrow_chance = dense::narrow_chance,
     down = down::down,
+    down_1152 = down::down_1152,
     down_coded = down::down_coded,
     down_64 = down::down_64,
     down_64_coded = down::down_64_coded,

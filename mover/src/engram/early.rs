@@ -121,11 +121,12 @@ impl Early {
             (&attention.keys, HEAD_WIDTH, HIDDEN),
             (&attention.up, HEADS * HEAD_WIDTH, INWARD),
         ];
-        let quarter = |(of, rows, stride): (&'a Fp8, usize, usize)| {
-            let own = rows / RANKS;
+        let world = self.world_size;
+        let part = |(of, rows, stride): (&'a Fp8, usize, usize)| {
+            let own = rows / world;
             Some(Span { of: &of.weight, rows: rank * own..(rank + 1) * own, stride, head: stride })
         };
-        self.read(on, spans.map(quarter))
+        self.read(on, spans.map(part))
     }
 
     /// `start_early_prefetch`.

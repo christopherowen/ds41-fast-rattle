@@ -529,6 +529,59 @@ pub const C1_TREE_WARMUP_FORKS: u32 = 4;
 pub const C1_TREE_COOLDOWN_STEPS: u32 = 16;
 /// Maximum tokens allowed on primary branch 0 (`mover/src/branches.rs::BRANCH = 3`); branches 1.. allow 1.
 pub const PRIMARY_BRANCH_MAX_LEN: usize = 3;
+/// Minimum linear depth & cumulative confidence (`0.40 = 26_214` Q16) above which confident chains
+/// skip siblings to preserve `5/5` full accepts and trigger the `K = 5 -> 7` width ladder (`ds41_c1_opt_tree.hpp`).
+pub const KEEP_SHIPPED_FROM_K: usize = 5;
+pub const KEEP_SHIPPED_REACH_Q16: u32 = 26_214;
+
+/// Pure-integer guard (`ds41_c1_opt_tree.hpp::kKeepShippedReach`): returns `true` when `confs_q16.len() >= 5`
+/// and `prod_{d < 5} conf[d] >= 0.40`, signaling that adding siblings on an already confident chain hurts
+/// more than it helps and risks breaking the `K = 5 -> 7` full-accept promotion ladder.
+#[inline]
+pub fn keep_shipped_linear_chain(confs_q16: &[u32]) -> bool {
+    if confs_q16.len() < KEEP_SHIPPED_FROM_K {
+        return false;
+    }
+    let mut reach = Q16_ONE as u64;
+    for &c in &confs_q16[..KEEP_SHIPPED_FROM_K] {
+        if c > Q16_ONE {
+            return false;
+        }
+        reach = (reach * c as u64) / Q16_ONE as u64;
+    }
+    reach >= KEEP_SHIPPED_REACH_Q16 as u64
+}
+
+/// Frozen calibrated logistic model (`ds41_c1_opt_tree.hpp::kOptTreeWeights`, fitted on 79,712 TRC3 steps)
+/// mapping `(conf_q16, p1_q16, p2_q16, depth)` -> calibrated `(q_d_q16, s_d_q16)`:
+/// - `q_d = P(primary token d matches target argmax | prefix accepted)`
+/// - `s_d = P(runner-up matches target argmax and primary misses | prefix accepted)`
+pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, depth: usize) -> (u32, u32) {
+    #[inline]
+    fn logit(p: f64) -> f64 {
+        let c = p.clamp(1e-5, 1.0 - 1e-5);
+        (c / (1.0 - c)).ln()
+    }
+    #[inline]
+    fn sigmoid(z: f64) -> f64 {
+        1.0 / (1.0 + (-z).exp())
+    }
+    let conf = (conf_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p1 = (p1_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let p2 = (p2_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64);
+    let lc = logit(conf);
+    let deep = if depth >= 5 { -1.055 } else { 0.0 };
+    let q = sigmoid(-0.4152 + 0.6650 * lc + 0.4123 * logit(p1) + deep);
+    let s = if p2 > 0.0 {
+        let share = p2 / (1.0 - p1).max(1e-5);
+        (1.0 - q) * sigmoid(-0.6747 + 0.5876 * logit(share) + 0.4436 * lc)
+    } else {
+        0.0
+    };
+    let q_q16 = (q.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    let s_q16 = (s.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
+    (q_q16.min(Q16_ONE), s_q16.min(Q16_ONE))
+}
 
 /// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation.
 /// Mirrors `tp_exec/src/lib.rt::c1_tree_alt_gate` 1:1.
@@ -1261,5 +1314,23 @@ mod tests {
         }
         assert_eq!(prose_gov.cooldown_left(), 0);
         assert!(prose_gov.allow_fork(32_768));
+    }
+
+    #[test]
+    fn calibrated_opt_tree_probs_and_keep_shipped_chain_match_v019() {
+        // Confident 5-token chain (0.90^5 = 0.59 >= 0.40) skips siblings to preserve K=5->7 promotion.
+        assert!(keep_shipped_linear_chain(&[58_982; 5]));
+        // Uncertain chain (0.75^5 = 0.237 < 0.40) allows sibling tree planning.
+        assert!(!keep_shipped_linear_chain(&[49_152; 5]));
+        // Short chain (< 5) does not trigger keep_shipped.
+        assert!(!keep_shipped_linear_chain(&[62_000; 4]));
+
+        // High conf (0.85) + modest raw softmax p1 (0.55) lifts calibrated q above raw p1,
+        // and depth >= 5 applies the -1.055 deep penalty.
+        let (q_shallow, s_shallow) = calibrated_opt_tree_probs_q16(55_706, 36_045, 19_661, 1);
+        let (q_deep, _) = calibrated_opt_tree_probs_q16(55_706, 36_045, 19_661, 5);
+        assert!(q_shallow > 36_045, "calibrated q={q_shallow} should lift above raw p1=36045");
+        assert!(q_deep < q_shallow, "depth >= 5 penalty should reduce calibrated q");
+        assert!(s_shallow > 0 && s_shallow + q_shallow <= Q16_ONE + 1);
     }
 }

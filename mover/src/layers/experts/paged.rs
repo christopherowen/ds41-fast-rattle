@@ -585,10 +585,20 @@ fn prefill_tma_enabled_env() -> bool {
     )
 }
 
-/// Sub-batch size for cancellable speculative prefill NVMe streaming (`16` experts = ~`138 MiB`
-/// = `~22 ms` at 6.4 GB/s) so background reads stop almost immediately when the next layer's
-/// router finishes, reading ONLY actually-routed cold experts afterwards!
-const PREFILL_STREAM_CHUNK: usize = 16;
+/// Enable 128-row double-buffered `cp.async` prefill W2 (`kernels.prefill.down_1152`, matching
+/// Knapcio `rt_prefill_moe_w2_p24a_kernel<I=1152>`) with L2-grouped band accumulation for
+/// `count > 512 && inner == 1152` (`DS41_TP2_PREFILL_W2_P24A=1` default ON, `=0` fallback to
+/// `down_by_expert_1152`). Halves W2 weight DRAM reads vs 64-row `down_by_expert_1152`!
+fn prefill_w2_p24a_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_PREFILL_W2_P24A").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Sub-batch size for cancellable speculative prefill NVMe streaming (`32` experts = ~`276 MiB`
+/// = `~43 ms` at 6.4 GB/s, saturating all 32 parallel `O_DIRECT` workers!).
+const PREFILL_STREAM_CHUNK: usize = 32;
 
 /// Reusable zero-alloc `64 KiB`-aligned flat host plane buffers (`[w1, w3, w2]`) ping-ponged
 /// between the main thread and `PrefillStreamWorker` so `O_DIRECT` reads `W1`/`W3` (and 4K-aligned
@@ -799,7 +809,7 @@ impl PrefillStreamWorker {
     }
 
     /// Cancels any remaining speculative unrouted reads for `layer` (stopping after the current
-    /// `<= 16`-expert sub-batch) and returns `Some((already_read_eids, bank, bg_nvme_us, wait_us))`.
+    /// `<= PREFILL_STREAM_CHUNK`-expert sub-batch) and returns `Some((already_read_eids, bank, bg_nvme_us, wait_us))`.
     /// Caller reads ONLY `missing_needed` routed experts into `bank` and returns `bank` via
     /// `kick_after(layer, bank)` once GPU upload completes!
     fn take_layer(&mut self, layer: usize) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
@@ -3616,6 +3626,87 @@ impl Experts<Paged> {
                     &*stream.nothing()?,
                     &*stream.nothing()?,
                     &*stream.nothing()?,
+                )?;
+            } else if prefill_w2_p24a_enabled_env() {
+                // Compiled SM121a 128-row double-buffered `cp.async` W2 (`down_1152`, matching
+                // Knapcio `rt_prefill_moe_w2_p24a_kernel<I=1152>`) with L2-resident `group` bands
+                // (`group` strictly divides `20` tiles so every `turns` counter resets to `0`!).
+                let list = &kernels.prefill.lists;
+                list.list_tiles_in_order(
+                    stream,
+                    &*kernels.one(1, 384, |s| list.prepare_list_tiles_in_order(s))?,
+                    &*stream.read(&p.starts, ..EXPERTS)?,
+                    &*stream.read(&p.starts, 1..)?,
+                    &*stream.read(&p.actives, ..)?,
+                    &mut *stream.write(&mut p.tile_expert, ..)?,
+                    &mut *stream.write(&mut p.tile_first, ..)?,
+                    &mut *stream.write(&mut p.tiles, ..)?,
+                    &mut *stream.write(&mut p.next, ..32)?,
+                    128,
+                )?;
+                let group: usize = if count >= 12288 {
+                    1
+                } else if count >= 6144 {
+                    2
+                } else {
+                    4
+                };
+                let p24a_band_bytes = count * group * 256 * size_of::<f32>();
+                let p24a_band_range = parts.pairs.start..parts.pairs.start + p24a_band_bytes;
+                let ([outside], [band]) = stream.parts(&mut rows.shared, [parts.shared], [p24a_band_range])?;
+                let program = &kernels.prefill.down_1152;
+                program.down_1152(
+                    stream,
+                    &*kernels.one_sharing(PROCESSORS, 512, 65536, |s| program.prepare_down_1152(s))?,
+                    &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                    &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
+                    &*stream.read(&p.rows, ..pairs)?,
+                    &*stream.read(&p.slots, ..pairs)?,
+                    &*stream.read(&p.starts, ..)?,
+                    &*stream.nothing()?,
+                    &*stream.read(&p.active, ..)?,
+                    &*stream.read(&p.tile_expert, ..TILES)?,
+                    &*stream.read(&p.tile_first, ..TILES)?,
+                    &*stream.read(&p.tiles, ..)?,
+                    &*w2_q,
+                    &*stream.places(&experts.w2.scales)?,
+                    &*stream.places(&experts.w2.rows)?,
+                    &*outside.of()?,
+                    count as u32,
+                    false,
+                    &mut *band.of()?,
+                    &*stream.write(&mut p.turns, ..count * group)?.shared()?,
+                    &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
+                    false,
+                    &*stream.write(&mut p.next, ..1)?.shared()?,
+                    0,
+                    (HIDDEN / 256) as u32,
+                    group as u32,
+                    HIDDEN as u32,
+                    HIDDEN as u32,
+                    0,
+                    0,
+                    [count as u32, 0, 0, 0, u32::MAX],
+                    &*stream.nothing()?,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    0,
+                    0,
+                    0,
+                    false,
+                    true,
+                    true,
+                    false,
+                    false,
+                    false,
+                    true,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    &mut *stream.nothing_mut()?,
                 )?;
             } else {
                 stream.fill(&mut p.next, ..1, 0)?;

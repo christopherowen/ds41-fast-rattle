@@ -285,7 +285,9 @@ impl Args {
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
         if eval_suite && spec_k == 0 {
-            spec_k = 5;
+            // Default to `LONG_DRAFT_DEPTH = 7` ceiling so Candidate-90 `batch_gated_draft_depth`
+            // runs `K = 5` normally and promotes to `K = 7` on `>= 2` consecutive full accepts (`C <= 2`).
+            spec_k = mover_exec::spec::LONG_DRAFT_DEPTH;
         }
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
@@ -1321,13 +1323,14 @@ fn run() -> Result<()> {
                     let start = req_i * max_depth as usize;
                     let want = req.depth as usize;
                     let end = (start + want).min(all_drafts.tokens.len());
+                    let sure_end = (start + want).min(all_drafts.sure.len());
                     let seen_end = (start + want).min(all_drafts.seen.len());
                     let slice = Drafts {
                         tokens: all_drafts.tokens[start..end].to_vec(),
-                        sure: Vec::new(),
-                        seen: all_drafts.seen[start..seen_end].to_vec(),
+                        sure: if start < sure_end { all_drafts.sure[start..sure_end].to_vec() } else { Vec::new() },
+                        seen: if start < seen_end { all_drafts.seen[start..seen_end].to_vec() } else { Vec::new() },
                         other: if dspark_reqs.len() == 1 { all_drafts.other.clone() } else { Vec::new() },
-                        after: Vec::new(),
+                        after: if dspark_reqs.len() == 1 { all_drafts.after.clone() } else { Vec::new() },
                     };
                     let raw_len = slice.tokens.iter().take_while(|t| t.is_some()).count();
                     batch_proposed_k += raw_len;

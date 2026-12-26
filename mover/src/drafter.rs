@@ -662,17 +662,25 @@ impl PldSpecController {
     }
 
     /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
-    /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, 2, max_k)` so low-survival
-    /// prose steps avoid executing GPU rollout steps that `dead_rows` would immediately prune.
+    /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, min_k, base_k)` so low-survival
+    /// steps skip GPU rollout steps that `dead_rows` would immediately prune.
+    /// For single-stream (`active_reqs == 1`), keeps `min_k = min(base_k, 5)` (`Shape::LEAST = 5`,
+    /// which MTP layers 0–1 already execute in parallel) so `C=1` prose is never pre-starved below
+    /// `K=5` before per-token `Drafts::sure` (`dead_rows`) inspects the actual step confidences.
     pub fn choose_early_stop_k(&mut self, active_reqs: u32, max_k: u32, enable_early_stop: bool) -> u32 {
         let base_k = self.choose_batch_gated_k(active_reqs, max_k);
-        if !enable_early_stop || base_k <= 2 {
+        let min_k = if active_reqs == 1 {
+            base_k.min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        } else {
+            2
+        };
+        if !enable_early_stop || base_k <= min_k {
             return base_k;
         }
         mover_exec::sam::early_stop_draft_depth(
             self.governor.accept_prob_q16(),
             self.dead_rows_cfg.tau_q16,
-            2,
+            min_k,
             base_k,
         )
     }
@@ -682,6 +690,27 @@ impl PldSpecController {
         self.governor.update_resident_caps(avg_cap, min_layer_cap);
     }
 
+    /// Extracts the trained DSpark confidence probability (`Drafts::sure` = `o.conf` from
+    /// `rt_dspark_confidence_step_kernel`, matching `ds41-fast` `out_conf` in `32_dspark_draft.cuh:25`)
+    /// as Q16, falling back to raw softmax `Drafts::seen` (`o.p_top1`) only when `sure` is absent
+    /// or negative sentinel (`-1.0`). Returns `Q16_ONE + 1` fail-safe sentinel on invalid floats.
+    fn draft_conf_q16(drafts: &Drafts, idx: usize) -> u32 {
+        if let Some(&bits) = drafts.sure.get(idx) {
+            let c = f32::from_bits(bits);
+            if c.is_finite() && (0.0..=1.0).contains(&c) {
+                return (c * mover_exec::spec::Q16_ONE as f32).round() as u32;
+            }
+        }
+        if let Some(&bits) = drafts.seen.get(idx) {
+            let p = f32::from_bits(bits);
+            if p.is_finite() && (0.0..=1.0).contains(&p) {
+                return (p * mover_exec::spec::Q16_ONE as f32).round() as u32;
+            }
+            return mover_exec::spec::Q16_ONE + 1;
+        }
+        mover_exec::spec::Q16_ONE
+    }
+
     /// Computes strictly causal pre-L0 dead verification row cutoff using the world's default
     /// Candidate-90 threshold (`0.25` TP2, `0.30` TP1) adjusted by `p_cold_q16`.
     pub fn dead_rows_last_live(&self, confs_q16: &[u32], p_cold_q16: u32) -> usize {
@@ -689,22 +718,17 @@ impl PldSpecController {
             .last_live_k as usize
     }
 
-    /// Prunes low-survival tail drafts from a neural `DSpark` proposal (`Drafts::tokens` +
-    /// `Drafts::seen` f32 probability bits) BEFORE launching the 40-layer target verify pass,
-    /// eliminating wasted cold NVMe misses on dead tail rows while preserving `K=0` exactness.
+    /// Prunes low-survival tail drafts from a neural `DSpark` proposal using the trained confidence
+    /// head (`Drafts::sure` = `o.conf`, with `Drafts::seen` fallback) BEFORE launching the 40-layer
+    /// target verify pass, eliminating wasted cold NVMe misses on truly dead tail rows while
+    /// preserving live prose drafts and `K=0` exactness.
     pub fn prune_dspark_drafts(&self, drafts: &Drafts, p_cold_q16: u32) -> Vec<u32> {
         let mut tokens = Vec::with_capacity(drafts.tokens.len());
         let mut confs_q16 = Vec::with_capacity(drafts.tokens.len());
         for (idx, tok) in drafts.tokens.iter().enumerate() {
             let Some(id) = *tok else { break };
             tokens.push(id);
-            let p = drafts.seen.get(idx).map(|&bits| f32::from_bits(bits)).unwrap_or(1.0);
-            let q16 = if p.is_finite() && (0.0..=1.0).contains(&p) {
-                (p * mover_exec::spec::Q16_ONE as f32).round() as u32
-            } else {
-                mover_exec::spec::Q16_ONE + 1 // invalid sentinel -> fail-safe keeps all rows alive
-            };
-            confs_q16.push(q16);
+            confs_q16.push(Self::draft_conf_q16(drafts, idx));
         }
         let last_live = self.dead_rows_last_live(&confs_q16, p_cold_q16);
         tokens.truncate(last_live);
@@ -782,15 +806,27 @@ impl PldSpecController {
                 0
             }
         };
+        let mut raw_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut raw_p1_q16 = Vec::with_capacity(pruned_primary.len());
         let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
         for idx in 0..pruned_primary.len() {
-            primary_confs_q16.push(raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(45_875));
+            let conf = Self::draft_conf_q16(raw_drafts, idx).min(mover_exec::spec::Q16_ONE);
+            let p1 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(conf);
+            let (q_cal, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
+            raw_confs_q16.push(conf);
+            raw_p1_q16.push(p1);
+            primary_confs_q16.push(q_cal);
+        }
+        // Preserve confident K >= 5 linear chains (`prod(conf) >= 0.40`, `ds41_c1_opt_tree.hpp`)
+        // so full 5/5 accepts promote to `K = 7` without paying sibling row overhead.
+        if mover_exec::tree::keep_shipped_linear_chain(&raw_confs_q16) {
+            return Ok(None);
         }
 
         let mut cands: Vec<mover_exec::tree::MultiForkCandidate> = Vec::new();
         for fork_at in 0..pruned_primary.len() {
             if primary_confs_q16[fork_at] > 52_429 {
-                continue; // primary already > 0.80 confidence
+                continue; // primary already > 0.80 calibrated acceptance probability
             }
             for rank_off in 0..2usize {
                 let Some(guess) = raw_drafts.other.get(2 * fork_at + rank_off) else {
@@ -802,32 +838,52 @@ impl PldSpecController {
                 if alt0 == pruned_primary[fork_at] {
                     continue;
                 }
-                let p_alt = to_q16(guess.chance);
-                if !self.alt_gov.allow_fork(p_alt) {
+                let p_alt_raw = to_q16(guess.chance);
+                if !self.alt_gov.allow_fork(p_alt_raw) {
                     continue; // tightened p2 >= 0.25 floor + online EMA alt_hit_rate governor
                 }
+                let (_, s_cal) = mover_exec::tree::calibrated_opt_tree_probs_q16(
+                    raw_confs_q16[fork_at],
+                    raw_p1_q16[fork_at],
+                    p_alt_raw,
+                    fork_at,
+                );
                 let mut toks = vec![alt0];
-                let mut confs = vec![p_alt];
-                // Try read-only SAM / CorpusSam continuation (up to 2 extra tokens for potential Branch 0).
-                let mut prefix = Vec::with_capacity(fork_at + 1);
-                prefix.extend_from_slice(&pruned_primary[..fork_at]);
-                prefix.push(alt0);
-                let max_total = (prefix.len() + 2) as u32;
-                let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
-                if ext.is_empty() {
-                    if let Some(cs) = corpus {
-                        ext = cs.extend_post_dspark(
-                            1,
-                            self.sam.tail_slice(),
-                            &prefix,
-                            max_total,
-                            self.governor.p_cold_ewma_q16(),
-                        );
+                let mut confs = vec![s_cal.max(1)];
+                // Prefer DSpark's real neural twin continuations (`Drafts::after` when DS41_DSPARK_TWINS=1)
+                // at `(fork_at == 0, rank_off == 0)`, falling back to read-only SAM / CorpusSam.
+                if fork_at == 0 && rank_off == 0 && !raw_drafts.after.is_empty() {
+                    for g in raw_drafts.after.iter().take(2) {
+                        if let Some(t) = g.token {
+                            toks.push(t);
+                            confs.push(to_q16(g.chance).max(1));
+                        } else {
+                            break;
+                        }
                     }
                 }
-                for tok in ext.into_iter().take(2) {
-                    toks.push(tok);
-                    confs.push(42_598);
+                if toks.len() == 1 {
+                    // Try read-only SAM / CorpusSam continuation (up to 2 extra tokens for potential Branch 0).
+                    let mut prefix = Vec::with_capacity(fork_at + 1);
+                    prefix.extend_from_slice(&pruned_primary[..fork_at]);
+                    prefix.push(alt0);
+                    let max_total = (prefix.len() + 2) as u32;
+                    let mut ext = self.sam.extend_post_dspark(1, &prefix, max_total, self.governor.p_cold_ewma_q16());
+                    if ext.is_empty() {
+                        if let Some(cs) = corpus {
+                            ext = cs.extend_post_dspark(
+                                1,
+                                self.sam.tail_slice(),
+                                &prefix,
+                                max_total,
+                                self.governor.p_cold_ewma_q16(),
+                            );
+                        }
+                    }
+                    for tok in ext.into_iter().take(2) {
+                        toks.push(tok);
+                        confs.push(42_598);
+                    }
                 }
                 cands.push(mover_exec::tree::MultiForkCandidate { fork_at, tokens: toks, confs_q16: confs });
             }
@@ -870,17 +926,26 @@ impl PldSpecController {
                 0
             }
         };
+        let mut raw_confs_q16 = Vec::with_capacity(pruned_primary.len());
+        let mut raw_p1_q16 = Vec::with_capacity(pruned_primary.len());
         let mut primary_confs_q16 = Vec::with_capacity(pruned_primary.len());
         for idx in 0..pruned_primary.len() {
-            let q16 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(45_875);
-            primary_confs_q16.push(q16);
+            let conf = Self::draft_conf_q16(raw_drafts, idx).min(mover_exec::spec::Q16_ONE);
+            let p1 = raw_drafts.seen.get(idx).map(|&b| to_q16(b)).unwrap_or(conf);
+            let (q_cal, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
+            raw_confs_q16.push(conf);
+            raw_p1_q16.push(p1);
+            primary_confs_q16.push(q_cal);
+        }
+        if mover_exec::tree::keep_shipped_linear_chain(&raw_confs_q16) {
+            return Ok(None);
         }
         // Find the first uncertain depth where DSpark's 2nd-best token is competitive.
         let mut best_fork: Option<(usize, u32, u32)> = None;
         for fork_at in 0..pruned_primary.len() {
             let p1 = primary_confs_q16[fork_at];
             if p1 > 52_429 {
-                continue; // primary already > 0.80 confidence
+                continue; // primary already > 0.80 calibrated acceptance probability
             }
             let Some(second) = raw_drafts.other.get(2 * fork_at) else {
                 continue;
@@ -891,9 +956,15 @@ impl PldSpecController {
             if alt0 == pruned_primary[fork_at] {
                 continue;
             }
-            let p2 = to_q16(second.chance);
-            if self.alt_gov.allow_fork(p2) {
-                best_fork = Some((fork_at, alt0, p2));
+            let p2_raw = to_q16(second.chance);
+            if self.alt_gov.allow_fork(p2_raw) {
+                let (_, s_cal) = mover_exec::tree::calibrated_opt_tree_probs_q16(
+                    raw_confs_q16[fork_at],
+                    raw_p1_q16[fork_at],
+                    p2_raw,
+                    fork_at,
+                );
+                best_fork = Some((fork_at, alt0, s_cal.max(1)));
                 break;
             }
         }

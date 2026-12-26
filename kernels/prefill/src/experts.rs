@@ -517,6 +517,30 @@ pub fn of_column(bytes: &[u8], offsets: &[u32], column: usize) -> [u32; 5] {
     of_column_chunk::<1>(bytes, offsets, column, 0)
 }
 
+/// All 36 scales of a TP2 (`inner = 1152`) W2 column packed into 9 exact `u32` words (zero tail!).
+#[inline(always)]
+pub fn of_column_1152(bytes: &[u8], offsets: &[u32], column: usize) -> [u32; 9] {
+    let it = RowScales::find::<{ 2 * INNER }>(bytes, offsets, column);
+    let mut all = [ONES; 9];
+    if it.kind == BY_ONES {
+        let lo = word_at(it.bytes, it.at);
+        let hi = it.bytes[it.at + 4] as u32;
+        crate::each!(K in [0 1 2 3 4 5 6 7] {
+            all[K] = by_ones(it.base, lo >> (K * 4));
+        });
+        all[8] = by_ones(it.base, hi);
+    } else if it.kind == BY_TWOS {
+        crate::each!(K in [0 1 2 3 4 5 6 7 8] {
+            all[K] = by_twos(it.base, it.bytes[it.at + K] as u32);
+        });
+    } else {
+        crate::each!(K in [0 1 2 3 4 5 6 7 8] {
+            all[K] = word_at(it.bytes, it.at + K * 4);
+        });
+    }
+    all
+}
+
 /// The scales of a row of the codes for chunk `chunk` (`0..CHUNKS`).
 #[inline(always)]
 pub fn of_row_chunk<const CHUNKS: usize>(scales: &[u16], row: usize, chunk: usize) -> [u32; 5] {
@@ -534,6 +558,18 @@ pub fn of_row_chunk<const CHUNKS: usize>(scales: &[u16], row: usize, chunk: usiz
 #[inline(always)]
 pub fn of_row(scales: &[u16], row: usize) -> [u32; 5] {
     of_row_chunk::<1>(scales, row, 0)
+}
+
+/// All 36 scales of a TP2 (`inner = 1152`) intermediate activation row packed into 9 exact `u32` words.
+#[inline(always)]
+pub fn of_row_1152(scales: &[u16], row: usize) -> [u32; 9] {
+    let start = row * INNER;
+    let its = &scales[start..start + INNER];
+    let mut all = [0u32; 9];
+    crate::each!(K in [0 1 2 3 4 5 6 7 8] {
+        all[K] = its[K * 2] as u32 | (its[K * 2 + 1] as u32) << 16;
+    });
+    all
 }
 
 /// Loads 16 bytes past L1, without a hint.
