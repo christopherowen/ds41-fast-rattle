@@ -57,6 +57,7 @@ fn unpack(phase: Phase, both: &[u8]) -> Result<Vec<u32>> {
 pub(super) struct StepControl {
     roce: bool,
     pub(super) priced_tail: bool,
+    pub(super) neural_depth: bool,
     rank: u32,
     timed: bool,
     stats: [(usize, f64); 3],
@@ -67,6 +68,7 @@ impl StepControl {
         let (rank, world) = (args.rank, args.world_size);
         let roce = world == 2 && std::env::var("DS41_TP2_CONTROL_ROCE").as_deref() == Ok("1");
         let priced_tail = world == 2 && std::env::var("DS41_TP2_C1_PRICED_TAIL").as_deref() == Ok("1");
+        let neural_depth = world == 2 && std::env::var("DS41_TP2_C1_NEURAL_DEPTH").as_deref() == Ok("1");
         if world == 2 {
             // Both peers select copy vs draft locally before the next
             // collective. A policy mismatch could strand one in Order::Draft.
@@ -80,6 +82,7 @@ impl StepControl {
                 u32::from(strict_copy),
                 u32::from(exact_sam),
                 u32::from(priced_tail),
+                u32::from(neural_depth),
                 replay,
                 args.spec_k,
                 args.spec_mode as u32,
@@ -92,10 +95,10 @@ impl StepControl {
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, strict copy, exact SAM, priced tail, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
+                "match TP2 control, copy and depth policies, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
             );
             eprintln!(
-                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} chain={} tree={} replay={:?}",
+                "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} chain={} tree={} replay={:?}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay
             );
         }
@@ -103,6 +106,7 @@ impl StepControl {
         Ok(Self {
             roce,
             priced_tail,
+            neural_depth,
             rank,
             timed,
             stats: [(0, 0.0); 3],

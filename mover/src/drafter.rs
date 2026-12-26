@@ -1325,6 +1325,32 @@ impl PldSpecController {
         max_left: usize,
         telemetry: mover_exec::PagingTelemetry,
     ) -> Result<mover_exec::spec::VerifyOutcome> {
+        self.verify_linear_with_neural_prefix(drafts, target_winners, eos, max_left, telemetry, drafts.len())
+    }
+
+    /// The prefix length is a decision shared by both ranks. The leader's private
+    /// confidence array cannot determine the depth of the next collective.
+    fn observe_depth(&mut self, telemetry: mover_exec::PagingTelemetry, proposed: u32, accepted: u32) {
+        if proposed > 0 {
+            self.depth_tracker.observe(proposed, accepted);
+        }
+        self.governor.observe_step(telemetry, accepted, proposed, 1, None);
+    }
+
+    /// Score only the DSpark prefix for depth decisions. Copied suffixes still
+    /// count toward actual output, verification cost, and the committed history.
+    pub fn verify_linear_with_neural_prefix(
+        &mut self,
+        drafts: &[u32],
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+        neural: usize,
+    ) -> Result<mover_exec::spec::VerifyOutcome> {
+        if neural > drafts.len() {
+            return Err(crate::error::Error("neural prefix exceeds the verified draft".into()));
+        }
         let outcome = mover_exec::spec::verify_speculative_greedy(
             drafts,
             target_winners,
@@ -1334,8 +1360,7 @@ impl PldSpecController {
         )
         .map_err(|e| crate::error::Error(e.0))?;
         self.pld.observe_pld_outcome(drafts.len() as u32, outcome.accepted_drafts);
-        self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
-        self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
+        self.observe_depth(telemetry, neural as u32, outcome.accepted_drafts.min(neural as u32));
         self.alt_gov.tick_non_fork_step();
         self.observe_renewal_and_oco(
             outcome.emitted.len(),
@@ -1358,22 +1383,39 @@ impl PldSpecController {
         max_left: usize,
         telemetry: mover_exec::PagingTelemetry,
     ) -> mover_exec::tree::MultiForkVerifyOutcome {
+        self.verify_multi_fork_with_neural_prefix(tree, target_winners, eos, max_left, telemetry, None)
+    }
+
+    /// A matching alternate does not make the primary neural choice correct.
+    pub fn verify_multi_fork_with_neural_prefix(
+        &mut self,
+        tree: &mover_exec::tree::MultiForkTree,
+        target_winners: &[Option<u32>],
+        eos: Option<u32>,
+        max_left: usize,
+        telemetry: mover_exec::PagingTelemetry,
+        neural: Option<usize>,
+    ) -> mover_exec::tree::MultiForkVerifyOutcome {
         let outcome = mover_exec::tree::verify_multi_fork_greedy(tree, target_winners, eos, max_left);
         let proposed = tree.primary.len() as u32;
         self.pld.observe_pld_outcome(proposed, outcome.accepted_drafts as u32);
-        self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
-        self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
+        let (attempts, hits) = match neural {
+            Some(n) => {
+                let n = n.min(tree.primary.len());
+                let matched = outcome
+                    .winning_branch
+                    .map_or(outcome.accepted_drafts, |b| tree.branches[b].fork_at);
+                (n, n.min(matched))
+            }
+            None => (tree.primary.len(), outcome.accepted_drafts),
+        };
+        self.observe_depth(telemetry, attempts as u32, hits as u32);
         if tree.has_forks() {
             self.alt_gov.observe_fork_outcome(outcome.winning_branch.is_some());
         } else {
             self.alt_gov.tick_non_fork_step();
         }
-        self.observe_renewal_and_oco(
-            outcome.tokens.len(),
-            outcome.accepted_drafts,
-            tree.total_rows() as u32,
-            telemetry,
-        );
+        self.observe_renewal_and_oco(outcome.tokens.len(), hits, tree.total_rows() as u32, telemetry);
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
@@ -1595,6 +1637,62 @@ mod tests {
         assert_eq!(ctrl.prune_dspark_drafts_adaptive(&prop, 1, 6_554).len(), 5);
         ctrl.choose_early_stop_k(1, 5, false);
         assert_eq!(ctrl.prune_dspark_drafts_adaptive(&prop, 1, 6_554), vec![10, 11, 12]);
+    }
+
+    #[test]
+    fn neural_feedback_uses_the_shared_prefix_even_when_a_copy_misses() {
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        let guesses = [10, 11, 12, 13, 14, 15, 16, 17];
+        let winners = [10, 11, 12, 13, 14, 90, 91, 92, 93].map(Some);
+        let mut ranks = [0, 1].map(|_| PldSpecController::new(2, 270, 192).unwrap());
+        for (rank, ctrl) in ranks.iter_mut().enumerate() {
+            ctrl.c1_neural_max_k = 8;
+            for round in 1..=2 {
+                if rank == 0 {
+                    ctrl.last_draft_qs_q16 = vec![60_000; 5];
+                }
+                let out = ctrl
+                    .verify_linear_with_neural_prefix(&guesses, &winners, None, 9, hot, 5)
+                    .unwrap();
+                assert_eq!(out.emitted, [10, 11, 12, 13, 14, 90]);
+                assert_eq!(ctrl.consecutive_full_accepts(), round);
+                let before = ctrl.accept_prob_q16();
+                let copies = ctrl
+                    .verify_linear_with_neural_prefix(&guesses, &winners, None, 9, hot, 0)
+                    .unwrap();
+                assert_eq!(copies.emitted, out.emitted);
+                assert_eq!(ctrl.consecutive_full_accepts(), round);
+                assert_eq!(ctrl.accept_prob_q16(), before);
+            }
+            assert_eq!(ctrl.choose_batch_gated_k(1, 8), 7);
+            assert!(
+                ctrl.verify_linear_with_neural_prefix(&guesses, &winners, None, 9, hot, 9)
+                    .is_err()
+            );
+        }
+        assert_eq!(ranks[0].accept_prob_q16(), ranks[1].accept_prob_q16());
+    }
+
+    #[test]
+    fn matching_a_sibling_does_not_credit_the_wrong_neural_winner() {
+        use mover_exec::tree::{MultiForkTree, TreeBranch};
+        let hot = mover_exec::PagingTelemetry::from_counts(40, 0);
+        let mut ctrl = PldSpecController::new(2, 270, 192).unwrap();
+        let tree = MultiForkTree::new(
+            vec![1, 2, 3, 4, 5],
+            vec![TreeBranch {
+                fork_at: 4,
+                tokens: vec![6],
+            }],
+            16,
+        )
+        .unwrap();
+        let winners = [1, 2, 3, 4, 6, 99, 7].map(Some);
+        let out = ctrl.verify_multi_fork_with_neural_prefix(&tree, &winners, None, 9, hot, Some(5));
+        assert_eq!(out.tokens, [1, 2, 3, 4, 6, 7]);
+        assert_eq!(out.accepted_drafts, 5);
+        assert_eq!(out.winning_branch, Some(0));
+        assert_eq!(ctrl.consecutive_full_accepts(), 0);
     }
 
     #[test]

@@ -1090,12 +1090,14 @@ fn run() -> Result<()> {
                     .min((MAX_FAST_DECODE_ROWS as u32).saturating_sub(1))
                     .min(left.saturating_sub(1) as u32);
                 let mut drafts: Vec<u32> = Vec::new();
+                let mut from_copy = false;
                 if max_k > 0 {
                     let pld = match args.spec_mode {
                         SpecMode::Hybrid | SpecMode::Pld => w_ctrl.propose_pld(1, max_k),
                         SpecMode::Dspark => Vec::new(),
                     };
                     if !pld.is_empty() || args.spec_mode == SpecMode::Pld {
+                        from_copy = true;
                         drafts = pld;
                     } else {
                         let capped = max_k.min(mover_exec::spec::MAX_SPEC_K);
@@ -1201,7 +1203,12 @@ fn run() -> Result<()> {
                     w_pos += 1;
                     w_emitted += 1;
                 } else {
-                    let out = w_ctrl.verify_linear_and_observe(&drafts, &winners, None, left, w_tel)?;
+                    let neural = if step_control.neural_depth && !args.fixed_k && from_copy {
+                        0
+                    } else {
+                        drafts.len()
+                    };
+                    let out = w_ctrl.verify_linear_with_neural_prefix(&drafts, &winners, None, left, w_tel, neural)?;
                     check!(
                         !out.emitted.is_empty(),
                         "warmup speculative verify returned 0 tokens (reason={:?})",
@@ -1266,6 +1273,7 @@ fn run() -> Result<()> {
         let total_decode = args.warmup_steps + eval_case.decode_steps;
         let case_spec_k = eval_case.spec_k;
         let case_fixed_k = eval_case.fixed_k;
+        let neural_depth = step_control.neural_depth && case_concurrency == 1 && !case_fixed_k;
 
         // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
         let mut page_pool = PagePool::new(args.pages);
@@ -1621,7 +1629,8 @@ fn run() -> Result<()> {
                 Answer::Drafts(d) => d,
                 other => return Err(Error(format!("unexpected Draft answer: {other:?}"))),
             };
-            // Pack rank-0 pruned drafts `[len0, toks0..., len1, toks1..., ...]` for lockstep broadcast.
+            // The optional C1 prefix count follows the primary tokens in the same
+            // frame. Both ranks need it before choosing the next neural depth.
             let mut packed = Vec::new();
             if args.rank == 0 {
                 for (req_i, &(pos_in_batch, req)) in dspark_reqs.iter().enumerate() {
@@ -1711,6 +1720,9 @@ fn run() -> Result<()> {
                     }
                     packed.push(pruned.len() as u32);
                     packed.extend_from_slice(&pruned);
+                    if neural_depth {
+                        packed.push(kept_neural as u32);
+                    }
                     if multi_fork_scratch_base.is_some() && active_c == 1 {
                         packed.push(fork_branches.len() as u32);
                         for b in &fork_branches {
@@ -1734,6 +1746,12 @@ fn run() -> Result<()> {
                 check!(cursor + len <= synced.len(), "truncated broadcast draft payload");
                 let primary = synced[cursor..cursor + len].to_vec();
                 cursor += len;
+                if neural_depth {
+                    check!(cursor < synced.len(), "missing neural prefix count");
+                    kept_neural = synced[cursor] as usize;
+                    check!(kept_neural <= len, "neural prefix exceeds primary draft length");
+                    cursor += 1;
+                }
                 if multi_fork_scratch_base.is_some() && active_c == 1 {
                     check!(cursor < synced.len(), "truncated broadcast multi_fork count");
                     let n_branches = synced[cursor] as usize;
@@ -1758,6 +1776,7 @@ fn run() -> Result<()> {
                 }
                 slot_drafts[pos_in_batch] = primary;
             }
+            check!(cursor == synced.len(), "trailing draft broadcast words");
         }
         let step_draft_ms = t_draft.elapsed().as_secs_f64() * 1000.0;
         let batch_pruned_k: usize = slot_drafts.iter().map(Vec::len).sum();
@@ -1914,7 +1933,9 @@ fn run() -> Result<()> {
         if let Some(tree) = active_tree {
             let phase_left = target_limit - slots[0].emitted;
             let s = &mut slots[0];
-            let outcome = s.pld_ctrl.verify_multi_fork_and_observe(&tree, &winners, None, phase_left, step_tel);
+            let outcome = s.pld_ctrl.verify_multi_fork_with_neural_prefix(
+                &tree, &winners, None, phase_left, step_tel, neural_depth.then_some(kept_neural),
+            );
             check!(
                 !outcome.tokens.is_empty(),
                 "c1_tree verify returned 0 tokens (reason={:?})",
@@ -1960,8 +1981,10 @@ fn run() -> Result<()> {
                     s.emitted += 1;
                     batch_emitted += 1;
                 } else {
-                    let outcome =
-                        s.pld_ctrl.verify_linear_and_observe(drafts, slot_winners, None, phase_left, step_tel)?;
+                    let neural = if neural_depth { kept_neural } else { drafts.len() };
+                    let outcome = s.pld_ctrl.verify_linear_with_neural_prefix(
+                        drafts, slot_winners, None, phase_left, step_tel, neural,
+                    )?;
                     check!(
                         !outcome.emitted.is_empty(),
                         "speculative verify returned 0 tokens on slot {} (reason={:?})",
