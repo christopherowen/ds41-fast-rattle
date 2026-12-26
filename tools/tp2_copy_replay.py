@@ -29,7 +29,7 @@ def build():
                     "--target-dir", str(BUILD)], check=True)
     drafter = (ROOT / "mover/src/drafter.rs").read_text()
     orders = (ROOT / "mover/src/orders.rs").read_text()
-    start = drafter.index("fn dspark_stream_prices_enabled()")
+    start = drafter.rindex("#[derive(", 0, drafter.index("pub struct C1Policy {"))
     # The controller's only mover dependencies are the order types, BRANCH
     # and Result. No stubs for draft/copy decisions or acceptance scoring.
     controller = drafter[start:drafter.index("#[cfg(test)]", start)]
