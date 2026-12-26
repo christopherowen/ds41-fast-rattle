@@ -3,10 +3,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Others {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌≤◌
-from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
-from Rattle.drive.crate.proofs.Known use begun, begun-again, known-begun, still-knows, unmoved
+from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Follows use Follows
 from Rattle.lead.types use Others
@@ -16,13 +15,12 @@ from Rattle.serve.types use Engine
 from Rattle.share.specs use parts_fit
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some
-from native.List use get_elem?-eq-get_or, get_or-eq_default
 from std.Bool use Bool, false, true
-from std.List use append-nil, append_assoc, ◌++◌
+from std.List use ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-both : {others others' : Others} {engine engine' : Engine} → others' ≡ others → engine' ≡ engine → Follows others engine → Follows others' engine'
+pub both : {others others' : Others} {engine engine' : Engine} → others' ≡ others → engine' ≡ engine → Follows others engine → Follows others' engine'
 both {others} {engine'} same same-engine knows =
     subst (λ others. Follows others engine') (sym same) (subst (Follows others) (sym same-engine) knows)
 
@@ -43,27 +41,6 @@ books-impl-Books-restart-returns-clause-knows it =
         | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.end-stepper
       ] in
     both {others = it.borrow-begins.new} {engine = after} (ap (λ (books : Books). books.others) it.end-self) (ap (λ inner. inner.engine) same) (knows, backed)
-
-pub books-impl-Books-admit-loop-self-preserved-2 : goal.books-impl-Books-admit-loop-self-preserved-2-goal
-books-impl-Books-admit-loop-self-preserved-2 it =
-    let got = it.in-Some-submit_text.field-0 in
-    let before = it.loop-self.stepper.inner.engine in
-    let after = it.borrow-submit_text.new.inner.engine in
-    let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
-    let begins = it.begins.ensures in
-    let (whole, size, was, settings) = it.loop-self.invariant in
-    let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
-      {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
-    let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
-    let backed = backed-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} copies it.submit_text-got.ensures.backing
-      was.1 did.granted.have_memory in
-    let same : it.match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.match-hold.branch [
-        | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
-        | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
-      ] in
-    let now = both {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
-    let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
-    (grind (auto, whole, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), count, now, settings)
 
 pub books-impl-Books-pass-invariant_of-books : goal.books-impl-Books-pass-invariant_of-books-goal
 books-impl-Books-pass-invariant_of-books it =

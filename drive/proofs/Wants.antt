@@ -4,12 +4,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod Wants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use must
+from Rattle.begin.specs use Sound
+from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.specs.Lemmas.Lists use same-some
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.types use request-Waiting as Waiting
 from Rattle.pool.types use Backing
 from Rattle.slabs.specs use fewer_in, wanted_in, wants_in
 from Rattle.slabs.types use Slabs
-from native.List use length
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
 from std.List use List, []
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -44,3 +48,36 @@ books-impl-Books-wants-returns-then-not-may_get-clause-slabs it one rest waits =
         it.new-then-not-may_get.ensures.value ∙ none
           ∙ ap (λ backing. wants_in slabs backing pages it.must.result it.must.result free now) backing
           ∙ ap (wants_in slabs it.args.engine.now.memory.slots.pool.backing pages it.must.result it.must.result free) it.now.is)
+
+-- The ways are those that `Pasts::ways` found.
+pub books-impl-Books-wants-returns-then-len-gt0-clause-sound : goal.books-impl-Books-wants-returns-then-len-gt0-clause-sound-goal
+books-impl-Books-wants-returns-then-len-gt0-clause-sound it one rest ways world waiting is fits clean =
+    let first : it.element-value.value ≡ one = grind only (it.element-value.is, it.deref-one.ensures.value, waiting) in
+    let pasts = it.args.self.now.pasts in
+    let engine = it.args.engine.now in
+    let limits = allowed pasts.origins.slots it.as_slice-5.result.now in
+    let prompt = it.as_slice-prompt.ensures.value ∙ ap (λ (one : Waiting). one.request.prompt) first in
+    let same : it.ways-ways.result ≡ ways = same-some is in
+    (limits, λ at way found.
+      subst (λ salt. Sound pasts engine (length one.request.prompt) one.request.prompt salt limits way)
+        (ap (λ (one : Waiting). one.request.salt) first)
+        (subst (λ text. Sound pasts engine (length text) text it.element-value.value.request.salt limits way) prompt
+          (subst (λ count. Sound pasts engine count it.as_slice-prompt.result.now it.element-value.value.request.salt limits way)
+            it.len-3.ensures.value
+            (it.ways-ways.ensures.sound world fits clean at way (subst (λ ways. get_elem? ways at ≡ Some way) (sym same) found)))))
+
+pub books-impl-Books-wants-returns-clause-sound : goal.books-impl-Books-wants-returns-clause-sound-goal
+books-impl-Books-wants-returns-clause-sound it one rest ways world waiting is fits clean =
+    let first : it.element-value.value ≡ one = grind only (it.element-value.is, it.deref-one.ensures.value, waiting) in
+    let pasts = it.args.self.now.pasts in
+    let engine = it.args.engine.now in
+    let limits = allowed pasts.origins.slots it.as_slice-5.result.now in
+    let prompt = it.as_slice-prompt.ensures.value ∙ ap (λ (one : Waiting). one.request.prompt) first in
+    let same : it.ways-ways.result ≡ ways = same-some is in
+    (limits, λ at way found.
+      subst (λ salt. Sound pasts engine (length one.request.prompt) one.request.prompt salt limits way)
+        (ap (λ (one : Waiting). one.request.salt) first)
+        (subst (λ text. Sound pasts engine (length text) text it.element-value.value.request.salt limits way) prompt
+          (subst (λ count. Sound pasts engine count it.as_slice-prompt.result.now it.element-value.value.request.salt limits way)
+            it.len-3.ensures.value
+            (it.ways-ways.ensures.sound world fits clean at way (subst (λ ways. get_elem? ways at ≡ Some way) (sym same) found)))))

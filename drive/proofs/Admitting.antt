@@ -1,0 +1,243 @@
+-- Requests that wait get slots. The lemmas are in `Gets.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Admitting {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.admit.types use memory-Admitted as Admitted
+from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, way_at
+from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.specs.Lemmas.Lists use drop-found, not-none
+from Rattle.begin.specs.Lemmas.Orders use still-shut
+from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
+from Rattle.begin.specs.Mover use World, after as world_after
+from Rattle.begin.specs.Told use Told
+from Rattle.begin.types use Pasts, Way
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.drive.crate.proofs.Backed use backed-begun
+from Rattle.drive.crate.proofs.Between use nothing-said
+from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
+from Rattle.drive.crate.proofs.Known use begun, known-begun
+from Rattle.drive.crate.proofs.Others use both
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Matches use Matches, Says
+from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
+from Rattle.orders.types use Order, Sampling
+from Rattle.serve.specs use Submitted, job_of
+from Rattle.serve.types use Job
+from Rattle.step.types use Stepper
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub books-impl-Books-admit-loop-self-preserved-2 : goal.books-impl-Books-admit-loop-self-preserved-2-goal
+books-impl-Books-admit-loop-self-preserved-2 it =
+    let got = it.in-Some-submit_text.field-0 in
+    let before = it.loop-self.stepper.inner.engine in
+    let after = it.borrow-submit_text.new.inner.engine in
+    let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
+    let begins = it.begins.ensures in
+    let (whole, size, was, settings, says) = it.loop-self.invariant in
+    let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
+      {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
+    let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
+    let backed = backed-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} copies it.submit_text-got.ensures.backing
+      was.1 did.granted.have_memory in
+    let same : it.match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.match-hold.branch [
+        | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
+        | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
+      ] in
+    let now = both {𝓁} {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
+    let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
+    (grind (auto, whole, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), count, now, settings,
+      says-then it.args.self.old was_books now_books says given)
+  where
+    old : Books
+    old = it.args.self.old
+
+    was_books : Books
+    was_books = record old { orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; }
+
+    now_books : Books
+    now_books = record old { orders = it.borrow-append-3.new; pasts = it.borrow-begins-2.new; }
+
+    pasts : Pasts
+    pasts = it.loop-self.self-pasts
+
+    before : Loop
+    before = it.loop-self.stepper.inner
+
+    after : Loop
+    after = it.borrow-submit_text.new.inner
+
+    got : Admitted
+    got = it.in-Some-submit_text.field-0
+
+    one : Waiting
+    one = it.remove-one-2.result
+
+    ways : List Way
+    ways = it.as_slice-9.result.now
+
+    text : List ℕ
+    text = it.after-match-first-2.text
+
+    job : Job
+    job = record {
+      id = one.id; prompt = it.len-2.result; end = it.len-2.result + one.request.most; stop = one.request.stop;
+    }
+
+    first : it.element-value.value ≡ one
+    first = grind only (it.deref-one.ensures.value, it.element-value.is, it.remove-one-2.ensures.value)
+
+    prompt : it.len-2.result ≡ length one.request.prompt
+    prompt = it.len-2.ensures.value ∙ ap (λ (one : Waiting). length one.request.prompt) first
+
+    waiting : it.loop-self.self-waiting ≡ one ∷ drop 1 it.loop-self.self-waiting
+    waiting = drop-found it.loop-self.self-waiting 0 it.remove-one-2.ensures.value
+
+    same_ways : ways ≡ it.after-match.ways
+    same_ways = it.as_slice-9.ensures.value
+
+    Sound_all : (limits : List ℕ) → List Way → Type 0
+    Sound_all limits those =
+        (at : ℕ) (way : Way) → get_elem? those at ≡ Some way
+          → Sound pasts before.engine it.len-2.result text one.request.salt limits way
+
+    plain : one.first ≡ None → text ≡ one.request.prompt
+    plain none = elim it.after-match-first-2.branch [
+      | inl way ↦ absurd (not-none (sym way.in-Some-first.is ∙ none))
+      | inr way ↦ way.text-is
+    ]
+
+    sound : (world : World) → Fits pasts before.engine world → Is_clean pasts before.engine
+        → (limits : List ℕ) × Sound_all limits it.after-match.ways
+    sound world fits clean = elim it.after-match.branch [
+      | inl way ↦
+          let engine = it.engine-2.ensures.value in
+          let (limits, sound) = it.wants-slabs.ensures.sound one (drop 1 it.loop-self.self-waiting) way.in-Some-3.field-0 world
+            waiting way.in-Some-3.is (subst (λ engine. Fits pasts engine world) (sym engine) fits)
+            (subst (Is_clean pasts) (sym engine) clean) in
+          (limits, λ at one_way found.
+            subst (λ text. Sound pasts before.engine it.len-2.result text one.request.salt limits one_way) (sym (plain way.in-None-2.is))
+              (subst (λ count. Sound pasts before.engine count one.request.prompt one.request.salt limits one_way) (sym prompt)
+                (subst (λ engine. Sound pasts engine (length one.request.prompt) one.request.prompt one.request.salt limits one_way)
+                  engine (sound at one_way (subst (λ ways. get_elem? ways at ≡ Some one_way) way.ways-is found)))))
+      | inr way ↦
+          let engine = way.engine-else.ensures.value in
+          let limits = allowed pasts.origins.slots way.as_slice-else-3.result.now in
+          let sound = way.ways-ways.ensures.sound world (subst (λ engine. Fits pasts engine world) (sym engine) fits)
+            (subst (Is_clean pasts) (sym engine) clean) in
+          (limits, λ at one_way found.
+            subst (λ engine. Sound pasts engine it.len-2.result text one.request.salt limits one_way) engine
+              (subst (λ text. Sound pasts way.engine-else.result.now it.len-2.result text one.request.salt limits one_way)
+                way.as_slice-else.ensures.value
+                (sound at one_way (subst (λ ways. get_elem? ways at ≡ Some one_way) way.ways-is found))))
+    ]
+
+    submitted : Submitted job text (all_starts ways) got before.engine after.engine
+    submitted = subst (λ choices. Submitted job text choices got before.engine after.engine)
+        (it.as_slice-5.ensures.value ∙ it.starts.ensures.value
+          ∙ ap all_starts (it.as_slice-4.ensures.value ∙ sym same_ways))
+        (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is)
+
+    given : Says was_books now_books before it.match-hold.stepper.inner
+    given =
+        ( it.begins-begun.result.orders, it.append-2.ensures.elements, λ world matches.
+            let engine = it.engine-4.ensures.value in
+            let there : job_of got.slot after.engine ≡ Some job = it.submit_text-got.ensures.there got it.in-Some-submit_text.is in
+            let short : it.len-2.result ≤ 1048576 = omega only (prompt, it.remove-one-2.range-invariant.short) in
+            let (limits, sounds) = sound world matches.fits matches.clean in
+            let well = it.begins-begun.ensures.right before.engine world job text limits matches.fits short
+              (λ at way found. sounds at way (subst (λ ways. get_elem? ways at ≡ Some way) same_ways found))
+              (subst (Submitted job text (all_starts ways) got before.engine) (sym engine) submitted) in
+            let begins = (it.begins-begun.ensures.begins job (ap (job_of got.slot) engine ∙ there)).0 in
+            let (world', told, now) = gets-matches {after = after} {got = got} {ways = ways} {result = it.begins-begun.result}
+              matches there short
+              (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) one.request.salt job
+                  it.begins-begun.result.orders) engine begins)
+              (subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways one.request.salt it.begins-begun.result world)
+                engine well)
+              (subst (Is_clean it.borrow-begins-2.new) engine it.begins-begun.ensures.clean) it.submit_text-got.ensures.begun.0
+              (submitted-before submitted) in
+            let stepper : it.match-hold.stepper.inner ≡ after = elim it.match-hold.branch [
+                | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
+                | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
+              ] in
+            (world', told, subst (λ inner. Matches it.borrow-begins-2.new inner world') (sym stepper) now) )
+
+pub books-impl-Books-admit-loop-self-init : goal.books-impl-Books-admit-loop-self-init-goal
+books-impl-Books-admit-loop-self-init it =
+    let old = it.args.self.old in
+    let whole = it.ranges.self-invariant in
+    ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl,
+      nothing-said old old refl refl refl)
+
+pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
+books-impl-Books-admit-returns-then-len-gt0-clause-says it =
+    let old = it.args.self.old in
+    let was : Books = record old { orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; } in
+    let (orders, pasts) = it.map.ensures.says in
+    subst (λ (stepper : Stepper). Says old it.args.self.new it.args.stepper.old.inner stepper.inner) (sym it.end-stepper)
+      (says-then old was it.args.self.new it.loop-self.invariant.4
+        ([ Order.Map it.wants-slabs.result.slabs ], orders, λ world matches.
+          (world, Told.neutral (Order.Map it.wants-slabs.result.slabs) _ Told.nothing_more,
+            subst (λ pasts. Matches pasts it.loop-self.stepper.inner world) (sym pasts) matches)))
+
+-- The first token comes from a checkpoint of the whole prompt, and no slot is given.
+pub books-impl-Books-admit-returns-in-Some-clause-says : goal.books-impl-Books-admit-returns-in-Some-clause-says-goal
+books-impl-Books-admit-returns-in-Some-clause-says it =
+    subst (λ (stepper : Stepper). Says old it.args.self.new it.args.stepper.old.inner stepper.inner) (sym it.end-stepper)
+      (says-then old was it.args.self.new it.loop-self.invariant.4
+        ( first ++ tail, ap (λ (books : Books). books.orders) it.end-self ∙ it.push-in-Some-2.ensures.value ∙ chosen.1
+            ∙ append_assoc it.loop-self.self-orders first tail
+        , λ world matches.
+            let (obeys, fits, _) = it.whole.ensures.right it.in-Some-whole.field-0 it.in-Some-whole.is world
+              (subst (λ engine. Fits was.pasts engine world) (sym engine) matches.fits)
+              (subst (Is_clean was.pasts) (sym engine) matches.clean) in
+            ( world_after first world, told-both (told-obeys first obeys) (chosen.2 (world_after first world))
+            , subst (λ (books : Books). Matches books.pasts inner (world_after first world)) (sym it.end-self) (record {
+                fits = subst (λ engine. Fits was.pasts engine (world_after first world)) engine fits;
+                clean = matches.clean;
+                shut = λ slot job is others. still-shut first world slot (matches.shut slot job is others);
+                short = matches.short;
+              }) ) ))
+  where
+    old : Books
+    old = it.args.self.old
+
+    was : Books
+    was = record old { orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; }
+
+    inner : Loop
+    inner = it.loop-self.stepper.inner
+
+    engine : it.engine-in-None.result.now ≡ inner.engine
+    engine = it.engine-in-None.ensures.value
+
+    first : List Order
+    first = it.in-Some-whole.field-0.orders
+
+    slots : List Sampling
+    slots = it.borrow-push-in-Some.new
+
+    chosen : (tail : List Order) × (it.if-len-gt0-in-Some.self-orders ++ [ Order.Choose slots ]
+          ≡ (it.loop-self.self-orders ++ first) ++ tail)
+        × ((world : World) → Told tail world world)
+    chosen = elim it.if-len-gt0-in-Some.branch [
+      | inl way ↦
+          let mask = Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words in
+          ([ mask, Order.Choose slots ],
+            ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ way.push-then-len-gt0.ensures.value
+                ∙ ap (◌++ [ mask ]) it.append.ensures.elements)
+              ∙ append_assoc (it.loop-self.self-orders ++ first) [ mask ] [ Order.Choose slots ],
+            λ _. Told.masked it.borrow-mask.new.rows it.borrow-mask.new.words slots Told.nothing_more)
+      | inr way ↦
+          ([ Order.Choose slots ], ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ it.append.ensures.elements),
+            λ _. Told.neutral (Order.Choose slots) _ Told.nothing_more)
+    ]
+
+    tail : List Order
+    tail = chosen.0

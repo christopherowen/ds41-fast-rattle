@@ -1,0 +1,138 @@
+-- Requests that have waited for another one begin anew. The lemmas are in `Gets.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Anew {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, way_at
+from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.specs.Told use Told
+from Rattle.begin.types use Past
+from Rattle.drive.crate.proofs.Between use nothing-said
+from Rattle.drive.crate.proofs.Gets use gets-matches, restarted-others, says-then
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Matches use Matches, Says
+from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.types use books-Books as Books, books-Settings as Settings
+from Rattle.serve.specs use Restarted, job_of, text_of
+from Rattle.serve.types use Engine
+from Rattle.step.types use Stepper
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub books-impl-Books-restart-returns-else-job-clause-says : goal.books-impl-Books-restart-returns-else-job-clause-says-goal
+books-impl-Books-restart-returns-else-job-clause-says it =
+    nothing-said it.args.self.old it.args.self.new (ap (λ (books : Books). books.orders) it.end-self)
+      (ap (λ (books : Books). books.pasts) it.end-self) (ap (λ (stepper : Stepper). stepper.inner) it.end-stepper)
+
+pub books-impl-Books-restart-returns-else-line_of-clause-says : goal.books-impl-Books-restart-returns-else-line_of-clause-says-goal
+books-impl-Books-restart-returns-else-line_of-clause-says it =
+    nothing-said it.args.self.old it.args.self.new (ap (λ (books : Books). books.orders) it.end-self)
+      (ap (λ (books : Books). books.pasts) it.end-self) (ap (λ (stepper : Stepper). stepper.inner) it.end-stepper)
+
+pub books-impl-Books-restart-returns-then-not-waits-clause-says : goal.books-impl-Books-restart-returns-then-not-waits-clause-says-goal
+books-impl-Books-restart-returns-then-not-waits-clause-says it =
+    nothing-said it.args.self.old it.args.self.new (ap (λ (books : Books). books.orders) it.end-self)
+      (ap (λ (books : Books). books.pasts) it.end-self) (ap (λ (stepper : Stepper). stepper.inner) it.end-stepper)
+
+pub books-impl-Books-restart-returns-else-restart-clause-says : goal.books-impl-Books-restart-returns-else-restart-clause-says-goal
+books-impl-Books-restart-returns-else-restart-clause-says it =
+    nothing-said it.args.self.old it.args.self.new (ap (λ (books : Books). books.orders) it.end-self)
+      (ap (λ (books : Books). books.pasts) it.end-self)
+      (ap (λ (stepper : Stepper). stepper.inner) (it.end-stepper ∙ (it.restart-got.ensures.not_there it.in-None-restart.is).0))
+
+pub books-impl-Books-restart-returns-clause-says : goal.books-impl-Books-restart-returns-clause-says-goal
+books-impl-Books-restart-returns-clause-says it =
+    let slot = it.args.slot in
+    let pasts = it.args.self.old.pasts in
+    let before = it.args.stepper.old.inner in
+    let after = it.borrow-restart.new.inner in
+    let got = it.in-Some-restart.field-0 in
+    let job = it.in-Some.field-0 in
+    let ways = it.as_slice-9.result.now in
+    let salt = it.in-Some-line_of.field-0.salt in
+    let limits = allowed pasts.origins.slots it.as_slice-3.result.now in
+    let same_engine = it.engine-4.ensures.value in
+    let is_job : job_of slot before.engine ≡ Some job =
+      ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is in
+    let restarted : Restarted slot (all_starts ways) got before.engine it.engine-4.result.now =
+      subst (Restarted slot (all_starts ways) got before.engine) (sym same_engine)
+        (subst (λ choices. Restarted slot choices got before.engine after.engine)
+          (it.as_slice-5.ensures.value ∙ it.starts.ensures.value
+            ∙ ap all_starts (it.as_slice-4.ensures.value ∙ sym it.as_slice-9.ensures.value))
+          (it.restart-got.ensures.restarted got it.in-Some-restart.is)) in
+    let there : job_of got.slot after.engine ≡ Some job = it.restart-got.ensures.there got job it.in-Some-restart.is is_job in
+    let begins = (it.begins-begun.ensures.begins job (ap (job_of got.slot) same_engine ∙ there)).0 in
+    let stepper : it.args.stepper.new.inner ≡ after = elim it.match-hold.branch [
+      | inl way ↦ way.wait-waits.ensures.same.0
+      | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.end-stepper
+    ] in
+    let pasts' : it.args.self.new.pasts ≡ it.borrow-begins-2.new = ap (λ (books : Books). books.pasts) it.end-self in
+    ( it.begins-begun.result.orders
+    , ap (λ (books : Books). books.orders) it.end-self ∙ it.append.ensures.elements
+    , λ world matches.
+        let sound = it.ways-ways.ensures.sound world
+          (subst (λ engine. Fits pasts engine world) (sym it.engine-2.ensures.value) matches.fits)
+          (subst (Is_clean pasts) (sym it.engine-2.ensures.value) matches.clean) in
+        let well = it.begins-begun.ensures.again before.engine world slot job limits matches.fits (matches.short slot job is_job)
+          is_job (sym (ap (λ (past : Past). past.waits) it.past.ensures.value) ∙ it.if-not-waits.is)
+          (λ at way found. subst (λ (engine : Engine). Sound pasts engine job.prompt (text_of slot engine) salt limits way)
+            it.engine-2.ensures.value
+            (subst (λ text. Sound pasts it.engine-2.result.now job.prompt text salt limits way)
+              (it.text.ensures.value ∙ ap (text_of slot) (it.engine-3.ensures.value ∙ sym it.engine-2.ensures.value))
+              (sound at way (subst (λ ways. get_elem? ways at ≡ Some way) it.as_slice-9.ensures.value found)))) restarted in
+        let (world', told, now) = gets-matches {after = after} {got = got} {ways = ways} {result = it.begins-begun.result} matches there
+          (matches.short slot job is_job)
+          (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) salt job
+              it.begins-begun.result.orders) same_engine begins)
+          (subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways salt it.begins-begun.result world) same_engine well)
+          (subst (Is_clean it.borrow-begins-2.new) same_engine it.begins-begun.ensures.clean) it.restart-got.ensures.begun.0
+          (restarted-others (it.restart-got.ensures.restarted got it.in-Some-restart.is)) in
+        (world', told, subst (λ pasts. Matches pasts it.args.stepper.new.inner world') (sym pasts')
+          (subst (λ inner. Matches it.borrow-begins-2.new inner world') (sym stepper) now)) )
+
+pub books-impl-Books-go_on-returns-clause-says : goal.books-impl-Books-go_on-returns-clause-says-goal
+books-impl-Books-go_on-returns-clause-says it =
+    subst (λ books. Says it.args.self.old books it.args.stepper.old.inner it.args.stepper.new.inner) (sym it.end-self)
+      (subst (λ (stepper : Stepper). Says it.args.self.old it.loop-slot.self it.args.stepper.old.inner stepper.inner)
+        (sym it.end-stepper) it.loop-slot.invariant.6)
+
+-- What holds from step to step.
+abbrev pub Kept : (first : Books) → (start : Loop) → Books → Stepper → Type 0
+Kept first start books stepper =
+    (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.others stepper.inner.engine
+      × (books.settings ≡ first.settings) × Says first books start stepper.inner
+
+pub books-impl-Books-go_on-loop-slot-init : goal.books-impl-Books-go_on-loop-slot-init-goal
+books-impl-Books-go_on-loop-slot-init it =
+    let old = it.args.self.old in
+    let whole = it.ranges.self-invariant in
+    let count : it.count.result ≡ old.settings.slots =
+      it.count.ensures.value ∙ ap (λ (memory : Memory). memory.count) (it.memory.ensures.value
+        ∙ ap (λ (engine : Engine). engine.memory) it.engine.ensures.value) ∙ it.requires.size in
+    ((whole.sizes, whole.bounded, whole.limited, whole.known), it.requires.size, it.requires.knows, refl, count, omega,
+      nothing-said old old refl refl refl)
+
+pub books-impl-Books-go_on-loop-slot-preserved : goal.books-impl-Books-go_on-loop-slot-preserved-goal
+books-impl-Books-go_on-loop-slot-preserved it =
+    let first = it.args.self.old in
+    let start = it.args.stepper.old.inner in
+    let whole = it.ranges-if-has_waited.self-invariant in
+    let (_, size, knows, settings, count, _, says) = it.loop-slot.invariant in
+    let (size', knows', settings', says') : Kept first start it.if-has_waited.self it.if-has_waited.stepper =
+      elim it.if-has_waited.branch [
+        | inl way ↦
+            subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
+              (subst (Kept first start way.borrow-restart-then-has_waited.new) (sym way.stepper-is)
+                (way.restart.ensures.size, way.restart.ensures.knows, way.restart.ensures.same ∙ settings,
+                  says-then first it.loop-slot.self way.borrow-restart-then-has_waited.new says way.restart.ensures.says))
+        | inr way ↦
+            subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
+              (subst (Kept first start it.loop-slot.self) (sym way.stepper-is) (size, knows, settings, says))
+      ] in
+    ((whole.sizes, whole.bounded, whole.limited, whole.known), size', knows', settings',
+      count ∙ ap (λ (settings : Settings). settings.slots) (settings ∙ sym settings'),
+      omega only (it.slot.is, it.loop-slot-test.is), says')

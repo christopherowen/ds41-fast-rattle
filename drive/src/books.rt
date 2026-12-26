@@ -2,7 +2,7 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.admit.specs.Memory use must };
-ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Stops_some, way_at, way_end };
+ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, way_at, way_end };
 ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.begin.specs.Shown use Limited };
@@ -310,6 +310,7 @@ impl Books {
     /// These slabs are to get memory. `mapped` or `refused` says what came of it.
     #[total]
     fn map(&mut self, slabs: Vec<u32>)
+        ensures says { (self.new.orders ≡ self.old.orders ++ [ Order.Map slabs ]) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
     {
@@ -458,6 +459,12 @@ impl Books {
                 × ((slot : ℕ) → get_or limits slot 0 ≤ get_or self.now.limits slot 0)
                 × (Ordered 0 (marks_in one.request.pictures) → ((slot : ℕ) → Ordered 0 (marks_at self.now.album slot))
                     → Limited self.now.pasts.rules.chunk self.now.album.marks (marks_in one.request.pictures) limits)
+        }
+        ensures sound {
+            (one : _) (rest : _) (ways : _) (world : World) → self.now.waiting ≡ one ∷ rest → result.ways ≡ Some ways
+            → Fits self.now.pasts engine.now world → Is_clean self.now.pasts engine.now
+            → (limits : List ℕ) × ((at : ℕ) (way : _) → get_elem? ways at ≡ Some way
+              → Sound self.now.pasts engine.now (length one.request.prompt) one.request.prompt one.request.salt limits way)
         }
         ensures ends {
             (ways : _) → result.ways ≡ Some ways → (at : ℕ) (way : _) → get_elem? ways at ≡ Some way → way_end way < 2 ^ 32
@@ -634,6 +641,7 @@ impl Books {
     /// refused. Later there may be memory, so it says if that was all that it lacked.
     #[total]
     fn admit(&mut self, stepper: &mut Stepper)
+        ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }

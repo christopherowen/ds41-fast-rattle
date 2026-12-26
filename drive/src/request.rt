@@ -40,6 +40,7 @@ pub struct Waiting {
     pub first: Option<u32>,
     ghost some: { (0 < length request.prompt) × (0 < request.most) },
     ghost fits: { length request.prompt + request.most < 2 ^ 31 },
+    ghost short: { length request.prompt ≤ 1048576 },
     /// It isn't the only one that the request gets.
     ghost more: { (token : _) → first ≡ Some token → 1 < request.most },
 }

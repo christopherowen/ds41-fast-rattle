@@ -151,7 +151,8 @@ abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {�
 books-impl-Books-admit = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings);
+      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner;
   loop-self-measure = λ now. length now.self.waiting;
 }
 

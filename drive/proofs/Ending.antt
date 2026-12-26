@@ -17,7 +17,7 @@ from Rattle.drive.specs.Matches use Counted, Matches
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Cancelled, job_of, text_of
-from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.types use Engine, Part
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use begun_part, is_begun
@@ -49,68 +49,6 @@ books-impl-Books-end_one-returns-then-not-cancel-clause-says it =
       (ap (λ (books : Books). books.orders) it.end-self) (ap (λ (books : Books). books.pasts) it.end-self)
       (ap (λ (stepper : Stepper). stepper.inner) (it.end-stepper ∙ (it.cancel.ensures.nobody it.if-not-cancel.is).0))
 
--- The slot is cut where the row of its part begins, or where `stage` says that it ends.
-abbrev part-stops : goal.books-impl-Books-end_one-known-63 → Type 0
-part-stops it =
-    Stops_at it.args.stage.now it.args.self.old.pasts it.args.stepper.old.inner it.in-Some.field-0 it.after-match-part.stopped
-
-stops-part : (it : goal.books-impl-Books-end_one-known-63) {job : Job}
-    → job_of it.in-Some.field-0 it.args.stepper.old.inner.engine ≡ Some job → part-stops it
-stops-part it {job} is_job = elim it.after-match-part.branch [
-  | inl way ↦
-      let part = way.in-Some-part.field-0 in
-      let found : begun_part before ≡ Some part = sym it.part.ensures.value ∙ way.in-Some-part.is in
-      elim way.if-slot-slot.branch [
-        | inl here ↦
-            let same : part.slot ≡ slot = here.if-slot-slot.is in
-            let rows : here.rows-rows.result ≡ [ widened (past_at part.slot pasts) (text_of part.slot before.engine) part ] =
-              grind only (here.rows-rows.ensures.is, here.engine-then-slot-slot.ensures.value, here.as_slice.ensures.value,
-                here.push-then-slot-slot.ensures.value, here.new-parts.ensures.value) in
-            elim here.if-len-gt0.branch [
-              | inl some ↦
-                  let row : some.element-value.value ≡ widened (past_at slot pasts) (text_of slot before.engine) part =
-                    grind only (rows, some.deref-then-len-gt0.ensures.value, some.element-value.is, same) in
-                  subst (Stops_at stage pasts before slot)
-                    (sym (way.stopped-is ∙ here.stopped-is ∙ some.stopped-is ∙ ap (λ (row : Part). Some row.from) row))
-                    (record {
-                      only_begun = λ never. absurd (not-none never);
-                      keeps = λ world matches _.
-                        row-keeps {past = past_at slot pasts} {prompt = job.prompt} {text = text_of slot before.engine}
-                          (world.places slot) part
-                          (((matches.fits.slots slot below).used
-                            (has-job {slot = slot} {engine = before.engine} is_job)).place job is_job).0
-                          (part-held before slot found same);
-                    })
-              | inr none ↦ absurd (grind only (rows, none.if-len-gt0.is, here.len-then-slot-slot.ensures.value))
-            ]
-        | inr other ↦ nothing (way.stopped-is ∙ other.stopped-is) (not-begun before slot found other.if-slot-slot.is)
-      ]
-  | inr way ↦
-      nothing way.stopped-is (none-begun slot (it.part.ensures.there way.in-None-part.is))
-]
-  where
-    slot : ℕ
-    slot = it.in-Some.field-0
-
-    stage : Stage
-    stage = it.args.stage.now
-
-    pasts : Pasts
-    pasts = it.args.self.old.pasts
-
-    before : Loop
-    before = it.args.stepper.old.inner
-
-    below : slot < before.engine.memory.count
-    below =
-        let sizes = it.engine.range-invariant.sane.size in
-        omega only (job-below it.engine.result.now.jobs slot
-          (ap (job_of slot) it.engine.ensures.value ∙ is_job), sizes, ap (λ (engine : Engine). engine.memory.count) it.engine.ensures.value)
-
-    nothing : it.after-match-part.stopped ≡ None → is_begun slot before.begun ≡ false → part-stops it
-    nothing none others = subst (Stops_at stage pasts before slot) (sym none)
-        (record { only_begun = λ _. others; keeps = λ _ _ _. _ })
-
 pub books-impl-Books-end_one-returns-clause-says : goal.books-impl-Books-end_one-returns-clause-says-goal
 books-impl-Books-end_one-returns-clause-says it =
     (closing slot it.if-has_places.stopped ++ later, orders, λ world matches counted.
@@ -138,6 +76,56 @@ books-impl-Books-end_one-returns-clause-says it =
     did : Cancelled true slot before.engine it.borrow-cancel.new.inner.engine
     did = it.cancel.ensures.cancelled it.if-not-cancel.is
 
+    pasts : Pasts
+    pasts = old.pasts
+
+    below : slot < before.engine.memory.count
+    below =
+        let sizes = it.engine.range-invariant.sane.size in
+        let same = it.engine.ensures.value in
+        omega only (job-below it.engine.result.now.jobs slot (ap (job_of slot) same ∙ did.is_job), sizes,
+          ap (λ (engine : Engine). engine.memory.count) same)
+
+    nothing : it.after-match-part.stopped ≡ None → is_begun slot before.begun ≡ false
+        → Stops_at stage pasts before slot it.after-match-part.stopped
+    nothing none others = subst (Stops_at stage pasts before slot) (sym none)
+        (record { only_begun = λ _. others; keeps = λ _ _ _. _ })
+
+    -- The slot is cut where the row of its part begins, or where `stage` says that it ends.
+    part_stops : Stops_at stage pasts before slot it.after-match-part.stopped
+    part_stops = elim it.after-match-part.branch [
+      | inl way ↦
+          let part = way.in-Some-part.field-0 in
+          let found : begun_part before ≡ Some part = sym it.part.ensures.value ∙ way.in-Some-part.is in
+          elim way.if-slot-slot.branch [
+            | inl here ↦
+                let same : part.slot ≡ slot = here.if-slot-slot.is in
+                let rows : here.rows-rows.result ≡ [ widened (past_at part.slot pasts) (text_of part.slot before.engine) part ] =
+                  grind only (here.rows-rows.ensures.is, here.engine-then-slot-slot.ensures.value, here.as_slice.ensures.value,
+                    here.push-then-slot-slot.ensures.value, here.new-parts.ensures.value) in
+                elim here.if-len-gt0.branch [
+                  | inl some ↦
+                      let row : some.element-value.value ≡ widened (past_at slot pasts) (text_of slot before.engine) part =
+                        grind only (rows, some.deref-then-len-gt0.ensures.value, some.element-value.is, same) in
+                      subst (Stops_at stage pasts before slot)
+                        (sym (way.stopped-is ∙ here.stopped-is ∙ some.stopped-is ∙ ap (λ (row : Part). Some row.from) row))
+                        (record {
+                          only_begun = λ never. absurd (not-none never);
+                          keeps = λ world matches _.
+                            row-keeps {past = past_at slot pasts} {prompt = did.one.prompt} {text = text_of slot before.engine}
+                              (world.places slot) part
+                              (((matches.fits.slots slot below).used
+                                (has-job {slot = slot} {engine = before.engine} did.is_job)).place did.one did.is_job).0
+                              (part-held before slot found same);
+                        })
+                  | inr none ↦ absurd (grind only (rows, none.if-len-gt0.is, here.len-then-slot-slot.ensures.value))
+                ]
+            | inr other ↦ nothing (way.stopped-is ∙ other.stopped-is) (not-begun before slot found other.if-slot-slot.is)
+          ]
+      | inr way ↦
+          nothing way.stopped-is (none-begun slot (it.part.ensures.there way.in-None-part.is))
+    ]
+
     first : Gone slot before it.borrow-cancel.new.inner
     first = record {
       lets = cancel-lets did it.cancel.ensures.others; beside = it.cancel.ensures.others; nobody = did.ends.job;
@@ -153,7 +141,7 @@ books-impl-Books-end_one-returns-clause-says it =
         subst (λ stepper. Both stepper stopped) (sym same) (subst (Both stepper') (sym same') is)
 
     part_only : Both it.borrow-cancel.new it.after-match-part.stopped
-    part_only = (first, stops-part it did.is_job)
+    part_only = (first, part_stops)
 
     both : Both it.if-has_places.stepper it.if-has_places.stopped
     both = elim it.if-has_places.branch [
@@ -172,7 +160,7 @@ books-impl-Books-end_one-returns-clause-says it =
                   (evict-gone first (evict-empties {before = it.borrow-cancel.new} {after = empty.borrow-evict.new}
                     (λ no. (empty.evict.ensures.not_parked no).0) (λ is. (empty.evict.ensures.evicted is).1)
                     empty.evict.ensures.nobody empty.evict.ensures.same.1 empty.evict.ensures.others)
-                    empty.evict.ensures.others empty.evict.ensures.same.1 empty.evict.ensures.begun.0, stops-part it did.is_job)
+                    empty.evict.ensures.others empty.evict.ensures.same.1 empty.evict.ensures.begun.0, part_stops)
             ]
           | inr cut_one ↦ carry (way.stepper-is ∙ cut_one.stepper-is) (way.stopped-is ∙ cut_one.stopped-is) part_only
         ]
