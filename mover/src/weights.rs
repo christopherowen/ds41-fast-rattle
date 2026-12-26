@@ -297,18 +297,16 @@ impl Weights<PagedExperts> {
         let (pack, mut file) = Pack::resident_from(device, file)?;
         let weights = if file.has_external_experts() {
             let compact = ranks == 2 && std::env::var("DS41_TP2_COMPACT_SCALES").as_deref() == Ok("1");
-            let mut bytes = 0;
+            let mut storage = compact::Storage::default();
             let bound = Self::bind_with_mut(&pack, kernels, |pack, layer, count, inner| {
                 if compact {
-                    let (experts, size) = compact::bind(pack.device(), &mut file, layer, count, inner)?;
-                    bytes += size;
-                    Ok(experts)
+                    compact::bind(pack.device(), &mut file, layer, count, inner, &mut storage)
                 } else {
                     bind_external_scales(pack.device(), &mut file, layer, count)
                 }
             })?;
             if compact {
-                eprintln!("[tp2_paging r{rank}] compact_scale_bytes={bytes} (including row offsets)");
+                storage.report(rank);
             }
             bound
         } else {

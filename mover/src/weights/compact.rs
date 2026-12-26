@@ -9,7 +9,41 @@ use crate::error::{During, Error, Result};
 use crate::memory::Place;
 use crate::model::{EXPERTS, HIDDEN, SCALED};
 use crate::pack::ExpertFile;
+use std::collections::HashMap;
 use std::ops::Range;
+
+/// Byte lengths requested from Device::fixed, excluding any CUDA allocator rounding.
+/// Device::table adds one (address, length) pair per expert for each of the two tables.
+#[derive(Default)]
+pub(super) struct Storage {
+    data: usize,
+    offsets: usize,
+    tables: usize,
+    saved: usize,
+}
+
+impl Storage {
+    fn record(&mut self, data: usize, words: usize, logical_words: usize, experts: usize) {
+        self.data += data;
+        self.offsets += words * size_of::<u32>();
+        self.tables += 2 * experts * size_of::<[u64; 2]>();
+        self.saved += (logical_words - words) * size_of::<u32>();
+    }
+
+    pub(super) fn report(&self, rank: usize) {
+        let bytes = self.data + self.offsets;
+        eprintln!(
+            "[tp2_paging r{rank}] compact_scale_bytes={bytes} (including row offsets) \
+             compact_scale_data_bytes={} compact_scale_offset_bytes={} compact_scale_saved_bytes={} \
+             compact_scale_table_bytes={} compact_scale_total_bytes={}",
+            self.data,
+            self.offsets,
+            self.saved,
+            self.tables,
+            bytes + self.tables,
+        );
+    }
+}
 
 #[derive(Default)]
 struct Slab {
@@ -48,10 +82,11 @@ impl Slab {
 
     // Decide per plane before allocating any GPU memory. A matrix of entirely wide
     // rows would otherwise cost five more bytes per row than the original.
-    fn finish(&mut self, height: usize, blocks: usize) -> Result<usize> {
+    fn finish(&mut self, height: usize, blocks: usize) -> Result<()> {
         let size = self.bytes.len() + self.starts.len() * size_of::<u32>();
         if size < self.starts.len() * blocks {
-            return Ok(size);
+            self.share_offsets();
+            return Ok(());
         }
         self.bytes = crate::pack::rows(&self.bytes, self.starts.len(), blocks)?;
         self.starts.clear();
@@ -59,10 +94,28 @@ impl Slab {
         for (i, ranges) in self.experts.iter_mut().enumerate() {
             *ranges = (i * stride..(i + 1) * stride, 0..0);
         }
-        Ok(self.bytes.len())
+        Ok(())
     }
 
-    fn upload(&self, device: &Device, layer: usize, which: usize) -> Result<Scales> {
+    // Each table starts at row zero relative to its own expert's bytes. Intern
+    // by the entire u32 slice, so even a hash collision cannot alias distinct
+    // wide-row layouts. Only the index ranges change, never the data ranges.
+    fn share_offsets(&mut self) {
+        let mut unique = HashMap::with_capacity(self.experts.len());
+        let mut shared = Vec::new();
+        for (_, indices) in &mut self.experts {
+            let local = &self.starts[indices.clone()];
+            let canonical = unique.entry(local).or_insert_with(|| {
+                let start = shared.len();
+                shared.extend_from_slice(local);
+                start..shared.len()
+            });
+            *indices = canonical.clone();
+        }
+        self.starts = shared;
+    }
+
+    fn upload(&self, device: &Device, layer: usize, which: usize, storage: &mut Storage) -> Result<Scales> {
         let name = format!("layers.{layer}.ffn.experts.s{which}");
         let bytes = device.fixed(&format!("{name}_ext"), &self.bytes)?;
         let starts =
@@ -78,6 +131,12 @@ impl Slab {
                 None => Place::nowhere(),
             });
         }
+        storage.record(
+            bytes.len(),
+            starts.as_ref().map_or(0, |s| s.len()),
+            self.experts.iter().map(|(_, indices)| indices.len()).sum(),
+            self.experts.len(),
+        );
         Ok(Scales {
             scales: device.table(&format!("{name}_at"), &scales)?,
             rows: device.table(&format!("{name}_rows"), &rows)?,
@@ -93,7 +152,8 @@ pub(super) fn bind(
     layer: usize,
     count: usize,
     inner: usize,
-) -> Result<(PagedExperts, usize)> {
+    storage: &mut Storage,
+) -> Result<PagedExperts> {
     check!(file.has_external_experts() && count == EXPERTS && inner == 1152, "expected TP2 external experts");
     let mut slabs: [Slab; 3] = Default::default();
     let shapes = [(inner, HIDDEN / SCALED), (inner, HIDDEN / SCALED), (HIDDEN, inner / SCALED)];
@@ -104,21 +164,19 @@ pub(super) fn bind(
             slab.push(raw, rows, blocks).during(format_args!("DS41EXPB L{layer} E{expert}"))?;
         }
     }
-    let mut bytes = 0;
     for (slab, (rows, blocks)) in slabs.iter_mut().zip(shapes) {
-        bytes += slab.finish(rows, blocks)?;
+        slab.finish(rows, blocks)?;
     }
-    let experts = PagedExperts {
-        w1: slabs[0].upload(device, layer, 1)?,
-        w3: slabs[1].upload(device, layer, 3)?,
-        w2: slabs[2].upload(device, layer, 2)?,
-    };
-    Ok((experts, bytes))
+    Ok(PagedExperts {
+        w1: slabs[0].upload(device, layer, 1, storage)?,
+        w3: slabs[1].upload(device, layer, 3, storage)?,
+        w2: slabs[2].upload(device, layer, 2, storage)?,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Slab;
+    use super::{Slab, Storage};
     use crate::pack::{row_starts, rows};
 
     #[test]
@@ -168,8 +226,16 @@ mod tests {
                 (end, next) = (data.end, indices.end);
             }
             assert_eq!((end, next), (slab.bytes.len(), slab.starts.len()));
-            assert_eq!(slab.finish(height, width).unwrap(), end + 4 * next);
-            assert_eq!(slab.starts.len(), next);
+            slab.finish(height, width).unwrap();
+            assert_eq!(slab.bytes.len(), end);
+            assert_eq!(slab.starts.len(), next - height);
+            assert_eq!(slab.experts[0].1, slab.experts[2].1);
+            for (data, indices) in slab.experts {
+                assert_eq!(
+                    slab.starts[indices],
+                    row_starts(&slab.bytes[data], height, width).unwrap()
+                );
+            }
         }
     }
 
@@ -181,13 +247,81 @@ mod tests {
             for _ in 0..2 {
                 slab.push(&raw, height, width).unwrap();
             }
-            assert_eq!(slab.finish(height, width).unwrap(), 2 * raw.len());
+            slab.finish(height, width).unwrap();
+            assert_eq!(slab.bytes.len(), 2 * raw.len());
             assert!(slab.starts.is_empty());
             for (data, indices) in slab.experts {
                 assert!(indices.is_empty());
                 assert_eq!(slab.bytes[data], raw);
             }
         }
+    }
+
+    #[test]
+    fn equal_offsets_share_across_different_values_but_not_different_escape_positions() {
+        for (height, width) in [(1152, 160), (5120, 36)] {
+            let mut slab = Slab::default();
+            let mut expected = Vec::new();
+            // Same number of wide rows can give different starts. A final
+            // wide row changes the data length but leaves all starts intact.
+            for (i, escape) in [None, Some(1), Some(2), Some(1), Some(height - 1), None]
+                .into_iter()
+                .enumerate()
+            {
+                let mut raw = vec![i as u8; height * width];
+                if let Some(row) = escape {
+                    raw[row * width] = 255;
+                }
+                slab.push(&raw, height, width).unwrap();
+                expected.push(raw);
+            }
+            let original = slab.bytes.clone();
+            let original_experts = slab.experts.clone();
+            let original_offsets = slab.starts.clone();
+            slab.finish(height, width).unwrap();
+            assert_eq!(slab.bytes, original);
+            assert_eq!(slab.starts.len(), 3 * height);
+            for (i, (data, indices)) in slab.experts.iter().enumerate() {
+                assert_eq!(*data, original_experts[i].0);
+                let local = &original_offsets[original_experts[i].1.clone()];
+                assert_eq!(&slab.starts[indices.clone()], local);
+                assert_eq!(rows(&slab.bytes[data.clone()], height, width).unwrap(), expected[i]);
+                for (j, (_, other)) in slab.experts.iter().enumerate() {
+                    assert_eq!(
+                        indices == other,
+                        local == &original_offsets[original_experts[j].1.clone()]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_layer_shares_one_vector_per_uniform_plane_and_counts_allocated_words() {
+        let mut storage = Storage::default();
+        for (height, width) in [(1152, 160), (1152, 160), (5120, 36)] {
+            let mut slab = Slab::default();
+            // Exercise all 384 ranges without materializing 384 weight matrices.
+            let stride = 2 + width / 4;
+            for i in 0..384 {
+                let first = slab.starts.len();
+                slab.starts.extend((0..height).map(|r| (r * stride) as u32));
+                slab.experts
+                    .push((i * height * stride..(i + 1) * height * stride, first..first + height));
+            }
+            slab.share_offsets();
+            assert!(slab.experts.iter().all(|(_, indices)| *indices == (0..height)));
+            storage.record(384 * height * stride, slab.starts.len(), 384 * height, 384);
+        }
+        assert_eq!(storage.data, 384 * (2 * 1152 * 42 + 5120 * 11));
+        assert_eq!(storage.offsets, (2 * 1152 + 5120) * 4);
+        assert_eq!(storage.saved, 383 * storage.offsets);
+        assert_eq!(storage.tables, 3 * 384 * 2 * 16);
+        // A raw fallback still has pointer tables, but owns no offset array.
+        let before = (storage.saved, storage.offsets);
+        storage.record(2 * 1152 * 160, 0, 0, 2);
+        assert_eq!((storage.saved, storage.offsets), before);
+        assert_eq!(storage.tables, 3 * 384 * 2 * 16 + 2 * 2 * 16);
     }
 
     #[test]
