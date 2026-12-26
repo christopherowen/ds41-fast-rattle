@@ -2,16 +2,20 @@
 -- its way. At most one such order is there at any moment. So `stage` takes each of them. Start at `Memory_so`.
 
 from Prim.Native.Nat use ℕ
+from Rattle.drive.specs use engine_of
+from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.types use Doing, Sent, books-Books as Books
 from Rattle.orders.specs use No_memory
 from Rattle.orders.types use Order
 from Rattle.serve.specs use backing_of
 from Rattle.serve.types use Engine
 from Rattle.slabs.specs use Each_turns, turned
+from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use ⊤
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
+from std.Option use Option
 from std.Path use ◌≡◌
 
 -- The only order for memory is this one.
@@ -69,3 +73,8 @@ May_unmap old new has has' =
 abbrev pub Then_waits : (old new : Books) → (has has' : List Bool) → Type 0
 Then_waits old new has has' =
     (mapped : List Bool) → None_waits old.mapping has mapped old.orders → Waits_so new.mapping has' mapped new.orders
+
+-- What is so at every moment.
+abbrev pub Slabs_so : Doing → Sent → Stage → (held : Option Order) → Books → Type 0
+Slabs_so doing sent stage held books =
+    Memory_so sent books.mapping (mapped_in (engine_of doing)) stage.mapped (waiting held books.orders)

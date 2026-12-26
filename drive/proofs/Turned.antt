@@ -2,10 +2,13 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Turned ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.pool.specs use all_away, slabs_of
 from Rattle.slabs.specs use Each_turns, turned
+from Rattle.stage.specs use many
 from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set, set-get_or, set-set
+from native.Nat use div-le_of_le-mul, mul-le-mul_right
 from std.Bool use Bool, false, not, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -54,3 +57,20 @@ and-back (slab ∷ rest) mapped (inside, is, more) =
           (ap (λ mapped. get_or mapped slab false) back ∙ get_or-set_same mapped slab true false inside) in
     (all, now ∙ ap (λ mapped. set mapped slab false) back ∙ set-set mapped slab true false
       ∙ ap (set mapped slab) (sym is) ∙ set-get_or mapped slab false)
+
+-- ## At first
+
+-- Both sides begin with the same slabs, and none has memory.
+pub all-bare : (count : ℕ) → many count false ≡ all_away count
+all-bare zero = refl
+all-bare (suc count) = ap (false ∷◌) (all-bare count)
+
+pub length-bare : (count : ℕ) → length (all_away count) ≡ count
+length-bare zero = refl
+length-bare (suc count) = ap (λ n. suc n) (length-bare count)
+
+pub few-slabs : (count slab : ℕ) → 0 < slab → slabs_of count slab ≤ count + 1
+few-slabs count slab any =
+    let times : 1 * count ≤ slab * count = mul-le-mul_right count any in
+    let whole : slab * (count + 1) ≡ slab * count + slab = grind in
+    div-le_of_le-mul slab (omega only (times, any, whole))

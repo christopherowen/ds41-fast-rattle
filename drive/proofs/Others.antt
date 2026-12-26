@@ -4,7 +4,7 @@ from Rattle.drive.specs.Memory use mapped_in
 from Rattle.slabs.specs use Each_turns, turned
 from RattleGenerated.Prelude use ThisTarget
 mod Others {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.begin.specs use Unused
 from Rattle.begin.specs.Agrees use Agrees
@@ -15,19 +15,26 @@ from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Settled use Settled
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
+from Rattle.drive.crate.proofs.Mapped use run-keeps
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
+from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
+from Rattle.drive.specs.Branches use capped
 from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs.Matches use Matches
 from Rattle.lead.types use Others
+from Rattle.orders.specs use No_memory
 from Rattle.orders.types use How
-from Rattle.pool.specs.Slots use Backed
+from Rattle.pool.specs use all_away, slabs_of
+from Rattle.pool.specs.Slots use Backed, pages
 from Rattle.serve.specs use backing_of, job_of
 from Rattle.serve.types use Engine, Job
 from Rattle.share.specs use parts_fit
+from Rattle.stage.specs use many
+from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some
-from native.List use set
+from native.List use length, set
 from std.Bool use Bool, false, true
 from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -133,6 +140,9 @@ nothing_yet = record {
   places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; checks = λ _. None; salts = λ _. 0; runs = λ _. [];
 }
 
+small : (count : ℕ) → count ≤ 4294967295 → capped count ≡ count
+small count few = grind only few
+
 pub impl-Drive-new-invariant_of-result : goal.impl-Drive-new-invariant_of-result-goal
 unfolding nothing_yet
 impl-Drive-new-invariant_of-result it =
@@ -159,6 +169,16 @@ impl-Drive-new-invariant_of-result it =
     } in
     let settled : Settled (Matches books.pasts inner) it.new-stage.result orders =
       settled-from (nothing_yet, agrees, nothing_yet, told-neutral orders neutral, matches) in
+    let entries = pages ((5 * settings.pages + 1) / 2) + 4 * settings.slots in
+    let all = slabs_of entries settings.slab in
+    let bare : mapped_in engine ≡ all_away all = it.bare.ensures.none_mapped.1 in
+    let few_enough : all ≤ 4294967295 = omega only (few-slabs entries settings.slab it.requires.some, few, it.requires.bounded.1) in
+    let seen : it.backing-backing.result.now.mapped ≡ mapped_in engine =
+      grind (it.backing-backing.ensures, it.memory.ensures, it.engine.ensures) in
+    let count : it.number.result ≡ all =
+      it.number.ensures.value ∙ ap capped (it.len.ensures.value ∙ ap length (seen ∙ bare) ∙ length-bare all) ∙ small all few_enough in
+    let begins_bare : it.new-stage.result.mapped ≡ mapped_in engine =
+      ap (λ (stage : Stage). stage.mapped) it.new-stage.ensures.value ∙ ap (λ count. many count false) count ∙ all-bare all ∙ sym bare in
     record {
       size = it.bare.ensures.size ∙ sym (ap (λ settings. settings.slots) (it.open.ensures.same ∙ it.new-books.ensures.same));
       knows = subst (λ others. Follows others engine) (sym it.open.ensures.others) (it.new-books.ensures.knows engine);
@@ -167,6 +187,8 @@ impl-Drive-new-invariant_of-result it =
       steps = subst (λ pasts. Settled (Matches pasts inner) it.new-stage.result it.borrow-open.new.orders) (sym same)
           (subst (Settled (Matches books.pasts inner) it.new-stage.result)
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
+      memory = it.open.ensures.slabs it.new-stage.result.mapped
+          (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
     }
 
 pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal
@@ -177,3 +199,11 @@ books-impl-Books-pass-returns-2-clause-given it sent is =
       | inl way ↦ inr (how, it.in_ok-asked.field-0, words, it.in_ok-work.field-0, grind_qf, grind_qf, grind_qf)
       | inr way ↦ inr (how, way.borrow-ask_alike.new, words, way.borrow-add_branches.new, grind_qf, grind_qf, grind_qf)
     ]
+
+-- A pass gives and takes no memory.
+pub books-impl-Books-pass-returns-2-clause-slabs : goal.books-impl-Books-pass-returns-2-clause-slabs-goal
+books-impl-Books-pass-returns-2-clause-slabs it sent is =
+    (grind only is, elim it.if-len-eq0.branch [
+      | inl way ↦ run-keeps it.in_ok-asked.field-0 it.in_ok-work.field-0 it.args.stage sent.1 grind_qf
+      | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+    ])

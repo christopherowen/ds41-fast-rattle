@@ -10,22 +10,32 @@ from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.begin.specs.Settled use Settled
 from Rattle.drive.crate.proofs.Layers use slice-keeps, widened-slot
 from Rattle.drive.crate.proofs.Split use turn-split
+from Rattle.drive.crate.proofs.Waits use same-slabs, waits-same
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Memory use Waits_so
 from Rattle.drive.specs.Sent use Flies, Sends_next
 from Rattle.drive.specs.Split use Sends_tries
 from Rattle.drive.specs.Steps use Ran_to, Tried_out, engine_in
+from Rattle.drive.types use books-Books as Books
 from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned, text_of
 from Rattle.serve.specs.Forks use Forked
 from Rattle.stage.specs use give
 from native.List use get_or, take
-from std.List use [], ◌++◌, ◌∷◌
+from std.Bool use Bool
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A pass has nothing to do with memory.
+passes : (a b : Books) {has mapped mapped' : List Bool} → mapped' ≡ mapped → b.orders ≡ a.orders → b.mapping ≡ a.mapping
+    → Waits_so a.mapping has mapped a.orders → Waits_so b.mapping has mapped' b.orders
+passes a b stays orders mapping waits =
+    subst (λ mapped. Waits_so b.mapping _ mapped b.orders) (sym stays) (waits-same a b none (same-slabs a b orders mapping refl) waits)
 
 pub fly-invariant_of-result : goal.fly-invariant_of-result-goal
 fly-invariant_of-result it =
@@ -45,6 +55,10 @@ fly-invariant_of-result it =
       | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
       | inr later ↦ ap (λ books. books.settings) later.books-is
     ] in
+    let mapping : books.mapping ≡ it.args.books.mapping = elim it.if-len-eq0.branch [
+      | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
+      | inr later ↦ ap (λ books. books.mapping) later.books-is
+    ] in
     let (how, own, words, order_is, asks, runs) = it.pass.ensures.runs sent sends refl in
     let work = work_of books.others.copies (engine_in run) (record { kind = forward.kind; from = it.match-kind.from; to = 40 })
       (picked flight.parts forward.parts) in
@@ -57,6 +71,8 @@ fly-invariant_of-result it =
       steps = (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty, (refl,
         subst (λ pasts. Ran_to pasts run flight (take (flight.at + 1) flight.forwards) sent.1)
           (sym (it.pass.ensures.pasts sent sends ∙ same.1)) (ran-more {run = run} {flight = flight} ran masks goes)));
+      memory = passes it.args.books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends ∙ same.0)
+          ((it.pass.ensures.slabs sent sends).0 ∙ mapping) it.requires.memory;
     }
 
 pub try_out-invariant_of-result : goal.try_out-invariant_of-result-goal
@@ -92,7 +108,8 @@ try_out-invariant_of-result it =
             first = tries.first; start = tries.start; part = tries.part; one = one; asked = asked;
             agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies;
             goes = goes; idle = idle; tries = takes;
-          })));
+          })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
+          (it.pass.ensures.slabs sent sends).0 it.requires.memory;
     }
 
 pub slice-invariant_of-result : goal.slice-invariant_of-result-goal
@@ -122,5 +139,6 @@ slice-invariant_of-result it =
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
       knows = subst (Follows sent.0.others) it.engine-3.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ empty,
-        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);
+        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
+          (it.pass.ensures.slabs sent sends).0 it.requires.memory;
     }

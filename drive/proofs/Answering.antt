@@ -10,10 +10,13 @@ from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Landing use lands-settled
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
+from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
 from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Steps use Goes_so, Steps
 from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.orders.specs use No_memory
 from Rattle.orders.types use Order
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
@@ -53,20 +56,33 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = _;
       steps = settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
+      memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
+          (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
     }
 
-pub impl-Drive-heard-invariant_of-result-in-Some : goal.impl-Drive-heard-invariant_of-result-in-Some-goal
-impl-Drive-heard-invariant_of-result-in-Some it =
+pub impl-Drive-heard-unwrap-stage-allowed : goal.impl-Drive-heard-unwrap-stage-allowed-goal
+impl-Drive-heard-unwrap-stage-allowed it never =
+    let old = it.args.self in
+    let (_, given, _) = maps-back old.stage (slabs-with old refl it.in-Map.is it.ranges.self-invariant.memory) in
+    absurd (grind only (never, it.give.ensures.value, given, it.refused.ensures.slabs))
+
+pub impl-Drive-heard-invariant_of-result-in-Full : goal.impl-Drive-heard-invariant_of-result-in-Full-goal
+impl-Drive-heard-invariant_of-result-in-Full it =
     let old = it.args.self in
     let (orders, pasts) = it.refused.ensures.says in
     let new = it.borrow-refused.new in
-    let next = it.in-Some.field-0 in
+    let next = it.unwrap-stage.result in
+    let maps = slabs-with old refl it.in-Map.is it.ranges.self-invariant.memory in
+    let (last, given, back) = maps-back old.stage maps in
+    let same : last ≡ next = grind only (it.unwrap-stage.ensures.value, it.give.ensures.value, given, it.refused.ensures.slabs) in
     record {
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
       steps = subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
           (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
             (steps-unmap old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps)
-              (sym it.give.ensures.value ∙ it.in-Some.is)));
+              (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value)));
+      memory = inl (it.refused.ensures.slabs.0,
+        subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Tokens : goal.impl-Drive-heard-invariant_of-result-in-Tokens-goal
@@ -78,20 +94,24 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
           (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean)
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
+      memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
+          (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Asks : goal.impl-Drive-heard-invariant_of-result-in-Asks-goal
 impl-Drive-heard-invariant_of-result-in-Asks it =
     let old = it.args.self in
     let (none_wait, (held, ran)) = goes-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.steps in
-    let stepper = it.in-Some-land.field-0 in
+    let stepper = it.in-Some.field-0 in
     let new = it.borrow-land.new in
     let settled : Settled (Matches new.pasts stepper.inner) old.stage new.orders =
       lands-settled {𝓁} {old = old.books} {new = new} it.as_slice.ensures.value
-        (it.land-stepper.ensures.lands stepper it.in-Some-land.is) (it.land-stepper.ensures.begun stepper it.in-Some-land.is) none_wait ran in
+        (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
     record {
-      size = it.land-stepper.ensures.size stepper it.in-Some-land.is; knows = it.land-stepper.ensures.knows stepper it.in-Some-land.is; tried = _; more = _;
+      size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = rests-then {Good = Matches new.pasts stepper.inner} held settled;
+      memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
+          (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
     }
 
 pub impl-Drive-heard-end-requires-clause-steps : goal.impl-Drive-heard-end-requires-clause-steps-goal
@@ -111,8 +131,8 @@ impl-Drive-heard-end-in-Tries-requires-clause-steps it =
     let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some it.in-Some-heard-2.field-0 it.in-Some-heard-2.is in
     (none_held, none_wait, inr (some_tried, tried-on {run = run} (at, parts, forwards) ran))
 
-pub impl-Drive-heard-invariant_of-result-in-Some-2 : goal.impl-Drive-heard-invariant_of-result-in-Some-2-goal
-impl-Drive-heard-invariant_of-result-in-Some-2 it =
+pub impl-Drive-heard-invariant_of-result-in-Some : goal.impl-Drive-heard-invariant_of-result-in-Some-goal
+impl-Drive-heard-invariant_of-result-in-Some it =
     let old = it.args.self in
     let (none_wait, (none_held, ran)) = goes-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.steps in
     let run = it.in-Turn.field-0 in
@@ -123,4 +143,5 @@ impl-Drive-heard-invariant_of-result-in-Some-2 it =
       steps = (none_wait, (old.stage, ran-on {run = run} (at, parts, forwards) ran, (inl refl, inl none_held)));
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
+      memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
     }

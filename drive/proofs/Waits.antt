@@ -3,16 +3,24 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Waits ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
+from Rattle.drive.crate.proofs.Mapped use maps, others-keep, unmaps
+from Rattle.drive.crate.proofs.Turned use and-back
 from Rattle.drive.specs.Memory use
-    May_map, May_unmap, None_waits, Only, Same_slabs, Then_waits, Waits_so
-from Rattle.drive.types use books-Books as Books
+    Maps_now, May_map, May_unmap, Memory_so, None_waits, Only, Same_slabs, Slabs_so, Then_waits, Waits_so, mapped_in
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Steps use awaited_by
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.orders.specs use No_memory, Not_memory
 from Rattle.orders.specs.Lemmas.Memory use none-in-both
 from Rattle.orders.types use Order
 from Rattle.slabs.specs use Each_turns, turned
+from Rattle.stage.specs use give
+from Rattle.stage.types use Stage
+from Rattle.step.types use Stepper
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Nothing for memory
@@ -26,27 +34,27 @@ pub one-more : (a b : Books) (order : Order) {has has' : List Bool} → b.orders
 one-more a b order orders plain mapping has = ([ order ], orders, (plain, tt), mapping, has)
 
 pub same-then : (a b c : Books) {has has' has'' : List Bool} → Same_slabs a b has has' → Same_slabs b c has' has'' → Same_slabs a c has has''
-same-then a b c (some, orders, plain, mapping, has) (more, orders', plain', mapping', has') =
-    (some ++ more, orders' ∙ ap (◌++ more) orders ∙ append_assoc a.orders some more, none-in-both some more plain plain',
+same-then a b c (these, orders, plain, mapping, has) (more, orders', plain', mapping', has') =
+    (these ++ more, orders' ∙ ap (◌++ more) orders ∙ append_assoc a.orders these more, none-in-both these more plain plain',
       mapping' ∙ mapping, has' ∙ has)
 
 pub same-may : (a b c : Books) {has has' has'' : List Bool} → Same_slabs a b has has' → May_map b c has' has'' → May_map a c has has''
 same-may a b c one (inl other) = inl (same-then a b c one other)
-same-may a b c (some, orders, plain, _, has) (inr (more, slabs, orders', plain', mapping', has', lack)) =
-    inr (some ++ more, slabs,
-      orders' ∙ ap (◌++ (more ++ [ Order.Map slabs ])) orders ∙ append_assoc a.orders some (more ++ [ Order.Map slabs ])
-        ∙ ap (a.orders ++◌) (sym (append_assoc some more [ Order.Map slabs ])),
-      none-in-both some more plain plain', mapping', has' ∙ has, subst (Each_turns false slabs) has lack)
+same-may a b c (these, orders, plain, _, has) (inr (more, slabs, orders', plain', mapping', has', lack)) =
+    inr (these ++ more, slabs,
+      orders' ∙ ap (◌++ (more ++ [ Order.Map slabs ])) orders ∙ append_assoc a.orders these (more ++ [ Order.Map slabs ])
+        ∙ ap (a.orders ++◌) (sym (append_assoc these more [ Order.Map slabs ])),
+      none-in-both these more plain plain', mapping', has' ∙ has, subst (Each_turns false slabs) has lack)
 
 -- ## From nothing on
 
 pub none-same : (a b : Books) {has has' : List Bool} (mapped : List Bool) → Same_slabs a b has has'
     → None_waits a.mapping has mapped a.orders → None_waits b.mapping has' mapped b.orders
-none-same a b mapped (more, orders, plain, mapping, has) (none, before, is) =
-    (mapping ∙ none, subst No_memory (sym orders) (none-in-both a.orders more before plain), is ∙ sym has)
+none-same a b mapped (more, orders, plain, mapping, has) (empty, before, is) =
+    (mapping ∙ empty, subst No_memory (sym orders) (none-in-both a.orders more before plain), is ∙ sym has)
 
 pub may-waits : (a b : Books) {has has' : List Bool} → May_map a b has has' → Then_waits a b has has'
-may-waits a b (inl same) mapped none = inl (none-same a b mapped same none)
+may-waits a b (inl same) mapped empty = inl (none-same a b mapped same empty)
 may-waits a b (inr (more, slabs, orders, plain, mapping, has, lack)) mapped (_, before, is) =
     let only : Only (Order.Map slabs) b.orders =
       (a.orders ++ more, [], orders ∙ sym (append_assoc a.orders more [ Order.Map slabs ]), none-in-both a.orders more before plain, tt) in
@@ -55,18 +63,167 @@ may-waits a b (inr (more, slabs, orders, plain, mapping, has, lack)) mapped (_, 
 
 pub unmap-waits : (a b : Books) {has has' : List Bool} (mapped : List Bool) → May_unmap a b has has'
     → None_waits a.mapping has mapped a.orders → Waits_so b.mapping has' mapped b.orders
-unmap-waits a b mapped (mapping, inl (orders, has)) none = inl (none-same a b mapped (same-slabs a b orders mapping has) none)
-unmap-waits a b mapped (mapping, inr (gone, orders, has, lose)) (none, before, is) =
-    inr (inr (mapping ∙ none, gone, (a.orders, [], orders, before, tt), has ∙ ap (turned true gone) (sym is),
+unmap-waits a b mapped (mapping, inl (orders, has)) empty = inl (none-same a b mapped (same-slabs a b orders mapping has) empty)
+unmap-waits a b mapped (mapping, inr (gone, orders, has, lose)) (empty, before, is) =
+    inr (inr (mapping ∙ empty, gone, (a.orders, [], orders, before, tt), has ∙ ap (turned true gone) (sym is),
       subst (Each_turns true gone) (sym is) lose))
 
 no-only : (first rest : List Order) (order : Order) → [] ≢ first ++ order ∷ rest
 no-only [] _ _ never = absurd (grind only never)
 no-only (_ ∷ _) _ _ never = absurd (grind only never)
 
--- Where no order waits, none is for memory.
+-- Where no order waits, empty is for memory.
 pub waits-none : {mapping : List ℕ} {has mapped : List Bool} (orders : List Order) → orders ≡ [] → Waits_so mapping has mapped orders
     → None_waits mapping has mapped orders
-waits-none _ _ (inl none) = none
+waits-none _ _ (inl empty) = empty
 waits-none orders is (inr (inl ((first, rest, those, _, _), _, _))) = absurd (no-only first rest _ (sym is ∙ those))
 waits-none orders is (inr (inr (_, _, (first, rest, those, _, _), _, _))) = absurd (no-only first rest _ (sym is ∙ those))
+
+-- ## Behind an order that is held
+
+waiting-more : (held : Option Order) (orders more : List Order) → waiting held (orders ++ more) ≡ waiting held orders ++ more
+waiting-more none _ _ = refl
+waiting-more (some _) _ _ = refl
+
+waits-more : {mapping : List ℕ} {has mapped : List Bool} (orders more : List Order) → No_memory more → Waits_so mapping has mapped orders
+    → Waits_so mapping has mapped (orders ++ more)
+waits-more orders more plain (inl (empty, before, is)) = inl (empty, none-in-both orders more before plain, is)
+waits-more orders more plain (inr (inl ((first, rest, those, before, after), is, lack))) =
+    inr (inl ((first, rest ++ more, ap (◌++ more) those ∙ append_assoc first _ more, before, none-in-both rest more after plain), is, lack))
+waits-more orders more plain (inr (inr (empty, gone, (first, rest, those, before, after), is, lose))) =
+    inr (inr (empty, gone, (first, rest ++ more, ap (◌++ more) those ∙ append_assoc first _ more, before, none-in-both rest more after plain),
+      is, lose))
+
+pub waits-same : (a b : Books) (held : Option Order) {has has' mapped : List Bool} → Same_slabs a b has has'
+    → Waits_so a.mapping has mapped (waiting held a.orders) → Waits_so b.mapping has' mapped (waiting held b.orders)
+waits-same a b held {mapped = mapped} (more, orders, plain, mapping, has) waits =
+    subst (λ has. Waits_so b.mapping has mapped (waiting held b.orders)) (sym has)
+      (subst (λ mapping. Waits_so mapping _ mapped (waiting held b.orders)) (sym mapping)
+        (subst (Waits_so a.mapping _ mapped) (sym (waiting-more held a.orders more) ∙ sym (ap (waiting held) orders))
+          (waits-more (waiting held a.orders) more plain waits)))
+
+pub waits-before : {mapping : List ℕ} {has mapped : List Bool} (order : Order) (orders : List Order) → Not_memory order
+    → Waits_so mapping has mapped orders → Waits_so mapping has mapped (order ∷ orders)
+waits-before _ _ plain (inl (empty, before, is)) = inl (empty, (plain, before), is)
+waits-before order _ plain (inr (inl ((first, rest, those, before, after), is, lack))) =
+    inr (inl ((order ∷ first, rest, ap (order ∷◌) those, (plain, before), after), is, lack))
+waits-before order _ plain (inr (inr (empty, gone, (first, rest, those, before, after), is, lose))) =
+    inr (inr (empty, gone, (order ∷ first, rest, ap (order ∷◌) those, (plain, before), after), is, lose))
+
+-- ## The first of them goes out
+
+-- Of the orders behind it, one may be for memory.
+only-rest : {order other : Order} (rest : List Order) → Not_memory order → (Not_memory other → ⊥) → Only other (order ∷ rest) → Only other rest
+only-rest {order} {other} rest plain is_one ([], more, those, _, _) =
+    let same : order ≡ other = grind only those in
+    absurd (is_one (subst Not_memory same plain))
+only-rest rest _ _ (_ ∷ first, more, those, (_, before), after) = (first, more, grind only those, before, after)
+
+waits-rest : {mapping : List ℕ} {has mapped : List Bool} (order : Order) (rest : List Order) → Not_memory order
+    → Waits_so mapping has mapped (order ∷ rest) → Waits_so mapping has mapped rest
+waits-rest _ _ _ (inl (empty, (_, before), is)) = inl (empty, before, is)
+waits-rest _ rest plain (inr (inl (only, is, lack))) = inr (inl (only-rest rest plain (λ never. never) only, is, lack))
+waits-rest _ rest plain (inr (inr (empty, gone, only, is, lose))) =
+    inr (inr (empty, gone, only-rest rest plain (λ never. never) only, is, lose))
+
+-- An order for memory that is the first is the only one.
+only-here : {order other : Order} (rest : List Order) → (Not_memory order → ⊥) → Only other (order ∷ rest)
+    → (order ≡ other) × No_memory rest
+only-here {order} {other} rest _ ([], more, those, _, after) =
+    let (same, alike) : (order ≡ other) × (rest ≡ more) = grind only those in (same, subst No_memory (sym alike) after)
+only-here {order} _ is_one (head ∷ _, _, those, (plain, _), _) =
+    let same : order ≡ head = grind only those in
+    absurd (is_one (subst Not_memory (sym same) plain))
+
+map-first : {mapping : List ℕ} {has mapped : List Bool} (slabs : List ℕ) (rest : List Order)
+    → Waits_so mapping has mapped (Order.Map slabs ∷ rest)
+    → (slabs ≡ mapping) × No_memory rest × (mapped ≡ has) × Each_turns false mapping has
+map-first _ _ (inl (_, (never, _), _)) = absurd never
+map-first _ rest (inr (inl (only, is, lack))) =
+    let (same, plain) = only-here rest (λ never. never) only in (grind only same, plain, is, lack)
+map-first _ rest (inr (inr (_, _, only, _, _))) =
+    let (same, _) = only-here rest (λ never. never) only in absurd (grind only same)
+
+unmap-first : {mapping : List ℕ} {has mapped : List Bool} (slabs : List ℕ) (rest : List Order)
+    → Waits_so mapping has mapped (Order.Unmap slabs ∷ rest)
+    → (mapping ≡ []) × No_memory rest × (has ≡ turned true slabs mapped) × Each_turns true slabs mapped
+unmap-first _ _ (inl (_, (never, _), _)) = absurd never
+unmap-first _ rest (inr (inl (only, _, _))) =
+    let (same, _) = only-here rest (λ never. never) only in absurd (grind only same)
+unmap-first {mapped = mapped} slabs rest (inr (inr (empty, gone, only, is, lose))) =
+    let (same, plain) = only-here rest (λ never. never) only in
+    let alike : gone ≡ slabs = grind only same in
+    (empty, plain, is ∙ ap (λ gone. turned true gone mapped) alike, subst (λ gone. Each_turns true gone mapped) alike lose)
+
+pub waits-told : {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order) (stage next : Stage)
+    → Waits_so mapping has stage.mapped (order ∷ rest) → give order stage ≡ some next
+    → Memory_so (awaited_by order) mapping has next.mapped rest
+waits-told {mapping} {has} (Order.Map slabs) rest stage next waits given =
+    let (same, plain, is, lack) = map-first slabs rest waits in
+    let turns : Each_turns false slabs stage.mapped =
+      subst (Each_turns false slabs) (sym is) (subst (λ slabs. Each_turns false slabs has) (sym same) lack) in
+    let now : next.mapped ≡ turned false slabs stage.mapped = grind only (maps slabs stage turns, given) in
+    (plain, now ∙ ap (turned false slabs) is ∙ ap (λ slabs. turned false slabs has) same, lack)
+waits-told (Order.Unmap slabs) rest stage next waits given =
+    let (empty, plain, is, lose) = unmap-first slabs rest waits in
+    let now : next.mapped ≡ turned true slabs stage.mapped = grind only (unmaps slabs stage lose, given) in
+    inl (empty, plain, now ∙ sym is)
+waits-told {mapping} {has} (Order.Choose slots) rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep (Order.Choose slots) stage next tt given)) (waits-rest _ rest tt waits)
+waits-told {mapping} {has} (Order.Draft count slots) rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep (Order.Draft count slots) stage next tt given)) (waits-rest _ rest tt waits)
+waits-told {mapping} {has} (Order.Follow before token wanted) rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep (Order.Follow before token wanted) stage next tt given)) (waits-rest _ rest tt waits)
+waits-told {mapping} {has} (Order.Look number high wide patches) rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep (Order.Look number high wide patches) stage next tt given)) (waits-rest _ rest tt waits)
+waits-told {mapping} {has} Order.Experts rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep Order.Experts stage next tt given)) (waits-rest _ rest tt waits)
+waits-told {mapping} {has} order rest stage next waits given =
+    subst (λ mapped. Waits_so mapping has mapped rest) (sym (others-keep order stage next tt given)) (waits-rest _ rest tt waits)
+
+-- `stage` takes the next order if it is for memory.
+pub takes-memory : {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order) (stage : Stage)
+    → Waits_so mapping has stage.mapped (order ∷ rest) → give order stage ≡ none → Not_memory order
+takes-memory {has = has} (Order.Map slabs) rest stage waits never =
+    let (same, plain, is, lack) = map-first slabs rest waits in
+    let turns : Each_turns false slabs stage.mapped =
+      subst (Each_turns false slabs) (sym is) (subst (λ slabs. Each_turns false slabs has) (sym same) lack) in
+    absurd (grind only (maps slabs stage turns, never))
+takes-memory (Order.Unmap slabs) rest stage waits never =
+    let (_, _, _, lose) = unmap-first slabs rest waits in absurd (grind only (unmaps slabs stage lose, never))
+takes-memory _ _ _ _ _ = tt
+
+-- ## The answer to a `Map`
+
+-- All ranks have the memory.
+pub maps-done : {mapping mapping' : List ℕ} {has has' mapped : List Bool} {orders : List Order} → Maps_now mapping has mapped orders
+    → (Each_turns false mapping has → (mapping' ≡ []) × (has' ≡ turned false mapping has)) → Waits_so mapping' has' mapped orders
+maps-done (plain, is, lack) got = let (empty, has) = got lack in inl (empty, plain, is ∙ sym has)
+
+-- Some rank has empty, and the others give it back.
+pub maps-back : {mapping : List ℕ} {has : List Bool} {orders : List Order} (stage : Stage) → Maps_now mapping has stage.mapped orders
+    → (next : Stage) × (give (Order.Unmap mapping) stage ≡ some next) × (next.mapped ≡ has)
+maps-back {mapping} {has} stage (_, is, lack) =
+    let (lose, back) = and-back mapping has lack in
+    (_, unmaps mapping stage (subst (Each_turns true mapping) (sym is) lose), ap (turned true mapping) is ∙ back)
+
+-- ## The driver's own field
+
+abbrev pub Slabs_right : (mapped : List Bool) → Books → Stepper → Type 0
+Slabs_right mapped books stepper = Waits_so books.mapping (mapped_in stepper.inner.engine) mapped books.orders
+
+pub slabs-as : {mapped : List Bool} {books books' : Books} {stepper stepper' : Stepper} → books' ≡ books → stepper' ≡ stepper
+    → Slabs_right mapped books stepper → Slabs_right mapped books' stepper'
+slabs-as {mapped} {books} {books'} {stepper} one other right =
+    subst (Slabs_right mapped books') (sym other) (subst (λ books. Slabs_right mapped books stepper) (sym one) right)
+
+pub slabs-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing ≡ doing → drive.sent ≡ sent
+    → Slabs_so drive.doing drive.sent drive.stage drive.held drive.books → Slabs_so doing sent drive.stage drive.held drive.books
+slabs-with drive {doing} {sent} does out slabs =
+    subst (λ doing. Slabs_so doing sent drive.stage drive.held drive.books) does
+      (subst (λ sent. Slabs_so drive.doing sent drive.stage drive.held drive.books) out slabs)
+
+pub slabs-at : (drive : Drive) (doing : Doing) → drive.doing ≡ doing → drive.sent ≡ Sent.Nothing → drive.held ≡ none
+    → Slabs_so drive.doing drive.sent drive.stage drive.held drive.books → Slabs_so doing Sent.Nothing drive.stage none drive.books
+slabs-at drive doing does nothing none_held slabs =
+    subst (λ held. Slabs_so doing Sent.Nothing drive.stage held drive.books) none_held (slabs-with drive does nothing slabs)

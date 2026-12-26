@@ -19,6 +19,7 @@ from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Split use turn-ends
+from Rattle.drive.crate.proofs.Waits use waits-same
 from Rattle.drive.specs.Branches use join_of, winner_of
 from Rattle.drive.specs.Fitting use Lands, Still_begun
 from Rattle.drive.specs.Matches use Matches
@@ -300,4 +301,5 @@ end-invariant_of-result-2 it =
     record {
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
+      memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;
     }

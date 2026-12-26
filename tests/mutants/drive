@@ -607,3 +607,32 @@ Next::Rest(drive) } else { out(drive, row, Sent::Map) }
     if !runs_any(&stepper) {
 =>
     if !runs_any(&stepper) && stage.masked.len() > 0 {
+----
+        self.mapping = copy(slabs.as_slice());
+=>
+        self.mapping = Vec::new();
+----
+        self.mapping = Vec::new();
+        self.slabs.got(
+=>
+        self.slabs.got(
+----
+            stepper.add_slab(slab);
+=>
+            stepper.add_slab(slab.saturating_add(1));
+----
+        slabs.append(&mut self.mapping);
+=>
+        slabs.append(&mut copy(self.mapping.as_slice()));
+----
+                slabs.insert(0, slab);
+=>
+                slabs.insert(0, slab.saturating_add(1));
+----
+number(backing.mapped.len())
+=>
+number(backing.mapped.len()).saturating_add(1)
+----
+                let order = Order::Unmap { slabs: books.refused(us) };
+=>
+                let order = Order::Map { slabs: books.refused(us) };

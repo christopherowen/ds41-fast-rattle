@@ -6,9 +6,11 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from, settled-now, settled-uses
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
-from Rattle.drive.crate.proofs.Choosing use follows-first, goes-at, layers-match, settled-agreed, settled-neutral, settled-says, turn-fits
+from Rattle.drive.crate.proofs.Choosing use
+    follows-first, follows-plain, goes-at, layers-match, settled-agreed, settled-neutral, settled-says, turn-fits
 from Rattle.drive.crate.proofs.Queue use empty, first
 from Rattle.drive.crate.proofs.Stepping use no-map-ahead
+from Rattle.drive.crate.proofs.Waits use slabs-as, slabs-at, waits-before, waits-same
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Steps use Turn_fits
 from Rattle.drive.types use Doing, books-Books as Books
@@ -19,6 +21,7 @@ from Rattle.step.specs use Keeps_begun, engine_in as engine_after
 from Rattle.step.types use Stepper
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
+from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev Right : Stage → Books → Stepper → Type 0
@@ -50,6 +53,11 @@ begin-invariant_of-result it =
         | inl way ↦ right-as way.books-is way.stepper-is
             (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)
         | inr way ↦ right-as way.books-is way.stepper-is settled
+      ];
+      memory = elim it.if-len-eq0.branch [
+        | inl way ↦ slabs-as way.books-is way.stepper-is
+            (waits-same it.args.books way.borrow-make_room-then-len-eq0.new none way.make_room.ensures.slabs it.requires.memory)
+        | inr way ↦ slabs-as way.books-is way.stepper-is it.requires.memory
       ];
     }
 
@@ -135,6 +143,13 @@ impl-Drive-comes-say-in-Some-requires-clause-steps it =
     let order = it.in-Some-follow.field-0 in
     let (no_map, same) = follows-first old.books.guesses.opened order (sym it.follow.ensures.is ∙ it.in-Some-follow.is) in
     settled-before order no_map same settled
+
+pub impl-Drive-comes-say-in-Some-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-requires-clause-memory-goal
+impl-Drive-comes-say-in-Some-requires-clause-memory it =
+    let old = it.args.self in
+    let order = it.in-Some-follow.field-0 in
+    waits-before order old.books.orders (follows-plain old.books.guesses.opened order (sym it.follow.ensures.is ∙ it.in-Some-follow.is))
+      (slabs-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is it.ranges.self-invariant.memory)
 
 pub impl-Drive-comes-begin-requires-clause-steps : goal.impl-Drive-comes-begin-requires-clause-steps-goal
 impl-Drive-comes-begin-requires-clause-steps it =

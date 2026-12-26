@@ -15,7 +15,7 @@ from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.guesses.specs use follow_of, follow_with
 from Rattle.guesses.types use Open
-from Rattle.orders.specs use message_fits
+from Rattle.orders.specs use Not_memory, message_fits
 from Rattle.orders.types use Order
 from Rattle.serve.specs use job_of
 from Rattle.stage.specs use give, may_follow
@@ -83,6 +83,15 @@ settled-agreed {old} {new} {inner} {inner'} {stage} (orders, are, goes) empty se
     let (last, told, right) = goes world matches agrees in
     subst (Settled (Matches new.pasts inner') stage) (sym (are ∙ ap (◌++ orders) empty)) (settled-from (world, agrees, last, told, right))
 
+with-it : (test : Bool) {one order : Order} → cond test (Some one) None ≡ Some order → one ≡ order
+with-it true same = grind only same
+with-it false never = absurd (grind only never)
+
+-- What `follow` gives is for the head that drafts.
+pub follows-plain : (opened : Option Open) (order : Order) → follow_of opened ≡ Some order → Not_memory order
+follows-plain None _ never = absurd (grind only never)
+follows-plain (Some open_) order is = subst Not_memory (with-it (message_fits (follow_with open_.question)) is) tt
+
 -- The question about other tokens than the first draft may go before all that waits.
 pub follows-first : {stage : Stage} (opened : Option Open) (order : Order) → follow_of opened ≡ Some order
     → No_map [ order ] × ((next : Stage) → give order stage ≡ some next → next ≡ stage)
@@ -92,10 +101,6 @@ follows-first {stage} (Some open_) order is =
     let same : follow_with asks ≡ order = with-it (message_fits (follow_with asks)) is in
     (subst (λ order. No_map [ order ]) same _, λ next given.
       sym (if-some (may_follow stage asks.before asks.wanted) (ap (λ order. give order stage) same ∙ given)).1)
-  where
-    with-it : (test : Bool) {one : Order} → cond test (Some one) None ≡ Some order → one ≡ order
-    with-it true same = grind only same
-    with-it false never = absurd (grind only never)
 
 -- What holds of the driver, by what it does.
 pub goes-at : (drive : Drive) (doing : Doing) → drive.doing ≡ doing → drive.sent ≡ Sent.Nothing → drive.held ≡ none → Goes_so drive

@@ -169,6 +169,7 @@ impl Books {
         requires some { 0 < settings.slab }
         ensures same { result.settings ≡ settings }
         ensures knows { (engine : _) → Follows result.others engine }
+        ensures unmapped { result.mapping ≡ [] }
         ensures nothing { (result.orders ≡ []) × ((slot : ℕ) → past_at slot result.pasts ≡ nobody) }
         ensures right {
             (engine : _) (world : World) → engine.memory.count ≡ settings.slots → Unused engine world → Fits result.pasts engine world
@@ -995,6 +996,7 @@ impl Books {
         requires knows { Follows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
+        ensures slabs { (sent : _) → result ≡ Some sent → (sent.0.mapping ≡ self.mapping) × (sent.1.mapped ≡ stage.mapped) }
         ensures pasts { (sent : _) → result ≡ Some sent → sent.0.pasts ≡ self.pasts }
         ensures knows { (sent : _) → result ≡ Some sent → Follows sent.0.others engine.now }
         ensures told {

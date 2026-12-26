@@ -282,7 +282,8 @@ once had a message for the other case, that requests were left and nothing could
 What it doesn't say:
 
 - That the driver never stops with an error. Two are left. If `stage` doesn't take an order, the engine ends, and the theorem is
-  about the orders that it takes. If the mover's answer doesn't fit its order, the engine ends too.
+  about the orders that it takes. It takes all that are for memory (see "The memory of the pages"). For the others it is
+  proved only in part. If the mover's answer doesn't fit its order, the engine ends too.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
@@ -485,10 +486,16 @@ Random schedules don't come by it: 600 of them didn't, though some were made to 
 
 So the pages of a copy that waits have memory from the moment when it is owed until it is made. The pool gives out no page
 without it (`have_memory` of `Slots::fork`), `shrink` never takes it, and nothing else takes any. `Follows` in
-`drive/specs/Follows.antt` says so, and it holds for the driver after every event. That is about what rank 0 has noted of the
-slabs. `stage` follows the orders for them on its own, and looks at each page again before a `Run` goes out. And
-`tests/drive_check.cpp` has a mover that refuses a copy from a slab that lost its memory since the last pass, also if it has
-some again.
+`drive/specs/Follows.antt` says so, and it holds for the driver after every event.
+
+That is about the pool's note of which slabs have memory. `stage` has a note of its own, since it follows the orders. The two
+differ while an order for memory waits, or while a `Map` has no answer, and then only by the slabs of that one order. `Slabs_so`
+in `drive/specs/Memory.antt` says so, and it is a part of `Drive` too (`ghost memory`). At most one such order waits at a time. A
+`Map` names only slabs without memory, an `Unmap` only slabs that have some, and both name each slab once. So `stage` takes
+every order for memory (`ensures takes` of `tell`), and also gives back the slabs of a `Map` that some rank has refused.
+
+`stage` still looks at each page again before a `Run` goes out. And `tests/drive_check.cpp` has a mover that refuses a copy from
+a slab that lost its memory since the last pass, also if it has some again.
 
 ## The HTTP side
 
