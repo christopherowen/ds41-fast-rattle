@@ -86,19 +86,22 @@ mod sparknet {
 
     pub struct Writer {
         slab: Arc<Slab>,
-        pending: [Vec<u64>; 4],
+        pending: [[Vec<u64>; 2]; 4],
         finished: usize,
         /// So many writes are acknowledged before the first event.
         first: usize,
         events: Vec<Event>,
         /// To whom, whether it is more than a flag, and after how many events.
         pub posts: Vec<(u32, bool, usize)>,
+        /// The rail of each.
+        pub rails: Vec<usize>,
         watched: Option<Arc<Watched>>,
     }
 
     impl Writer {
         pub fn new(slab: Arc<Slab>, first: usize, events: Vec<Event>) -> Self {
-            Self { slab, first, events, pending: Default::default(), finished: 0, posts: Vec::new(), watched: None }
+            let (posts, rails) = (Vec::new(), Vec::new());
+            Self { slab, first, events, pending: Default::default(), finished: 0, posts, rails, watched: None }
         }
 
         pub fn watched(slab: Arc<Slab>, watched: Arc<Watched>) -> Self {
@@ -110,20 +113,21 @@ mod sparknet {
                 cpu::watch(watched);
                 watched.writes[seq as usize].fetch_add(1, Relaxed);
             } else {
-                assert_eq!((rail, seq), (0, SEQ));
+                assert_eq!(seq, SEQ);
             }
             self.posts.push((to, piece.is_some(), cpu::happened()));
-            self.pending[to as usize].push(name);
+            self.rails.push(rail);
+            self.pending[to as usize][rail].push(name);
             Ok(())
         }
 
         pub fn written(&mut self, to: u32, rail: usize, names: &mut [u64; 16]) -> Result<usize> {
             if let Some(watched) = &self.watched
-                && (watched.slow.load(Relaxed) || rail > 0)
+                && watched.slow.load(Relaxed)
             {
                 return Ok(0);
             }
-            let completed = &mut self.pending[to as usize];
+            let completed = &mut self.pending[to as usize][rail];
             let count = completed.len();
             names[..count].copy_from_slice(completed);
             completed.clear();
@@ -152,8 +156,8 @@ fn begin(slab: &Slab, seq: u64, (op, items, width, flags): Asked) {
     raise(&slot.ready.0, seq);
 }
 
-/// What rank `me` posts for this operation, with one rail for each piece, and what goes wrong.
-fn runs(me: u32, asked: Asked, first: usize, events: &[Event]) -> (Posts, u32) {
+/// What rank `me` posts for this operation, on which rails, and what goes wrong.
+fn runs(me: u32, asked: Asked, first: usize, events: &[Event]) -> (Posts, Vec<usize>, u32) {
     let slab = Arc::new(Slab::ordinary(me).unwrap());
     let slot = slab.slot(layout::slot_of(SEQ));
     begin(&slab, SEQ, asked);
@@ -168,13 +172,14 @@ fn runs(me: u32, asked: Asked, first: usize, events: &[Event]) -> (Posts, u32) {
     let Some(Wires::Cables(writer)) = server.stop() else { panic!("cable worker did not return") };
     assert_eq!(ends.is_ok(), slab.fault() == layout::fault::NONE);
     assert_eq!(ends.is_ok(), is_up(&slot.sent.0, SEQ));
-    (writer.posts, slab.fault())
+    (writer.posts, writer.rails, slab.fault())
 }
 
-/// The same for an operation that ends well.
+/// The same for an operation that ends well, with one rail for each piece.
 fn posts(me: u32, asked: Asked, first: usize, events: &[Event]) -> Posts {
-    let (posts, fault) = runs(me, asked, first, events);
+    let (posts, rails, fault) = runs(me, asked, first, events);
     assert_eq!(fault, layout::fault::NONE, "{}", layout::fault::why(fault));
+    assert!(rails.iter().all(|rail| *rail == 0));
     posts
 }
 
@@ -235,7 +240,7 @@ fn sums_in_pairs_that_never_come_are_only_late_on_this_rank_if_the_partner_sent(
     std::thread::scope(|scope| {
         for (events, partner, other, late) in ends {
             scope.spawn(move || {
-                let (posts, fault) = runs(0, (6, 600_000, 4, 0), 2, events);
+                let (posts, _, fault) = runs(0, (6, 600_000, 4, 0), 2, events);
                 let given = |to| posts.iter().filter(|post| post.0 == to && post.1).count();
                 assert_eq!((given(1), given(3), fault), (partner, other, late), "after {} events", events.len());
             });
@@ -308,4 +313,27 @@ fn last_rows_go_to_those_who_are_ready() {
         ],
     );
     assert_eq!(seen, [(3, false, 0), (1, false, 0), (3, true, 1), (3, false, 3), (1, true, 3)]);
+}
+
+#[test]
+fn each_half_of_the_last_rows_is_passed_on_once_it_is_here() {
+    // Rank 2 has the rows of rank 3 in two halves, and the one on the first rail comes first.
+    let events: [Event; 5] = [
+        |slot| [0, 2].into_iter().for_each(|area| up(&slot.phase[area])),
+        |slot| up(&slot.came[0][0]),
+        |_| {},
+        |slot| up(&slot.came[0][1]),
+        |slot| up(&slot.phase[1]),
+    ];
+    for swapped in [false, true] {
+        let mut events = events;
+        if swapped {
+            events.swap(1, 3);
+        }
+        let (posts, rails, fault) = runs(2, (8, 50_000, 1, rounds::LAST_ROWS | 1), 2, &events);
+        assert_eq!(fault, layout::fault::NONE);
+        let passed_on = posts.iter().zip(rails).filter(|((to, more, _), _)| *to == 1 && *more);
+        let passed_on: Vec<_> = passed_on.map(|((_, _, after), rail)| (rail, *after)).collect();
+        assert_eq!(passed_on, if swapped { [(1, 2), (0, 4)] } else { [(0, 2), (1, 4)] });
+    }
 }
