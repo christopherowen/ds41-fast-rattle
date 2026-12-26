@@ -1585,8 +1585,25 @@ impl PagedResident {
     }
 
     /// Runs one MoE layer on the GPU-resident hit fast path (ZERO host `stream.finish()`,
-    /// CUDA-graph capturable when `all_resident_hit || gpu_doorbell_cold`), falling back to
-    /// host staging only on genuine non-doorbell misses.
+    /// CUDA-graph capturable when `all_resident_hit || gpu_doorbell_cold`) WITHOUT calling
+    /// `rows.sum_and_share`, returning `Some(Sent::Placed { .. })` when `add_experts_direct` wrote
+    /// directly into the RDMA TX slab so `PagedDecode::run_decode` can run fused PDL
+    /// `rows.sum_and_go_on` across all 39 MoE layer boundaries!
+    pub fn run_layer_sent(
+        &mut self,
+        on: On<'_>,
+        half: Halves,
+        images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
+        all_resident_hit: bool,
+    ) -> Result<Option<Sent>> {
+        let (_, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit)?;
+        self.log_pass_stats_if_last(on, half.layer);
+        Ok(sent)
+    }
+
+    /// Runs one MoE layer on the GPU-resident hit fast path and completes the collective sum via
+    /// `rows.sum_and_share` (preserved 100% compatible for prefill & existing callers).
     pub fn run_layer(
         &mut self,
         on: On<'_>,
@@ -1595,6 +1612,22 @@ impl PagedResident {
         rows: &mut Rows,
         all_resident_hit: bool,
     ) -> Result<PagingTelemetry> {
+        let (tel, sent) = self.run_layer_inner(on, half, images, rows, all_resident_hit)?;
+        let layer = &self.weights.layers[half.layer];
+        let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
+        rows.sum_and_share(on, mix, half.kept(), sent)?;
+        self.log_pass_stats_if_last(on, half.layer);
+        Ok(tel)
+    }
+
+    fn run_layer_inner(
+        &mut self,
+        on: On<'_>,
+        half: Halves,
+        images: Option<&Buffer<u8>>,
+        rows: &mut Rows,
+        all_resident_hit: bool,
+    ) -> Result<(PagingTelemetry, Option<Sent>)> {
         let elig = self.graph_eligibility(all_resident_hit);
         if on.stream.device().recording() {
             check!(
@@ -1606,17 +1639,18 @@ impl PagedResident {
         let weights = &layer.forward;
         let images = images.filter(|_| weights.image_bias.is_some());
         self.experts.begin_short(on, weights, half, images, rows)?;
-        let (tel, sent) = self.experts.paged_with_fast_path(
+        self.experts.paged_with_fast_path(
             on,
             &weights.experts,
             half.layer,
             half.kept(),
             rows,
             all_resident_hit,
-        )?;
-        let mix = (half.form == Form::Many && half.is_parted()).then_some(&layer.forward_mix);
-        rows.sum_and_share(on, mix, half.kept(), sent)?;
-        if half.layer + 1 == LAYERS && self.weights.rank == 0 && !on.stream.device().recording() && paging_stats_enabled() {
+        )
+    }
+
+    fn log_pass_stats_if_last(&self, on: On<'_>, layer_idx: usize) {
+        if layer_idx + 1 == LAYERS && self.weights.rank == 0 && !on.stream.device().recording() && paging_stats_enabled() {
             if let Some(shared) = &self.experts.few.shared
                 && let Ok(mut guard) = shared.lock()
             {
@@ -1648,7 +1682,6 @@ impl PagedResident {
                 );
             }
         }
-        Ok(tel)
     }
 }
 
