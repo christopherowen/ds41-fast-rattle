@@ -4175,12 +4175,15 @@ impl PagedResident {
             // hints it can lose. Never mix its policy with forecast-only.
             | (u32::from(proxy.is_some() && !ordered) << 11)
             | (u32::from(std::env::var_os("DS41_TP2_BOOT_PROFILE").is_some()) << 12)
+            | (u32::from(tails && std::env::var("DS41_TP2_WS_LOAN_ARENA").as_deref() == Ok("1")) << 13)
             | (u32::from(promotion) << 16)
     }
 
     /// Register physical addresses only after the last boot allocation change.
-    /// Neither the prefix used by draft nor the shared scratch arena is lent.
-    pub(crate) fn prepare_workspace(&mut self, rows: &Rows) -> Result<usize> {
+    /// Keep draft and decode scratch reserved when lending the optional arena gaps.
+    pub(crate) fn prepare_workspace(
+        &mut self, rows: &Rows, attention: &crate::layers::attention::Attention,
+    ) -> Result<usize> {
         let few = &mut self.experts.few;
         if few.world_size != 2 || std::env::var("DS41_TP2_WS_LOAN_TAILS").as_deref() != Ok("1") {
             return Ok(0);
@@ -4204,7 +4207,9 @@ impl PagedResident {
                 && guard.staging_ptrs.iter().all(|p| p.3 == PLANE),
             "TP2 workspace tails require fully materialized GPU doorbell paging"
         );
-        (few.workspace, guard.workspace) = WorkspaceLoans::new(rows)?;
+        let arena = (std::env::var("DS41_TP2_WS_LOAN_ARENA").as_deref() == Ok("1"))
+            .then_some((&self.experts.pairs, attention));
+        (few.workspace, guard.workspace) = WorkspaceLoans::new(rows, arena)?;
         Ok(guard.workspace.len())
     }
 

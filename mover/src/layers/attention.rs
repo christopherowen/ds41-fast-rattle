@@ -265,6 +265,11 @@ fn speeds() -> [f32; 2 * SPEEDS] {
 }
 
 impl Attention {
+    /// Fixed allocations used only from row zero during TP2 decode.
+    pub(crate) fn loan_buffers(&self) -> [(&Buffer<i32>, usize); 4] {
+        [(&self.tops, TOP), (&self.blocks, BLOCKS), (&self.dealt.tops, TOP), (&self.dealt.blocks, BLOCKS)]
+    }
+
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>, most: usize) -> Result<Self> {
         let most = (most + 3).next_multiple_of(4);
         let found_rows = if weights.ranks >= 2 { sp_stride_for_world(weights.ranks, most) } else { most / RANKS };

@@ -1,4 +1,4 @@
-; Run z3 tools/tp2_workspace.smt2. Expect five unsat results.
+; Run z3 tools/tp2_workspace.smt2. Expect eight unsat results.
 ; Integer model of ws_loan::slots_in, tp2::tail_slots and LoanPlane::address.
 ; The importer checks allocation ends and byte strides for overflow. Distinct
 ; physical allocations, stream completion and the proxy protocol are premises.
@@ -69,3 +69,31 @@
 (assert (>= (- logical tails) (- stage newReserved)))
 (check-sat)
 (pop)
+; (6) Sweep sorted live ranges to emit a gap [lo,hi). Every earlier
+; range ends at or before the cursor, every later range starts at or
+; after the next live start. No plane in that gap hits either kind.
+(declare-const keptStart Int)
+(declare-const keptEnd Int)
+(push)
+(assert (and (< keptStart keptEnd) (or (<= keptEnd lo) (>= keptStart hi))))
+(assert (and (< keptStart (+ (ptr i p) plane)) (< (ptr i p) keptEnd)))
+(check-sat)
+(pop)
+; (7) Joining adjacent sorted loans preserves the replay guard.
+(declare-const firstByte Int)
+(declare-const afterByte Int)
+(declare-const mid Int)
+(assert (< firstByte afterByte))
+(define-fun outside ((x Int) (y Int)) Bool (or (<= afterByte x) (>= firstByte y)))
+(push)
+(assert (and (< lo mid) (< mid hi)))
+(assert (distinct (outside lo hi) (and (outside lo mid) (outside mid hi))))
+(check-sat)
+(pop)
+; (8) A prefix fast path or an accepted interval cannot alias a loan.
+; available is the first loan start, including during graph replay.
+(declare-const available Int)
+(assert (<= available lo))
+(assert (or (<= afterByte available) (outside lo hi)))
+(assert (and (< firstByte (+ (ptr i p) plane)) (< (ptr i p) afterByte)))
+(check-sat)

@@ -183,9 +183,11 @@ struct Memory {
     owner: Owner,
     /// Nobody writes it any more, and it stays to the end of the process.
     fixed: Cell<bool>,
-    /// Exclusive end for ordinary accesses, in bytes. A TP2 decode loan
-    /// temporarily owns the rest of this allocation, including on graph replay.
+    /// Exclusive end of the always-available prefix, including on graph replay.
+    /// Only registered sparse arenas can have live data beyond this boundary.
     available: Cell<usize>,
+    /// A sparse arena still has usable bytes beyond its first loan.
+    loan_runs: std::cell::OnceCell<Rc<[Range<usize>]>>,
 }
 
 impl Drop for Memory {
@@ -431,6 +433,7 @@ impl Device {
         let raw = RawDeviceBuffer::foreign(Arc::new(Bytes { start, bytes, context: self.context().clone() }), bytes);
         let memory = Memory {
             available: Cell::new(raw.len_bytes()),
+            loan_runs: std::cell::OnceCell::new(),
             raw,
             log,
             device: self.clone(),
@@ -565,7 +568,10 @@ impl<T: Plain> Buffer<T> {
             let (memory, name) = (Rc::clone(&self.memory), Rc::clone(&self.name));
             on.uses(move |stream| {
                 check!(
-                    from + bytes <= memory.available.get(),
+                    from + bytes <= memory.available.get()
+                        || memory.loan_runs.get().is_some_and(|runs| {
+                            mover_paging::ws_loan::tp2::outside_loans(runs, from, from + bytes)
+                        }),
                     "access to loaned bytes of {name}"
                 );
                 memory

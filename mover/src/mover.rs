@@ -469,7 +469,7 @@ impl PagedLoaded {
             };
             // Both ranks must have a usable staging and workspace layout
             // before any boot bindings can be exchanged.
-            let ready = ready.and_then(|()| self.resident.prepare_workspace(&self.rows));
+            let ready = ready.and_then(|()| self.resident.prepare_workspace(&self.rows, &self.attention));
             let all_ready = self.gpu.ring.vote(ready.is_ok())?;
             let tail_slots = ready?;
             check!(
