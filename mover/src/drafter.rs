@@ -683,6 +683,42 @@ impl PldSpecController {
         )
     }
 
+    /// Zero-GPU-cost O(1) `SpecMemory` (`{3, 5, 8}` 2-way N-gram table) cross-session skip fallback.
+    pub fn propose_spec_memory_skip(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::SPEC_MEM_MAX_DRAFT_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        spec_mem.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only `SpecMemory` post-DSpark tail extension fallback (`{8, 5, 3}` N-gram chain).
+    pub fn chain_spec_memory_after_dspark(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        spec_mem.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
     /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
     /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, min_k, base_k)` so low-survival
     /// steps skip GPU rollout steps that `dead_rows` would immediately prune.

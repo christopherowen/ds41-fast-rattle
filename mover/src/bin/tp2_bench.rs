@@ -968,6 +968,7 @@ fn run() -> Result<()> {
     let sample = greedy_sample(args.seed);
     // Persistent cross-session read-only `CorpusSam` fed strictly by committed tokens across turns.
     let mut corpus_sam = mover_exec::sam::CorpusSam::new();
+    let mut spec_memory = mover_exec::sam::SpecMemory::new();
 
     // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
     // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
@@ -1030,7 +1031,9 @@ fn run() -> Result<()> {
             if !args.no_corpus_sam {
                 corpus_sam.append_turn_committed(&wp);
                 corpus_sam.append_committed(&[w_tok]);
+                spec_memory.ingest_committed(&wp);
             }
+            let mut w_generated: Vec<u32> = vec![w_tok];
             let mut round_cold_sum = 0u64;
             let mut round_batches = 0u64;
             while w_emitted < args.warmup_decode_steps {
@@ -1142,6 +1145,7 @@ fn run() -> Result<()> {
                     w_ctrl.observe_telemetry(w_tel);
                     if !args.no_corpus_sam {
                         corpus_sam.append_committed(&[next]);
+                        w_generated.push(next);
                     }
                     w_pos += 1;
                     w_emitted += 1;
@@ -1158,11 +1162,15 @@ fn run() -> Result<()> {
                     check!(cut_ans == Answer::Done, "unexpected warmup Cut answer: {cut_ans:?}");
                     if !args.no_corpus_sam {
                         corpus_sam.append_committed(&out.emitted);
+                        w_generated.extend_from_slice(&out.emitted);
                     }
                     w_tok = *out.emitted.last().unwrap();
                     w_pos += out.kept_rows;
                     w_emitted += out.emitted.len();
                 }
+            }
+            if !args.no_corpus_sam && w_generated.len() > 3 {
+                spec_memory.ingest_committed(&w_generated);
             }
             warm_decode_toks += w_emitted;
             let avg_cold = round_cold_sum as f64 / round_batches.max(1) as f64;
@@ -1351,9 +1359,14 @@ fn run() -> Result<()> {
                 batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                // Zero-GPU-cost cross-session `CorpusSam` skip (`match >= 6` tokens -> 0.00 ms draft!).
+                // Zero-GPU-cost cross-session `CorpusSam` + O(1) `SpecMemory` skip (`0.00 ms` draft!).
                 let corpus_skip = if !args.no_corpus_sam && args.spec_mode == SpecMode::Hybrid {
-                    slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k)
+                    let cs = slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k);
+                    if !cs.is_empty() {
+                        cs
+                    } else {
+                        slots[slot_idx].pld_ctrl.propose_spec_memory_skip(&spec_memory, active_c, max_k)
+                    }
                 } else {
                     Vec::new()
                 };
@@ -1444,12 +1457,20 @@ fn run() -> Result<()> {
                             }
                             pruned.extend_from_slice(&chained);
                         } else if !args.no_corpus_sam {
-                            let c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
+                            let mut c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
                                 &corpus_sam,
                                 active_c,
                                 &pruned,
                                 chain_cap,
                             );
+                            if c_chain.is_empty() {
+                                c_chain = slots[slot_idx].pld_ctrl.chain_spec_memory_after_dspark(
+                                    &spec_memory,
+                                    active_c,
+                                    &pruned,
+                                    chain_cap,
+                                );
+                            }
                             if timed_started {
                                 corpus_chained_drafts += c_chain.len();
                             }
@@ -1981,11 +2002,13 @@ fn run() -> Result<()> {
     }
 
     if case_idx + 1 < eval_case_count {
-        // Feed completed request's verified tokens into persistent `CorpusSam` (strictly committed!).
+        // Feed completed request's verified tokens into persistent `CorpusSam` & `SpecMemory` (strictly committed!).
         if !args.no_corpus_sam {
             for s in &slots {
                 corpus_sam.append_turn_committed(&s.prompt);
                 corpus_sam.append_committed(&s.generated);
+                spec_memory.ingest_committed(&s.prompt);
+                spec_memory.ingest_committed(&s.generated);
             }
         }
         let reset_slots: Vec<u32> = (0..case_concurrency as u32).collect();

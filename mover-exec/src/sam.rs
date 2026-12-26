@@ -27,6 +27,12 @@ pub const CORPUS_SAM_SKIP_MIN_MATCH: usize = 6;
 pub const CORPUS_SAM_CHAIN_MIN_MATCH: usize = 4;
 /// Maximum draft length proposed by a zero-GPU-cost `CorpusSam` skip.
 pub const CORPUS_SAM_MAX_SKIP_K: u32 = 16;
+/// Multi-order N-gram orders for fixed-RAM persistent `SpecMemory` (`ds41_spec_memory.hpp`).
+pub const SPEC_MEM_ORDERS: [usize; 3] = [3, 5, 8];
+/// Sets per order (`2^13 = 8192`, 2 ways x 24 B = 384 KiB/order, `1.125 MiB` total < 2 MiB host RAM).
+pub const SPEC_MEM_SETS_PER_ORDER: usize = 8_192;
+/// Maximum chained tokens proposed by a single `SpecMemory` lookup (`kMaxDraftLen = 8`).
+pub const SPEC_MEM_MAX_DRAFT_K: u32 = 8;
 /// Maximum cold-miss EWMA (Q16, `0.25 = 16_384`) under which post-DSpark SAM chaining is enabled.
 pub const SAM_CHAIN_MAX_P_COLD_Q16: u32 = 16_384;
 /// Tail context length inspected when walking the read-only SAM for post-DSpark chaining.
@@ -651,6 +657,246 @@ impl CorpusSam {
     }
 }
 
+/// Deterministic `splitmix64` mixer matching `ds41_spec_memory.hpp::splitmix64`.
+#[inline]
+const fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Independent 128-bit context fingerprint `(idx_hash, tag)` with bit 0 forced to 1 (`tag == 0` = empty).
+#[inline]
+fn hash_context_128(order: usize, toks: &[u32]) -> (u64, u64) {
+    let mut h1 = splitmix64(0x243F_6A88_85A3_08D3 ^ (order as u64));
+    let mut h2 = splitmix64(0x1319_8A2E_0370_7344 ^ ((order as u64) << 32));
+    for (i, &tok) in toks.iter().take(order).enumerate() {
+        let t = tok as u64;
+        let step = (i + 1) as u64;
+        h1 = splitmix64(h1 ^ t.wrapping_add(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(step)));
+        h2 = splitmix64(
+            h2 ^ t
+                .wrapping_mul(0xD6E8_FEB8_6659_FD93)
+                .wrapping_add(0xA076_1D64_78BD_642F_u64.wrapping_mul(step)),
+        );
+    }
+    (h1, h2 | 1)
+}
+
+/// Compact 24-byte 2-way N-gram slot (2 slots = 48 B/set; `1.125 MiB` total across `{3, 5, 8}`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SpecMemSlot {
+    tag: u64,
+    tok: [u32; 2],
+    weight: [u32; 2],
+}
+
+impl SpecMemSlot {
+    #[inline]
+    fn record(&mut self, next_tok: u32) {
+        if self.tok[0] == next_tok && self.weight[0] > 0 {
+            self.weight[0] = self.weight[0].saturating_add(2);
+        } else if self.tok[1] == next_tok && self.weight[1] > 0 {
+            self.weight[1] = self.weight[1].saturating_add(2);
+            if self.weight[1] > self.weight[0] {
+                self.tok.swap(0, 1);
+                self.weight.swap(0, 1);
+            }
+        } else if self.weight[0] == 0 {
+            self.tok[0] = next_tok;
+            self.weight[0] = 2;
+        } else if self.weight[1] == 0 || self.weight[1] <= 2 {
+            self.tok[1] = next_tok;
+            self.weight[1] = 2;
+        } else {
+            self.weight[1] -= 1;
+        }
+        if self.weight[0] >= 1024 {
+            self.weight[0] = (self.weight[0] >> 1).max(1);
+            self.weight[1] >>= 1;
+        }
+    }
+
+    #[inline]
+    fn total_weight(&self) -> u32 {
+        self.weight[0].saturating_add(self.weight[1])
+    }
+
+    #[inline]
+    fn best_confident(&self, min_weight: u32) -> Option<u32> {
+        if self.tag == 0 || self.weight[0] < min_weight {
+            return None;
+        }
+        if self.weight[0] < self.weight[1].saturating_mul(2) {
+            return None;
+        }
+        Some(self.tok[0])
+    }
+}
+
+/// Fixed-RAM (`1.125 MiB` host RAM, `0 B` GPU VRAM), lockstep-deterministic 2-way set-associative
+/// multi-order `{3, 5, 8}` N-gram speculative memory (`ds41_spec_memory.hpp`).
+#[derive(Clone, Debug)]
+pub struct SpecMemory {
+    sets_per_order: usize,
+    mask: usize,
+    tables: [Vec<SpecMemSlot>; 3],
+}
+
+impl Default for SpecMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SpecMemory {
+    pub fn new() -> Self {
+        Self::with_sets_per_order(SPEC_MEM_SETS_PER_ORDER)
+    }
+
+    pub fn with_sets_per_order(sets: usize) -> Self {
+        let sets = sets.max(64).next_power_of_two();
+        let len = sets * 2;
+        Self {
+            sets_per_order: sets,
+            mask: sets - 1,
+            tables: [
+                vec![SpecMemSlot::default(); len],
+                vec![SpecMemSlot::default(); len],
+                vec![SpecMemSlot::default(); len],
+            ],
+        }
+    }
+
+    pub fn memory_bytes(&self) -> usize {
+        3 * self.sets_per_order * 2 * core::mem::size_of::<SpecMemSlot>()
+    }
+
+    /// Strictly causal ingestion of verified committed tokens (never tentative speculative drafts!).
+    pub fn ingest_committed(&mut self, tokens: &[u32]) {
+        for (ord_idx, &order) in SPEC_MEM_ORDERS.iter().enumerate() {
+            if tokens.len() <= order {
+                continue;
+            }
+            for end in order..tokens.len() {
+                let ctx = &tokens[end - order..end];
+                let next_tok = tokens[end];
+                if next_tok == u32::MAX || ctx.contains(&u32::MAX) {
+                    continue;
+                }
+                let (idx_hash, tag) = hash_context_128(order, ctx);
+                let base = ((idx_hash as usize) & self.mask) * 2;
+                let tbl = &mut self.tables[ord_idx];
+                if tbl[base].tag == tag {
+                    tbl[base].record(next_tok);
+                } else if tbl[base + 1].tag == tag {
+                    tbl[base + 1].record(next_tok);
+                } else if tbl[base].tag == 0 {
+                    tbl[base] = SpecMemSlot { tag, tok: [next_tok, 0], weight: [2, 0] };
+                } else if tbl[base + 1].tag == 0 {
+                    tbl[base + 1] = SpecMemSlot { tag, tok: [next_tok, 0], weight: [2, 0] };
+                } else {
+                    let victim = if tbl[base].total_weight() < tbl[base + 1].total_weight() {
+                        base
+                    } else {
+                        base + 1
+                    };
+                    tbl[victim] = SpecMemSlot { tag, tok: [next_tok, 0], weight: [2, 0] };
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn lookup_one(&self, ctx: &[u32], min_order: usize) -> Option<(u32, usize)> {
+        for &(ord_idx, order) in &[(2usize, 8usize), (1, 5), (0, 3)] {
+            if order < min_order || ctx.len() < order {
+                continue;
+            }
+            let slice = &ctx[ctx.len() - order..];
+            if slice.contains(&u32::MAX) {
+                continue;
+            }
+            let (idx_hash, tag) = hash_context_128(order, slice);
+            let base = ((idx_hash as usize) & self.mask) * 2;
+            let tbl = &self.tables[ord_idx];
+            let min_w = if order == 3 { 4 } else { 2 };
+            for way in 0..2 {
+                if tbl[base + way].tag == tag {
+                    if let Some(tok) = tbl[base + way].best_confident(min_w) {
+                        return Some((tok, order));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Zero-GPU-cost cross-session skip proposal: requires an initial order >= 5 match and
+    /// chains up to `min(max_k, 8)` tokens (returns empty if fewer than 2 tokens chain).
+    pub fn propose_skip(&self, committed_tail: &[u32], max_k: u32) -> Vec<u32> {
+        let cap = max_k.min(SPEC_MEM_MAX_DRAFT_K) as usize;
+        if cap < 2 || committed_tail.len() < 5 {
+            return Vec::new();
+        }
+        let mut window: Vec<u32> = committed_tail[committed_tail.len().saturating_sub(8)..].to_vec();
+        let mut out = Vec::with_capacity(cap);
+        for step in 0..cap {
+            let min_ord = if step == 0 { 5 } else { 3 };
+            let Some((tok, _)) = self.lookup_one(&window, min_ord) else {
+                break;
+            };
+            out.push(tok);
+            window.push(tok);
+            if window.len() > 8 {
+                window.remove(0);
+            }
+        }
+        if out.len() >= 2 { out } else { Vec::new() }
+    }
+
+    /// Read-only post-DSpark tail chaining bounded by `sam_chain_budget` (`active_reqs <= 2`, `p_cold <= 0.25`).
+    pub fn extend_post_dspark(
+        &self,
+        active_reqs: u32,
+        committed_tail: &[u32],
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+        p_cold_q16: u32,
+    ) -> Vec<u32> {
+        let budget = sam_chain_budget(
+            active_reqs,
+            dspark_tokens.len() as u32,
+            SAM_CHAIN_MAX,
+            max_total_k,
+            p_cold_q16,
+        ) as usize;
+        if budget == 0 {
+            return Vec::new();
+        }
+        let mut window: Vec<u32> = committed_tail[committed_tail.len().saturating_sub(8)..].to_vec();
+        window.extend_from_slice(dspark_tokens);
+        if window.len() > 8 {
+            let drop_n = window.len() - 8;
+            window.drain(0..drop_n);
+        }
+        let mut out = Vec::with_capacity(budget);
+        for _ in 0..budget {
+            let Some((tok, _)) = self.lookup_one(&window, 3) else {
+                break;
+            };
+            out.push(tok);
+            window.push(tok);
+            if window.len() > 8 {
+                window.remove(0);
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,5 +1062,20 @@ mod tests {
         assert_eq!(early_stop_draft_depth(6_554, 16_384, 2, 5), 2);
         // tau == 0 disables early stop.
         assert_eq!(early_stop_draft_depth(6_554, 0, 2, 5), 5);
+    }
+
+    #[test]
+    fn spec_memory_2way_ngram_table_skips_and_chains_deterministically() {
+        let mut mem = SpecMemory::new();
+        assert!(mem.memory_bytes() < 2 * 1024 * 1024, "SpecMemory must stay < 2 MiB host RAM");
+        let phrase = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+        mem.ingest_committed(&phrase);
+        assert_eq!(mem.propose_skip(&[10, 20, 30, 40, 50], 8), vec![60, 70, 80, 90, 100]);
+        assert!(mem.propose_skip(&[999, 998, 997, 996, 995], 8).is_empty());
+        assert_eq!(
+            mem.extend_post_dspark(1, &[10, 20, 30], &[40, 50], 8, 0),
+            vec![60, 70, 80, 90]
+        );
+        assert!(mem.extend_post_dspark(3, &[10, 20, 30], &[40, 50], 8, 0).is_empty());
     }
 }
