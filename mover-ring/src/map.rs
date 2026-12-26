@@ -70,8 +70,18 @@ impl<'a> Reader<'a> {
         found
     }
 
-    /// `parse_json_string`
+    /// A text as it is: `parse_json_string`.
     fn string(&mut self) -> Option<Vec<u8>> {
+        self.quoted(false)
+    }
+
+    /// A name or an address: `parse_json_string` with `plain`. The library takes these up to a zero byte, so a control
+    /// character is refused, and so is any escape but `\"`, `\\` and `\/`.
+    fn name(&mut self) -> Option<Vec<u8>> {
+        self.quoted(true)
+    }
+
+    fn quoted(&mut self, plain: bool) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         if self.text.get(self.at) != Some(&b'"') {
             return None;
@@ -82,6 +92,7 @@ impl<'a> Reader<'a> {
             out.push(match byte {
                 b'"' => return Some(out),
                 b'\\' => match self.byte()? {
+                    other if plain && !b"\"\\/".contains(&other) => return None,
                     b'b' => 8,
                     b'f' => 12,
                     b'n' => b'\n',
@@ -89,6 +100,7 @@ impl<'a> Reader<'a> {
                     b't' => b'\t',
                     other => other,
                 },
+                byte if plain && byte < 0x20 => return None,
                 byte => byte,
             });
         }
@@ -227,11 +239,11 @@ fn devices(block: &[u8]) -> Result<Vec<Device>> {
             check!(!comma, "the map trailing comma in roce_subnets");
             break;
         }
-        let name = reader.string().filter(|name| !name.is_empty());
+        let name = reader.name().filter(|name| !name.is_empty());
         let name = name.ok_or_else(|| Error("the map malformed HCA key in roce_subnets".into()))?;
         check!(reader.takes(b':'), "the map expected ':' in roce_subnets");
         reader.next();
-        let net = reader.string().ok_or_else(|| Error("the map malformed CIDR string in roce_subnets".into()))?;
+        let net = reader.name().ok_or_else(|| Error("the map malformed CIDR string in roce_subnets".into()))?;
         check!(
             found.iter().all(|(other, _)| *other != name),
             "the map duplicate HCA '{}' in roce_subnets",
@@ -247,8 +259,8 @@ fn devices(block: &[u8]) -> Result<Vec<Device>> {
     let device = |(name, net): (Vec<u8>, Vec<u8>)| {
         let (network, prefix) =
             network(&net).ok_or_else(|| Error(format!("invalid CIDR in roce_subnets: {}", plain(&net))))?;
-        // The C++ would cut such a name off there.
-        let name = CString::new(name).map_err(|_| Error("the name of an HCA has a zero byte".into()))?;
+        // `Reader::name` takes no zero byte.
+        let name = CString::new(name).map_err(|_| Error("the map malformed HCA key in roce_subnets".into()))?;
         Ok(Device { name, network, prefix })
     };
     found.into_iter().map(device).collect()

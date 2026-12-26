@@ -274,7 +274,6 @@ In a ring of cables also:
   the version of the library. The C++ compares the first three and the slab.
 - **Both parts of the library are opened, then both are connected, then both started.** In the C++ the part for the CPUs
   is opened after the other one runs. So nothing here waits for another rank before all are connected.
-- **A name with a zero byte** in the map is refused. The C++ cuts it off there.
 - **The CPUs exchange 16 bytes more before a rank leaves.** The end of an exchange at one rank doesn't say that all
   others have it, as its thread may still have to pass something on. The C++ can stop that thread too early. It does no
   harm there, because nothing is exchanged before the end that anybody needs.

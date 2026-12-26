@@ -4,8 +4,7 @@
     maps.py ORIGINAL PORTED [COUNT] [SEED]
 
 Both programs get the same maps: good rings, rings with odd entries, and texts in which something was cut out, doubled
-or changed. They must take the same ones, with the same result, and refuse the others with the same words. Texts with a
-zero byte are the exception: ds41-fast cuts names and addresses off there, and the port refuses them."""
+or changed. They must take the same ones, with the same result, and refuse the others with the same words."""
 import collections, json, random, re, struct, subprocess, sys
 
 count, seed = int(sys.argv[3]) if len(sys.argv) > 3 else 20000, int(sys.argv[4]) if len(sys.argv) > 4 else 1
@@ -98,9 +97,8 @@ answers = []
 for program in sys.argv[1:3]:
     said = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True).stdout.split(b"\1")
     answers.append([part.decode(errors="replace").replace("DS41_SPARKNET_MAP", "the map") for part in said])
-bad, zero, slow, why = 0, 0, 0, collections.Counter()
+bad, slow, why = 0, 0, collections.Counter()
 for (rank, text, _), one, two in zip(maps, *answers):
-    if b"\0" in text and one != two: zero += 1; bad += "zero byte" not in two and "invalid CIDR" not in two; continue
     first = one if one.startswith("no") else "yes"
     why["taken" if first.startswith("yes") else re.sub(r"'.*?'|\d+|subnets: .*|\n.*", "", first, flags=re.S)] += 1
     slow += "cable between" in one or "neighbors;" in one
@@ -110,6 +108,5 @@ for (rank, text, _), one, two in zip(maps, *answers):
 if not len(answers[0]) == len(answers[1]) == count + 1:
     bad += 1; print("answers are missing", len(answers[0]), len(answers[1]))
 if len(sys.argv) > 5: print("\n".join(f"{n:7} {what}" for what, n in why.most_common()))
-print(f"{count} maps: {why['taken']} taken, {slow} with cables that don't fit, {len(why) - 1} kinds of refusals, "
-    f"{zero} with a zero byte that only one refuses. {bad} differ")
+print(f"{count} maps: {why['taken']} taken, {slow} with cables that don't fit, {len(why) - 1} kinds of refusals. {bad} differ")
 sys.exit(bad != 0)

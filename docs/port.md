@@ -736,6 +736,7 @@ engine has them:
 - **Numbers in the prompt** that are as near to two shortest texts get the one with the even last digit, as in Python.
 - **`http`** sends no `100 Continue` to a client of HTTP/1.0.
 - **`/metrics`** counts the checkpoints that were refused because of a picture, as `other`.
+- **The map of the cables**: a control character in a card's name or address is refused, and so is an escape such as `\u0072`.
 
 All host parts are compared with v0.19.0, and `tests/pieces.py` says which lines of it are written again in the tests. The
 corrections of the start and of the log were never needed here. One thing is left:
