@@ -3,17 +3,20 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Turning {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌<◌
+from Prim.Native.Nat use ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.specs.Turns use Kept, Starts, all_quiet, are_quiet, begun_any, begun_more, ends_well, moved, one_more, quiet_too
-from Rattle.drive.types use Comes
+from Rattle.drive.specs.Queue use Among, Still_wait, all_stay, among_more, after_these, goes_out, sent_too, waiting
+from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, one_not_quiet
+from Rattle.drive.specs.Turns use
+    In_turn, Kept, Starts, all_quiet, are_quiet, begun_all, begun_any, begun_none, begun_more, ends_well, moved, nothing, one_more, quiet_too
+from Rattle.drive.types use Comes, Doing, Drive
 from Rattle.orders.specs use all_told, is_quiet, kind, may_end, row_fits
 from Rattle.orders.types use Order
 from native.List use length, length-append
 from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr
-from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 fits : {row longer : List Order} {order : Order} → longer ≡ row ++ [ order ] → are_quiet row ≡ true
@@ -29,6 +32,17 @@ nonempty : (row : List Order) → are_quiet row ≡ true → (length row ≡ 0 �
 nonempty [] _ there = absurd (there refl)
 nonempty (one ∷ orders) are _ = all_quiet one orders are
 
+-- What waits is the same when `out` has made one message of the row.
+still_there : {old row longer now later : List Order} {held held_later : Option Order} {before after : Doing} → longer ≡ row
+    → (held_later ≡ held) × (later ≡ now) × (after ≡ before) → Among old (row ++ waiting held now) → Among old (longer ++ waiting held_later later)
+still_there {old = old} {longer = longer} {now = now} {held_later = held_later} is (same, same_too, _) still =
+    subst (λ orders. Among old (longer ++ waiting held_later orders)) (sym same_too)
+      (subst (λ held. Among old (longer ++ waiting held now)) (sym same) (subst (λ row. Among old (row ++ waiting _ now)) (sym is) still))
+
+bare_row : (row : List Order) → length row ≡ 0 → row ≡ []
+bare_row [] _ = refl
+bare_row (_ ∷ _) zero = absurd (omega only (zero))
+
 pub impl-Drive-next-out-requires : goal.impl-Drive-next-out-requires-goal
 impl-Drive-next-out-requires it =
     let drive = it.loop-row.drive in
@@ -38,14 +52,20 @@ impl-Drive-next-out-requires it =
 pub impl-Drive-next-returns-in-Pass-clause-in_turn : goal.impl-Drive-next-returns-in-Pass-clause-in_turn-goal
 impl-Drive-next-returns-in-Pass-clause-in_turn it after order is =
     let drive = it.loop-row.drive in
-    let (turns, _, _, _, begun) = it.loop-row.invariant in
+    let (turns, _, _, _, begun, wait) = it.loop-row.invariant in
     let (given, _) = subst (Kept drive.stage drive.shown) it.in-Pass.is it.comes.ensures.kept in
     let (same, same_too) = it.out.ensures.same after order is in
     let longer = it.push.ensures.value in
+    let next = it.in-Pass.field-0 in
+    let still : Among (waiting drive.held drive.books.orders) (waiting next.held next.books.orders) =
+      subst (Still_wait (waiting drive.held drive.books.orders)) it.in-Pass.is it.comes.ensures.all in
     let none : (other : Order) → drive.held ≡ some other → it.in-Pass.field-1 ≡ other =
       λ other held. absurd (grind only (it.comes.ensures.waits other held, it.in-Pass.is)) in
     (it.borrow-push.new, it.out.ensures.goes after order is, one_more longer turns given same same_too,
-      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row it.in-Pass.field-1 begun none))
+      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row it.in-Pass.field-1 begun none),
+      still_there longer (it.out.ensures.waits after order is)
+        (sent_too it.loop-row.row it.in-Pass.field-1 (among_more wait (after_these it.loop-row.row still))),
+      inr (inl (ap are_quiet longer ∙ one_not_quiet it.loop-row.row it.in-Pass.field-1 (subst Means it.in-Pass.is it.comes.ensures.means))))
 
 pub impl-Drive-next-out-then-not-goes_on-requires : goal.impl-Drive-next-out-then-not-goes_on-requires-goal
 impl-Drive-next-out-then-not-goes_on-requires it =
@@ -54,7 +74,7 @@ impl-Drive-next-out-then-not-goes_on-requires it =
       | inl way ↦
           inl (alone it.push-2.ensures.value (omega only (way.if-len-gt0.is, it.len-2.ensures.value)))
       | inr way ↦
-          let ends = it.words_of-count.ensures.value it.in-Some.field-0.1 held (omega only (way.if-words-count.is)) in
+          let ends = it.words_of-count.ensures.ends it.in-Some.field-0.1 held (omega only (way.if-words-count.is)) in
           inr (fits it.push-2.ensures.value it.loop-row.invariant.1 ends)
     ]
 
@@ -62,22 +82,54 @@ pub impl-Drive-next-returns-then-not-goes_on-clause-in_turn : goal.impl-Drive-ne
 impl-Drive-next-returns-then-not-goes_on-clause-in_turn it after order is =
     let drive = it.loop-row.drive in
     let one = it.in-Some.field-0.1 in
-    let (turns, _, _, _, begun) = it.loop-row.invariant in
+    let (turns, _, _, _, begun, wait) = it.loop-row.invariant in
     let (kept, kept_too) = subst (Kept drive.stage drive.shown) it.in-Say.is it.comes.ensures.kept in
     let (held, told) = it.tell-after.ensures.given it.in-Some.field-0.0 one it.in-Some.is in
     let (same, same_too) = it.out-then-not-goes_on.ensures.same after order is in
     let longer = it.push-2.ensures.value in
+    let next = it.in-Say.field-0 in
+    let told_of = it.in-Some.field-0.0 in
+    let still : Among (waiting drive.held drive.books.orders) (one ∷ waiting told_of.held told_of.books.orders) =
+      let (bare, same_ones) = it.tell-after.ensures.rest told_of one it.in-Some.is in
+      let is : waiting next.held next.books.orders ≡ one ∷ waiting told_of.held told_of.books.orders =
+        ap (λ held. waiting held next.books.orders) held
+          ∙ ap (one ∷◌) (sym same_ones ∙ sym (ap (λ held. waiting held told_of.books.orders) bare)) in
+      subst (Among (waiting drive.held drive.books.orders)) is
+        (subst (Still_wait (waiting drive.held drive.books.orders)) it.in-Say.is it.comes.ensures.all) in
+    let there_still = subst (Among (waiting it.args.self.held it.args.self.books.orders))
+      (sym (goes_out it.loop-row.row one (waiting told_of.held told_of.books.orders)))
+      (among_more wait (after_these it.loop-row.row still)) in
     let first : (other : Order) → drive.held ≡ some other → one ≡ other =
       λ other waited. grind only (it.comes.ensures.waits other waited, it.in-Say.is, held, waited) in
+    let answered : is_quiet (kind one) ≡ false → Stops it.borrow-push-2.new after =
+      λ loud. inr (inl (ap are_quiet longer ∙ one_not_quiet it.loop-row.row one loud)) in
+    let stops : Stops it.borrow-push-2.new after =
+      elim it.after-if-quiet.branch [
+        | inl way ↦ absurd (grind only (way.value-is, it.if-not-goes_on.is))
+        | inr way ↦
+            elim way.not-then-quiet.branch [
+              | inl loud ↦ answered (sym it.quiet.ensures.value ∙ loud.if-quiet.is)
+              | inr long ↦
+                  let much = long.if-count-lt65536.is in
+                  let no_row : length it.loop-row.row ≡ 0 =
+                    elim it.not-then-len-gt0.branch [
+                      | inl first ↦ omega only (first.if-len-gt0.is, it.len-2.ensures.value)
+                      | inr later ↦ absurd (omega only (later.if-words-count.is, much))
+                    ] in
+                  inr (inr (inr (inl (one, longer ∙ ap (◌++ [ one ]) (bare_row it.loop-row.row no_row),
+                    subst (65536 ≤◌) (it.words_of-count.ensures.are one held) much))))
+            ]
+      ] in
     (it.borrow-push-2.new, it.out-then-not-goes_on.ensures.goes after order is,
       one_more longer turns (moved kept kept_too told) same same_too,
-      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first))
+      subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first),
+      still_there longer (it.out-then-not-goes_on.ensures.waits after order is) there_still, stops)
 
 pub impl-Drive-next-loop-row-preserved : goal.impl-Drive-next-loop-row-preserved-goal
 impl-Drive-next-loop-row-preserved it =
     let drive = it.loop-row.drive in
     let one = it.in-Some.field-0.1 in
-    let (turns, are, few, none, begun) = it.loop-row.invariant in
+    let (turns, are, few, no_words, begun, wait) = it.loop-row.invariant in
     let (kept, kept_too) = subst (Kept drive.stage drive.shown) it.in-Say.is it.comes.ensures.kept in
     let (held, told) = it.tell-after.ensures.given it.in-Some.field-0.0 one it.in-Some.is in
     let longer = it.push-2.ensures.value in
@@ -89,9 +141,21 @@ impl-Drive-next-loop-row-preserved it =
     let below : it.words.result < 65536 =
       elim it.not-then-len-gt0.branch [
         | inl way ↦
-            omega only (none (omega only (way.if-len-gt0.is, it.len-2.ensures.value)), it.words.is, quiet.1)
+            omega only (no_words (omega only (way.if-len-gt0.is, it.len-2.ensures.value)), it.words.is, quiet.1)
         | inr way ↦ omega only (it.words.is, way.if-words-count.is)
       ] in
+    let next = it.in-Say.field-0 in
+    let told_of = it.in-Some.field-0.0 in
+    let still : Among (waiting drive.held drive.books.orders) (one ∷ waiting told_of.held told_of.books.orders) =
+      let (bare, same_ones) = it.tell-after.ensures.rest told_of one it.in-Some.is in
+      let is : waiting next.held next.books.orders ≡ one ∷ waiting told_of.held told_of.books.orders =
+        ap (λ held. waiting held next.books.orders) held
+          ∙ ap (one ∷◌) (sym same_ones ∙ sym (ap (λ held. waiting held told_of.books.orders) bare)) in
+      subst (Among (waiting drive.held drive.books.orders)) is
+        (subst (Still_wait (waiting drive.held drive.books.orders)) it.in-Say.is it.comes.ensures.all) in
+    let there_still = subst (Among (waiting it.args.self.held it.args.self.books.orders))
+      (sym (goes_out it.loop-row.row one (waiting told_of.held told_of.books.orders)))
+      (among_more wait (after_these it.loop-row.row still)) in
     let first : (other : Order) → drive.held ≡ some other → one ≡ other =
       λ other waited. grind only (it.comes.ensures.waits other waited, it.in-Say.is, held, waited) in
     let there : length it.borrow-push-2.new ≡ 0 → ⊥ = λ zero. grind only (zero, ap length longer, length-append) in
@@ -99,9 +163,106 @@ impl-Drive-next-loop-row-preserved it =
       subst (λ orders. are_quiet orders ≡ true) (sym longer) (quiet_too it.loop-row.row one are quiet.0),
       below, λ zero. absurd (there zero),
       begun_any it.borrow-push-2.new there
-        (subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first)))
+        (subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first)),
+      still_there {now = told_of.books.orders} {held = told_of.held} {before = told_of.doing} longer (refl, refl, refl) there_still)
 
 pub impl-Drive-next-out-else-len-eq0-requires : goal.impl-Drive-next-out-else-len-eq0-requires-goal
 impl-Drive-next-out-else-len-eq0-requires it =
     inr (nonempty it.loop-row.row it.loop-row.invariant.1
       (λ zero. it.if-len-eq0.is (it.len-3.ensures.value ∙ zero)))
+
+pub impl-Drive-next-loop-row-init : goal.impl-Drive-next-loop-row-init-goal
+impl-Drive-next-loop-row-init it =
+    let no_row = it.new.ensures.value in
+    let old = waiting it.args.self.held it.args.self.books.orders in
+    (grind only (no_row), grind only (no_row), omega, λ _. refl, grind only (no_row),
+      subst (λ row. Among old (row ++ old)) (sym no_row) (all_stay old))
+
+-- The driver after the loop, if something came that doesn't go out with the others.
+settled : {old : List Order} (drive next : Drive) (comes : Comes) → (comes ≡ Comes.Rest next) ⊎ (comes ≡ Comes.Say next)
+    → Kept drive.stage drive.shown comes → Still_wait old comes
+    → (next.stage ≡ drive.stage) × (next.shown ≡ drive.shown) × Among old (waiting next.held next.books.orders)
+settled {old = old} drive next comes (inl is) kept still =
+    let (same, same_too) = subst (Kept drive.stage drive.shown) is kept in (same, same_too, subst (Still_wait old) is still)
+settled {old = old} drive next comes (inr is) kept still =
+    let (same, same_too) = subst (Kept drive.stage drive.shown) is kept in (same, same_too, subst (Still_wait old) is still)
+
+no_more : (drive : Drive) → (drive.stage ≡ drive.stage) × (drive.shown ≡ drive.shown)
+    × Among (waiting drive.held drive.books.orders) (waiting drive.held drive.books.orders)
+no_more drive = (refl, refl, all_stay (waiting drive.held drive.books.orders))
+
+pub impl-Drive-next-returns-clause-in_turn : goal.impl-Drive-next-returns-clause-in_turn-goal
+impl-Drive-next-returns-clause-in_turn it after order is =
+    let drive = it.loop-row.drive in
+    let last = it.after-loop-row.drive in
+    let row = it.loop-row.row in
+    let (turns, _, _, _, begun, wait) = it.loop-row.invariant in
+    let left : (last.stage ≡ drive.stage) × (last.shown ≡ drive.shown)
+        × Among (waiting drive.held drive.books.orders) (waiting last.held last.books.orders) =
+      elim it.after-loop-row.branch [
+        | inl way ↦ settled drive last way.comes.result (inl (way.in-Rest.is ∙ ap Comes.Rest (sym way.drive-is))) way.comes.ensures.kept way.comes.ensures.all
+        | inr (inl way) ↦
+            settled drive last way.comes.result (inr (way.in-Say.is ∙ ap Comes.Say (sym way.drive-is))) way.comes.ensures.kept way.comes.ensures.all
+        | inr (inr way) ↦
+            subst (λ last. (last.stage ≡ drive.stage) × (last.shown ≡ drive.shown)
+                × Among (waiting drive.held drive.books.orders) (waiting last.held last.books.orders))
+              (sym way.drive-is) (no_more drive)
+      ] in
+    elim it.if-len-eq0.branch [
+      | inl way ↦ absurd (grind only (way.value-is, is))
+      | inr way ↦
+          let gone = sym way.value-is ∙ is in
+          let (same, same_too) = way.out-else-len-eq0.ensures.same after order gone in
+          let (there, there_too, still) = left in
+          let (same_held, _, same_doing) = way.out-else-len-eq0.ensures.waits after order gone in
+          let stops : Stops row after =
+            elim it.after-loop-row.branch [
+              | inl other ↦
+                  let idle = subst Means (other.in-Rest.is ∙ ap Comes.Rest (sym other.drive-is)) other.comes.ensures.means in
+                  inr (inr (inr (inr (subst Idle (sym same_doing) idle))))
+              | inr (inl other) ↦
+                  let holds = subst Means (other.in-Say.is ∙ ap Comes.Say (sym other.drive-is)) other.comes.ensures.means in
+                  inl (subst Holds (sym same_held) holds)
+              | inr (inr other) ↦ inr (inr (inl (omega only (other.loop-row-test.is, it.len.ensures.value))))
+            ] in
+          (row, way.out-else-len-eq0.ensures.goes after order gone,
+            subst (λ stage. In_turn row it.args.self.stage stage it.args.self.shown after.shown) (sym (same ∙ there))
+              (subst (λ shown. In_turn row it.args.self.stage drive.stage it.args.self.shown shown) (sym (same_too ∙ there_too)) turns),
+            begun_all row (λ zero. way.if-len-eq0.is (it.len-3.ensures.value ∙ zero)) begun,
+            still_there refl (way.out-else-len-eq0.ensures.waits after order gone) (among_more wait (after_these row still)), stops)
+    ]
+
+-- `comes` gives an order that waited, so nothing did if it gives none.
+pub impl-Drive-next-returns-clause-rests : goal.impl-Drive-next-returns-clause-rests-goal
+impl-Drive-next-returns-clause-rests it after is =
+    let drive = it.loop-row.drive in
+    let last = it.after-loop-row.drive in
+    let row = it.loop-row.row in
+    let own = it.args.self in
+    let (turns, _, _, _, begun, wait) = it.loop-row.invariant in
+    let Said : Drive → Type 0 = λ after. (after.stage ≡ own.stage) × (after.shown ≡ own.shown) × (own.held ≡ none)
+      × Among own.books.orders (waiting after.held after.books.orders) × Idle after.doing in
+    elim it.if-len-eq0.branch [
+      | inr way ↦ absurd (way.out-else-len-eq0.ensures.never after (sym way.value-is ∙ is))
+      | inl way ↦
+          let no_row : length row ≡ 0 = sym it.len-3.ensures.value ∙ way.if-len-eq0.is in
+          let after_is : last ≡ after = grind only (way.value-is, is) in
+          elim it.after-loop-row.branch [
+            | inr (inl other) ↦ absurd (omega only (other.if-len-gt0.is, other.len-2.ensures.value, no_row))
+            | inr (inr other) ↦ absurd (omega only (other.loop-row-test.is, it.len.ensures.value, no_row))
+            | inl other ↦
+                let rests = other.in-Rest.is ∙ ap Comes.Rest (sym other.drive-is) in
+                let (there, there_too, still) = settled drive last other.comes.result (inl rests) other.comes.ensures.kept other.comes.ensures.all in
+                let bare = bare_row row no_row in
+                let (same, same_too) = subst (λ row. In_turn row own.stage drive.stage own.shown drive.shown) bare turns in
+                let held_none : drive.held ≡ none =
+                  nothing (λ order waits. grind only (other.comes.ensures.waits order waits, rests)) in
+                let own_none : own.held ≡ none = sym (begun_none row no_row begun) ∙ held_none in
+                let all : Among (waiting own.held own.books.orders) (waiting last.held last.books.orders) =
+                  among_more (subst (λ row. Among (waiting own.held own.books.orders) (row ++ waiting drive.held drive.books.orders)) bare wait) still in
+                subst Said after_is
+                  (there ∙ same, there_too ∙ same_too, own_none,
+                    subst (λ held. Among (waiting held own.books.orders) (waiting last.held last.books.orders)) own_none all,
+                    subst Means rests other.comes.ensures.means)
+          ]
+    ]

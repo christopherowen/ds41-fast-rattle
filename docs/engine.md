@@ -80,6 +80,12 @@ none left out (`In_turn` in `drive/specs/Turns.antt`), that a row's words are th
 (`in_a_row` in `orders`), and that all but the last are of the kinds that are only answered with "done". `crew`, `ranks` and
 the cards know nothing of this: for them a row is an order like any other.
 
+An order that waits isn't forgotten either. All that waited before `next` are in its message or still wait, and none passes
+another (`Among` in `drive/specs/Queue.antt`). A message stops only for a reason (`Stops` in `drive/specs/Stops.antt`): the
+next order waits, an answer is needed, there are 64, the only one is long, or no slot has a request. So an order that is
+made and put off within one step can't get lost, and nobody waits for the mover once more than needed. `next` says that
+there is nothing to do only when no slot has a request. Requests may still wait for one then.
+
 ### Orders over the network cards
 
 An order gets to the mover of another rank by way of rank 0's engine, TCP, and that rank's engine. Rank 0's mover has it

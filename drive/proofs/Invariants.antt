@@ -7,6 +7,7 @@ from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
+from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Right
@@ -215,7 +216,9 @@ impl-Drive-next = record {
   loop-row = λ now.
       In_turn now.row now.args.self.stage now.drive.stage now.args.self.shown now.drive.shown
       × (are_quiet now.row ≡ true) × (now.words < 65536) × (length now.row ≡ 0 → now.words ≡ 0)
-      × Begun now.args.self.held now.drive.held now.row;
+      × Begun now.args.self.held now.drive.held now.row
+      × Among (waiting now.args.self.held now.args.self.books.orders)
+          (now.row ++ waiting now.drive.held now.drive.books.orders);
   loop-row-measure = λ now. 64 - length now.row;
 }
 

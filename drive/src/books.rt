@@ -739,6 +739,7 @@ impl Books {
     #[total]
     pub fn guess(&mut self, engine: &Engine, stage: &Stage) -> Option<Order>
         ensures same { self.new.settings ≡ self.old.settings }
+        ensures orders { self.new.orders ≡ self.old.orders }
         ensures others { self.new.others ≡ self.old.others }
     {
         if self.guessed {
@@ -912,6 +913,7 @@ impl Books {
         requires size { engine.now.memory.count ≡ self.settings.slots }
         requires knows { Knows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
+        ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
         ensures knows { (sent : _) → result ≡ Some sent → Knows sent.0.others engine.now }
         ensures told {
             (sent : _) → result ≡ Some sent

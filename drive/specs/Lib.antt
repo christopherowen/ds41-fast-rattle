@@ -4,6 +4,8 @@ pub mod Branches
 pub mod Counts
 pub mod Limits
 pub mod Pictures
+pub mod Queue
+pub mod Stops
 pub mod Turns
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌

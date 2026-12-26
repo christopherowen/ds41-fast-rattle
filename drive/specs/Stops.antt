@@ -1,0 +1,49 @@
+-- Why nothing more goes out with some orders. If there is no reason, one that comes next would have been forgotten, or the
+-- mover's answer waited for in vain.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.drive.specs use engine_of
+from Rattle.drive.specs.Turns use are_quiet
+from Rattle.drive.types use Comes, Doing, Drive
+from Rattle.orders.specs use is_quiet, kind, order_fits, row_size
+from Rattle.orders.types use Order
+from RattleGenerated.Prelude use cond, ⊤
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- No slot has a request.
+abbrev pub Idle : Doing → Type 0
+Idle doing = length (engine_of doing).memory.active ≡ 0
+
+abbrev pub Holds : Option Order → Type 0
+Holds held = (order : Order) × (held ≡ some order)
+
+-- What it is to be asked for the next order: one that is said is held, a pass has an answer, and the driver only rests when it
+-- has nothing to do.
+abbrev pub Means : Comes → Type 0
+Means (Comes.Say after) = Holds after.held
+Means (Comes.Pass _ order) = is_quiet (kind order) ≡ false
+Means (Comes.Rest after) = Idle after.doing
+Means (Comes.Fault _) = ⊤
+
+-- How many words an order adds to a row, and 65536 if it can't be in one.
+abbrev pub words_or_all : Option ℕ → ℕ
+words_or_all none = 65536
+words_or_all (some count) = count
+
+abbrev pub words_in : Order → ℕ
+words_in order = words_or_all (cond (order_fits order) (row_size order) none)
+
+-- The next one waits, an answer is needed, there are many, the only one is long, or no slot has a request.
+abbrev pub Stops : List Order → Drive → Type 0
+Stops orders after =
+    Holds after.held ⊎ ((are_quiet orders ≡ false) ⊎ ((64 ≤ length orders)
+      ⊎ (((order : Order) × (orders ≡ [ order ]) × (65536 ≤ words_in order)) ⊎ Idle after.doing)))
+
+pub one_not_quiet : (orders : List Order) (order : Order) → is_quiet (kind order) ≡ false → are_quiet (orders ++ [ order ]) ≡ false
+one_not_quiet [] order not_so = grind only (not_so)
+one_not_quiet (one ∷ orders) order not_so = grind (one_not_quiet orders order not_so)

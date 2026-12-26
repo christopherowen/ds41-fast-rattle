@@ -260,6 +260,7 @@ pub fn quiet(order: &Order) -> bool
 pub fn size(order: &Order) -> Option<usize>
     ensures words { (count : _) → result ≡ Some count → count ≡ length (body order.now) }
     ensures ends { (count : _) → result ≡ Some count → may_end (kind order.now) ≡ true }
+    ensures all { result ≡ cond (order_fits order.now) (row_size order.now) None }
 {
     if order_fits(order) { row_size(order) } else { None }
 }

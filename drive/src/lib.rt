@@ -10,13 +10,15 @@
 #![total(derives)]
 
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
+ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
+ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Next };
 ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.lead.specs use Knows };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from native.List use length };
-ghost { from std.List use [] };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
 
 mod ahead;
 pub mod books;
@@ -241,10 +243,13 @@ impl Drive {
             (after : _) (order : _) → result ≡ Next.Order after order
             → (orders : _) × Goes orders order × In_turn orders self.stage after.stage self.shown after.shown
               × Starts self.held orders
+              × Among (waiting self.held self.books.orders) (orders ++ waiting after.held after.books.orders)
+              × Stops orders after
         }
         ensures rests {
             (after : _) → result ≡ Next.Rest after
             → (after.stage ≡ self.stage) × (after.shown ≡ self.shown) × (self.held ≡ None)
+              × Among self.books.orders (waiting after.held after.books.orders) × Idle after.doing
         }
     {
         if let Sent::Nothing = self.sent {
@@ -290,6 +295,8 @@ impl Drive {
     fn comes(self, times: &Times, free: u64) -> Comes
         ensures kept { Kept self.stage self.shown result }
         ensures waits { (order : _) → self.held ≡ Some order → result ≡ Comes.Say self }
+        ensures all { Still_wait (waiting self.held self.books.orders) result }
+        ensures means { Means result }
     {
         if let Some(_) = &self.held {
             return Comes::Say(self);
@@ -444,7 +451,9 @@ fn end(
 fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
-    ensures { Kept stage shown result }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait books.orders result }
+    ensures means { Means result }
 {
     let (mut books, mut stepper) = (books, stepper);
     if books.orders.len() == 0 {
@@ -499,7 +508,9 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     requires size { slots_of doing ≡ books.settings.slots }
     requires knows { Knows books.others (engine_of doing) }
     requires tried { Tried doing }
-    ensures { Kept stage shown result }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait (order ∷ books.orders) result }
+    ensures means { Means result }
 {
     Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
 }
@@ -521,7 +532,8 @@ fn awaited(order: &Order) -> Sent {
 /// How many words the held order adds to a row. Too many, if it can't be in one.
 #[total]
 fn words_of(drive: &Drive) -> usize
-    ensures { (order : _) → drive.now.held ≡ Some order → result < 65536 → may_end (kind order) ≡ true }
+    ensures ends { (order : _) → drive.now.held ≡ Some order → result < 65536 → may_end (kind order) ≡ true }
+    ensures are { (order : _) → drive.now.held ≡ Some order → result ≡ words_in order }
 {
     match &drive.held {
         Some(order) => match size(order) {
@@ -538,6 +550,10 @@ fn tell(drive: Drive) -> Option<(Drive, Order)>
     ensures given {
         (after : _) (order : _) → result ≡ Some (after, order)
         → (drive.held ≡ Some order) × Given order drive.stage after.stage drive.shown after.shown
+    }
+    ensures rest {
+        (after : _) (order : _) → result ≡ Some (after, order)
+        → (after.held ≡ None) × (after.books.orders ≡ drive.books.orders)
     }
 {
     let Drive { books, doing, stage, shown, sent, held } = drive;
@@ -558,6 +574,10 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
     ensures same {
         (after : _) (order : _) → result ≡ Next.Order after order → (after.stage ≡ drive.stage) × (after.shown ≡ drive.shown)
     }
+    ensures waits {
+        (after : _) (order : _) → result ≡ Next.Order after order
+        → (after.held ≡ drive.held) × (after.books.orders ≡ drive.books.orders) × (after.doing ≡ drive.doing)
+    }
     ensures never { (after : _) → result ≡ Next.Rest after → ⊥ }
 {
     let (mut drive, mut row) = (drive, row);
@@ -574,7 +594,9 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
 fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
-    ensures { Kept stage shown result }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait books.orders result }
+    ensures means { Means result }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,
@@ -609,7 +631,9 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others run.step.pass.engine }
     requires fit { Forked run.step.pass.engine run.step.pass.parts forks }
-    ensures { Kept stage shown result }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait books.orders result }
+    ensures means { Means result }
 {
     let Some(forward) = flight.forward() else {
         return Comes::Fault(Fault::Stall);
@@ -629,7 +653,9 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
 fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
     requires knows { Knows books.others stepper.inner.engine }
-    ensures { Kept stage shown result }
+    ensures kept { Kept stage shown result }
+    ensures all { Still_wait books.orders result }
+    ensures means { Means result }
 {
     let Some(part) = stepper.part() else {
         return Comes::Fault(Fault::Stall);
@@ -653,7 +679,9 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
 
 /// Whether any slot has a request.
 #[total]
-fn runs_any(stepper: &Stepper) -> bool {
+fn runs_any(stepper: &Stepper) -> bool
+    ensures { result ≡ false → length stepper.now.inner.engine.memory.active ≡ 0 }
+{
     stepper.engine().memory().active().len() > 0
 }
 

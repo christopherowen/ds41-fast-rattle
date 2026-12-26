@@ -403,3 +403,51 @@ return masked.len() <= 1 };
 =>
             Some(count) => count,
             None => 0,
+----
+            if row.len() > 0 && WORDS - words <= count {
+                drive = after;
+                break;
+            }
+=>
+            if row.len() > 0 && WORDS - words <= count {
+                let Drive { books, doing, stage, shown, sent, held: _ } = after;
+                drive = Drive { books, doing, stage, shown, sent, held: None };
+                break;
+            }
+----
+            if row.len() > 0 && WORDS - words <= count {
+                drive = after;
+                break;
+            }
+=>
+            if row.len() > 0 && WORDS - words <= count {
+                let Drive { books, doing, stage, shown, sent, held } = after;
+                let held = match held {
+                    Some(Order::Draft { .. }) => None,
+                    held => held,
+                };
+                drive = Drive { books, doing, stage, shown, sent, held };
+                break;
+            }
+----
+        let order = books.orders.remove(0);
+=>
+        let order = books.orders.remove(0);
+        books.orders.truncate(1);
+----
+        let order = books.orders.remove(0);
+=>
+        let last = books.orders.len() - 1;
+        let order = books.orders.remove(last);
+----
+    stepper.engine().memory().active().len() > 0
+=>
+    stepper.engine().memory().active().len() > 1
+----
+            if !goes_on {
+=>
+            if !goes_on || row.len() == 2 {
+----
+        while row.len() < MOST {
+=>
+        while row.len() < 3 {

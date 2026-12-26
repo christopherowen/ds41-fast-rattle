@@ -1,0 +1,72 @@
+-- The orders that wait in the driver: none is forgotten, and none passes another one.
+
+from Rattle.drive.types use Comes
+from Rattle.orders.types use Order
+from RattleGenerated.Prelude use ⊤
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, ◌≡◌
+
+-- What goes out next is before those in the books.
+abbrev pub waiting : (held : Option Order) → (orders : List Order) → List Order
+waiting none orders = orders
+waiting (some order) orders = order ∷ orders
+
+-- The first orders are all among the others, one after the other as before. New ones may be between them.
+pub data Among : (old new : List Order) → Type 0 where
+  all_there : {new : List Order} → Among [] new
+  stays : {old new : List Order} → Among old new → (order : Order) → Among (order ∷ old) (order ∷ new)
+  comes : {old new : List Order} → Among old new → (order : Order) → Among old (order ∷ new)
+
+-- They still wait when something comes next.
+abbrev pub Still_wait : List Order → Comes → Type 0
+Still_wait old (Comes.Say after) = Among old (waiting after.held after.books.orders)
+Still_wait old (Comes.Pass after _) = Among old (waiting after.held after.books.orders)
+Still_wait old (Comes.Rest after) = Among old (waiting after.held after.books.orders)
+Still_wait _ (Comes.Fault _) = ⊤
+
+pub all_stay : (orders : List Order) → Among orders orders
+all_stay [] = all_there
+all_stay (order ∷ rest) = stays (all_stay rest) order
+
+pub among_more : {old between new : List Order} → Among old between → Among between new → Among old new
+among_more all_there _ = all_there
+among_more first (comes later order) = comes (among_more first later) order
+among_more (stays first order) (stays later _) = stays (among_more first later) order
+among_more (comes first _) (stays later order) = comes (among_more first later) order
+
+-- What has gone out stays before them.
+pub after_these : (gone : List Order) {old new : List Order} → Among old new → Among (gone ++ old) (gone ++ new)
+after_these [] same = same
+after_these (order ∷ gone) same = stays (after_these gone same) order
+
+-- Another order goes out before them, or with those that go out.
+pub sent_too : (gone : List Order) (order : Order) {old new : List Order} → Among old (gone ++ new) → Among old ((gone ++ [ order ]) ++ new)
+sent_too [] order same = comes same order
+sent_too (one ∷ gone) order (stays same _) = stays (sent_too gone order same) one
+sent_too (one ∷ gone) order (comes same _) = comes (sent_too gone order same) one
+sent_too (_ ∷ _) _ all_there = all_there
+
+-- The first one of them goes out.
+pub goes_out : (gone : List Order) (order : Order) (new : List Order) → (gone ++ [ order ]) ++ new ≡ gone ++ (order ∷ new)
+goes_out [] _ _ = refl
+goes_out (one ∷ gone) order new = ap (one ∷◌) (goes_out gone order new)
+
+pub still_after : {old new : List Order} (comes : Comes) → Among old new → Still_wait new comes → Still_wait old comes
+still_after (Comes.Say _) same wait = among_more same wait
+still_after (Comes.Pass _ _) same wait = among_more same wait
+still_after (Comes.Rest _) same wait = among_more same wait
+still_after (Comes.Fault _) _ _ = tt
+
+pub none_wait : (comes : Comes) → Still_wait [] comes
+none_wait (Comes.Say _) = all_there
+none_wait (Comes.Pass _ _) = all_there
+none_wait (Comes.Rest _) = all_there
+none_wait (Comes.Fault _) = tt
+
+-- With another one in front.
+pub also : (orders : List Order) (order : Order) → Among orders (order ∷ orders)
+also orders order = comes (all_stay orders) order
+
+pub same_ones : {old new : List Order} → old ≡ new → Among old new
+same_ones {old = old} is = subst (Among old) is (all_stay old)

@@ -1,0 +1,139 @@
+-- No order that waits is forgotten: until one goes out, it is what the driver holds or among those in its books.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Queue {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Queue use Among, Still_wait, all_stay, also, none_wait, same_ones, still_after, waiting
+from Rattle.drive.types use Comes
+from Rattle.orders.types use Order
+from native.List use get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌, drop, take
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+empty : (orders : List Order) → length orders ≡ 0 → orders ≡ []
+empty [] _ = refl
+empty (_ ∷ _) zero = absurd (omega only (zero))
+
+first : (orders rest : List Order) (order : Order) → get_elem? orders 0 ≡ some order → rest ≡ take 0 orders ++ drop 1 orders
+    → orders ≡ order ∷ rest
+first [] _ _ there _ = absurd (grind only (there))
+first (one ∷ later) rest order there is = grind only (there, is)
+
+pub say-returns-clause-all : goal.say-returns-clause-all-goal
+say-returns-clause-all it = all_stay (it.args.order ∷ it.args.books.orders)
+
+pub fly-returns-then-len-gt0-clause-all : goal.fly-returns-then-len-gt0-clause-all-goal
+fly-returns-then-len-gt0-clause-all it =
+    let now = it.borrow-masks.new.orders in
+    let same : it.args.books.orders ≡ now = sym (ap (λ books. books.orders) it.masks-masks.ensures.same) in
+    subst (λ orders. Still_wait orders it.say.result) (sym same) (still_after it.say.result (also now _) it.say.ensures.all)
+
+-- After a pass the books have the same orders.
+pub fly-returns-clause-all : goal.fly-returns-clause-all-goal
+fly-returns-clause-all it =
+    let now = it.if-len-eq0.books.orders in
+    let same : now ≡ it.args.books.orders =
+      elim it.if-len-eq0.branch [
+        | inl way ↦ ap (λ books. books.orders) way.books-is ∙ ap (λ books. books.orders) way.masks-masks.ensures.same
+        | inr way ↦ ap (λ books. books.orders) way.books-is
+      ] in
+    elim it.match-pass.branch [
+      | inl way ↦
+          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
+            (same_ones (sym (it.pass.ensures.orders way.in-Some-pass.field-0 way.in-Some-pass.is ∙ same)))
+      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
+    ]
+
+pub try_out-returns-clause-all : goal.try_out-returns-clause-all-goal
+try_out-returns-clause-all it =
+    elim it.match-pass.branch [
+      | inl way ↦
+          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
+            (same_ones (sym (it.pass.ensures.orders way.in-Some-pass.field-0 way.in-Some-pass.is)))
+      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
+    ]
+
+pub slice-returns-clause-all : goal.slice-returns-clause-all-goal
+slice-returns-clause-all it =
+    elim it.match-pass.branch [
+      | inl way ↦
+          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
+            (same_ones (sym (it.pass.ensures.orders way.in-Some-pass.field-0 way.in-Some-pass.is)))
+      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
+    ]
+
+pub impl-Drive-comes-returns-in-Some-clause-all : goal.impl-Drive-comes-returns-in-Some-clause-all-goal
+impl-Drive-comes-returns-in-Some-clause-all it = all_stay (waiting it.args.self.held it.args.self.books.orders)
+
+-- Nothing is held here.
+from_books : {orders : List Order} (held : _) (comes : Comes) → held ≡ none → Still_wait orders comes → Still_wait (waiting held orders) comes
+from_books {orders = orders} held comes is wait = subst (λ held. Still_wait (waiting held orders) comes) (sym is) wait
+
+pub impl-Drive-comes-returns-clause-all : goal.impl-Drive-comes-returns-clause-all-goal
+impl-Drive-comes-returns-clause-all it =
+    let old = it.args.self in
+    let result = it.after-match-held-2.value in
+    let done : (comes : Comes) → result ≡ comes → Still_wait old.books.orders comes → Still_wait (waiting old.held old.books.orders) result =
+      λ comes is wait. from_books old.held result it.in-None.is (subst (Still_wait old.books.orders) (sym is) wait) in
+    elim it.after-match-held-2.branch [
+      | inl way ↦ done way.fly.result way.value-is way.fly.ensures.all
+      | inr (inl way) ↦ done way.slice.result way.value-is way.slice.ensures.all
+      | inr (inr (inl way)) ↦ done way.try_out.result way.value-is way.try_out.ensures.all
+      | inr (inr (inr (inl way))) ↦
+          done way.say.result way.value-is (still_after way.say.result (also old.books.orders _) way.say.ensures.all)
+      | inr (inr (inr (inr way))) ↦
+          done way.say-in-Some.result way.value-is (still_after way.say-in-Some.result (also old.books.orders _) way.say-in-Some.ensures.all)
+    ]
+
+-- `prepare` is only asked when no order waits.
+pub impl-Drive-comes-returns-2-clause-all : goal.impl-Drive-comes-returns-2-clause-all-goal
+impl-Drive-comes-returns-2-clause-all it =
+    let old = it.args.self in
+    let result = it.begin.result in
+    from_books old.held result it.in-None.is
+      (elim it.if-len-eq0.branch [
+        | inl way ↦
+            subst (λ orders. Still_wait orders result) (sym (empty old.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is)))
+              (none_wait result)
+        | inr way ↦
+            subst (λ orders. Still_wait orders result) (ap (λ books. books.orders) way.books-is) it.begin.ensures.all
+      ])
+
+-- The same for `make_room`. What the drafter has to do first comes before the others.
+kept_or_none : {before now : List Order} (comes : Comes) → (before ≡ []) ⊎ (now ≡ before) → Still_wait now comes → Still_wait before comes
+kept_or_none comes (inl bare) _ = subst (λ orders. Still_wait orders comes) (sym bare) (none_wait comes)
+kept_or_none comes (inr same) wait = subst (λ orders. Still_wait orders comes) same wait
+
+pub begin-returns-clause-all : goal.begin-returns-clause-all-goal
+begin-returns-clause-all it =
+    let before = it.args.books.orders in
+    let now = it.if-len-eq0.books.orders in
+    let result = it.after-if-len-eq0-2.value in
+    let either : (before ≡ []) ⊎ (now ≡ before) =
+      elim it.if-len-eq0.branch [
+        | inl way ↦ inl (empty before (sym it.len.ensures.value ∙ way.if-len-eq0.is))
+        | inr way ↦ inr (ap (λ books. books.orders) way.books-is)
+      ] in
+    let done : (comes : Comes) → result ≡ comes → Still_wait now comes → Still_wait before result =
+      λ comes is wait. subst (Still_wait before) (sym is) (kept_or_none comes either wait) in
+    let said : (comes : Comes) (order : Order) (orders : List Order) → result ≡ comes → orders ≡ now → Still_wait (order ∷ orders) comes
+        → Still_wait before result =
+      λ comes order orders is same wait.
+        done comes is (subst (λ orders. Still_wait orders comes) same (still_after comes (also orders order) wait)) in
+    elim it.after-if-len-eq0-2.branch [
+      | inl way ↦
+          let order = way.remove-order.result in
+          let is = first now way.borrow-remove.new order way.remove-order.ensures.value way.remove-order.ensures.rest in
+          done way.say.result way.value-is (subst (λ orders. Still_wait orders way.say.result) (sym is) way.say.ensures.all)
+      | inr (inl way) ↦ done _ way.value-is (all_stay now)
+      | inr (inr (inl way)) ↦
+          said way.say-in-Some.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some.ensures.all
+      | inr (inr (inr (inl way))) ↦
+          said way.say-in-Some-2.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some-2.ensures.all
+      | inr (inr (inr (inr (inl way)))) ↦
+          said way.say-then-len-eq1.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-then-len-eq1.ensures.all
+      | inr (inr (inr (inr (inr way)))) ↦
+          said way.say-in-Some-3.result _ way.borrow-guess.new.orders way.value-is way.guess.ensures.orders way.say-in-Some-3.ensures.all
+    ]
