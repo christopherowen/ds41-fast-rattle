@@ -594,21 +594,37 @@ impl Readers {
 
     /// As `read`, with a setup hook on each extra submitter (indices start at 0). Never touches the calling thread.
     pub fn read_with(&mut self, parts: &[&[Read]], to: &Arc<dyn Memory>, setup: impl Fn(usize) + Sync) -> Result<()> {
-        check!(parts.len() <= self.readers.len(), "{} parts are too many", parts.len());
+        let mut jobs = [&[][..]; READERS];
+        check!(parts.len() <= jobs.len(), "{} parts are too many", parts.len());
+        let jobs = &mut jobs[..parts.len()];
+        jobs.copy_from_slice(parts);
+        self.run_lanes(jobs, setup, || (), |_, reader, reads, _| reader.read(reads, to))
+    }
+
+    /// One group of submitters for an entire job, even when each uses its part of the slab many times.
+    /// The caller gets the progress callback. Helpers get a no-op. Each job must stay in its own range
+    /// and be repeatable from the beginning on the primary reader after all submitters have joined.
+    pub fn run_lanes<T: Send>(
+        &mut self,
+        jobs: &mut [T],
+        setup: impl Fn(usize) + Sync,
+        beat: impl Fn(),
+        run: impl Fn(usize, &mut Reader, &mut T, &dyn Fn()) -> Result<()> + Sync,
+    ) -> Result<()> {
+        check!(jobs.len() <= self.readers.len(), "{} parts are too many", jobs.len());
         check!(!self.has_lost(), "the disk may still write into the buffer");
-        let (Some((first, others)), Some((own, rest))) = (self.readers.split_first_mut(), parts.split_first()) else {
-            return Ok(());
-        };
+        let Some((own, rest)) = jobs.split_first_mut() else { return Ok(()) };
+        let (first, others) = self.readers.split_first_mut().expect("at least one reader");
         let done = std::thread::scope(|scope| {
-            let setup = &setup;
-            let threads = others.iter_mut().zip(rest).enumerate().map(|(i, (reader, part))| {
+            let (run, setup) = (&run, &setup);
+            let threads = others.iter_mut().zip(rest).enumerate().map(|(i, (reader, job))| {
                 scope.spawn(move || {
                     setup(i);
-                    reader.read(part, to)
+                    run(i + 1, reader, job, &|| ())
                 })
             });
             let threads: Vec<_> = threads.collect();
-            let own = first.read(own, to);
+            let own = run(0, first, own, &beat);
             let one = |thread: ScopedJoinHandle<'_, _>| {
                 thread.join().unwrap_or_else(|_| Err(Error("a thread that reads has ended".into())))
             };
@@ -616,7 +632,7 @@ impl Readers {
         });
         let Err(error) = done else { return Ok(()) };
         check!(!self.has_lost(), "{error}, and may still write into the buffer");
-        self.first().read(&parts.concat(), to)
+        jobs.iter_mut().enumerate().try_for_each(|(i, job)| run(i, self.first(), job, &beat))
     }
 }
 
@@ -641,6 +657,43 @@ fn hear(uring: &mut Uring, sent: &mut Sent, cancelled: bool) -> bool {
 #[cfg(test)]
 mod wait_tests {
     use super::*;
+
+    #[test]
+    fn lane_retry_joins_helpers_and_requires_a_quiescent_slab() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let path = std::env::temp_dir().join(format!("reader-lanes-{}", std::process::id()));
+        std::fs::File::create_new(&path).unwrap();
+        let buffer: Arc<dyn Memory> = Arc::new(Pages::new(65536, 0).unwrap());
+        let mut readers = Readers::open(&path, &buffer).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let caller = std::thread::current().id();
+        for lost in [false, true] {
+            let helpers = AtomicUsize::new(0);
+            let mut counts = [0; READERS];
+            let done = readers.run_lanes(
+                &mut counts,
+                |_| (),
+                || (),
+                |i, reader, calls, _| {
+                    *calls += 1;
+                    if *calls == 2 {
+                        assert_eq!(std::thread::current().id(), caller);
+                        assert_eq!(helpers.load(Ordering::Relaxed), READERS - 1);
+                    } else if i > 0 {
+                        helpers.fetch_add(1, Ordering::Relaxed);
+                        if i == 1 {
+                            reader.lost = lost;
+                            return Err(Error("injected read error".into()));
+                        }
+                    }
+                    Ok(())
+                },
+            );
+            assert_eq!(done.is_err(), lost);
+            assert_eq!(counts, [if lost { 1 } else { 2 }; READERS]);
+        }
+    }
 
     #[test]
     fn rechecks_never_extend_the_deadline_or_resubmit_accepted_reads() {

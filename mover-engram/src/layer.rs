@@ -42,7 +42,7 @@ fn helper_cpus(value: &str) -> Option<HelperCpus> {
 
 enum Disk {
     One(Box<Reader>),
-    Several(Readers, Option<HelperCpus>),
+    Several(Readers, Option<HelperCpus>, bool),
 }
 
 pub struct Layer {
@@ -57,16 +57,82 @@ pub struct Layer {
 }
 
 /// Consecutive runs that fit into the buffer, and where each of them goes.
-fn loads(runs: &[Run]) -> impl Iterator<Item = Vec<(Run, u64)>> {
+fn loads(runs: &[Run], capacity: u64) -> impl Iterator<Item = Vec<(Run, u64)>> {
     let mut runs = runs.iter().copied().peekable();
     std::iter::from_fn(move || {
         let (mut load, mut pages) = (Vec::new(), 0);
-        while let Some(run) = runs.next_if(|run| pages + run.pages <= BUFFER as u64 / PAGE) {
+        while let Some(run) = runs.next_if(|run| pages + run.pages <= capacity / PAGE) {
             load.push((run, pages * PAGE));
             pages += run.pages;
         }
         (!load.is_empty()).then_some(load)
     })
+}
+
+/// Each distinct miss has one destination, borrowed from its first occurrence in the pass.
+type Target<'a> = (u64, &'a mut [u8; ROW]);
+
+/// Keep all rows of a page together, including at the boundary between two readers.
+fn partition<'a, 'b>(mut rows: &'a mut [Target<'b>], count: usize) -> Vec<&'a mut [Target<'b>]> {
+    let mut lanes = Vec::with_capacity(count);
+    for left in (1..=count).rev() {
+        if rows.is_empty() {
+            break;
+        }
+        let mut end = rows.len().div_ceil(left);
+        while end < rows.len() && rows[end - 1].0 / PAGE == rows[end].0 / PAGE {
+            end += 1;
+        }
+        let (lane, rest) = rows.split_at_mut(end);
+        lanes.push(lane);
+        rows = rest;
+    }
+    lanes
+}
+
+/// Disjoint whole pages in the one registered slab. Three readers leave one page unused.
+fn lane_range(index: usize, count: usize) -> std::ops::Range<usize> {
+    assert!(index < count && count <= READERS);
+    let width = BUFFER / PAGE as usize / count * PAGE as usize;
+    index * width..(index + 1) * width
+}
+
+/// Only this reader accesses the pages in its lane until all the readers have joined.
+fn read_lane(
+    reader: &mut Reader,
+    buffer: &Arc<dyn Memory>,
+    lane: std::ops::Range<usize>,
+    rows: &mut [Target<'_>],
+    beat: &dyn Fn(),
+) -> Result<()> {
+    let (base, width) = (lane.start, lane.len());
+    check!(width >= crate::rules::LONGEST as usize * PAGE as usize && lane.end <= buffer.len(), "invalid lane");
+    let pages: Vec<u64> = rows.iter().map(|(offset, _)| offset / PAGE).collect();
+    check!(is_ordered(&pages), "the pages aren't in order");
+    let mut rows = rows.iter_mut().peekable();
+    for load in loads(&runs(&pages), width as u64) {
+        let mut reads = Vec::with_capacity(load.len());
+        for &(run, to) in &load {
+            let len = run.pages * PAGE;
+            check!(to + len <= width as u64, "read crosses its lane");
+            reads.push(Read { from: run.page * PAGE, to: base as u64 + to, len: len as u32 });
+        }
+        reader.read(&reads, buffer)?;
+        beat();
+        // SAFETY: Pages initializes the whole allocation. Each job has a distinct lane index and
+        // identical width. Every read above has completed inside its lane, and other readers write
+        // only to their own lanes. This slice expires before this reader can reuse the lane.
+        let data = unsafe { bytes(&**buffer, base..base + width) };
+        for (run, to) in load {
+            let end = (run.page + run.pages) * PAGE;
+            while let Some((offset, dst)) = rows.next_if(|(at, _)| *at < end) {
+                let from = (*offset - run.page * PAGE + to) as usize;
+                dst.copy_from_slice(&data[from..from + ROW]);
+            }
+        }
+    }
+    check!(rows.next().is_none(), "a row that no read has brought");
+    Ok(())
 }
 
 impl Layer {
@@ -76,13 +142,14 @@ impl Layer {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
         let disk = if several {
             let cpus = std::env::var("DS41_ENGRAM_READER_CPUS").ok().and_then(|s| helper_cpus(&s));
-            Disk::Several(Readers::open(&table.path, &buffer)?, cpus)
+            let lanes = std::env::var("DS41_ENGRAM_LANES").as_deref() == Ok("1");
+            Disk::Several(Readers::open(&table.path, &buffer)?, cpus, lanes)
         } else {
             Disk::One(Box::new(Reader::open(&table.path, &buffer)?))
         };
         let first = match &disk {
             Disk::One(reader) => reader,
-            Disk::Several(readers, _) => readers.any(),
+            Disk::Several(readers, ..) => readers.any(),
         };
         // ds41-fast would go on without them, and each pass would wait for the disk.
         check!(first.is_direct(), "{}: the file system can't read around its cache (O_DIRECT)", table.path.display());
@@ -142,7 +209,37 @@ impl Layer {
         for (&index, &which) in gaps.iter().zip(&missing.which).rev() {
             first[which] = index;
         }
-        self.read(&missing.rows, |which, row| *to[first[which]] = *row, beat)?;
+        if let Disk::Several(readers, cpus, true) = &mut self.disk
+            && readers.count() > 1
+            && missing.rows.len() >= MANY
+        {
+            // once() preserves first occurrence order. Borrow each destination exactly once before
+            // sorting the jobs by file offset. No raw pointer to an entry crosses threads.
+            let mut targets = Vec::with_capacity(first.len());
+            let mut rest = to.as_mut_slice();
+            let mut from = 0;
+            for (&index, &row) in first.iter().zip(&missing.rows) {
+                let (dst, tail) = rest[index - from..].split_first_mut().expect("first occurrence");
+                targets.push((at(self.table.start, row), &mut **dst));
+                rest = tail;
+                from = index + 1;
+            }
+            targets.sort_unstable_by_key(|&(offset, _)| offset);
+            let mut jobs = partition(&mut targets, readers.count());
+            let count = jobs.len();
+            let setup = |i: usize| {
+                if let Some(cpus) = *cpus {
+                    let _ = mover_ring::cpu::stay_on(cpus[i]);
+                }
+            };
+            readers
+                .run_lanes(&mut jobs, setup, beat, |i, reader, job, beat| {
+                    read_lane(reader, &self.buffer, lane_range(i, count), job, beat)
+                })
+                .during(self.table.path.display())?;
+        } else {
+            self.read(&missing.rows, |which, row| *to[first[which]] = *row, beat)?;
+        }
         for (&index, &which) in gaps.iter().zip(&missing.which) {
             if index != first[which] {
                 *to[index] = *to[first[which]];
@@ -164,12 +261,12 @@ impl Layer {
         let pages: Vec<u64> = order.iter().map(|&which| place(which) / PAGE).collect();
         check!(is_ordered(&pages), "the pages aren't in order");
         let mut order = order.into_iter().peekable();
-        for load in loads(&runs(&pages)) {
+        for load in loads(&runs(&pages), BUFFER as u64) {
             let read = |&(run, to): &(Run, u64)| Read { from: run.page * PAGE, to, len: (run.pages * PAGE) as u32 };
             let reads: Vec<Read> = load.iter().map(read).collect();
             let done = match &mut self.disk {
                 Disk::One(reader) => reader.read(&reads, &self.buffer),
-                Disk::Several(readers, cpus) => {
+                Disk::Several(readers, cpus, _) => {
                     let parts = if rows.len() < MANY { 1 } else { readers.count() };
                     let parts: Vec<&[Read]> = reads.chunks(reads.len().div_ceil(parts)).collect();
                     if let Some(cpus) = *cpus {
@@ -214,9 +311,83 @@ mod tests {
     }
 
     #[test]
+    fn lanes_share_neither_pages_nor_destinations() {
+        let mut out = vec![[0; ROW]; 197];
+        let mut targets: Vec<Target<'_>> =
+            out.iter_mut().enumerate().map(|(i, dst)| (at(PAGE, i as u64), dst)).collect();
+        for count in 1..=READERS {
+            let mut end = 0;
+            for i in 0..count {
+                let range = lane_range(i, count);
+                assert_eq!(range.start, end);
+                assert!(range.end <= BUFFER && range.len().is_multiple_of(PAGE as usize));
+                end = range.end;
+            }
+            let lanes = partition(&mut targets, count);
+            assert_eq!(lanes.len(), count);
+            assert_eq!(lanes.iter().map(|lane| lane.len()).sum::<usize>(), 197);
+            for pair in lanes.windows(2) {
+                assert!(pair[0].last().unwrap().0 / PAGE < pair[1][0].0 / PAGE);
+            }
+        }
+    }
+
+    #[test]
+    fn lanes_match_original_and_file_across_slab_boundaries_and_cache_hits() {
+        use std::io::Write;
+        // One header page, then more than 16 MiB. Distinct words identify each byte range.
+        let path = std::env::temp_dir().join(format!("engram-lanes-{}", std::process::id()));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        let pages = BUFFER / PAGE as usize + 517;
+        let size = (pages + 1) * PAGE as usize;
+        let mut image = vec![0; size];
+        for (i, word) in image.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            word.copy_from_slice(&(i as u32).to_le_bytes());
+        }
+        file.write_all(&image).unwrap();
+        drop(file);
+        let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0).unwrap());
+        let readers = Readers::open(&path, &buffer).unwrap();
+        std::fs::remove_file(&path).unwrap(); // The readers hold open descriptors.
+        assert_eq!(readers.count(), READERS);
+        let own = pages as u64 * 15;
+        let table = Arc::new(Table { path, start: PAGE, pieces: Vec::new(), mark: [0; 32] });
+        let disk = Disk::Several(readers, None, false);
+        let mut layer = Layer { table, own, disk, buffer, cache: Cache::new(0).unwrap(), kept: Vec::new() };
+        let mut lists = Lists::default();
+        for page in (0..pages as u64).rev() {
+            // First and last rows in each page, plus a duplicate going to another rank.
+            for (rank, offset) in [(0, 0), (1, 14), (2, 0)] {
+                lists[rank].push(((page * 3 + rank as u64) as u32, page * 15 + offset));
+            }
+        }
+        let mut expected = Entries::default();
+        layer.fetch(&lists, &mut expected, || ()).unwrap();
+        for (list, entries) in lists.iter().zip(&expected) {
+            for (&(number, local), entry) in list.iter().zip(entries.as_chunks::<ENTRY>().0) {
+                let start = (1 + local as usize / 15) * 4096 + local as usize % 15 * 264;
+                assert_eq!(entry[..4], number.to_le_bytes());
+                assert_eq!(entry[4..], image[start..start + 264]);
+            }
+        }
+        let Disk::Several(_, _, lanes) = &mut layer.disk else { unreachable!() };
+        *lanes = true;
+        let mut out = Entries::default();
+        for room in [0, pages * 2] {
+            layer.keep(room).unwrap();
+            for repeat in 0..2 {
+                out.iter_mut().for_each(|entries| entries.fill(0xFF));
+                let misses = if room > 0 && repeat > 0 { 0 } else { 2 * pages };
+                assert_eq!(layer.fetch_counted(&lists, &mut out, || ()).unwrap(), (3 * pages, misses));
+                assert!(out == expected, "lane bytes changed at cache size {room}, pass {repeat}");
+            }
+        }
+    }
+
+    #[test]
     fn loads_fill_the_buffer_and_no_more() {
         let all: Vec<Run> = (0..1000).map(|n| Run { page: 40 * n, pages: 1 + n % 32 }).collect();
-        let found: Vec<_> = loads(&all).collect();
+        let found: Vec<_> = loads(&all, BUFFER as u64).collect();
         assert_eq!(found.iter().flatten().map(|(run, _)| *run).collect::<Vec<_>>(), all);
         for load in &found {
             let mut end = 0;
