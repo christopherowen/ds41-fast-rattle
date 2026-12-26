@@ -2,7 +2,7 @@
 -- order only gets out if `stage` takes it, which counts them, and is compared with the mover itself. Start at `Agrees`
 -- and `Stage_takes`.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Mover use Check, Place, World
 from Rattle.orders.types use Order
 from Rattle.stage.specs use each, give, has_all, has_point, is_half, known_of, lesser, point_of
@@ -11,6 +11,7 @@ from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.List use length
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Option use none, some
 from std.Option use Option as Maybe
 from std.Path use ◌≡◌
@@ -25,6 +26,13 @@ pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
   pub place : Same_place (world.places slot) (known_of stage slot)
   pub ready : world.ready slot ≡ true
       → (has_all (known_of stage slot) ≡ true) × ((known_of stage slot).end ≡ true)
+  pub opened : world.opens slot ≡ true → ((known_of stage slot).unsure ≡ true) ⊎ (is_half stage.half slot ≡ true)
+  -- Drafts came after everything that the slot needs, and nothing is missing before them.
+  pub drafts : (known_of stage slot).unsure ≡ true
+      → ((known_of stage slot).window ≡ true) × ((known_of stage slot).whole ≤ (known_of stage slot).from)
+  -- A chunk that has stopped has given no rows yet.
+  pub stopped : is_half stage.half slot ≡ true
+      → ((known_of stage slot).unsure ≡ false) × ((known_of stage slot).rows ≡ 0)
 
 -- The state of a checkpoint is always one to choose a token from.
 abbrev pub Same_point : Option Check → Maybe Point → Type 0

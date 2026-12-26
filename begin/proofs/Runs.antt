@@ -1,0 +1,716 @@
+-- `World` and `stage` still agree after a pass that `stage` has taken, and after the cuts that decide on its drafts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Runs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.crate.proofs.Agrees use Others, agrees-with, not-half
+from Rattle.begin.crate.proofs.Lists use both, conj, long-set, neither, set-beside, set-here, which
+from Rattle.begin.crate.proofs.Orders use at-other, at-same
+from Rattle.begin.specs.Agrees use Agrees, Same_place, Same_slot
+from Rattle.begin.specs.Mover use Place, World, at
+from Rattle.begin.specs.Runs use
+    Asks_well, Cut_well, Cuts_rows, all_ran, all_stopped, ends_prompt, long, one_cut, one_ran, place_after, place_cut, ran,
+    ready_cut, shorter
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.orders.types use Asked, Cut
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use
+    all_below, asked_well, branches_ran, copies_there, count_fits, cover, cut, cut_known, each, end_of, fork_takes,
+    fresh, goes_on, goes_well, half_takes, has_all, have_run, heads_of, in_fork, is_branch, is_half, is_in, is_long,
+    known_of, leaves_out, lesser, may_cut, may_run, once, part_known, part_one, part_takes, prompt_of, prompts_go_on,
+    prompts_well, put, reach_of, routed_by, rows_in, rows_of, run, same_part, same_tables, same_words, stops_well,
+    tables_there, tokens_fit, without_rows
+from Rattle.stage.types use Half, Known, Stage
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_or, length, length-append, length-take_of_le, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Option use Option as Maybe
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Before the first part
+
+abbrev plain : Known → Known
+plain known = record known { rows = 0 }
+
+no-rows : (slots : List Known) (slot : ℕ) → get_or (without_rows slots) slot fresh ≡ plain (get_or slots slot fresh)
+no-rows [] _ = refl
+no-rows (_ ∷ _) zero = refl
+no-rows (_ ∷ rest) (suc slot) = no-rows rest slot
+
+as-many : (slots : List Known) → length (without_rows slots) ≡ length slots
+as-many [] = refl
+as-many (_ ∷ rest) = ap suc (as-many rest)
+
+same-plain : (place : Place) (known : Known) → Same_place place known → Same_place place (plain known)
+same-plain (Place.Has _) _ same = same
+same-plain (Place.Again _ _ _) _ same = same
+
+abbrev begins : (routed : ℕ) → Stage → Stage
+begins routed stage = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed; }
+
+begins-agree : (routed : ℕ) {world : World} {stage : Stage} → Agrees world stage → Agrees world (begins routed stage)
+begins-agree routed {world} {stage} agrees = record {
+  size = as-many stage.slots ∙ agrees.size;
+  forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = refl;
+  slots = λ slot below.
+    let its = agrees.slots slot below in
+    let is : known_of (begins routed stage) slot ≡ plain (known_of stage slot) = no-rows stage.slots slot in
+    record {
+      closed = λ shut. let (sure, whole) = its.closed shut in (ap (λ known. known.unsure) is ∙ sure, whole);
+      place = subst (Same_place (world.places slot)) (sym is) (same-plain (world.places slot) (known_of stage slot) its.place);
+      ready = λ now. let (all, end) = its.ready now in (ap has_all is ∙ all, ap (λ known. known.end) is ∙ end);
+      opened = λ is_open. elim (its.opened is_open) [
+        | inl unsure ↦ inl (ap (λ known. known.unsure) is ∙ unsure)
+        | inr half ↦ inr half
+      ];
+      drafts = λ unsure.
+        let (window, behind) = its.drafts (sym (ap (λ known. known.unsure) is) ∙ unsure) in
+        (ap (λ known. known.window) is ∙ window,
+          subst (λ (known : Known). known.whole ≤ known.from) (sym is) behind);
+      stopped = λ half. (ap (λ known. known.unsure) is ∙ (its.stopped half).0, ap (λ known. known.rows) is);
+    };
+}
+
+-- ## One part
+
+pub if-some : {A : Type 0} (test : Bool) {one other : A} → cond test (some one) none ≡ some other → (test ≡ true) × (one ≡ other)
+if-some true is = (refl, grind only is)
+if-some false never = absurd (grind only never)
+
+-- What `leaves_out` says for the parts of a pass: rows are left out only for a prompt that goes on after them.
+abbrev Leaves : (kind whole : ℕ) → List Asked → List Rows → Type 0
+Leaves kind whole (asked ∷ more) (part ∷ rest) =
+    (0 < whole → (kind ≢ 2) × (part.from + rows_in 0 [ part ] < asked.prompt)) × Leaves kind whole more rest
+Leaves _ _ [] _ = ⊤
+Leaves _ _ (_ ∷ _) [] = ⊤
+
+-- What it takes of a part, one after the other.
+record Taken (stage : Stage) (decodes : Bool) (part : Rows) : Type 0 where
+  pub small : part.slot < length stage.slots
+  pub sure : (known_of stage part.slot).unsure ≡ false
+  pub goes_on : part.from ≡ (known_of stage part.slot).length
+  pub fits : count_fits decodes part ≡ true
+  pub short : part.from + rows_of part ≤ 1048576
+
+taken : (stage : Stage) (decodes first : Bool) (part : Rows) → part_takes stage decodes first part ≡ true
+    → Taken stage decodes part
+taken stage decodes first part takes =
+    let known = known_of stage part.slot in
+    let last : Bool = (not first || leb (lesser 3 part.from) known.last)
+      && (tokens_fit part.tokens && (tokens_fit part.drafts && (tables_there stage part.tables
+        && cover part.tables (reach_of stage.forked known part)))) in
+    let ends : Bool = leb (part.from + rows_of part) 1048576 && last in
+    let after_some : Bool = count_fits decodes part && ends in
+    let after_from : Bool = ltb 0 (length part.tokens) && after_some in
+    let after_window : Bool = eqb part.from known.length && after_from in
+    let after_sure : Bool = known.window && after_window in
+    let after_slot : Bool = not known.unsure && after_sure in
+    let (small, one) = both {a = ltb part.slot (length stage.slots)} {b = after_slot} takes in
+    let (sure, two) = both {a = not known.unsure} {b = after_sure} one in
+    let (_, three) = both {a = known.window} {b = after_window} two in
+    let (goes_on, four) = both {a = eqb part.from known.length} {b = after_from} three in
+    let (_, five) = both {a = ltb 0 (length part.tokens)} {b = after_some} four in
+    let (fits, six) = both {a = count_fits decodes part} {b = ends} five in
+    let (short, _) = both {a = leb (part.from + rows_of part) 1048576} {b = last} six in
+    record { small = grind only small; sure = grind only sure; goes_on = grind only goes_on; fits = fits; short = grind only short; }
+
+-- Few rows are counted right.
+counts-rows : (part : Rows) → rows_of part ≤ 1048576 → rows_in 0 [ part ] ≡ rows_of part
+counts-rows part few =
+    let tokens : ltb 4294967295 (length part.tokens) ≡ false = grind only few in
+    let drafts : ltb 4294967295 (length part.drafts) ≡ false = grind only few in
+    ap (λ test. cond (test || (is_long (length part.drafts) || is_long 0)) 4294967296 (0 + rows_of part)) tokens
+      ∙ ap (λ test. cond (test || is_long 0) 4294967296 (0 + rows_of part)) drafts ∙ omega
+
+mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {first : Bool} {asked : Asked} {part : Rows} {world : World} {stage : Stage}
+    (agrees : Agrees world stage) (takes : part_takes stage (eqb kind 2) first part ≡ true)
+    (inside : part.from ≤ length (texts part.slot)) (ends : ends_prompt asked part ≡ true → kind ≢ 0)
+    (goes : goes_well stage (eqb kind 2) asked part ≡ true)
+    (leaves : 0 < whole → (kind ≢ 2) × (part.from + rows_in 0 [ part ] < asked.prompt)) where
+  abbrev before : Known
+  before = known_of stage part.slot
+
+  abbrev after : Known
+  after = part_known kind whole false part before
+
+  abbrev then : World
+  then = one_ran texts asked part world
+
+  abbrev next : Stage
+  next = put part.slot after stage
+
+  small : part.slot < length stage.slots
+  small = (taken stage (eqb kind 2) first part takes).small
+
+  from_is : part.from ≡ before.length
+  from_is = (taken stage (eqb kind 2) first part takes).goes_on
+
+  -- Only slots that write have drafts.
+  few : 0 < length part.drafts → kind ≡ 2
+  few some_drafts =
+      let fits = (taken stage (eqb kind 2) first part takes).fits in
+      elim (which (eqb kind 2)) [
+        | inl writes ↦ grind only writes
+        | inr isnt ↦
+            let bare : eqb (length part.drafts) 0 ≡ true =
+              sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) isnt) ∙ fits in
+            absurd (grind only (bare, some_drafts))
+      ]
+
+  -- Rows that were left out before are behind these, or the prompt's end is.
+  behind : (before.whole ≤ before.length) ⊎ ((kind ≢ 2) × (before.whole ≤ asked.prompt))
+  behind = elim (which (leb before.whole before.length)) [
+      | inl is ↦ inl (grind only is)
+      | inr isnt ↦
+          let other : not (eqb kind 2) && leb before.whole asked.prompt ≡ true =
+            sym (ap (λ test. test || (not (eqb kind 2) && leb before.whole asked.prompt)) isnt) ∙ goes in
+          let (prompt, reaches) = both {a = not (eqb kind 2)} {b = leb before.whole asked.prompt} other in inr (grind only prompt, grind only reaches)
+    ]
+
+  is : known_of next part.slot ≡ after
+  is = set-here stage.slots part.slot after fresh small
+
+  counted : after.length ≡ length (take part.from (texts part.slot) ++ (part.tokens ++ part.drafts))
+  counted = sym
+      (length-append (take part.from (texts part.slot)) (part.tokens ++ part.drafts)
+        ∙ ap (◌+ length (part.tokens ++ part.drafts)) (length-take_of_le part.from (texts part.slot) inside)
+        ∙ ap (part.from +◌) (length-append part.tokens part.drafts))
+
+  none_left : 0 < length part.drafts → whole ≡ 0
+  none_left some_drafts = elim (which (ltb 0 whole)) [
+      | inl left ↦ absurd ((leaves (grind only left)).0 (few some_drafts))
+      | inr isnt ↦ grind only isnt
+    ]
+
+  its-slot : Same_slot part.slot then next
+  its-slot = record {
+    closed = λ shut.
+      let bare : ltb 0 (length part.drafts) ≡ false = sym (at-same part.slot (ltb 0 (length part.drafts)) world.opens) ∙ shut in
+      (ap (λ known. known.unsure) is ∙ ap (λ test. test && true) bare, not-half stage.half part.slot);
+    place = subst (λ place. Same_place place (known_of next part.slot))
+      (sym (at-same part.slot (place_after (texts part.slot) part) world.places)) (ap (λ known. known.length) is ∙ counted);
+    ready = λ now.
+      let ending : ends_prompt asked part ≡ true = sym (at-same part.slot (ends_prompt asked part) world.ready) ∙ now in
+      let (bare, reaches) =
+        both {a = eqb (length part.drafts) 0} {b = leb asked.prompt (part.from + length part.tokens)} ending in
+      let no_drafts : length part.drafts ≡ 0 = grind only bare in
+      let far : asked.prompt ≤ part.from + length part.tokens = grind only reaches in
+      let none_out : whole ≡ 0 = elim (which (ltb 0 whole)) [
+          | inl left ↦
+              let counted = counts-rows part (omega only (taken stage (eqb kind 2) first part takes).short) in
+              absurd (omega only ((leaves (grind only left)).1, counted, far, no_drafts))
+          | inr isnt ↦ grind only isnt
+        ] in
+      let same_whole : after.whole ≡ before.whole = ap (λ whole. cond (ltb 0 whole) whole before.whole) none_out in
+      let all_there : after.whole ≤ after.length = elim behind [
+          | inl less ↦ omega only (same_whole, less, from_is)
+          | inr (_, less) ↦ omega only (same_whole, less, far)
+        ] in
+      let asks : kind ≢ 0 = ends ending in
+      (ap has_all is ∙ grind only all_there, ap (λ known. known.end) is ∙ grind only (no_drafts, asks));
+    opened = λ is_open.
+      let some_drafts : ltb 0 (length part.drafts) ≡ true =
+        sym (at-same part.slot (ltb 0 (length part.drafts)) world.opens) ∙ is_open in
+      inl (ap (λ known. known.unsure) is ∙ ap (λ test. test && true) some_drafts);
+    drafts = λ unsure.
+      let some_drafts : 0 < length part.drafts = grind only (sym (ap (λ known. known.unsure) is) ∙ unsure) in
+      let writes = few some_drafts in
+      let same_whole : after.whole ≡ before.whole =
+        ap (λ whole. cond (ltb 0 whole) whole before.whole) (none_left some_drafts) in
+      let less : after.whole ≤ after.from = elim behind [
+          | inl less ↦ omega only (same_whole, less, from_is)
+          | inr (prompt, _) ↦ absurd (prompt writes)
+        ] in
+      (ap (λ known. known.window) is, subst (λ (known : Known). known.whole ≤ known.from) (sym is) less);
+    stopped = λ half. absurd (grind only (sym half ∙ not-half stage.half part.slot));
+  }
+
+  one-agrees : Agrees then next
+  one-agrees = agrees-with {slot = part.slot} {world = world} {after = then} {stage = stage} after
+      (omega only (small, agrees.size)) agrees
+      (record {
+        places = λ other differs. at-other part.slot other (place_after (texts part.slot) part) world.places differs;
+        opens = λ other differs. at-other part.slot other (ltb 0 (length part.drafts)) world.opens differs;
+        ready = λ other differs. at-other part.slot other (ends_prompt asked part) world.ready differs;
+        checks = refl;
+      })
+      its-slot
+
+-- ## A whole pass
+
+-- `goes_well` of a part looks at its own slot only.
+goes-same : (one other : Stage) (decodes : Bool) (asked : Asked) (part : Rows)
+    → (known_of other part.slot).whole ≡ (known_of one part.slot).whole
+    → (known_of other part.slot).length ≡ (known_of one part.slot).length
+    → goes_well other decodes asked part ≡ goes_well one decodes asked part
+goes-same one other decodes asked part whole length =
+    ap (λ whole. leb whole (known_of other part.slot).length || (not decodes && leb whole asked.prompt)) whole
+      ∙ ap (λ length. leb (known_of one part.slot).whole length || (not decodes && leb (known_of one part.slot).whole asked.prompt))
+        length
+
+no-pages-of : (slot : ℕ) (part : Rows) (rest : List Rows) → is_in slot (part ∷ rest) ≡ false
+    → (part.slot ≢ slot) × (is_in slot rest ≡ false)
+no-pages-of slot part rest isnt = on (eqb part.slot slot) refl isnt
+  where
+    on : (test : Bool) → eqb part.slot slot ≡ test → test || is_in slot rest ≡ false → (part.slot ≢ slot) × (is_in slot rest ≡ false)
+    on true _ never = absurd (grind only never)
+    on false differs others = (grind only differs, others)
+
+-- What one part changes, the others don't see.
+others-go : (decodes : Bool) (asked : List Asked) (parts : List Rows) (slot : ℕ) (known : Known) (stage : Stage)
+    → is_in slot parts ≡ false → prompts_go_on stage decodes asked parts ≡ true
+    → prompts_go_on (put slot known stage) decodes asked parts ≡ true
+others-go _ _ [] _ _ _ _ _ = refl
+others-go _ [] (_ ∷ _) _ _ _ _ never = absurd (grind only never)
+others-go decodes (asked ∷ more) (part ∷ rest) slot known stage apart goes =
+    let (differs, others) = no-pages-of slot part rest apart in
+    let (first, later) = both {a = goes_well stage decodes asked part} {b = prompts_go_on stage decodes more rest} goes in
+    let is : known_of (put slot known stage) part.slot ≡ known_of stage part.slot =
+      set-beside stage.slots slot part.slot known fresh differs in
+    conj
+      (goes-same stage (put slot known stage) decodes asked part (ap (λ known. known.whole) is) (ap (λ known. known.length) is)
+        ∙ first)
+      (others-go decodes more rest slot known stage others later)
+
+nothing-more : (step : Rows → Stage → Maybe Stage) (parts : List Rows) → each step parts none ≡ none
+nothing-more _ [] = refl
+nothing-more _ (_ ∷ _) = refl
+
+-- The first of several steps, if all are taken.
+first-step : (step : Rows → Stage → Maybe Stage) (part : Rows) (rest : List Rows) (stage last : Stage)
+    → each step (part ∷ rest) (some stage) ≡ some last
+    → (next : Stage) × (step part stage ≡ some next) × (each step rest (some next) ≡ some last)
+first-step step part rest stage last is = on (step part stage) refl is
+  where
+    on : (given : Maybe Stage) → step part stage ≡ given → each step rest given ≡ some last
+        → (next : Stage) × (step part stage ≡ some next) × (each step rest (some next) ≡ some last)
+    on none _ never = absurd (grind only (sym (nothing-more step rest) ∙ never))
+    on (some next) given more = (next, given, more)
+
+-- The parts of a pass that goes on to the last layer.
+all-run : {texts : ℕ → List ℕ} (kind from_ to prompt whole : ℕ) → ltb to 40 ≡ false
+    → (asked : List Asked) (parts : List Rows) {world : World} (stage last : Stage) → length asked ≡ length parts
+    → each (part_one kind from_ to prompt whole) parts (some stage) ≡ some last → once parts ≡ true
+    → prompts_go_on stage (eqb kind 2) asked parts ≡ true → Asks_well kind texts asked parts → Leaves kind whole asked parts
+    → Agrees world stage → Agrees (all_ran texts asked parts world) last
+all-run _ _ _ _ _ _ [] [] _ _ _ is _ _ _ _ agrees = subst (Agrees _) (grind only is) agrees
+all-run _ _ _ _ _ _ [] (_ ∷ _) _ _ few _ _ _ _ _ _ = absurd (omega only few)
+all-run _ _ _ _ _ _ (_ ∷ _) [] _ _ few _ _ _ _ _ _ = absurd (omega only few)
+all-run {texts} kind from_ to prompt whole last_layer (asked ∷ more) (part ∷ rest) {world} stage last same is apart goes asks leaves
+    agrees =
+    let (next, first, later) = first-step (part_one kind from_ to prompt whole) part rest stage last is in
+    let (alone, others) = both {a = not (is_in part.slot rest)} {b = once rest} apart in
+    let (goes_one, goes_more) = both {a = goes_well stage (eqb kind 2) asked part} {b = prompts_go_on stage (eqb kind 2) more rest} goes in
+    let known : Known = part_known kind whole false part (known_of stage part.slot) in
+    let (takes, made) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) first in
+    let so : put part.slot known stage ≡ next =
+      sym (ap (λ forked. put part.slot (part_known kind whole (is_branch forked part.slot) part (known_of stage part.slot)) stage)
+          agrees.forked)
+        ∙ sym (ap (λ test. cond test (record (put part.slot (record (known_of stage part.slot) { rows = 0 }) stage)
+              { half = some (record { part = part; kind = kind; prompt = prompt; layer = to; }) })
+            (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage)) last_layer)
+        ∙ made in
+    let now : Agrees (one_ran texts asked part world) (put part.slot known stage) =
+      one-agrees {texts = texts} {kind = kind} {whole = whole} {first = eqb from_ 0} {asked = asked} {part = part} {world = world}
+        {stage = stage} agrees takes asks.0.0 asks.0.1 goes_one leaves.0 in
+    let goes_then : prompts_go_on next (eqb kind 2) more rest ≡ true =
+      subst (λ stage. prompts_go_on stage (eqb kind 2) more rest ≡ true) so
+        (others-go (eqb kind 2) more rest part.slot known stage (grind only alone) goes_more) in
+    all-run {texts = texts} kind from_ to prompt whole last_layer more rest {world = one_ran texts asked part world} next last
+      (omega only same) later others goes_then asks.1 leaves.1 (subst (Agrees (one_ran texts asked part world)) so now)
+
+-- ## A chunk that stops
+
+abbrev halted : (kind to prompt : ℕ) → Rows → Stage → Stage
+halted kind to prompt part stage =
+    record (put part.slot (plain (known_of stage part.slot)) stage)
+      { half = some (record { part = part; kind = kind; prompt = prompt; layer = to; }) }
+
+mod _ (kind to prompt : ℕ) (part : Rows) {world : World} {stage : Stage} (agrees : Agrees world stage)
+    (small : part.slot < length stage.slots) (sure : (known_of stage part.slot).unsure ≡ false)
+    -- No other chunk has stopped.
+    (alone : (slot : ℕ) → is_half stage.half slot ≡ true → slot ≡ part.slot) where
+  abbrev left : Known
+  left = plain (known_of stage part.slot)
+
+  abbrev open_world : World
+  open_world = record world { opens = at part.slot true world.opens; }
+
+  abbrev half_stage : Stage
+  half_stage = halted kind to prompt part stage
+
+  left_is : known_of half_stage part.slot ≡ left
+  left_is = set-here stage.slots part.slot left fresh small
+
+  itself : is_half half_stage.half part.slot ≡ true
+  itself = grind
+
+  its_half : Same_slot part.slot open_world half_stage
+  its_half = let its = agrees.slots part.slot (omega only (small, agrees.size)) in record {
+    closed = λ shut. absurd (grind only (sym (at-same part.slot true world.opens) ∙ shut));
+    place = subst (Same_place (world.places part.slot)) (sym left_is)
+      (same-plain (world.places part.slot) (known_of stage part.slot) its.place);
+    ready = λ now. let (all, end) = its.ready now in (ap has_all left_is ∙ all, ap (λ known. known.end) left_is ∙ end);
+    opened = λ _. inr itself;
+    drafts = λ unsure. absurd (grind only (sym unsure ∙ ap (λ known. known.unsure) left_is, sure));
+    stopped = λ _. (ap (λ known. known.unsure) left_is ∙ sure, ap (λ known. known.rows) left_is);
+  }
+
+  beside_half : (slot : ℕ) → slot < 64 → slot ≢ part.slot → Same_slot slot open_world half_stage
+  beside_half slot below differs =
+      let its = agrees.slots slot below in
+      let same : known_of half_stage slot ≡ known_of stage slot = set-beside stage.slots part.slot slot left fresh differs in
+      let opens : open_world.opens slot ≡ world.opens slot = at-other part.slot slot true world.opens differs in
+      let not_it : eqb part.slot slot ≡ false = grind only differs in
+      record {
+        closed = λ shut. (ap (λ known. known.unsure) same ∙ (its.closed (sym opens ∙ shut)).0, not_it);
+        place = subst (Same_place (world.places slot)) (sym same) its.place;
+        ready = λ now. let (all, end) = its.ready now in (ap has_all same ∙ all, ap (λ known. known.end) same ∙ end);
+        opened = λ is_open. elim (its.opened (sym opens ∙ is_open)) [
+          | inl unsure ↦ inl (ap (λ known. known.unsure) same ∙ unsure)
+          | inr half ↦ absurd (differs (alone slot half))
+        ];
+        drafts = λ unsure.
+          let (window, behind) = its.drafts (sym (ap (λ known. known.unsure) same) ∙ unsure) in
+          (ap (λ known. known.window) same ∙ window, subst (λ (known : Known). known.whole ≤ known.from) (sym same) behind);
+        stopped = λ half. absurd (grind only (sym half ∙ not_it));
+      }
+
+  one-stops : Agrees open_world half_stage
+  one-stops = record {
+    size = long-set stage.slots part.slot left ∙ agrees.size;
+    forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
+    slots = λ slot below. elim (same_or_not slot part.slot) [
+      | inl same ↦ subst (λ one. Same_slot one open_world half_stage) (sym same) its_half
+      | inr differs ↦ beside_half slot below differs
+    ];
+  }
+
+-- ## All that `run` does
+
+none-left-out : (kind whole : ℕ) (asked : List Asked) (parts : List Rows) → whole ≡ 0 → Leaves kind whole asked parts
+none-left-out _ _ [] _ _ = _
+none-left-out _ _ (_ ∷ _) [] _ = _
+none-left-out kind whole (_ ∷ more) (_ ∷ rest) none_out =
+    (λ some_out. absurd (omega only (some_out, none_out)), none-left-out kind whole more rest none_out)
+
+leaves-out : (kind : ℕ) (asked : List Asked) (parts : List Rows) → length asked ≡ length parts
+    → Leaves kind (leaves_out kind asked parts) asked parts
+leaves-out _ [] _ _ = _
+leaves-out _ (_ ∷ _) [] _ = _
+leaves-out kind [ one ] [ part ] _ =
+    let goes_on : Bool = ltb (part.from + rows_in 0 [ part ]) one.prompt in
+    (λ some_out. elim (which (not (eqb kind 2) && goes_on)) [
+        | inl is ↦ let (prompt, more) = both {a = not (eqb kind 2)} {b = goes_on} is in (grind only prompt, grind only more)
+        | inr isnt ↦ absurd (omega only (some_out, ap (λ test. cond test one.prompt 0) isnt))
+      ], _)
+leaves-out kind (one ∷ next ∷ more) (part ∷ other ∷ rest) _ =
+    let asked = one ∷ next ∷ more in
+    let parts = part ∷ other ∷ rest in
+    let several : eqb (length parts) 1 ≡ false = grind in
+    none-left-out kind (leaves_out kind asked parts) asked parts
+      (ap (λ test. cond (not (eqb kind 2) && (test && ltb (end_of parts) one.prompt)) one.prompt 0) several
+        ∙ ap (λ test. cond test one.prompt 0) (neither (not (eqb kind 2))))
+leaves-out _ [ _ ] (_ ∷ _ ∷ _) few = absurd (omega only few)
+leaves-out _ (_ ∷ _ ∷ _) [ _ ] few = absurd (omega only few)
+
+if-given : {A : Type 0} (test : Bool) {given : Maybe A} {one : A} → cond test given none ≡ some one
+    → (test ≡ true) × (given ≡ some one)
+if-given true is = (refl, is)
+if-given false never = absurd (grind only never)
+
+-- What `may_run` asks for, as far as it matters here.
+record May_run (stage : Stage) (asked : List Asked) (work : Work) : Type 0 where
+  pub last : work.to ≤ 40
+  pub count : length asked ≡ length work.parts
+  pub apart : once work.parts ≡ true
+  pub stops : work.to < 40 → (work.kind ≢ 2) × (length work.parts ≡ 1)
+  pub half : half_takes stage.half asked work ≡ true
+  pub goes : prompts_go_on stage (eqb work.kind 2) asked work.parts ≡ true
+
+may-run : (stage : Stage) (asked : List Asked) (work : Work) → may_run stage asked work ≡ true → May_run stage asked work
+may-run stage asked work may =
+    let rows = rows_in 0 work.parts in
+    let few : Bool = leb rows 192 && (eqb work.from 0 && eqb work.to 40) in
+    let how : Bool = cond (eqb work.kind 2) few (prompts_well asked work) in
+    let many : Bool = leb rows stage.most && how in
+    let some_rows : Bool = ltb 0 rows && many in
+    let unlike : Bool = once work.parts && some_rows in
+    let same : Bool = eqb (length asked) (length work.parts) && unlike in
+    let ends : Bool = leb work.to 40 && same in
+    let begins : Bool = ltb work.from work.to && ends in
+    let masks : Bool = copies_there stage work.copies && all_below (heads_of work) stage.masked in
+    let on_all : Bool = prompts_go_on stage (eqb work.kind 2) asked work.parts && masks in
+    let forks : Bool = fork_takes stage.forked work && on_all in
+    let halves : Bool = half_takes stage.half asked work && forks in
+    let (asks, more) = both {a = asked_well stage asked work} {b = halves} may in
+    let (half, more) = both {a = half_takes stage.half asked work} {b = forks} more in
+    let (_, more) = both {a = fork_takes stage.forked work} {b = on_all} more in
+    let (goes, _) = both {a = prompts_go_on stage (eqb work.kind 2) asked work.parts} {b = masks} more in
+    let (_, more) = both {a = leb work.kind 2} {b = begins} asks in
+    let (_, more) = both {a = ltb work.from work.to} {b = ends} more in
+    let (last, more) = both {a = leb work.to 40} {b = same} more in
+    let (count, more) = both {a = eqb (length asked) (length work.parts)} {b = unlike} more in
+    let (apart, more) = both {a = once work.parts} {b = some_rows} more in
+    let (_, more) = both {a = ltb 0 rows} {b = many} more in
+    let (_, kinds) = both {a = leb rows stage.most} {b = how} more in
+    record {
+      last = grind only last; count = grind only count; apart = apart; half = half; goes = goes;
+      stops = λ early. elim (which (eqb work.kind 2)) [
+        | inl writes ↦
+            let few_rows : few ≡ true = sym (ap (λ test. cond test few (prompts_well asked work)) writes) ∙ kinds in
+            let (_, all) = both {a = leb rows 192} {b = eqb work.from 0 && eqb work.to 40} few_rows in
+            let (_, to_end) = both {a = eqb work.from 0} {b = eqb work.to 40} all in
+            absurd (grind only (to_end, early))
+        | inr prompt ↦
+            let well : prompts_well asked work ≡ true =
+              sym (ap (λ test. cond test few (prompts_well asked work)) prompt) ∙ kinds in
+            let (_, ends) = both {
+                a = cond (eqb (length work.parts) 1) (eqb work.kind 0 || leb (prompt_of asked) (end_of work.parts)) (leb rows 2048)
+              } {b = eqb work.to 40 || stops_well rows work.to work.parts} well in
+            let not_all : eqb work.to 40 ≡ false = grind only early in
+            let stops : stops_well rows work.to work.parts ≡ true =
+              sym (ap (λ test. test || stops_well rows work.to work.parts) not_all) ∙ ends in
+            let (one, _) = both {a = eqb (length work.parts) 1}
+                {b = leb 640 rows && (leb 2 work.to && (leb work.to 20 && not (eqb work.to 14)))} stops in
+            (grind only prompt, grind only one)
+      ];
+    }
+
+-- If a chunk stops, no other one has.
+no-other : (half : Maybe Half) (asked : List Asked) (work : Work) (part : Rows) → work.parts ≡ [ part ] → work.kind ≢ 2
+    → half_takes half asked work ≡ true → (slot : ℕ) → is_half half slot ≡ true → slot ≡ part.slot
+no-other none _ _ _ _ _ _ _ never = absurd (grind only never)
+no-other (some half) asked work part is prompt takes slot its =
+    let goes : Bool = goes_on half.part work.parts in
+    let asks : Bool = eqb (prompt_of asked) half.prompt && goes in
+    let kinds : Bool = eqb work.kind half.kind && asks in
+    let begins : Bool = eqb work.kind 2 && not (is_in half.part.slot work.parts) in
+    elim (which (eqb work.from 0)) [
+      | inl first ↦
+          let (writes, _) = both {a = eqb work.kind 2} {b = not (is_in half.part.slot work.parts)}
+              (sym (ap (λ test. cond test begins (eqb work.from half.layer && kinds)) first) ∙ takes) in
+          absurd (prompt (grind only writes))
+      | inr later ↦
+          let (_, more) = both {a = eqb work.from half.layer} {b = kinds}
+              (sym (ap (λ test. cond test begins (eqb work.from half.layer && kinds)) later) ∙ takes) in
+          let (_, more) = both {a = eqb work.kind half.kind} {b = asks} more in
+          let (_, more) = both {a = eqb (prompt_of asked) half.prompt} {b = goes} more in
+          let same : same_part half.part part ≡ true = subst (λ parts. goes_on half.part parts ≡ true) is more in
+          let (slots, _) = both {a = eqb half.part.slot part.slot} {b = eqb half.part.from part.from
+              && (same_words half.part.tokens part.tokens && (same_words half.part.drafts part.drafts
+                && same_tables half.part.tables part.tables))} same in
+          grind only (its, slots)
+    ]
+
+goes-first : (routed : ℕ) (stage : Stage) (decodes : Bool) (asked : List Asked) (parts : List Rows)
+    → prompts_go_on stage decodes asked parts ≡ true → prompts_go_on (begins routed stage) decodes asked parts ≡ true
+goes-first _ _ _ _ [] _ = refl
+goes-first _ _ _ [] (_ ∷ _) never = absurd (grind only never)
+goes-first routed stage decodes (asked ∷ more) (part ∷ rest) goes =
+    let (first, later) = both {a = goes_well stage decodes asked part} {b = prompts_go_on stage decodes more rest} goes in
+    let is : known_of (begins routed stage) part.slot ≡ plain (known_of stage part.slot) = no-rows stage.slots part.slot in
+    conj
+      (goes-same stage (begins routed stage) decodes asked part (ap (λ known. known.whole) is) (ap (λ known. known.length) is)
+        ∙ first)
+      (goes-first routed stage decodes more rest later)
+
+only-one : (parts : List Rows) → length parts ≡ 1 → (part : Rows) × (parts ≡ [ part ])
+only-one [] never = absurd (omega only never)
+only-one [ part ] _ = (part, refl)
+only-one (_ ∷ _ ∷ _) many = absurd (omega only many)
+
+-- Branches would have run now. There are none.
+have-run : (given : Maybe Stage) {last : Stage} → branches_ran given ≡ some last
+    → (stage : Stage) × (given ≡ some stage) × (record stage { forked = have_run stage.forked } ≡ last)
+have-run none never = absurd (grind only never)
+have-run (some stage) is = (stage, refl, grind only is)
+
+-- `stage` has taken a `Run`. Both agree on what the mover has after it.
+pub run-agrees : {texts : ℕ → List ℕ} (asked : List Asked) (work : Work) {world : World} {stage last : Stage}
+    → run asked work stage ≡ some last → Asks_well work.kind texts asked work.parts → Agrees world stage
+    → Agrees (ran texts asked work world) last
+run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
+    let whole = leaves_out work.kind asked work.parts in
+    let first : Stage = begins (routed_by work) stage in
+    let before : Agrees world first = begins-agree (routed_by work) {world = world} {stage = stage} agrees in
+    let (takes, all) = if-given (may_run stage asked work) is in
+    let may = may-run stage asked work takes in
+    let (next, stepped, ends) =
+      have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts (some first)) all in
+    let after : Agrees (ran texts asked work world) next = elim (which (ltb work.to 40)) [
+        | inl early ↦
+            let (prompt, one) = may.stops (grind only early) in
+            let (part, alone) = only-one work.parts one in
+            let (halfway, taken_so, same) =
+              first-step (part_one work.kind work.from work.to (prompt_of asked) whole) part [] first next
+                (subst (λ parts. each (part_one work.kind work.from work.to (prompt_of asked) whole) parts (some first) ≡ some next)
+                  alone stepped) in
+            let step : part_one work.kind work.from work.to (prompt_of asked) whole part first ≡ some next = taken_so ∙ same in
+            let (fits, made) = if-some (part_takes first (eqb work.kind 2) (eqb work.from 0) part) step in
+            let its = taken first (eqb work.kind 2) (eqb work.from 0) part fits in
+            let so : halted work.kind work.to (prompt_of asked) part first ≡ next =
+              sym (ap (λ test. cond test (halted work.kind work.to (prompt_of asked) part first)
+                  (put part.slot (part_known work.kind whole (is_branch first.forked part.slot) part (known_of first part.slot)) first))
+                early) ∙ made in
+            subst (λ world. Agrees world next)
+              (sym (ap (λ test. cond test (all_stopped work.parts world) (all_ran texts asked work.parts world)) early
+                ∙ ap (λ parts. all_stopped parts world) alone))
+              (subst (Agrees (all_stopped [ part ] world)) so
+                (one-stops work.kind work.to (prompt_of asked) part {world = world} {stage = first} before its.small its.sure
+                  (no-other stage.half asked work part alone prompt may.half)))
+        | inr all_layers ↦
+            subst (λ world. Agrees world next)
+              (sym (ap (λ test. cond test (all_stopped work.parts world) (all_ran texts asked work.parts world)) all_layers))
+              (all-run {texts = texts} work.kind work.from work.to (prompt_of asked) whole all_layers asked work.parts
+                {world = world} first next may.count stepped may.apart
+                (goes-first (routed_by work) stage (eqb work.kind 2) asked work.parts may.goes) asks
+                (leaves-out work.kind asked work.parts may.count) before)
+      ] in
+    let unforked : have_run next.forked ≡ next.forked = ap have_run after.forked ∙ sym after.forked in
+    subst (Agrees (ran texts asked work world)) (sym (ap (λ forked. record next { forked = forked }) unforked) ∙ ends) after
+
+-- ## Cuts
+
+-- What `may_cut` asks for.
+record May_cut (one : Cut) (known : Known) : Type 0 where
+  pub fewer : one.length ≤ known.length
+  pub ends : 0 < one.rows → (known.from + one.rows ≡ one.length) × (one.rows ≤ known.rows)
+
+may-cut : (one : Cut) (known : Known) → may_cut one known ≡ true → May_cut one known
+may-cut one known may =
+    let how : Bool = eqb (known.from + one.rows) one.length && (known.unsure || eqb one.rows known.rows) in
+    let rows : Bool = leb one.rows known.rows && (eqb one.rows 0 || how) in
+    let all : Bool = leb one.length known.length && rows in
+    let (_, more) = both {a = eqb known.kept 0 || ltb 0 one.length} {b = all} may in
+    let (fewer, more) = both {a = leb one.length known.length} {b = rows} more in
+    let (there, more) = both {a = leb one.rows known.rows} {b = eqb one.rows 0 || how} more in
+    record {
+      fewer = grind only fewer;
+      ends = λ some_rows.
+        let isnt : eqb one.rows 0 ≡ false = grind only some_rows in
+        let (at, _) = both {a = eqb (known.from + one.rows) one.length} {b = known.unsure || eqb one.rows known.rows}
+            (sym (ap (λ test. test || how) isnt) ∙ more) in
+        (grind only at, grind only there);
+    }
+
+mod _ {one : Cut} {world : World} {stage : Stage} (agrees : Agrees world stage) (small : one.slot < length stage.slots)
+    (may : may_cut one (known_of stage one.slot) ≡ true) (well : Cuts_rows one.length (world.places one.slot)) where
+  abbrev had : Known
+  had = known_of stage one.slot
+
+  abbrev half : Bool
+  half = is_half stage.half one.slot
+
+  abbrev has_now : Known
+  has_now = cut_known half one had
+
+  abbrev cut_world : World
+  cut_world = one_cut one world
+
+  abbrev cut_stage : Stage
+  cut_stage = put one.slot has_now stage
+
+  now_is : known_of cut_stage one.slot ≡ has_now
+  now_is = set-here stage.slots one.slot has_now fresh small
+
+  was : Same_slot one.slot world stage
+  was = agrees.slots one.slot (omega only (small, agrees.size))
+
+  can : May_cut one had
+  can = may-cut one had may
+
+  counted_so : (place : Place) → Cuts_rows one.length place → Same_place place had → Same_place (place_cut one.length place) has_now
+  counted_so (Place.Has tokens) _ same = sym (length-take_of_le one.length tokens (omega only (can.fewer, same)))
+  counted_so (Place.Again from_ _ told) as_long (at, last) = (as_long, omega only (as_long, at, last))
+
+  long-is : (place : Place) → Same_place place had → had.length ≡ long place
+  long-is (Place.Has _) same = same
+  long-is (Place.Again _ _ _) (at, _) = at
+
+  -- A state to choose from stays one, if no row goes. One comes from drafts that are decided on.
+  ready_so : ready_cut one world ≡ true → (has_all has_now ≡ true) × (has_now.end ≡ true)
+  ready_so ready = elim (which (world.opens one.slot)) [
+      | inl is_open ↦
+          let some_rows : 0 < one.rows =
+            grind only (sym (ap (λ test. cond test (ltb 0 one.rows)
+              (world.ready one.slot && eqb one.length (long (world.places one.slot)))) is_open) ∙ ready) in
+          let (at, there) = can.ends some_rows in
+          let (unsure, whole) : (had.unsure ≡ true) × (half ≡ false) = elim (which half) [
+              | inl stopped ↦ absurd (omega only (some_rows, there, (was.stopped stopped).1))
+              | inr isnt ↦ elim (was.opened is_open) [
+                  | inl unsure ↦ (unsure, isnt)
+                  | inr stopped ↦ absurd (grind only (isnt, stopped))
+                ]
+            ] in
+          let (window, behind) = was.drafts unsure in
+          let within : leb had.from one.length ≡ true = grind only at in
+          let far : leb had.whole one.length ≡ true = grind only (at, behind) in
+          let isnt : eqb one.rows 0 ≡ false = grind only some_rows in
+          (grind only (window, whole, unsure, within, far), grind only (isnt, unsure))
+      | inr shut ↦
+          let (ready_was, as_long) = both {a = world.ready one.slot} {b = eqb one.length (long (world.places one.slot))}
+              (sym (ap (λ test. cond test (ltb 0 one.rows)
+                (world.ready one.slot && eqb one.length (long (world.places one.slot)))) shut) ∙ ready) in
+          let (all, end) = was.ready ready_was in
+          let (_, whole) = was.closed shut in
+          let same : eqb one.length had.length ≡ true = grind only (as_long, long-is (world.places one.slot) was.place) in
+          let (window, reaches) = both {a = had.window} {b = leb had.whole had.length} all in
+          let far : leb had.whole one.length ≡ true = grind only (same, reaches) in
+          (grind only (window, whole, same, far), grind only (whole, same, end))
+    ]
+
+  cut-agrees : Agrees cut_world cut_stage
+  cut-agrees = agrees-with {slot = one.slot} {world = world} {after = cut_world} {stage = stage} has_now
+      (omega only (small, agrees.size)) agrees
+      (record {
+        places = λ other differs. at-other one.slot other (place_cut one.length (world.places one.slot)) world.places differs;
+        opens = λ other differs. at-other one.slot other false world.opens differs;
+        ready = λ other differs. at-other one.slot other (ready_cut one world) world.ready differs;
+        checks = refl;
+      })
+      (record {
+        closed = λ _. (ap (λ known. known.unsure) now_is, not-half stage.half one.slot);
+        place = subst (λ place. Same_place place (known_of cut_stage one.slot))
+          (sym (at-same one.slot (place_cut one.length (world.places one.slot)) world.places))
+          (subst (Same_place (place_cut one.length (world.places one.slot))) (sym now_is)
+            (counted_so (world.places one.slot) well was.place));
+        ready = λ now.
+          let (all, end) = ready_so (sym (at-same one.slot (ready_cut one world) world.ready) ∙ now) in
+          (ap has_all now_is ∙ all, ap (λ known. known.end) now_is ∙ end);
+        opened = λ is_open. absurd (grind only (sym (at-same one.slot false world.opens) ∙ is_open));
+        drafts = λ unsure. absurd (grind only (sym (ap (λ known. known.unsure) now_is) ∙ unsure));
+        stopped = λ stops. absurd (grind only (sym stops ∙ not-half stage.half one.slot));
+      })
+
+first-cut : (one : Cut) (rest : List Cut) (stage last : Stage) → each cut (one ∷ rest) (some stage) ≡ some last
+    → (next : Stage) × (cut one stage ≡ some next) × (each cut rest (some next) ≡ some last)
+first-cut one rest stage last is = on (cut one stage) refl is
+  where
+    nothing : (rest : List Cut) → each cut rest none ≡ none
+    nothing [] = refl
+    nothing (_ ∷ _) = refl
+
+    on : (given : Maybe Stage) → cut one stage ≡ given → each cut rest given ≡ some last
+        → (next : Stage) × (cut one stage ≡ some next) × (each cut rest (some next) ≡ some last)
+    on none _ never = absurd (grind only (sym (nothing rest) ∙ never))
+    on (some next) given more = (next, given, more)
+
+-- `stage` has taken a `Shorten`. Both agree on what the mover has after it.
+pub cuts-agree : (cuts : List Cut) {world : World} {stage last : Stage} → each cut cuts (some stage) ≡ some last
+    → Cut_well cuts world → Agrees world stage → Agrees (shorter cuts world) last
+cuts-agree [] is _ agrees = subst (Agrees _) (grind only is) agrees
+cuts-agree (one ∷ rest) {world} {stage} {last} is (well, others) agrees =
+    let (next, taken_so, later) = first-cut one rest stage last is in
+    let fits : Bool = may_cut one (known_of stage one.slot) in
+    let (test, made) = if-some ((ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)) && fits) taken_so in
+    let (there, may) = both {a = ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)} {b = fits} test in
+    let (small, _) = both {a = ltb one.slot (length stage.slots)} {b = not (in_fork stage.forked one.slot)} there in
+    let now : Agrees (one_cut one world) next =
+      subst (Agrees (one_cut one world)) made
+        (cut-agrees {one = one} {world = world} {stage = stage} agrees (grind only small) may well) in
+    cuts-agree rest {world = one_cut one world} {stage = next} {last = last} later others now

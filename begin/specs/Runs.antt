@@ -1,0 +1,89 @@
+-- What a `Run` and the `Shorten` after it change of the mover, by its tokens. `Agrees` holds after both. Start at `ran`
+-- and `shorter`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.begin.specs.Mover use Place, World, at
+from Rattle.orders.types use Asked, Cut
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use rows_of
+from RattleGenerated.Prelude use cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- ## Runs
+
+-- The slot has the state after these rows, whether they are right or not.
+abbrev pub place_after : (text : List ℕ) → Rows → Place
+place_after text part = Place.Has (take part.from text ++ (part.tokens ++ part.drafts))
+
+-- It can choose a token if the rows reach the end of the prompt. A slot that writes is asked for with 0 as its prompt.
+abbrev pub ends_prompt : Asked → Rows → Bool
+ends_prompt asked part = eqb (length part.drafts) 0 && leb asked.prompt (part.from + length part.tokens)
+
+-- `texts` has the tokens of each slot.
+abbrev pub one_ran : (texts : ℕ → List ℕ) → Asked → Rows → World → World
+one_ran texts asked part world = record world {
+  places = at part.slot (place_after (texts part.slot) part) world.places;
+  opens = at part.slot (ltb 0 (length part.drafts)) world.opens;
+  ready = at part.slot (ends_prompt asked part) world.ready;
+}
+
+abbrev pub all_ran : (texts : ℕ → List ℕ) → List Asked → List Rows → World → World
+all_ran texts (asked ∷ more) (part ∷ rest) world = all_ran texts more rest (one_ran texts asked part world)
+all_ran _ [] _ world = world
+all_ran _ (_ ∷ _) [] world = world
+
+-- A chunk that stops between two layers changes nothing that anybody may use yet.
+abbrev pub all_stopped : List Rows → World → World
+all_stopped [] world = world
+all_stopped (part ∷ rest) world = all_stopped rest (record world { opens = at part.slot true world.opens; })
+
+abbrev pub ran : (texts : ℕ → List ℕ) → List Asked → Work → World → World
+ran texts asked work world = cond (ltb work.to 40) (all_stopped work.parts world) (all_ran texts asked work.parts world)
+
+-- Each part goes on in a text that has all tokens before it, and one that ends its prompt is asked for its state.
+abbrev pub Asks_well : (kind : ℕ) → (texts : ℕ → List ℕ) → List Asked → List Rows → Type 0
+Asks_well kind texts (asked ∷ more) (part ∷ rest) =
+    ((part.from ≤ length (texts part.slot)) × (ends_prompt asked part ≡ true → kind ≢ 0)) × Asks_well kind texts more rest
+Asks_well _ _ [] _ = ⊤
+Asks_well _ _ (_ ∷ _) [] = ⊤
+
+-- ## Cuts
+
+abbrev pub long : Place → ℕ
+long (Place.Has tokens) = length tokens
+long (Place.Again from_ _ _) = from_
+
+abbrev pub place_cut : (count : ℕ) → Place → Place
+place_cut count (Place.Has tokens) = Place.Has (take count tokens)
+place_cut _ (Place.Again from_ kept told) = Place.Again from_ kept told
+
+-- Drafts that are decided on leave a state to choose from. A chunk that is given up doesn't, and neither does a slot that
+-- loses rows for another reason.
+abbrev pub ready_cut : Cut → World → Bool
+ready_cut one world =
+    cond (world.opens one.slot) (ltb 0 one.rows) (world.ready one.slot && eqb one.length (long (world.places one.slot)))
+
+abbrev pub one_cut : Cut → World → World
+one_cut one world = record world {
+  places = at one.slot (place_cut one.length (world.places one.slot)) world.places;
+  opens = at one.slot false world.opens;
+  ready = at one.slot (ready_cut one world) world.ready;
+}
+
+abbrev pub shorter : List Cut → World → World
+shorter [] world = world
+shorter (one ∷ rest) world = shorter rest (one_cut one world)
+
+-- A slot whose rows have to run again has none to lose.
+abbrev pub Cuts_rows : (count : ℕ) → Place → Type 0
+Cuts_rows _ (Place.Has _) = ⊤
+Cuts_rows count (Place.Again from_ _ _) = count ≡ from_
+
+abbrev pub Cut_well : List Cut → World → Type 0
+Cut_well [] _ = ⊤
+Cut_well (one ∷ rest) world = Cuts_rows one.length (world.places one.slot) × Cut_well rest (one_cut one world)
