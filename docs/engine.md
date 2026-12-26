@@ -220,7 +220,15 @@ is always what a slot with this text and salt has to have.
 
 `stage` has a model of the mover, too, which counts tokens and doesn't know them. `begin/proofs/Agrees.antt` shows that
 the two fit together: they agree before the first order, and while they agree, `stage` takes every order that `begin`
-makes before a pass, and they agree after it. Not proved yet: that a pass leaves them so.
+makes before a pass, and they agree after it.
+
+A turn's passes and the `Shorten` behind them leave them in agreement as well: `turn-agrees` in `begin/proofs/Turns.antt`. It
+says that if `stage` takes them, there is a `World` with which it agrees, and that this one is what `Pasts::ran` was
+promised (`Passes`). So the orders after a pass start from where the ones before it ended. This holds for a turn whose
+`Run`s have the rows of its parts, each once (`All_sent`), and whose `Shorten` says what the slots have (`Settles`).
+`shortened` in `drive/src/flying.rt` makes that `Shorten`, and is proved to say it: each part with drafts is in it, once,
+with as many tokens as its slot has now. Not proved yet: that all `Run`s of a turn together have `All_sent`, and the same for
+passes with branches.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

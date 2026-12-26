@@ -13,7 +13,7 @@ from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
     All_sent, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, all_asked, all_parts, all_ran,
     all_stopped, cut_once, ends_prompt, is_cut, long, one_cut, one_ran, piece_of, place_after, place_cut, prompt_in, ready_cut,
-    runs_with, shorter, take_run, texts_of, turned
+    rows-held, runs_with, shorter, take_run, texts_of, turned
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
 from Rattle.resume.types use Piece
@@ -236,22 +236,6 @@ record Part_done (before after : Engine) (part : Part) (world : World) : Type 0 
   pub closed : world.opens part.slot ≡ false
   pub ready : (job : Job) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after
       → world.ready part.slot ≡ true
-
-some-or-none : {A : Type 0} (given : Option A) → (given ≡ None) ⊎ (given ≢ None)
-some-or-none None = inl refl
-some-or-none (Some _) = inr (λ never. grind only never)
-
--- How many rows of the part stay, if its slot has any.
-rows-held : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before after : Engine}
-    → Took keep part given answer before after → 0 < held_by part.slot after
-    → held_by part.slot after ≡ part.from + length part.tokens + (length answer.tokens - 1)
-rows-held {answer = answer} took some_held = elim (some-or-none answer.reason) [
-      | inl goes_on ↦ (took.goes_on goes_on).holds
-      | inr is_end ↦ elim (took.ends is_end).leaves [
-          | inl (_, _, holds, _) ↦ holds
-          | inr (_, zero_held, _) ↦ absurd (omega only (zero_held, some_held))
-        ]
-    ]
 
 -- The answer to these drafts, as `rows-stay` needs it.
 abbrev Answers : (drafts : List ℕ) → (goes_on : Bool) → List ℕ → Type 0

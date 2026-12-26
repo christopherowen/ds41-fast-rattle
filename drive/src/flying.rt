@@ -1,10 +1,13 @@
 //! From a planned pass to what the mover needs of it, and from its answer back.
 
-ghost { from Rattle.drive.specs use Asks, has_drafts, line_of, slots_of_cuts, waits_for };
-ghost { from native.List use get_or, length };
+ghost { from Rattle.drive.specs use Asks, has_drafts, line_of };
+ghost { from Rattle.drive.specs.Cuts use all_cuts, cut_for };
+ghost { from Rattle.begin.specs.Runs use Settles };
+ghost { from Rattle.serve.specs use Passed, Planned, held_by };
+ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use false };
 ghost { from std.List use [] };
-ghost { from RattleGenerated.Prelude use cond };
+ghost { from RattleGenerated.Prelude use Some, cond };
 
 use begin::Pasts;
 use forwards::{Forward, Shape, DECODE, PROMPT, PROMPT_END};
@@ -125,7 +128,7 @@ fn some_drafts(parts: &[Part]) -> bool
 #[total]
 fn cut_of(engine: &Engine, part: &Part) -> Cut
     requires there { part.now.slot < engine.now.memory.count }
-    ensures slot { result.slot ≡ part.now.slot }
+    ensures { result ≡ cut_for (held_by part.now.slot engine.now) part.now }
 {
     let known = fewer(part.tokens.len());
     let most = fewer(part.tokens.len() + part.drafts.len());
@@ -158,8 +161,13 @@ fn is_so(wrote: &[bool], at: usize) -> bool
 /// gap there. Then the drafter knows nothing any more of what was before the gap.
 #[total]
 pub fn shortened(engine: &Engine, parts: &[Part], wrote: &[bool]) -> Vec<Cut>
-    ensures all {
-        slots_of_cuts result ≡ cond (has_drafts parts.now) (waits_for engine.now.memory.count wrote.now 0 parts.now) []
+    ensures is { result ≡ cond (has_drafts parts.now) (all_cuts engine.now wrote.now 0 parts.now) [] }
+    ensures settles {
+        (before : _) (keep : _) (given answers : _) → Planned before parts.now
+        → Passed keep parts.now given answers before engine.now
+        → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part
+          → (part.slot < engine.now.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32))
+        → Settles engine.now parts.now result
     }
 {
     let (mut all, mut at) = (Vec::new(), 0);

@@ -467,3 +467,25 @@ return masked.len() <= 1 };
 =>
             stepper.add_slab(slab);
             stepper.take_slab(0);
+----
+    let known = fewer(part.tokens.len());
+=>
+    let known = fewer(part.tokens.len() + 1);
+----
+        held - part.from
+    } else {
+        most
+=>
+        known
+    } else {
+        most
+----
+    let length = if part.from <= 4294967295 - rows { part.from + rows } else { 4294967295 };
+=>
+    let length = if part.from <= 4294967295 - rows { rows } else { 4294967295 };
+----
+    let rows = if held <= part.from || held - part.from <= known {
+        known
+=>
+    let rows = if held <= part.from || held - part.from <= known {
+        0

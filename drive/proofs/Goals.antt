@@ -12,13 +12,13 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Follows use Follows
 from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
-from Rattle.orders.types use Asked, Cut, Order
+from Rattle.orders.types use Asked, Order
 from Rattle.pool.types use Backing, slots-Slots as Slots
 from Rattle.resume.types use Engine as Rules
 from Rattle.drive.crate.proofs.Backed use backed-taken
 from Rattle.drive.crate.proofs.Known use still-knows, unmoved
 from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
-from Rattle.drive.specs use Asks, cached_by, origin_by, slots_of_cuts, unmaps
+from Rattle.drive.specs use Asks, cached_by, origin_by, unmaps
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
@@ -28,7 +28,7 @@ from native.Bool use leb
 from native.Nat use div-mul-le_self, mul-le-mul_right
 from native.List use drop, get_elem?, get_or, length, length-set, set
 from std.Bool use Bool, false, true
-from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -52,13 +52,6 @@ flying-asked_for-returns-clause-own it all is =
     let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
     let every = it.loop-at.invariant.1 [] (subst (λ rest. asks rest []) (sym done) refl) in
     subst (asks it.args.which.now) (grind (is, append-nil it.loop-at.all)) every
-
-slots-push : (all : List Cut) (cut : Cut) → slots_of_cuts (all ++ cut ∷ []) ≡ slots_of_cuts all ++ cut.slot ∷ []
-slots-push [] _ = refl
-slots-push (one ∷ rest) cut = ap (λ slots. one.slot ∷ slots) (slots-push rest cut)
-
-pub flying-shortened-loop-part-preserved : goal.flying-shortened-loop-part-preserved-goal
-flying-shortened-loop-part-preserved it = grind (slots-push, append_assoc)
 
 -- A token that doesn't end the text isn't the last one that the request gets.
 goes-on : (stop : Stop) (tokens : List ℕ) → length tokens ≡ 1 → reason stop tokens ≡ None → 1 < stop.left

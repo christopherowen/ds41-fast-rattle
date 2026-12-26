@@ -1,0 +1,241 @@
+-- What `shortened` says is what the slots have.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Cuts {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.begin.specs.Runs use Cuts_part, Not_in, Settles, cut_once, held-within, is_cut
+from Rattle.drive.specs use has_drafts
+from Rattle.drive.specs.Cuts use all_cuts, cut_for, rows_kept, word
+from Rattle.orders.types use Cut
+from Rattle.serve.specs use Passed, Planned, held_by
+from Rattle.serve.types use Answer, Engine, Part
+from RattleGenerated.Prelude use Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+always : (test : Bool) → test || true ≡ true
+always true = refl
+always false = refl
+
+
+-- The slots of these parts are one larger than the other, as `serve` plans them.
+abbrev Ordered : List Part → Type 0
+Ordered parts =
+    (at at' : ℕ) (part part' : Part) → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part' → at < at'
+    → part.slot < part'.slot
+
+later : {first : Part} {rest : List Part} → Ordered (first ∷ rest) → Ordered rest
+later ordered at at' one other is is' less = ordered (suc at) (suc at') one other is is' (omega only less)
+
+first-apart : {first : Part} {rest : List Part} → Ordered (first ∷ rest) → Not_in first.slot rest
+first-apart {first} ordered at part found same =
+    let less = ordered 0 (suc at) first part refl found omega in omega only (less, same)
+
+mod _ (engine : Engine) (wrote : List Bool) where
+  -- Whether the mover hears of this part.
+  abbrev told : (at : ℕ) → Part → Bool
+  told at part = (get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count
+
+  abbrev its_cut : Part → Cut
+  its_cut part = cut_for (held_by part.slot engine) part
+
+  none-beside : (at : ℕ) (parts : List Part) (slot : ℕ) → Not_in slot parts → is_cut slot (all_cuts engine wrote at parts) ≡ false
+  none-beside _ [] _ _ = refl
+  none-beside at (part ∷ rest) slot beside =
+      on (told at part) (none-beside (at + 1) rest slot (λ at one found. beside (suc at) one found))
+    where
+      on : (test : Bool) → is_cut slot (all_cuts engine wrote (at + 1) rest) ≡ false
+          → is_cut slot (cond test (its_cut part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)) ≡ false
+      on false others = others
+      on true others =
+          let differs = beside 0 part refl in
+          let isnt : eqb part.slot slot ≡ false = grind only differs in
+          ap (λ test. test || is_cut slot (all_cuts engine wrote (at + 1) rest)) isnt ∙ others
+
+  cuts-apart : (at : ℕ) (parts : List Part) → Ordered parts → cut_once (all_cuts engine wrote at parts) ≡ true
+  cuts-apart _ [] _ = refl
+  cuts-apart at (part ∷ rest) ordered =
+      on (told at part) (cuts-apart (at + 1) rest (later {first = part} {rest = rest} ordered))
+        (none-beside (at + 1) rest part.slot (first-apart {first = part} {rest = rest} ordered))
+    where
+      on : (test : Bool) → cut_once (all_cuts engine wrote (at + 1) rest) ≡ true
+          → is_cut part.slot (all_cuts engine wrote (at + 1) rest) ≡ false
+          → cut_once (cond test (its_cut part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)) ≡ true
+      on false others _ = others
+      on true others alone = ap (λ test. not test && cut_once (all_cuts engine wrote (at + 1) rest)) alone ∙ others
+
+  -- Each part with drafts is there.
+  drafts-told : (at : ℕ) (parts : List Part) (place : ℕ) (part : Part) → get_elem? parts place ≡ Some part
+      → 0 < length part.drafts → part.slot < engine.memory.count → is_cut part.slot (all_cuts engine wrote at parts) ≡ true
+  drafts-told _ [] _ _ never _ _ = absurd (grind only never)
+  drafts-told at (first ∷ rest) zero part found some_drafts below =
+      let same : first ≡ part = grind only found in
+      let tells : told at first ≡ true =
+        subst (λ (part : Part). told at part ≡ true) (sym same) (grind only (some_drafts, below)) in
+      let here : eqb first.slot part.slot ≡ true = grind only same in
+      ap (λ test. is_cut part.slot (cond test (its_cut first ∷ all_cuts engine wrote (at + 1) rest)
+          (all_cuts engine wrote (at + 1) rest))) tells
+        ∙ ap (λ test. test || is_cut part.slot (all_cuts engine wrote (at + 1) rest)) here
+  drafts-told at (first ∷ rest) (suc place) part found some_drafts below =
+      on (told at first) (drafts-told (at + 1) rest place part found some_drafts below)
+    where
+      on : (test : Bool) → is_cut part.slot (all_cuts engine wrote (at + 1) rest) ≡ true
+          → is_cut part.slot (cond test (its_cut first ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest))
+            ≡ true
+      on false others = others
+      on true others = ap (λ test. eqb first.slot part.slot || test) others ∙ always (eqb first.slot part.slot)
+
+  -- Each cut is of a part.
+  abbrev Of_part : List Part → Cut → Type 0
+  Of_part parts one = (at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (one ≡ its_cut part)
+
+  cuts-of : (at : ℕ) (parts : List Part) (place : ℕ) (one : Cut) → get_elem? (all_cuts engine wrote at parts) place ≡ Some one
+      → Of_part parts one
+  cuts-of _ [] _ _ never = absurd (grind only never)
+  cuts-of at (part ∷ rest) place one found = on (told at part) place found (λ place found. cuts-of (at + 1) rest place one found)
+    where
+      more : Of_part rest one → Of_part (part ∷ rest) one
+      more (at, other, is, same) = (suc at, other, is, same)
+
+      on : (test : Bool) (place : ℕ)
+          → get_elem? (cond test (its_cut part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)) place
+            ≡ Some one
+          → ((place : ℕ) → get_elem? (all_cuts engine wrote (at + 1) rest) place ≡ Some one → Of_part rest one)
+          → Of_part (part ∷ rest) one
+      on false place found others = more (others place found)
+      on true zero found _ = (0, part, refl, grind only found)
+      on true (suc place) found others = more (others place found)
+
+-- A slot has one part at most.
+same-part : {parts : List Part} → Ordered parts → (at at' : ℕ) (one other : Part) → get_elem? parts at ≡ Some one
+    → get_elem? parts at' ≡ Some other → one.slot ≡ other.slot → one ≡ other
+same-part {parts} ordered at at' one other is is' same = elim (either (eqb at at')) [
+      | inl here ↦
+          let place : at ≡ at' = grind only here in
+          grind only (is, is', ap (get_elem? parts) place)
+      | inr apart ↦ elim (either (ltb at at')) [
+          | inl less ↦ let below = ordered at at' one other is is' (grind only less) in absurd (omega only (below, same))
+          | inr more ↦
+              let below = ordered at' at other one is' is (grind only (apart, more)) in absurd (omega only (below, same))
+        ]
+    ]
+
+-- How many rows stay, if the slot has any.
+right-rows : (held : ℕ) (part : Part) → 0 < length part.tokens → part.from + length part.tokens + length part.drafts < 2 ^ 32
+    → (0 < (cut_for held part).rows)
+      × (part.from + length part.tokens ≤ held → held ≤ part.from + length part.tokens + length part.drafts
+        → (cut_for held part).length ≡ held)
+right-rows held part some_tokens small =
+    let count = length part.tokens in
+    let drafts = length part.drafts in
+    let ran = held - part.from in
+    let tokens_fit : min count word ≡ count = omega only small in
+    let all_fit : min (count + drafts) word ≡ count + drafts = omega only small in
+    let rows : ℕ = cond (leb held part.from || leb ran count) count (cond (leb ran (count + drafts)) ran (count + drafts)) in
+    let is : rows_kept held part ≡ rows =
+      ap (λ known. cond (leb held part.from || leb ran known) known
+          (cond (leb ran (min (count + drafts) word)) ran (min (count + drafts) word))) tokens_fit
+        ∙ ap (λ most. cond (leb held part.from || leb ran count) count (cond (leb ran most) ran most)) all_fit in
+    let some_rows : 0 < rows = elim (either (leb held part.from || leb ran count)) [
+        | inl few ↦ omega only (some_tokens, ap (λ test. cond test count (cond (leb ran (count + drafts)) ran (count + drafts))) few)
+        | inr more ↦
+            let after : part.from < held = grind only more in
+            let so : rows ≡ cond (leb ran (count + drafts)) ran (count + drafts) =
+              ap (λ test. cond test count (cond (leb ran (count + drafts)) ran (count + drafts))) more in
+            elim (either (leb ran (count + drafts))) [
+              | inl within ↦ omega only (after, so, ap (λ test. cond test ran (count + drafts)) within)
+              | inr beyond ↦ omega only (some_tokens, so, ap (λ test. cond test ran (count + drafts)) beyond)
+            ]
+      ] in
+    (omega only (is, some_rows), λ at_least at_most.
+      let its : rows ≡ ran = elim (either (leb held part.from || leb ran count)) [
+          | inl few ↦
+              let so = ap (λ test. cond test count (cond (leb ran (count + drafts)) ran (count + drafts))) few in
+              let near : held ≤ part.from + count = grind only few in
+              omega only (so, near, at_least)
+          | inr more ↦
+              let within : leb ran (count + drafts) ≡ true = grind only at_most in
+              ap (λ test. cond test count (cond (leb ran (count + drafts)) ran (count + drafts))) more
+                ∙ ap (λ test. cond test ran (count + drafts)) within
+        ] in
+      let rows_are : rows_kept held part ≡ ran = is ∙ its in
+      let sum : part.from + rows_kept held part ≡ held = omega only (rows_are, at_least) in
+      let fits : leb part.from (word - rows_kept held part) ≡ true =
+        let room : part.from ≤ word - rows_kept held part = omega only (sum, at_most, small) in grind only room in
+      ap (λ test. cond test (part.from + rows_kept held part) word) fits ∙ sum)
+
+has-drafts : (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < length part.drafts
+    → has_drafts parts ≡ true
+has-drafts [] _ _ never _ = absurd (grind only never)
+has-drafts (first ∷ rest) zero part found some_drafts =
+    let same : first ≡ part = grind only found in
+    ap (λ test. test || has_drafts rest) (subst (λ (part : Part). ltb 0 (length part.drafts) ≡ true) (sym same) (grind only some_drafts))
+has-drafts (first ∷ rest) (suc at) part found some_drafts =
+    ap (λ test. ltb 0 (length first.drafts) || test) (has-drafts rest at part found some_drafts)
+      ∙ always (ltb 0 (length first.drafts))
+
+settles-so : (engine : Engine) (wrote : List Bool) (parts : List Part) {before : Engine} {keep : Bool}
+    {given : List (List (Option ℕ))} {answers : List Answer} → Planned before parts → Passed keep parts given answers before engine
+    → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32))
+    → Settles engine parts (cond (has_drafts parts) (all_cuts engine wrote 0 parts) [])
+settles-so engine wrote parts planned passed inside = elim (either (has_drafts parts)) [
+      | inl some_drafts ↦ subst (λ test. Settles engine parts (cond test (all_cuts engine wrote 0 parts) [])) (sym some_drafts)
+          (record {
+            apart = cuts-apart engine wrote 0 parts planned.ordered;
+            drafts = λ at part found drafts. drafts-told engine wrote 0 parts at part found drafts (inside at part found).0;
+            right = λ at place part one found is same.
+              let (at', other, found', cut) = cuts-of engine wrote 0 parts place one is in
+              let slots : other.slot ≡ part.slot = sym (ap (λ (one : Cut). one.slot) cut) ∙ same in
+              let one_part : other ≡ part = same-part planned.ordered at' at other part found' found slots in
+              let its : one ≡ cut_for (held_by part.slot engine) part =
+                cut ∙ ap (λ (part : Part). cut_for (held_by part.slot engine) part) one_part in
+              let (some_rows, long) =
+                right-rows (held_by part.slot engine) part (planned.each at part found).some (inside at part found).1 in
+              subst (Cuts_part engine part) (sym its) (record {
+                some_rows = some_rows;
+                held = λ some_held. let (least, most) = held-within (passed.took at part found) some_held in long least most;
+              });
+            others = λ slot beside. none-beside engine wrote 0 parts slot beside;
+          })
+      | inr bare ↦ subst (λ test. Settles engine parts (cond test (all_cuts engine wrote 0 parts) [])) (sym bare)
+          (record {
+            apart = refl;
+            drafts = λ at part found drafts. absurd (grind only (bare, has-drafts parts at part found drafts));
+            right = λ _ _ _ _ _ never. absurd (grind only never);
+            others = λ _ _. refl;
+          })
+    ]
+
+pub flying-shortened-returns-clause-settles : goal.flying-shortened-returns-clause-settles-goal
+flying-shortened-returns-clause-settles it before keep given answers planned passed inside =
+    let engine = it.args.engine.now in
+    let wrote = it.args.wrote.now in
+    let parts = it.args.parts.now in
+    let done : it.loop-part.part-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let all : it.loop-part.all ≡ all_cuts engine wrote 0 parts =
+      sym (append-nil it.loop-part.all)
+        ∙ ap (λ rest. it.loop-part.all ++ all_cuts engine wrote it.loop-part.at rest) (sym done) ∙ it.loop-part.invariant.1 in
+    let some_so : has_drafts parts ≡ true = grind only (it.some_drafts.ensures.value, it.if-not-some_drafts.is) in
+    let is : cond (has_drafts parts) (all_cuts engine wrote 0 parts) [] ≡ it.loop-part.all =
+      ap (λ test. cond test (all_cuts engine wrote 0 parts) []) some_so ∙ sym all in
+    subst (Settles engine parts) is (settles-so engine wrote parts planned passed inside)
+
+pub flying-shortened-returns-then-not-some_drafts-clause-settles : goal.flying-shortened-returns-then-not-some_drafts-clause-settles-goal
+flying-shortened-returns-then-not-some_drafts-clause-settles it before keep given answers planned passed inside =
+    let engine = it.args.engine.now in
+    let wrote = it.args.wrote.now in
+    let parts = it.args.parts.now in
+    let bare : has_drafts parts ≡ false = grind only (it.some_drafts.ensures.value, it.if-not-some_drafts.is) in
+    let is : cond (has_drafts parts) (all_cuts engine wrote 0 parts) [] ≡ it.new.result =
+      ap (λ test. cond test (all_cuts engine wrote 0 parts) []) bare ∙ sym it.new.ensures.value in
+    subst (Settles engine parts) is (settles-so engine wrote parts planned passed inside)

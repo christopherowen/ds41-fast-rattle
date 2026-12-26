@@ -2,7 +2,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs use
-    Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, slots_of_cuts, spans_in, waits_for
+    Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
+from Rattle.drive.specs.Cuts use all_cuts
 from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
@@ -271,8 +272,8 @@ flying-some_drafts = record { loop-part = λ now. has_drafts now.parts.now ≡ h
 abbrev pub flying-shortened {𝓁} : given.flying-shortened-given {𝓁, _}
 flying-shortened = record {
   loop-part = λ now. (now.at + length now.part-iterator ≡ length now.parts.now)
-      × (slots_of_cuts now.all ++ waits_for now.engine.now.memory.count now.wrote.now now.at now.part-iterator
-        ≡ waits_for now.engine.now.memory.count now.wrote.now 0 now.parts.now);
+      × (now.all ++ all_cuts now.engine.now now.wrote.now now.at now.part-iterator
+        ≡ all_cuts now.engine.now now.wrote.now 0 now.parts.now);
 }
 
 abbrev pub flying-shapes_of {𝓁} : given.flying-shapes_of-given {𝓁, _}

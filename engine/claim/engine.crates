@@ -60,7 +60,6 @@ order ../../order
 stage ../../stage
 share ../../share
 serve ../../serve
-accept ../../accept
 orders ../../orders
 masks ../../masks
 wire ../../wire
@@ -71,5 +70,6 @@ images ../../images
 digest ../../digest
 admit ../../admit
 pool ../../pool
+accept ../../accept
 std library/std
 core library/core

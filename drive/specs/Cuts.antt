@@ -1,0 +1,37 @@
+-- Which rows of a pass with drafts stay, as the mover hears it. Start at `all_cuts`.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
+from Rattle.orders.types use Cut
+from Rattle.serve.specs use held_by
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- The largest number in a word.
+abbrev pub word : ℕ
+word = 4294967295
+
+-- How many of the part's rows stay, if its slot has `held` tokens now. If it has none, its request has ended, and it doesn't
+-- matter how many of the drafts stay.
+abbrev pub rows_kept : (held : ℕ) → Part → ℕ
+rows_kept held part =
+    let known = min (length part.tokens) word in
+    let most = min (length part.tokens + length part.drafts) word in
+    let ran = held - part.from in
+    cond (leb held part.from || leb ran known) known (cond (leb ran most) ran most)
+
+abbrev pub cut_for : (held : ℕ) → Part → Cut
+cut_for held part =
+    let rows = rows_kept held part in
+    record { slot = part.slot; length = cond (leb part.from (word - rows)) (part.from + rows) word; rows = rows; }
+
+-- The mover has to hear of all that wrote before it gives the drafter their rows. `wrote` says that of each part, from this
+-- place on.
+abbrev pub all_cuts : Engine → (wrote : List Bool) → (at : ℕ) → List Part → List Cut
+all_cuts _ _ _ [] = []
+all_cuts engine wrote at (part ∷ rest) =
+    cond ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count)
+      (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)

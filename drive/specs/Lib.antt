@@ -2,6 +2,7 @@
 
 pub mod Branches
 pub mod Counts
+pub mod Cuts
 pub mod Follows
 pub mod Limits
 pub mod Pictures
@@ -22,7 +23,7 @@ from Rattle.lead.specs use Sized
 from Rattle.lead.types use Others
 from Rattle.lead.specs.Owed use Besides, Owes
 from Rattle.orders.specs use sample_fits
-from Rattle.orders.types use Asked, Cut, How, Order
+from Rattle.orders.types use Asked, How, Order
 from Rattle.pool.specs use UsedSlab
 from Rattle.pool.specs.Cells use Cells, Rows
 from Rattle.pool.types use Copied, Pool
@@ -99,18 +100,6 @@ Asks engine lines kind parts (at ∷ rest) all =
 abbrev pub has_drafts : List Part → Bool
 has_drafts [] = false
 has_drafts (part ∷ rest) = ltb 0 (length part.drafts) || has_drafts rest
-
--- The slots that the mover has to hear of after a pass with drafts, before it gives the drafter their rows: all that wrote.
--- `wrote` says that of each part, from this place on.
-abbrev pub waits_for : (count : ℕ) → (wrote : List Bool) → (at : ℕ) → List Part → List ℕ
-waits_for _ _ _ [] = []
-waits_for count wrote at (part ∷ rest) =
-    cond ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot count)
-      (part.slot ∷ waits_for count wrote (at + 1) rest) (waits_for count wrote (at + 1) rest)
-
-abbrev pub slots_of_cuts : List Cut → List ℕ
-slots_of_cuts [] = []
-slots_of_cuts (cut ∷ rest) = cut.slot ∷ slots_of_cuts rest
 
 -- How many tokens of its prompt a request doesn't have to run.
 abbrev pub cached_by : Option Way → ℕ
