@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# What takes long in a request, on threads of its own.
+rattle_library(
+    name = "errands",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//http",
+        "//intake",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

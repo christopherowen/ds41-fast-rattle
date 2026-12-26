@@ -1,0 +1,114 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.errands.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.errands.specs use Does, has_room, next_of, without
+from Rattle.errands.types use Waiting
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
+from native.List use drop, get_elem?, take
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub done-invariant_of-result : goal.done-invariant_of-result-goal
+done-invariant_of-result it = record {
+  right = (it.args.errand,
+    subst (λ (vocabulary : Vocabulary). Does vocabulary it.args.rules it.args.errand it.does-task.result)
+      it.deref-vocabulary.ensures.value it.does-task.ensures.value);
+}
+
+-- ## The three lines
+
+next-found : (short long huge at : ℕ) (all : List Waiting) (one : Waiting) → get_elem? all at ≡ Some one
+    → has_room short long huge one.line ≡ true
+    → ((other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at → has_room short long huge it.line ≡ false)
+    → next_of short long huge all ≡ (Some one, take at all ++ drop (at + 1) all)
+next-found _ _ _ _ [] _ there _ _ = absurd (grind only there)
+next-found short long huge zero (first ∷ rest) one there room _ = grind (there, room)
+next-found short long huge (suc at) (first ∷ rest) one there room none =
+    let full = none 0 first refl (omega) in
+    let later = next-found short long huge at rest one there room λ other it is less. none (suc other) it is (omega only less) in
+    grind (full, later)
+
+next-none : (short long huge : ℕ) (all : List Waiting)
+    → ((at : ℕ) (it : Waiting) → get_elem? all at ≡ Some it → has_room short long huge it.line ≡ false)
+    → next_of short long huge all ≡ (None, all)
+next-none _ _ _ [] _ = refl
+next-none short long huge (first ∷ rest) none =
+    grind (none 0 first refl, next-none short long huge rest λ at it is. none (suc at) it is)
+
+pub impl-Errands-next-returns-then-has_room : goal.impl-Errands-next-returns-then-has_room-goal
+impl-Errands-next-returns-then-has_room it =
+    let old = it.args.self.old in
+    let one = it.remove.result in
+    let there : get_elem? old.waiting it.loop-at.at ≡ Some one = grind (it.remove.ensures) in
+    let found = next-found old.short old.long old.huge it.loop-at.at old.waiting one there (grind) it.loop-at.invariant in
+    grind (found, it.remove.ensures)
+
+pub impl-Errands-next-returns : goal.impl-Errands-next-returns-goal
+impl-Errands-next-returns it =
+    let old = it.args.self.old in
+    let none = next-none old.short old.long old.huge old.waiting λ at one there. it.loop-at.invariant at one there
+          (omega only (at_bound old.waiting at there, it.loop-at-test.is, it.len.ensures.value)) in
+    grind only (none, it.end-self)
+
+without-gone : (number at : ℕ) (all : List Waiting) (one : Waiting) → get_elem? all at ≡ Some one
+    → one.number ≡ number → without number (take at all ++ drop (at + 1) all) ≡ without number all
+without-gone _ _ [] _ there _ = absurd (grind only there)
+without-gone number zero (first ∷ rest) one there same = grind (there, same)
+without-gone number (suc at) (first ∷ rest) one there same = grind (without-gone number at rest one there same)
+
+without-none : (number : ℕ) (all : List Waiting)
+    → ((at : ℕ) (it : Waiting) → get_elem? all at ≡ Some it → (it.number ≡ number → ⊥)) → without number all ≡ all
+without-none _ [] _ = refl
+without-none number (first ∷ rest) none =
+    grind (none 0 first refl, without-none number rest λ at it is. none (suc at) it is)
+
+-- What comes before a place that is taken out stays where it is.
+before-stays : (at : ℕ) (all : List Waiting) (other : ℕ) → other < at
+    → get_elem? (take at all ++ drop (at + 1) all) other ≡ get_elem? all other
+before-stays zero _ _ less = absurd (omega only less)
+before-stays (suc _) [] _ _ = grind
+before-stays (suc at) (_ ∷ _) zero _ = refl
+before-stays (suc at) (_ ∷ rest) (suc other) less = grind (before-stays at rest other (omega only less))
+
+one-more : (number at : ℕ) (all : List Waiting) (here : Waiting) → get_elem? all at ≡ Some here
+    → (here.number ≡ number → ⊥)
+    → ((other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at → (it.number ≡ number → ⊥))
+    → (other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at + 1 → (it.number ≡ number → ⊥)
+one-more number at all here there apart before other it is less = grind (before other it is, there, is, less, apart)
+
+pub impl-Errands-forget-loop-at-preserved : goal.impl-Errands-forget-loop-at-preserved-goal
+impl-Errands-forget-loop-at-preserved it =
+    let before = it.loop-at.self-waiting in
+    let after = it.if-number-number.self-waiting in
+    let at = it.loop-at.at in
+    let there : get_elem? before at ≡ Some it.element-value.value =
+          grind only (it.deref.ensures.value, it.element-value.is) in
+    elim it.if-number-number.branch [
+      | inl way ↦
+          let rest : after ≡ take at before ++ drop (at + 1) before =
+                grind only (way.self-waiting-is, way.remove.ensures.rest) in
+          ( λ other one is less.
+              let early : other < at = grind only (less, way.at-is) in
+              it.loop-at.invariant.0 other one
+                (sym (before-stays at before other early) ∙ ap (λ all. get_elem? all other) (sym rest) ∙ is) early,
+            ap (without it.args.number) rest
+              ∙ without-gone it.args.number at before it.element-value.value there way.if-number-number.is
+              ∙ it.loop-at.invariant.1 )
+      | inr way ↦
+          ( λ other one is less. one-more it.args.number at before it.element-value.value there way.if-number-number.is
+              it.loop-at.invariant.0 other one (grind only (is, way.self-waiting-is)) (grind only (less, way.at-is, way.at.is)),
+            grind only (way.self-waiting-is, it.loop-at.invariant.1) )
+    ]
+
+pub impl-Errands-forget-returns : goal.impl-Errands-forget-returns-goal
+impl-Errands-forget-returns it =
+    let now = it.loop-at.self-waiting in
+    let none = without-none it.args.number now λ at one there. it.loop-at.invariant.0 at one there
+          (omega only (at_bound now at there, it.loop-at-test.is, it.len.ensures.value)) in
+    grind only (it.end-self, none, it.loop-at.invariant.1)

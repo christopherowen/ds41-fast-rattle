@@ -1,0 +1,79 @@
+        Task::Look(draft) => if draft.shown.is_empty() {
+=>
+        Task::Look(draft) => if !draft.shown.is_empty() {
+----
+rules.sees, rules.keeps, rules.remote);
+=>
+rules.sees, rules.remote, rules.keeps);
+----
+            without_pictures(task, vocabulary, rules.room)
+=>
+            task
+----
+draft.settle(vocabulary, &sizes, rules.room)
+=>
+draft.settle(vocabulary, &[], rules.room)
+----
+const LONG_ONES: u32 = 2;
+=>
+const LONG_ONES: u32 = 3;
+----
+            at += 1;
+        }
+        None
+=>
+            at += 2;
+        }
+        None
+----
+                self.waiting.remove(at);
+            } else {
+=>
+                self.waiting.remove(at);
+                at += 1;
+            } else {
+----
+if self.waiting[at].number == number {
+=>
+if self.waiting[at].number >= number {
+----
+Line::Short => self.short < SHORT_ONES,
+=>
+Line::Short => self.short <= SHORT_ONES,
+----
+Line::Long => self.long < LONG_ONES,
+=>
+Line::Long => self.huge < LONG_ONES,
+----
+const HUGE_ONES: u32 = 1;
+=>
+const HUGE_ONES: u32 = 2;
+----
+    if size > HUGE { Line::Huge } else if size > LONG { Line::Long }
+=>
+    if size > LONG { Line::Long } else if size > HUGE { Line::Huge }
+----
+const HUGE: usize = 4_194_304;
+=>
+const HUGE: usize = 41_943_040;
+----
+                Line::Long => self.long += 1,
+                Line::Huge => self.huge += 1,
+=>
+                Line::Long => self.huge += 1,
+                Line::Huge => self.long += 1,
+----
+self.short == 0 && self.long == 0 && self.huge == 0
+=>
+self.short == 0 && self.long == 0
+----
+    Done { number, task, vocabulary, rules }
+}
+=>
+    Done { number: 0, task, vocabulary, rules }
+}
+----
+        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));
+=>
+        self.here = Vec::new();
+        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));

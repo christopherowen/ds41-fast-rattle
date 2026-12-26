@@ -1,0 +1,55 @@
+-- What an errand has to give.
+
+from Prim.Native.Nat use ℕ
+from Rattle.errands.types use Done, Errand, Line, Rules, Waiting
+from Rattle.intake.specs use IsTask, settled
+from Rattle.intake.types use Draft, Task
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub is_none : {A : Type 0} → List A → Bool
+is_none [] = true
+is_none (_ ∷ _) = false
+
+-- A conversation without pictures needn't wait for them.
+abbrev pub without_pictures : Vocabulary → (room : ℕ) → Task → Task
+without_pictures vocabulary room (Task.Look draft) =
+    cond (is_none draft.shown) (settled vocabulary draft [] room) (Task.Look draft)
+without_pictures _ _ task = task
+
+abbrev pub Does : Vocabulary → Rules → Errand → Task → Type 0
+Does vocabulary rules (Errand.Read request) task =
+    (it : Task) × IsTask vocabulary rules.room rules.sees rules.keeps rules.remote request it
+      × (task ≡ without_pictures vocabulary rules.room it)
+Does vocabulary rules (Errand.Settle draft sizes) task = task ≡ settled vocabulary draft sizes rules.room
+
+-- What was done is this errand, for this connection.
+abbrev pub IsDone : (number : ℕ) → Errand → Vocabulary → Rules → Done → Type 0
+IsDone number errand vocabulary rules it = (it.number ≡ number) × Does vocabulary rules errand it.task
+
+-- ## The three lines
+
+-- More than 4 MiB are huge, and more than 256 KiB are long.
+abbrev pub line_for : (size : ℕ) → Line
+line_for size = cond (ltb 4194304 size) Line.Huge (cond (ltb 262144 size) Line.Long Line.Short)
+
+-- Six short errands may be done at once, two long ones, and one huge one.
+abbrev pub has_room : (short long huge : ℕ) → Line → Bool
+has_room short _ _ Line.Short = ltb short 6
+has_room _ long _ Line.Long = ltb long 2
+has_room _ _ huge Line.Huge = ltb huge 1
+
+-- The first errand whose line has room, and those that go on waiting.
+abbrev pub next_of : (short long huge : ℕ) → List Waiting → Option Waiting × List Waiting
+next_of _ _ _ [] = (None, [])
+next_of short long huge (one ∷ rest) = cond (has_room short long huge one.line) (Some one, rest)
+  ((next_of short long huge rest).0, one ∷ (next_of short long huge rest).1)
+
+-- A client is gone.
+abbrev pub without : (number : ℕ) → List Waiting → List Waiting
+without _ [] = []
+without number (one ∷ rest) = cond (eqb one.number number) (without number rest) (one ∷ without number rest)

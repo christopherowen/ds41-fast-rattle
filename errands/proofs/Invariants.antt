@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.errands.crate.given as given
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.errands.specs use has_room, without
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.Bool use false
+from std.Path use ◌≡◌
+
+abbrev pub impl-Errands-next {𝓁} : given.impl-Errands-next-given {𝓁, _}
+impl-Errands-next = record {
+  loop-at = λ now. (at : ℕ) (one : _) → get_elem? now.self.old.waiting at ≡ Some one → at < now.at
+    → has_room now.self.old.short now.self.old.long now.self.old.huge one.line ≡ false;
+  loop-at-measure = λ now. length now.self.waiting - now.at;
+}
+
+-- What runs has a place in its line.
+abbrev pub impl-Errands-starts {𝓁} : given.impl-Errands-starts-given {𝓁, _}
+impl-Errands-starts = record { loop-self = λ now. (now.self.old.short ≤ 6) × (now.self.old.long ≤ 2) × (now.self.old.huge ≤ 1); }
+
+abbrev pub impl-Errands-hears {𝓁} : given.impl-Errands-hears-given {𝓁, _}
+impl-Errands-hears = record { loop-one = λ now. (now.self.old.short ≤ 6) × (now.self.old.long ≤ 2) × (now.self.old.huge ≤ 1); }
+
+abbrev pub impl-Errands-forget {𝓁} : given.impl-Errands-forget-given {𝓁, _}
+impl-Errands-forget = record {
+  loop-at = λ now.
+    ((at : ℕ) (one : _) → get_elem? now.self.old.waiting at ≡ Some one → at < now.at → (one.number ≡ now.number → ⊥))
+      × (without now.number now.self.old.waiting ≡ without now.number now.args.self.old.waiting);
+  loop-at-measure = λ now. length now.self.waiting - now.at;
+}

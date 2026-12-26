@@ -1,0 +1,336 @@
+//! What takes long in a request: its JSON, and the tokens of its prompt. A thread of its own does that, as in the
+//! original, so that the engine gets on with all others meanwhile.
+//!
+//! `Errands` has three lines: for short ones, for long ones, and for huge ones. So a client with 32 MB only holds up others
+//! with as much. Some bodies need a hundred times their size while they are read, so there is only one huge one at a time.
+//! A thread that is through puts what it has on a list, and `hears` gives what is there. The threads make no
+//! system calls, since what `engine` claims is about the calls of one thread. So they can't wake anybody up either:
+//! `due` says when to look again. That is soon after a short errand and at most a millisecond late after a long one.
+//!
+//! An errand without any text is done at once. So `/health` has its answer even if all threads are busy. If Linux has no
+//! thread for an errand, it is done here too, and the others wait for it.
+//!
+//! `does` is all that a thread computes. A `Done` can only be made with what `does` gave for some errand: that is its
+//! invariant, and so it still holds when another thread has it. `done` has a contract that its number belongs to that
+//! errand. A closure's contract can't be seen from here, so it isn't proved that `starts` calls `done` with the two that
+//! waited together. That is one line there.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from native.Bool use eqb };
+ghost { from std.Bool use ◌&&◌ };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from Rattle.errands.specs use Does, IsDone, has_room, line_for, next_of, without };
+ghost { from Rattle.errands.types use Errand };
+
+use http::Request;
+use intake::{read, Draft, Task};
+use std::sync::{Arc, Mutex};
+use std::thread::Builder;
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+/// The least and the longest time until the next look, in microseconds.
+const SOON: u64 = 50;
+const LATE: u64 = 1_000;
+/// An errand with more bytes than this is a long one. In English these are about 60,000 tokens.
+const LONG: usize = 262_144;
+/// One with more than this is a huge one. As much text has about a million tokens, and more is too long for the model.
+/// Pictures may need it.
+const HUGE: usize = 4_194_304;
+/// So many run at once in each line.
+const SHORT_ONES: u32 = 6;
+const LONG_ONES: u32 = 2;
+const HUGE_ONES: u32 = 1;
+
+/// What has to be done.
+#[derive(Drop)]
+pub enum Errand {
+    /// To read a request, up to its prompt if it has no pictures.
+    Read(Request),
+    /// To make the prompt of a conversation. Its pictures need so many tokens.
+    Settle(Draft, Vec<u32>),
+}
+
+/// What is the same for all of them.
+#[derive(Clone, Copy)]
+pub struct Rules {
+    /// How many tokens a prompt and its answer can have.
+    pub room: u32,
+    /// The model has vision.
+    pub sees: bool,
+    /// The server stores responses.
+    pub keeps: bool,
+    /// The server is open to other machines.
+    pub remote: bool,
+}
+
+/// What one errand gave.
+#[derive(Drop)]
+pub struct Done {
+    /// The number of the connection.
+    pub number: u64,
+    task: Task,
+    vocabulary: Arc<Vocabulary>,
+    rules: Rules,
+    ghost right: { (errand : Errand) × Does vocabulary rules errand task },
+}
+
+/// A conversation without pictures needn't wait for them.
+#[total]
+fn without_pictures(task: Task, vocabulary: &Vocabulary, room: u32) -> Task
+    ensures { result ≡ specs.without_pictures vocabulary.now room task }
+{
+    match task {
+        Task::Look(draft) => if draft.shown.is_empty() {
+            draft.settle(vocabulary, &[], room)
+        } else {
+            Task::Look(draft)
+        },
+        task => task,
+    }
+}
+
+impl Done {
+    /// What came of it.
+    #[total]
+    pub fn task(self) -> Task
+        ensures { (errand : Errand) × Does self.vocabulary self.rules errand result }
+    {
+        let Done { task, .. } = self;
+        task
+    }
+}
+
+/// Does one errand. This is what takes long.
+#[total]
+pub fn does(errand: Errand, vocabulary: &Vocabulary, rules: Rules) -> Task
+    ensures { Does vocabulary.now rules errand result }
+{
+    match errand {
+        Errand::Read(request) => {
+            let task = read(&request, vocabulary, rules.room, rules.sees, rules.keeps, rules.remote);
+            without_pictures(task, vocabulary, rules.room)
+        }
+        Errand::Settle(draft, sizes) => draft.settle(vocabulary, &sizes, rules.room),
+    }
+}
+
+#[total]
+fn done(number: u64, errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) -> Done
+    ensures { IsDone number errand vocabulary rules result }
+{
+    let task = does(errand, &vocabulary, rules);
+    Done { number, task, vocabulary, rules }
+}
+
+/// How many bytes an errand is about, more or less.
+#[total]
+fn size_of(errand: &Errand) -> usize {
+    match errand {
+        Errand::Read(request) => request.body.len(),
+        Errand::Settle(draft, _) => {
+            let mut all: usize = 0;
+            for part in &draft.parts {
+                all = all.saturating_add(part.text.len());
+            }
+            all
+        }
+    }
+}
+
+/// Where an errand waits.
+#[derive(Clone, Copy, Drop)]
+enum Line {
+    Short,
+    Long,
+    Huge,
+}
+
+#[total]
+fn line_of(size: usize) -> Line
+    ensures { result ≡ line_for size }
+{
+    if size > HUGE { Line::Huge } else if size > LONG { Line::Long } else { Line::Short }
+}
+
+/// An errand that waits for a thread.
+#[derive(Drop)]
+struct Waiting {
+    number: u64,
+    line: Line,
+    errand: Errand,
+}
+
+/// What a thread has done, and which line it was in.
+#[derive(Drop)]
+struct Through {
+    line: Line,
+    done: Done,
+}
+
+/// The errands of all connections.
+#[derive(Drop)]
+pub struct Errands {
+    vocabulary: Arc<Vocabulary>,
+    rules: Rules,
+    waiting: Vec<Waiting>,
+    /// What is done without a thread.
+    here: Vec<Done>,
+    through: Arc<Mutex<Vec<Through>>>,
+    /// How many threads run.
+    short: u32,
+    long: u32,
+    huge: u32,
+    /// When the last one began, in microseconds.
+    began: u64,
+    /// When to look again whether one is through.
+    again: u64,
+    ghost few: { (short ≤ 6) × (long ≤ 2) × (huge ≤ 1) },
+}
+
+impl Errands {
+    #[total]
+    pub fn new(vocabulary: Arc<Vocabulary>, rules: Rules) -> Errands {
+        let through = Arc::new(Mutex::new(Vec::new()));
+        let (waiting, here) = (Vec::new(), Vec::new());
+        Errands { vocabulary, rules, waiting, here, through, short: 0, long: 0, huge: 0, began: 0, again: 0 }
+    }
+
+    /// When `hears` has to be called at the latest, in microseconds. Nothing if there is nothing to hear of.
+    #[total]
+    pub fn due(&self) -> Option<u64> {
+        if self.here.len() > 0 {
+            return Some(0);
+        }
+        if self.is_idle() { None } else { Some(self.again) }
+    }
+
+    /// Whether no thread runs.
+    #[total]
+    fn is_idle(&self) -> bool
+        ensures { result ≡ (eqb self.now.short 0 && (eqb self.now.long 0 && eqb self.now.huge 0)) }
+    {
+        self.short == 0 && self.long == 0 && self.huge == 0
+    }
+
+    /// Takes an errand for this connection. It begins at once if there is room in its line.
+    #[partial]
+    #[never_panics]
+    pub fn give(&mut self, number: u64, errand: Errand, now: u64) {
+        let size = size_of(&errand);
+        if size == 0 {
+            self.does_here(number, errand);
+            return;
+        }
+        self.waiting.push(Waiting { number, line: line_of(size), errand });
+        self.starts(now);
+    }
+
+    /// Nobody waits any more for what this connection wanted. A thread that has begun goes on, and `desk` leaves out what
+    /// it gives.
+    #[total]
+    pub fn forget(&mut self, number: u64)
+        ensures { self.new ≡ record self.old { waiting = without number self.old.waiting; } }
+    {
+        let mut at = 0;
+        while at < self.waiting.len() {
+            if self.waiting[at].number == number {
+                self.waiting.remove(at);
+            } else {
+                at += 1;
+            }
+        }
+    }
+
+    #[total]
+    fn does_here(&mut self, number: u64, errand: Errand)
+        ensures {
+            (it : _) × IsDone number errand self.old.vocabulary self.old.rules it
+              × (self.new ≡ record self.old { here = self.old.here ++ [ it ]; })
+        }
+    {
+        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));
+    }
+
+    /// The first errand that there is room for. The others keep their order.
+    #[total]
+    fn next(&mut self) -> Option<Waiting>
+        ensures { (result, self.new.waiting) ≡ next_of self.old.short self.old.long self.old.huge self.old.waiting }
+        ensures same { self.new ≡ record self.old { waiting = self.new.waiting; } }
+        ensures room {
+            elim result [ Some one ↦ has_room self.old.short self.old.long self.old.huge one.line ≡ true | None ↦ ⊤ ]
+        }
+    {
+        let mut at = 0;
+        while at < self.waiting.len() {
+            let has_room = match self.waiting[at].line {
+                Line::Short => self.short < SHORT_ONES,
+                Line::Long => self.long < LONG_ONES,
+                Line::Huge => self.huge < HUGE_ONES,
+            };
+            if has_room {
+                return Some(self.waiting.remove(at));
+            }
+            at += 1;
+        }
+        None
+    }
+
+    #[partial]
+    #[never_panics]
+    fn starts(&mut self, now: u64) {
+        while let Some(next) = self.next() {
+            let Waiting { number, line, errand } = next;
+            let (vocabulary, rules, through) = (self.vocabulary.clone(), self.rules, self.through.clone());
+            // If there is no thread, its closure is gone, but not what is in here.
+            let mine = Arc::new(Mutex::new(Some(errand)));
+            let theirs = mine.clone();
+            let work = move || {
+                if let Some(errand) = theirs.lock().take() {
+                    let done = done(number, errand, vocabulary, rules);
+                    through.lock().push(Through { line, done });
+                }
+            };
+            if Builder::new().spawn(work).is_err() {
+                if let Some(errand) = mine.lock().take() {
+                    self.does_here(number, errand);
+                }
+                continue;
+            }
+            self.began = now;
+            self.again = now.saturating_add(SOON);
+            match line {
+                Line::Short => self.short += 1,
+                Line::Long => self.long += 1,
+                Line::Huge => self.huge += 1,
+            }
+        }
+    }
+
+    /// What the threads have done since the last time. The next errands begin.
+    #[partial]
+    #[never_panics]
+    pub fn hears(&mut self, now: u64) -> Vec<Done> {
+        let mut all = std::mem::replace(&mut self.here, Vec::new());
+        if self.is_idle() {
+            return all;
+        }
+        let through = std::mem::replace(&mut *self.through.lock(), Vec::new());
+        for one in through {
+            match one.line {
+                Line::Short => self.short = self.short.saturating_sub(1),
+                Line::Long => self.long = self.long.saturating_sub(1),
+                Line::Huge => self.huge = self.huge.saturating_sub(1),
+            }
+            all.push(one.done);
+        }
+        let quarter = now.saturating_sub(self.began) / 4;
+        let wait = if quarter < SOON { SOON } else if quarter > LATE { LATE } else { quarter };
+        self.again = now.saturating_add(wait);
+        self.starts(now);
+        all
+    }
+}
