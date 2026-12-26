@@ -14,10 +14,6 @@ const ROWS_OF_TWO: u32 = 12;
 =>
 const ROWS_OF_TWO: u32 = 13;
 ----
-const SEEN: usize = 64;
-=>
-const SEEN: usize = 63;
-----
 const ROW: u32 = 1750;
 =>
 const ROW: u32 = 1570;
@@ -383,10 +379,6 @@ let tree = if is_of(&self.tree, place)
 =>
 let tree = if is_of(&self.tree, 0)
 ----
-const AT_ONCE: usize = 8192;
-=>
-const AT_ONCE: usize = 8191;
-----
         Some(tables) => tables,
         None => Tables::new(),
 =>
@@ -401,10 +393,6 @@ const AT_ONCE: usize = 8191;
 =>
     tables.learn(part(text, 0, end), 0);
 ----
-    let certain = if end == text.len() { tables.drafts(text, DRAFTS as usize) } else { Vec::new() };
-=>
-    let certain = tables.drafts(part(text, 0, end), DRAFTS as usize);
-----
     beside.learnt = end;
 =>
 
@@ -412,10 +400,6 @@ const AT_ONCE: usize = 8191;
     beside.tables = Some(tables);
 =>
 
-----
-    request.tell(certain);
-=>
-    if certain.len() > 0 { request.tell(certain); }
 ----
     if writer.can && !drawn(writer.sample.temperature) {
 =>
@@ -440,3 +424,27 @@ copied(part(request.certain(), 0, 8)),
         } else if !is_table(plan.source) || own == 0 {
 =>
         } else if !is_table(plan.source) {
+----
+    let count = if shorter < SEEN { shorter } else { SEEN };
+=>
+    let count = if shorter < SEEN { 0 } else { SEEN };
+----
+    let count = if shorter < SEEN { shorter } else { SEEN };
+=>
+    let count = if shorter < SEEN { shorter } else { 63 };
+----
+text.split_at(text.len() - count).1)
+=>
+text.split_at((text.len() - count) / 2).1)
+----
+beside.learnt + if left < AT_ONCE { left } else { AT_ONCE };
+=>
+beside.learnt + if left < AT_ONCE { left } else { 8191 };
+----
+tables.drafts(text, DRAFTS as usize) } else { Vec::new() };
+=>
+tables.drafts(text, DRAFTS as usize) } else { tables.drafts(part(text, 0, end), DRAFTS as usize) };
+----
+    request.tell(certain);
+=>
+    request.tell(Vec::new());
