@@ -1,0 +1,80 @@
+//! Routing is published once per background read, after the GPU returns its active expert list.
+//! The worker owns the bank and may only compact the part it has not submitted yet.
+use crate::{BITMAP_WORDS, EXPERTS};
+use std::sync::OnceLock;
+
+#[derive(Default)]
+pub struct PrefillRoutes(OnceLock<[u64; BITMAP_WORDS]>);
+
+impl PrefillRoutes {
+    /// Invalid input leaves the original speculative plan intact.
+    pub fn publish(&self, active: &[u32]) {
+        let mut mask = [0; BITMAP_WORDS];
+        for &eid in active {
+            let e = eid as usize;
+            if e >= EXPERTS {
+                return;
+            }
+            mask[e / 64] |= 1 << (e % 64);
+        }
+        let _ = self.0.set(mask);
+    }
+
+    /// Returns None until the routes arrive. Once applied, no further compaction is necessary.
+    pub fn prune(&self, cold: &mut Vec<u32>, done: usize) -> Option<usize> {
+        let mask = self.0.get()?;
+        let before = cold.len();
+        let mut next = done;
+        for i in done..before {
+            let e = cold[i] as usize;
+            if e >= EXPERTS || mask[e / 64] & (1 << (e % 64)) != 0 {
+                cold[next] = cold[i];
+                next += 1;
+            }
+        }
+        cold.truncate(next);
+        Some(before - next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publication_at_every_boundary_preserves_bank_indices_and_exact_demand() {
+        let plan: Vec<u32> = (0..EXPERTS as u32).rev().filter(|e| e % 3 != 1).collect();
+        for active in [vec![], vec![0, 1, 63, 64, 64, 256, 383], (0..384).collect()] {
+            for done in 0..=plan.len() {
+                let routes = PrefillRoutes::default();
+                let mut cold = plan.clone();
+                assert_eq!(routes.prune(&mut cold, done), None);
+                assert_eq!(cold, plan);
+                routes.publish(&active);
+                let pruned = routes.prune(&mut cold, done).unwrap();
+                assert_eq!(pruned + cold.len(), plan.len());
+                assert_eq!(cold[..done], plan[..done]);
+                let needed: Vec<_> = plan[done..]
+                    .iter()
+                    .copied()
+                    .filter(|e| active.contains(e))
+                    .collect();
+                assert_eq!(cold[done..], needed);
+            }
+        }
+    }
+
+    #[test]
+    fn independent_jobs_and_bad_ids_never_drop_reads() {
+        let first = PrefillRoutes::default();
+        let second = PrefillRoutes::default();
+        let mut cold = vec![0, 63, 64, 383];
+        std::thread::scope(|s| {
+            s.spawn(|| first.publish(&[64, 383]));
+            s.spawn(|| second.publish(&[0, 384]));
+        });
+        assert_eq!(second.prune(&mut cold, 0), None);
+        assert_eq!(first.prune(&mut cold, 1), Some(1));
+        assert_eq!(cold, [0, 64, 383]);
+    }
+}

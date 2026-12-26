@@ -31,6 +31,7 @@ use mover_paging::budget::{
     compute_layer_caps_for_total_slots, mib_ceil,
 };
 use mover_paging::prefetch::{MultiHopPrefetcher, resolve_lookahead_max};
+use mover_paging::prefill_reads::PrefillRoutes;
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -1059,7 +1060,12 @@ impl PrefillStreamBank {
 }
 
 enum PrefillJob {
-    Read { layer: usize, cold_ids: Vec<u32>, bank: PrefillStreamBank },
+    Read {
+        layer: usize,
+        cold_ids: Vec<u32>,
+        bank: PrefillStreamBank,
+        routes: Option<Arc<PrefillRoutes>>,
+    },
     Stop,
 }
 
@@ -1068,6 +1074,7 @@ struct PrefillReady {
     cold_ids: Vec<u32>,
     bank: PrefillStreamBank,
     result: Result<()>,
+    pruned: usize,
     nvme_us: u64,
 }
 
@@ -1273,6 +1280,9 @@ struct PrefillStreamWorker {
     bank: Option<PrefillStreamBank>,
     spare_bank: Option<PrefillStreamBank>,
     in_flight_layer: Option<usize>,
+    prune_enabled: bool,
+    routes: Option<Arc<PrefillRoutes>>,
+    pruned: usize,
     staging_seen: bool,
     plan: Vec<Vec<u32>>,
     w_bytes: usize,
@@ -1297,7 +1307,13 @@ impl PrefillStreamWorker {
                 while let Ok(job) = job_rx.recv() {
                     match job {
                         PrefillJob::Stop => break,
-                        PrefillJob::Read { layer, cold_ids, mut bank } => {
+                        PrefillJob::Read {
+                            layer,
+                            mut cold_ids,
+                            mut bank,
+                            mut routes,
+                        } => {
+                            let mut pruned = 0;
                             let t0 = Instant::now();
                             let mut done = 0usize;
                             let mut result = bank.ensure_experts(cold_ids.len());
@@ -1306,7 +1322,21 @@ impl PrefillStreamWorker {
                                     if cancel_bg.load(Ordering::Acquire) {
                                         break;
                                     }
-                                    let chunk_end = (done + PREFILL_STREAM_CHUNK).min(cold_ids.len());
+                                    // Recheck routing between uring submissions. Never move a slot
+                                    // that has already been filled or cancel a routed read.
+                                    if let Some(skipped) = routes.as_ref().and_then(|r| r.prune(&mut cold_ids, done)) {
+                                        pruned = skipped;
+                                        routes = None;
+                                        if done == cold_ids.len() {
+                                            break;
+                                        }
+                                    }
+                                    let batch = if routes.is_some() {
+                                        pf_uring.as_ref().map_or(PREFILL_STREAM_CHUNK, |u| u.max_batch)
+                                    } else {
+                                        PREFILL_STREAM_CHUNK
+                                    };
+                                    let chunk_end = (done + batch).min(cold_ids.len());
                                     let chunk = &cold_ids[done..chunk_end];
                                     let mut slices = bank.aligned_slices_at_mut(done, chunk.len());
                                     let step_res = if let Some(u) = pf_uring.as_mut() {
@@ -1327,7 +1357,14 @@ impl PrefillStreamWorker {
                             let nvme_us = t0.elapsed().as_micros() as u64;
                             let read_eids = cold_ids[..done].to_vec();
                             if done_tx
-                                .send(PrefillReady { layer, cold_ids: read_eids, bank, result, nvme_us })
+                                .send(PrefillReady {
+                                    layer,
+                                    cold_ids: read_eids,
+                                    bank,
+                                    result,
+                                    pruned,
+                                    nvme_us,
+                                })
                                 .is_err()
                             {
                                 break;
@@ -1347,6 +1384,13 @@ impl PrefillStreamWorker {
             bank: Some(PrefillStreamBank::new(Some(Arc::clone(&ctx)), w_bytes)),
             spare_bank: None,
             in_flight_layer: None,
+            prune_enabled: world_size == 2
+                && !matches!(
+                    std::env::var("DS41_TP2_PREFILL_PRUNE").ok().as_deref().map(str::trim),
+                    Some("0" | "false" | "FALSE" | "no" | "NO")
+                ),
+            routes: None,
+            pruned: 0,
             staging_seen: false,
             plan: Vec::new(),
             w_bytes,
@@ -1363,6 +1407,8 @@ impl PrefillStreamWorker {
         self.cancel.store(false, Ordering::Release);
         self.staging_seen = false;
         self.plan.clear();
+        self.routes = None;
+        self.pruned = 0;
     }
 
     fn release_bank_if_idle(&mut self) {
@@ -1408,7 +1454,17 @@ impl PrefillStreamWorker {
                 if let Some(tx) = &self.tx {
                     self.cancel.store(false, Ordering::Release);
                     let cold_ids = self.plan[next_l].clone();
-                    if tx.send(PrefillJob::Read { layer: next_l, cold_ids, bank }).is_ok() {
+                    self.routes = self.prune_enabled.then(|| Arc::new(PrefillRoutes::default()));
+                    let routes = self.routes.clone();
+                    if tx
+                        .send(PrefillJob::Read {
+                            layer: next_l,
+                            cold_ids,
+                            bank,
+                            routes,
+                        })
+                        .is_ok()
+                    {
                         self.in_flight_layer = Some(next_l);
                         return;
                     }
@@ -1441,17 +1497,15 @@ impl PrefillStreamWorker {
         }
     }
 
-    /// Receives layer `layer`'s prefetched bank. When `cancel_spec == true` (short prompts `< 4096`),
-    /// cancels unrouted speculative reads immediately; on wide prefills (`>= 4096`) where ~99-100%
-    /// of experts are routed, lets `PrefillUring` finish in-place at full 6.4+ GB/s with zero cancel
-    /// churn. In 2-bank mode, IMMEDIATELY kicks layer `layer + 1` into `spare_bank` BEFORE returning!
+    /// Consume the routed bank. Short passes without route pruning can cancel speculation
+    /// and repair the missing IDs on demand. A spare bank starts the next layer immediately.
     fn take_layer(&mut self, layer: usize, cancel_spec: bool) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
         self.staging_seen = true;
         while let Some(in_flight) = self.in_flight_layer {
             if in_flight > layer {
                 return Ok(None);
             }
-            if cancel_spec || in_flight < layer {
+            if (cancel_spec && !self.prune_enabled) || in_flight < layer {
                 self.cancel.store(true, Ordering::Release);
             }
             let t_wait = Instant::now();
@@ -1462,6 +1516,7 @@ impl PrefillStreamWorker {
             let wait_us = t_wait.elapsed().as_micros() as u64;
             self.in_flight_layer = None;
             if ready.layer == layer {
+                self.pruned += ready.pruned;
                 if let Err(err) = ready.result {
                     self.bank = Some(ready.bank);
                     return Err(err);
@@ -1692,6 +1747,7 @@ pub struct PassPagingStats {
     pub cold_experts: u32,
     pub prefetch_hits: u32,
     pub prefill_seeded: u32,
+    pub prefill_pruned: usize,
     pub loan_slots: u32,
     pub doorbell_layers: u32,
     pub nvme_us: u64,
@@ -1755,6 +1811,7 @@ impl AtomicPassPagingStats {
             cold_experts: self.cold_experts.load(Ordering::Relaxed),
             prefetch_hits: self.prefetch_hits.load(Ordering::Relaxed),
             prefill_seeded: self.prefill_seeded.load(Ordering::Relaxed),
+            prefill_pruned: 0,
             loan_slots: self.loan_slots.load(Ordering::Relaxed),
             doorbell_layers,
             nvme_us: self.nvme_us.load(Ordering::Relaxed),
@@ -3018,7 +3075,11 @@ impl PagedResident {
             .proxy
             .as_ref()
             .map(|p| p.doorbell[5].load(Ordering::Relaxed));
-        self.experts.few.atomic_stats.snapshot(cur_hits)
+        let mut stats = self.experts.few.atomic_stats.snapshot(cur_hits);
+        if let Some(pf) = &self.experts.few.prefill_stream {
+            stats.prefill_pruned = pf.pruned;
+        }
+        stats
     }
 
     /// Runs one MoE layer on the GPU-resident hit fast path (ZERO host `stream.finish()`,
@@ -3103,7 +3164,7 @@ impl PagedResident {
             let ws = self.experts.few.world_size;
             eprintln!(
                 "[tp{ws}_paging] pass#{idx} rows={} doorbell={} loan={} hit_layers={}/{LAYERS} \
-                 promoted={} fallback={} seeded={} cold={} pf_hits={} nvme_ms={:.2} bg_nvme_ms={:.2} put_ms={:.2}",
+                 promoted={} fallback={} seeded={} pruned={} cold={} pf_hits={} nvme_ms={:.2} bg_nvme_ms={:.2} put_ms={:.2}",
                 s.rows,
                 s.doorbell_layers,
                 s.loan_slots,
@@ -3111,6 +3172,7 @@ impl PagedResident {
                 s.promoted_layers,
                 s.staging_fallback_layers,
                 s.prefill_seeded,
+                s.prefill_pruned,
                 s.cold_experts,
                 s.prefetch_hits,
                 s.nvme_us as f64 / 1000.0,
@@ -3657,6 +3719,14 @@ impl Experts<Paged> {
                 let counts = act.iter().map(|&e| (e, 1)).collect();
                 (act, counts)
             };
+            // The second layer-major chunk can find the NEXT layer already in flight.
+            // Publish only to this job. A later chunk repairs any additional IDs from disk.
+            if let Some(pf) = &self.few.prefill_stream
+                && pf.in_flight_layer == Some(layer)
+                && let Some(routes) = &pf.routes
+            {
+                routes.publish(&active);
+            }
             if verify_experts_list_env() {
                 check_list(&device.get_now(&p.ids, ..pairs)?, &active)?;
             }

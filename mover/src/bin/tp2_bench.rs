@@ -1267,6 +1267,7 @@ fn run() -> Result<()> {
             put_ms: f64,
             cold: u32,
             pf_hits: u32,
+            pruned: usize,
         }
         let mut prefill_chunk_stats: Vec<PrefillChunkStat> = Vec::new();
         let mut total_prefill_tokens = 0usize;
@@ -1353,6 +1354,7 @@ fn run() -> Result<()> {
                     put_ms: chunk_put_ms,
                     cold: cps.cold_experts,
                     pf_hits: cps.prefetch_hits,
+                    pruned: cps.prefill_pruned,
                 });
                 if span1.is_last {
                     first_tok_local = match ans {
@@ -1401,6 +1403,7 @@ fn run() -> Result<()> {
                 put_ms: chunk_put_ms,
                 cold: cps.cold_experts,
                 pf_hits: cps.prefetch_hits,
+                pruned: cps.prefill_pruned,
             });
             if span.is_last {
                 first_tok_local = match ans {
@@ -2098,7 +2101,7 @@ fn run() -> Result<()> {
             })
             .collect();
         println!(
-            "PREFILL_BREAKDOWN preset={} chunks={} total_ms={:.1} gpu_ms={:.1} nvme_ms={:.1} put_ms={:.1} cold={} pf_hits={} [{}]",
+            "PREFILL_BREAKDOWN preset={} chunks={} total_ms={:.1} gpu_ms={:.1} nvme_ms={:.1} put_ms={:.1} cold={} pf_hits={} [{}] pruned={}",
             eval_case.label,
             prefill_chunk_stats.len(),
             prefill_secs * 1000.0,
@@ -2107,7 +2110,8 @@ fn run() -> Result<()> {
             prefill_put_ms_sum,
             prefill_cold_sum,
             prefill_pf_hits_sum,
-            chunks_detail.join("; ")
+            chunks_detail.join("; "),
+            prefill_chunk_stats.iter().map(|c| c.pruned).sum::<usize>()
         );
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
