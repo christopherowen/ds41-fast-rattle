@@ -23,7 +23,7 @@ original with no `DS41_*` set.
 | 17 to 64 | any | 4, 3 or 2 rows for each slot | the same |
 
 A grammar changes little: its slot has no branches and no wrong-path reuse, and the drafts get masks. That is
-in the lines 4925 to 4955 and belongs to the grammars.
+in the lines 4925 to 4955, and here in `forms`.
 
 ## Before the drafter runs
 
@@ -175,7 +175,7 @@ so "the same drafts" in the README is meant without them:
 | 4473 | `SkeletonSamIndex::extend_chain` | A greedy slot alone, or two slots | More tokens after the drafter's, if the text has no such place |
 | 4490 | `query_post_dspark_chain` | The same | The same |
 | 4588–4830 | Whether the branches have a slot and pages | One slot that writes | Only branches |
-| 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | It has no drafts at all here |
+| 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | The masks, and only the drafts that the grammar allows (`Forms::fitting`) |
 
 ## What branches need from the loop
 

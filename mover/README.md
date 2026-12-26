@@ -380,7 +380,7 @@ stand-ins until one fails. A bug counts as caught only then.
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | 39 of 41, and the other two change nothing | 25 December 2026 |
+| `mover` | 55 of 57, and the other two change nothing | 26 December 2026 |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
@@ -409,6 +409,12 @@ bug on a busy machine, and `real.sh` 7 to 9. So these eight ran again with the c
 30 to 41 are bugs with pictures, in the code that has them. The unit tests find 30 to 33, and `real.sh` the other eight. In
 the first run 34, 36 and 37 got through: no check cut a picture between two chunks and looked at which rows came, none had
 a rank without memory for a picture, and none compared which quarter of the rows a rank passes on. Now they do.
+
+42 to 57 are bugs with masks. The unit tests find 53, and `real.sh` the others: most of them where it compares the launches
+with ds41-fast's, 46, 51 and 57 with `masked.py`, which looks at what ds41-fast can't be compared for, and 56 since the
+mover takes an order that it has to refuse. In the first run three got through. With 51, a graph for a pass with masks also chooses the tokens without them, and then they are chosen again. 56 and
+57 run a pass although a mask is for a row that gets no token. Now `masked.py` says that no such graph may choose, and
+`traced` gives four masks of that kind, after which nothing may run.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
@@ -585,6 +591,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
 | 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
 | 48 | `RunScored` | as for `Run` | Scored |
+| 49 | `Mask`, before the `Run` or `Choose` that it is for | row*, and for all of these 4,040 words each* | Done |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 
 | Kind | Answer | Words |
@@ -612,8 +619,7 @@ A pass that stops between layers or chooses nothing gives an empty `Scored`. The
 the pass before using any winner.
 
 The driver still gives `Run`. Only use `RunScored` when all ranks and movers know kind 48. An older mover stops
-on an unknown order. No mask is sent with this order. A low score alone cannot tell the engine that a grammar
-had no choice.
+on an unknown order. A low score alone cannot tell the engine that a grammar had no choice.
 
 Orders and answers from 32 on came later than the others. These numbers are given out, for both alike:
 
@@ -989,7 +995,7 @@ half a band. The phases `image_9000`, `image_13001` and `image_16383` compare th
   swaps that the ring doesn't have yet, `alltoall_idx_q` and `alltoall_idx_topk`.
 
 Package 3 is done. The graphs of a decode pass are compared whole, and so is
-how many steps each has. No order asks for logits or brings a grammar's mask yet.
+how many steps each has. No order asks for logits yet.
 
 Package 4 has the default way only. What is off in ds41-fast isn't here, and no order asks for it. All kernels that
 these parts launch are ported, so what they need is code in the mover, and phases in `original.cu` to compare it with:
@@ -1026,8 +1032,8 @@ Notes for them:
 - A pass calls the Engram so (3). Before the layers comes `Engram::begin`, which takes `Slots::fours`. A decode pass is
   cut before layers 1 and 14, and calls `Engram::bring` before each of its three graphs. `Engram::way` belongs to the
   key of a graph, since layer 14 needs fewer launches if its rows were made early. After a prompt's last wait comes
-  `Engram::end`. In ds41-fast a decode pass with grammars runs without graphs, and with a kernel for prompts
-  (`decode_grammar`), which gives the same numbers.
+  `Engram::end`. A decode pass with masks has graphs for its layers but not for the choice of the tokens. In ds41-fast
+  it runs without any graph, and with a kernel for prompts, which gives the same numbers.
 - `Early::read_layer_0` comes after the drafter's tokens are on their way to the host (4). `engram::join` puts the
   ranks' quarters of some rows together.
 - `Rows` has the memory that attention, the Engram and the experts take turns with (`shared`), and that for the quarters

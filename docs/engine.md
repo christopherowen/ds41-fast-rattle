@@ -95,8 +95,8 @@ and if one can't go on, all stop, with the same reasons. `cards/proofs/Together.
 
 ## What an engine knows
 
-`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. Branches and
-grammars aren't in it yet.
+`drive` is a machine without any system calls. It gets events, and gives orders and what the requests get. Branches
+aren't in it yet.
 
 | Event | From | What may come of it |
 | :--- | :--- | :--- |
@@ -114,8 +114,8 @@ Between two orders it does these things, in this order:
 4. Otherwise, if a slot writes, and one has written since this was last asked, `guesses` says what the next pass may check:
    copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
    writes again, whatever comes between: requests that come and go, or some layers of a long prompt.
-5. Then asks `step` what runs, with these drafts. `Run` goes out, with the message that `lead` writes, and after it
-   `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
+5. Then asks `step` what runs, with these drafts. If some answers have to follow a schema, `Mask` goes out first. Then
+   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. `guesses` hears what became of them.
 
 Before a chunk of a long prompt it says which one comes next, with `Ahead`: the same prompt's, or after its last one the
 first chunk of the prompt that `order` would choose then. So the ranks' disks have the time of a whole pass to find what
@@ -140,10 +140,10 @@ These orders depend on others before them:
 | `Shorten` that keeps rows | After a pass of slots that write, and before the next pass of any slot. That one writes over what the mover needs for it |
 | `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
+| `Mask` | Right before the `Run` or `Choose` that it is for. Only `Map`, `Unmap`, `Experts` and `Follow` may come between. After any other order the mover has no masks |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
 
-The orders for images are below, under "Pictures". Those for masks aren't there yet. `mover/README.md` has the numbers that
-are kept for them.
+The orders for images are below, under "Pictures", and more about masks is under "Answers that follow a schema".
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -298,6 +298,37 @@ stopped runs as its first layers did, whatever this bit says then.
 
 ds41-fast keeps the rows of recent pictures in the memory of rank 0's host. The mover needs nothing for that: the engine
 sends `Discard` later, and gives the same number to `Place` again.
+
+## Answers that follow a schema
+
+`response_format` of a chat and `text.format` of a response can ask for an answer that is JSON, or that follows a JSON
+schema. In ds41-fast that needs `DS41_JSON_SCHEMA=1`. Here it is always so.
+
+1. `intake` reads the field with `schema`, which makes a grammar of it, or refuses the request. The prompt says at the end
+   of its first message which schema it is (`ask::with_form`). Stop texts can't be combined with it, nor a tool that has
+   to be called.
+2. If the prompt begins the thinking, the answer begins after `</think>`. Until then every token may come but the one
+   that ends the text.
+3. `forms` keeps the grammar of each such request, and where its answer is. Before a pass in which it gets tokens, `drive`
+   sends `Mask`: for the row after its text, and for the row after each of its drafts, one bit for each token that may
+   come. A draft that may not come isn't sent at all, nor one that ends the text.
+4. The mover takes the best token among those, and with a temperature it draws among those.
+5. What comes back goes through the grammar again before the client gets it. The answer ends when nothing more may come,
+   or with the token that ends the text where the text is whole.
+6. If no token can come any more, the request ends with the error `grammar_fault`. That takes a vocabulary without some
+   byte, since a grammar only goes where a right text goes on.
+
+| Kind | Order | Words | Answer |
+| :--- | :--- | :--- | :--- |
+| 49 | `Mask` | row*, word* | `Done` |
+
+There are 4,040 words for each row, and token `n` may come if bit `n % 32` of word `n / 32` is 1. The rows are those that
+get a token: all rows of the parts if the slots write, the end of each part at a prompt's end, and the slots of a `Choose`.
+
+It is proved that the client gets the beginning of a right text whatever the GPUs give, and all of one if the answer ends
+as a whole one (`right` of `Forms::heard`). It is also proved that each row gets the mask of its own place in its own
+request's answer (`Masked` in `drive/specs/Limits.antt`), and that the order for a pass goes out only after just the masks
+that it needs. That the kernels choose only among those tokens is tested, not proved. If they didn't, the request would end.
 
 ## The memory of the pages
 

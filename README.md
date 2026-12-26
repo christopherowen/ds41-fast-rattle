@@ -6,8 +6,8 @@ function states what it does, and the build fails unless a proof shows that it d
 
 **It runs on four Sparks at a switch, with the real weights, since 25 December 2026**: chats, completions and
 `/v1/responses`, with the engine's drafts. At temperature 0 [it gives the same answers as ds41-fast](#on-four-sparks), and both
-have the same numbers after each layer. It is slower than ds41-fast so far. What isn't there: the engine's trees of drafts
-and answers by a grammar. Pictures, and a ring of cables, have only run with stand-ins for the GPUs.
+have the same numbers after each layer. It is slower than ds41-fast so far. What isn't there: the engine's trees of drafts.
+Pictures, answers that follow a JSON schema, and a ring of cables, have only run with stand-ins for the GPUs.
 
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
@@ -41,7 +41,7 @@ What there is:
 | `begin` | What a prompt starts from, and which orders for the mover follow: a slot as it is, one whose pages it shares, or a checkpoint, the best first. After each step, what the mover has of a slot is what the engine remembers of it. After a numerical fault, nobody goes on from a slot that has any entry in common with that request | Proved |
 | `forwards` | In which passes the parts of a turn run, and which token belongs to which part. Each part runs exactly once, and short chunks of prompts run together | Proved |
 | `stage` | What the mover has at each moment: which slabs have memory, how far each slot is, what of it is still open, which checkpoints there are, and which branches or chunk wait for their next part. An order gets out only if the rules of that state allow it, and then the state after it is the one that the rules name. It refuses some orders that the mover would take although the result would be wrong | Proved. That the mover takes whatever `stage` takes is tested, not proved |
-| `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For text and pictures, with drafts. The pixels that a GPU gets belong to the picture under whose key the engine keeps the result. Branches and grammars are missing |
+| `drive` | The engine's loop: requests come in, orders for the mover go out, its answers come back, and tokens go to the requests | Its steps are proved. Not proved yet: that it never stops with an error. For text and pictures, with drafts, and for answers that follow a schema. The pixels that a GPU gets belong to the picture under whose key the engine keeps the result, and each row gets the mask of its own place. Branches are missing |
 | `shown` | Which pictures the mover has, and where they are in the text of each slot. An order gets out only if the mover takes it: no picture goes while a text needs it, and no pass runs over rows of a picture that isn't there | Proved. The mover has checks of its own, and [random orders](mover/README.md) get the same answer from both |
 | `orders` | What the engine tells its mover, the process that drives the GPU. Each order's message means that order and no other, and only orders that the mover takes can be written. Of an answer the engine knows at each moment if it is whole, how many bytes are missing, or that it is none | Proved |
 | `cards` | How the four movers find each other: what each one gets and answers until their network cards are connected. All ranks hear the same words and take the same step, so if one can't go on, or has other settings, all stop and say why. Messages between the CPUs go by RDMA only if each rank can reach each other one | Proved |
@@ -86,7 +86,7 @@ What there is:
 | `respond` | What the client of a response gets for the engine's tokens, whole or as a stream of events, and what is stored of it. A stream's events have numbers without a gap, each item is opened and closed once, and what the last event has is what the others said. Only a response that is over without an error is stored, with the items that its client got | Proved |
 | `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
 | `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
-| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved. Grammars aren't there yet |
+| `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
@@ -98,9 +98,10 @@ What there is:
 | `gates` | Which BF16 compressor gates have one score or 512 per token, and the exact byte range of the scores of any rows | Proved for the layout model. The mover computes the offsets in Rust |
 | `reads` | Reads from the disk: how they are cut up, and when a batch is there. The pieces are the bytes that were asked for, each once and in its place, and a batch counts as read only if each piece had exactly one answer, with all its bytes | Proved. `mover-disk` makes the calls |
 | `wire` | What the four ranks tell each other: each message decodes to what was sent, anything else is refused, and each rank runs a prefix of rank 0's commands in its order. What a step leaves goes with the next message, and the ranks do the same as if it had come alone | Proved |
-| `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original | Proved |
+| `schema` | Reads a JSON schema, and makes a grammar of it that accepts exactly the texts that the definition of the schema's meaning names. It says which schemas are supported, and refuses all others, like the original. It also reads the field of a request that asks for one | Proved |
 | `grammar` | Follows an answer byte by byte, and takes a byte exactly if some right text goes on like that. So it never gets stuck, and an answer that is complete is right | Proved |
 | `masks` | Which tokens may come next in such an answer: exactly those after which it can still be completed, and the end only when it is complete. Also after a few drafts, and as a message for the other ranks | Proved |
+| `forms` | Which requests have to follow a grammar, and where each is in its answer. Whatever the GPUs give, the client only gets the beginning of a right text, and all of one if the answer ends as a whole one | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
 | `kernels` | 1,252 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
@@ -227,10 +228,12 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `numbers` | `python_number` and `to_python_json` for numbers, by `tests/talk_run` | 4,000 lists with 3,993,080 numbers, and 40,000 numbers in the middle of two shortest texts, all the same. 1 MB of one number took at most 1 s for each of 24 kinds. The dearest is `5e-324` |
 | `http` | `read_full_http_request_inner`, with the body cut at random places | 100,000 requests: 60,495 the same, 31,239 refused by both, and 8,266 refused by one of them, all for a reason in [the port plan](docs/port.md) |
 | `http` | the check of the host, the responses and the events | 100,000 orders, all the same |
-| `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same |
+| `responses` | `parse_request`, `parse_tools`, `check_tool_outputs` and `build_conversation` of `responses.rs`, and `serve` for the requests that need no engine | 120,000 requests, 9,400 of them after earlier items. 31,800 were read and the others refused. 400 answers without an engine. All the same. Then 60,000 more, 2,092 of them with a schema and 3,329 with one that isn't supported or isn't one: all the same |
 | `respond` | `serve` and `generate` of `responses.rs`, with an engine that gives the same tokens in the same steps | 120,000 answers, whole and as streams, and what is stored of them. All the same but for the few hundred where a broken call [ends the answer sooner](docs/port.md#where-it-differs-from-the-c-on-purpose) |
 | `talks`, `clerk` and `desk` | `serve` of `responses.rs` with its `ResponseStore`, for whole conversations: clients create responses, go on from earlier ones, and fetch, delete or cancel them, several at once and in pieces. Some leave early, and some stores keep only a few | 600,000 clients with 965 MB. 113,000 requests got to the engine, 38,000 of them after an earlier response, and 51,000 answers were streams. All the same but for broken calls, as above |
 | `desk` | The other three interfaces of `main.rs`, with clients that come in pieces, read slowly or leave | 120,000 clients, 31,700 of them with a request for the engine, and 3,900 that still waited when the engine was gone. All the same |
+| `intake` | All that `main.rs` and `responses.rs` do with a request before the engine gets it, for the four interfaces | 120,000 requests, 917 of them for an answer that follows a schema, and 1,616 with a schema that isn't supported or isn't one. Both give the same error, or ask the engine for the same |
+| `job` | All that `main.rs` does with the engine's tokens for the three older interfaces, whole and as streams | 24,000 answers, all the same byte for byte |
 | `ask` | `parse_chat_messages_with_images`, `parse_tools`, `tool_schema`, `tools_requested`, `is_mandatory_tool_choice`, the order of the answers of tools, `python_number` and `cache_salt_id` | 100,000 bodies with 191,000 messages and 31,000 calls, 48,000 of them read and the others refused in the same words. 100,000 numbers, values and salts. All the same |
 | `admit` | The admission loop of `ds41_submit`, `KvAdmissionBudget`, `ParkedSlotPrefixManager` and `Ds41KvPool` together, with a simulated GPU | 1.45 million operations. The same choice, slot, evictions, tables and order of last use after each |
 | `schema`, `grammar` and `masks` | `CompiledSchema`, `SchemaMask` and `SchemaSession` of the server, with made-up vocabularies | 200,000 requests with schemas, right, wrong and hostile, all the same: 118,000 schemas are supported by both, 78,000 refused by both, and 1.7 million rows of tokens have the same bits |
@@ -263,6 +266,11 @@ The drafter was asked 287,120 times. 11,698 of its answers didn't fit: then the 
 these were answers to something else, and then it ends. With a drafter that is always right, a slot gets 5.11 tokens
 in each pass in which it writes, and with one that never is 1.09, all through copies from the text.
 
+Some requests have to follow a schema. The test has its own reader for such texts, written from the meaning of the
+schemas, and compares each mask with it, bit by bit. In 240 more schedules with 7,200 requests, 1,802 answers followed
+one. 371 of them were whole, 57 ended where the vocabulary had no token to go on with, and all others were the beginning
+of a right text.
+
 The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 60 schedules
 of 40 requests. In some of them there was nothing of that kind to break.
 
@@ -276,6 +284,7 @@ of 40 requests. In some of them there was nothing of that kind to break.
 | A bit of an order changes on its way to a rank | 57 | 55 | a mover refuses it 44 times, 11 times another state |
 | An answer agrees with a wrong draft | 52 | 52 | wrong tokens |
 | One rank doesn't take back what a wrong draft left | 54 | 46 | another state |
+| A bit of a mask changes | 28 | 28 | the test has another mask 27 times, and once wrong tokens |
 
 "Another state" means that what the ranks say about a token shows it, also if the token itself is right. In the other 15
 cases nothing was left to compare. Either no request got all its tokens from that slot, because it was cancelled or had a
@@ -314,23 +323,23 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 72 of 72 | |
 | `share` | 32 of 32 | 28 ran before the slots had their marks |
 | `forwards` | 44 of 44 | |
-| `drive` | 50 of 50 | |
+| `drive` | 67 of 67 | |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
 | `guesses` | 48 of 48 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 14 of 14 | |
 | `lead` | 21 of 21 | |
-| `stage` | 76 of 76 | |
-| `orders` | 56 of 56 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `stage` | 82 of 82 | |
+| `orders` | 61 of 61 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 29 of 29, 27 of them by the older rule | In 6 of these the proofs no longer fit the code, and no contract was tried |
 | `reads` | 51 of 51 | |
 | `calls` | 24 of 24 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 66 of 66 | |
-| `job` | 29 of 29 | |
-| `intake` | 56 of 56 | |
+| `desk` | 69 of 69 | |
+| `job` | 31 of 31 | |
+| `intake` | 67 of 67 | |
 | `clerk` | 21 of 21 | |
 | `door` | 19 of 19 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
@@ -346,7 +355,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `gallery` | 65 of 65 | |
 | `gauges` | 26 of 26, older rule | |
 | `digest` | 24 of 24, older rule | |
-| `tokens` | 63 of 63 | |
+| `tokens` | 65 of 65 | |
 | `chat` | 23 of 23 | |
 | `shelf` | 30 of 30, older rule | |
 | `label` | 26 of 26, older rule | |
@@ -362,18 +371,19 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `json` | 24 of 24, older rule | |
 | `decimal` | 86 of 86 | |
 | `http` | 33 of 33, older rule | |
-| `responses` | 34 of 34, older rule | |
-| `respond` | 41 of 41 | |
+| `responses` | 42 of 42 | |
+| `respond` | 42 of 42 | |
 | `together` | 8 of 8 | |
-| `ask` | 53 of 53 | |
+| `ask` | 58 of 58 | |
 | `wire` | 53 of 53, older rule | |
-| `schema` | 43 of 43, older rule | |
+| `schema` | 45 of 45 | |
 | `grammar` | 47 of 47, older rule | |
-| `masks` | 67 of 67 | |
+| `masks` | 71 of 71 | |
 | `shown` | 29 of 29 | |
 | `looks` | 18 of 18 | |
 | `parcel` | 26 of 26 | |
 | `ranks` | 60 of 60 | |
+| `forms` | 23 of 23 | |
 | `kernels` | 6 of 7 | One, which does no harm: a page that is copied to itself. That condition is gone now |
 
 - `mover-ring` and ds41-fast's ring, on a [stand-in](tests/trace/verbs) for libibverbs that connects four processes and
@@ -385,8 +395,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
   calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
   in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
-- 121 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in `mover-disk`, all 44
-  in `mover-ring` and 39 of 41 in `mover`, where [the other two](mover/README.md#with-bugs-put-in) change nothing. Four of those in
+- 137 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in `mover-disk`, all 44
+  in `mover-ring` and 55 of 57 in `mover`, where [the other two](mover/README.md#with-bugs-put-in) change nothing. Four of those in
   `mover-ring` got through until 25 December. One of them gave a wrong result if a rank reads its slot late.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
@@ -408,7 +418,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
   where some are connected by cables instead of a switch, and for 25 where ranks 1 to 3 were the ARM64 program in QEMU.
 - `tests/whole.py` starts the whole engine with `launch/start.sh` and is its client over HTTP. The movers are stand-ins
   that compute a toy model. Conversations, streams, stop texts, seeds, prompts that begin alike, clients that go away,
-  bad requests, calls of tools, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
+  bad requests, calls of tools, answers that follow a schema, killed processes and ordinary stops. The marks have the numbers of DeepSeek's
   `tokenizer.json`, and in two tests numbers that no file has. Each answer is the text that the toy gives when it is
   computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
@@ -561,7 +571,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //passes   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //forms //passes   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 
