@@ -13,6 +13,7 @@ from tp2_speedbench import IDS_SHA, input_fnv64, labeled_prompts, verified
 
 EOS = 1
 QUICK_CAP = 159  # excludes the token produced by prefill
+SESSION_FNV = "32483392bbe67a0c"
 
 
 def manifest(ids):
@@ -23,6 +24,34 @@ def read_run(lines, cases):
     return read_bench(lines, cases, "file", input_fnv64(cases.values()), QUICK_CAP)
 
 
+def check_session(events, end, cases, records):
+    """Verify the unscored traffic from the actual token lines as well as the device summary."""
+    expected_end = dict(transport="engine", prefix_cache="false", checks="PASS",
+                        primes="32", measured="30", sentinels="2")
+    if len(end) != 1 or any(end[0].get(k) != v for k, v in expected_end.items()):
+        raise ValueError("incomplete or failed Quick session")
+    names = list(cases)
+    shape = [("usage_probe", 42, 8), ("tools_probe", len(cases[names[0]][1]), 16),
+             ("warm0", 42, 64), ("warm1", 43, 64), ("warm2", 3403, 64), ("long", 8266, 1)]
+    for k, name in enumerate(names + names[:2]):
+        size = len(cases[name][1])
+        shape.extend([(f"prime_{k:02}", size, 1), (name if k < 30 else f"sentinel_{k-30:02}", size, 160)])
+    if [e[0] for e in events] != [s[0] for s in shape]:
+        raise ValueError("wrong Quick session order")
+    for (name, fields, ids), (_, size, limit) in zip(events, shape):
+        if fields is None:
+            continue
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= limit
+                or any(type(t) is not int or not 0 <= t < 129280 for t in ids)
+                or EOS in ids[:-1] or (len(ids) < limit and ids[-1] != EOS)
+                or (int(fields["prompt"]), int(fields["limit"]), int(fields["count"])) != (size, limit, len(ids))):
+            raise ValueError(f"invalid Quick session item {name}")
+        if name.startswith(("prime_", "sentinel_")):
+            target = names[int(name.split("_")[1]) % len(names)]
+            if ids != records[target]["tokens"][:limit]:
+                raise ValueError(f"Quick session token mismatch at {name}")
+
+
 def read_bench(lines, cases, source_kind, expected_id, decode_limit):
     """Validate a fixed input set. Only read_run defines a scored Quick workload."""
     records = {}
@@ -31,6 +60,7 @@ def read_bench(lines, cases, source_kind, expected_id, decode_limit):
     summaries = []
     exact = False
     configured = set()
+    sessions, events, session_end = set(), [], []
     input_id = None
     for line in lines:
         if "TP2_STEP_CONFIG " in line:
@@ -41,6 +71,17 @@ def read_bench(lines, cases, source_kind, expected_id, decode_limit):
                     raise ValueError(f"Quick input ID mismatch: {input_id}, expected {expected_id}")
             if "speedbench_eos" in opts:
                 configured.add({"true": "eos", "false": "fixed"}[opts["speedbench_eos"]])
+            active = {"true": True, "false": False}[opts.get("speedbench_session", "false")]
+            sessions.add(active)
+            if active and (opts.get("warmup_fnv64") != SESSION_FNV or "input_fnv64" not in opts):
+                raise ValueError("unexpected Quick session inputs")
+        if "TP2_QUICK_SESSION " in line:
+            session_end.append(dict(w.split("=", 1) for w in line.split() if "=" in w))
+        if "TP2_QUICK_AUX " in line:
+            header, _, values = line.partition(" tokens=")
+            fields = dict(w.split("=", 1) for w in header.split() if "=" in w)
+            events.append((fields["name"], fields, json.loads(values)))
+            continue
         if "SPEC_EXACT_VS_K0 PASS (65/65 " in line:
             exact = True
         if "SPEEDBENCH_30_SUMMARY " in line:
@@ -85,6 +126,7 @@ def read_bench(lines, cases, source_kind, expected_id, decode_limit):
             continue
         if name not in cases or name in records:
             raise ValueError(f"unexpected or duplicate case {name}")
+        events.append((name, None, None))
         cat, prompt = cases[name]
         policy = data.get("length_policy", "fixed")
         if policy not in ("fixed", "eos"):
@@ -165,12 +207,22 @@ def read_bench(lines, cases, source_kind, expected_id, decode_limit):
     for key, want in dict(source=source_kind, prompts="30", warmup_steps="0", decode_steps=str(decode_limit)).items():
         if summary[key] != want:
             raise ValueError(f"unexpected {key} in summary")
+    active = sessions == {True}
+    if len(sessions) > 1 or (not active and (session_end or len(events) != len(records))):
+        raise ValueError("inconsistent Quick session configuration")
+    if active:
+        if policy != "eos" or source_kind != "file" or len(records) != 30 or decode_limit != QUICK_CAP:
+            raise ValueError("unexpected Quick session geometry")
+        check_session(events, session_end, cases, records)
     for record in records.values():
+        record["session"] = active
         record["input_id"] = input_id
     return records
 
 
 def compare(base, other):
+    if any(base[n].get("session") != other[n].get("session") for n in base.keys() & other.keys()):
+        raise ValueError("cannot compare different Quick session schedules")
     if list(base) != list(other) or any(base[n]["policy"] != other[n]["policy"] for n in base):
         raise ValueError("cannot compare different prompt order or length policies")
     failures = []
@@ -230,6 +282,9 @@ def report(records):
     digest = hashlib.sha256(json.dumps(outputs, separators=(",", ":")).encode()).hexdigest()
     early = sum(EOS in t[:QUICK_CAP] for t in outputs)
     input_id = next(iter(records.values()))["input_id"]
+    if next(iter(records.values())).get("session"):
+        short = sum(r["emitted"] < 32 for r in records.values())
+        print(f"quick_session=engine prefix_cache=false primes=32 sentinels=2 below_32_decode_tokens={short}")
     print(f"input_fnv64={input_id or 'unavailable_labels_and_lengths_only'} output_sha256={digest} "
           f"prompts_with_early_eos={early} generated_ids={sum(map(len, outputs))}")
 

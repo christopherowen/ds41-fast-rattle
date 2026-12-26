@@ -29,6 +29,8 @@ mod paired;
 mod replay;
 #[path = "tp2_bench/step.rs"]
 mod step;
+#[path = "tp2_bench/session.rs"]
+mod session;
 #[path = "tp2_bench/trace.rs"]
 mod trace;
 use step::{Phase, Proposal, Proposals, StepControl};
@@ -136,6 +138,7 @@ struct Args {
     prefill_suite: bool,
     speedbench_replay: Option<usize>,
     speedbench_prompts: Option<Vec<(String, Vec<u32>)>>,
+    speedbench_session: Option<Vec<(String, Vec<u32>)>>,
     code_prompt_tokens: Option<Vec<u32>>,
     prose_prompt_tokens: Option<Vec<u32>>,
     concurrency: usize,
@@ -185,6 +188,7 @@ impl Args {
         let mut prefill_suite = false;
         let mut speedbench_replay: Option<usize> = None;
         let mut speedbench_prompts: Option<Vec<(String, Vec<u32>)>> = None;
+        let mut speedbench_session = None;
         let mut code_prompt_tokens: Option<Vec<u32>> = None;
         let mut prose_prompt_tokens: Option<Vec<u32>> = None;
         let mut concurrency: usize = 1;
@@ -243,6 +247,14 @@ impl Args {
                 "--eval-suite" => eval_suite = true,
                 "--speedbench-30" => speedbench_30 = true,
                 "--speedbench-eos" => speedbench_eos = true,
+                "--speedbench-session" => {
+                    check!(speedbench_session.is_none(), "supply only one --speedbench-session file");
+                    let file = next(&arg, &mut it)?;
+                    let raw = std::fs::read_to_string(&file)
+                        .map_err(|e| Error(format!("failed to read {arg} {file}: {e}")))?;
+                    speedbench_session = Some(parse_labeled_prompt_lines(&arg, &raw)?);
+                    speedbench_eos = true;
+                }
                 "--speedbench-replay" => speedbench_replay = Some(parse_num(&arg, &next(&arg, &mut it)?)?),
                 "--speedbench-prompts" | "--prefill-prompts" => {
                     check!(speedbench_prompts.is_none(), "supply only one labeled prompt file");
@@ -311,6 +323,7 @@ impl Args {
                          [--checks] [--no-engram] [--no-warm]"
                     );
                     eprintln!("--speedbench-eos includes the first EOS in each Quick answer (default 159 decode steps after prefill). The golden check stays fixed.");
+                    eprintln!("--speedbench-session PATH adds Quick probes, warmups, primes, EOS and sentinels. Engine timing only. Use tools/tp2_quick_session.py for PATH.");
                     std::process::exit(0);
                 }
                 other => return Err(Error(format!("unknown argument: {other}"))),
@@ -363,6 +376,17 @@ impl Args {
                 0
             }
         });
+        if let Some(extra) = &speedbench_session {
+            check!(
+                world_size == 2 && concurrency == 1 && speedbench_30 && speedbench_replay.is_none()
+                    && !eval_suite && !prefill_suite && decode_steps == 159 && warmup_rounds == 0
+                    && warmup_steps == 0 && warmup_prompts.is_none() && !speedbench_warm,
+                "--speedbench-session requires TP2 Quick at C=1 with 159 decode steps, no extra warmup or replay"
+            );
+            let prompts = speedbench_prompts.as_deref()
+                .ok_or_else(|| Error::new("--speedbench-session needs --speedbench-prompts"))?;
+            check!(session::valid_inputs(prompts, extra), "expected pinned Quick prompts and four labeled warmups");
+        }
         // Size max_rows cleanly up to 16384 for single-chunk batched 4K/8K/16K prefill (and 2x16K at 32K),
         // matching Knapcio's `max_prefill_chunk = 16384`, unless explicitly overridden via `--max-rows`.
         let max_rows = max_rows.unwrap_or_else(|| (prefill_len.min(16384) as u32).max(4096));
@@ -389,6 +413,7 @@ impl Args {
             prefill_suite,
             speedbench_replay,
             speedbench_prompts,
+            speedbench_session,
             code_prompt_tokens,
             prose_prompt_tokens,
             concurrency,
@@ -809,7 +834,9 @@ fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
     out
 }
 
+#[derive(Clone)]
 struct EvalCase {
+    role: session::Role,
     label: String,
     category: Option<String>,
     prompts: Vec<Vec<u32>>,
@@ -930,6 +957,7 @@ fn run() -> Result<()> {
             .into_iter()
             .enumerate()
             .map(|(i, (cat, toks))| EvalCase {
+                role: session::Role::Standard,
                 label: if args.prefill_suite { format!("pf_{cat}_{i:02}") } else { format!("sb30_{cat}_{i:02}") },
                 category: Some(cat),
                 prompts: vec![toks],
@@ -941,6 +969,7 @@ fn run() -> Result<()> {
             })
             .collect();
         cases.push(EvalCase {
+            role: session::Role::Standard,
             label: "golden_exact".to_string(),
             category: None,
             prompts: vec![GOLDEN_FRANCE_PROMPT.to_vec()],
@@ -950,7 +979,10 @@ fn run() -> Result<()> {
             verify_spec_vs_k0: true,
             verify_golden: args.verify_golden,
         });
-        cases
+        match &args.speedbench_session {
+            Some(extra) => session::expand(&cases, extra),
+            None => cases,
+        }
     } else if args.eval_suite {
         let code_p = args
             .code_prompt_tokens
@@ -962,6 +994,7 @@ fn run() -> Result<()> {
             .unwrap_or_else(|| prose_prompt(0, args.prefill_len));
         vec![
             EvalCase {
+                role: session::Role::Standard,
                 label: "code".to_string(),
                 category: Some("code".to_string()),
                 prompts: vec![code_p],
@@ -972,6 +1005,7 @@ fn run() -> Result<()> {
                 verify_golden: false,
             },
             EvalCase {
+                role: session::Role::Standard,
                 label: "prose".to_string(),
                 category: Some("prose".to_string()),
                 prompts: vec![prose_p],
@@ -982,6 +1016,7 @@ fn run() -> Result<()> {
                 verify_golden: false,
             },
             EvalCase {
+                role: session::Role::Standard,
                 label: "golden_exact".to_string(),
                 category: None,
                 prompts: vec![GOLDEN_FRANCE_PROMPT.to_vec()],
@@ -994,6 +1029,7 @@ fn run() -> Result<()> {
         ]
     } else {
         vec![EvalCase {
+            role: session::Role::Standard,
             label: args.preset.as_str().to_string(),
             category: None,
             prompts: (0..args.concurrency).map(|s| prompt_for_slot(&args, s)).collect(),
@@ -1338,6 +1374,7 @@ fn run() -> Result<()> {
     let mut sb30_all: Vec<f64> = Vec::new();
     let mut sb30_emitted = 0usize;
     let mut sb30_eos = 0usize;
+    let mut session_check = session::Check::default();
     // Size slabs for the full suite above. Keep the original corpus, slot resets and
     // residency history up to the selected prompt, then stop before scoring the suite.
     let eval_case_count = args.speedbench_replay.map_or(eval_cases.len(), |index| index + 1);
@@ -1346,10 +1383,11 @@ fn run() -> Result<()> {
         let mut spec_scores = replay::Scores::default();
         let mut spec_first_local = None;
         let mut replay_steps = Vec::new();
-        timing_case(&eval_case.label, if args.warmup_steps > 0 { "warmup" } else { "measure" });
+        let auxiliary = eval_case.role.auxiliary();
+        timing_case(&eval_case.label, if auxiliary || args.warmup_steps > 0 { "warmup" } else { "measure" });
         let case_concurrency = eval_case.prompts.len();
         let total_decode = args.warmup_steps + eval_case.decode_steps;
-        let length = length::Policy::for_case(args.speedbench_eos, eval_case.category.is_some());
+        let length = length::Policy::for_case(args.speedbench_eos, auxiliary || eval_case.category.is_some());
         let length_policy = length.label();
         let case_spec_k = eval_case.spec_k;
         let case_fixed_k = eval_case.fixed_k;
@@ -2341,8 +2379,16 @@ fn run() -> Result<()> {
 
     step_control.report(&eval_case.label);
     let gstats = mover.graph_stats().unwrap_or_default();
+    if args.speedbench_session.is_some() {
+        session_check.observe(eval_case.role, &slots[0].generated);
+    }
 
-    if args.rank == 0 {
+    if args.rank == 0 && auxiliary {
+        println!(
+            "TP2_QUICK_AUX name={} prompt={} limit={} count={} prefill_s={prefill_secs:.5} decode_s={decode_secs:.5} tokens={:?}",
+            eval_case.label, total_prefill_tokens, total_decode + 1, slots[0].generated.len(), slots[0].generated,
+        );
+    } else if args.rank == 0 {
         Proposals::report(&eval_case.label, &proposals);
         chains.report(&eval_case.label);
         let prefill_tok_s = total_prefill_tokens as f64 / prefill_secs.max(1e-9);
@@ -2517,7 +2563,16 @@ fn run() -> Result<()> {
     }
     }
 
-    if args.speedbench_30 && args.speedbench_replay.is_none() && args.rank == 0 {
+    if args.rank == 0 && args.speedbench_session.is_some() {
+        println!(
+            "TP2_QUICK_SESSION transport=engine prefix_cache=false checks={} primes={} measured={} sentinels={}",
+            if session_check.passed() { "PASS" } else { "FAIL" },
+            session_check.primes, session_check.measured, session_check.sentinels,
+        );
+    }
+    if args.speedbench_30 && args.speedbench_replay.is_none() && args.rank == 0
+        && (args.speedbench_session.is_none() || session_check.passed())
+    {
         let length_policy = length::Policy::for_case(args.speedbench_eos, true).label();
         let geomean_of = |xs: &[f64]| -> f64 {
             // Never silently exclude a prompt whose only output was prefill EOS.
@@ -2562,6 +2617,10 @@ fn run() -> Result<()> {
 
     let stop_ans = mover.obey(Order::Stop)?;
     check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
+    check!(
+        args.speedbench_session.is_none() || session_check.passed(),
+        "Quick session priming or sentinel mismatch, see TP2_QUICK_AUX"
+    );
     Ok(())
 }
 

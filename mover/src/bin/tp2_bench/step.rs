@@ -58,7 +58,7 @@ fn unpack(phase: Phase, both: &[u8]) -> Result<Vec<u32>> {
 
 /// Catch accidental skew between runs as well as peers. tp2_speedbench.py
 /// uses the same u32 little-endian length prefixes and token IDs.
-fn input_fnv64<'a, T: AsRef<[u32]>>(prompts: impl IntoIterator<Item = (&'a str, T)>) -> u64 {
+pub(super) fn input_fnv64<'a, T: AsRef<[u32]>>(prompts: impl IntoIterator<Item = (&'a str, T)>) -> u64 {
     let mut digest = 0xcbf2_9ce4_8422_2325_u64;
     let mut add = |bytes: &[u8]| {
         for &byte in bytes {
@@ -150,7 +150,11 @@ impl StepControl {
                     cases.iter().flat_map(|case| case.prompts.iter().map(move |tokens| (case.label.as_str(), tokens))),
                 ),
             };
-            let warmup = input_fnv64((0..args.warmup_rounds).map(|r| ("", warmup_prompt_for_round(args, r))));
+            let session = args.speedbench_session.is_some();
+            let warmup = match &args.speedbench_session {
+                Some(extra) => input_fnv64(extra.iter().map(|(label, ids)| (label.as_str(), ids))),
+                None => input_fnv64((0..args.warmup_rounds).map(|r| ("", warmup_prompt_for_round(args, r)))),
+            };
             let settings = [
                 ("roce", roce as u64),
                 ("preclamp", preclamp as u64),
@@ -186,6 +190,7 @@ impl StepControl {
                 ("prefill_suite", args.prefill_suite as u64),
                 ("speedbench_30", args.speedbench_30 as u64),
                 ("speedbench_eos", args.speedbench_eos as u64),
+                ("speedbench_session", session as u64),
                 ("eos_audit", eos_audit as u64),
                 ("eval_suite", args.eval_suite as u64),
                 ("verify_spec_vs_k0", cases.iter().any(|case| case.verify_spec_vs_k0) as u64),
@@ -221,7 +226,7 @@ impl StepControl {
             eprintln!(
                 "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} head_gpu_reduce={head_gpu_reduce} offload_embed={offload_embed} compact_scales={compact_scales} preclamp={preclamp} cap_order={calibrated} chain={} tree={} replay={:?} speedbench_eos={} \
                  neural_max_k={neural_max_k} stream_prices={stream_prices} prices_v019={prices_v019} c1_joint={joint} joint_cap={joint_cap} twins={twins} one_ag={one_ag} \
-                 shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
+                 shared_g16={shared_g16} g16_int8={g16_int8} dead_rows={} dead_rows_p_cold={:?} speedbench_session={session} warmup_fnv64={warmup:016x} input_fnv64={digest:016x}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay, args.speedbench_eos,
                 !args.no_dead_rows, args.dead_rows_p_cold
             );

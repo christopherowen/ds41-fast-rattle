@@ -44,6 +44,31 @@ class QuickReport(unittest.TestCase):
                       f"eos_prompts={int(bool(first and first[-1] == 1))}"])
         return lines
 
+    def test_quick_session_checks_request_order_prelude_prime_and_sentinels(self):
+        raw = self.eos_run()
+        lines = [raw[0] + " speedbench_session=true warmup_fnv64=32483392bbe67a0c input_fnv64=a7d3f35e2a20a0c5"]
+
+        def emit(name, size, n):
+            return f"TP2_QUICK_AUX name={name} prompt={size} limit={n} count={n} tokens={[2]*n}"
+
+        lines.extend(emit(name, size, n) for name, size, n in [
+            ("usage_probe", 42, 8), ("tools_probe", 2, 16), ("warm0", 42, 64),
+            ("warm1", 43, 64), ("warm2", 3403, 64), ("long", 8266, 1)])
+        for i in range(32):
+            lines.extend([emit(f"prime_{i:02}", 2, 1),
+                          raw[i + 1] if i < 30 else emit(f"sentinel_{i-30:02}", 2, 160)])
+        lines.extend(["TP2_QUICK_SESSION transport=engine prefix_cache=false checks=PASS primes=32 measured=30 sentinels=2",
+                      *raw[-2:]])
+        session = read_run(lines, self.cases)
+        with self.assertRaisesRegex(ValueError, "different Quick session"):
+            compare(session, read_run(raw, self.cases))
+        for i, field, replacement in [(0, "3248", "2248"), (6, "8266", "8200"), (7, "[2]", "[3]"),
+                                      (9, "prime_01", "prime_00"), (70, "2]", "3]"), (71, "PASS", "FAIL")]:
+            altered = lines.copy()
+            altered[i] = altered[i].replace(field, replacement)
+            with self.assertRaisesRegex(ValueError, "Quick session"):
+                read_run(altered, self.cases)
+
     def test_eos_counts_actual_decode_tokens_and_agrees_with_k0(self):
         for first in ([2, 2, 2, 1], [1], [2] * 159 + [1]):
             with self.subTest(length=len(first)):
