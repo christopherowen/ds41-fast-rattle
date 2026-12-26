@@ -462,6 +462,22 @@ impl Attention {
         }
     }
 
+    /// Allocates transient per-chunk `found`/`chosen` buffers matching `self`'s exact capacities (`16.06 MiB` @ 16K TP2).
+    pub(crate) fn new_layer_major_state(&self, device: &Device) -> Result<LayerMajorAttnState> {
+        Ok(LayerMajorAttnState {
+            found: device.zeros("d_lm_cqsp64_topk_phys", self.found.len())?,
+            chosen: device.zeros("d_lm_comp_topk_n", self.chosen.len())?,
+            holds: None,
+        })
+    }
+
+    /// `O(1)` pointer swap of `found`, `chosen`, and `holds` between Chunk 0 and Chunk 1 (`0` bytes copied).
+    pub(crate) fn swap_layer_major_state(&mut self, other: &mut LayerMajorAttnState) {
+        std::mem::swap(&mut self.found, &mut other.found);
+        std::mem::swap(&mut self.chosen, &mut other.chosen);
+        std::mem::swap(&mut self.holds, &mut other.holds);
+    }
+
     /// Compresses some rows of the pass for all layers from `TRIMS` on, whatever these go on with. This rank has its
     /// own ones in `input`: all, or a block if they are in blocks. `run_kv_source_write` of layer 20.
     #[allow(clippy::too_many_arguments)]
@@ -478,6 +494,14 @@ impl Attention {
         let input = which.start;
         self.compress_whole(on, layer, TRIMS, which, input, slots, pass, rows)
     }
+}
+
+/// Transient `found` + `chosen` + `holds` state (`16.06 MiB` at `16K` TP2) swapped in `O(1)` (`0 B` copy)
+/// between Chunk 0 and Chunk 1 across `L0..L19` under TP2 2×16K Layer-Major Prefill and freed at Layer 19 exit.
+pub(crate) struct LayerMajorAttnState {
+    found: Buffer<i32>,
+    chosen: Buffer<u32>,
+    holds: Option<Holds>,
 }
 
 /// The number of the last source up to a layer. The first layers have no compressed entries yet.

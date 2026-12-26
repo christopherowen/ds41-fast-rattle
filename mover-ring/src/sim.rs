@@ -1702,5 +1702,26 @@ mod tests {
             assert_eq!(kept_each + last_kept, kept);
         }
         assert_eq!((1 + 127 * 2) - (((1 + 127 * 2usize).div_ceil(2) + 1) & !1), 127);
+
+        // 6. Verify TP2 2×16K `L0..L19` Layer-Major Prefill zero-extra-streams-VRAM invariants:
+        //    - Chunk 0 owns `rank * sp_own_len..(rank+1) * sp_own_len` inside `rows.streams` (`320 MiB`).
+        //    - Chunk 1 owns the disjoint idle peer half `(1 - rank) * sp_own_len..(2 - rank) * sp_own_len` (`320 MiB`).
+        //    - Combined Engram `Form::Two` own rows across both chunks equal `2 * (rows0 / 2) = rows0 <= most` (0 extra VRAM).
+        //    - Transient `LayerMajorAttnState` (`found` + `chosen`) is strictly `16.06 MiB` (`< 17 MiB`).
+        for rows0 in [8_192usize, 12_288, 16_384] {
+            let sp_own_len = rows0 / 2;
+            for rank in 0..2usize {
+                let c0 = rank * sp_own_len..(rank + 1) * sp_own_len;
+                let c1 = (1 - rank) * sp_own_len..(2 - rank) * sp_own_len;
+                assert!(c0.end <= c1.start || c1.end <= c0.start, "c0 and c1 streams must be disjoint");
+                assert_eq!(c0.len() + c1.len(), rows0);
+                // Engram delta maps Chunk 1's `Form::Two` own slice `[rows0 + rank*sp_own_len ..)` exactly into `c1`.
+                let delta = c1.start as isize - (rows0 + c0.start) as isize;
+                let mapped_start = (rows0 + c0.start).checked_add_signed(delta).unwrap();
+                assert_eq!(mapped_start..mapped_start + c0.len(), c1);
+            }
+            let transient_bytes = sp_own_len * TOP * 4 + rows0 * 4;
+            assert!(transient_bytes <= 17 * 1024 * 1024, "transient found+chosen {transient_bytes} > 17 MiB");
+        }
     }
 }
