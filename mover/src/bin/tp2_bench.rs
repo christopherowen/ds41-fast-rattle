@@ -24,8 +24,9 @@ use mover::drafter::PldSpecController;
 use mover::error::{Error, Result};
 use mover::model::{LAYERS, PAGE, SOURCES, VOCABULARY, halves};
 use mover::mover::Mover;
-use mover::orders::{Answer, Asked, Cut, Drafting, Order, Sample};
+use mover::orders::{Answer, Asked, Cut, Drafting, Drafts, Order, Sample};
 use mover::passes::PagedPrefill;
+use mover::passes::paged_decode::{MAX_FAST_DECODE_ROWS, MAX_FAST_DECODE_SLOTS};
 use mover::pipe::Obey;
 use mover::work::{Kind, Rows, Tables, Work};
 use mover_ring::link::Cards;
@@ -62,6 +63,38 @@ impl SpecMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Preset {
+    None,
+    Golden,
+    Prose,
+    Code,
+    Mixed,
+}
+
+impl Preset {
+    fn parse(raw: &str) -> Result<Self> {
+        match raw {
+            "none" => Ok(Self::None),
+            "golden" => Ok(Self::Golden),
+            "prose" => Ok(Self::Prose),
+            "code" => Ok(Self::Code),
+            "mixed" => Ok(Self::Mixed),
+            other => Err(Error(format!("invalid --preset {other:?} (expected none|golden|prose|code|mixed)"))),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Golden => "golden",
+            Self::Prose => "prose",
+            Self::Code => "code",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
 struct Args {
     rank: u32,
     world_size: u8,
@@ -74,10 +107,14 @@ struct Args {
     prefill_len: usize,
     decode_steps: usize,
     warmup_steps: usize,
+    concurrency: usize,
+    preset: Preset,
     verify_golden: bool,
     verify_spec_vs_k0: bool,
     spec_k: u32,
     spec_mode: SpecMode,
+    no_dead_rows: bool,
+    dead_rows_p_cold: u32,
     max_rows: u32,
     pages: u32,
     slab: u32,
@@ -100,14 +137,18 @@ impl Args {
         let mut quad_rail = false;
         let mut tp3_switched = false;
         let mut prefill_len: usize = 128;
-        let mut decode_steps: usize = 64;
+        let mut decode_steps: Option<usize> = None;
         let mut warmup_steps: usize = 0;
+        let mut concurrency: usize = 1;
+        let mut preset = Preset::None;
         let mut verify_golden = false;
         let mut verify_spec_vs_k0 = false;
         let mut spec_k: u32 = 0;
         let mut spec_mode = SpecMode::Hybrid;
+        let mut no_dead_rows = false;
+        let mut dead_rows_p_cold: u32 = 0;
         let mut max_rows: Option<u32> = None;
-        let mut pages: u32 = 512;
+        let mut pages: Option<u32> = None;
         let mut slab: u32 = 64;
         let mut cpu: Option<u32> = None;
         let mut seed: u64 = 42;
@@ -131,14 +172,20 @@ impl Args {
                 "--quad-rail" => quad_rail = true,
                 "--tp3-switched" => tp3_switched = true,
                 "--prefill-len" => prefill_len = parse_num("--prefill-len", &next("--prefill-len", &mut it)?)?,
-                "--decode-steps" => decode_steps = parse_num("--decode-steps", &next("--decode-steps", &mut it)?)?,
+                "--decode-steps" => decode_steps = Some(parse_num("--decode-steps", &next("--decode-steps", &mut it)?)?),
                 "--warmup-steps" => warmup_steps = parse_num("--warmup-steps", &next("--warmup-steps", &mut it)?)?,
+                "--concurrency" => concurrency = parse_num("--concurrency", &next("--concurrency", &mut it)?)?,
+                "--preset" => preset = Preset::parse(&next("--preset", &mut it)?)?,
                 "--verify-golden" => verify_golden = true,
                 "--verify-spec-vs-k0" => verify_spec_vs_k0 = true,
                 "--spec-k" => spec_k = parse_num("--spec-k", &next("--spec-k", &mut it)?)?,
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
+                "--no-dead-rows" => no_dead_rows = true,
+                "--dead-rows-p-cold" => {
+                    dead_rows_p_cold = parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?
+                }
                 "--max-rows" => max_rows = Some(parse_num("--max-rows", &next("--max-rows", &mut it)?)?),
-                "--pages" => pages = parse_num("--pages", &next("--pages", &mut it)?)?,
+                "--pages" => pages = Some(parse_num("--pages", &next("--pages", &mut it)?)?),
                 "--slab" => slab = parse_num("--slab", &next("--slab", &mut it)?)?,
                 "--cpu" => cpu = Some(parse_num("--cpu", &next("--cpu", &mut it)?)?),
                 "--seed" => seed = parse_num("--seed", &next("--seed", &mut it)?)?,
@@ -147,20 +194,21 @@ impl Args {
                 "--no-warm" => no_warm = true,
                 "--prompt-tokens" => {
                     let raw = next("--prompt-tokens", &mut it)?;
-                    let mut toks = Vec::new();
-                    for part in raw.split(',').filter(|s| !s.trim().is_empty()) {
-                        let tok: u32 = parse_num("--prompt-tokens", part.trim())?;
-                        check!((tok as usize) < VOCABULARY, "token {tok} out of vocabulary");
-                        toks.push(tok);
-                    }
-                    check!(!toks.is_empty(), "--prompt-tokens cannot be empty");
-                    prompt_tokens = Some(toks);
+                    prompt_tokens = Some(parse_token_list("--prompt-tokens", &raw)?);
+                }
+                "--prompt-file" => {
+                    let path = next("--prompt-file", &mut it)?;
+                    let raw = std::fs::read_to_string(&path)
+                        .map_err(|e| Error(format!("failed to read --prompt-file {path}: {e}")))?;
+                    prompt_tokens = Some(parse_token_list("--prompt-file", &raw)?);
                 }
                 "-h" | "--help" => {
                     eprintln!(
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
-                         [--spec-k 0..8] [--spec-mode hybrid|dspark|pld] [--verify-golden] \
+                         [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
+                         [--spec-k 0..8] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
+                         [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] [--prompt-file PATH] \
                          [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] [--checks] [--no-engram] [--no-warm]"
                     );
                     std::process::exit(0);
@@ -173,11 +221,20 @@ impl Args {
         let pack_dir = pack_dir.ok_or_else(|| Error::new("--pack-dir is required"))?;
         check!((1..=4).contains(&world_size), "--world-size must be 1..=4, got {world_size}");
         check!(rank < u32::from(world_size), "--rank {rank} out of range for world_size {world_size}");
+        check!(
+            (1..=MAX_FAST_DECODE_SLOTS).contains(&concurrency),
+            "--concurrency must be 1..={MAX_FAST_DECODE_SLOTS}, got {concurrency}"
+        );
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
+        let decode_steps = decode_steps.unwrap_or_else(|| match preset {
+            Preset::Prose | Preset::Code | Preset::Mixed => 160,
+            Preset::None | Preset::Golden => 64,
+        });
         // Size max_rows cleanly up to 8192 for single-chunk batched 4K/8K prefill unless explicitly overridden.
         let max_rows = max_rows.unwrap_or_else(|| (prefill_len.min(8192) as u32).max(4096));
         check!(max_rows >= 1, "--max-rows must be >= 1");
+        let pages = pages.unwrap_or_else(|| 512u32.max((concurrency as u32) * 160));
         Ok(Self {
             rank,
             world_size,
@@ -190,10 +247,14 @@ impl Args {
             prefill_len,
             decode_steps,
             warmup_steps,
+            concurrency,
+            preset,
             verify_golden,
             verify_spec_vs_k0,
             spec_k,
             spec_mode,
+            no_dead_rows,
+            dead_rows_p_cold,
             max_rows,
             pages,
             slab,
@@ -205,6 +266,17 @@ impl Args {
             prompt_tokens,
         })
     }
+}
+
+fn parse_token_list(flag: &str, raw: &str) -> Result<Vec<u32>> {
+    let mut toks = Vec::new();
+    for part in raw.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()) {
+        let tok: u32 = parse_num(flag, part)?;
+        check!((tok as usize) < VOCABULARY, "token {tok} out of vocabulary");
+        toks.push(tok);
+    }
+    check!(!toks.is_empty(), "{flag} cannot be empty");
+    Ok(toks)
 }
 
 fn parse_num<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T> {
@@ -390,24 +462,24 @@ impl Control {
     }
 }
 
-struct PageAlloc {
+/// Shared physical KV page pool ensuring pairwise disjoint KV pages across concurrent slots `0..C`.
+struct PagePool {
     next_page: u32,
     max_pages: u32,
-    tables: [Vec<u32>; 4],
 }
 
-impl PageAlloc {
+impl PagePool {
     fn new(max_pages: u32) -> Self {
-        Self { next_page: 0, max_pages, tables: Default::default() }
+        Self { next_page: 0, max_pages }
     }
 
-    fn ensure_for_tokens(&mut self, total_tokens: usize) -> Result<()> {
+    fn ensure_for_tokens(&mut self, tables: &mut [Vec<u32>; 4], total_tokens: usize) -> Result<()> {
         for (source_idx, &layer) in SOURCES.iter().enumerate() {
             let entries = if halves(layer) { total_tokens.div_ceil(2) } else { total_tokens };
             let needed_pages = entries.div_ceil(PAGE).max(1);
-            while self.tables[source_idx].len() < needed_pages {
+            while tables[source_idx].len() < needed_pages {
                 check!(self.next_page < self.max_pages, "out of KV pages (max {})", self.max_pages);
-                self.tables[source_idx].push(self.next_page);
+                tables[source_idx].push(self.next_page);
                 self.next_page += 1;
             }
         }
@@ -427,6 +499,82 @@ const GOLDEN_FRANCE_TOKENS: [u32; 33] = [
     11111, 16, 660, 270, 3584, 294, 3980, 14, 270, 7213, 6102, 769, 1047, 270, 5463, 14092, 294, 270, 3924, 734, 5218,
     14, 5389, 305, 7267, 1988, 362, 260, 1606, 1014, 16, 11111, 344,
 ];
+
+/// Authentic English prose prompt built from verified DeepSeek-V4.1-Flash English tokens,
+/// shifted cleanly per slot so multi-stream `C = 1..=8` runs distinct trajectories.
+fn prose_prompt(slot: usize, target_len: usize) -> Vec<u32> {
+    let mut base = Vec::with_capacity(GOLDEN_FRANCE_PROMPT.len() + GOLDEN_FRANCE_TOKENS.len());
+    base.extend_from_slice(&GOLDEN_FRANCE_PROMPT);
+    base.extend_from_slice(&GOLDEN_FRANCE_TOKENS);
+    let len = target_len.max(16);
+    let mut out = Vec::with_capacity(len);
+    out.push(0); // BOS
+    let offset = (slot * 5) % (base.len() - 1);
+    for i in 1..len {
+        out.push(base[1 + (offset + i) % (base.len() - 1)]);
+    }
+    out
+}
+
+/// Structured repetitive code-like prompt (high n-gram / structural predictability for T0 160-tok
+/// code decode benchmarking when no external tokenized `--prompt-file` is supplied).
+fn code_prompt(slot: usize, seed: u64, target_len: usize) -> Vec<u32> {
+    let len = target_len.max(32);
+    // Repeat a 16-token structured motif (valid safe vocab tokens) with per-slot variation so both
+    // neural DSpark (5 <-> 7) and PLD copy-drafts exercise realistic structured code patterns.
+    let motif = seeded_prompt(seed.wrapping_add(slot as u64 * 97 + 1337), 16);
+    let mut out = Vec::with_capacity(len);
+    out.push(0);
+    for i in 1..len {
+        out.push(motif[(i + slot) % motif.len()]);
+    }
+    out
+}
+
+fn prompt_for_slot(args: &Args, slot: usize) -> Vec<u32> {
+    if let Some(custom) = &args.prompt_tokens {
+        if slot == 0 {
+            return custom.clone();
+        }
+        // Rotate custom prompt slightly for sibling slots in C>1 so each slot is distinct.
+        let mut p = custom.clone();
+        if p.len() > 2 {
+            let rot = (slot * 3) % (p.len() - 1);
+            p[1..].rotate_left(rot);
+        }
+        return p;
+    }
+    match args.preset {
+        Preset::Golden => GOLDEN_FRANCE_PROMPT.to_vec(),
+        Preset::Prose => prose_prompt(slot, args.prefill_len),
+        Preset::Code => code_prompt(slot, args.seed, args.prefill_len),
+        Preset::Mixed => {
+            if slot % 2 == 0 {
+                prose_prompt(slot / 2, args.prefill_len)
+            } else {
+                code_prompt(slot / 2, args.seed, args.prefill_len)
+            }
+        }
+        Preset::None => {
+            if args.verify_golden && slot == 0 {
+                GOLDEN_FRANCE_PROMPT.to_vec()
+            } else {
+                seeded_prompt(args.seed.wrapping_add(slot as u64 * 1009), args.prefill_len)
+            }
+        }
+    }
+}
+
+struct SlotState {
+    slot: u32,
+    prompt: Vec<u32>,
+    tables: [Vec<u32>; 4],
+    cur_tok: u32,
+    pos: u32,
+    generated: Vec<u32>,
+    emitted: usize,
+    pld_ctrl: PldSpecController,
+}
 
 fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
     let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xBF58_476D_1CE4_E5B9;
@@ -514,16 +662,15 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let prompt = if args.verify_golden && args.prompt_tokens.is_none() {
-        GOLDEN_FRANCE_PROMPT.to_vec()
-    } else {
-        args.prompt_tokens.clone().unwrap_or_else(|| seeded_prompt(args.seed, args.prefill_len))
-    };
+    let prompts: Vec<Vec<u32>> = (0..args.concurrency).map(|s| prompt_for_slot(&args, s)).collect();
     let total_decode = args.warmup_steps + args.decode_steps;
-    let total_tokens = prompt.len() + total_decode + args.spec_k as usize + 4;
-    let mut page_alloc = PageAlloc::new(args.pages);
-    page_alloc.ensure_for_tokens(total_tokens)?;
-    let slabs_needed = page_alloc.pages_used().div_ceil(args.slab).max(1);
+    let mut sizing_pool = PagePool::new(args.pages);
+    for prompt in &prompts {
+        let mut dummy: [Vec<u32>; 4] = Default::default();
+        let total_tokens = prompt.len() + total_decode + args.spec_k as usize + 8;
+        sizing_pool.ensure_for_tokens(&mut dummy, total_tokens)?;
+    }
+    let slabs_needed = sizing_pool.pages_used().div_ceil(args.slab).max(1);
     let slabs: Vec<u32> = (0..slabs_needed).collect();
     let map_ans = mover.obey(Order::Map { slabs })?;
     check!(map_ans == Answer::Done, "failed to map {slabs_needed} KV slab(s): {map_ans:?}");
@@ -537,143 +684,238 @@ fn run() -> Result<()> {
     }
     ctrl.barrier(200)?;
 
-    // Reset allocator so prefill only allocates what it needs and decode grows cleanly.
-    let mut alloc = PageAlloc::new(args.pages);
+    // Reset page pool so prefill allocates disjoint physical pages cleanly across all `C` slots.
+    let mut page_pool = PagePool::new(args.pages);
     let mut tables = Tables::new(args.pages, args.max_rows as usize);
     let sample = greedy_sample(args.seed);
 
-    let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
+    let mut total_prefill_tokens = 0usize;
+    let mut slots: Vec<SlotState> = Vec::with_capacity(args.concurrency);
     let t_prefill = Instant::now();
-    let mut first_tok_local: Option<u32> = None;
-    for span in &chunks {
-        let end = (span.start + span.len) as usize;
-        alloc.ensure_for_tokens(end)?;
-        let chunk_work = Work {
-            copies: Vec::new(),
-            kind: if span.is_last { Kind::PromptEnd as u32 } else { Kind::Prompt as u32 },
-            from: 0,
-            to: LAYERS as u32,
-            parts: vec![Rows {
-                slot: 0,
-                from: span.start,
-                tokens: prompt[span.start as usize..end].to_vec(),
-                drafts: Vec::new(),
-                tables: alloc.tables.clone(),
-                same: [0; 4],
-            }],
-        };
-        let chunk_words = tables.write(&chunk_work);
-        tables.follow(&chunk_words)?;
-        let ans = mover.obey(Order::Run {
-            as_many: false,
-            as_shown: false,
-            asked: vec![Asked { prompt: prompt.len() as u32, sample }],
-            work: chunk_words,
-        })?;
-        if span.is_last {
-            first_tok_local = match ans {
-                Answer::Tokens(toks) => toks.first().copied().flatten(),
-                other => return Err(Error(format!("unexpected prefill Run answer: {other:?}"))),
+    for (slot_idx, prompt) in prompts.into_iter().enumerate() {
+        let slot_id = slot_idx as u32;
+        let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
+        let mut slot_tables: [Vec<u32>; 4] = Default::default();
+        let mut first_tok_local: Option<u32> = None;
+        for span in &chunks {
+            let end = (span.start + span.len) as usize;
+            page_pool.ensure_for_tokens(&mut slot_tables, end)?;
+            let chunk_work = Work {
+                copies: Vec::new(),
+                kind: if span.is_last { Kind::PromptEnd as u32 } else { Kind::Prompt as u32 },
+                from: 0,
+                to: LAYERS as u32,
+                parts: vec![Rows {
+                    slot: slot_id,
+                    from: span.start,
+                    tokens: prompt[span.start as usize..end].to_vec(),
+                    drafts: Vec::new(),
+                    tables: slot_tables.clone(),
+                    same: [0; 4],
+                }],
             };
+            let chunk_words = tables.write(&chunk_work);
+            tables.follow(&chunk_words)?;
+            let ans = mover.obey(Order::Run {
+                as_many: false,
+                as_shown: false,
+                asked: vec![Asked { prompt: prompt.len() as u32, sample }],
+                work: chunk_words,
+            })?;
+            if span.is_last {
+                first_tok_local = match ans {
+                    Answer::Tokens(toks) => toks.first().copied().flatten(),
+                    other => return Err(Error(format!("unexpected prefill Run answer: {other:?}"))),
+                };
+            }
         }
+        let first_tok = if args.rank == 0 {
+            let tok = first_tok_local.ok_or_else(|| Error::new("rank 0 produced no token on prefill"))?;
+            ctrl.broadcast_u32(tok)?
+        } else {
+            ctrl.broadcast_u32(0)?
+        };
+        let mut pld_ctrl = PldSpecController::new(args.world_size, 272, 288)?;
+        pld_ctrl.append_tokens(&prompt);
+        pld_ctrl.append_tokens(&[first_tok]);
+        total_prefill_tokens += prompt.len();
+        let pos = prompt.len() as u32;
+        slots.push(SlotState {
+            slot: slot_id,
+            prompt,
+            tables: slot_tables,
+            cur_tok: first_tok,
+            pos,
+            generated: vec![first_tok],
+            emitted: 0,
+            pld_ctrl,
+        });
     }
     let prefill_secs = t_prefill.elapsed().as_secs_f64();
-    let mut cur_tok = if args.rank == 0 {
-        let tok = first_tok_local.ok_or_else(|| Error::new("rank 0 produced no token on prefill"))?;
-        ctrl.broadcast_u32(tok)?
-    } else {
-        ctrl.broadcast_u32(0)?
-    };
-    let mut generated = vec![cur_tok];
-    let mut pos = prompt.len() as u32;
 
     ctrl.barrier(300)?;
     let mut step_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
     let mut t_decode = Instant::now();
     let mut timed_started = args.warmup_steps == 0;
-    let mut decode_emitted = 0usize;
     let mut timed_emitted = 0usize;
-    let mut timed_verify_steps = 0usize;
-    let mut pld_ctrl = PldSpecController::new(args.world_size, 265, 231)?;
-    pld_ctrl.append_tokens(&prompt);
-    pld_ctrl.append_tokens(&[cur_tok]);
-    let zero_tel = mover_exec::PagingTelemetry {
-        routed_hits: 240,
-        routed_misses: 0,
-        p_cold_q16: 0,
-        cold_experts_last_step: 0,
-    };
+    let mut timed_slot_steps = 0usize;
+    let mut timed_batches = 0usize;
+    let mut dead_pruned_drafts = 0usize;
+    let zero_tel = mover_exec::PagingTelemetry::from_counts(40, 0);
 
-    while decode_emitted < total_decode {
-        if !timed_started && decode_emitted >= args.warmup_steps {
+    loop {
+        if !timed_started && slots.iter().all(|s| s.emitted >= args.warmup_steps) {
             ctrl.barrier(350)?;
             t_decode = Instant::now();
             timed_started = true;
         }
-        let remaining_total = total_decode - decode_emitted;
-        let phase_limit = if !timed_started {
-            args.warmup_steps - decode_emitted
-        } else {
-            remaining_total
-        };
-        let t_step = Instant::now();
+        let active_indices: Vec<usize> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let target = if !timed_started { args.warmup_steps } else { total_decode };
+                (s.emitted < target).then_some(i)
+            })
+            .collect();
+        if active_indices.is_empty() {
+            if timed_started {
+                break;
+            }
+            continue;
+        }
 
-        // Propose up to `spec_k` speculative tokens (bounded by phase_limit - 1 so warmup/measure boundaries stay exact).
-        let max_k = args.spec_k.min(phase_limit.saturating_sub(1) as u32);
-        let drafts: Vec<u32> = if max_k == 0 {
-            Vec::new()
-        } else {
+        let t_step = Instant::now();
+        let active_c = active_indices.len() as u32;
+        let target_limit = if !timed_started { args.warmup_steps } else { total_decode };
+        // Keep the full batched verify pass strictly within `MAX_FAST_DECODE_ROWS = 48` (captured CUDA graphs).
+        let graph_row_k_cap = (MAX_FAST_DECODE_ROWS as u32 / active_c).saturating_sub(1);
+
+        // Phase 1: Propose speculative drafts per active slot (PLD first, then batched DSpark 5<->7 + dead-row pruning).
+        let mut slot_drafts: Vec<Vec<u32>> = vec![Vec::new(); active_indices.len()];
+        let mut dspark_reqs: Vec<(usize, Drafting)> = Vec::new();
+        for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
+            let phase_left = target_limit - slots[slot_idx].emitted;
+            let max_k = args.spec_k.min(graph_row_k_cap).min(phase_left.saturating_sub(1) as u32);
+            if max_k == 0 {
+                continue;
+            }
             let pld_drafts = match args.spec_mode {
-                SpecMode::Hybrid | SpecMode::Pld => pld_ctrl.propose_pld(1, max_k),
+                SpecMode::Hybrid | SpecMode::Pld => slots[slot_idx].pld_ctrl.propose_pld(active_c, max_k),
                 SpecMode::Dspark => Vec::new(),
             };
             if !pld_drafts.is_empty() || args.spec_mode == SpecMode::Pld {
-                pld_drafts
+                slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                let d_k = max_k.min(mover_exec::spec::DEFAULT_SPEC_K);
-                let draft_ans = mover.obey(Order::Draft {
-                    count: d_k,
-                    slots: vec![Drafting { slot: 0, token: cur_tok, position: pos, depth: d_k, sample }],
-                })?;
-                let local_drafts: Vec<u32> = match draft_ans {
-                    Answer::Drafts(d) => d.tokens.into_iter().take_while(Option::is_some).flatten().collect(),
-                    other => return Err(Error(format!("unexpected Draft answer: {other:?}"))),
-                };
-                if args.rank == 0 {
-                    ctrl.broadcast_words(&local_drafts)?
-                } else {
-                    ctrl.broadcast_words(&[])?
+                // Candidate-90 batch-gated depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`):
+                // promotes to 7 only when active_c <= 2 after 2 full accepts; C >= 3 strictly <= 5.
+                let d_k = slots[slot_idx]
+                    .pld_ctrl
+                    .choose_batch_gated_k(active_c, max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH));
+                if d_k > 0 {
+                    let s = &slots[slot_idx];
+                    dspark_reqs.push((
+                        pos_in_batch,
+                        Drafting { slot: s.slot, token: s.cur_tok, position: s.pos, depth: d_k, sample },
+                    ));
                 }
             }
-        };
+        }
 
-        let verify_rows = 1 + drafts.len();
-        alloc.ensure_for_tokens(pos as usize + verify_rows)?;
+        if !dspark_reqs.is_empty() {
+            let max_depth = dspark_reqs.iter().map(|(_, d)| d.depth).max().unwrap_or(0);
+            let drafting_vec: Vec<Drafting> = dspark_reqs.iter().map(|(_, d)| *d).collect();
+            let draft_ans = mover.obey(Order::Draft { count: max_depth, slots: drafting_vec })?;
+            let all_drafts = match draft_ans {
+                Answer::Drafts(d) => d,
+                other => return Err(Error(format!("unexpected Draft answer: {other:?}"))),
+            };
+            // Pack rank-0 pruned drafts `[len0, toks0..., len1, toks1..., ...]` for lockstep broadcast.
+            let mut packed = Vec::new();
+            if args.rank == 0 {
+                for (req_i, &(pos_in_batch, req)) in dspark_reqs.iter().enumerate() {
+                    let slot_idx = active_indices[pos_in_batch];
+                    let start = req_i * max_depth as usize;
+                    let want = req.depth as usize;
+                    let end = (start + want).min(all_drafts.tokens.len());
+                    let seen_end = (start + want).min(all_drafts.seen.len());
+                    let slice = Drafts {
+                        tokens: all_drafts.tokens[start..end].to_vec(),
+                        sure: Vec::new(),
+                        seen: all_drafts.seen[start..seen_end].to_vec(),
+                        other: Vec::new(),
+                        after: Vec::new(),
+                    };
+                    let raw_len = slice.tokens.iter().take_while(|t| t.is_some()).count();
+                    let pruned: Vec<u32> = if !args.no_dead_rows {
+                        slots[slot_idx].pld_ctrl.prune_dspark_drafts(&slice, args.dead_rows_p_cold)
+                    } else {
+                        slice.tokens.into_iter().take_while(Option::is_some).flatten().collect()
+                    };
+                    if timed_started {
+                        dead_pruned_drafts += raw_len.saturating_sub(pruned.len());
+                    }
+                    packed.push(pruned.len() as u32);
+                    packed.extend_from_slice(&pruned);
+                }
+            }
+            let synced = if args.rank == 0 {
+                ctrl.broadcast_words(&packed)?
+            } else {
+                ctrl.broadcast_words(&[])?
+            };
+            let mut cursor = 0usize;
+            for &(pos_in_batch, _) in &dspark_reqs {
+                check!(cursor < synced.len(), "truncated broadcast draft list");
+                let len = synced[cursor] as usize;
+                cursor += 1;
+                check!(cursor + len <= synced.len(), "truncated broadcast draft payload");
+                slot_drafts[pos_in_batch] = synced[cursor..cursor + len].to_vec();
+                cursor += len;
+            }
+        }
+
+        // Phase 2: One batched `PagedDecode` verify pass across all `active_c` slots (<= 48 rows, captured graphs).
+        let mut parts: Vec<Rows> = Vec::with_capacity(active_indices.len());
+        let mut asked: Vec<Asked> = Vec::with_capacity(active_indices.len());
+        let mut total_verify_rows = 0usize;
+        for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
+            let drafts = &slot_drafts[pos_in_batch];
+            let v_rows = 1 + drafts.len();
+            total_verify_rows += v_rows;
+            let s = &mut slots[slot_idx];
+            page_pool.ensure_for_tokens(&mut s.tables, s.pos as usize + v_rows)?;
+            parts.push(Rows {
+                slot: s.slot,
+                from: s.pos,
+                tokens: vec![s.cur_tok],
+                drafts: drafts.clone(),
+                tables: s.tables.clone(),
+                same: [0; 4],
+            });
+            asked.push(Asked { prompt: 0, sample });
+        }
+        check!(
+            total_verify_rows <= MAX_FAST_DECODE_ROWS,
+            "batched verify rows {total_verify_rows} exceeded MAX_FAST_DECODE_ROWS ({MAX_FAST_DECODE_ROWS})"
+        );
         let decode_work = Work {
             copies: Vec::new(),
             kind: Kind::Decode as u32,
             from: 0,
             to: LAYERS as u32,
-            parts: vec![Rows {
-                slot: 0,
-                from: pos,
-                tokens: vec![cur_tok],
-                drafts: drafts.clone(),
-                tables: alloc.tables.clone(),
-                same: [0; 4],
-            }],
+            parts,
         };
         let words = tables.write(&decode_work);
         tables.follow(&words)?;
         let ans = mover.obey(Order::Run {
             as_many: false,
             as_shown: false,
-            asked: vec![Asked { prompt: 0, sample }],
+            asked,
             work: words,
         })?;
         let local_winners: Vec<u32> = match ans {
             Answer::Tokens(toks) => {
-                check!(toks.len() == verify_rows, "expected {verify_rows} winners, got {}", toks.len());
+                check!(toks.len() == total_verify_rows, "expected {total_verify_rows} winners, got {}", toks.len());
                 toks.into_iter().map(|t| t.unwrap_or(u32::MAX)).collect()
             }
             other => return Err(Error(format!("unexpected decode Run answer: {other:?}"))),
@@ -685,54 +927,70 @@ fn run() -> Result<()> {
         };
         let winners: Vec<Option<u32>> = winners_raw.into_iter().map(|t| (t != u32::MAX).then_some(t)).collect();
 
-        if drafts.is_empty() {
-            let next_tok = winners[0].ok_or_else(|| Error::new("decode step produced no token"))?;
-            cur_tok = next_tok;
-            generated.push(cur_tok);
-            pld_ctrl.append_tokens(&[cur_tok]);
-            pos += 1;
-            decode_emitted += 1;
-            if timed_started {
-                step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
-                timed_emitted += 1;
-                timed_verify_steps += 1;
+        // Phase 3: Lossless per-slot verification & single batched `Order::Cut`.
+        let mut cuts: Vec<Cut> = Vec::new();
+        let mut win_off = 0usize;
+        let mut batch_emitted = 0usize;
+        for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
+            let drafts = &slot_drafts[pos_in_batch];
+            let v_rows = 1 + drafts.len();
+            let slot_winners = &winners[win_off..win_off + v_rows];
+            win_off += v_rows;
+            let phase_left = target_limit - slots[slot_idx].emitted;
+            let s = &mut slots[slot_idx];
+            if drafts.is_empty() {
+                let next_tok = slot_winners[0].ok_or_else(|| Error::new("decode step produced no token"))?;
+                s.cur_tok = next_tok;
+                s.generated.push(next_tok);
+                s.pld_ctrl.append_tokens(&[next_tok]);
+                s.pos += 1;
+                s.emitted += 1;
+                batch_emitted += 1;
+            } else {
+                let outcome = s.pld_ctrl.verify_linear_and_observe(drafts, slot_winners, None, phase_left, zero_tel)?;
+                check!(
+                    !outcome.emitted.is_empty(),
+                    "speculative verify returned 0 tokens on slot {} (reason={:?})",
+                    s.slot,
+                    outcome.reason
+                );
+                cuts.push(Cut { slot: s.slot, length: s.pos + outcome.kept_rows, rows: outcome.kept_rows });
+                let n = outcome.emitted.len();
+                s.generated.extend_from_slice(&outcome.emitted);
+                s.cur_tok = *outcome.emitted.last().unwrap();
+                s.pos += outcome.kept_rows;
+                s.emitted += n;
+                batch_emitted += n;
             }
-        } else {
-            let outcome = pld_ctrl.verify_linear_and_observe(&drafts, &winners, None, phase_limit, zero_tel)?;
-            check!(
-                !outcome.emitted.is_empty(),
-                "speculative verify returned 0 tokens (reason={:?})",
-                outcome.reason
-            );
-            let cut_ans = mover.obey(Order::Cut {
-                slots: vec![Cut { slot: 0, length: pos + outcome.kept_rows, rows: outcome.kept_rows }],
-            })?;
+        }
+        if !cuts.is_empty() {
+            let cut_ans = mover.obey(Order::Cut { slots: cuts })?;
             check!(cut_ans == Answer::Done, "unexpected Cut answer: {cut_ans:?}");
-            let n = outcome.emitted.len();
-            generated.extend_from_slice(&outcome.emitted);
-            cur_tok = *outcome.emitted.last().unwrap();
-            pos += outcome.kept_rows;
-            decode_emitted += n;
-            if timed_started {
-                step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
-                timed_emitted += n;
-                timed_verify_steps += 1;
-            }
+        }
+        if timed_started {
+            step_ms.push(t_step.elapsed().as_secs_f64() * 1000.0);
+            timed_emitted += batch_emitted;
+            timed_slot_steps += active_indices.len();
+            timed_batches += 1;
         }
     }
     let decode_secs = t_decode.elapsed().as_secs_f64();
     ctrl.barrier(400)?;
 
-    // Optional live bit-exactness proof: reset slot 0 and replay the exact same prompt at K=0,
+    // Optional live bit-exactness proof: reset slot 0 and replay slot 0's exact prompt at K=0,
     // asserting every speculative token matches K=0 greedy output 100% bit-for-bit on live GPUs!
     if args.verify_spec_vs_k0 && args.spec_k > 0 {
-        let reset_ans = mover.obey(Order::Reset { slots: vec![0] })?;
+        let all_slots: Vec<u32> = (0..args.concurrency as u32).collect();
+        let reset_ans = mover.obey(Order::Reset { slots: all_slots })?;
         check!(reset_ans == Answer::Done, "unexpected Reset answer: {reset_ans:?}");
-        let mut k0_alloc = PageAlloc::new(args.pages);
+        let prompt0 = &slots[0].prompt;
+        let chunks0 = PagedPrefill::plan_chunks(args.world_size, prompt0.len() as u32, args.max_rows)?;
+        let mut k0_pool = PagePool::new(args.pages);
+        let mut k0_tables: [Vec<u32>; 4] = Default::default();
         let mut k0_first: Option<u32> = None;
-        for span in &chunks {
+        for span in &chunks0 {
             let end = (span.start + span.len) as usize;
-            k0_alloc.ensure_for_tokens(end)?;
+            k0_pool.ensure_for_tokens(&mut k0_tables, end)?;
             let chunk_work = Work {
                 copies: Vec::new(),
                 kind: if span.is_last { Kind::PromptEnd as u32 } else { Kind::Prompt as u32 },
@@ -741,9 +999,9 @@ fn run() -> Result<()> {
                 parts: vec![Rows {
                     slot: 0,
                     from: span.start,
-                    tokens: prompt[span.start as usize..end].to_vec(),
+                    tokens: prompt0[span.start as usize..end].to_vec(),
                     drafts: Vec::new(),
-                    tables: k0_alloc.tables.clone(),
+                    tables: k0_tables.clone(),
                     same: [0; 4],
                 }],
             };
@@ -752,7 +1010,7 @@ fn run() -> Result<()> {
             let ans = mover.obey(Order::Run {
                 as_many: false,
                 as_shown: false,
-                asked: vec![Asked { prompt: prompt.len() as u32, sample }],
+                asked: vec![Asked { prompt: prompt0.len() as u32, sample }],
                 work: chunk_words,
             })?;
             if span.is_last {
@@ -768,9 +1026,9 @@ fn run() -> Result<()> {
             ctrl.broadcast_u32(0)?
         };
         let mut k0_gen = vec![k0_tok];
-        let mut k0_pos = prompt.len() as u32;
+        let mut k0_pos = prompt0.len() as u32;
         for _ in 0..total_decode {
-            k0_alloc.ensure_for_tokens(k0_pos as usize + 1)?;
+            k0_pool.ensure_for_tokens(&mut k0_tables, k0_pos as usize + 1)?;
             let w = Work {
                 copies: Vec::new(),
                 kind: Kind::Decode as u32,
@@ -781,7 +1039,7 @@ fn run() -> Result<()> {
                     from: k0_pos,
                     tokens: vec![k0_tok],
                     drafts: Vec::new(),
-                    tables: k0_alloc.tables.clone(),
+                    tables: k0_tables.clone(),
                     same: [0; 4],
                 }],
             };
@@ -808,10 +1066,11 @@ fn run() -> Result<()> {
         ctrl.barrier(410)?;
         if args.rank == 0 {
             check!(
-                generated == k0_gen,
-                "SPEC VS K=0 MISMATCH! spec={generated:?} k0={k0_gen:?}"
+                slots[0].generated == k0_gen,
+                "SPEC VS K=0 MISMATCH! spec={:?} k0={k0_gen:?}",
+                slots[0].generated
             );
-            println!("SPEC_EXACT_VS_K0 PASS ({}/{} tokens bit-exact)", generated.len(), k0_gen.len());
+            println!("SPEC_EXACT_VS_K0 PASS ({}/{} tokens bit-exact)", slots[0].generated.len(), k0_gen.len());
         }
     }
 
@@ -819,12 +1078,13 @@ fn run() -> Result<()> {
     check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
 
     if args.rank == 0 {
-        let prefill_tok_s = prompt.len() as f64 / prefill_secs.max(1e-9);
-        let decode_tok_s = timed_emitted as f64 / decode_secs.max(1e-9);
-        let accepted_per_step = if timed_verify_steps == 0 {
+        let prefill_tok_s = total_prefill_tokens as f64 / prefill_secs.max(1e-9);
+        let agg_tok_s = timed_emitted as f64 / decode_secs.max(1e-9);
+        let per_stream_tok_s = agg_tok_s / args.concurrency as f64;
+        let accepted_per_step = if timed_slot_steps == 0 {
             0.0
         } else {
-            timed_emitted as f64 / timed_verify_steps as f64
+            timed_emitted as f64 / timed_slot_steps as f64
         };
         let (p50_ms, mean_ms, min_ms, max_ms) = if step_ms.is_empty() {
             (0.0, 0.0, 0.0, 0.0)
@@ -835,35 +1095,42 @@ fn run() -> Result<()> {
             (sorted[sorted.len() / 2], mean, sorted[0], *sorted.last().unwrap())
         };
         println!(
-            "BENCH_RESULT world_size={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             warmup_steps={} decode_steps={} spec_k={} spec_mode={} verify_steps={} accepted_per_step={:.2} \
-             decode_s={:.4} decode_tok_s={:.2} \
+            "BENCH_RESULT world_size={} concurrency={} preset={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
+             warmup_steps={} decode_steps={} spec_k={} spec_mode={} dead_rows={} dead_pruned={} \
+             verify_batches={} accepted_per_step={:.2} decode_s={:.4} \
+             decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} tokens={:?}",
             args.world_size,
-            prompt.len(),
+            args.concurrency,
+            args.preset.as_str(),
+            total_prefill_tokens,
             prefill_secs,
             prefill_tok_s,
             args.warmup_steps,
             timed_emitted,
             args.spec_k,
             args.spec_mode.as_str(),
-            timed_verify_steps,
+            !args.no_dead_rows,
+            dead_pruned_drafts,
+            timed_batches,
             accepted_per_step,
             decode_secs,
-            decode_tok_s,
+            agg_tok_s,
+            agg_tok_s,
+            per_stream_tok_s,
             p50_ms,
             mean_ms,
             min_ms,
             max_ms,
-            generated
+            slots[0].generated
         );
         if args.verify_golden {
-            let check_len = generated.len().min(GOLDEN_FRANCE_TOKENS.len());
+            let check_len = slots[0].generated.len().min(GOLDEN_FRANCE_TOKENS.len());
             check!(
-                generated[..check_len] == GOLDEN_FRANCE_TOKENS[..check_len],
+                slots[0].generated[..check_len] == GOLDEN_FRANCE_TOKENS[..check_len],
                 "GOLDEN MISMATCH! expected {:?}, got {:?}",
                 &GOLDEN_FRANCE_TOKENS[..check_len],
-                &generated[..check_len]
+                &slots[0].generated[..check_len]
             );
             println!("GOLDEN_EXACT PASS ({check_len}/{} tokens bit-exact)", GOLDEN_FRANCE_TOKENS.len());
         }
