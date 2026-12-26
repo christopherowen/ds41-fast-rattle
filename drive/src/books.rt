@@ -952,14 +952,16 @@ impl Books {
         Some(masks)
     }
 
-    /// The order for a pass with some of these parts and all of these branches, and what the mover has after it. If the mover wouldn't take it, or hasn't
-    /// just the masks that it needs, no order goes out. Then nobody gets the books back, which say what the other ranks have.
+    /// The order for a pass with some of these parts and all of these branches, and what the mover has after it. If the mover
+    /// wouldn't take it, or hasn't just the masks that it needs, no order goes out. Then nobody gets the books back, which say
+    /// what the other ranks have. With branches it is a pass through all layers: the mover takes no other.
     #[total]
     pub fn pass(
         self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], forks: &[Fork], stage: Stage,
         shown: Shown,
     ) -> Option<(Books, Stage, Shown, Order)>
         requires idle { Idle engine.now forks.now }
+        requires whole { forks.now ≢ [] → (span.now.from ≡ 0) × (span.now.to ≡ 40) }
         requires size { engine.now.memory.count ≡ self.settings.slots }
         requires knows { Follows self.others engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }

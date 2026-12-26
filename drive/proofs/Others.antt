@@ -18,6 +18,7 @@ from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs.Matches use Matches
 from Rattle.lead.types use Others
+from Rattle.orders.types use How
 from Rattle.pool.specs.Slots use Backed
 from Rattle.serve.specs use backing_of, job_of
 from Rattle.serve.types use Engine, Job
@@ -149,3 +150,12 @@ impl-Drive-new-invariant_of-result it =
           (subst (Settled (Matches books.pasts inner) it.new-stage.result)
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
     }
+
+pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal
+books-impl-Books-pass-returns-2-clause-given it sent is =
+    let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
+    let words = it.in_ok-words.field-0 in
+    elim it.if-len-eq0.branch [
+      | inl way ↦ inr (how, it.in_ok-asked.field-0, words, it.in_ok-work.field-0, grind_qf, grind_qf, grind_qf)
+      | inr way ↦ inr (how, way.borrow-ask_alike.new, words, way.borrow-add_branches.new, grind_qf, grind_qf, grind_qf)
+    ]

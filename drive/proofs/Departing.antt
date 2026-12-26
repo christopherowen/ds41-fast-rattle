@@ -8,7 +8,7 @@ from Rattle.drive.crate.proofs.Sent use flies-so
 from Rattle.drive.crate.proofs.Split use only-one
 from Rattle.drive.crate.proofs.Stepping use begins-ran, no-map-ahead
 from Rattle.drive.specs.Branches use said_of
-from Rattle.drive.specs.Steps use engine_in
+from Rattle.drive.specs.Steps use Forks_so, engine_in
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned
 from Rattle.stage.specs use used
@@ -32,7 +32,8 @@ depart-say-requires-clause-steps it =
     let order : it.branch_off-order.result ≡ Order.Fork part.slot part.from (said_of forks) =
       it.branch_off-order.ensures.value
         ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value in
-    (empty, record {
+    let fork_waits : Forks_so it.args.stage (some it.branch_off-order.result) it.args.books.pasts it.args.run it.new-flight.result forks =
+      record {
       first = world; start = it.args.stage; part = part; agrees = agrees;
       begins = record {
         planned = subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned; right = right;
@@ -41,7 +42,8 @@ depart-say-requires-clause-steps it =
       has_some = λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none));
       flies = (it.shapes_of-shapes.result, flies);
       waits = inl (ap some order, refl);
-    })
+    } in
+    (empty, fork_waits)
 
 pub depart-say-in-Some-requires-clause-steps : goal.depart-say-in-Some-requires-clause-steps-goal
 depart-say-in-Some-requires-clause-steps it =
