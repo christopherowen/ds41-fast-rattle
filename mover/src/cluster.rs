@@ -151,6 +151,14 @@ impl Cluster {
         matches!(*self.stage.borrow(), Stage::Alone)
     }
 
+    /// Stamps `Control.world` with this cluster's active world size (`2`, `3`, or `4`) without host sync.
+    pub(super) fn ensure_control_world(&self) {
+        let want = self.topology.world.as_u32();
+        if self.slab.control().ranks.load(std::sync::atomic::Ordering::Relaxed) != want {
+            self.slab.control().ranks.store(want, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     /// Fails unless the ranks are connected and nothing went wrong. All launches begin with this.
     /// `ring_host_load_acquire_u32(&control->fault)`.
     fn goes(&self) -> Result<()> {
@@ -362,6 +370,30 @@ impl Ring for Cluster {
         Ok(true)
     }
 
+    fn sum_placed_and_norm_tp2(
+        &self,
+        on: &Stream,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<bool> {
+        let count = residual.len();
+        let rows = count / HIDDEN;
+        if self.topology.world != WorldSize::Tp2
+            || rows == 0
+            || rows > 8
+            || !count.is_multiple_of(HIDDEN)
+            || gamma.len() != HIDDEN
+            || normed.len() != count
+        {
+            return Ok(false);
+        }
+        self.together(|| self.take_sum_residual_rmsnorm_tp2(on, residual, gamma, normed, epsilon, meanwhile))?;
+        Ok(true)
+    }
+
     fn sum_placed(
         &self, on: &Stream, values: &mut Write<'_, f32>, halves: bool, meanwhile: Meanwhile<'_>,
     ) -> Result<()> {
@@ -401,6 +433,7 @@ impl Ring for Cluster {
 
     fn sum_and_mix(&self, on: &Stream, sent: Sent, rows: Mixing<'_>) -> Result<()> {
         self.together(|| {
+            self.ensure_control_world();
             let count = rows.scale.len();
             self.wait_for_rows(on, count, sent)?;
             self.mix(on, sent, rows)?;

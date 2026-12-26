@@ -179,12 +179,18 @@ impl PagedDecode {
                             rows.start_few(on, &layer.attention_mix, m)?;
                         }
                         let sent = attention.run_few_for_world(on, *half, weights, slots, pass, rows)?;
-                        // `run_few_for_world` launched `rows.share_beside(..., Half::Attention, ...)` which
-                        // calls `project(..., balances: true)` so the last block already Sinkhorn-balances
-                        // into `shares`/`crossed`/`next_weighed` (matching `layers/mod.rs::run_few`);
-                        // `rows.sum` waits on `mixed[Attention]` before `rows.go_on`.
-                        rows.sum(on, Half::Attention, m, sent)?;
-                        rows.go_on(on, &layer.forward_mix, m, true)?;
+                        // `run_few_for_world` placed `wo_b` directly into the RDMA TX slab (`Sent::Placed`) and
+                        // launched `rows.share_beside(..., Half::Attention, ...)` recording `mixed[Attention]`.
+                        // On multi-rank (`W in {2, 3, 4}`), fuse wait + canonical rank sum + 4-stream mHC + RMSNorm +
+                        // NVFP4 quantize via `rows.sum_and_go_on` (PDL `end_after_wait` for M=1, 10-CTA/row
+                        // `end_floats_in_10_early`/`end_quarters_in_10_early` for M=2..=12), skipping 40 full-hidden
+                        // HBM round-trips and 40 kernel launches/step.
+                        if world_size > 1 {
+                            rows.sum_and_go_on(on, &layer.forward_mix, Half::Attention, m, sent)?;
+                        } else {
+                            rows.sum(on, Half::Attention, m, sent)?;
+                            rows.go_on(on, &layer.forward_mix, m, true)?;
+                        }
                         rows.share_beside(on, &layer.forward_mix, Half::Forward, false, m)?;
                     }
                     resident.run_layer(on, *half, pass.images(), rows, all_resident_hit)?;
@@ -546,10 +552,10 @@ impl PagedSpecRunner {
     }
 }
 
-/// Attempts `@tp-collective`'s fused single-CTA TP2 PDL `wait_and_add_residual_rmsnorm_tp2`
-/// (`Ring::sum_and_norm_tp2`) when `count == 1 && world_size == 2`.
+/// Attempts `@tp-collective`'s fused TP2 PDL `wait_and_add_residual_rmsnorm_tp2[_rows]`
+/// (`Ring::sum_and_norm_tp2`) across `M = 1..=8` speculative decode rows when `world_size == 2`.
 /// Returns `Ok(true)` if the fused collective+residual+RMSNorm executed, or `Ok(false)` so the
-/// caller falls back cleanly to unfused `ring.sum` + norm on `count > 1` or non-TP2 worlds.
+/// caller falls back cleanly to unfused `ring.sum` + norm on `count > 8` or non-TP2 worlds.
 pub fn try_fused_tp2_collective_norm(
     on: On<'_>,
     count: usize,
@@ -558,10 +564,25 @@ pub fn try_fused_tp2_collective_norm(
     gamma: &Read<'_, u16>,
     normed: &mut Write<'_, u16>,
 ) -> Result<bool> {
-    if count != 1 || on.ring.world_size() != 2 {
+    if !(1..=8).contains(&count) || on.ring.world_size() != 2 {
         return Ok(false);
     }
     on.ring.sum_and_norm_tp2(on.stream, values, residual, gamma, normed, EPSILON, None)
+}
+
+/// Zero-copy direct-MR (`Sent::Placed { halves: false }`) variant of `try_fused_tp2_collective_norm`:
+/// skips TX staging (`send_floats_*`) when the producing kernel already placed outputs in the ring TX slab.
+pub fn try_fused_tp2_placed_collective_norm(
+    on: On<'_>,
+    count: usize,
+    residual: &mut Write<'_, f32>,
+    gamma: &Read<'_, u16>,
+    normed: &mut Write<'_, u16>,
+) -> Result<bool> {
+    if !(1..=8).contains(&count) || on.ring.world_size() != 2 {
+        return Ok(false);
+    }
+    on.ring.sum_placed_and_norm_tp2(on.stream, residual, gamma, normed, EPSILON, None)
 }
 
 /// Final layer norm + G16 LM head selection + candidate packing for `PagedDecode`.

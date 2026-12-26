@@ -10,7 +10,7 @@
 
 use ds41_ring::arrive::{fetch, wait_for_bytes, wait_for_wave};
 use crate::next::{most_of, normed, weights_of};
-use ds41_ring::state::{Control, Hints, STRIPE, Slab, State, Wait, sleep};
+use ds41_ring::state::{Control, Hints, STRIPE, Slab, State, Wait, part_base_world, sleep, world_ranks};
 use crate::single::{STREAM, add_warp, four_streams, inverse, put_streams, step};
 use ds41_ring::span::{Span, Word, pick};
 use crate::tools::{
@@ -48,15 +48,84 @@ trait Arrived: Copy {
     fn eight(self, row: usize, at: usize) -> [u32; 4];
 }
 
+/// Unpacks `(raw_way, world)` from `way` (`way | (world << 8)`, with `0` defaulting to `4` for TP4).
+#[inline(always)]
+fn unpack_way(way: u32) -> (u32, u32) {
+    let raw = way & 0xff;
+    let w = way >> 8;
+    (raw, if w == 0 { 4 } else { world_ranks(w) })
+}
+
 /// The parts of the ranks in the last collective, with this rank's own from `own`.
 #[inline(always)]
 fn parts(state: &State, slab: &[Word<u8>], own: u64) -> [Span<Quad>; 4] {
-    let slot = state.slot_of(state.seq.get());
-    let one = |rank: u32| Slab(slab).at(state.part(slot, rank, own)).read().cast::<Quad>();
-    [one(0), one(1), one(2), one(3)]
+    parts_world(state, slab, own, 4)
 }
 
-/// The sums of eight floats of each rank, always added in the same order, from word `at` on.
+/// World-parameterized `parts` for `world in {2, 3, 4}`. Unused slots reuse rank 0's span.
+#[inline(always)]
+fn parts_world(state: &State, slab: &[Word<u8>], own: u64, world: u32) -> [Span<Quad>; 4] {
+    let slot = state.slot_of(state.seq.get());
+    let w = world_ranks(world);
+    let one = |rank: u32| Slab(slab).at(state.part_world(slot, rank, own, w)).read().cast::<Quad>();
+    let p0 = one(0);
+    [p0, one(1), if w > 2 { one(2) } else { p0 }, if w > 3 { one(3) } else { p0 }]
+}
+
+/// Loads four floats from rank `r`: L1-cached `ld.global` for this GPU's own TX (`r == self_rank`),
+/// and NIC-fresh `ld.global.cv` for remote peer RX buffers (`r != self_rank`).
+#[inline(always)]
+fn load_quad_rank(from: &[Span<Quad>; 4], r: usize, at: usize, self_rank: u32) -> Quad {
+    if r as u32 == self_rank { from[r].get(at) } else { from[r].fresh(at) }
+}
+
+/// The sums of eight floats of each rank, always added in canonical rank order, from word `at` on:
+/// `W=2`: `r0 + r1`, `W=3`: `(r0 + r1) + r2`, `W=4`: `(r0 + r1) + (r2 + r3)`.
+#[inline(always)]
+fn add_eight_world(from: &[Span<Quad>; 4], at: usize, world: u32, self_rank: u32) -> [u32; 4] {
+    let w = world_ranks(world);
+    let sum4 = |at: usize| match w {
+        2 => {
+            let (a, b) = (load_quad_rank(from, 0, at, self_rank), load_quad_rank(from, 1, at, self_rank));
+            let one = |a: u32, b: u32| f32::from_bits(a) + f32::from_bits(b);
+            (
+                convert::cvt_bf16x2_f32(one(a.0, b.0), one(a.1, b.1)),
+                convert::cvt_bf16x2_f32(one(a.2, b.2), one(a.3, b.3)),
+            )
+        }
+        3 => {
+            let (a, b, c) = (
+                load_quad_rank(from, 0, at, self_rank),
+                load_quad_rank(from, 1, at, self_rank),
+                load_quad_rank(from, 2, at, self_rank),
+            );
+            let one = |a: u32, b: u32, c: u32| (f32::from_bits(a) + f32::from_bits(b)) + f32::from_bits(c);
+            (
+                convert::cvt_bf16x2_f32(one(a.0, b.0, c.0), one(a.1, b.1, c.1)),
+                convert::cvt_bf16x2_f32(one(a.2, b.2, c.2), one(a.3, b.3, c.3)),
+            )
+        }
+        _ => {
+            let (a, b, c, d) = (
+                load_quad_rank(from, 0, at, self_rank),
+                load_quad_rank(from, 1, at, self_rank),
+                load_quad_rank(from, 2, at, self_rank),
+                load_quad_rank(from, 3, at, self_rank),
+            );
+            let one = |a: u32, b: u32, c: u32, d: u32| {
+                (f32::from_bits(a) + f32::from_bits(b)) + (f32::from_bits(c) + f32::from_bits(d))
+            };
+            (
+                convert::cvt_bf16x2_f32(one(a.0, b.0, c.0, d.0), one(a.1, b.1, c.1, d.1)),
+                convert::cvt_bf16x2_f32(one(a.2, b.2, c.2, d.2), one(a.3, b.3, c.3, d.3)),
+            )
+        }
+    };
+    let (low, high) = (sum4(at), sum4(at + 1));
+    [low.0, low.1, high.0, high.1]
+}
+
+/// The sums of eight floats of four ranks, always added in `(r0 + r1) + (r2 + r3)` order.
 #[inline(always)]
 fn add_eight(from: &[Span<Quad>; 4], at: usize) -> [u32; 4] {
     let four = |at: usize| {
@@ -78,29 +147,41 @@ struct Floats {
     from: [Span<Quad>; 4],
     rows: usize,
     waves: bool,
+    world: u32,
+    self_rank: u32,
 }
 
 impl Arrived for Floats {
     #[inline(always)]
     fn find(state: &State, slab: &[Word<u8>], rows: usize, way: u32) -> Option<Self> {
+        let (raw_way, world) = unpack_way(way);
         let own = state.send[state.slot_of(state.seq.get())].get();
-        Some(Self { from: parts(state, slab, own), rows, waves: way != 0 })
+        Some(Self {
+            from: parts_world(state, slab, own, world),
+            rows,
+            waves: raw_way != 0,
+            world,
+            self_rank: state.rank.get(),
+        })
     }
 
     #[inline(always)]
     fn eight(self, row: usize, at: usize) -> [u32; 4] {
         let first = if self.waves { (at / 160 * self.rows + row) * 160 + at % 160 } else { row * STREAM + at };
-        add_eight(&self.from, 2 * first)
+        add_eight_world(&self.from, 2 * first, self.world, self.self_rank)
     }
 }
 
-/// Sums in bf16, of which each rank made a quarter. By `way` it is a quarter of all rows one after another (0), a
-/// quarter of the columns of each of four waves (1), or that of each of two waves (2).
+/// Sums in bf16, of which each rank made a part (halves for W=2, thirds for W=3, quarters for W=4).
+/// By `way` it is a part of all rows one after another (0), a quarter of the columns of each of four waves (1),
+/// or that of each of two waves (2).
 #[derive(Clone, Copy)]
 struct Quarters {
     from: [Span<Quad>; 4],
     rows: usize,
     way: u32,
+    world: u32,
+    part_quads: usize,
     /// The words of a row in the first of two waves.
     split: usize,
 }
@@ -108,17 +189,26 @@ struct Quarters {
 impl Arrived for Quarters {
     #[inline(always)]
     fn find(state: &State, slab: &[Word<u8>], rows: usize, way: u32) -> Option<Self> {
+        let (raw_way, world) = unpack_way(way);
         let slot = state.slot_of(state.seq.get());
-        let split = if way == 2 { state.split[slot].get() as usize / 8 } else { STREAM };
-        Some(Self { from: parts(state, slab, state.aux[slot].get()), rows, way, split })
+        let split = if raw_way == 2 { state.split[slot].get() as usize / 8 } else { STREAM };
+        let part_quads = (part_base_world((rows * HIDDEN) as u64, world) / 8) as usize;
+        Some(Self {
+            from: parts_world(state, slab, state.aux[slot].get(), world),
+            rows,
+            way: raw_way,
+            world,
+            part_quads,
+            split,
+        })
     }
 
     #[inline(always)]
     fn eight(self, row: usize, at: usize) -> [u32; 4] {
         let (rank, at) = if self.way == 0 {
-            let (quarter, at) = (self.rows * (STREAM / 4), row * STREAM + at);
-            let rank = (at >= quarter) as usize + (at >= 2 * quarter) as usize + (at >= 3 * quarter) as usize;
-            (rank, at - rank * quarter)
+            let at = row * STREAM + at;
+            let rank = (at / self.part_quads).min((self.world - 1) as usize);
+            (rank, at - rank * self.part_quads)
         } else if self.way == 1 {
             let (wave, column) = (at / 160, at % 160);
             (column / 40, (wave * self.rows + row) * 40 + column % 40)
@@ -147,7 +237,14 @@ impl Arrived for Striped {
         if state.split[slot].get() != STRIPE {
             return None;
         }
-        let first = Quarters { from: parts(state, slab, state.aux[slot].get()), rows, way: 2, split: 480 };
+        let first = Quarters {
+            from: parts(state, slab, state.aux[slot].get()),
+            rows,
+            way: 2,
+            world: 4,
+            part_quads: rows * (STREAM / 4),
+            split: 480,
+        };
         let own = state.send[slot].get() + rows as u64 * STRIPE as u64 * 4;
         let behind = (state.receive_bytes.get() / 2 & !127) + rows as u64 * (STRIPE as u64 / 4) * 4;
         let one = |rank: u32| {
@@ -539,7 +636,8 @@ pub mod end_after_wait {
         if unsafe { OK[0] } == 0 {
             return;
         }
-        let Some(from) = Floats::find(&state[0], slab, 1, 0) else { return };
+        let world = world_ranks(control[0].world.load(Relaxed));
+        let Some(from) = Floats::find(&state[0], slab, 1, world << 8) else { return };
         finish_row!(
             row, thread, BY, before, norm, after, scales, x, codes, shifts, epsilon, true, |at| from.eight(row, at)
         );

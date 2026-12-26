@@ -286,6 +286,21 @@ pub trait Ring {
         Ok(false)
     }
 
+    /// Zero-copy direct-MR (`Sent::Placed { halves: false }`) variant of `sum_and_norm_tp2`:
+    /// skips TX staging (`send_floats_*`) when the producing kernel already placed FP32 outputs directly in the
+    /// ring TX slab and rang the doorbell (`M = 1..=8` rows, `HIDDEN == 5120`).
+    fn sum_placed_and_norm_tp2(
+        &self,
+        on: &Stream,
+        residual: &mut Write<'_, f32>,
+        gamma: &Read<'_, u16>,
+        normed: &mut Write<'_, u16>,
+        epsilon: f32,
+        meanwhile: Meanwhile<'_>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     /// The same for rows whose kernel has already put them into the ring's own memory. `halves` says that each rank
     /// adds up a part and the parts are gathered. `direct_mr_finish_allreduce_f32`.
     fn sum_placed(

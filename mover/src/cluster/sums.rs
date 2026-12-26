@@ -253,6 +253,7 @@ impl Cluster {
             Sent::Waves { halves } => (FOUR_WAVES, halves),
             Sent::TwoWaves => (TWO_WAVES, true),
         };
+        let way_world = way | (self.topology.world.as_u32() << 8);
         let (streams, norm, codes) = (it.streams.of::<u128>()?, it.norm.of::<u128>()?, it.codes.of::<u64>()?);
         let (mut next, mut input, mut codes) = (it.next.of::<u128>()?, it.input.of::<u128>()?, codes);
         let (mut scale, mut scales) = (it.scale, it.scales);
@@ -304,7 +305,7 @@ impl Cluster {
                     &mut input,
                     &mut codes,
                     &mut scales,
-                    way,
+                    way_world,
                     EPSILON,
                 )?;
             }};
@@ -330,7 +331,7 @@ impl Cluster {
                     &mut codes,
                     &mut scales,
                     &meeting,
-                    way,
+                    way_world,
                     EPSILON,
                 )?;
             }};
