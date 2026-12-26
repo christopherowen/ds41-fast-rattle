@@ -887,14 +887,16 @@ pub fn tp2_layer_major_eligible(
     requires no_overflow_tok { chunk0_len + 2541 < 2 ^ 32 }
     requires no_overflow_ram { min_free_mib + 833 < 2 ^ 32 }
     ensures only_tp2 { result ≡ true → world_size ≡ 2 }
+    ensures same_width { result ≡ true → chunk0_len ≡ chunk1_len }
+    ensures whole_kv_pairs { result ≡ true → chunk0_len % 4 ≡ 0 }
     ensures chunk0_drops_at_l20 { result ≡ true → chunk0_len + 2541 ≤ total_tokens }
     ensures ram_safe { result ≡ true → min_free_mib + 833 ≤ free_mib }
 {
     world_size == 2
         && chunk0_len >= 8192
-        && chunk1_len >= 8192
-        && chunk0_len % 2 == 0
-        && chunk1_len % 2 == 0
+        && chunk0_len == chunk1_len
+        && chunk0_len % 4 == 0
+        && chunk0_len <= total_tokens / 2
         && chunk0_len + 2541 <= total_tokens
         && min_free_mib + 833 <= free_mib
 }

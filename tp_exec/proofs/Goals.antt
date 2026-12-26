@@ -269,6 +269,12 @@ subpass_slices-returns-clause-covers it =
 pub tp2_layer_major_eligible-returns-clause-only_tp2 : goal.tp2_layer_major_eligible-returns-clause-only_tp2-goal
 tp2_layer_major_eligible-returns-clause-only_tp2 it ok = grind only ok
 
+pub tp2_layer_major_eligible-returns-clause-same_width : goal.tp2_layer_major_eligible-returns-clause-same_width-goal
+tp2_layer_major_eligible-returns-clause-same_width it ok = grind only ok
+
+pub tp2_layer_major_eligible-returns-clause-whole_kv_pairs : goal.tp2_layer_major_eligible-returns-clause-whole_kv_pairs-goal
+tp2_layer_major_eligible-returns-clause-whole_kv_pairs it ok = grind only ok
+
 pub tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 : goal.tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20-goal
 tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 it ok =
     grind only (it.requires.no_overflow_tok, ok)

@@ -848,8 +848,9 @@ pub fn plan_tp2_layer_major_pair(
     }
     let c0 = chunks[0];
     let c1 = chunks[1];
-    // Both chunks must be even-sized (2:1 KV pairing + SP stride) and c0 must drop completely at L20.
-    if c0.len < 8_192 || c1.len < 8_192 || (c0.len & 1) != 0 || (c1.len & 1) != 0 {
+    // Each rank owns half a chunk and each half must contain whole KV pairs.
+    // The two scratch layouts are exchanged at every layer, so widths must match.
+    if c0.len < 8_192 || c0.len != c1.len || !c0.len.is_multiple_of(4) {
         return None;
     }
     let after_c0 = total_tokens.saturating_sub(c0.start + c0.len);
@@ -1099,6 +1100,23 @@ mod tests {
         assert!(pass_cost_should_reuse(20_900, 13_800, 16_384, false));
         // Micro continuation behind a large prefix pays off even on TP1.
         assert!(pass_cost_should_reuse(20_900, 20_500, 16_384, true));
+    }
+
+    #[test]
+    fn paired_encoder_requires_matching_whole_kv_pairs_per_rank() {
+        // Include balanced tails, odd prompts, nonmultiples of four and trailing chunks.
+        for max_rows in [12_288, 12_290, 16_384] {
+            for total in max_rows + 1..=2 * max_rows + 32 {
+                let chunks = partition_prompt_chunks(total, max_rows, TP2_EVEN_ROWS_DEFAULT).unwrap();
+                let (a, b) = (chunks[0], chunks[1]);
+                let fits = a.len == b.len && a.len >= 8_192 && (a.len / 2) * 2 == a.len && (a.len / 2) % 2 == 0;
+                let pair = plan_tp2_layer_major_pair(WorldSize::Two, total, max_rows, 3_905, 3_072);
+                assert_eq!(pair.is_some(), fits, "max_rows={max_rows} total={total} {a:?} {b:?}");
+                if let Some(pair) = pair {
+                    assert_eq!((pair.chunk0, pair.chunk1), (a, b));
+                }
+            }
+        }
     }
 
     #[test]
