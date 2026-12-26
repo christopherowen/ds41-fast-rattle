@@ -42,3 +42,19 @@ pub fn prefill_guess_start(rows: usize, kept: usize) -> usize
 {
     if rows > kept { rows - kept } else { 0 }
 }
+
+/// WS_LOAN promotion and reclaim use the same address after Warm. Extra
+/// physical slots on one rank do not change the logical workspace boundary.
+#[total]
+pub fn agreed_loan_index(slot: usize, agreed: usize, physical: usize, start: usize, count: usize) -> usize
+    requires allocated { agreed ≤ physical }
+    requires loan { agreed ≤ slot }
+    requires assigned { slot < agreed + count }
+    requires fits { start + count ≤ 384 }
+    ensures in_segment { (start ≤ result) × (result < start + count) }
+    ensures same_slot { result + agreed ≡ start + slot }
+    ensures first { slot ≡ agreed → result ≡ start }
+    ensures in_workspace { result < 384 }
+{
+    start + (slot - agreed)
+}

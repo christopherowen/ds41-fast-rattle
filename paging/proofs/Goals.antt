@@ -189,3 +189,18 @@ prefill_guess_start-returns-clause-covers_suffix it fits =
 pub prefill_guess_start-returns-clause-sample_in_bounds : goal.prefill_guess_start-returns-clause-sample_in_bounds-goal
 prefill_guess_start-returns-clause-sample_in_bounds it i in_kept in_rows =
     omega only (prefill_guess_start-returns-clause-exact it, in_kept, in_rows)
+
+-- The physical slab size is only a storage constraint. Warm chooses the base.
+pub agreed_loan_index-returns-clause-in_segment : goal.agreed_loan_index-returns-clause-in_segment-goal
+agreed_loan_index-returns-clause-in_segment it =
+    (omega only it.requires.loan, omega only (it.requires.loan, it.requires.assigned))
+
+pub agreed_loan_index-returns-clause-same_slot : goal.agreed_loan_index-returns-clause-same_slot-goal
+agreed_loan_index-returns-clause-same_slot it = omega only it.requires.loan
+
+pub agreed_loan_index-returns-clause-first : goal.agreed_loan_index-returns-clause-first-goal
+agreed_loan_index-returns-clause-first it first = omega only first
+
+pub agreed_loan_index-returns-clause-in_workspace : goal.agreed_loan_index-returns-clause-in_workspace-goal
+agreed_loan_index-returns-clause-in_workspace it =
+    omega only (it.requires.loan, it.requires.assigned, it.requires.fits)
