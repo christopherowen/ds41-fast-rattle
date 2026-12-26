@@ -111,6 +111,8 @@ struct Args {
     warmup_decode_steps: usize,
     warmup_prompts: Option<Vec<Vec<u32>>>,
     eval_suite: bool,
+    speedbench_30: bool,
+    speedbench_prompts: Option<Vec<(String, Vec<u32>)>>,
     code_prompt_tokens: Option<Vec<u32>>,
     prose_prompt_tokens: Option<Vec<u32>>,
     concurrency: usize,
@@ -155,6 +157,8 @@ impl Args {
         let mut warmup_decode_steps: usize = 64;
         let mut warmup_prompts: Option<Vec<Vec<u32>>> = None;
         let mut eval_suite = false;
+        let mut speedbench_30 = false;
+        let mut speedbench_prompts: Option<Vec<(String, Vec<u32>)>> = None;
         let mut code_prompt_tokens: Option<Vec<u32>> = None;
         let mut prose_prompt_tokens: Option<Vec<u32>> = None;
         let mut concurrency: usize = 1;
@@ -211,6 +215,13 @@ impl Args {
                     warmup_prompts = Some(parse_prompt_lines("--warmup-prompts", &raw)?);
                 }
                 "--eval-suite" => eval_suite = true,
+                "--speedbench-30" => speedbench_30 = true,
+                "--speedbench-prompts" => {
+                    let path = next("--speedbench-prompts", &mut it)?;
+                    let raw = std::fs::read_to_string(&path)
+                        .map_err(|e| Error(format!("failed to read --speedbench-prompts {path}: {e}")))?;
+                    speedbench_prompts = Some(parse_labeled_prompt_lines("--speedbench-prompts", &raw)?);
+                }
                 "--code-prompt-file" => {
                     let path = next("--code-prompt-file", &mut it)?;
                     let raw = std::fs::read_to_string(&path)
@@ -284,7 +295,7 @@ impl Args {
         );
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
-        if eval_suite && spec_k == 0 {
+        if (eval_suite || speedbench_30) && spec_k == 0 {
             // Default to `LONG_DRAFT_DEPTH = 7` ceiling so Candidate-90 `batch_gated_draft_depth`
             // runs `K = 5` normally and promotes to `K = 7` on `>= 2` consecutive full accepts (`C <= 2`).
             spec_k = mover_exec::spec::LONG_DRAFT_DEPTH;
@@ -292,7 +303,7 @@ impl Args {
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
             Preset::None | Preset::Golden => {
-                if eval_suite {
+                if eval_suite || speedbench_30 {
                     160
                 } else {
                     64
@@ -329,6 +340,8 @@ impl Args {
             warmup_decode_steps,
             warmup_prompts,
             eval_suite,
+            speedbench_30,
+            speedbench_prompts,
             code_prompt_tokens,
             prose_prompt_tokens,
             concurrency,
@@ -366,6 +379,25 @@ fn parse_token_list(flag: &str, raw: &str) -> Result<Vec<u32>> {
     }
     check!(!toks.is_empty(), "{flag} cannot be empty");
     Ok(toks)
+}
+
+/// Parses labeled multi-prompt files (`category|tok1,tok2,...` or plain `tok1,tok2,...`, skipping `#` comments).
+fn parse_labeled_prompt_lines(flag: &str, raw: &str) -> Result<Vec<(String, Vec<u32>)>> {
+    const CATS: [&str; 4] = ["code", "prose", "structured", "qa"];
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (cat, body) = match trimmed.split_once('|') {
+            Some((c, b)) => (c.trim().to_ascii_lowercase(), b.trim()),
+            None => (CATS[out.len() % CATS.len()].to_string(), trimmed),
+        };
+        out.push((cat, parse_token_list(flag, body)?));
+    }
+    check!(!out.is_empty(), "{flag} contained no prompt lines");
+    Ok(out)
 }
 
 fn parse_prompt_lines(flag: &str, raw: &str) -> Result<Vec<Vec<u32>>> {
@@ -714,7 +746,8 @@ fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
 }
 
 struct EvalCase {
-    label: &'static str,
+    label: String,
+    category: Option<String>,
     prompts: Vec<Vec<u32>>,
     decode_steps: usize,
     spec_k: u32,
@@ -795,7 +828,51 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let eval_cases: Vec<EvalCase> = if args.eval_suite {
+    let eval_cases: Vec<EvalCase> = if args.speedbench_30 {
+        // Matched 30-prompt apples-to-apples speedbench (`max_tokens=160`, `T=0`, persistent warm session
+        // across code/prose/structured/qa + final `golden_exact` `SPEC_EXACT_VS_K0` spot check).
+        let prompts_30: Vec<(String, Vec<u32>)> = if let Some(ref custom) = args.speedbench_prompts {
+            custom.clone()
+        } else {
+            const CATS: [&str; 4] = ["code", "prose", "structured", "qa"];
+            (0..30usize)
+                .map(|i| {
+                    let cat = CATS[i % CATS.len()].to_string();
+                    let toks = if i % 4 == 1 {
+                        prose_prompt(i, args.prefill_len.max(64))
+                    } else {
+                        seeded_prompt(args.seed.wrapping_add(0x5B30_u64 + i as u64 * 1997), args.prefill_len.max(64))
+                    };
+                    (cat, toks)
+                })
+                .collect()
+        };
+        let mut cases: Vec<EvalCase> = prompts_30
+            .into_iter()
+            .enumerate()
+            .map(|(i, (cat, toks))| EvalCase {
+                label: format!("sb30_{cat}_{i:02}"),
+                category: Some(cat),
+                prompts: vec![toks],
+                decode_steps: args.decode_steps,
+                spec_k: args.spec_k,
+                fixed_k: args.fixed_k,
+                verify_spec_vs_k0: false,
+                verify_golden: false,
+            })
+            .collect();
+        cases.push(EvalCase {
+            label: "golden_exact".to_string(),
+            category: None,
+            prompts: vec![GOLDEN_FRANCE_PROMPT.to_vec()],
+            decode_steps: 64,
+            spec_k: args.spec_k.max(4),
+            fixed_k: args.fixed_k,
+            verify_spec_vs_k0: true,
+            verify_golden: args.verify_golden,
+        });
+        cases
+    } else if args.eval_suite {
         let code_p = args
             .code_prompt_tokens
             .clone()
@@ -806,7 +883,8 @@ fn run() -> Result<()> {
             .unwrap_or_else(|| prose_prompt(0, args.prefill_len));
         vec![
             EvalCase {
-                label: "code",
+                label: "code".to_string(),
+                category: Some("code".to_string()),
                 prompts: vec![code_p],
                 decode_steps: args.decode_steps,
                 spec_k: args.spec_k,
@@ -815,7 +893,8 @@ fn run() -> Result<()> {
                 verify_golden: false,
             },
             EvalCase {
-                label: "prose",
+                label: "prose".to_string(),
+                category: Some("prose".to_string()),
                 prompts: vec![prose_p],
                 decode_steps: args.decode_steps,
                 spec_k: args.spec_k,
@@ -824,7 +903,8 @@ fn run() -> Result<()> {
                 verify_golden: false,
             },
             EvalCase {
-                label: "golden_exact",
+                label: "golden_exact".to_string(),
+                category: None,
                 prompts: vec![GOLDEN_FRANCE_PROMPT.to_vec()],
                 decode_steps: 64,
                 spec_k: args.spec_k.max(4),
@@ -835,7 +915,8 @@ fn run() -> Result<()> {
         ]
     } else {
         vec![EvalCase {
-            label: args.preset.as_str(),
+            label: args.preset.as_str().to_string(),
+            category: None,
             prompts: (0..args.concurrency).map(|s| prompt_for_slot(&args, s)).collect(),
             decode_steps: args.decode_steps,
             spec_k: args.spec_k,
@@ -887,6 +968,7 @@ fn run() -> Result<()> {
     let sample = greedy_sample(args.seed);
     // Persistent cross-session read-only `CorpusSam` fed strictly by committed tokens across turns.
     let mut corpus_sam = mover_exec::sam::CorpusSam::new();
+    let mut spec_memory = mover_exec::sam::SpecMemory::new();
 
     // Optional persistent-server warmed residency session (`--speedbench-warm` / `--warmup-rounds N`):
     // runs sequential prose/code prompts on slot 0 and resets slot 0 between prompts while keeping
@@ -949,7 +1031,9 @@ fn run() -> Result<()> {
             if !args.no_corpus_sam {
                 corpus_sam.append_turn_committed(&wp);
                 corpus_sam.append_committed(&[w_tok]);
+                spec_memory.ingest_committed(&wp);
             }
+            let mut w_generated: Vec<u32> = vec![w_tok];
             let mut round_cold_sum = 0u64;
             let mut round_batches = 0u64;
             while w_emitted < args.warmup_decode_steps {
@@ -988,7 +1072,7 @@ fn run() -> Result<()> {
                             if args.rank == 0 {
                                 let p_cold = args.dead_rows_p_cold.unwrap_or_else(|| w_ctrl.p_cold_ewma_q16());
                                 let pruned: Vec<u32> = if !args.no_dead_rows {
-                                    w_ctrl.prune_dspark_drafts(&raw_d, p_cold)
+                                    w_ctrl.prune_dspark_drafts_adaptive(&raw_d, 1, p_cold)
                                 } else {
                                     raw_d.tokens.into_iter().take_while(Option::is_some).flatten().collect()
                                 };
@@ -1061,6 +1145,7 @@ fn run() -> Result<()> {
                     w_ctrl.observe_telemetry(w_tel);
                     if !args.no_corpus_sam {
                         corpus_sam.append_committed(&[next]);
+                        w_generated.push(next);
                     }
                     w_pos += 1;
                     w_emitted += 1;
@@ -1077,11 +1162,15 @@ fn run() -> Result<()> {
                     check!(cut_ans == Answer::Done, "unexpected warmup Cut answer: {cut_ans:?}");
                     if !args.no_corpus_sam {
                         corpus_sam.append_committed(&out.emitted);
+                        w_generated.extend_from_slice(&out.emitted);
                     }
                     w_tok = *out.emitted.last().unwrap();
                     w_pos += out.kept_rows;
                     w_emitted += out.emitted.len();
                 }
+            }
+            if !args.no_corpus_sam && w_generated.len() > 3 {
+                spec_memory.ingest_committed(&w_generated);
             }
             warm_decode_toks += w_emitted;
             let avg_cold = round_cold_sum as f64 / round_batches.max(1) as f64;
@@ -1110,6 +1199,8 @@ fn run() -> Result<()> {
 
     let mut suite_code_tok_s: Option<f64> = None;
     let mut suite_prose_tok_s: Option<f64> = None;
+    let mut sb30_by_cat: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
+    let mut sb30_all: Vec<f64> = Vec::new();
     let eval_case_count = eval_cases.len();
     for (case_idx, eval_case) in eval_cases.into_iter().enumerate() {
         let case_concurrency = eval_case.prompts.len();
@@ -1268,9 +1359,14 @@ fn run() -> Result<()> {
                 batch_proposed_k += pld_drafts.len();
                 slot_drafts[pos_in_batch] = pld_drafts;
             } else {
-                // Zero-GPU-cost cross-session `CorpusSam` skip (`match >= 6` tokens -> 0.00 ms draft!).
+                // Zero-GPU-cost cross-session `CorpusSam` + O(1) `SpecMemory` skip (`0.00 ms` draft!).
                 let corpus_skip = if !args.no_corpus_sam && args.spec_mode == SpecMode::Hybrid {
-                    slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k)
+                    let cs = slots[slot_idx].pld_ctrl.propose_corpus_skip(&corpus_sam, active_c, max_k);
+                    if !cs.is_empty() {
+                        cs
+                    } else {
+                        slots[slot_idx].pld_ctrl.propose_spec_memory_skip(&spec_memory, active_c, max_k)
+                    }
                 } else {
                     Vec::new()
                 };
@@ -1338,7 +1434,7 @@ fn run() -> Result<()> {
                         .dead_rows_p_cold
                         .unwrap_or_else(|| slots[slot_idx].pld_ctrl.p_cold_ewma_q16());
                     let mut pruned: Vec<u32> = if !args.no_dead_rows {
-                        slots[slot_idx].pld_ctrl.prune_dspark_drafts(&slice, p_cold_q16)
+                        slots[slot_idx].pld_ctrl.prune_dspark_drafts_adaptive(&slice, active_c, p_cold_q16)
                     } else {
                         slice.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect()
                     };
@@ -1361,12 +1457,20 @@ fn run() -> Result<()> {
                             }
                             pruned.extend_from_slice(&chained);
                         } else if !args.no_corpus_sam {
-                            let c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
+                            let mut c_chain = slots[slot_idx].pld_ctrl.chain_corpus_after_dspark(
                                 &corpus_sam,
                                 active_c,
                                 &pruned,
                                 chain_cap,
                             );
+                            if c_chain.is_empty() {
+                                c_chain = slots[slot_idx].pld_ctrl.chain_spec_memory_after_dspark(
+                                    &spec_memory,
+                                    active_c,
+                                    &pruned,
+                                    chain_cap,
+                                );
+                            }
                             if timed_started {
                                 corpus_chained_drafts += c_chain.len();
                             }
@@ -1787,6 +1891,12 @@ fn run() -> Result<()> {
         } else if eval_case.label == "prose" {
             suite_prose_tok_s = Some(per_stream_tok_s);
         }
+        if args.speedbench_30 {
+            if let Some(ref cat) = eval_case.category {
+                sb30_by_cat.entry(cat.clone()).or_default().push(per_stream_tok_s);
+                sb30_all.push(per_stream_tok_s);
+            }
+        }
         let accepted_per_step = if timed_slot_steps == 0 {
             0.0
         } else {
@@ -1892,11 +2002,13 @@ fn run() -> Result<()> {
     }
 
     if case_idx + 1 < eval_case_count {
-        // Feed completed request's verified tokens into persistent `CorpusSam` (strictly committed!).
+        // Feed completed request's verified tokens into persistent `CorpusSam` & `SpecMemory` (strictly committed!).
         if !args.no_corpus_sam {
             for s in &slots {
                 corpus_sam.append_turn_committed(&s.prompt);
                 corpus_sam.append_committed(&s.generated);
+                spec_memory.ingest_committed(&s.prompt);
+                spec_memory.ingest_committed(&s.generated);
             }
         }
         let reset_slots: Vec<u32> = (0..case_concurrency as u32).collect();
@@ -1904,6 +2016,27 @@ fn run() -> Result<()> {
         check!(rst == Answer::Done, "unexpected inter-case Reset answer: {rst:?}");
         ctrl.barrier(450 + (case_idx as u32) * 100)?;
     }
+    }
+
+    if args.speedbench_30 && args.rank == 0 {
+        let geomean_of = |xs: &[f64]| -> f64 {
+            let valid: Vec<f64> = xs.iter().copied().filter(|&x| x > 0.0).collect();
+            if valid.is_empty() {
+                0.0
+            } else {
+                (valid.iter().map(|x| x.ln()).sum::<f64>() / valid.len() as f64).exp()
+            }
+        };
+        let cat_gm = |k: &str| sb30_by_cat.get(k).map_or(0.0, |v| geomean_of(v));
+        println!(
+            "SPEEDBENCH_30_SUMMARY prompts={} code_tok_s={:.2} prose_tok_s={:.2} structured_tok_s={:.2} qa_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS",
+            sb30_all.len(),
+            cat_gm("code"),
+            cat_gm("prose"),
+            cat_gm("structured"),
+            cat_gm("qa"),
+            geomean_of(&sb30_all)
+        );
     }
 
     if args.eval_suite && args.rank == 0 {

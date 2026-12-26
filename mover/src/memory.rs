@@ -1460,16 +1460,133 @@ impl MatrixSlots {
         Ok(())
     }
 
+    /// GPU-to-GPU migration of surviving hot experts out of reclaimed `WS_LOAN` `staging` slots into
+    /// freed base slots (`moves`: `(from_staging_slot, to_base_slot, eid)`) plus eviction pointer
+    /// invalidation (`evicts`), queued asynchronously on the default stream (caller calls
+    /// `device.settle()` once after all layers). Zero host copies, zero NVMe reads!
+    pub(crate) fn move_from_loan_and_clear(
+        &mut self,
+        device: &Device,
+        staging: &MatrixSlots,
+        moves: &[(usize, usize, u32)],
+        evicts: &[u32],
+    ) -> Result<()> {
+        check!(self.ready, "cannot move_from_loan_and_clear on uninitialized MatrixSlots");
+        check!(self.bytes == staging.bytes, "mismatched MatrixSlots byte stride for loan move");
+        if moves.is_empty() && evicts.is_empty() {
+            return Ok(());
+        }
+        let base_cap = self.data.len() / self.bytes;
+        let stage_cap = staging.data.len() / self.bytes;
+        let base_ptr = self.data.memory.raw.cu_deviceptr();
+        let stage_ptr = staging.data.memory.raw.cu_deviceptr();
+        let empty = slice_ptr_to_words(Place::<u128>::nowhere().0);
+        for &eid in evicts {
+            let place = self
+                .host_addresses
+                .get_mut(eid as usize)
+                .ok_or_else(|| crate::error::Error(format!("no expert {eid}")))?;
+            *place = empty;
+        }
+        for &(from_stage_slot, to_base_slot, eid) in moves {
+            check!(from_stage_slot < stage_cap, "loan staging slot {from_stage_slot} >= {stage_cap}");
+            let (slice_ptr, dst_at) = slot_slice_ptr(base_ptr, to_base_slot, self.bytes, base_cap, eid)?;
+            let src_at = from_stage_slot
+                .checked_mul(self.bytes)
+                .ok_or_else(|| crate::error::Error::new("loan staging offset overflow"))?;
+            // SAFETY: `staging.data` and `self.data` are disjoint GPU allocations and caller calls
+            // `device.settle()` before reusing `staging` or launching kernels reading `self`.
+            unsafe {
+                sys::cuMemcpyDtoDAsync_v2(
+                    base_ptr + dst_at as u64,
+                    stage_ptr + src_at as u64,
+                    self.bytes,
+                    std::ptr::null_mut(),
+                )
+            }
+            .result()
+            .during("MatrixSlots WS_LOAN keep-hot D2D copy")?;
+            let place = self
+                .host_addresses
+                .get_mut(eid as usize)
+                .ok_or_else(|| crate::error::Error(format!("no expert {eid}")))?;
+            *place = slice_ptr_to_words(slice_ptr);
+        }
+        device.put_now(&mut self.addresses, 0, &self.host_addresses)?;
+        Ok(())
+    }
+
+    /// Stream-ordered async in-place slot replacement directly from a `HostNumaVmm` (`src_is_vmm = true`,
+    /// hardware `cuMemcpyDtoDAsync_v2`) or host slice (`src_is_vmm = false`, `cuMemcpyHtoDAsync_v2`).
+    /// Caller MUST call `stream.finish()` before releasing or mutating the backing host/VMM memory!
+    pub(crate) fn replace_slots_from_ptr_on_stream(
+        &mut self,
+        stream: &Stream,
+        replacements: &[(usize, Option<u32>, u32, *const u8)],
+        src_is_vmm: bool,
+    ) -> Result<()> {
+        check!(self.ready, "cannot replace_slots_from_ptr_on_stream on uninitialized MatrixSlots");
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let capacity = self.data.len() / self.bytes;
+        let base = self.data.memory.raw.cu_deviceptr();
+        let meta: Vec<(usize, Option<u32>, u32)> =
+            replacements.iter().map(|&(slot, old, new, _)| (slot, old, new)).collect();
+        let mut next_host = self.host_addresses.clone();
+        let offsets = apply_slot_replacements(&mut next_host, base, self.bytes, capacity, &meta)?;
+        for (&(_, _, _, src_ptr), at) in replacements.iter().zip(offsets) {
+            let dst_view = stream.write(&mut self.data, at..at + self.bytes)?;
+            // SAFETY: caller keeps `src_ptr..+self.bytes` live until `stream.finish()`.
+            let res = if src_is_vmm {
+                unsafe {
+                    sys::cuMemcpyDtoDAsync_v2(
+                        dst_view.cu_deviceptr(),
+                        src_ptr as u64,
+                        self.bytes,
+                        stream.raw(),
+                    )
+                }
+            } else {
+                unsafe {
+                    sys::cuMemcpyHtoDAsync_v2(
+                        dst_view.cu_deviceptr(),
+                        src_ptr.cast(),
+                        self.bytes,
+                        stream.raw(),
+                    )
+                }
+            };
+            res.result().during("MatrixSlots stream replace_slots copy")?;
+        }
+        let addr_view = stream.write(&mut self.addresses, 0..next_host.len())?;
+        self.host_addresses = next_host;
+        // SAFETY: `self.host_addresses` stays live until caller's `stream.finish()`.
+        unsafe {
+            sys::cuMemcpyHtoDAsync_v2(
+                addr_view.cu_deviceptr(),
+                self.host_addresses.as_ptr().cast(),
+                self.host_addresses.len() * size_of::<[u64; 2]>(),
+                stream.raw(),
+            )
+        }
+        .result()
+        .during("MatrixSlots stream replace_slots addr copy")?;
+        Ok(())
+    }
+
     /// Uploads ONLY the `cold_items` into `self.data` (`staging`) and publishes a merged device
     /// pointer table inheriting every resident expert pointer from `resident` (3.2x less NVMe/GPU I/O
     /// on wide prefill `StagingFallback` — never re-reads or re-uploads already-resident experts!).
-    /// Coalesces adjacent contiguous host slices (e.g. from `PrefillStreamBank`) into single bulk
-    /// `cuMemcpyHtoDAsync_v2` transfers on `stream` (30x fewer driver calls, ~3x faster `put_ms`!).
+    /// Coalesces adjacent contiguous slices (e.g. from `PrefillStreamBank`) into single bulk
+    /// `cuMemcpyDtoDAsync_v2` (when `src_is_vmm = true`, zero pageable bounce!) or `cuMemcpyHtoDAsync_v2`
+    /// transfers on `stream`.
     pub(crate) fn put_merged_with_resident_on_stream<'a>(
         &mut self,
         stream: &Stream,
         resident: &MatrixSlots,
         cold_items: impl Iterator<Item = (u32, &'a [u8])>,
+        src_is_vmm: bool,
     ) -> Result<()> {
         check!(resident.ready, "cannot merge from uninitialized resident MatrixSlots");
         check!(self.bytes == resident.bytes, "mismatched MatrixSlots byte stride");
@@ -1486,9 +1603,16 @@ impl MatrixSlots {
                 let dst_view = stream.write(data, dst_at..dst_at + len)?;
                 // SAFETY: `host_ptr..+len` stays live until the caller calls `stream.finish()` right
                 // after all 3 planes finish queuing (before releasing `PrefillStreamBank`).
-                unsafe { sys::cuMemcpyHtoDAsync_v2(dst_view.cu_deviceptr(), host_ptr.cast(), len, stream.raw()) }
-                    .result()
-                    .during("MatrixSlots merged cold async copy")?;
+                let res = if src_is_vmm {
+                    unsafe {
+                        sys::cuMemcpyDtoDAsync_v2(dst_view.cu_deviceptr(), host_ptr as u64, len, stream.raw())
+                    }
+                } else {
+                    unsafe {
+                        sys::cuMemcpyHtoDAsync_v2(dst_view.cu_deviceptr(), host_ptr.cast(), len, stream.raw())
+                    }
+                };
+                res.result().during("MatrixSlots merged cold async copy")?;
             }
             Ok(())
         };

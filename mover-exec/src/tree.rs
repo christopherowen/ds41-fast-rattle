@@ -236,7 +236,7 @@ pub fn expected_alt_gain_q16(primary_confs_q16: &[u32], fork_at: usize, alt_conf
 /// Estimate single-step verify latency in microseconds (integer math, zero floats) using the
 /// calibrated `spec.rs` Padé expert-occupancy physics model (root = 6.00 draws, each primary draft
 /// row = +2.45 distinct draws, each sibling alt-branch row = +1.80 distinct draws due to shared prefix).
-fn estimate_verify_step_us(
+pub fn estimate_verify_step_us(
     primary_rows: usize,
     alt_rows: usize,
     dk_cfg: &DynamicKConfig,
@@ -581,6 +581,116 @@ pub fn calibrated_opt_tree_probs_q16(conf_q16: u32, p1_q16: u32, p2_q16: u32, de
     let q_q16 = (q.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
     let s_q16 = (s.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32;
     (q_q16.min(Q16_ONE), s_q16.min(Q16_ONE))
+}
+
+/// Strictly per-request bounded per-depth online OCO calibrator (`ds41_oco_sam_hfd.hpp`):
+/// adapts `(tau_j, bias_j)` for depths `j in 0..8` (`tau in [0.65, 1.50]`, `bias in [-0.50, +0.50]`)
+/// from ONLY this request's committed verify outcomes (`< 200 ns/step` CPU, zero cross-request leakage).
+#[derive(Clone, Debug)]
+pub struct OcoDepthCalibrator {
+    tau: [f64; 8],
+    bias: [f64; 8],
+}
+
+impl Default for OcoDepthCalibrator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OcoDepthCalibrator {
+    pub const TAU_MIN: f64 = 0.65;
+    pub const TAU_MAX: f64 = 1.50;
+    pub const BIAS_MIN: f64 = -0.50;
+    pub const BIAS_MAX: f64 = 0.50;
+    pub const ETA_TAU: f64 = 0.15;
+    pub const ETA_BIAS: f64 = 0.15;
+
+    pub const fn new() -> Self {
+        Self { tau: [1.0; 8], bias: [0.0; 8] }
+    }
+
+    pub fn reset(&mut self) {
+        self.tau = [1.0; 8];
+        self.bias = [0.0; 8];
+    }
+
+    /// Applies bounded `(tau_j, bias_j)` calibration to a Q16 acceptance probability `q_q16`.
+    pub fn calibrate_q_q16(&self, depth: usize, q_q16: u32) -> u32 {
+        let j = depth.min(7);
+        let p = ((q_q16.min(Q16_ONE) as f64) / (Q16_ONE as f64)).clamp(1e-5, 1.0 - 1e-5);
+        let z = (p / (1.0 - p)).ln();
+        let adj = (z / self.tau[j] + self.bias[j]).clamp(-12.0, 12.0);
+        let out = 1.0 / (1.0 + (-adj).exp());
+        ((out.clamp(0.0, 1.0) * Q16_ONE as f64).round() as u32).min(Q16_ONE)
+    }
+
+    /// Causal post-verify EG/GD update on ONLY the reached depths `0..min(accepted + 1, raw_qs_q16.len())`.
+    pub fn observe_outcome(&mut self, raw_qs_q16: &[u32], accepted_drafts: usize) {
+        let reached = (accepted_drafts + 1).min(raw_qs_q16.len()).min(8);
+        for j in 0..reached {
+            let p_raw = ((raw_qs_q16[j].min(Q16_ONE) as f64) / (Q16_ONE as f64)).clamp(1e-5, 1.0 - 1e-5);
+            let z = (p_raw / (1.0 - p_raw)).ln();
+            let adj = (z / self.tau[j] + self.bias[j]).clamp(-12.0, 12.0);
+            let pred = 1.0 / (1.0 + (-adj).exp());
+            let y = if j < accepted_drafts { 1.0 } else { 0.0 };
+            let err = pred - y; // d(BCE)/d(adj)
+            // Bounded bias step & multiplicative EG step on tau_j.
+            self.bias[j] = (self.bias[j] - Self::ETA_BIAS * err).clamp(Self::BIAS_MIN, Self::BIAS_MAX);
+            let grad_log_tau = -err * (z / self.tau[j]);
+            let next_tau = self.tau[j] * (-Self::ETA_TAU * grad_log_tau.clamp(-2.0, 2.0)).exp();
+            self.tau[j] = next_tau.clamp(Self::TAU_MIN, Self::TAU_MAX);
+        }
+    }
+
+    pub fn params(&self, depth: usize) -> (f64, f64) {
+        let j = depth.min(7);
+        (self.tau[j], self.bias[j])
+    }
+}
+
+/// Pure-integer Dinkelbach renewal-priced linear cutoff for `C=1, T=0` (`DS41_STREAM_PRICES=1`):
+/// selects `k_star in 0..=q_confs_q16.len()` maximizing `E[emit(k)] - lambda * T_ver(1 + k, p_cold)`
+/// using calibrated per-depth probabilities `q_confs_q16` and the lockstep verify physics curve.
+/// On zero-miss steps (`+1.8 ms/row`), keeps profitable depth-4/5 drafts down to `S_5 >= 0.08`;
+/// on cold steps (`+5..6 ms/row`), prunes aggressively to avoid wasted NVMe reads.
+/// Mirrors `tp_exec/src/lib.rt::stream_prices_clamp_k` (`result <= q_confs_q16.len()`).
+pub fn select_stream_prices_k(
+    q_confs_q16: &[u32],
+    dk_cfg: &DynamicKConfig,
+    p_cold_q16: u32,
+    renewal_tps_x1000: u64,
+) -> usize {
+    let k_avail = q_confs_q16.len();
+    if k_avail == 0 {
+        return 0;
+    }
+    // Fail-safe on invalid confidences (> Q16_ONE): keep all drafts alive.
+    if q_confs_q16.iter().any(|&q| q > Q16_ONE) {
+        return k_avail;
+    }
+    let lambda_mtps = renewal_tps_x1000.clamp(5_000, 250_000) as i128; // millitokens/s
+    let mut best_k = 0usize;
+    let mut best_val = i128::MIN;
+    let mut reach_q16 = Q16_ONE as u64;
+    let mut emit_q16 = Q16_ONE as u64;
+
+    for k in 0..=k_avail {
+        if k > 0 {
+            reach_q16 = (reach_q16 * q_confs_q16[k - 1] as u64) / Q16_ONE as u64;
+            emit_q16 += reach_q16;
+        }
+        let ver_us = estimate_verify_step_us(k, 0, dk_cfg, p_cold_q16) as i128;
+        // Scale by 10^9 so both terms are exact integer units of (Q16 * 10^-9 tokens):
+        //   E_q16 * 10^9 - (lambda_mtps * ver_us * Q16)
+        // since (millitokens/s) * (us) = 10^-3 * 10^-6 = 10^-9 tokens!
+        let val = (emit_q16 as i128) * 1_000_000_000i128 - lambda_mtps * ver_us * (Q16_ONE as i128);
+        if k == 0 || val > best_val {
+            best_val = val;
+            best_k = k;
+        }
+    }
+    best_k
 }
 
 /// Pure-integer candidate & online-EMA gate for `c1_tree` fork activation.
@@ -1332,5 +1442,30 @@ mod tests {
         assert!(q_shallow > 36_045, "calibrated q={q_shallow} should lift above raw p1=36045");
         assert!(q_deep < q_shallow, "depth >= 5 penalty should reduce calibrated q");
         assert!(s_shallow > 0 && s_shallow + q_shallow <= Q16_ONE + 1);
+    }
+
+    #[test]
+    fn stream_prices_and_oco_adapt_hot_vs_cold_and_regime_shifts() {
+        let dk_cfg = DynamicKConfig::for_world(WorldSize::Two);
+        // Moderate prose probabilities `[0.65; 5]`: S_4 = 0.178, S_5 = 0.116 (< 0.25 hard tau!).
+        // On hot step (p_cold = 0%), stream_prices keeps more depth than on cold step (p_cold = 25%).
+        let prose_qs = [42_598u32; 5];
+        let k_hot = select_stream_prices_k(&prose_qs, &dk_cfg, 0, 45_000);
+        let k_cold = select_stream_prices_k(&prose_qs, &dk_cfg, 16_384, 45_000);
+        assert!(k_hot >= 4, "hot zero-miss step should keep profitable depth >= 4, got {k_hot}");
+        assert!(k_cold <= k_hot, "cold step k={k_cold} must be <= hot step k={k_hot}");
+        assert!(k_hot <= prose_qs.len() && k_cold <= prose_qs.len());
+
+        // OCO calibrator lowers over-confident estimates after repeated misses & stays bounded.
+        let mut oco = OcoDepthCalibrator::new();
+        let before = oco.calibrate_q_q16(0, 52_429); // 0.80
+        for _ in 0..8 {
+            oco.observe_outcome(&[52_429, 52_429, 52_429], 0);
+        }
+        let after = oco.calibrate_q_q16(0, 52_429);
+        assert!(after < before, "OCO should reduce over-confident q after misses ({before} -> {after})");
+        let (tau, bias) = oco.params(0);
+        assert!((OcoDepthCalibrator::TAU_MIN..=OcoDepthCalibrator::TAU_MAX).contains(&tau));
+        assert!((OcoDepthCalibrator::BIAS_MIN..=OcoDepthCalibrator::BIAS_MAX).contains(&bias));
     }
 }

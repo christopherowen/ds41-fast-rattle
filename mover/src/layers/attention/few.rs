@@ -270,33 +270,7 @@ impl Attention {
             self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
         }
         if m <= AHEAD {
-            stream.record(&self.few.begins)?;
-            side.aux.wait_for(&self.few.begins)?;
-            let join_cols = HEADS_ROW / GROUPS;
-            let group_bytes = (JOINED / GROUPS) * join_cols;
-            let start = shard.join_group_start * group_bytes;
-            let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
-            let (program, beside) = (&kernels.moe.beside, &side.aux);
-            let wob_words = if attn_wob_l2pf_enabled() {
-                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
-            } else {
-                0
-            };
-            let wob_span = if wob_words > 0 {
-                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
-            } else {
-                beside.nothing()?
-            };
-            program.prefetch_two(
-                beside,
-                &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
-                &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*wob_span,
-                PAUSE,
-                false,
-                false,
-                true,
-            )?;
+            self.launch_attn_window_l2pf(on, own, shard, number, weights.ranks)?;
         }
         self.attend_few(on, own, shard, number, alike, slots, pass, rows)?;
         join(on, own, shard, m, rows)?;
@@ -349,33 +323,7 @@ impl Attention {
             self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
         }
         if m <= AHEAD {
-            stream.record(&self.few.begins)?;
-            side.aux.wait_for(&self.few.begins)?;
-            let join_cols = HEADS_ROW / GROUPS;
-            let group_bytes = (JOINED / GROUPS) * join_cols;
-            let start = shard.join_group_start * group_bytes;
-            let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
-            let (program, beside) = (&kernels.moe.beside, &side.aux);
-            let wob_words = if attn_wob_l2pf_enabled() {
-                (WO_B_PREFETCH_BYTES / 4).min(self.few.layers[number].out.panels.len())
-            } else {
-                0
-            };
-            let wob_span = if wob_words > 0 {
-                beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
-            } else {
-                beside.nothing()?
-            };
-            program.prefetch_two(
-                beside,
-                &*kernels.one(1, 128, |shape| program.prepare_prefetch_two(shape))?,
-                &*beside.read(&own.join.weight, start..start + bytes / RANKS)?,
-                &*wob_span,
-                PAUSE,
-                false,
-                false,
-                true,
-            )?;
+            self.launch_attn_window_l2pf(on, own, shard, number, weights.ranks)?;
         }
         self.attend_few(on, own, shard, number, alike, slots, pass, rows)?;
         if m > SHARES_MIXES {
@@ -384,6 +332,55 @@ impl Attention {
         join(on, own, shard, m, rows)?;
         self.few.layers[number].send(on, own, shard, m, rows)?;
         Sent::of(ring, m, false)
+    }
+
+    /// Launches `prefetch_two` on `side.aux` overlapped with `attend_few`.
+    /// On TP2 (`world_size == 2`), uses Knapcio v0.19.0's `long_core_l2pf` budget (`12 MiB`, `4 CTAs`,
+    /// `128 ns` pace -> `24.6 us`, finishing well before Shared-W2 on `side.aux`) across `wo_a` then `wo_b`.
+    fn launch_attn_window_l2pf(
+        &self, on: On<'_>, own: &weights::Attention, shard: Shard, number: usize, world_size: usize,
+    ) -> Result<()> {
+        let On { kernels, stream, side, .. } = on;
+        let join_cols = HEADS_ROW / GROUPS;
+        let group_bytes = (JOINED / GROUPS) * join_cols;
+        let start = shard.join_group_start * group_bytes;
+        let bytes = (shard.own_groups * group_bytes).min(own.join.weight.len().saturating_sub(start));
+        let (ctas, woa_bytes, wob_cap) = if world_size == 2 {
+            let cap = attn_l2pf_tp2_cap_bytes();
+            if cap == 0 {
+                return Ok(());
+            }
+            let woa = bytes.min(cap);
+            let rem = cap.saturating_sub(woa);
+            (4usize, woa, if attn_wob_l2pf_enabled() { rem } else { 0 })
+        } else {
+            (1usize, bytes / RANKS, if attn_wob_l2pf_enabled() { WO_B_PREFETCH_BYTES } else { 0 })
+        };
+        stream.record(&self.few.begins)?;
+        side.aux.wait_for(&self.few.begins)?;
+        let (program, beside) = (&kernels.moe.beside, &side.aux);
+        let wob_words = (wob_cap / 4).min(self.few.layers[number].out.panels.len());
+        let wob_span = if wob_words > 0 {
+            beside.read(&self.few.layers[number].out.panels, ..wob_words)?.of()?
+        } else {
+            beside.nothing()?
+        };
+        let woa_span = if woa_bytes > 0 {
+            beside.read(&own.join.weight, start..start + woa_bytes)?
+        } else {
+            beside.nothing()?
+        };
+        program.prefetch_two(
+            beside,
+            &*kernels.one(ctas, 128, |shape| program.prepare_prefetch_two(shape))?,
+            &*woa_span,
+            &*wob_span,
+            PAUSE,
+            false,
+            false,
+            true,
+        )?;
+        Ok(())
     }
 
     /// Norms what the queries and the rows' own keys come from, when it is there, and makes it ready for the next
@@ -1025,7 +1022,27 @@ fn attn_fused_qkv_pdl_enabled() -> bool {
     })
 }
 
-/// Enable `wo_b` packed-panel L2 prefetch (`evict_normal`, 4 MiB) as the second span of `prefetch_two`
+/// TP2 attention-window L2 prefetch cap in bytes (`DS41_ATTN_L2PF_MB`, default `12 MiB`, max `20 MiB`
+/// below GB10's 24 MiB L2; `0` disables). Matches `ds41_router_l2_prefetch.hpp::kAttnL2pfLongMb`.
+fn attn_l2pf_tp2_cap_bytes() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        const DEFAULT_MB: f64 = 12.0;
+        const HARD_MAX_MB: f64 = 20.0;
+        let mb = std::env::var("DS41_ATTN_L2PF_MB")
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(DEFAULT_MB);
+        if mb <= 0.0 {
+            return 0;
+        }
+        let clamped = mb.min(HARD_MAX_MB);
+        ((clamped * (1024.0 * 1024.0)) as usize) & !127usize
+    })
+}
+
+/// Enable `wo_b` packed-panel L2 prefetch (`evict_normal`) as the second span of `prefetch_two`
 /// during the decode attention window (default ON; set `DS41_ATTN_WOB_L2PF=0` to disable).
 fn attn_wob_l2pf_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

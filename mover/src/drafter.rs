@@ -544,6 +544,15 @@ pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts:
 /// suffix lookup, throttles `K` deterministically under NVMe cold-miss pressure (`DynamicKGovernor`),
 /// optionally attaches a 2-branch fork (`plan_spec_tree_q16`), and verifies every step with
 /// 100% lossless greedy `K=0` equivalence (`verify_speculative_greedy` / `verify_tree_greedy`).
+/// Whether single-stream `T=0` draft pruning uses dynamic renewal-priced `DS41_STREAM_PRICES=1`
+/// (opt-out `DS41_STREAM_PRICES=0`) + bounded per-depth OCO calibration instead of fixed `tau = 0.25`.
+fn dspark_stream_prices_enabled() -> bool {
+    !matches!(
+        std::env::var("DS41_STREAM_PRICES").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
@@ -553,6 +562,11 @@ pub struct PldSpecController {
     dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
     tree_cfg: mover_exec::tree::SpecTreeConfig,
     alt_gov: mover_exec::tree::AltBranchGovernor,
+    oco: mover_exec::tree::OcoDepthCalibrator,
+    /// Lockstep EMA renewal rate in millitokens/s (modeled step time, zero wall-clock jitter).
+    renewal_tps_x1000: u64,
+    /// Calibrated pre-OCO `q_d` probabilities from the most recent DSpark draft for causal OCO update.
+    last_draft_qs_q16: Vec<u32>,
 }
 
 impl PldSpecController {
@@ -562,6 +576,11 @@ impl PldSpecController {
         let mut cfg = mover_exec::spec::DynamicKConfig::for_world(world);
         cfg.avg_resident_cap = avg_resident_cap;
         cfg.min_layer_cap = min_layer_cap;
+        let init_tps_x1000 = match world {
+            mover_exec::WorldSize::One => 18_000,
+            mover_exec::WorldSize::Two => 45_000,
+            _ => 80_000,
+        };
         Ok(Self {
             world,
             pld: mover_exec::spec::PldPlanner::new(world),
@@ -571,6 +590,9 @@ impl PldSpecController {
             dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
             tree_cfg: mover_exec::tree::SpecTreeConfig::for_world(world),
             alt_gov: mover_exec::tree::AltBranchGovernor::new(),
+            oco: mover_exec::tree::OcoDepthCalibrator::new(),
+            renewal_tps_x1000: init_tps_x1000,
+            last_draft_qs_q16: Vec::new(),
         })
     }
 
@@ -661,6 +683,42 @@ impl PldSpecController {
         )
     }
 
+    /// Zero-GPU-cost O(1) `SpecMemory` (`{3, 5, 8}` 2-way N-gram table) cross-session skip fallback.
+    pub fn propose_spec_memory_skip(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        max_k: u32,
+    ) -> Vec<u32> {
+        if active_reqs == 0 || max_k < 2 {
+            return Vec::new();
+        }
+        let cap = if active_reqs == 1 {
+            max_k.min(mover_exec::sam::SPEC_MEM_MAX_DRAFT_K)
+        } else {
+            let graph_cap = (mover_exec::spec::MAX_FAST_DECODE_ROWS / active_reqs).saturating_sub(1);
+            max_k.min(graph_cap).min(mover_exec::spec::USUAL_DRAFT_DEPTH)
+        };
+        spec_mem.propose_skip(self.sam.tail_slice(), cap)
+    }
+
+    /// Read-only `SpecMemory` post-DSpark tail extension fallback (`{8, 5, 3}` N-gram chain).
+    pub fn chain_spec_memory_after_dspark(
+        &self,
+        spec_mem: &mover_exec::sam::SpecMemory,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        spec_mem.extend_post_dspark(
+            active_reqs,
+            self.sam.tail_slice(),
+            dspark_tokens,
+            max_total_k,
+            self.governor.p_cold_ewma_q16(),
+        )
+    }
+
     /// Confidence-gated DSpark draft depth: caps Candidate-90 `choose_batch_gated_k` by
     /// `early_stop_draft_depth(accept_prob_q16, dead_rows_tau_q16, min_k, base_k)` so low-survival
     /// steps skip GPU rollout steps that `dead_rows` would immediately prune.
@@ -733,6 +791,84 @@ impl PldSpecController {
         let last_live = self.dead_rows_last_live(&confs_q16, p_cold_q16);
         tokens.truncate(last_live);
         tokens
+    }
+
+    /// Prunes a neural `DSpark` proposal for `active_reqs`:
+    /// - On `active_reqs == 1` with `DS41_STREAM_PRICES=1` (default ON): uses calibrated
+    ///   `calibrated_opt_tree_probs_q16` + per-request bounded `OcoDepthCalibrator` + Dinkelbach
+    ///   renewal pricing (`select_stream_prices_k`) instead of fixed `tau = 0.25`, keeping
+    ///   profitable depth-4/5 drafts on hot steps while pruning harder on cold steps.
+    /// - On `active_reqs > 1` or `DS41_STREAM_PRICES=0`: falls back cleanly to `prune_dspark_drafts`.
+    pub fn prune_dspark_drafts_adaptive(&mut self, drafts: &Drafts, active_reqs: u32, p_cold_q16: u32) -> Vec<u32> {
+        if active_reqs != 1 || !dspark_stream_prices_enabled() {
+            self.last_draft_qs_q16.clear();
+            return self.prune_dspark_drafts(drafts, p_cold_q16);
+        }
+        let mut tokens = Vec::with_capacity(drafts.tokens.len());
+        let mut raw_qs = Vec::with_capacity(drafts.tokens.len());
+        let mut cal_qs = Vec::with_capacity(drafts.tokens.len());
+        for (idx, tok) in drafts.tokens.iter().enumerate() {
+            let Some(id) = *tok else { break };
+            tokens.push(id);
+            let conf = Self::draft_conf_q16(drafts, idx);
+            if conf > mover_exec::spec::Q16_ONE {
+                // Invalid sentinel -> fail-safe keep all drafts alive.
+                self.last_draft_qs_q16.clear();
+                return drafts.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect();
+            }
+            let p1 = drafts
+                .seen
+                .get(idx)
+                .map(|&bits| {
+                    let p = f32::from_bits(bits);
+                    if p.is_finite() && (0.0..=1.0).contains(&p) {
+                        (p * mover_exec::spec::Q16_ONE as f32).round() as u32
+                    } else {
+                        conf
+                    }
+                })
+                .unwrap_or(conf);
+            let (q_base, _) = mover_exec::tree::calibrated_opt_tree_probs_q16(conf, p1, 0, idx);
+            raw_qs.push(q_base);
+            cal_qs.push(self.oco.calibrate_q_q16(idx, q_base));
+        }
+        let dk_cfg = self.governor.config();
+        let keep = mover_exec::tree::select_stream_prices_k(&cal_qs, &dk_cfg, p_cold_q16, self.renewal_tps_x1000);
+        raw_qs.truncate(keep);
+        self.last_draft_qs_q16 = raw_qs;
+        tokens.truncate(keep);
+        tokens
+    }
+
+    /// Updates lockstep EMA renewal rate (millitokens/s) and bounded OCO depth calibration
+    /// strictly from committed outcomes and deterministic modeled step latency (zero wall clock).
+    fn observe_renewal_and_oco(
+        &mut self,
+        emitted_tokens: usize,
+        accepted_drafts: usize,
+        verify_rows: u32,
+        telemetry: mover_exec::PagingTelemetry,
+    ) {
+        if !self.last_draft_qs_q16.is_empty() {
+            self.oco.observe_outcome(&self.last_draft_qs_q16, accepted_drafts);
+            self.last_draft_qs_q16.clear();
+        }
+        let dk_cfg = self.governor.config();
+        let ver_us = mover_exec::tree::estimate_verify_step_us(
+            verify_rows.saturating_sub(1) as usize,
+            0,
+            &dk_cfg,
+            telemetry.p_cold_q16,
+        );
+        let draft_us = if verify_rows > 1 {
+            dk_cfg.draft_pass_us as u64 + (verify_rows as u64 - 1) * dk_cfg.draft_depth_us as u64
+        } else {
+            0
+        };
+        let step_us = (ver_us + draft_us).max(1_000);
+        let inst_mtps = ((emitted_tokens.max(1) as u64) * 1_000_000_000 / step_us).clamp(5_000, 250_000);
+        // EMA decay 0.125 (1/8) for smooth, strictly lockstep integer renewal tracking.
+        self.renewal_tps_x1000 = (self.renewal_tps_x1000 * 7 + inst_mtps) / 8;
     }
 
     /// Returns the lockstep `DynamicKGovernor` speculative depth `K` for this step, bounded by
@@ -1030,11 +1166,12 @@ impl PldSpecController {
     pub fn observe_telemetry(&mut self, telemetry: mover_exec::PagingTelemetry) {
         self.governor.observe_step(telemetry, 0, 0, 1, None);
         self.alt_gov.tick_non_fork_step();
+        self.observe_renewal_and_oco(1, 0, 1, telemetry);
     }
 
     /// Verifies linear drafts against target winners (`target_winners[0..=drafts.len()]`) with
-    /// AnTT-proved greedy `K=0` exactness, updates PLD & `DynamicKGovernor` state, and appends
-    /// committed tokens to the PLD history.
+    /// AnTT-proved greedy `K=0` exactness, updates PLD, `DynamicKGovernor`, renewal rate & OCO state,
+    /// and appends committed tokens to the PLD history.
     pub fn verify_linear_and_observe(
         &mut self,
         drafts: &[u32],
@@ -1055,13 +1192,19 @@ impl PldSpecController {
         self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
         self.alt_gov.tick_non_fork_step();
+        self.observe_renewal_and_oco(
+            outcome.emitted.len(),
+            outcome.accepted_drafts as usize,
+            1 + drafts.len() as u32,
+            telemetry,
+        );
         self.pld.append_slice(&outcome.emitted);
         self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
     }
 
     /// Verifies a multi-fork `MultiForkTree` (`1..=4` branches) with AnTT-proved greedy `K=0` exactness
-    /// and zero cross-branch state leakage, updating governor, PLD, and SAM history.
+    /// and zero cross-branch state leakage, updating governor, PLD, SAM, renewal rate & OCO state.
     pub fn verify_multi_fork_and_observe(
         &mut self,
         tree: &mover_exec::tree::MultiForkTree,
@@ -1080,13 +1223,19 @@ impl PldSpecController {
         } else {
             self.alt_gov.tick_non_fork_step();
         }
+        self.observe_renewal_and_oco(
+            outcome.tokens.len(),
+            outcome.accepted_drafts,
+            tree.total_rows() as u32,
+            telemetry,
+        );
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
     }
 
     /// Verifies a 2-branch `SpecTree` against target winners with AnTT-proved greedy `K=0` exactness
-    /// and zero cross-branch state leakage, updating governor & PLD history.
+    /// and zero cross-branch state leakage, updating governor, PLD, renewal rate & OCO state.
     pub fn verify_tree_and_observe(
         &mut self,
         tree: &mover_exec::tree::SpecTree,
@@ -1105,6 +1254,12 @@ impl PldSpecController {
         } else {
             self.alt_gov.tick_non_fork_step();
         }
+        self.observe_renewal_and_oco(
+            outcome.tokens.len(),
+            outcome.accepted_drafts,
+            tree.total_rows() as u32,
+            telemetry,
+        );
         self.pld.append_slice(&outcome.tokens);
         self.sam.append_slice(&outcome.tokens);
         outcome
