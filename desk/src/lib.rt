@@ -21,11 +21,10 @@ ghost { from Rattle.ask.specs use IsFine };
 ghost { from Rattle.desk.specs.Apart use IsNew };
 ghost {
     from Rattle.desk.specs use
-        IsKnown, IsSound, IsWanted, all_seated, become, keep_after, share_all, share_stored, share_tally, tick_all,
+        IsKnown, IsSound, all_seated, become, keep_after, share_all, share_stored, share_tally, tick_all,
         tick_tally, view_desk, view_places
 };
 ghost { from Rattle.http.specs use endless };
-ghost { from Rattle.intake.types use Task as TaskOf };
 ghost { from Rattle.seat.specs use is_news, moment, view, view_after };
 ghost { from RattleGenerated.Prelude use None };
 ghost { from native.Bool use ltb };
@@ -36,7 +35,8 @@ use ask::salts::Salts;
 use drive::request::{End, News, Request};
 use gauges::{Front, Outcome};
 use intake::stored::Order;
-use intake::{read, Draft, Talk, Task};
+use http::Request as Asks;
+use intake::{Draft, Talk, Task};
 use job::fault::Fault;
 use pace::rule::Rule;
 use pace::stream::Sent;
@@ -44,6 +44,7 @@ use pace::{News as Paced, Pace};
 use plan::{no_room, plan, Facts, Plan};
 use respond::Stored;
 use seat::{sooner, After, Done, Event, Limits, Seat, Work};
+use std::sync::Arc;
 use std::vec::Vec;
 use tally::Tally;
 use tokens::vocabulary::Vocabulary;
@@ -101,8 +102,11 @@ pub enum Act {
     Enter(u64, Request),
     /// Nobody waits for this request of the engine any more.
     Cancel(u64),
-    /// This connection waits for its pictures (`pictures`, and then `settle` or `say`).
+    /// This connection waits for its pictures (`pictures`, and then `unsettled` or `say`).
     Look(u64),
+    /// This connection has a conversation without pictures, and somebody has to make its prompt (`Draft::settle`, and then
+    /// `go_on`).
+    Settle(u64, Draft),
     /// This connection wants the text of `/metrics` (`say`).
     Page(u64),
     /// This connection wants a response, and its earlier conversation has to be found (`go_on`).
@@ -124,7 +128,7 @@ pub struct Place {
 #[derive(Drop)]
 pub struct Desk {
     hall: Hall,
-    vocabulary: Vocabulary,
+    vocabulary: Arc<Vocabulary>,
     /// The number of the next connection. They are never used again.
     next: u64,
     places: Vec<Place>,
@@ -424,7 +428,7 @@ fn share(vocabulary: &Vocabulary, limits: &Limits, seat: Seat, sent: &[Sent], ne
 
 impl Desk {
     #[total]
-    pub fn new(hall: Hall, vocabulary: Vocabulary, rule: Rule) -> Desk
+    pub fn new(hall: Hall, vocabulary: Arc<Vocabulary>, rule: Rule) -> Desk
         requires { hall.limits.request ≤ endless }
         ensures { view_desk result ≡ specs.start hall vocabulary rule }
     {
@@ -749,57 +753,25 @@ impl Desk {
         self.pace.slack(now)
     }
 
-    /// Whether a request is there that `prepare` hasn't read.
+    /// A request that is there, with the number of its connection. Somebody has to read it now, and gives `go_on` what it
+    /// says. That takes long if it has much text, so it needn't be who has the desk.
     #[total]
-    pub fn has_whole(&self) -> bool
-        ensures { result ≡ specs.is_there (specs.first_whole (view_desk self.now).spots) }
-    {
-        whole_one(self.places.as_slice()).is_some()
-    }
-
-    /// Reads one request that is there, and says if there was one. `created` is the time in seconds since 1970, and
-    /// `seed` a random number, for a request that has none.
-    ///
-    /// This is what takes long: the JSON and the tokens of a prompt are made here.
-    #[total]
-    pub fn prepare(&mut self, now: u64, created: u64, seed: u64) -> bool
-        ensures {
-            (task : TaskOf) × IsWanted (view_desk self.old) task
-              × ((view_desk self.new, result) ≡ specs.prepared task now created seed (view_desk self.old))
-        }
+    pub fn unread(&mut self) -> Option<(u64, Asks)>
+        ensures { (view_desk self.new, result) ≡ specs.unread (view_desk self.old) }
     {
         let Some(at) = whole_one(self.places.as_slice()) else {
-            return false;
+            return None;
         };
         let number = self.places[at].number;
         let Some(seat) = self.places[at].seat.take() else {
-            return false;
+            return None;
         };
         let (seat, request) = seat.request();
         self.places[at].seat = Some(seat);
         let Some(request) = request else {
-            return false;
+            return None;
         };
-        let Hall { room, sees, remote, replies, .. } = self.hall;
-        let task = read(&request, &self.vocabulary, room, sees, replies.is_on(), remote);
-        let task = self.without_pictures(task);
-        self.begin(number, task, now, created, seed);
-        true
-    }
-
-    /// A conversation without pictures needn't wait for them.
-    #[total]
-    fn without_pictures(&self, task: Task) -> Task
-        ensures { result ≡ specs.without_pictures (view_desk self.now) task }
-    {
-        match task {
-            Task::Look(draft) => if draft.shown.is_empty() {
-                draft.settle(&self.vocabulary, &[], self.hall.room)
-            } else {
-                Task::Look(draft)
-            },
-            task => task,
-        }
+        Some((number, request))
     }
 
     /// Does what a request wants.
@@ -810,10 +782,12 @@ impl Desk {
         let facts = Facts { number, created, seed, ready: self.ready };
         match plan(task, &mut self.salts, &facts) {
             Plan::Say(said) => self.tell(number, Event::Say(said), now),
-            Plan::Look(draft) => {
+            Plan::Look(draft) => if draft.shown.is_empty() {
+                self.acts.push(Act::Settle(number, draft));
+            } else {
                 self.acts.push(Act::Look(number));
                 self.tell(number, Event::Look(draft), now);
-            }
+            },
             Plan::Ask(work, request) => {
                 self.acts.push(Act::Enter(number, request));
                 self.tell(number, Event::Ask(work), now);
@@ -824,8 +798,9 @@ impl Desk {
         }
     }
 
-    /// What a request for a response wants, now that its earlier conversation is known. If the connection doesn't wait
-    /// for that any more, nothing happens.
+    /// What a request wants, now that somebody has read it, or has found its earlier conversation or made its prompt. If the
+    /// connection doesn't wait for that any more, nothing happens. `created` is the time in seconds since 1970, and `seed` a
+    /// random number, for a request that has none.
     #[total]
     pub fn go_on(&mut self, number: u64, task: Task, now: u64, created: u64, seed: u64)
         ensures { view_desk self.new ≡ specs.go_on number task now created seed (view_desk self.old) }
@@ -833,7 +808,6 @@ impl Desk {
         if !self.opens(number) {
             return;
         }
-        let task = self.without_pictures(task);
         self.begin(number, task, now, created, seed);
     }
 
@@ -866,24 +840,21 @@ impl Desk {
         }
     }
 
-    /// The pictures are there. `sizes` says how many tokens each of them needs, in the order in which they are shown.
+    /// The conversation of a connection whose pictures are there now. Somebody has to make its prompt (`Draft::settle`), and
+    /// gives `go_on` what came of it. Nothing if the connection doesn't wait for pictures.
     #[total]
-    pub fn settle(&mut self, number: u64, sizes: &[u32], now: u64, created: u64, seed: u64)
-        ensures { view_desk self.new ≡ specs.settle number sizes.now now created seed (view_desk self.old) }
+    pub fn unsettled(&mut self, number: u64) -> Option<Draft>
+        ensures { (view_desk self.new, result) ≡ specs.unsettled number (view_desk self.old) }
     {
         let Some(at) = place_of(self.places.as_slice(), number) else {
-            return;
+            return None;
         };
         let Some(seat) = self.places[at].seat.take() else {
-            return;
+            return None;
         };
         let (seat, draft) = seat.draft();
         self.places[at].seat = Some(seat);
-        let Some(draft) = draft else {
-            return;
-        };
-        let task = draft.settle(&self.vocabulary, sizes, self.hall.room);
-        self.begin(number, task, now, created, seed);
+        draft
     }
 
     /// The answer to a connection that waits for its pictures or for a page. It is a whole answer with its head.

@@ -9,9 +9,11 @@
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{End, News, Request};
+use errands::{does, Errand, Rules};
 use pace::rule::Rule;
 use replies::Limits;
 use std::io;
+use std::sync::Arc;
 use std::vec::Vec;
 use talks::Talks;
 use tokens::built_in::built_in;
@@ -37,6 +39,10 @@ struct Client {
 struct Game {
     desk: Desk,
     talks: Talks,
+    vocabulary: Arc<Vocabulary>,
+    rules: Rules,
+    /// What `desk` has given out, and nobody has done yet.
+    errands: Vec<(u64, Errand)>,
     /// Makes the names of the responses.
     draws: u64,
     clients: Vec<Client>,
@@ -64,9 +70,13 @@ fn play(vocabulary: Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
     let mut hall = Hall::usual(1, room);
     hall.most = most as usize;
     hall.replies = Limits::new(next(input, at), next(input, at), 0);
+    let vocabulary = Arc::new(vocabulary);
     let mut game = Game {
-        desk: Desk::new(hall, vocabulary, Rule::new(paced != 0, 250, 8)),
+        desk: Desk::new(hall, vocabulary.clone(), Rule::new(paced != 0, 250, 8)),
         talks: Talks::new(hall.replies),
+        vocabulary,
+        rules: Rules { room, sees: hall.sees, keeps: hall.replies.is_on(), remote: hall.remote },
+        errands: Vec::new(),
         draws: 0,
         clients: Vec::new(),
         now: 1_000_000,
@@ -114,7 +124,11 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
         }
         3 => game.desk.tick(now),
         4 => {
-            game.desk.prepare(now, 1_800_000_000, 5);
+            gives(game);
+            while !game.errands.is_empty() {
+                hears(game, 0, now);
+                acts(game);
+            }
         }
         5 => {
             let mut news = Vec::new();
@@ -145,6 +159,12 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
             if let Some(client) = client(game, key) {
                 client.rest = text;
             }
+        }
+        // The same in parts, as with `errands`: anything may happen between them.
+        13 => while gives(game) {},
+        14 => {
+            let which = next(input, at) as usize;
+            hears(game, which, now);
         }
         _ => game.desk.state(next(input, at) != 0),
     }
@@ -296,6 +316,26 @@ fn chance(game: &mut Game) -> Chance {
     }
 }
 
+/// Takes one request that nobody has read, if there is one.
+fn gives(game: &mut Game) -> bool {
+    let Some((key, request)) = game.desk.unread() else {
+        return false;
+    };
+    game.errands.push((key, Errand::Read(request)));
+    true
+}
+
+/// Does one errand, and says what came of it.
+fn hears(game: &mut Game, which: usize, now: u64) {
+    let count = game.errands.len();
+    if count == 0 {
+        return;
+    }
+    let (key, errand) = game.errands.remove(which % count);
+    let task = does(errand, &game.vocabulary, game.rules);
+    game.desk.go_on(key, task, now, 1_800_000_000, 5);
+}
+
 fn acts(game: &mut Game) {
     loop {
         let chance = chance(game);
@@ -337,6 +377,7 @@ fn acts(game: &mut Game) {
                     page.extend_from_copies(b"LOOK");
                     game.desk.say(key, page, game.now);
                 }
+                Act::Settle(key, draft) => game.errands.push((key, Errand::Settle(draft, Vec::new()))),
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }

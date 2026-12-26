@@ -4,17 +4,15 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.desk.specs.Apart use IsNew, moved-fewer, fewer-fine, told-fine
 from Rattle.desk.specs.State use IsApart, IsSound, Spot, State, all_seated, has_seat, rising, view_places
 from Rattle.desk.specs.Step use
-    IsWanted, asked, asks_in, asks_of, cancel_after, find, first_whole, is_there, moved, place_of, told, whole_one,
-    whole_seat, without, without_pictures
+    asked, asks_in, asks_of, cancel_after, find, first_whole, is_there, moved, place_of, told, whole_one,
+    whole_seat, without
 from Rattle.desk.specs.Views use
     FirstWhole, Split, absent, absent-all, bare, find-absent, find-there, moved-there, nobody-before, none_whole,
     none-is, out_of, out-there, put, seated-more, seated-out, seated-put, seated-there, split-at, told-absent, told-out,
     told-put, whole-at, whole-none, whole-there, without-absent, without-there
 from Rattle.desk.types use Act, Place
 from Rattle.http.types use Request
-from Rattle.intake.specs use IsTask
 from Rattle.intake.types use Draft, Task
-from Rattle.replies.specs use is_on
 from Rattle.seat.specs use Moment, Place as Seated, drafted, has_same, is_whole, looks, number_in, requested, step, view
 from Rattle.seat.specs.Meaning use eqb-same, true_or_not
 from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Seat, Stage, Whole
@@ -403,58 +401,6 @@ first-moves to places after one at seat next split has after-is is =
         is = moved-there at places one seat next to split has is;
         seated = seated-put one.number at places one next split;
       })
-
-pub wanted-none : (state : State) (task : Task) → first_whole state.spots ≡ None → IsWanted state task
-wanted-none state task none =
-    subst
-      (λ found. elim found [
-        | None ↦ ⊤
-        | Some spot ↦ elim (requested spot.place).1 [
-          | None ↦ ⊤
-          | Some request ↦
-            IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
-              request task
-        ]
-      ])
-      (sym none) tt
-
-pub wanted-some : (state : State) (task : Task) (spot : Spot) (request : Request)
-    → first_whole state.spots ≡ Some spot → (requested spot.place).1 ≡ Some request
-    → IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
-              request task
-    → IsWanted state task
-wanted-some state task spot request first wants is =
-    subst
-      (λ found. elim found [
-        | None ↦ ⊤
-        | Some spot ↦ elim (requested spot.place).1 [
-          | None ↦ ⊤
-          | Some request ↦
-            IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
-              request task
-        ]
-      ])
-      (sym first)
-      (subst
-        (λ found. elim found [
-          | None ↦ ⊤
-          | Some request ↦
-            IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
-              request task
-        ])
-        (sym wants) is)
-
--- What a request wants doesn't depend on the connections.
-pub pictures-same : (state : State) (spots : List Spot) (task : Task)
-    → without_pictures (record state { spots = spots; }) task ≡ without_pictures state task
-pictures-same _ _ (Task.Look _) = refl
-pictures-same _ _ (Task.Say _) = refl
-pictures-same _ _ (Task.Go _) = refl
-pictures-same _ _ Task.Health = refl
-pictures-same _ _ Task.Probe = refl
-pictures-same _ _ Task.Metrics = refl
-pictures-same _ _ (Task.Talk _) = refl
-pictures-same _ _ (Task.Order _) = refl
 
 -- ## How many there are
 

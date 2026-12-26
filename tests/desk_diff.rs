@@ -245,7 +245,14 @@ mod compares {
             let is_whole = step[0] == 1 && later.last().map_or(true, |next| next[0] == 5);
             steps.push(step);
             if is_whole {
-                // Another request can be read first.
+                // Another request can be read first, and anything can happen before it is read.
+                if random.is() {
+                    steps.push(vec![13, 0]);
+                    if random.is() {
+                        steps.push(vec![3, random.below(2000) as u32]);
+                    }
+                    (0..random.below(count as u64 + 2)).for_each(|_| steps.push(vec![14, 0, random.below(8) as u32]));
+                }
                 (0..count).for_each(|_| steps.push(vec![4, 0]));
             }
             match random.below(6) {

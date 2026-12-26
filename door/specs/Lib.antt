@@ -1,16 +1,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod specs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
 from Rattle.desk.specs.State use State, view_desk
 from Rattle.desk.specs.Step use waiting
 from Rattle.door.types use Door, Eyes, Line
 from Rattle.links.types use wait-Interest as Interest
 from Rattle.looks.specs use waits
+from Rattle.looks.types use ask-Shot as Shot
 from Rattle.looks.types use Waits
-from RattleGenerated.Prelude use None, Some
-from native.Bool use ltb
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The pictures of a client whose prompt is being made.
+abbrev pub shots_of : (number : ℕ) → List (ℕ × List Shot) → Option (List Shot)
+shots_of _ [] = None
+shots_of number ((other, shots) ∷ rest) = cond (eqb other number) (Some shots) (shots_of number rest)
 
 -- Of each client its bytes and its end, and that its socket has room if there is something for it.
 abbrev pub heeds : (desk : State) (lines : List Line) → List Interest

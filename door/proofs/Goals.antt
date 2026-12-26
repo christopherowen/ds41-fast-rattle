@@ -1,23 +1,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌/◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.clerk.specs use are_plain
 from Rattle.clerk.specs.Kept use IsKept
 from Rattle.clerk.specs.Plain use closed-plain, tell-plain
 from Rattle.desk.specs.State use view_desk
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.desk.types use Desk
 from Rattle.door.crate.proofs.Kept use
-    breaks-kept, close-kept, closed-kept, come-kept, enter-kept, hears-kept, prepared-kept, settle-kept,
-    swept-kept, tell-kept, tick-kept
+    breaks-kept, close-kept, closed-kept, come-kept, enter-kept, gone_on-kept, hears-kept,
+    swept-kept, tell-kept, tick-kept, unread-kept, unsettled-kept
+from Rattle.door.specs use shots_of
 from Rattle.door.types use Door
+from Rattle.looks.types use ask-Shot as Shot
 from Rattle.seat.specs use Moment
 from Rattle.talks.types use Talks
-from native.List use length-append
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, length, length-append
 from std.Bool use true
-from std.List use [], ◌∷◌
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Path use subst, sym, ◌∙◌, ◌≡◌
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub impl-Door-tells-invariant_of-self : goal.impl-Door-tells-invariant_of-self-goal
 impl-Door-tells-invariant_of-self it = record {
@@ -111,24 +115,7 @@ impl-Door-opens-loop-left-preserved it = (
 
 pub impl-Door-turns-invariant_of-self : goal.impl-Door-turns-invariant_of-self-goal
 impl-Door-turns-invariant_of-self it = record {
-  few = it.ranges-after-match-listener.self-invariant.few;
-  kept = elim it.if-has_whole.branch [
-    | inl way ↦
-        let (task, _, is) = way.prepare.ensures.value in
-        subst (λ it. IsKept (view_desk it) old.talks) (sym way.self-desk-is)
-          (prepared-kept old.desk way.borrow-prepare.new old.talks task it.now.result way.today.result
-            way.random.result way.prepare.result is it.ranges-after-match-listener.self-invariant.kept)
-    | inr way ↦ subst (λ it. IsKept (view_desk it) old.talks) (sym way.self-desk-is)
-        it.ranges-after-match-listener.self-invariant.kept
-  ];
-}
-  where
-    old : Door
-    old = it.after-match-listener.self
-
-pub impl-Door-turns-invariant_of-self-2 : goal.impl-Door-turns-invariant_of-self-2-goal
-impl-Door-turns-invariant_of-self-2 it = record {
-  few = it.ranges-returned-self-2.self-invariant.few;
+  few = it.ranges-returned-self-3.self-invariant.few;
   kept = elim it.if-saturating_sub-ge10000000.branch [
     | inl way ↦ subst (λ all. IsKept (view_desk it.borrow-tick.new) all) (sym way.self-talks-is)
         (swept-kept (view_desk it.borrow-tick.new) it.borrow-seen.new.talks way.borrow-sweep.new
@@ -139,7 +126,27 @@ impl-Door-turns-invariant_of-self-2 it = record {
   where
     ticked : IsKept (view_desk it.borrow-tick.new) it.borrow-seen.new.talks
     ticked = tick-kept it.borrow-seen.new.desk it.borrow-tick.new it.borrow-seen.new.talks it.now.result
-      it.tick.ensures.value it.ranges-returned-self-2.self-invariant.kept
+      it.tick.ensures.value it.ranges-returned-self-3.self-invariant.kept
+
+-- ## Requests that threads read
+
+pub impl-Door-goes_on-loop-self-preserved : goal.impl-Door-goes_on-loop-self-preserved-goal
+impl-Door-goes_on-loop-self-preserved it =
+    ( it.loop-self.invariant.0,
+      unread-kept it.loop-self.self-desk it.borrow-unread.new it.args.self.old.talks _ it.unread.ensures.value
+        it.loop-self.invariant.1 )
+
+pub impl-Door-goes_on-loop-done-init : goal.impl-Door-goes_on-loop-done-init-goal
+impl-Door-goes_on-loop-done-init it =
+    ( it.loop-self.invariant.0,
+      unread-kept it.loop-self.self-desk it.borrow-unread.new it.args.self.old.talks _ it.unread.ensures.value
+        it.loop-self.invariant.1 )
+
+pub impl-Door-goes_on-loop-done-preserved : goal.impl-Door-goes_on-loop-done-preserved-goal
+impl-Door-goes_on-loop-done-preserved it =
+    ( it.loop-done.invariant.0,
+      gone_on-kept it.loop-done.self-desk it.borrow-go_on.new it.args.self.old.talks _ _ _ _ _ it.go_on.ensures.value
+        it.loop-done.invariant.1 )
 
 pub impl-Door-writes-returns : goal.impl-Door-writes-returns-goal
 impl-Door-writes-returns it = record {
@@ -177,9 +184,49 @@ impl-Door-refuses-invariant_of-self it = record {
   ];
 }
 
-pub impl-Door-seen-invariant_of-self-in-Ok : goal.impl-Door-seen-invariant_of-self-in-Ok-goal
-impl-Door-seen-invariant_of-self-in-Ok it = record {
-  few = it.ranges.self-invariant.few;
-  kept = settle-kept it.args.self.old.desk it.borrow-settle.new it.args.self.old.talks _ _ _ _ _ it.settle.ensures.value
-    it.ranges.self-invariant.kept;
-}
+pub impl-Door-seen-invariant_of-self-2 : goal.impl-Door-seen-invariant_of-self-2-goal
+impl-Door-seen-invariant_of-self-2 it = elim it.match-shots.branch [
+  | inl way ↦ record {
+      few = subst (λ door. length door.lines ≤ 8192) (sym way.self-is) it.ranges.self-invariant.few;
+      kept = subst (λ door. IsKept (view_desk door.desk) door.talks) (sym way.self-is)
+        (unsettled-kept it.args.self.old.desk way.borrow-unsettled.new it.args.self.old.talks _ _
+          way.unsettled-draft.ensures.value it.ranges.self-invariant.kept);
+    }
+  | inr way ↦ record {
+      few = subst (λ door. length door.lines ≤ 8192) (sym way.self-is) way.ranges-returned-self.self-invariant.few;
+      kept = subst (λ door. IsKept (view_desk door.desk) door.talks) (sym way.self-is) way.ranges-returned-self.self-invariant.kept;
+    }
+]
+
+-- ## The pictures of a client
+
+first-shots : (key at : ℕ) (all : List (ℕ × List Shot)) (one : ℕ × List Shot) → get_elem? all at ≡ Some one
+    → one.0 ≡ key
+    → ((other : ℕ) (it : ℕ × List Shot) → get_elem? all other ≡ Some it → other < at → (it.0 ≡ key → ⊥))
+    → shots_of key all ≡ Some one.1
+first-shots key _ [] one there _ _ = absurd (grind only there)
+first-shots key zero (first ∷ rest) one there same _ = grind (there, same)
+first-shots key (suc at) (first ∷ rest) one there same none =
+    let apart : first.0 ≡ key → ⊥ = none 0 first refl (omega) in
+    grind (apart, first-shots key at rest one there same λ other it is less. none (suc other) it is (omega only (less)))
+
+no-shots : (key : ℕ) (all : List (ℕ × List Shot))
+    → ((at : ℕ) (it : ℕ × List Shot) → get_elem? all at ≡ Some it → (it.0 ≡ key → ⊥)) → shots_of key all ≡ None
+no-shots key [] _ = refl
+no-shots key (first ∷ rest) none =
+    let apart : first.0 ≡ key → ⊥ = none 0 first refl in
+    grind (apart, no-shots key rest λ at it is. none (suc at) it is)
+
+pub impl-Door-shots_for-returns-then-deref-key : goal.impl-Door-shots_for-returns-then-deref-key-goal
+impl-Door-shots_for-returns-then-deref-key it =
+    let old = it.args.self.old.shots in
+    let there : get_elem? old it.loop-at.at ≡ Some it.element-value.value =
+          grind only (it.deref.ensures.value, it.element-value.is) in
+    let found = first-shots it.args.key it.loop-at.at old it.element-value.value there (grind) it.loop-at.invariant in
+    grind (found, there, it.remove-shots.ensures)
+
+pub impl-Door-shots_for-returns : goal.impl-Door-shots_for-returns-goal
+impl-Door-shots_for-returns it =
+    let old = it.args.self.old.shots in
+    sym (no-shots it.args.key old λ at one there. it.loop-at.invariant at one there
+      (omega only (at_bound old at there, it.loop-at-test.is, it.len.ensures.value)))

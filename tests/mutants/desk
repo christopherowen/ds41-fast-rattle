@@ -111,10 +111,11 @@ over: false }
 =>
                 first = seat.due();
 ----
-            Plan::Look(draft) => {
+            } else {
                 self.acts.push(Act::Look(number));
+
 =>
-            Plan::Look(draft) => {
+            } else {
 ----
                 self.acts.push(Act::Enter(number, request));
                 self.tell(number, Event::Ask(work), now);
@@ -301,24 +302,17 @@ Some(Done::Fails(Fault::Numbers))
 =>
 
 ----
-        let task = self.without_pictures(task);
-        self.begin(number, task, now, created, seed);
-    }
-
-    /// Whether somebody reads
+Plan::Look(draft) => if draft.shown.is_empty() {
 =>
-        self.begin(number, task, now, created, seed);
-    }
-
-    /// Whether somebody reads
+Plan::Look(draft) => if !draft.shown.is_empty() {
 ----
                 Some(seat) => seat.is_open(),
 =>
                 Some(seat) => seat.is_reading(),
 ----
-room, sees, replies.is_on(), remote);
+        Some((number, request))
 =>
-room, sees, !replies.is_on(), remote);
+        Some((0, request))
 ----
         self.acts.len() > 0
 =>
@@ -353,3 +347,7 @@ pictures: Vec::new(), held: held_for(None, until) })
                     End::Stuck => Done::Fails(Fault::Form),
 =>
                     End::Stuck => Done::Fails(Fault::Numbers),
+----
+self.acts.push(Act::Settle(number, draft));
+=>
+self.acts.push(Act::Settle(0, draft));

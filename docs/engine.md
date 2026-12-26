@@ -8,7 +8,7 @@ Each rank runs two processes, and rank 0 a third one.
 
 | Process | Language | What it does |
 | :--- | :--- | :--- |
-| `engine` | Rattle | Rank 0 serves HTTP and decides everything. The others pass on what rank 0 says. It has one thread, and only `ppoll` waits |
+| `engine` | Rattle | Rank 0 serves HTTP and decides everything. The others pass on what rank 0 says. Only `ppoll` waits. Rank 0 reads large requests on [threads](#requests-on-threads-of-their-own) |
 | `mover` | Rust | Drives the GPU, the ring and the disk ([mover/README.md](../mover/README.md)) |
 | `pictures`, on rank 0 | Rust | Reads the pixels of images |
 
@@ -399,42 +399,41 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
   may wait for one is limited.
 - A connection that closes cancels its request. So does the end of its time.
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
-- Reading a request, building its grammar and its tokens takes long for a large one. While that goes on, no order goes out.
-  So `door` reads the JSON of one request at most in each step. How long that may take is measured, not proved. The plan
-  against it is below.
+- Reading a request, building its grammar and its tokens takes long for a large one. `door` gives that to `errands`, which has
+  threads for it, and goes on with all others. More on that is below.
 - When the engine is gone, whoever waits for it gets an error, and what a socket takes at once still goes out.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.
 
-## Reading requests elsewhere
+## Requests on threads of their own
 
-This isn't there yet. Today rank 0 makes the tokens of a request itself, and no order goes out meanwhile
-([port.md](port.md), "What a request costs to read"). The aim: whatever is in a request, rank 0 is back at its sockets
-and pipes within 5 ms.
+Reading a large request takes long: its JSON, its grammar, and most of all the tokens of its prompt
+([port.md](port.md), "What a request costs to read"). `errands` does that on threads, so rank 0 is back at its sockets and
+pipes meanwhile. It is the only part of the engine with threads. The other ranks have none.
 
-- **Two more processes on rank 0, `reader`.** One is for bodies of up to 256 KB, and one for larger ones. Each reads one
-  request after the other, in the order in which they came. So a huge request only holds up other large ones. 256 KB are
-  about 60,000 tokens of English. The line was to be at 1 MB, but there the dearest body may take a Spark 98 s.
-- **What goes there** is the body as it came. `intake` runs there, unchanged. What comes back is a `Task` without trees of
-  JSON: the tokens, numbers and texts. Rank 0 gives and takes at most 64 KB in one turn, and turns at most 16,384 tokens of
-  them into numbers.
-- **A request that goes on from a stored response** takes two rounds. The first gives the name of the response. Then rank 0
-  sends the stored items along with the body, since only it has them.
-- **Each reader calls rank 0** at a port of `127.0.0.1` that is only for them, and says which of the two it is. So the end
-  of a reader is the end of a connection. The script starts it again.
-- **Memory.** The two share the 1,024 MiB between `DS41_KV_FLOOR_MIB` and `DS41_MIN_FREE_MIB`: 352 MiB for the small one and
-  640 MiB for the large one, with `ulimit -d`. Of these a reader needs 330 to start: 256 are the reserve of Rattle's
-  heap, and 68 in all are in use then. A reader that gets no more memory ends with a trap, and nothing else does. This was
-  tried with `tests/stall_run`. 32 MB of English need 365 MB, which fits. One word fits up to about 7 MB.
-- **What the client sees** when its request ends a reader: status 413, and a message that the request needs too much memory
-  to be read. Not 500, since the usual clients send a request again after that, and it would end the reader again.
-- **What rank 0 does then.** The end of a reader is an error of the one request that it was reading. The others stay in the
-  queue for the next reader. That one needs 39 billion instructions to read the tokenizer, 3 to 15 s on a Spark. If a
-  reader ends without a request, or can't start, those in its queue wait until their time is over.
-- **What the proof says then.** One lemma: what rank 0 reads back is `settled` of the request's text, if the connection
-  gives what the reader wrote. `engine/claim` says openly that it assumes this of the connection, as it does for the mover.
-- **What stays with rank 0:** copying the tokens of a prompt into its order.
+- **Three lines.** One is for bodies of up to 256 KiB, one for up to 4 MiB, and one for larger ones. Six errands run at once
+  in the first, two in the second and one in the third. So a huge request only holds up other huge ones. 256 KiB are about
+  60,000 tokens of English, and 4 MiB about a million, which is all that the model takes. What is larger has pictures, or is
+  refused in the end. In each line the first to come is the first to begin.
+- **Two kinds of errands.** `Read` turns the bytes of a request into a `Task`. If that goes on from a stored response, or has
+  pictures, rank 0 adds the stored items or waits for the sizes of the pictures. Then `Settle` makes the tokens of the prompt.
+- **Threads make no system calls.** The claim of `engine` is about each call that it makes, and Rattle can't say in a
+  closure's contract which ones a thread may make. So a thread can't wake `ppoll`. It leaves its result in a list behind a
+  lock, and rank 0 looks there: 50 µs after an errand began, and then after a quarter of the time that has gone by, but once
+  in a millisecond at least. So a client waits a quarter longer at most, and never more than a millisecond.
+- **What has no text**, such as `/health`, is done at once, without a thread. If Linux refuses a thread, rank 0 does the errand
+  itself, and the others wait for it.
+- **A client that leaves** takes its errands out of the lines. A thread that has begun goes on to its end, and `desk` drops
+  what it gives.
+- **What is proved.** Each result is what `does` gives for some errand, with this engine's vocabulary and rules. It says so of
+  itself, and keeps that on its way from one thread to the other. `desk` can't tell a `Task` of a thread from one that it made,
+  so all that it promises holds as before. No line has more threads than it may, and the lines keep their order.
+- **What isn't proved:** that a result is the one of *this* connection's errand. `done` keeps a number and its errand together, by
+  its contract, but nothing says of the closure in `starts` that it calls `done` with the two that waited together. The tests of
+  the whole engine check it. Nor is it proved that a thread ends, or how long it takes.
+- **Memory.** All threads take it from the engine's own. "What a request costs to read" says how much that can be. There is one
+  huge body at a time, as when rank 0 read them all itself.
 
 ## Programs
 

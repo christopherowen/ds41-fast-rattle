@@ -408,7 +408,7 @@ Not in it yet:
   server gets only UTF-8.
 - **`tokens`, marks in a decoded text.** Each character says if it comes from a control token. The server has the text
   and a list of places.
-- **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread does it all.
+- **`tokens`, long prompts.** The server cuts them into parts for several threads. Here one thread makes all tokens of a prompt.
 - **`lists`, how the file is read.** As JSON. The original looks for `"vocab"`, `"merges"` and `"added_tokens"` in the
   file's text and takes what comes behind the first place with that name, so a part or a text with such a name, or a
   bracket in an added token, leads it astray.
@@ -463,16 +463,14 @@ Not in it yet:
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
 
-One difference isn't on purpose, and is to go:
-
-- **A long prompt stops the other streams while its tokens are made.** A prompt of 126,684 tokens stops them for about
-  80 ms of CPU time on x86-64. In the original only its own connection waits, since each has a thread. ARM64 wasn't
-  measured: `tests/gaps.py` does that on a Spark. The plan is to make the tokens in pieces, between the orders.
+- **`errands`, how many requests are read at once.** Six of up to 256 KiB, two of up to 4 MiB, and one larger one. The others
+  wait in their line. The original has a thread for each connection, so 64 large requests all need their memory at the same time.
 
 ## What a request costs to read
 
-Rank 0 reads requests with the thread that also leads the engine, so a long one holds up all others. The time grows with
-the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB,
+Requests are read on [threads of their own](engine.md#requests-on-threads-of-their-own), so a long one holds up only others that
+are as long. Until 26 December rank 0 read them with the thread that also leads the engine, and all others waited. The time
+grows with the length of the request, for all kinds that were tried. These are nanoseconds of CPU for each byte of a body of 4 MB,
 from the first byte to the prompt in tokens, on a core of an x86-64 machine. They were measured with `tests/desk_run`,
 five times each, and the least counts:
 
@@ -502,11 +500,11 @@ five times each, and the least counts:
   | 137,659 | 2.1 ms | 1.7 ms | 65.2 ms | 69.0 ms | 88.1 ms |
   | 1,009,274 | 18.1 ms | 15.7 ms | 492.4 ms | 526.3 ms | 694.6 ms |
 
-  The original does that in a thread for each connection, so its other streams go on. Sending the conversation whole
-  costs about the same. In the whole engine (`tests/gaps.py`), rank 0 ran for 2.5, 21 and 79 ms for such a request with
-  1,183, 31,671 and 126,684 tokens. Another stream should stand still for about as long if rank 0 has a processor for
-  itself. That wasn't measured: the computer was busy, and the stream stood still for 3.4, 37 and 193 ms in the middle,
-  and once for 1.2 s.
+  Sending the conversation whole costs about the same.
+- **Another client's stream** goes on. The test with huge requests in `tests/whole.py` sends some with a call that has 2,200,000
+  arguments, 32 MB. One takes 2.6 to 3.2 s. In two runs the stream stood still for 0.18 and 0.23 s at most, and 187 and 234 small
+  requests were answered meanwhile, in 0.06 s at most. Before there were threads, the stream stood still for 3.05 s, and no other
+  request got an answer. These are times of a busy x86-64 computer.
 
 The table is with a small vocabulary. `tests/stall_diff.rs` measures whole requests with DeepSeek's `tokenizer.json`, and
 the original's functions beside them. Both ran on a busy host:
@@ -520,8 +518,8 @@ the original's functions beside them. Both ran on a busy host:
 | One word without an end | 32 MB | 4,193,822 | 25.8 s | 26.0 s |
 | Digits | 32 MB | 11,183,476 | 2.5 s | 2.4 s |
 
-**So one client can hold up all others for 25 s or more.** The original needs as long, but has a thread for each request.
-Of 1 MB, messages of the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of
+**So one client can hold up those for 25 s or more that also send more than 4 MB.** The original needs as long, but has a thread
+for each request. Of 1 MB, messages of the system with a tool in each take the longest: 1.5 s, and 1.2 s in the original. Nearly all of
 that is for the tokens, since each brings a long text of its own into the prompt.
 
 A prompt that is too long for the model gets refused. Since `within`, its tokens are only made until there are too many.
@@ -544,7 +542,8 @@ text of the prompt or in one word, where nothing stops early.
 
 **The memory is a danger of its own.** On a Spark, the weights and the KV leave 4,096 MiB free by default, and the script ends
 the whole engine when less than 3,072 MiB are left for three seconds in a row. So one request that needs more than 1 GB for
-that long can end it. This holds for today's engine. Nobody has tried it on a Spark.
+that long can end it. Threads don't change that. There is one body of more than 4 MB at a time, as before, and beside it two of
+up to 4 MB, for which the worst of these need about 500 MB each. Nobody has tried it on a Spark.
 
 **A Spark is much slower.** English words cost the ARM64 engine 14,434 instructions for a byte, and 85 ns here. If other
 bodies slow down alike, a second here is about 170 billion instructions, or 15 to 65 s on a Spark. That is reckoned from
@@ -558,7 +557,7 @@ one count and an estimate of a Spark's speed, not measured:
 | 1 MB, a tool in each message of the system | 1.5 s | 22 to 98 s |
 | 32 MB, one word | 28 s | 7 to 30 min |
 
-[engine.md](engine.md) has the plan against all this, under "Reading requests elsewhere".
+Only the client of such a request waits for that, and others whose requests are in the same line.
 
 ## What a first start needs
 
@@ -576,8 +575,9 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
 
 ## What Rattle and its ARM64 backend still lack for this
 
-- **Threads.** The original's engine has one for each ring and for reading ahead. Here those are in the `mover`. The backend has threads now, and a
-  theorem about ARM64's own, weaker memory. The engine doesn't use them yet.
+- **System calls from threads.** The backend has threads, and a theorem about ARM64's own, weaker memory, and `errands` uses them. But
+  under a claim about system calls, such as the engine's, Rattle's contracts let a new thread make none. So it can't wake
+  the engine up, which looks for results by the clock instead. The original's threads for the rings and for reading ahead are in the `mover`.
 - **Floats.** The backend has them now. Nothing needs them so far: `decimal` and `gauges` compute the bits of floats with whole numbers.
 - **`io_uring`, `epoll` and mappings of files.** `mover-disk` has the first of these. Files, sockets, lists of buffers and
   `ppoll` work, and so do arguments and the environment.
@@ -774,8 +774,7 @@ v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours
    of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
    blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
-   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.19.0, and
-   [some of what v0.18.0 adds](#what-v0180-adds) is still missing.
+   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.19.0.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.

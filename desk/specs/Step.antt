@@ -9,13 +9,12 @@ from Rattle.desk.types use
     tally-Tally as Tally
 from Rattle.drive.types use request-End as End, request-News as News
 from Rattle.gauges.types use Outcome
-from Rattle.intake.specs use IsTask, settled as settled_draft
 from Rattle.intake.types use Draft, Task
+from Rattle.http.types use Request
 from Rattle.job.specs use streams
 from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.specs use admitted, after_all, earliest, given, left as left_in, slack as slack_in
 from Rattle.pace.types use News as Paced, Pace, stream-Sent as Sent
-from Rattle.replies.specs use is_on
 from Rattle.respond.types use Stored
 from Rattle.seat.specs use
     Ask, Enter, Look, Moment, News as Heard, Place as Seated, Say, Tick, asks, drafted, due as due_of, fresh, full,
@@ -390,18 +389,6 @@ abbrev pub is_there : Option Spot → Bool
 is_there None = false
 is_there (Some _) = true
 
--- The first request that is there wants this.
-abbrev pub IsWanted : State → Task → Type 0
-IsWanted state task = elim (first_whole state.spots) [
-  | None ↦ ⊤
-  | Some spot ↦ elim (requested spot.place).1 [
-    | None ↦ ⊤
-    | Some request ↦
-        IsTask state.vocabulary state.hall.room state.hall.sees (is_on state.hall.replies) state.hall.remote
-          request task
-  ]
-]
-
 abbrev pub moved : (number : ℕ) → (Seated → Seated) → List Spot → List Spot
 moved _ _ [] = []
 moved number to (spot ∷ rest) = cond (eqb spot.number number)
@@ -411,17 +398,13 @@ abbrev pub is_none : {A : Type 0} → List A → Bool
 is_none [] = true
 is_none (_ ∷ _) = false
 
-abbrev pub without_pictures : State → Task → Task
-without_pictures state (Task.Look draft) =
-    cond (is_none draft.shown) (settled_draft state.vocabulary draft [] state.hall.room) (Task.Look draft)
-without_pictures _ task = task
-
 abbrev pub do_act : Act → State → State
 do_act act state = record state { acts = state.acts ++ (act ∷ []); }
 
 abbrev pub carry_out : (number now : ℕ) → Plan → State → State
 carry_out number now (Plan.Say said) state = tell number (Say said now) now state
-carry_out number now (Plan.Look draft) state = tell number (Look draft) now (do_act (Act.Look number) state)
+carry_out number now (Plan.Look draft) state = cond (is_none draft.shown) (do_act (Act.Settle number draft) state)
+  (tell number (Look draft) now (do_act (Act.Look number) state))
 carry_out number now (Plan.Ask work request) state =
     tell number (Ask work) now (do_act (Act.Enter number request) state)
 carry_out number _ Plan.Page state = do_act (Act.Page number) state
@@ -434,12 +417,13 @@ begin number task now created seed state =
     let (plan, salts) = planned task facts state.salts in
     carry_out number now plan (record state { salts = salts; })
 
-abbrev pub prepared : Task → (now created seed : ℕ) → State → State × Bool
-prepared task now created seed state = elim (first_whole state.spots) [
-  | None ↦ (state, false)
+-- The first request that nobody has read. Its connection is open until `go_on` comes.
+abbrev pub unread : State → State × Option (ℕ × Request)
+unread state = elim (first_whole state.spots) [
+  | None ↦ (state, None)
   | Some spot ↦
-      let taken = record state { spots = moved spot.number (λ place. (requested place).0) state.spots; } in
-      (begin spot.number (without_pictures state task) now created seed taken, true)
+      ( record state { spots = moved spot.number (λ place. (requested place).0) state.spots; },
+        elim (requested spot.place).1 [ None ↦ None | Some request ↦ Some (spot.number, request) ] )
 ]
 
 abbrev pub opens_in : Option Seated → Bool
@@ -449,11 +433,10 @@ opens_in (Some place) = is_open place.stage
 abbrev pub is_open_in : (number : ℕ) → List Place → Bool
 is_open_in number places = opens_in (find number (view_places places))
 
--- The rest of a request whose conversation had to be found first.
+-- What a request wants, once somebody has read it.
 abbrev pub go_on : (number : ℕ) → Task → (now created seed : ℕ) → State → State
 go_on number task now created seed state =
-    cond (opens_in (find number state.spots))
-      (begin number (without_pictures state task) now created seed state) state
+    cond (opens_in (find number state.spots)) (begin number task now created seed state) state
 
 abbrev pub looks_in : Option Seated → Option Draft
 looks_in None = None
@@ -462,12 +445,12 @@ looks_in (Some place) = looks place.stage
 abbrev pub pictures : (number : ℕ) → List Spot → Option Draft
 pictures number spots = looks_in (find number spots)
 
-abbrev pub settle : (number : ℕ) (sizes : List ℕ) (now created seed : ℕ) → State → State
-settle number sizes now created seed state = elim (pictures number state.spots) [
-  | None ↦ state
+-- The conversation of a connection whose pictures are there. It is open too until `go_on` comes.
+abbrev pub unsettled : (number : ℕ) → State → State × Option Draft
+unsettled number state = elim (pictures number state.spots) [
+  | None ↦ (state, None)
   | Some draft ↦
-      let taken = record state { spots = moved number (λ place. (drafted place).0) state.spots; } in
-      begin number (settled_draft state.vocabulary draft sizes state.hall.room) now created seed taken
+      (record state { spots = moved number (λ place. (drafted place).0) state.spots; }, Some draft)
 ]
 
 -- ## What the engine says to a request

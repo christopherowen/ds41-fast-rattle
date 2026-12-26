@@ -50,7 +50,6 @@ What there is:
 | `ranks` | The loops around `crew`: rank 0's, which passes each order on and gathers the answers, and that of the other ranks. At every moment, what is in the pipe to a mover is a front of the orders that `crew` gives it. Before that, how the ranks meet and connect their network cards | The loops are proved. Not stated: that these are the words that rank 0 sent, which `links` says for each message, and anything about the start but that it ends without a panic |
 | `engine` | The program itself, one per rank, with a mover beside it. [launch](launch) starts and stops all four of each | Proved never to panic. All four [start, serve clients and stop](#what-was-checked) as real processes with stand-ins for the movers. Not proved yet: that it always answers. It has [run on four Sparks](#on-four-sparks) |
 | `pipes` | The two pipes between an engine and its mover, and how much memory Linux has left | Proved |
-| `parcel` | Lists of texts and numbers as bytes, for the pipes to programs that read requests. Whatever is written is read back the same, however a pipe cuts the bytes, and anything after the end is refused. No program uses it yet | Proved |
 | `settings` | What an engine is started with. Each setting is there once, with a value that it can have, or the engine says which one is wrong and doesn't start | Proved |
 | `rounds` | What the four ranks send each other in the ring: which piece goes to whom, in which step, on which rail and to which place. Then each rank has every byte exactly once and in its place, each sum has each rank's part once, and no two ranks send to the same one in a step | Proved. `mover-ring` makes the calls |
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported. The passes for plain text have [run on four Sparks](#on-four-sparks) |
@@ -91,6 +90,7 @@ What there is:
 | `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
 | `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
 | `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved |
+| `errands` | What takes long in a request: its JSON, and the tokens of its prompt. Threads do that, so the engine goes on with all others. There are three lines by size, and in each the first to come is the first to begin. What a thread gives is what `intake` says for some request, with this engine's vocabulary and rules | Proved. Not proved: that a thread was given the number and the request that waited together, and that it ends |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
@@ -354,9 +354,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `calls` | 27 of 27 | |
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
-| `desk` | 69 of 69 | |
+| `desk` | 70 of 70 | |
 | `job` | 33 of 33 | |
 | `intake` | 67 of 67 | |
+| `errands` | 17 of 17 | |
 | `clerk` | 21 of 21 | |
 | `door` | 19 of 19 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |
@@ -398,7 +399,6 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `masks` | 71 of 71 | |
 | `shown` | 29 of 29 | |
 | `looks` | 18 of 18 | |
-| `parcel` | 26 of 26 | |
 | `ranks` | 60 of 60 | |
 | `forms` | 23 of 23 | |
 | `limbs` | 24 of 24 | |
@@ -445,7 +445,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
   computed one token at a time. On x86-64, with `strace` and the engine b5843578… from 3c2b1f1a, 28 of its 29 tests passed. It
   left out `test_a_rank_0_without_a_cpu`, which needs a slow engine, see below. In the end it names those that it left out.
   One test has the slots and the memory that `start.sh` chooses. The others have less, so that both run out.
-  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way.
+  With the engine 3a969841… from 31981429, 32 of 33 passed in the same way. Since rank 0 reads requests on threads, 41 of 42 did.
+  In one of them, huge requests come beside a stream and small ones, which all go on. An engine without the threads fails that one.
   - Two of these tests hold rank 0 for 30 ms before each `ppoll`, so that the movers' next answer is always there already.
     Five streams run. With the repair, another client had its first word after one pass, 4 times of 4, and rank 0 heard the
     word to stop before its second order. Without it, the client waited for 353 passes or got nothing within a minute, and the
@@ -532,6 +533,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
   The ARM64 engine 4a15a543… answered all 1,024 requests of the same test in the emulated computer, a `neoverse-n2`. An older
   one had left a client without its answer after 768. Pages have 64 KiB there: rank 0 had 14,912 KiB all the time, and the
   others 4,224 after 128 requests and 4,864 in the end, the same as after 896.
+  With threads for the requests, rank 0 has 27 MB on x86-64, and 23 MB without them (1535dd08). Neither grew after the first 7,488
+  of 19,968 requests.
 - A rank 0 that does nothing for 100 seconds while an order is on its way goes on as if nothing had happened: all tokens
   were right, 6 times of 6. That also went well before 361b1e2, so it doesn't show what that commit is good for.
 - `tests/both.py` starts the real engine with the real movers, four of each, with `launch/start.sh` on one x86-64 computer.
@@ -592,7 +595,7 @@ You need x86-64 Linux, Bazel, and [Rattle built from source](https://github.com/
 at the commit in `upstreams.json`, in a folder `rattle` beside this one. Building Rattle takes hours, once.
 
 ```sh
-bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //parcel //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //talks //seat //desk //clerk //door //engine //schema //grammar //masks //forms //passes //looks //shown //gates //together //copies //shares //chances //habits //misses //drafts //alone //tree //earns //routes //branch //limbs //guess //guesses   # checks every proof
+bazel build //plan //order //pool //admit //resume //store //accept //serve //turn //weave //cut //step //share //lead //begin //forwards //stage //drive //orders //cards //reads //rounds //engram //wire //digest //shelf //label //recall //pace //images //gallery //json //decimal //http //ask //links //crew //pipes //ranks //settings //slabs //tokens //lists //chat //calls //stops //answers //replies //gauges //job //responses //respond //intake //errands //talks //seat //desk //clerk //door //engine //schema //grammar //masks //forms //passes //looks //shown //gates //together //copies //shares //chances //habits //misses //drafts //alone //tree //earns //routes //branch //limbs //guess //guesses   # checks every proof
 python3 tests/mutants.py pool                                          # puts bugs in, and expects the proofs to fail
 ```
 

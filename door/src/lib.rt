@@ -4,7 +4,8 @@
 //! program waits in `links::wait::ready`, for the files in `interests` and until `due`. Then it calls `turns`.
 //! `asked` says what the engine has to do.
 //!
-//! A step is short: it takes at most 64 KiB from each client, and reads the JSON of one request at most.
+//! A step is short: it takes at most 64 KiB from each client. What takes long in a request, its JSON and the tokens of its
+//! prompt, is for the threads of `errands`.
 //!
 //! The pixels of pictures come from the program `pictures`, through two pipes that never make this program wait. They
 //! move at most 64 KiB in a step. `looks` knows what the bytes mean.
@@ -20,7 +21,7 @@ ghost { from native.List use length };
 ghost { from Rattle.clerk.specs use are_plain };
 ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk };
-ghost { from Rattle.door.specs use interests };
+ghost { from Rattle.door.specs use interests, shots_of };
 ghost { from Rattle.http.specs use endless };
 ghost { from Rattle.looks.specs.Queue use seen, seen_in };
 ghost { from RattleGenerated.Prelude use None, Some };
@@ -30,6 +31,7 @@ ghost { from std.List use map };
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
+use errands::{Errand, Errands, Rules};
 use gauges::Front;
 use links::wait::{Interest, READABLE, WRITABLE};
 use looks::ask::Shot;
@@ -39,6 +41,7 @@ use looks::{Done, Looks, Waits};
 use pace::rule::Rule;
 use seat::said::crowded;
 use std::os::linux;
+use std::sync::Arc;
 use std::vec::Vec;
 use talks::Talks;
 use tokens::vocabulary::Vocabulary;
@@ -96,8 +99,9 @@ pub struct Door {
     /// Without them the model sees nothing.
     eyes: Option<Eyes>,
     looks: Looks,
-    /// The pictures of the client that gets its prompt now.
-    shots: Option<(u64, Vec<Shot>)>,
+    /// The pictures of clients whose prompts are being made, by their connections.
+    shots: Vec<(u64, Vec<Shot>)>,
+    errands: Errands,
     ghost few: { length lines ≤ 8192 },
     // No conversation is kept for a connection that is gone.
     ghost kept: { IsKept (view_desk desk) talks },
@@ -224,16 +228,21 @@ impl Door {
     pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
         requires { hall.limits.request ≤ endless }
     {
+        let hall = Hall { sees: eyes.is_some(), ..hall };
+        let rules = Rules { room: hall.room, sees: hall.sees, keeps: hall.replies.is_on(), remote: hall.remote };
+        let vocabulary = Arc::new(vocabulary);
+        let errands = Errands::new(vocabulary.clone(), rules);
         Door {
             listener: Some(listener),
             lines: Vec::new(),
-            desk: Desk::new(Hall { sees: eyes.is_some(), ..hall }, vocabulary, rule),
+            desk: Desk::new(hall, vocabulary, rule),
             talks: Talks::new(hall.replies),
             swept: 0,
             asked: Vec::new(),
             eyes,
             looks: Looks::new(),
-            shots: None,
+            shots: Vec::new(),
+            errands,
         }
     }
 
@@ -269,13 +278,14 @@ impl Door {
     /// nothing is due.
     #[total]
     pub fn due(&self) -> u64 {
-        if self.desk.has_whole() {
-            return 0;
-        }
         let sweep = if self.talks.is_empty() { u64::MAX } else { self.swept.saturating_add(SWEEP) };
         let due = match self.desk.due() {
             Some(due) if due < sweep => due,
             _ => sweep,
+        };
+        let due = match self.errands.due() {
+            Some(errand) if errand < due => errand,
+            _ => due,
         };
         due.saturating_mul(1_000)
     }
@@ -294,6 +304,8 @@ impl Door {
             match act {
                 Act::Close(number) => {
                     self.looks.forget(number);
+                    self.errands.forget(number);
+                    self.shots_for(number);
                     self.leave(number);
                 }
                 Act::Enter(key, request) => {
@@ -303,10 +315,28 @@ impl Door {
                 Act::Cancel(id) => self.asked.push(Asked::Cancel { id }),
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
                 Act::Look(key) => self.asked.push(Asked::Look { key }),
+                Act::Settle(number, draft) => self.errands.give(number, Errand::Settle(draft, Vec::new()), now),
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
+    }
+
+    /// The pictures that this client's prompt has, if it has some. After that they aren't here any more.
+    #[total]
+    fn shots_for(&mut self, key: u64) -> Option<Vec<Shot>>
+        ensures { result ≡ shots_of key self.old.shots }
+        ensures same { self.new.desk ≡ self.old.desk }
+    {
+        let mut at = 0;
+        while at < self.shots.len() {
+            if self.shots[at].0 == key {
+                let (_, shots) = self.shots.remove(at);
+                return Some(shots);
+            }
+            at += 1;
+        }
+        None
     }
 
     /// The request of this client with its pictures, if it has some.
@@ -314,20 +344,15 @@ impl Door {
     fn shows(&mut self, key: u64, request: Request) -> Request
         ensures same { self.new.desk ≡ self.old.desk }
         ensures own {
-            elim self.old.shots [
-              | Some (number, shots) ↦
-                  (number ≡ key → map seen_in result.pictures ≡ map seen shots) × ((number ≡ key → ⊥) → result ≡ request)
+            elim (shots_of key self.old.shots) [
+              | Some shots ↦ map seen_in result.pictures ≡ map seen shots
               | None ↦ result ≡ request
             ]
         }
     {
-        let Some((number, shots)) = self.shots.take() else {
+        let Some(shots) = self.shots_for(key) else {
             return request;
         };
-        if number != key {
-            self.shots = Some((number, shots));
-            return request;
-        }
         let pictures = placed(request.prompt.as_slice(), shots);
         Request { pictures, ..request }
     }
@@ -463,14 +488,15 @@ impl Door {
         };
         match shots {
             Ok(shots) => {
+                let Some(draft) = self.desk.unsettled(number) else {
+                    return true;
+                };
                 let mut sizes = Vec::new();
                 for shot in shots.as_slice() {
                     sizes.push(shot.grid.tokens);
                 }
-                self.shots = Some((number, shots));
-                self.desk.settle(number, sizes.as_slice(), now, today(), random());
-                self.acts(now);
-                self.shots = None;
+                self.shots.push((number, shots));
+                self.errands.give(number, Errand::Settle(draft, sizes), now);
             }
             Err(wrong) => self.refuses(number, wrong, now),
         }
@@ -491,7 +517,21 @@ impl Door {
         self.acts(now);
     }
 
-    /// Reads and writes what is ready, and reads one request that is there. It never waits. `there` is what
+    /// Has the requests read that are there, and goes on with those that are read.
+    #[partial]
+    #[never_panics]
+    fn goes_on(&mut self, now: u64)
+        always io { ⊤ }
+    {
+        while let Some((number, request)) = self.desk.unread() {
+            self.errands.give(number, Errand::Read(request), now);
+        }
+        for done in self.errands.hears(now) {
+            self.desk.go_on(done.number, done.task(), now, today(), random());
+        }
+    }
+
+    /// Reads and writes what is ready. It never waits. `there` is what
     /// `links::wait::ready` said of the last `interests`. It is a hint: if connections came or went since then, some
     /// are only read the next time.
     #[partial]
@@ -512,9 +552,7 @@ impl Door {
                 self.opens(listener, now);
             }
         }
-        if self.desk.has_whole() {
-            self.desk.prepare(now, today(), random());
-        }
+        self.goes_on(now);
         self.sees();
         while self.seen(now) {}
         self.desk.tick(now);
@@ -532,12 +570,19 @@ impl Door {
         std::mem::replace(&mut self.asked, Vec::new())
     }
 
-    /// Has the pictures of this client read. All that the engine has already hold `held` bytes of patches.
+    /// Has the pictures of this client read. All that the engine has already hold `held` bytes of patches. Those that wait
+    /// here for their prompts come on top.
     #[partial]
     #[never_panics]
     pub fn look(&mut self, key: u64, held: u64, now: u64)
         always io { ⊤ }
     {
+        let mut held = held;
+        for (_, shots) in self.shots.as_slice() {
+            for shot in shots {
+                held = held.saturating_add((shot.patches.len() as u64).saturating_mul(4));
+            }
+        }
         let went = match self.desk.pictures(key) {
             Some(draft) => self.looks.enter(key, draft.pictures.as_slice(), draft.shown.as_slice(), held),
             None => return,

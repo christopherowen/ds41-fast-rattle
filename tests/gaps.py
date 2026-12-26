@@ -15,35 +15,12 @@ of rank 0 alone say which it is: how long it had a processor in that time, and h
 import json
 import statistics
 import sys
-import threading
 import time
 from pathlib import Path
 
 import whole
 
 TIMES = 15
-
-
-class Stream(threading.Thread):
-    """A client that gets tokens all the time, and notes when."""
-
-    def __init__(self):
-        super().__init__(daemon=True)
-        body = {'messages': [{'role': 'user', 'content': 'Go on.'}], 'stream': True, 'max_tokens': 90000,
-                'ignore_eos': True}
-        self.answer, self.at, self.over = whole.Answer('/v1/chat/completions', body), [], False
-
-    def run(self):
-        while not self.over and self.answer.more():
-            self.at.append(time.monotonic())
-            self.answer.bytes = b''
-        self.answer.leave()
-
-    def gap(self, start, end):
-        """The largest one that lies between two times, at least in part, in milliseconds."""
-        at = [one for one in list(self.at) if one >= start - 1]
-        pairs = [(one, other) for one, other in zip(at, at[1:]) if other > start and one < end]
-        return max((other - one for one, other in pairs), default=float('nan')) * 1e3
 
 
 def items(text, letters):
@@ -67,8 +44,8 @@ def items(text, letters):
 
 
 def used(pid):
-    """How long a process with one thread has run, and has waited for a processor, in milliseconds."""
-    ran, waited, _ = Path(f'/proc/{pid}/schedstat').read_text().split()
+    """How long the first thread of a process has run, and has waited for a processor, in milliseconds."""
+    ran, waited, _ = Path(f'/proc/{pid}/task/{pid}/schedstat').read_text().split()
     return int(ran) / 1e6, int(waited) / 1e6
 
 
@@ -81,12 +58,11 @@ class Gaps(whole.Whole):
         text = Path(TEXT).read_text()
         self.start(**{'DS41_TOKENIZER': TOKENIZER, 'DS41_MAX_MODEL_LEN': '200000', 'DS41_KV_TOKENS': '900000'})
         rank = self.child(0, 'engine')
-        self.assertEqual(len(list(Path(f'/proc/{rank}/task').iterdir())), 1)
         print('Milliseconds: the middle one and the largest of', TIMES)
         for tokens in SIZES:
             # Of this text a token has about three and a half letters.
             first = ask(input=items(text, tokens * 7 // 2))
-            stream = Stream()
+            stream = whole.Stream()
             stream.start()
             time.sleep(2)
             quiet, gaps, takes, cached, sizes, ran, waited = [], [], [], [], [], [], []

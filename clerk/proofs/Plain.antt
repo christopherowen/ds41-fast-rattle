@@ -7,12 +7,11 @@ from Rattle.clerk.types use Chance
 from Rattle.desk.specs.Plan use planned, salt_of
 from Rattle.desk.specs.State use Spot, State
 from Rattle.desk.specs.Step use
-    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, opens_in, tell, told, without_pictures
+    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, is_none, opens_in, tell, told
 from Rattle.desk.types use Act, plan-Facts as Facts, plan-Plan as Plan
-from Rattle.intake.specs.Settle use settle_aim, settle_goal, settled, wrong_in
 from Rattle.intake.specs.Draft use ask_for, reads_after, unfit
 from Rattle.intake.specs.Reply use reply_ask
-from Rattle.intake.types use Draft, Goal, Talk-Type as Talk, Task
+from Rattle.intake.types use Talk-Type as Talk, Task
 from Rattle.seat.specs use Moment, Place as Seated, step
 from Rattle.seat.types use Limits
 from Rattle.talks.specs use answered, begun, begun_with, joined, now_fresh, task_of
@@ -32,27 +31,6 @@ is_simple (Task.Say _) = true
 is_simple (Task.Look _) = true
 is_simple (Task.Go _) = true
 is_simple _ = false
-
-settle_goal-simple : (goal : Goal) (made : _) (thinks : Bool) (until : Option ℕ) (pictures most : ℕ)
-    → is_simple (settle_goal goal made thinks until pictures most) ≡ true
-settle_goal-simple Goal.Count _ _ _ _ _ = refl
-settle_goal-simple (Goal.Answer _ _) _ _ _ _ _ = grind
-settle_goal-simple (Goal.Response _) _ _ _ _ _ = grind
-
-settled-simple : (vocabulary : Vocabulary) (draft : Draft) (sizes : List ℕ) (most : ℕ)
-    → is_simple (settled vocabulary draft sizes most) ≡ true
-settled-simple vocabulary draft sizes most = grind (settle_goal-simple draft.goal)
-
-shown-simple : (state : State) (task : Task) → is_simple task ≡ true
-    → is_simple (without_pictures state task) ≡ true
-shown-simple _ (Task.Say _) _ = refl
-shown-simple _ (Task.Go _) _ = refl
-shown-simple state (Task.Look draft) _ = grind (settled-simple state.vocabulary draft [] state.hall.room)
-shown-simple _ (Task.Talk _) never = absurd (grind only never)
-shown-simple _ (Task.Order _) never = absurd (grind only never)
-shown-simple _ Task.Health never = absurd (grind only never)
-shown-simple _ Task.Probe never = absurd (grind only never)
-shown-simple _ Task.Metrics never = absurd (grind only never)
 
 abbrev is_simple_plan : Plan → Bool
 is_simple_plan (Plan.Say _) = true
@@ -79,9 +57,14 @@ planned-simple Task.Metrics _ _ never = absurd (grind only never)
 carry-plain : (number now : ℕ) (plan : Plan) (state : State) → is_simple_plan plan ≡ true
     → are_plain state.acts ≡ true → are_plain (carry_out number now plan state).acts ≡ true
 carry-plain number now (Plan.Say said) state _ plain = tell-plain number (Moment.Say said now) now state plain
-carry-plain number now (Plan.Look draft) state _ plain =
-    tell-plain number (Moment.Look draft) now (do_act (Act.Look number) state)
-      (plain-append state.acts [ Act.Look number ] plain refl)
+carry-plain number now (Plan.Look draft) state _ plain = by (is_none draft.shown) refl
+  where
+    by : (none : Bool) → is_none draft.shown ≡ none
+        → are_plain (carry_out number now (Plan.Look draft) state).acts ≡ true
+    by true is = grind only (is, plain-append state.acts [ Act.Settle number draft ] plain refl)
+    by false is = grind only
+          (is, tell-plain number (Moment.Look draft) now (do_act (Act.Look number) state)
+            (plain-append state.acts [ Act.Look number ] plain refl))
 carry-plain number now (Plan.Ask work request) state _ plain =
     tell-plain number (Moment.Ask work) now (do_act (Act.Enter number request) state)
       (plain-append state.acts [ Act.Enter number request ] plain refl)
@@ -100,8 +83,7 @@ begin-plain number task now created seed state simple plain =
 go_on-plain : (number : ℕ) (task : Task) (now created seed : ℕ) (state : State) → is_simple task ≡ true
     → are_plain state.acts ≡ true → are_plain (go_on number task now created seed state).acts ≡ true
 go_on-plain number task now created seed state simple plain =
-    let shown = shown-simple state task simple in
-    grind (begin-plain number (without_pictures state task) now created seed state shown plain, plain)
+    grind (begin-plain number task now created seed state simple plain, plain)
 
 begun-simple : (before after : Talks) (talk : Talk) (fresh : _) (sees : Bool) (now : ℕ)
     → is_simple (begun before after talk fresh sees now) ≡ true
@@ -139,6 +121,8 @@ one-plain (Act.Cancel _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
 one-plain (Act.Look _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
+one-plain (Act.Settle _ _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
+    (grind only (desk-is, plain), grind only left-is)
 one-plain (Act.Page _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
 
@@ -162,6 +146,7 @@ one-same (Act.Close _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Enter _ _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Cancel _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Look _) _ _ _ _ _ _ _ (_, is, _) _ = is
+one-same (Act.Settle _ _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Page _) _ _ _ _ _ _ _ (_, is, _) _ = is
 
 pub round-same : (acts : List Act) (chance : Chance) (now : ℕ) (desk : State) (talks : Talks) (desk2 : State)

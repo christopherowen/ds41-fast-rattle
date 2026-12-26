@@ -27,10 +27,10 @@
         }
 
 ----
-                    self.looks.forget(number);
+                    self.shots_for(number);
                     self.leave(number);
 =>
-                    self.looks.forget(number);
+                    self.shots_for(number);
                     self.leave(number);
                     self.desk.closed(number, now);
 ----
@@ -108,16 +108,12 @@ events: if waits { WRITABLE } else { READABLE }
 =>
             all.push(Interest { file: listener, events: READABLE | WRITABLE });
 ----
-        if number != key {
-            self.shots = Some((number, shots));
-            return request;
-        }
-
+if self.shots[at].0 == key {
 =>
-
+if self.shots[at].0 != key {
 ----
-            self.shots = Some((number, shots));
+        let Some(shots) = self.shots_for(key) else {
             return request;
 =>
-            self.shots = Some((number, shots));
+        let Some(shots) = self.shots_for(key) else {
             return Request { pictures: Vec::new(), ..request };

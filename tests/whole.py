@@ -46,6 +46,8 @@ ENGINE = None
 PORT, MEETING = 18299, 29710
 # An emulated computer needs more time for everything: so many times as much.
 SLOWER = int(os.environ.get('SLOWER', 1))
+# So many arguments have the calls in the test with huge requests: about 15 bytes each.
+HUGE = int(os.environ.get('HUGE', 600000 // SLOWER))
 # The time for things that take a moment. The machine may be busy.
 SOON = 60 * SLOWER
 STRACE = os.environ.get('STRACE') or shutil.which('strace')
@@ -353,6 +355,28 @@ class Answer:
         """Closes at once, without reading the rest."""
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0))
         self.socket.close()
+
+
+class Stream(threading.Thread):
+    """A client that gets tokens all the time, and notes when."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        body = {'messages': [{'role': 'user', 'content': 'Go on.'}], 'stream': True, 'max_tokens': 90000,
+                'ignore_eos': True}
+        self.answer, self.at, self.over = Answer('/v1/chat/completions', body), [], False
+
+    def run(self):
+        while not self.over and self.answer.more():
+            self.at.append(time.monotonic())
+            self.answer.bytes = b''
+        self.answer.leave()
+
+    def gap(self, start, end):
+        """The largest one that lies between two times, at least in part, in milliseconds."""
+        at = [one for one in list(self.at) if one >= start - 1]
+        pairs = [(one, other) for one, other in zip(at, at[1:]) if other > start and one < end]
+        return max((other - one for one, other in pairs), default=float('nan')) * 1e3
 
 
 def runs(pid):
@@ -1286,6 +1310,52 @@ class Whole(unittest.TestCase):
         # Their slots are free again.
         self.works()
         self.at_once(6)
+        self.stop()
+
+    def test_huge_requests_beside_a_stream(self):
+        """It takes seconds to read a request with many megabytes. The others go on meanwhile, and get their answers."""
+        self.start()
+        arguments = '{' + ','.join(f'"a{nth}":1' for nth in range(HUGE)) + '}'
+        call = {'id': 'one', 'type': 'function', 'function': {'name': 'read', 'arguments': arguments}}
+        huge = {'max_tokens': 5, 'messages': [{'role': 'user', 'content': 'Read.'},
+                                              {'role': 'assistant', 'content': '', 'tool_calls': [call]},
+                                              {'role': 'tool', 'tool_call_id': 'one', 'content': 'Done.'}]}
+        stream = Stream()
+        stream.start()
+        time.sleep(1)
+        # One alone, for its time. It has more tokens than the model takes.
+        began = time.monotonic()
+        one = Answer('/v1/chat/completions', huge, limit=300 * SLOWER).whole()
+        alone = time.monotonic() - began
+        self.assertEqual(one.status, 400, one.bytes[:300])
+        # Three at once, and one whose client goes away. Only one thread reads such requests.
+        began = time.monotonic()
+        several = [Answer('/v1/chat/completions', huge, limit=300 * SLOWER) for _ in range(4)]
+        several.pop().leave()
+        small, waits = 0, 0
+        for answer in several: answer.socket.setblocking(False)
+        def has_one():
+            for answer in several:
+                with contextlib.suppress(BlockingIOError): answer.more()
+            return any(answer.status for answer in several)
+        while not has_one():
+            asked = time.monotonic()
+            self.assertEqual(Answer('/health').whole().status, 200)
+            self.works()
+            small, waits = small + 1, max(waits, time.monotonic() - asked)
+        for answer in several:
+            answer.socket.setblocking(True)
+            answer.whole()
+            self.assertEqual((answer.status, answer.bytes), (400, one.bytes))
+        gap = stream.gap(began, time.monotonic()) / 1e3
+        print(f'a huge request takes {alone:.2f} s, meanwhile {small} small ones take {waits:.2f} s at most, and a stream '
+              f'stands still for {gap:.2f} s at most ... ', end='', file=sys.stderr, flush=True)
+        self.assertGreater(small, 1)
+        self.assertLess(gap, alone / 3)
+        self.assertLess(waits, alone / 2)
+        stream.over = True
+        stream.join(20 * SLOWER)
+        self.works()
         self.stop()
 
     def starve(self, enough, most):

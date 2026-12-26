@@ -189,6 +189,8 @@ one-kept (Act.Cancel _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _
     same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
 one-kept (Act.Look _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
     same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
+one-kept (Act.Settle _ _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
+    same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
 one-kept (Act.Page _) _ _ rest desk talks desk2 talks2 _ (talks-is, desk-is, _) kept =
     same-kept rest desk talks desk2 talks2 desk-is talks-is (record { here = kept.here; distinct = kept.distinct; })
 

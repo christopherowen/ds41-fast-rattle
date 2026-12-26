@@ -8,6 +8,7 @@ rattle_library(
         "//clerk",
         "//desk",
         "//drive",
+        "//errands",
         "//gauges",
         "//http",
         "//intake",

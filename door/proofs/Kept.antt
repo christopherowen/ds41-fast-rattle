@@ -5,17 +5,18 @@ from Prim.Native.Nat use ℕ
 from Rattle.clerk.specs.Kept use IsKept, desk-kept
 from Rattle.desk.specs.State use State, view_desk
 from Rattle.desk.specs.Stays use
-    StaysHere, breaks-stays, close-stays, closed-stays, come-stays, enter-stays, hear-stays, prepared-stays,
-    settle-stays, tell-stays, tick_on-stays
-from Rattle.desk.specs.Step use breaks, close, closed, come, enter, hear, prepared, settle, tell, tick
+    StaysHere, breaks-stays, close-stays, closed-stays, come-stays, enter-stays, go_on-stays, hear-stays, tell-stays,
+    tick_on-stays, unread-stays, unsettled-stays
+from Rattle.desk.specs.Step use breaks, close, closed, come, enter, go_on, hear, tell, tick, unread, unsettled
 from Rattle.desk.types use Desk
 from Rattle.drive.types use request-News as News
-from Rattle.intake.types use Task
+from Rattle.http.types use Request
+from Rattle.intake.types use Draft, Task
 from Rattle.seat.specs use Moment
 from Rattle.talks.specs use are_distinct, is_running
 from Rattle.talks.types use Talks
 from RattleGenerated.Prelude use Option
-from std.Bool use Bool, true
+from std.Bool use true
 from std.List use List
 from std.Path use ap, subst, sym, ◌≡◌
 
@@ -69,19 +70,24 @@ pub come-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) (number : Option
 come-kept desk desk2 talks now number is =
     moved-kept desk desk2 talks (come now (view_desk desk)).0 (ap (λ it. it.0) is) (come-stays now (view_desk desk))
 
-pub prepared-kept : (desk desk2 : Desk) (talks : Talks) (task : Task) (now created seed : ℕ) (done : Bool)
-    → (view_desk desk2, done) ≡ prepared task now created seed (view_desk desk) → IsKept (view_desk desk) talks
-    → IsKept (view_desk desk2) talks
-prepared-kept desk desk2 talks task now created seed done is =
-    moved-kept desk desk2 talks (prepared task now created seed (view_desk desk)).0 (ap (λ it. it.0) is)
-      (prepared-stays task now created seed (view_desk desk))
+pub unread-kept : (desk desk2 : Desk) (talks : Talks) (request : Option (ℕ × Request))
+    → (view_desk desk2, request) ≡ unread (view_desk desk) → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
+unread-kept desk desk2 talks request is =
+    moved-kept desk desk2 talks (unread (view_desk desk)).0 (ap (λ it. it.0) is) (unread-stays (view_desk desk))
 
-pub settle-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (sizes : List ℕ) (now created seed : ℕ)
-    → view_desk desk2 ≡ settle number sizes now created seed (view_desk desk) → IsKept (view_desk desk) talks
+pub unsettled-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (draft : Option Draft)
+    → (view_desk desk2, draft) ≡ unsettled number (view_desk desk) → IsKept (view_desk desk) talks
     → IsKept (view_desk desk2) talks
-settle-kept desk desk2 talks number sizes now created seed is =
-    moved-kept desk desk2 talks (settle number sizes now created seed (view_desk desk)) is
-      (settle-stays number sizes now created seed (view_desk desk))
+unsettled-kept desk desk2 talks number draft is =
+    moved-kept desk desk2 talks (unsettled number (view_desk desk)).0 (ap (λ it. it.0) is)
+      (unsettled-stays number (view_desk desk))
+
+pub gone_on-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (task : Task) (now created seed : ℕ)
+    → view_desk desk2 ≡ go_on number task now created seed (view_desk desk) → IsKept (view_desk desk) talks
+    → IsKept (view_desk desk2) talks
+gone_on-kept desk desk2 talks number task now created seed is =
+    moved-kept desk desk2 talks (go_on number task now created seed (view_desk desk)) is
+      (go_on-stays number task now created seed (view_desk desk))
 
 -- Only the stored responses change.
 pub swept-kept : (state : State) (talks talks2 : Talks) → talks2.running ≡ talks.running → IsKept state talks

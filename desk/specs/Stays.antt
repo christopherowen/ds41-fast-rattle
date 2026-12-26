@@ -5,13 +5,12 @@ from Rattle.desk.specs.Plan use planned
 from Rattle.desk.specs.State use Spot, State, waits_for
 from Rattle.desk.specs.Step use
     after_one, asked_of, asks_in, begin, break_all, break_one, breaks, cancel_after, carry_out, close, closed,
-    come, do_act, enter, find, first_whole, go_on, hear, keep_after, last_ones, let_in, moved, opens_in, paced,
-    pass_on, pictures, prepared, read_ones, settle, share_all, share_one, share_stored, tell, tick, tick_all, told,
-    without, without_pictures
+    come, do_act, enter, find, first_whole, go_on, hear, is_none, keep_after, last_ones, let_in, moved, opens_in, paced,
+    pass_on, pictures, read_ones, share_all, share_one, share_stored, tell, tick, tick_all, told, unread, unsettled,
+    without
 from Rattle.desk.specs.Tally use admits
 from Rattle.desk.types use Act, Asked, plan-Facts as Facts, plan-Plan as Plan
 from Rattle.drive.types use request-News as News
-from Rattle.intake.specs use settled as settled_draft
 from Rattle.intake.types use Draft, Task
 from Rattle.pace.specs use admitted, after_all, given
 from Rattle.pace.types use News as Paced, rule-Rule as Rule, stream-Sent as Sent, stream-Stream as Stream
@@ -46,6 +45,7 @@ closes-append number (Act.Close _ ∷ rest) other = grind (closes-append number 
 closes-append number (Act.Enter _ _ ∷ rest) other = closes-append number rest other
 closes-append number (Act.Cancel _ ∷ rest) other = closes-append number rest other
 closes-append number (Act.Look _ ∷ rest) other = closes-append number rest other
+closes-append number (Act.Settle _ _ ∷ rest) other = closes-append number rest other
 closes-append number (Act.Page _ ∷ rest) other = closes-append number rest other
 closes-append number (Act.Talk _ _ ∷ rest) other = closes-append number rest other
 closes-append number (Act.Order _ _ ∷ rest) other = closes-append number rest other
@@ -183,10 +183,14 @@ twice _ _ _ first then number here = then number (first number here)
 
 carry-stays : (number now : ℕ) (plan : Plan) (state : State) → StaysHere state (carry_out number now plan state)
 carry-stays number now (Plan.Say said) state = tell-stays number (Moment.Say said now) now state
-carry-stays number now (Plan.Look draft) state =
-    twice state (do_act (Act.Look number) state) (carry_out number now (Plan.Look draft) state)
-      (act-stays (Act.Look number) state)
-      (tell-stays number (Moment.Look draft) now (do_act (Act.Look number) state))
+carry-stays number now (Plan.Look draft) state = by (is_none draft.shown) refl
+  where
+    by : (none : Bool) → is_none draft.shown ≡ none → StaysHere state (carry_out number now (Plan.Look draft) state)
+    by true is other here = grind only (is, act-stays (Act.Settle number draft) state other here)
+    by false is other here =
+        let looks = do_act (Act.Look number) state in
+        grind only (is, twice state looks (tell number (Moment.Look draft) now looks) (act-stays (Act.Look number) state)
+          (tell-stays number (Moment.Look draft) now looks) other here)
 carry-stays number now (Plan.Ask work request) state =
     twice state (do_act (Act.Enter number request) state) (carry_out number now (Plan.Ask work request) state)
       (act-stays (Act.Enter number request) state)
@@ -210,35 +214,23 @@ go_on-stays number task now created seed state = by (opens_in (find number state
         → StaysHere state (go_on number task now created seed state)
     by false is other here = grind only (is, here)
     by true is other here =
-        grind only (is, begin-stays number (without_pictures state task) now created seed state other here)
+        grind only (is, begin-stays number task now created seed state other here)
 
-pub prepared-stays : (task : Task) (now created seed : ℕ) (state : State)
-    → StaysHere state (prepared task now created seed state).0
-prepared-stays task now created seed state = by (first_whole state.spots) refl
+pub unread-stays : (state : State) → StaysHere state (unread state).0
+unread-stays state = by (first_whole state.spots) refl
   where
-    by : (first : Option Spot) → first_whole state.spots ≡ first
-        → StaysHere state (prepared task now created seed state).0
+    by : (first : Option Spot) → first_whole state.spots ≡ first → StaysHere state (unread state).0
     by None is _ here = grind only (is, here)
     by (Some spot) is number here =
-        let to : Seated → Seated = λ place. (requested place).0 in
-        let taken = record state { spots = moved spot.number to state.spots; } in
-        let more = begin-stays spot.number (without_pictures state task) now created seed taken number
-              (grind only (moved-there spot.number to state.spots number, here)) in
-        grind only (is, more)
+        grind only (is, moved-there spot.number (λ place. (requested place).0) state.spots number, here)
 
-pub settle-stays : (number : ℕ) (sizes : List ℕ) (now created seed : ℕ) (state : State)
-    → StaysHere state (settle number sizes now created seed state)
-settle-stays number sizes now created seed state = by (pictures number state.spots) refl
+pub unsettled-stays : (number : ℕ) (state : State) → StaysHere state (unsettled number state).0
+unsettled-stays number state = by (pictures number state.spots) refl
   where
-    by : (draft : Option Draft) → pictures number state.spots ≡ draft
-        → StaysHere state (settle number sizes now created seed state)
+    by : (draft : Option Draft) → pictures number state.spots ≡ draft → StaysHere state (unsettled number state).0
     by None is _ here = grind only (is, here)
     by (Some draft) is other here =
-        let to : Seated → Seated = λ place. (drafted place).0 in
-        let taken = record state { spots = moved number to state.spots; } in
-        let more = begin-stays number (settled_draft state.vocabulary draft sizes state.hall.room) now created seed
-              taken other (grind only (moved-there number to state.spots other, here)) in
-        grind only (is, more)
+        grind only (is, moved-there number (λ place. (drafted place).0) state.spots other, here)
 
 let_in-stays : (number id now : ℕ) (one : Asked) (state : State) → StaysHere state (let_in number id now one state)
 let_in-stays number id now one state other here = by (waits_for id state.spots) refl

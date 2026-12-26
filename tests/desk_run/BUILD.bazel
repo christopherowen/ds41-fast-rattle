@@ -7,6 +7,7 @@ rattle_binary(
         "//clerk",
         "//desk",
         "//drive",
+        "//errands",
         "//orders",
         "//pace",
         "//replies",

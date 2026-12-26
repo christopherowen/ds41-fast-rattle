@@ -1,12 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.given as given
-from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.clerk.specs use are_plain
 from Rattle.clerk.specs.Kept use IsKept
 from Rattle.desk.specs.State use view_desk
 from Rattle.door.specs use heeds
-from native.List use length
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
 from std.Bool use true
 from std.List use [], ◌++◌
 from std.Path use ◌≡◌
@@ -34,4 +35,17 @@ impl-Door-opens = record {
 abbrev pub impl-Door-writes_all {𝓁} : given.impl-Door-writes_all-given {𝓁, _}
 impl-Door-writes_all = record {
   loop-at = λ here. are_plain (view_desk here.self.old.desk).acts ≡ true;
+}
+
+abbrev pub impl-Door-shots_for {𝓁} : given.impl-Door-shots_for-given {𝓁, _}
+impl-Door-shots_for = record {
+  loop-at = λ here. (at : ℕ) (one : _) → get_elem? here.self.old.shots at ≡ Some one → at < here.at
+    → (one.0 ≡ here.key → ⊥);
+  loop-at-measure = λ here. length here.self.shots - here.at;
+}
+
+abbrev pub impl-Door-goes_on {𝓁} : given.impl-Door-goes_on-given {𝓁, _}
+impl-Door-goes_on = record {
+  loop-self = λ here. (length here.self.old.lines ≤ 8192) × IsKept (view_desk here.self.old.desk) here.self.old.talks;
+  loop-done = λ here. (length here.self.old.lines ≤ 8192) × IsKept (view_desk here.self.old.desk) here.self.old.talks;
 }

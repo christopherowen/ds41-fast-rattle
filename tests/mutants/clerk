@@ -38,7 +38,7 @@
 ----
                 desk.go_on(number, task, now, chance.created, chance.seed);
 =>
-                desk.go_on(number, task, now, chance.seed, chance.created);
+                desk.go_on(number, task, chance.created, now, chance.seed);
 ----
             desk.say(number, talks.order(order, now), now);
 =>
