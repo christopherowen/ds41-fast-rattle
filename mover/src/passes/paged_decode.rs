@@ -352,6 +352,18 @@ impl PagedPrefill {
         // anywhere in `20..39` (so layer 20's per-rank `blocks` partition matches layers 24/28/32/36 identically).
         let sp_upper_ok = halves.last().is_some_and(|h| h.from == 0 && h.first == 0 && h.kept() == h.rows());
         let layer_sp_ok = |layer: usize| layer < TRIMS || sp_upper_ok;
+        // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
+        // keeps `wo_b`, `mHC` (`start_wide_at`/`go_on_wide_at`/`update_at`), and `streams` strictly
+        // local to each rank's `own_len = rows_count / world_size` slice, gathers compact BF16 `rows.input`
+        // once before MoE (and re-quantizes bit-identically across ranks), and reduces MoE outputs via
+        // 1-round `ring.sum_to_owners` Reduce-Scatter (eliminating Round-2 AllGather + post-`wo_b` gather!).
+        let full_sp_chunk = full_sp_prefill_enabled()
+            && world_size >= 2
+            && rows_count.is_multiple_of(world_size)
+            && plan::sp_stride_for_world(world_size, rows_count) == rows_count / world_size
+            && attention.can_run_sp_to_output(world_size, rows_count, rows);
+        let sp_own_len = if full_sp_chunk { rows_count / world_size } else { 0 };
+        let sp_own = rank * sp_own_len..(rank + 1) * sp_own_len;
 
         for half in &halves {
             if let Some(before) = half.layer.checked_sub(1).map(|layer| halves[layer]) {
@@ -368,6 +380,72 @@ impl PagedPrefill {
 
             let (number, count, kept) = (half.layer, half.rows(), half.kept());
             let parted = half.is_parted();
+            let use_full_sp = full_sp_chunk && number < TRIMS && half.from == 0 && half.first == 0 && kept == count;
+            if use_full_sp {
+                {
+                    let weights = resident.weights();
+                    if engram_active && weights.layers[number].engram.is_some() {
+                        engram.run(on, *half, weights, pass.images(), rows)?;
+                    }
+                    let layer = &weights.layers[number];
+                    let whole = layer.chooser.is_some() || layer.compressor.is_some();
+                    if half.starts {
+                        rows.start_wide_at(on, &layer.attention_mix, sp_own.start, sp_own_len, whole)?;
+                    }
+                    rows.balance(on, &layer.attention_mix, 0, sp_own.start, sp_own_len, false)?;
+                    attention.run_sp_local(on, *half, weights, slots, pass, rows)?;
+                    rows.go_on_wide_at(on, &layer.forward_mix, sp_own.start, sp_own_len, true)?;
+                    rows.balance(on, &layer.forward_mix, 0, sp_own.start, sp_own_len, false)?;
+                    // Gather FFN `rows.input` across ranks (`83.9 MiB`/rank at 16K, `lag = 1` pipelined)
+                    // and quantize all `count` rows identically from the gathered BF16 activations.
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..count * HIDDEN)?.of()?)?;
+                    let program = &on.kernels.head.taps;
+                    let numbers = count * HIDDEN;
+                    program.quantize_rows(
+                        on.stream,
+                        &*on.kernels.one(numbers / 512, 128, |shape| program.prepare_quantize_rows(shape))?,
+                        &*on.stream.read(&rows.input, ..numbers)?.of()?,
+                        &mut *on.stream.write(&mut rows.codes, ..numbers)?.of()?,
+                        &mut *on.stream.write(&mut rows.scales, ..numbers / SCALED)?,
+                    )?;
+                }
+                let sent = resident.run_layer_sent(on, *half, pass.images(), rows, all_resident_hit)?;
+                check!(sent.is_none(), "full-SP prefill layer {number} returned unexpected direct-MR Sent");
+                // 1-round FP32 -> BF16 Reduce-Scatter (`ring.sum_to_owners`): skips Round-2 AllGather
+                // and CPU `Summer`, reducing directly into this rank's `sp_own_len` BF16 rows.
+                let own_elems = sp_own_len * HIDDEN;
+                {
+                    let sums = on.stream.read(&rows.output, ..count * HIDDEN)?;
+                    let mut own_bf16 = on.stream.write(&mut rows.shared, ..own_elems * size_of::<u16>())?.of()?;
+                    on.ring.sum_to_owners(on.stream, &sums, &mut own_bf16)?;
+                }
+                {
+                    let program = &on.kernels.ring.link;
+                    let blocks = own_elems.div_ceil(4 * 256).min(256).max(1);
+                    program.bf16_to_floats(
+                        on.stream,
+                        &*on.kernels.one(blocks, 256, |shape| program.prepare_bf16_to_floats(shape))?,
+                        &*on.stream.read(&rows.shared, ..own_elems * size_of::<u16>())?.of()?,
+                        &mut *on.stream.write(&mut rows.output, ..own_elems)?,
+                    )?;
+                }
+                if !half.goes_on {
+                    rows.update_at(on, sp_own.start, sp_own_len)?;
+                } else {
+                    let next = &resident.weights().layers[number + 1];
+                    let whole_next = next.chooser.is_some() || next.compressor.is_some();
+                    rows.go_on_wide_at(on, &next.attention_mix, sp_own.start, sp_own_len, whole_next)?;
+                }
+                // Transition from full-SP bottom layers (`0..19`) into CED/upper layers (`20..39`):
+                // gather replicated `streams` + `weighed` once at layer 19 exit (skipped on non-final
+                // chunks where `halves.len() == TRIMS` only needs `rows.input` for layer 20 compress!).
+                if number + 1 == TRIMS && halves.len() > TRIMS {
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.streams, ..count * 4 * HIDDEN)?.of()?)?;
+                    on.ring.gather(on.stream, &mut on.stream.write(&mut rows.weighed, ..count * 4)?.of()?)?;
+                }
+                rows.show(on, half, rank)?;
+                continue;
+            }
             {
                 let weights = resident.weights();
                 if engram_active && weights.layers[number].engram.is_some() {
@@ -433,7 +511,14 @@ impl PagedPrefill {
             let weights = resident.weights();
             let before = halves[TRIMS - 1];
             let own = before.from..before.end;
-            states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+            if full_sp_chunk {
+                // Non-final chunk (`halves.len() == TRIMS`): norm only this rank's `sp_own` rows and
+                // gather compact BF16 `rows.input` (`83.9 MiB`/rank) instead of `671 MiB` `rows.streams`!
+                states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, sp_own.clone(), sp_own.start, false)?;
+                on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows_count * HIDDEN)?.of()?)?;
+            } else {
+                states::norm(on, &weights.layers[TRIMS].attention_mix.norm, rows, own.clone(), own.start, false)?;
+            }
             attention.compress(on, own, Form::Many, weights, slots, pass, rows)?;
         }
 
@@ -594,8 +679,21 @@ impl PagedSpecRunner {
     }
 }
 
+/// Enable true end-to-end `Form::Blocks` SP prefill on bottom 20 layers (local `wo_b`, `m / W`-row
+/// `mHC`, FP8/BF16 input gather, and 1-round `ring.sum_to_owners` MoE Reduce-Scatter), default ON
+/// (`DS41_TP2_FULL_SP_PREFILL=0` opts out to the hybrid/replicated path).
+fn full_sp_prefill_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("DS41_TP2_FULL_SP_PREFILL").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        )
+    })
+}
+
 /// Enable sequence-parallel (`Form::Blocks`) prefill attention + TMA `tiles::sum` `wo_b` on TP2/TP3/TP4
-/// bottom 20 prefill layers (`m >= 2 * MAPPED`), default ON (`DS41_TP2_SP_PREFILL=0` opts out).
+/// prefill layers (`m >= 2 * MAPPED`), default ON (`DS41_TP2_SP_PREFILL=0` opts out).
 fn tp2_sp_prefill_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {

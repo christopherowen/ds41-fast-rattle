@@ -1619,5 +1619,20 @@ mod tests {
         let nominal_ns = lines.div_ceil(CTAS * 128) * PACE_NS;
         assert!(nominal_ns <= MAX_NS, "TP2 12 MiB / 4-CTA L2PF nominal {nominal_ns} ns exceeds {MAX_NS} ns budget");
         assert_eq!(nominal_ns, 24_576);
+
+        // 3. Verify TP2 full-slot 12 MiB `PREFILL_RS_F32_TO_BF16` chunk fits `check_world` (`AREA = 12 MiB`)
+        //    and TP2 full-SP per-layer wire traffic is strictly < 55% of replicated `Form::Many` RS+AG!
+        let tp2_rs_12m = check_world(WorldSize::Tp2, world_op::PREFILL_RS_F32_TO_BF16, (12 << 20) / 4, 4, 0);
+        assert!(tp2_rs_12m.is_some(), "TP2 12 MiB 1-round PREFILL_RS must fit AREA");
+        let tp3_rs_9m = check_world(WorldSize::Tp3, world_op::PREFILL_RS_F32_TO_BF16, (9 << 20) / 4, 4, 0);
+        assert!(tp3_rs_9m.is_some(), "TP3 9 MiB 1-round PREFILL_RS must fit TO_EACH");
+        // Per-layer 16K wire comparison (bytes/rank):
+        // - Form::Many: 2x RS+AG = 2 * (M/2 * HIDDEN * 4 + M/2 * HIDDEN * 2) = 2 * 251.7 MiB = 503.3 MiB/rank.
+        // - Full-SP: keys (4.3 MiB) + input AG (83.9 MiB) + 1-round MoE RS (167.8 MiB) = 256.0 MiB/rank (-49.1%!).
+        const M: usize = 16_384;
+        const HIDDEN: usize = 5120;
+        let form_many_wire = 2 * ((M / 2) * HIDDEN * 4 + (M / 2) * HIDDEN * 2);
+        let full_sp_wire = (M / 2) * 528 + (M / 2) * HIDDEN * 2 + (M / 2) * HIDDEN * 4;
+        assert!(full_sp_wire * 100 / form_many_wire <= 52, "full_sp_wire={full_sp_wire} vs {form_many_wire}");
     }
 }
