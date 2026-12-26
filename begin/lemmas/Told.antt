@@ -31,6 +31,15 @@ told-both (Told.masked rows words slots rest) later = Told.masked rows words slo
 told-both (Told.shortened cuts well rest) later = Told.shortened cuts well (told-both rest later)
 told-both (Told.gets start slot salt rest) later = Told.gets start slot salt (told-both rest later)
 
+-- Where no order is, nothing has happened.
+pub told-none : {orders : List Order} {before after : World} → Told orders before after → orders ≡ [] → after ≡ before
+told-none Told.nothing_more _ = refl
+told-none (Told.neutral _ _ _) never = absurd (grind only never)
+told-none (Told.obeyed _ _ _) never = absurd (grind only never)
+told-none (Told.masked _ _ _ _) never = absurd (grind only never)
+told-none (Told.shortened _ _ _) never = absurd (grind only never)
+told-none (Told.gets _ _ _ _) never = absurd (grind only never)
+
 pub told-obeys : (orders : List Order) {world : World} → Obeys orders world → Told orders world (after orders world)
 told-obeys [] _ = Told.nothing_more
 told-obeys (order ∷ rest) (may, others) = Told.obeyed order may (told-obeys rest others)

@@ -35,6 +35,6 @@ pub data Told : List Order → (before after : World) → Type 0 where
       → Told (Order.Mask rows words ∷ Order.Choose slots ∷ rest) before after
   shortened : {rest : List Order} {before after : World} (cuts : List Cut) → Cut_well cuts before
       → Told rest (shorter cuts before) after → Told (Order.Shorten cuts ∷ rest) before after
-  -- A request gets this slot. No order says so.
-  gets : {orders : List Order} {before after : World} (start : Start) (slot salt : ℕ)
-      → Told orders (admitted start slot salt before) after → Told orders before after
+  -- A request gets this slot. No order says so, but some order always comes after it.
+  gets : {order : Order} {rest : List Order} {before after : World} (start : Start) (slot salt : ℕ)
+      → Told (order ∷ rest) (admitted start slot salt before) after → Told (order ∷ rest) before after
