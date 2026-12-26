@@ -16,7 +16,8 @@ pub mod shown;
 
 ghost {
     from Rattle.begin.specs use
-        All_widened, Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough, Stops_some,
+        All_widened, Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
+        Stops_some,
         Sound, Swept, Unused, adopts, all_bare, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
         forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for, least_of,
         left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
@@ -592,9 +593,10 @@ impl Pasts {
         all
     }
 
-    /// The parts have run, and `engine` is what `take` gave after them. Some of the requests may have been stopped since. `alone` says for each part whether the mover
-    /// ran it in a pass without others. For a chunk with 1024 rows or fewer of a prompt with images say `false` too:
-    /// then nothing is learned of its entries, which other kernels wrote than those of a full chunk.
+    /// The parts have run, and `engine` is what `take` gave after them. Some of the requests may have been stopped
+    /// since. `alone` says for each part whether the mover ran it in a pass without others. For a chunk with 1024 rows
+    /// or fewer of a prompt with images say `false` too: then nothing is learned of its entries, which other kernels
+    /// wrote than those of a full chunk.
     #[total]
     pub fn ran(&mut self, engine: &Engine, parts: &[Part], alone: &[bool]) -> Vec<Order>
         requires size { length self.old.slots ≡ engine.now.memory.count }
@@ -606,7 +608,8 @@ impl Pasts {
         ensures right {
             (before middle : _) (world world' : World) (keep : _) (as_ran : _) (given answers : _) → Fits self.old before world
             → all_bare as_ran ≡ all_bare parts.now → Planned before as_ran
-            → Passed keep as_ran given answers before middle → Stops_some as_ran middle engine.now → Passes as_ran alone.now before middle world world'
+            → Passed keep as_ran given answers before middle → Stops_some as_ran middle engine.now
+            → Passes as_ran alone.now before middle world world'
             → Obeys result world' × Fits self.new engine.now (after result world')
         }
         ensures clean { Is_clean self.new engine.now }

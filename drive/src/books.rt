@@ -2,7 +2,7 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.admit.specs.Memory use must };
-ghost { from Rattle.begin.specs use Lists, way_at, way_end };
+ghost { from Rattle.begin.specs use Lists, Stops_some, way_at, way_end };
 ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost {
@@ -1016,6 +1016,7 @@ impl Books {
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
         ensures vocabulary { self.new.forms.vocabulary ≡ self.old.forms.vocabulary }
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
+        ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
         ensures {
             result ≡ true
             → (news : List News) × (told.new ≡ told.old ++ news)

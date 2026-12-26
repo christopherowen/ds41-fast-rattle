@@ -148,8 +148,8 @@ pub data Left (held held' : ℕ) (part : Part) (one : Job) (before engine : Engi
   -- Its request has ended, and it is empty.
   leaves : held' ≡ 0 → is_used part.slot engine ≡ false → Left held held' part one before engine more
 
-pub what-left : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before engine : Engine} → IsPart before part
-    → (took : Took keep part given answer before engine)
+pub what-left : {keep : Bool} {part : Part} {given : List (Option ℕ)} {answer : Answer} {before engine : Engine}
+    → IsPart before part → (took : Took keep part given answer before engine)
     → Left part.from (held_by part.slot engine) part took.one before engine answer.tokens
 what-left {part} {answer} {before} {engine} is_part took = elim (none-or answer.reason) [
   | inl none ↦

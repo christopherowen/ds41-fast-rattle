@@ -512,8 +512,8 @@ whole_for origins prompt (Some offer) = Some (record {
 
 -- ## A pass
 
--- What may have happened to a slot after its part ran: nothing, or its request was stopped. Then its pages are kept for others,
--- or the slot is empty.
+-- What may have happened to a slot after the pass: nothing, or its request was stopped. Then its pages are kept for
+-- others, or the slot is empty.
 pub record Stopped (slot : ℕ) (before after : Engine) : Type 0 where
   pub text : text_of slot after ≡ text_of slot before
   pub left :
@@ -521,10 +521,10 @@ pub record Stopped (slot : ℕ) (before after : Engine) : Type 0 where
         × ((job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job))
       ⊎ ((held_by slot after ≡ 0) × (job_of slot after ≡ None))
 
--- Some requests of a turn were stopped before `ran` hears of it: their texts have a stop text of theirs, or a token that their
--- grammar doesn't allow. Nothing else has changed.
+-- Some requests of a turn were stopped before `ran` hears of it: their texts have a stop text of theirs, or a token that
+-- their grammar doesn't allow. Nothing else has changed.
 pub record Stops_some (parts : List Part) (before after : Engine) : Type 0 where
-  pub those : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Stopped part.slot before after
+  pub those : (slot : ℕ) → Stopped slot before after
   pub others : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot)
       → Untouched slot before after
   pub same_size : Same_size before after

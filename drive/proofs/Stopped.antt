@@ -1,0 +1,149 @@
+-- Which requests `tell` stops: only some of the turn's parts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stopped {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.admit.specs.Memory use Evicted
+from Rattle.begin.specs use Stopped, Stops_some
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.serve.specs use Beside, Cancelled, Untouched, held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.step.types use Stepper
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_elem?, get_or
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a call does to one slot, or doesn't do to any.
+abbrev pub At_most : (slot : ℕ) → (before after : Engine) → Type 0
+At_most slot before after = Stopped slot before after × Beside slot before after
+
+pub untouched-same : {slot : ℕ} {engine : Engine} → Untouched slot engine engine
+untouched-same = record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; parked = refl }
+
+pub untouched-then : {slot : ℕ} {a b c : Engine} → Untouched slot a b → Untouched slot b c → Untouched slot a c
+untouched-then one other = record {
+  text = other.text ∙ one.text;
+  job = other.job ∙ one.job;
+  tables = λ table is. other.tables table is ∙ one.tables table is;
+  entries = λ table is. other.entries table is ∙ one.entries table is;
+  parked = other.parked ∙ one.parked;
+}
+
+pub was-left : {slot : ℕ} {before after : Engine} → Untouched slot before after → Stopped slot before after
+was-left {slot} still = record {
+  text = still.text;
+  left = inl (still.entries (4 * slot + 3) omega, λ job is. sym still.job ∙ is);
+}
+
+pub nothing-stopped : {slot : ℕ} {engine : Engine} → Stopped slot engine engine
+nothing-stopped = was-left untouched-same
+
+pub none-stopped : {parts : List Part} {engine : Engine} → Stops_some parts engine engine
+none-stopped = record { those = λ _. nothing-stopped; others = λ _ _. untouched-same; same_size = (refl, omega) }
+
+pub stopped-then : {slot : ℕ} {a b c : Engine} → Stopped slot a b → Stopped slot b c → Stopped slot a c
+stopped-then {slot} {a} {b} {c} first then = record { text = then.text ∙ first.text; left = on first.left then.left }
+  where
+    Left : Engine → Engine → Type 0
+    Left before after =
+        ((held_by slot after ≡ held_by slot before)
+          × ((job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job))
+        ⊎ ((held_by slot after ≡ 0) × (job_of slot after ≡ None))
+
+    on : Left a b → Left b c → Left a c
+    on _ (inr gone) = inr gone
+    on (inl (held, jobs)) (inl (held', jobs')) = inl (held' ∙ held, λ job is. jobs job (jobs' job is))
+    on (inr (empty, nobody)) (inl (held, jobs)) = inr (held ∙ empty, none (job_of slot c) refl)
+      where
+        none : (job : _) → job_of slot c ≡ job → job_of slot c ≡ None
+        none None is = is
+        none (Some job) is = absurd (grind only (nobody, jobs job is))
+
+pub both-stops : {slot : ℕ} {a b c : Engine} → At_most slot a b → At_most slot b c → At_most slot a c
+both-stops (one, beside) (other, beside') = (stopped-then one other, record {
+  others = λ slot apart. untouched-then (beside.others slot apart) (beside'.others slot apart);
+  same_size = (beside'.same_size.0 ∙ beside.same_size.0, omega only (beside'.same_size.1, beside.same_size.1));
+})
+
+-- The first part's request was stopped, or not, and then some of the others.
+pub more-stopped : {part : Part} {rest : List Part} {a b c : Engine} → At_most part.slot a b → Stops_some rest b c
+    → Stops_some (part ∷ rest) a c
+more-stopped {part} {rest} {a} {b} {c} (stopped, beside) then = record {
+  those = λ slot. stopped-then (first slot) (then.those slot);
+  others = λ slot apart. untouched-then (beside.others slot (apart 0 part refl))
+    (then.others slot (λ at one found. apart (suc at) one found));
+  same_size = (then.same_size.0 ∙ beside.same_size.0, omega only (then.same_size.1, beside.same_size.1));
+}
+  where
+    first : (slot : ℕ) → Stopped slot a b
+    first slot = elim (same_or_not slot part.slot) [
+      | inl same ↦ subst (λ slot. Stopped slot a b) (sym same) stopped
+      | inr differs ↦ was-left (beside.others slot differs)
+    ]
+
+cancel-stops : {keep : Bool} {slot : ℕ} {before after : Engine} → Cancelled keep slot before after → Stopped slot before after
+cancel-stops {slot = slot} {after = after} did = record {
+  text = did.text;
+  left = elim did.ends.leaves [
+    | inl kept ↦ inl (kept.2, λ job is. absurd (grind only (did.ends.job, is)))
+    | inr gone ↦ inr (gone.1, did.ends.job)
+  ];
+}
+
+-- `cancel` answers whether somebody was there.
+pub cancelled : {is keep : Bool} {slot : ℕ} {before after : Stepper} → (is ≡ false → after ≡ before)
+    → (is ≡ true → Cancelled keep slot before.inner.engine after.inner.engine)
+    → Beside slot before.inner.engine after.inner.engine → At_most slot before.inner.engine after.inner.engine
+cancelled {is = true} _ did beside = (cancel-stops (did refl), beside)
+cancelled {is = false} {slot = slot} {before = before} same _ beside =
+    (subst (λ (stepper : Stepper). Stopped slot before.inner.engine stepper.inner.engine) (sym (same refl)) nothing-stopped, beside)
+
+pub evicted : {is : Bool} {slot : ℕ} {before after : Stepper} → (is ≡ false → after ≡ before)
+    → (is ≡ true → Evicted slot before.inner.engine.memory after.inner.engine.memory)
+    → (is ≡ true → job_of slot before.inner.engine ≡ None)
+    → (after.inner.engine.texts ≡ before.inner.engine.texts) × (after.inner.engine.jobs ≡ before.inner.engine.jobs)
+    → Beside slot before.inner.engine after.inner.engine → At_most slot before.inner.engine after.inner.engine
+evicted {is = true} {slot = slot} {before = before} {after = after} _ did nobody (texts, jobs) beside =
+    let empty : held_by slot after.inner.engine ≡ 0 = (did refl).empty.1 3 omega in
+    let job : job_of slot after.inner.engine ≡ None = grind only (nobody refl, jobs) in
+    (record { text = ap (λ texts. get_or texts slot []) texts; left = inr (empty, job) }, beside)
+evicted {is = false} {slot = slot} {before = before} same _ _ _ beside =
+    (subst (λ (stepper : Stepper). Stopped slot before.inner.engine stepper.inner.engine) (sym (same refl)) nothing-stopped, beside)
+
+pub books-impl-Books-tell-returns-clause-stops : goal.books-impl-Books-tell-returns-clause-stops-goal
+books-impl-Books-tell-returns-clause-stops it =
+    let part = it.element-parts.value in
+    let before = it.args.stepper.old in
+    let middle = it.after-match.stepper in
+    let rest : drop 1 it.args.parts.now ≡ it.middle-parts.result.now = it.middle-parts.ensures.rest in
+    let first : At_most part.slot before.inner.engine middle.inner.engine = elim it.after-match.branch [
+      | inl way ↦
+          subst (λ (stepper : Stepper). At_most part.slot before.inner.engine stepper.inner.engine) (sym way.stepper-is)
+            (cancelled {before = before} {after = way.borrow-cancel.new} (λ no. (way.cancel.ensures.nobody no).0)
+              way.cancel.ensures.cancelled way.cancel.ensures.others)
+      | inr (inl way) ↦
+          let one = cancelled {before = before} {after = way.borrow-cancel-in-Stuck.new}
+              (λ no. (way.cancel-in-Stuck.ensures.nobody no).0) way.cancel-in-Stuck.ensures.cancelled
+              way.cancel-in-Stuck.ensures.others in
+          subst (λ (stepper : Stepper). At_most part.slot before.inner.engine stepper.inner.engine) (sym way.stepper-is)
+            (elim way.if-not-cancel.branch [
+              | inl again ↦
+                  subst (λ (stepper : Stepper). At_most part.slot before.inner.engine stepper.inner.engine)
+                    (sym again.stepper-is)
+                    (both-stops one (evicted {before = way.borrow-cancel-in-Stuck.new} {after = again.borrow-evict.new}
+                      (λ no. (again.evict.ensures.not_parked no).0) (λ is. (again.evict.ensures.evicted is).1)
+                      again.evict.ensures.nobody again.evict.ensures.same again.evict.ensures.others))
+              | inr done ↦
+                  subst (λ (stepper : Stepper). At_most part.slot before.inner.engine stepper.inner.engine)
+                    (sym done.stepper-is) one
+            ])
+      | inr (inr way) ↦
+          subst (λ (stepper : Stepper). At_most part.slot before.inner.engine stepper.inner.engine) (sym way.stepper-is)
+            (nothing-stopped, record { others = λ _ _. untouched-same; same_size = (refl, omega) })
+    ] in
+    subst (λ parts. Stops_some parts before.inner.engine it.args.stepper.new.inner.engine)
+      (sym (it.element-parts.starts ∙ ap (part ∷◌) rest)) (more-stopped first it.tell.ensures.stops)
