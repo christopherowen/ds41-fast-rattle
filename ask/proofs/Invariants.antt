@@ -267,6 +267,32 @@ message-with_tools = record {
     ];
 }
 
+abbrev pub message-tools_in {𝓁} : given.message-tools_in-given {𝓁, _}
+message-tools_in = record {
+  loop-block = λ now. (now.count + specs.tools_in now.block-iterator ≡ specs.tools_in now.blocks.now)
+    × (now.count + length now.block-iterator ≤ length now.blocks.now);
+}
+
+abbrev pub message-with_own {𝓁} : given.message-with_own-given {𝓁, _}
+message-with_own = record {
+  loop-message = λ now. (now.count + specs.with_own now.message-iterator ≡ specs.with_own now.messages.now)
+    × (now.count + length now.message-iterator ≤ length now.messages.now);
+}
+
+abbrev pub message-told_one {𝓁} : given.message-told_one-given {𝓁, _}
+message-told_one = record {
+  loop-block = λ now. (now.left ≡ specs.tools_in now.block-iterator)
+    × (now.blocks ++ specs.told_in now.told.now now.block-iterator
+      ≡ specs.told_in now.told.now now.args.message.blocks);
+}
+
+abbrev pub message-told_to {𝓁} : given.message-told_to-given {𝓁, _}
+message-told_to = record {
+  loop-message = λ now. (now.left ≡ specs.with_own now.message-iterator)
+    × (now.out ++ specs.told_last now.told.now now.message-iterator
+      ≡ specs.told_last now.told.now now.args.messages);
+}
+
 abbrev pub message-unformed {𝓁} : given.message-unformed-given {𝓁, _}
 message-unformed = record {
   loop-block = λ now. now.blocks ++ specs.without_form now.block-iterator ≡ specs.without_form now.args.message.blocks;
@@ -284,6 +310,6 @@ message-with_form = record {
 
 abbrev pub message-talk_of {𝓁} : given.message-talk_of-given {𝓁, _}
 message-talk_of = record {
-  loop-item = λ now. specs.messages_from now.sees now.item-iterator (Ok ((now.done, now.last), now.pictures))
-    ≡ specs.reading_of now.sees now.root.now;
+  loop-item = λ now. specs.messages_from now.sees now.choice now.item-iterator
+    (Ok ((now.done, now.last), now.pictures)) ≡ specs.reading_of now.sees now.choice now.root.now;
 }

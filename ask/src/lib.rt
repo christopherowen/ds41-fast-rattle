@@ -135,6 +135,7 @@ pub enum Choice {
     NoTools,
     MayCall,
     MustCall,
+    /// The name with that of its space.
     MustCallThis(Vec<u8>),
 }
 

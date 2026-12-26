@@ -528,7 +528,7 @@ salts-impl-Salts-number_of-returns-clause-fine it =
 
 pub message-talk_of-returns-clause-places : goal.message-talk_of-returns-clause-places-goal
 message-talk_of-returns-clause-places it =
-    let talk : Talk = record { messages = it.with_tools-messages.result; pictures = it.loop-item.pictures;
+    let talk : Talk = record { messages = it.in_ok-messages.field-0; pictures = it.loop-item.pictures;
       shown = it.shown_in-shown.result; } in
     let is : talk_of it.args.sees it.args.root.now ≡ Ok talk = grind in
       subst Shows is (talk-shows it.args.sees it.args.root.now)

@@ -2,9 +2,9 @@
 
 ghost {
     from Rattle.ask.specs use
-        Below, all_of, armed, begun, content_of, is_truth, join, join_tool, join_user, message_of_item,
-        own_blocks, plain_message, reasoning_of, talk_of, thoughts_from, unformed, with_block, with_form, with_tools,
-        with_tools_block
+        Below, all_of, armed, begins_with_tools, begun, content_of, equipped, is_truth, join, join_tool, join_user,
+        message_of_item, own_blocks, plain_message, reasoning_of, talk_of, thoughts_from, told_by, told_one, told_to,
+        tools_in, unformed, with_block, with_form, with_own, with_tools, with_tools_block
 };
 ghost { from Rattle.ask.types use Format };
 ghost { from Rattle.json.specs use ascii };
@@ -14,8 +14,8 @@ use crate::image::words;
 use crate::order::{ordered_messages, shown_in};
 use crate::params::{field, given, text_in};
 use crate::python::python_text;
-use crate::tool::{calls_of, schemas_of, tools_block};
-use crate::{Block, Call, Message, Talk};
+use crate::tool::{calls_of, choice_of, declares, no_match};
+use crate::{Block, Call, Choice, Message, Talk};
 use http::bytes::is_same;
 use json::Json;
 use std::vec::Vec;
@@ -120,20 +120,21 @@ fn no_pictures(role: &[u8]) -> Vec<u8>
     out
 }
 
-/// What a system message says besides its text: its tools, and the form of the answer.
+/// What the message of a system or a developer says besides its text: its tools, and the form of the answer. Also if it
+/// has any tools. `choice` holds for these too.
 #[total]
-fn own_blocks(item: &Json) -> Result<Vec<Block>, Vec<u8>>
-    ensures { result ≡ own_blocks item.now }
+fn own_blocks(choice: &Choice, item: &Json) -> Result<(Vec<Block>, bool), Vec<u8>>
+    ensures { result ≡ own_blocks choice.now item.now }
 {
     let mut out = Vec::new();
-    let (lines, is_none) = schemas_of(None, list_in(field(item, b"tools")))?;
+    let (lines, is_none) = choice.left_of(list_in(field(item, b"tools")))?;
     if !is_none {
         out.push(Block::Tools(lines, Vec::new()));
     }
     if let Some(form) = given(item, b"response_format") {
         out.push(Block::Format(python_text(form)));
     }
-    Ok(out)
+    Ok((out, !is_none))
 }
 
 #[total]
@@ -147,24 +148,27 @@ fn is_true(value: Option<&Json>) -> bool
 }
 
 #[total]
-fn message_of(sees: bool, item: &Json, pictures: &mut Vec<Vec<u8>>) -> Result<Message, Vec<u8>>
+fn message_of(sees: bool, choice: &Choice, item: &Json, pictures: &mut Vec<Vec<u8>>) -> Result<Message, Vec<u8>>
     ensures {
         elim result [ Ok message ↦ Ok (message, pictures.new) | Err wrong ↦ Err wrong ]
-        ≡ message_of_item sees item.now pictures.old
+        ≡ message_of_item sees choice.now item.now pictures.old
     }
 {
     let Some(role) = text_in(field(item, b"role")) else { return Err(words(b"message missing string 'role'")) };
     let before = pictures.len();
     let mut blocks = content_of(role, sees, field(item, b"content"), pictures)?;
-    let is_system = is_same(role, b"system");
+    let is_system = is_same(role, b"system") || is_same(role, b"developer");
     let is_model = is_same(role, b"assistant");
-    if (is_system || is_same(role, b"developer") || is_model) && pictures.len() > before {
+    if (is_system || is_model || is_same(role, b"latest_reminder")) && pictures.len() > before {
         return Err(no_pictures(role));
     }
     let (calls, call_ids) = if is_model { calls_of(item)? } else { (Vec::new(), Vec::new()) };
-    if is_system {
-        push_all(&mut blocks, own_blocks(item)?);
-    }
+    let (more, has_tools) = if is_system {
+        own_blocks(choice, item)?
+    } else {
+        (Vec::new(), !choice.leaves_none() && declares(item))
+    };
+    push_all(&mut blocks, more);
     Ok(Message {
         role: words(role),
         blocks,
@@ -172,7 +176,7 @@ fn message_of(sees: bool, item: &Json, pictures: &mut Vec<Vec<u8>>) -> Result<Me
         calls,
         call_ids,
         call_id: text_or_empty(item, b"tool_call_id"),
-        has_tools: !list_in(field(item, b"tools")).is_empty(),
+        has_tools,
         task: copy_of(text_in(field(item, b"task"))),
         is_open: is_true(field(item, b"wo_eos")),
     })
@@ -386,6 +390,101 @@ pub fn with_form(form: Option<&Vec<u8>>, messages: Vec<Message>) -> Vec<Message>
     out
 }
 
+/// How many of the blocks have tools.
+#[total]
+fn tools_in(blocks: &[Block]) -> usize
+    ensures { result ≡ tools_in blocks.now }
+{
+    let mut count = 0;
+    for block in blocks {
+        if let Block::Tools(_, _) = block {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// How many of the messages have such a block.
+#[total]
+fn with_own(messages: &[Message]) -> usize
+    ensures { result ≡ with_own messages.now }
+{
+    let mut count = 0;
+    for message in messages {
+        if tools_in(&message.blocks) != 0 {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The message with the line `told` right after its last tools.
+#[total]
+fn told_one(told: &[u8], message: Message) -> Message
+    ensures { result ≡ told_one told.now message }
+{
+    let mut left = tools_in(&message.blocks);
+    let mut blocks = Vec::new();
+    for block in message.blocks {
+        match block {
+            Block::Tools(lines, old) => {
+                left -= 1;
+                blocks.push(Block::Tools(lines, if left == 0 { words(told) } else { old }));
+            }
+            block => blocks.push(block),
+        }
+    }
+    Message { blocks, ..message }
+}
+
+/// The line `told`, if there is one, comes right after the last tools of all.
+#[total]
+fn told_to(told: &[u8], messages: Vec<Message>) -> Result<Vec<Message>, Vec<u8>>
+    ensures { result ≡ told_to told.now messages }
+{
+    if told.is_empty() {
+        return Ok(messages);
+    }
+    let mut left = with_own(&messages);
+    if left == 0 {
+        return Err(no_match());
+    }
+    let mut out = Vec::new();
+    for message in messages {
+        if tools_in(&message.blocks) == 0 {
+            out.push(message);
+            continue;
+        }
+        left -= 1;
+        out.push(if left == 0 { told_one(told, message) } else { message });
+    }
+    Ok(out)
+}
+
+#[total]
+fn begins_with_tools(messages: &[Message]) -> bool
+    ensures { result ≡ begins_with_tools messages.now }
+{
+    match messages.first() {
+        Some(first) => is_same(&first.role, b"system") && first.has_tools,
+        None => false,
+    }
+}
+
+/// The first message gets the tools of the request. But if it is a system message with tools of its own, these take
+/// their place. A line after the tools says if the model has to call one.
+#[total]
+fn equipped(choice: &Choice, tools: (Vec<u8>, bool), messages: Vec<Message>) -> Result<Vec<Message>, Vec<u8>>
+    ensures { result ≡ equipped (told_by choice.now) tools messages }
+{
+    let told = choice.told();
+    let (lines, is_none) = tools;
+    if is_none || begins_with_tools(&messages) {
+        return told_to(&told, messages);
+    }
+    Ok(with_tools(Some(Block::Tools(lines, told)), messages))
+}
+
 /// `parse_chat_messages_with_images`: the messages in the form in which the model gets them.
 ///
 /// `sees` is false for a model without vision. The caller reads the pictures, and counts their tokens. Each place that
@@ -395,6 +494,7 @@ pub fn talk_of(sees: bool, root: &Json) -> Result<Talk, Vec<u8>>
     ensures value { result ≡ talk_of sees root.now }
     ensures places { elim result [ Ok talk ↦ Below (length talk.pictures) talk.shown | Err _ ↦ ⊤ ] }
 {
+    let choice = choice_of(field(root, b"tool_choice"))?;
     let mut last = begun(sees, field(root, b"system"))?;
     let Some(Json::Arr(items)) = field(root, b"messages") else {
         return Err(words(b"missing or non-array 'messages' field"));
@@ -402,15 +502,15 @@ pub fn talk_of(sees: bool, root: &Json) -> Result<Talk, Vec<u8>>
     let mut done = Vec::new();
     let mut pictures = Vec::new();
     for item in items {
-        let message = message_of(sees, item, &mut pictures)?;
+        let message = message_of(sees, &choice, item, &mut pictures)?;
         last = Some(join(&mut done, last, message));
     }
     finish(&mut done, last);
     if done.is_empty() {
         return Err(words(b"'messages' must not be empty"));
     }
-    let tools = tools_block(root)?;
-    let messages = with_tools(tools, ordered_messages(done));
+    let tools = choice.left_in(root)?;
+    let messages = equipped(&choice, tools, ordered_messages(done))?;
     let shown = shown_in(&messages);
     Ok(Talk { messages, pictures, shown })
 }

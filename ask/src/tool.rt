@@ -3,9 +3,9 @@
 ghost {
     from Rattle.ask.specs use
         about_name, calls_of, choice_of, colons, declares, described, entry_in, field_at, fields_of,
-        has_tools_on, if_text, is_use, kind_of_choice, made_by, must_call, opened, or_value, param_of_value,
+        has_tools_on, if_text, is_use, kind_of_choice, leaves_none, left_in, left_of, must_call, opened, or_value, param_of_value,
         params_of, params_or, pythonic, pythonic_entry, qualified, qualified_name, renewed, schema_of,
-        schemas_of, spaced_name, tools_block, with_call, without
+        schemas_of, spaced_name, told_by, tools_block, with_call, without
 };
 ghost { from Rattle.json.specs use ascii };
 ghost { from Rattle.json.types use Obj, Str, make };
@@ -382,105 +382,138 @@ pub fn schemas_of(forced: Option<&[u8]>, tools: &[Json]) -> Result<(Vec<u8>, boo
     Ok((lines, is_none))
 }
 
+/// `tool_choice`, but only its kind. An object without a type that names a tool asks for that tool.
 #[total]
-fn kind_of_choice<'a>(choice: Option<&'a Json>) -> Option<&'a Vec<u8>>
-    ensures {
-        elim result [ Some kind ↦ Some kind.now | None ↦ None ]
-        ≡ kind_of_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ])
-    }
+fn kind_of_choice(choice: Option<&Json>) -> Option<Vec<u8>>
+    ensures { result ≡ kind_of_choice (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) }
 {
     let choice = choice?;
-    match text_in(Some(choice)) {
-        Some(kind) => Some(kind),
-        None => text_in(field(choice, b"type")),
+    if let Some(kind) = text_in(Some(choice)) {
+        return Some(words(kind));
     }
+    if let Some(kind) = text_in(field(choice, b"type")) {
+        return Some(words(kind));
+    }
+    if field(choice, b"function").is_some() || field(choice, b"name").is_some() {
+        return Some(words(b"function"));
+    }
+    None
 }
 
+/// What the request says about calls. The name of a tool is the whole one here.
 #[total]
-fn choice_of(choice: Option<&Json>) -> Result<Choice, Vec<u8>>
+pub fn choice_of(choice: Option<&Json>) -> Result<Choice, Vec<u8>>
     ensures { result ≡ choice_of (elim choice [ Some choice ↦ Some choice.now | None ↦ None ]) }
 {
     let Some(kind) = kind_of_choice(choice) else { return Ok(Choice::MayCall) };
     let Some(choice) = choice else { return Ok(Choice::MayCall) };
-    if is_same(kind, b"none") {
+    if is_same(&kind, b"none") {
         return Ok(Choice::NoTools);
     }
-    if is_same(kind, b"function") || is_same(kind, b"tool") {
+    if is_same(&kind, b"function") || is_same(&kind, b"tool") {
         let named = match field(choice, b"function") {
             Some(func) => func,
             None => choice,
         };
-        return match text_in(field(named, b"name")) {
-            Some(name) => Ok(Choice::MustCallThis(words(name))),
-            None => Err(words(b"tool_choice requires a name")),
+        let Some(name) = text_in(field(named, b"name")) else {
+            return Err(words(b"tool_choice requires a name"));
         };
+        return Ok(Choice::MustCallThis(qualified(name, None)?));
     }
-    if is_same(kind, b"required") || is_same(kind, b"any") {
+    if is_same(&kind, b"required") || is_same(&kind, b"any") {
         return Ok(Choice::MustCall);
     }
-    if is_same(kind, b"auto") { Ok(Choice::MayCall) } else { Err(words(b"unsupported tool_choice")) }
+    if is_same(&kind, b"auto") { Ok(Choice::MayCall) } else { Err(words(b"unsupported tool_choice")) }
 }
 
 #[total]
-fn no_match() -> Vec<u8>
+pub fn no_match() -> Vec<u8>
     ensures { result ≡ ascii "tool_choice requires a matching tool" }
 {
     words(b"tool_choice requires a matching tool")
 }
 
-#[total]
-fn tools_with(tools: &[Json], choice: Choice) -> Result<Option<Block>, Vec<u8>>
-    ensures { result ≡ made_by choice tools.now }
-{
-    match choice {
-        Choice::NoTools => Ok(None),
-        Choice::MayCall => {
-            let (lines, is_none) = schemas_of(None, tools)?;
-            if is_none { Ok(None) } else { Ok(Some(Block::Tools(lines, Vec::new()))) }
+impl Choice {
+    /// `ToolRules::schemas`: the lines of the tools that it leaves, wherever the request declares them, and if there are
+    /// none.
+    #[total]
+    pub fn left_of(&self, tools: &[Json]) -> Result<(Vec<u8>, bool), Vec<u8>>
+        ensures { result ≡ left_of self.now tools.now }
+    {
+        match self {
+            Choice::NoTools => Ok((Vec::new(), true)),
+            Choice::MayCall => schemas_of(None, tools),
+            Choice::MustCall => schemas_of(None, tools),
+            Choice::MustCallThis(name) => schemas_of(Some(name), tools),
         }
-        Choice::MustCall => {
-            let (lines, is_none) = schemas_of(None, tools)?;
-            if is_none {
-                return Err(no_match());
+    }
+
+    /// `request_schemas`: the same for the tools of the whole request.
+    #[total]
+    pub fn left_in(&self, root: &Json) -> Result<(Vec<u8>, bool), Vec<u8>>
+        ensures { result ≡ left_in self.now root.now }
+    {
+        if self.leaves_none() {
+            return Ok((Vec::new(), true));
+        }
+        match field(root, b"tools") {
+            None => self.left_of(&[]),
+            Some(Json::Arr(tools)) => self.left_of(tools),
+            Some(Json::Null) => self.left_of(&[]),
+            Some(_) => Err(words(b"tools must be an array")),
+        }
+    }
+
+    #[total]
+    pub fn leaves_none(&self) -> bool
+        ensures { result ≡ leaves_none self.now }
+    {
+        match self {
+            Choice::NoTools => true,
+            _ => false,
+        }
+    }
+
+    /// DeepSeek's format has no place for `tool_choice`. So the model only sees the tools that are left, and if it has to
+    /// call one, this line comes after them.
+    #[total]
+    pub fn told(&self) -> Vec<u8>
+        ensures { result ≡ told_by self.now }
+    {
+        let mut told = Vec::new();
+        match self {
+            Choice::MustCall => {
+                told.extend_from_copies(b"You MUST call at least one tool in your next response.");
+                told.push(b'\n');
             }
-            let mut told = words(b"You MUST call at least one tool in your next response.");
-            told.push(b'\n');
-            Ok(Some(Block::Tools(lines, told)))
-        }
-        Choice::MustCallThis(name) => {
-            let name = qualified(&name, None)?;
-            let (lines, is_none) = schemas_of(Some(&name), tools)?;
-            if is_none {
-                return Err(no_match());
+            Choice::MustCallThis(name) => {
+                told.extend_from_copies(b"You MUST call the tool \"");
+                push_escaped(&mut told, name);
+                told.extend_from_copies(b"\" in your next response.");
+                told.push(b'\n');
             }
-            let mut told = words(b"You MUST call the tool \"");
-            push_escaped(&mut told, &name);
-            told.extend_from_copies(b"\" in your next response.");
-            told.push(b'\n');
-            Ok(Some(Block::Tools(lines, told)))
+            _ => {}
         }
+        told
     }
 }
 
-/// `parse_tools`: what the system message gets for the tools of the whole request.
+/// `parse_tools`: what the system message gets for the tools of the whole request, if no other message has any.
 #[total]
 pub fn tools_block(root: &Json) -> Result<Option<Block>, Vec<u8>>
     ensures { result ≡ tools_block root.now }
 {
     let choice = choice_of(field(root, b"tool_choice"))?;
-    if let Choice::NoTools = &choice {
-        return Ok(None);
+    let (lines, is_none) = choice.left_in(root)?;
+    let told = choice.told();
+    if !is_none {
+        return Ok(Some(Block::Tools(lines, told)));
     }
-    match field(root, b"tools") {
-        None => tools_with(&[], choice),
-        Some(Json::Arr(tools)) => tools_with(tools, choice),
-        Some(Json::Null) => tools_with(&[], choice),
-        Some(_) => Err(words(b"tools must be an array")),
-    }
+    if told.is_empty() { Ok(None) } else { Err(no_match()) }
 }
 
 #[total]
-fn declares(value: &Json) -> bool
+pub fn declares(value: &Json) -> bool
     ensures { result ≡ declares value.now }
 {
     !list_in(field(value, b"tools")).is_empty()
@@ -492,7 +525,7 @@ pub fn has_tools_on(root: &Json) -> bool
     ensures { result ≡ has_tools_on root.now }
 {
     if let Some(kind) = kind_of_choice(field(root, b"tool_choice")) {
-        if is_same(kind, b"none") {
+        if is_same(&kind, b"none") {
             return false;
         }
     }
@@ -512,14 +545,6 @@ pub fn has_tools_on(root: &Json) -> bool
 pub fn must_call(root: &Json) -> bool
     ensures { result ≡ must_call root.now }
 {
-    let choice = field(root, b"tool_choice");
-    let is_object = match choice {
-        Some(Json::Obj(_)) => true,
-        _ => false,
-    };
-    let Some(kind) = kind_of_choice(choice) else { return is_object };
-    if is_same(kind, b"required") || is_same(kind, b"any") || is_same(kind, b"function") || is_same(kind, b"tool") {
-        return true;
-    }
-    is_object && !is_same(kind, b"none") && !is_same(kind, b"auto")
+    let Some(kind) = kind_of_choice(field(root, b"tool_choice")) else { return false };
+    is_same(&kind, b"required") || is_same(&kind, b"any") || is_same(&kind, b"function") || is_same(&kind, b"tool")
 }

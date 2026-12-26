@@ -2,17 +2,18 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.ask.specs.Blocks use State, Stated, blocks_of, list_of, or_empty, text_of
-from Rattle.ask.specs.Images use Said
+from Rattle.ask.specs.Images use Said, is_empty
 from Rattle.ask.specs.Order use ordered_messages, shown_in
 from Rattle.ask.specs.Params use field_of, given
 from Rattle.ask.specs.Python use python_text
-from Rattle.ask.specs.Tools use Calls, Made, Schema, calls_of, declares, or_other, schemas_of, tools_block
-from Rattle.ask.types use Block, Block-list-back, Call, Format, Message, Results, Talk, Text, Tools
+from Rattle.ask.specs.Tools use 
+    Calls, Lines, Schema, calls_of, choice_of, declares, leaves_none, left_in, left_of, no_match, or_other, told_by
+from Rattle.ask.types use Block, Block-list-back, Call, Choice, Format, Message, Results, Talk, Text, Tools
 from Rattle.http.specs use is_same
 from Rattle.json.specs use ascii
 from Rattle.json.types use Arr, Bool as Truth, Json, Json-list-view, Null
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
-from native.Bool use ltb
+from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -54,7 +55,9 @@ abbrev pub marks : (role : List ℕ) → Bool
 marks role = is_role "user" role || is_role "tool" role
 
 abbrev pub is_blind : (role : List ℕ) → Bool
-is_blind role = is_role "system" role || (is_role "developer" role || is_role "assistant" role)
+is_blind role =
+    is_role "system" role
+      || (is_role "developer" role || (is_role "assistant" role || is_role "latest_reminder" role))
 
 abbrev pub checked : (role : List ℕ) (before : ℕ) → Stated → Stated
 checked _ _ (Err wrong) = Err wrong
@@ -76,22 +79,29 @@ abbrev pub format_blocks : Option Json → List Block
 format_blocks None = []
 format_blocks (Some value) = [ Format (python_text value) ]
 
-abbrev pub own_blocks : (item : Json) → Said (List Block)
-own_blocks item =
-    elim (schemas_of None (list_of (field_of "tools" item))) [
+-- What a message says besides its text, and if it has tools.
+abbrev pub Own : Type 0
+Own = List Block × Bool
+
+abbrev pub own_blocks : Choice → (item : Json) → Said Own
+own_blocks choice item =
+    elim (left_of choice (list_of (field_of "tools" item))) [
       | Err wrong ↦ Err wrong
-      | Ok (lines, is_none) ↦ Ok (cond is_none [] [ Tools lines [] ] ++ format_blocks (given "response_format" item))
+      | Ok (lines, is_none) ↦
+          Ok (cond is_none [] [ Tools lines [] ] ++ format_blocks (given "response_format" item), not is_none)
     ]
 
--- A system message can have tools and a form for the answer.
-abbrev pub blocks_in : (role : List ℕ) → Json → Said (List Block)
-blocks_in role item = cond (is_role "system" role) (own_blocks item) (Ok [])
+-- The message of a system or a developer can have tools and a form for the answer.
+abbrev pub blocks_in : Choice → (role : List ℕ) → Json → Said Own
+blocks_in choice role item =
+    cond (is_role "system" role || is_role "developer" role) (own_blocks choice item)
+      (Ok ([], not (leaves_none choice) && declares item))
 
 abbrev pub Read-one : Type 0
 Read-one = Said (Message × List (List ℕ))
 
-abbrev pub message_with : (role : List ℕ) (item : Json) → State → Calls → (more : List Block) → Message × List (List ℕ)
-message_with role item (blocks, pictures) (calls, ids) more =
+abbrev pub message_with : (role : List ℕ) (item : Json) → State → Calls → Own → Message × List (List ℕ)
+message_with role item (blocks, pictures) (calls, ids) (more, has_tools) =
     (record {
       role = role;
       blocks = blocks ++ more;
@@ -99,25 +109,25 @@ message_with role item (blocks, pictures) (calls, ids) more =
       calls = calls;
       call_ids = ids;
       call_id = or_empty (text_of "tool_call_id" item);
-      has_tools = declares item;
+      has_tools = has_tools;
       task = text_of "task" item;
       is_open = is_truth (field_of "wo_eos" item);
     }, pictures)
 
-abbrev pub message_from : (role : List ℕ) (item : Json) → Stated → Read-one
-message_from _ _ (Err wrong) = Err wrong
-message_from role item (Ok state) =
+abbrev pub message_from : Choice → (role : List ℕ) (item : Json) → Stated → Read-one
+message_from _ _ _ (Err wrong) = Err wrong
+message_from choice role item (Ok state) =
     elim (calls_in role item) [
       | Err wrong ↦ Err wrong
-      | Ok calls ↦ elim (blocks_in role item) [ Err wrong ↦ Err wrong
+      | Ok calls ↦ elim (blocks_in choice role item) [ Err wrong ↦ Err wrong
         | Ok more ↦ Ok (message_with role item state calls more) ]
     ]
 
-abbrev pub message_of_item : (sees : Bool) (item : Json) (pictures : List (List ℕ)) → Read-one
-message_of_item sees item pictures =
+abbrev pub message_of_item : (sees : Bool) → Choice → (item : Json) (pictures : List (List ℕ)) → Read-one
+message_of_item sees choice item pictures =
     elim (text_of "role" item) [
       | None ↦ Err (ascii "message missing string 'role'")
-      | Some role ↦ message_from role item (checked role (length pictures)
+      | Some role ↦ message_from choice role item (checked role (length pictures)
         (content_of role sees (field_of "content" item) pictures))
     ]
 
@@ -194,11 +204,11 @@ abbrev pub joined_one : Joining → Read-one → Reading
 joined_one _ (Err wrong) = Err wrong
 joined_one joining (Ok (m, pictures)) = Ok (join joining m, pictures)
 
-abbrev pub messages_from : (sees : Bool) → List Json → Reading → Reading
-messages_from _ _ (Err wrong) = Err wrong
-messages_from _ [] (Ok reading) = Ok reading
-messages_from sees (item ∷ rest) (Ok (joining, pictures)) =
-    messages_from sees rest (joined_one joining (message_of_item sees item pictures))
+abbrev pub messages_from : (sees : Bool) → Choice → List Json → Reading → Reading
+messages_from _ _ _ (Err wrong) = Err wrong
+messages_from _ _ [] (Ok reading) = Ok reading
+messages_from sees choice (item ∷ rest) (Ok (joining, pictures)) =
+    messages_from sees choice rest (joined_one joining (message_of_item sees choice item pictures))
 
 abbrev pub begun_with : Stated → Said Joining
 begun_with (Err wrong) = Err wrong
@@ -213,14 +223,14 @@ abbrev pub items_of : Option Json → Said (List Json)
 items_of (Some (Arr items)) = Ok (Json-list-view items)
 items_of _ = Err (ascii "missing or non-array 'messages' field")
 
-abbrev pub reading_from : (sees : Bool) (root : Json) → Said Joining → Reading
-reading_from _ _ (Err wrong) = Err wrong
-reading_from sees root (Ok joining) =
+abbrev pub reading_from : (sees : Bool) → Choice → (root : Json) → Said Joining → Reading
+reading_from _ _ _ (Err wrong) = Err wrong
+reading_from sees choice root (Ok joining) =
     elim (items_of (field_of "messages" root))
-      [ Err wrong ↦ Err wrong | Ok items ↦ messages_from sees items (Ok (joining, [])) ]
+      [ Err wrong ↦ Err wrong | Ok items ↦ messages_from sees choice items (Ok (joining, [])) ]
 
-abbrev pub reading_of : (sees : Bool) (root : Json) → Reading
-reading_of sees root = reading_from sees root (begun sees (field_of "system" root))
+abbrev pub reading_of : (sees : Bool) → Choice → (root : Json) → Reading
+reading_of sees choice root = reading_from sees choice root (begun sees (field_of "system" root))
 
 -- ---- The whole request
 
@@ -273,19 +283,69 @@ abbrev pub with_form : Option (List ℕ) → List Message → List Message
 with_form None messages = messages
 with_form (Some form) messages = first_formed (Some form) (all_unformed messages)
 
-abbrev pub talk_with : (messages : List Message) (pictures : List (List ℕ)) → Made → Said Talk
-talk_with _ _ (Err wrong) = Err wrong
-talk_with messages pictures (Ok tools) =
-    Ok (record {
-      messages = with_tools tools (ordered_messages [] messages); pictures = pictures;
-        shown = shown_in (with_tools tools (ordered_messages [] messages));
-    })
+-- How many blocks have tools, and how many messages such a block.
+abbrev pub tools_in : List Block → ℕ
+tools_in [] = 0
+tools_in (Tools _ _ ∷ rest) = suc (tools_in rest)
+tools_in (_ ∷ rest) = tools_in rest
 
-abbrev pub talk_from : (root : Json) → Reading → Said Talk
-talk_from _ (Err wrong) = Err wrong
-talk_from root (Ok (joining, pictures)) =
+abbrev pub shows_tools : Message → Bool
+shows_tools m = not (eqb (tools_in m.blocks) 0)
+
+abbrev pub with_own : List Message → ℕ
+with_own [] = 0
+with_own (m ∷ rest) = cond (shows_tools m) (suc (with_own rest)) (with_own rest)
+
+-- The line comes right after the last tools of all.
+abbrev pub told_in : (told : List ℕ) → List Block → List Block
+told_in _ [] = []
+told_in told (Tools lines old ∷ rest) = Tools lines (cond (eqb (tools_in rest) 0) told old) ∷ told_in told rest
+told_in told (block ∷ rest) = block ∷ told_in told rest
+
+abbrev pub told_one : (told : List ℕ) → Message → Message
+told_one told m = record {
+  role = m.role; blocks = told_in told m.blocks; reasoning = m.reasoning; calls = m.calls; call_ids = m.call_ids;
+      call_id = m.call_id; has_tools = m.has_tools; task = m.task; is_open = m.is_open;
+}
+
+abbrev pub told_last : (told : List ℕ) → List Message → List Message
+told_last _ [] = []
+told_last told (m ∷ rest) =
+    cond (shows_tools m && eqb (with_own rest) 0) (told_one told m) m ∷ told_last told rest
+
+abbrev pub told_to : (told : List ℕ) → List Message → Said (List Message)
+told_to told messages =
+    cond (is_empty told) (Ok messages) (cond (eqb (with_own messages) 0) no_match (Ok (told_last told messages)))
+
+abbrev pub begins_with_tools : List Message → Bool
+begins_with_tools [] = false
+begins_with_tools (m ∷ _) = is_role "system" m.role && m.has_tools
+
+-- The first message gets the tools of the request, if there are any. But if it's a system message with tools of its own,
+-- these take their place. If the model has to call a tool, a line after the tools says so.
+abbrev pub equipped : (told : List ℕ) → Lines → List Message → Said (List Message)
+equipped told (lines, is_none) messages =
+    cond (is_none || begins_with_tools messages) (told_to told messages)
+      (Ok (with_tools (Some (Tools lines told)) messages))
+
+abbrev pub talk_as : (pictures : List (List ℕ)) → Said (List Message) → Said Talk
+talk_as _ (Err wrong) = Err wrong
+talk_as pictures (Ok messages) = Ok (record { messages = messages; pictures = pictures; shown = shown_in messages; })
+
+abbrev pub talk_with : Choice → (messages : List Message) (pictures : List (List ℕ)) → Said Lines → Said Talk
+talk_with _ _ _ (Err wrong) = Err wrong
+talk_with choice messages pictures (Ok lines) =
+    talk_as pictures (equipped (told_by choice) lines (ordered_messages [] messages))
+
+abbrev pub talk_from : Choice → (root : Json) → Reading → Said Talk
+talk_from _ _ (Err wrong) = Err wrong
+talk_from choice root (Ok (joining, pictures)) =
     elim (all_of joining) [ [] ↦ Err (ascii "'messages' must not be empty")
-      | m ∷ rest ↦ talk_with (m ∷ rest) pictures (tools_block root) ]
+      | m ∷ rest ↦ talk_with choice (m ∷ rest) pictures (left_in choice root) ]
+
+abbrev pub talk_by : (sees : Bool) (root : Json) → Said Choice → Said Talk
+talk_by _ _ (Err wrong) = Err wrong
+talk_by sees root (Ok choice) = talk_from choice root (reading_of sees choice root)
 
 abbrev pub talk_of : (sees : Bool) (root : Json) → Said Talk
-talk_of sees root = talk_from root (reading_of sees root)
+talk_of sees root = talk_by sees root (choice_of (field_of "tool_choice" root))

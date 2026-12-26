@@ -1,7 +1,7 @@
 //! Compares the messages and tools of requests, numbers and values as Python writes them, and the numbers of salts, with the original's:
 //! PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn parse_image_block_to_prepared, fn parse_content_blocks_with_images, fn parse_assistant_thinking_blocks, fn request_has_tools_enabled, fn qualified_tool_name, fn tool_arguments_to_params, fn parse_assistant_tool_calls, fn tool_schema, fn is_mandatory_tool_choice, fn parse_tools, fn parse_chat_messages_with_images, fn strip_claude_billing_header, const SALT_REGISTRY_MAX_ENTRIES, struct SaltRegistryState, fn cache_salt_id
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn parse_image_block_to_prepared, fn parse_content_blocks_with_images, fn parse_assistant_thinking_blocks, fn request_has_tools_enabled, fn qualified_tool_name, fn tool_arguments_to_params, fn parse_assistant_tool_calls, fn tool_schema, fn tool_choice, fn is_mandatory_tool_choice, struct ToolRules, impl ToolRules, fn parse_tools, fn parse_chat_messages_with_images, fn strip_claude_billing_header, const SALT_REGISTRY_MAX_ENTRIES, struct SaltRegistryState, fn cache_salt_id
 //! original encoding1214.rs: enum ContentBlock, struct ChatMessage, fn normalize_messages, fn image_order
 //! original dsml_parser.rs: struct ToolParam, struct ToolCall
 //! original vision.rs: const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn parse_data_image_url
@@ -304,10 +304,11 @@ fn one_message(r: &mut Random) -> String {
             fields.push(("wo_eos", r.pick(&["true", "false", "1"]).to_string()));
         }
     }
-    if r.below(if role == "system" { 3 } else { 30 }) == 0 {
+    let instructs = matches!(role, "system" | "developer");
+    if r.below(if instructs { 3 } else { 30 }) == 0 {
         fields.push(("tools", tools(r)));
     }
-    if r.below(if role == "system" { 3 } else { 30 }) == 0 {
+    if r.below(if instructs { 3 } else { 30 }) == 0 {
         fields.push(("response_format", anything(r, 0)));
     }
     if r.below(9) == 0 {
@@ -391,11 +392,13 @@ fn body(r: &mut Random) -> String {
         fields.push(("tools", tools(r)));
     }
     if r.below(3) == 0 {
-        let choice = match r.below(8) {
+        let choice = match r.below(10) {
             0 | 1 => quoted(r.pick(&["none", "auto", "required", "any", "function", "some"])),
             2..=4 => format!("{{\"type\": \"function\", \"function\": {{\"name\": {}}}}}", tool_name(r)),
             5 => format!("{{\"type\": \"tool\", \"name\": {}}}", tool_name(r)),
             6 => format!("{{\"type\": \"{}\"}}", r.pick(&["none", "auto", "any", "tool", "required"])),
+            7 => format!("{{\"function\": {{\"name\": {}}}}}", tool_name(r)),
+            8 => format!("{{\"name\": {}}}", tool_name(r)),
             _ => anything(r, 0),
         };
         fields.push(("tool_choice", choice));

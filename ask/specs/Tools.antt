@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Prim.Native.String use String
 from Rattle.ask.specs.Blocks use list_of, or_empty, text_of
-from Rattle.ask.specs.Images use Said
+from Rattle.ask.specs.Images use Said, is_empty
 from Rattle.ask.specs.Params use field_of, given, text_in, unless_null
 from Rattle.ask.specs.Python use python_text, pythonic, pythonic_entries
 from Rattle.ask.types use Block, Call, Choice, MayCall, MustCall, MustCallThis, NoTools, Param, Tools
@@ -265,13 +265,26 @@ with_schemas forced (tool ∷ rest) (Ok lines) = with_schemas forced rest (with_
 abbrev pub schemas_of : (forced : Option (List ℕ)) → List Json → Said Lines
 schemas_of forced tools = with_schemas forced tools (Ok ([], true))
 
+abbrev pub is_named : Option Json → Bool
+is_named None = false
+is_named (Some _) = true
+
+-- An object without a type that names a tool asks for that tool.
+abbrev pub named_kind : (choice : Json) → Option (List ℕ)
+named_kind choice =
+    cond (is_named (field_of "function" choice) || is_named (field_of "name" choice)) (Some (ascii "function")) None
+
 abbrev pub kind_of_choice : Option Json → Option (List ℕ)
 kind_of_choice None = None
-kind_of_choice (Some choice) = or_other (text_in (Some choice)) (text_of "type" choice)
+kind_of_choice (Some choice) = or_other (text_in (Some choice)) (or_other (text_of "type" choice) (named_kind choice))
+
+abbrev pub forced_as : Said (List ℕ) → Said Choice
+forced_as (Err wrong) = Err wrong
+forced_as (Ok name) = Ok (MustCallThis name)
 
 abbrev pub forced_from : Option (List ℕ) → Said Choice
 forced_from None = Err (ascii "tool_choice requires a name")
-forced_from (Some name) = Ok (MustCallThis name)
+forced_from (Some name) = forced_as (qualified name None)
 
 abbrev pub choice_of_kind : (choice : Json) (kind : List ℕ) → Said Choice
 choice_of_kind choice kind =
@@ -292,48 +305,51 @@ tools_of (Some Null) = Ok []
 tools_of (Some (Arr items)) = Ok (Json-list-view items)
 tools_of (Some _) = Err (ascii "tools must be an array")
 
+abbrev pub leaves_none : Choice → Bool
+leaves_none NoTools = true
+leaves_none MayCall = false
+leaves_none MustCall = false
+leaves_none (MustCallThis _) = false
+
+-- What the choice leaves of some tools, wherever the request declares them.
+abbrev pub left_of : Choice → List Json → Said Lines
+left_of NoTools _ = Ok ([], true)
+left_of MayCall tools = schemas_of None tools
+left_of MustCall tools = schemas_of None tools
+left_of (MustCallThis name) tools = schemas_of (Some name) tools
+
+-- What it leaves of the tools of the whole request.
+abbrev pub left_in : Choice → (root : Json) → Said Lines
+left_in NoTools _ = Ok ([], true)
+left_in choice root =
+    elim (tools_of (field_of "tools" root)) [ Err wrong ↦ Err wrong | Ok tools ↦ left_of choice tools ]
+
+-- The line for the model if it has to call a tool.
+abbrev pub told_by : Choice → List ℕ
+told_by NoTools = []
+told_by MayCall = []
+told_by MustCall = ascii "You MUST call at least one tool in your next response." ++ [ 10 ]
+told_by (MustCallThis name) =
+    ascii "You MUST call the tool \"" ++ (escapes name ++ (ascii "\" in your next response." ++ [ 10 ]))
+
 abbrev pub Made : Type 0
 Made = Said (Option Block)
 
-abbrev pub no_match : Made
+abbrev pub no_match : {A : Type 0} → Said A
 no_match = Err (ascii "tool_choice requires a matching tool")
 
-abbrev pub made_forced : (name : List ℕ) → Said Lines → Made
-made_forced _ (Err wrong) = Err wrong
-made_forced name (Ok (lines, is_none)) =
-    cond is_none no_match
-      (Ok (Some (Tools lines (ascii "You MUST call the tool \""
-        ++ (escapes name ++ (ascii "\" in your next response." ++ [ 10 ]))))))
-
-abbrev pub made_any : Said Lines → Made
-made_any (Err wrong) = Err wrong
-made_any (Ok (lines, is_none)) =
-    cond is_none no_match (Ok (Some (Tools lines
-      (ascii "You MUST call at least one tool in your next response." ++ [ 10 ]))))
-
-abbrev pub made_free : Said Lines → Made
-made_free (Err wrong) = Err wrong
-made_free (Ok (lines, is_none)) = cond is_none (Ok None) (Ok (Some (Tools lines [])))
-
-abbrev pub made_this : (tools : List Json) → Said (List ℕ) → Made
-made_this _ (Err wrong) = Err wrong
-made_this tools (Ok name) = made_forced name (schemas_of (Some name) tools)
-
-abbrev pub made_by : Choice → List Json → Made
-made_by NoTools _ = Ok None
-made_by MayCall tools = made_free (schemas_of None tools)
-made_by MustCall tools = made_any (schemas_of None tools)
-made_by (MustCallThis name) tools = made_this tools (qualified name None)
-
-abbrev pub made_with : (root : Json) → Said Choice → Made
+abbrev pub made_with : (told : List ℕ) → Said Lines → Made
 made_with _ (Err wrong) = Err wrong
-made_with _ (Ok NoTools) = Ok None
-made_with root (Ok choice) =
-    elim (tools_of (field_of "tools" root)) [ Err wrong ↦ Err wrong | Ok tools ↦ made_by choice tools ]
+made_with told (Ok (lines, is_none)) =
+    cond is_none (cond (is_empty told) (Ok None) no_match) (Ok (Some (Tools lines told)))
 
--- What the system message gets for the tools of the whole request.
+abbrev pub made_by : (root : Json) → Said Choice → Made
+made_by _ (Err wrong) = Err wrong
+made_by root (Ok choice) = made_with (told_by choice) (left_in choice root)
+
+-- What the system message gets for the tools of the whole request, if no other message has any.
 abbrev pub tools_block : (root : Json) → Made
-tools_block root = made_with root (choice_of (field_of "tool_choice" root))
+tools_block root = made_by root (choice_of (field_of "tool_choice" root))
 
 abbrev pub declares : Json → Bool
 declares value = elim (list_of (field_of "tools" value)) [ [] ↦ false | _ ∷ _ ↦ true ]
@@ -351,10 +367,6 @@ has_tools_on root =
     not (is_none_kind (kind_of_choice (field_of "tool_choice" root)))
       && (declares root || any_declares (list_of (field_of "messages" root)))
 
-abbrev pub is_object : Option Json → Bool
-is_object (Some (Obj _)) = true
-is_object _ = false
-
 abbrev pub is_kind : Option (List ℕ) → (name : String) → Bool
 is_kind None _ = false
 is_kind (Some kind) name = is_same kind (ascii name)
@@ -362,5 +374,4 @@ is_kind (Some kind) name = is_same kind (ascii name)
 abbrev pub must_call : (root : Json) → Bool
 must_call root =
     let kind = kind_of_choice (field_of "tool_choice" root) in
-    (is_kind kind "required" || (is_kind kind "any" || (is_kind kind "function" || is_kind kind "tool")))
-      || (is_object (field_of "tool_choice" root) && not (is_kind kind "none" || is_kind kind "auto"))
+    is_kind kind "required" || (is_kind kind "any" || (is_kind kind "function" || is_kind kind "tool"))
