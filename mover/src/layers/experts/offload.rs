@@ -387,6 +387,16 @@ impl OffloadState {
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
     pub const fn base_caps(&self) -> &[u32; LAYERS] { &self.base_caps }
 
+    /// Same initial slots can still diverge on the first seed or promotion.
+    /// Use the loaded policy plus the effective seed limit, never local caps.
+    pub(super) fn promotion_policy(&self, seed: bool, max_seed: usize) -> u16 {
+        let limit = if seed { max_seed.min(EXPERTS) } else { 0 };
+        self.eviction_policy as u16
+            | (u16::from(self.prefill_seed_only) << 2)
+            | (u16::from(seed) << 3)
+            | ((limit as u16) << 4)
+    }
+
     /// Encode the agreed resident prefix in physical slot order. A pack may put a frequent
     /// expert at disk slot zero even if its numeric ID is well above the resident cap.
     pub(super) fn boot_bindings(&self) -> Result<(Vec<u8>, usize)> {
@@ -998,6 +1008,29 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_distinguishes_all_effective_eviction_and_seed_policies() {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [267; LAYERS], true, false).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for eviction in [
+            EvictionPolicy::Lru,
+            EvictionPolicy::DecayingLfu,
+            EvictionPolicy::CoRouted,
+            EvictionPolicy::CoRoutedNext,
+        ] {
+            state.eviction_policy = eviction;
+            for only in [false, true] {
+                state.prefill_seed_only = only;
+                let disabled = state.promotion_policy(false, 0);
+                assert!(seen.insert(disabled));
+                assert_eq!(disabled, state.promotion_policy(false, EXPERTS));
+                for limit in 0..=EXPERTS {
+                    assert!(seen.insert(state.promotion_policy(true, limit)));
+                }
+            }
+        }
+    }
 
     #[test]
     fn normalized_loan_follows_misses_without_overlapping_the_overflow_tail() {

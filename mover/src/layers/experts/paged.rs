@@ -3766,7 +3766,7 @@ impl PagedResident {
             .unwrap_or([0; LAYERS])
     }
 
-    pub(crate) fn boot_bindings(&self) -> Result<(Vec<u8>, usize)> {
+    pub(crate) fn boot_bindings(&self) -> Result<(Vec<u8>, usize, u32)> {
         let shared = self
             .experts
             .few
@@ -3774,7 +3774,9 @@ impl PagedResident {
             .as_ref()
             .ok_or_else(|| Error::new("missing offload state"))?;
         let guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
-        guard.offload.boot_bindings()
+        let (bindings, reordered) = guard.offload.boot_bindings()?;
+        let promotion = guard.offload.promotion_policy(prefill_seed_enabled_env(), prefill_seed_max_env());
+        Ok((bindings, reordered, self.paging_policy(promotion)))
     }
 
     pub(crate) fn staging_capacity(&self) -> usize {
@@ -3799,7 +3801,7 @@ impl PagedResident {
         Ok(())
     }
 
-    pub(crate) fn paging_policy(&self) -> u32 {
+    fn paging_policy(&self, promotion: u16) -> u32 {
         if self.world_size() != 2 {
             return 0;
         }
@@ -3815,6 +3817,7 @@ impl PagedResident {
             | (u32::from(ordered) << 3)
             | (u32::from(proxy.is_some()) << 4)
             | (read_mode << 8)
+            | (u32::from(promotion) << 16)
     }
 
     /// Register physical addresses only after the last boot allocation change.
