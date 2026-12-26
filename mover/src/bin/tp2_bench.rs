@@ -598,10 +598,9 @@ fn run() -> Result<()> {
     pld_ctrl.append_tokens(&prompt);
     pld_ctrl.append_tokens(&[cur_tok]);
     let zero_tel = mover_exec::PagingTelemetry {
-        routed_hits: 240,
-        routed_misses: 0,
+        layer_hits: 40,
+        layer_misses: 0,
         p_cold_q16: 0,
-        cold_experts_last_step: 0,
     };
 
     while decode_emitted < total_decode {
