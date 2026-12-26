@@ -4088,7 +4088,9 @@ impl Experts<Paged> {
                     }
                     // Changing resident slots between paired chunks invalidates the
                     // merged addresses and forces a second round of promotions.
-                    let stage = stage_misses(self.few.tp2_prefill, self.few.paired_prefill, layer, count);
+                    // Seed-only prefill must bypass in-place planning, which records decode demand.
+                    let stage = stage_misses(self.few.tp2_prefill, self.few.paired_prefill, layer, count)
+                        || (self.few.tp2_prefill && g.offload.prefill_seed_only());
                     let plan = if stage && materialized {
                         // A prompt may touch hundreds of experts only once. Keep the decode
                         // directory, frequency counters and victim order completely unchanged.
@@ -4483,6 +4485,7 @@ impl Experts<Paged> {
                         }
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
+                            && !(self.few.tp2_prefill && g.offload.prefill_seed_only())
                         {
                             let _ = g.plan_lookahead(layer, &active, &cold_ids);
                         }
@@ -4653,7 +4656,7 @@ impl Experts<Paged> {
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
                         {
-                            if !short_prefill {
+                            if !short_prefill && !(self.few.tp2_prefill && g.offload.prefill_seed_only()) {
                                 let _ = g.plan_lookahead(layer, &active, &cold_ids);
                             }
                         }

@@ -158,6 +158,8 @@ pub enum PromotionPlan {
 /// [`OffloadState::record_gpu_loaded`] or [`OffloadState::commit_in_place_promotions`].
 pub struct OffloadState {
     mode: ResidencyMode,
+    /// Keep prompt histograms out of decode eviction, prediction and loan statistics.
+    prefill_seed_only: bool,
     gpu_doorbell: bool,
     cold_beside: bool,
     loan_active: bool,
@@ -330,6 +332,8 @@ impl OffloadState {
             .collect();
         Ok(Self {
             mode,
+            prefill_seed_only: mode == ResidencyMode::Tp2Offload
+                && std::env::var("DS41_TP2_PREFILL_SEED_ONLY").as_deref() == Ok("1"),
             gpu_doorbell: gpu_doorbell && mode.uses_nvme_offload(),
             cold_beside: cold_beside && mode.uses_nvme_offload(),
             loan_active: false,
@@ -352,6 +356,7 @@ impl OffloadState {
     }
 
     pub const fn mode(&self) -> ResidencyMode { self.mode }
+    pub const fn prefill_seed_only(&self) -> bool { self.prefill_seed_only }
     pub const fn gpu_doorbell(&self) -> bool { self.gpu_doorbell }
     pub const fn cold_beside(&self) -> bool { self.cold_beside }
     pub const fn is_loan_active(&self) -> bool { self.loan_active }
@@ -613,7 +618,11 @@ impl OffloadState {
         if max_seed == 0 || !self.mode.uses_nvme_offload() || !self.layer_materialized[layer] {
             return Ok(Vec::new());
         }
-        self.step_clock = self.step_clock.wrapping_add(1);
+        // A prompt can route all 384 experts together. Treating that as one decode
+        // observation teaches spurious co-routes and skews the next workspace loan.
+        if !self.prefill_seed_only {
+            self.step_clock = self.step_clock.wrapping_add(1);
+        }
         let now = self.step_clock;
         let cap = self.base_caps[layer] as usize;
         let mut counts = [0u32; EXPERTS];
@@ -623,7 +632,7 @@ impl OffloadState {
         for &(eid, cnt) in active_counts {
             check!((eid as usize) < EXPERTS, "prefill seed expert {eid} out of range");
             counts[eid as usize] = cnt;
-            if cnt > 0 {
+            if !self.prefill_seed_only && cnt > 0 {
                 active_bitmap[(eid as usize) >> 6] |= 1u64 << ((eid as usize) & 63);
                 let f = &mut self.freq[layer][eid as usize];
                 *f = f.saturating_add(cnt.min(64));
@@ -632,7 +641,7 @@ impl OffloadState {
                 }
             }
             if let Some(slot) = self.hot_slots[layer][eid as usize] {
-                if cnt > 0 && (slot as usize) < cap {
+                if !self.prefill_seed_only && cnt > 0 && (slot as usize) < cap {
                     self.last_used[layer][slot as usize] = now;
                 }
             } else if cnt > 0 {
@@ -644,10 +653,13 @@ impl OffloadState {
                 *f >>= 1;
             }
         }
-        if matches!(self.eviction_policy, EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext) {
-            self.corouting[layer].record_step(&active_bitmap);
-        }
-        if !cold_candidates.is_empty() {
+        if !self.prefill_seed_only {
+            if matches!(
+                self.eviction_policy,
+                EvictionPolicy::CoRouted | EvictionPolicy::CoRoutedNext
+            ) {
+                self.corouting[layer].record_step(&active_bitmap);
+            }
             self.layer_misses[layer] = self.layer_misses[layer].saturating_add(cold_candidates.len() as u64);
         }
         if cold_candidates.is_empty() {
@@ -708,6 +720,9 @@ impl OffloadState {
     pub fn commit_prefill_seed(&mut self, layer: usize, replacements: &[SlotReplacement]) -> Result<()> {
         check!(layer < LAYERS, "layer {layer} out of range");
         let cap = self.base_caps[layer] as usize;
+        if self.prefill_seed_only && !replacements.is_empty() {
+            self.step_clock = self.step_clock.wrapping_add(1);
+        }
         let now = self.step_clock;
         for &SlotReplacement { slot, old_eid, new_eid } in replacements {
             check!(slot < cap && (new_eid as usize) < EXPERTS, "bad prefill seed ({slot}, {new_eid})");
@@ -909,6 +924,52 @@ impl OffloadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seed_only_preserves_decode_history_and_loan_weights_until_admission() {
+        let mut state = OffloadState::new(ResidencyMode::Tp2Offload, [192; LAYERS], true, true).unwrap();
+        state.prefill_seed_only = true;
+        for eid in 0..192 {
+            state.record_gpu_loaded(0, eid, eid as u16).unwrap();
+        }
+        state.mark_layer_materialized(0).unwrap();
+        state.touch_all_hit(0, &[2, 5, 7]);
+        let before = state.corouting[0].clone();
+        let before_clock = state.step_clock;
+        let before_used = state.last_used[0];
+        let before_freq = state.freq[0];
+        let mut counts: Vec<_> = (0..EXPERTS as u32).map(|e| (e, 32)).collect();
+        counts[320].1 = 100;
+        let seeds = state.plan_prefill_seed(0, &counts, 32).unwrap();
+        assert_eq!(seeds.len(), 1);
+        assert_eq!(seeds[0].new_eid, 320);
+        assert_eq!(state.step_clock, before_clock);
+        assert_eq!(state.last_used[0], before_used);
+        assert_eq!(state.freq[0], before_freq);
+        assert_eq!(state.layer_misses, [0; LAYERS]);
+        assert_eq!(state.corouting[0], before);
+        assert!(!state.is_resident(0, 320));
+
+        state.commit_prefill_seed(0, &seeds).unwrap();
+        assert!(state.is_resident(0, 320));
+        assert_eq!(state.last_used[0][seeds[0].slot], before_clock + 1);
+        let mut expected = before;
+        expected.record_seed(320);
+        assert_eq!(state.corouting[0], expected);
+        state.activate_ws_loan(384);
+        assert_eq!(state.loaned_caps, plan_ws_loan_caps(&[192; LAYERS], 384).0);
+
+        // Real decode promotions still update demand counters and transition history.
+        let active = [2, 321];
+        let PromotionPlan::PromoteInPlace { replacements, .. } = state.plan_in_place_promotions(0, &active).unwrap()
+        else {
+            panic!("expected decode promotion")
+        };
+        state.commit_in_place_promotions(0, &active, &replacements).unwrap();
+        assert_eq!(state.layer_misses[0], 1);
+        assert_eq!(state.freq[0][321], 1);
+        assert_eq!(state.freq[0][2], before_freq[2] + 1);
+    }
 
     #[test]
     fn in_place_lru_promotion_is_lockstep_never_evicts_active_and_hits_on_reuse() {
