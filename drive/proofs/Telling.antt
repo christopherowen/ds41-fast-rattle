@@ -37,7 +37,7 @@ pub tell-invariant_of-result : goal.tell-invariant_of-result-goal
 tell-invariant_of-result it =
     let drive = it.args.drive in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.drive-invariant.more;
       steps = subst (λ sent. Steps drive.doing sent it.in_ok-give.field-0 none drive.books.orders drive.books.pasts)
           (sym it.requires.nothing)
           (steps-tell drive.doing (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps)

@@ -1,0 +1,59 @@
+-- There is always a next part to run, so nothing in the driver has to say that there is none.
+
+from RattleGenerated.Prelude use ThisTarget
+mod More {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.admit.specs.Memory use active_of
+from Rattle.admit.types use memory-Active as Active
+from Rattle.drive.specs.Sent use Flies
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use Once
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.weave.specs use begun_part, part_from
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- A chunk is there, so it has been begun.
+pub begun-there : {inner : Loop} {part : Part} → begun_part inner ≡ Some part → inner.begun ≢ None
+begun-there {inner} {part} is none =
+    absurd (grind only (subst (λ begun. part_from begun inner.engine ≡ Some part) none is))
+
+some-forward : {count : ℕ} (forwards : List Forward) → 0 < count → Once count (all_places forwards) → 0 < length forwards
+some-forward [] some once = absurd (grind only (once.all_there 0 some))
+some-forward (_ ∷ _) _ _ = omega
+
+-- A turn that has a part has a pass.
+pub has-pass : {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} → Flies engine parts flight shapes
+    → 0 < length parts → 0 < length flight.forwards
+has-pass {flight = flight} flies some =
+    some-forward flight.forwards (omega only (some, flies.count, flies.widens.0)) flies.all
+
+-- The first request of those that run has its slot.
+pub some-runs : {engine : Engine} → ((slot : ℕ) → job_of slot engine ≡ None → active_of slot engine.memory.active ≡ None)
+    → 0 < length engine.memory.active → (slot : ℕ) × (job : Job) × (job_of slot engine ≡ Some job)
+some-runs {engine} idle some = found engine.memory.active refl some
+  where
+    seen : (one : Active) (rest : List Active) → active_of one.slot (one ∷ rest) ≡ Some one
+    seen one _ = grind
+    has : (slot : ℕ) (one : Active) → active_of slot engine.memory.active ≡ Some one → (now : Option Job) → job_of slot engine ≡ now
+        → (slot : ℕ) × (job : Job) × (job_of slot engine ≡ Some job)
+    has slot one there None gone = absurd (grind only (there, idle slot gone))
+    has slot _ _ (Some job) is = (slot, job, is)
+    found : (active : List Active) → engine.memory.active ≡ active → 0 < length active
+        → (slot : ℕ) × (job : Job) × (job_of slot engine ≡ Some job)
+    found [] _ never = absurd (omega only never)
+    found (one ∷ rest) is _ =
+        has one.slot one (ap (active_of one.slot) is ∙ seen one rest) (job_of one.slot engine) refl
+
+pub runs_any-returns-clause-some : goal.runs_any-returns-clause-some-goal
+runs_any-returns-clause-some it is_some =
+    subst (λ engine. (slot : ℕ) × (job : Job) × (job_of slot engine ≡ Some job)) it.engine.ensures.value
+      (some-runs {engine = it.engine.result.now} it.engine.range-invariant.sane.idle
+        (grind only (is_some, it.len.ensures.value, it.active.ensures.value, it.memory.ensures.value)))

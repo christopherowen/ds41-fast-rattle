@@ -45,7 +45,7 @@ pub begin-invariant_of-result : goal.begin-invariant_of-result-goal
 begin-invariant_of-result it =
     let settled = it.requires.steps in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _;
       steps = elim it.if-len-eq0.branch [
         | inl way ↦ right-as way.books-is way.stepper-is
             (settled-says {old = it.args.books} {new = way.borrow-make_room-then-len-eq0.new} way.make_room.ensures.says settled)

@@ -87,6 +87,8 @@ pub struct Settings {
     pub memory: slabs::Config,
     /// How many parked slots and checkpoints there may be, as `begin::limits` gives it.
     pub parked: Limits,
+    /// So each turn has a part for some request, if any has a slot.
+    ghost some: { (0 < turn.max_short) × (0 < turn.chunk) },
 }
 
 /// What is known outside when the engine is asked what comes next.

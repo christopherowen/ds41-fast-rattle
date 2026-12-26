@@ -22,6 +22,7 @@ pub const ROOM: u64 = 3586;
 /// What the loop of the engine goes by, if a pass has `rows` rows at most.
 #[total]
 pub fn settings(settings: &Settings, rows: u32) -> books::Settings
+    requires { 0 < rows }
     ensures { (result.slots ≡ settings.now.slots) × (result.pages ≡ settings.now.tokens) × (result.slab ≡ 2048) }
 {
     books::Settings {

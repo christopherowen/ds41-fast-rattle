@@ -146,6 +146,7 @@ impl-Drive-new-invariant_of-result it =
       size = it.bare.ensures.size ∙ sym (ap (λ settings. settings.slots) (it.open.ensures.same ∙ it.new-books.ensures.same));
       knows = subst (λ others. Follows others engine) (sym it.open.ensures.others) (it.new-books.ensures.knows engine);
       tried = tt;
+      more = _;
       steps = subst (λ pasts. Settled (Matches pasts inner) it.new-stage.result it.borrow-open.new.orders) (sym same)
           (subst (Settled (Matches books.pasts inner) it.new-stage.result)
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);

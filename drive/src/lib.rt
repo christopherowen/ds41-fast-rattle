@@ -11,6 +11,7 @@
 
 ghost { from Rattle.begin.specs.Agrees use Agrees };
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
+ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
@@ -18,9 +19,11 @@ ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, St
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
 ghost { from Rattle.orders.specs use kind, may_end };
 ghost { from Rattle.drive.specs.Follows use Follows };
+ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from native.List use length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌≢◌ };
 ghost { from std.Option use none, some };
 
 mod ahead;
@@ -59,8 +62,6 @@ pub enum Fault {
     Order,
     /// The mover's answer doesn't fit the order.
     Answer,
-    /// Requests are left, and nothing runs.
-    Stall,
 }
 
 #[derive(Drop)]
@@ -136,6 +137,7 @@ pub struct Drive {
     ghost knows: { Follows books.others (engine_of doing) },
     ghost tried: { Tried doing },
     ghost steps: { Steps doing sent stage held books.orders books.pasts },
+    ghost more: { Has_more doing },
 }
 
 impl Drive {
@@ -502,6 +504,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    requires some { 0 < length run.step.pass.parts }
     requires steps { (world : _) × Agrees world stage × Turn_fits books.pasts run world × (books.orders ≡ []) }
     ensures sent { Comes_sent result }
 {
@@ -530,6 +533,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     requires size { slots_of doing ≡ books.settings.slots }
     requires knows { Follows books.others (engine_of doing) }
     requires tried { Tried doing }
+    requires more { Has_more doing }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait (order ∷ books.orders) result }
     ensures means { Means result }
@@ -630,6 +634,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    requires more { flight.at < length flight.forwards }
     requires steps { Steps (Doing.Turn run flight us) Sent.Nothing stage none books.orders books.pasts }
     ensures sent { Comes_sent result }
 {
@@ -637,9 +642,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
         Kind::End(_, from) => from,
         _ => 0,
     };
-    let Some(forward) = flight.forward() else {
-        return Comes::Fault(Fault::Stall);
-    };
+    let forward = flight.forward().unwrap();
     let span = Span { kind: forward.kind, from, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     let mut books = books;
@@ -669,12 +672,11 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    requires more { flight.at < length flight.forwards }
     requires steps { Steps (Doing.Tries run flight forks) Sent.Nothing stage none books.orders books.pasts }
     ensures sent { Comes_sent result }
 {
-    let Some(forward) = flight.forward() else {
-        return Comes::Fault(Fault::Stall);
-    };
+    let forward = flight.forward().unwrap();
     let span = Span { kind: forward.kind, from: 0, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     match books.pass(run.engine(), &span, forward.as_many, parts, which, forks.as_slice(), stage, shown) {
@@ -693,19 +695,14 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    requires more { stepper.inner.begun ≢ None }
     requires steps { Steps (Doing.Layers stepper piece) Sent.Nothing stage none books.orders books.pasts }
     ensures sent { Comes_sent result }
 {
-    let Some(part) = stepper.part() else {
-        return Comes::Fault(Fault::Stall);
-    };
     let mut parts = Vec::new();
-    parts.push(part);
+    parts.push(stepper.part().unwrap());
     let rows = books.pasts.rows(stepper.engine(), parts.as_slice());
     let shapes = shapes_of(stepper.engine(), &books.pasts, &shown, rows.as_slice());
-    if shapes.len() == 0 {
-        return Comes::Fault(Fault::Stall);
-    }
     let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
     let span = Span { kind, from: piece.from, to: piece.to };
     match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
@@ -720,6 +717,7 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
 #[total]
 fn runs_any(stepper: &Stepper) -> bool
     ensures { result ≡ false → length stepper.now.inner.engine.memory.active ≡ 0 }
+    ensures some { result ≡ true → (slot : _) × (job : _) × (job_of slot stepper.now.inner.engine ≡ Some job) }
 {
     stepper.engine().memory().active().len() > 0
 }

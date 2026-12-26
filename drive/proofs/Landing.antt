@@ -298,6 +298,6 @@ end-invariant_of-result-2 it =
       lands-settled {old = it.args.books} {new = new} it.as_slice.ensures.value (it.land-stepper.ensures.lands stepper it.in-Some.is)
         (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
     record {
-      size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _;
+      size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
     }

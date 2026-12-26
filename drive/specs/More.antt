@@ -1,0 +1,15 @@
+-- While a slot has a request, there is something to run. Start at `Has_more`.
+
+from Prim.Native.Nat use ◌<◌
+from Rattle.drive.types use Doing
+from RattleGenerated.Prelude use None, ⊤
+from native.List use length
+from std.Logic use ◌≢◌
+
+-- Whatever the driver is in the middle of has a next part.
+abbrev pub Has_more : Doing → Type 0
+Has_more (Doing.Rests _) = ⊤
+Has_more (Doing.Layers stepper _) = stepper.inner.begun ≢ None
+Has_more (Doing.Turn _ flight _) = flight.at < length flight.forwards
+Has_more (Doing.Tries _ flight _) = flight.at < length flight.forwards
+Has_more (Doing.Asks _ _ _ _ _) = ⊤

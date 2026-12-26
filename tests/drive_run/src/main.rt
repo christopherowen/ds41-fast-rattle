@@ -83,6 +83,9 @@ fn main() -> u8 {
     if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
         return 2;
     }
+    if turn.max_short == 0 || turn.chunk == 0 {
+        return 2;
+    }
     let forms = Forms::new(read_vocabulary(&first, &mut at), MASK as usize);
     let settings = Settings { slots, pages, longest, rule, turn, cuts, slab, memory, parked };
     let mut drive = Drive::new(settings, rules, most, forms);
@@ -185,7 +188,6 @@ fn number_of(fault: Fault) -> u32 {
     match fault {
         Fault::Order => 1,
         Fault::Answer => 2,
-        Fault::Stall => 3,
     }
 }
 

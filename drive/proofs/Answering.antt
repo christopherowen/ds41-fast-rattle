@@ -7,6 +7,7 @@ from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
+from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Landing use lands-settled
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
 from Rattle.drive.specs.Matches use Matches
@@ -49,7 +50,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
     let plain : Plain (Matches old.books.pasts inner) old.stage (waiting old.held old.books.orders) =
       (now, agrees, last, told, fits last good) in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _;
       steps = settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
     }
@@ -61,7 +62,7 @@ impl-Drive-heard-invariant_of-result-in-Some it =
     let new = it.borrow-refused.new in
     let next = it.in-Some.field-0 in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
       steps = subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
           (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
             (steps-unmap old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps)
@@ -73,7 +74,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
     let old = it.args.self in
     let new = it.borrow-first.new in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
           (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean)
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
@@ -89,7 +90,7 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
       lands-settled {𝓁} {old = old.books} {new = new} it.as_slice.ensures.value
         (it.land-stepper.ensures.lands stepper it.in-Some-land.is) (it.land-stepper.ensures.begun stepper it.in-Some-land.is) none_wait ran in
     record {
-      size = it.land-stepper.ensures.size stepper it.in-Some-land.is; knows = it.land-stepper.ensures.knows stepper it.in-Some-land.is; tried = _;
+      size = it.land-stepper.ensures.size stepper it.in-Some-land.is; knows = it.land-stepper.ensures.knows stepper it.in-Some-land.is; tried = _; more = _;
       steps = rests-then {Good = Matches new.pasts stepper.inner} held settled;
     }
 
@@ -109,3 +110,17 @@ impl-Drive-heard-end-in-Tries-requires-clause-steps it =
     let run = it.in-Tries.field-0 in
     let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some it.in-Some-heard-2.field-0 it.in-Some-heard-2.is in
     (none_held, none_wait, inr (some_tried, tried-on {run = run} (at, parts, forwards) ran))
+
+pub impl-Drive-heard-invariant_of-result-in-Some-2 : goal.impl-Drive-heard-invariant_of-result-in-Some-2-goal
+impl-Drive-heard-invariant_of-result-in-Some-2 it =
+    let old = it.args.self in
+    let (none_wait, (none_held, ran)) = goes-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.steps in
+    let run = it.in-Turn.field-0 in
+    let flight = it.in-Some-heard.field-0 in
+    let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard.is in
+    record {
+      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      steps = (none_wait, (old.stage, ran-on {run = run} (at, parts, forwards) ran, (inl refl, inl none_held)));
+      more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
+          (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
+    }

@@ -499,7 +499,6 @@ fn fails(fault: Fault)
     say(&[match fault {
         Fault::Order => b"the mover wouldn't take what comes next",
         Fault::Answer => b"the mover's answer doesn't fit its order",
-        Fault::Stall => b"requests are left, and nothing can run",
     }]);
 }
 
