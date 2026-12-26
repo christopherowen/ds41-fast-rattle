@@ -14,8 +14,8 @@ mod rollout;
 mod window;
 
 use crate::check;
-use crate::device::Device;
-use crate::engram::Engram;
+use crate::device::{Device, Event};
+use crate::engram::{Engram, fours};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::layers::Rows;
@@ -33,6 +33,7 @@ use body::{Body, DraftScratch, DraftWorkspace, With};
 use ds41_draft_body::choice::Choice;
 use graphs::Graphs;
 use rollout::Rollout;
+use std::sync::atomic::{AtomicU32, Ordering};
 use window::{Row, Taps, Tools, Window};
 
 pub struct Drafter {
@@ -41,6 +42,9 @@ pub struct Drafter {
     body: Body,
     rollout: Rollout,
     graphs: Graphs,
+    /// Completion fallback if a TP2 draft doesn't publish all its proposals.
+    prefetch_done: Option<Event>,
+    seam_l2pf: bool,
     /// Standalone scratch for TP1/TP2 `PagedLoaded` (None on TP4 `Loaded`, which borrows `layers.experts`).
     scratch: Option<DraftScratch>,
     /// How many guesses the slot of the last `draft` got, if that had only one and `follow` may still come.
@@ -56,6 +60,52 @@ fn dspark_twins_enabled() -> bool {
         std::env::var("DS41_DSPARK_TWINS").ok().as_deref().map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
+}
+
+fn enabled(name: &str) -> bool {
+    !matches!(std::env::var(name).ok().as_deref().map(str::trim), Some("0" | "false" | "FALSE" | "no" | "NO"))
+}
+
+/// A hint only. The ordinary verifier still fetches the final rows, including
+/// any branch, replacement, or continuation chosen after the neural draft.
+fn prefetch_draft(
+    position: u32,
+    anchor: u32,
+    before: &[u32],
+    steps: &AtomicU32,
+    primary: &[AtomicU32],
+    mut complete: impl FnMut() -> Result<bool>,
+    mut ahead: impl FnMut(&[fours::Four]) -> Result<()>,
+) -> Result<()> {
+    let mut tokens = Vec::with_capacity(before.len() + 1 + primary.len());
+    tokens.extend_from_slice(before);
+    tokens.push(anchor);
+    let mut sent = 0;
+    loop {
+        // Batch::fill resets the counter before launch. choice::publish
+        // releases each primary token before advancing that counter.
+        let done = complete()?;
+        let published = (steps.load(Ordering::Acquire) as usize).min(primary.len());
+        while sent <= published {
+            if sent > 0 {
+                let token = primary[sent - 1].load(Ordering::Relaxed);
+                if token as usize >= VOCABULARY {
+                    return Ok(());
+                }
+                tokens.push(token);
+            }
+            let (history, next) = tokens.split_at(tokens.len() - 1);
+            if let Some(row) = fours::fours(position + sent as u32, history, next)[0] {
+                ahead(&[row])?;
+            }
+            sent += 1;
+        }
+        if sent > primary.len() || done {
+            return Ok(());
+        }
+        // Yield the CPU to the two Engram workers between mailbox checks.
+        std::thread::sleep(std::time::Duration::from_micros(20));
+    }
 }
 
 impl Drafter {
@@ -77,6 +127,12 @@ impl Drafter {
             body: Body::new(device, on, weights)?,
             rollout: Rollout::new(device, on, weights)?,
             graphs: Graphs::default(),
+            prefetch_done: if weights.ranks == 2 && enabled("DS41_ENGRAM_PREFETCH") {
+                Some(device.event("ev_dspark_prefetch_done")?)
+            } else {
+                None
+            },
+            seam_l2pf: weights.ranks == 2 && enabled("DS41_TP2_SEAM_L2PF"),
             scratch,
             last: None,
         })
@@ -175,8 +231,23 @@ impl Drafter {
             on.side.join(on.stream)
         })?;
         rollout.fetch(on.stream, shape.drafts * shape.depth + after)?;
-        if engram.is_present() && weights.ranks == RANKS {
-            engram.early.read_layer_0(on, weights, weights.rank)?;
+        if engram.is_present() {
+            if weights.ranks == RANKS || self.seam_l2pf {
+                engram.early.read_layer_0(on, weights, weights.rank)?;
+            }
+            if let (Some(done), [slot]) = (&self.prefetch_done, slots) {
+                on.stream.record(done)?;
+                let [primary, _, _, steps] = batch.parts_of_mail();
+                prefetch_draft(
+                    slot.position,
+                    slot.token,
+                    &its.known[slot.slot as usize].last,
+                    &batch.mail[steps.start],
+                    &batch.mail[primary][..slot.depth as usize],
+                    || on.stream.device().has_reached(done),
+                    |rows| engram.ahead_fours(rows),
+                )?;
+            }
         }
         on.stream.finish()?;
         if weights.ranks > 1 {
@@ -1278,6 +1349,52 @@ impl PldSpecController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_prefetch_tracks_published_prefix_and_stops_at_completion() {
+        let steps = AtomicU32::new(0);
+        let primary = [11, 12, 13, 14].map(AtomicU32::new);
+        let mut seen = Vec::new();
+        let mut polls = 0;
+        prefetch_draft(
+            3,
+            10,
+            &[7, 8, 9],
+            &steps,
+            &primary,
+            || {
+                steps.store([0, 2, 3][polls], Ordering::Release);
+                polls += 1;
+                Ok(polls == 3)
+            },
+            |rows| {
+                seen.extend_from_slice(rows);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, [[10, 9, 8, 7], [11, 10, 9, 8], [12, 11, 10, 9], [13, 12, 11, 10]]);
+    }
+
+    #[test]
+    fn draft_prefetch_skips_unknown_context_and_stops_at_missing_token() {
+        let primary = [11, 12, 13, u32::MAX, 15].map(AtomicU32::new);
+        let mut seen = Vec::new();
+        prefetch_draft(
+            10,
+            10,
+            &[],
+            &AtomicU32::new(5),
+            &primary,
+            || Ok(true),
+            |rows| {
+                seen.extend_from_slice(rows);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, [[13, 12, 11, 10]]);
+    }
 
     #[test]
     fn pld_spec_controller_proposes_and_verifies_losslessly() {

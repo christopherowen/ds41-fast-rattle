@@ -9,7 +9,7 @@ use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::{Buffer, Fixed, Pinned, Signal};
 use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HEADS, HIDDEN, RANKS};
-use crate::weights::{Fp8, Weights};
+use crate::weights::Weights;
 use ds41_streams::early::Heads;
 use std::ops::Range;
 
@@ -114,19 +114,15 @@ impl Early {
 
     /// Reads what layer 0 multiplies with first, while the host prepares the next pass. The drafter calls it when its
     /// tokens are on their way to the host. `start_seam_prefetch`.
-    pub fn read_layer_0<'a, E>(&mut self, on: On<'_>, weights: &'a Weights<E>, rank: usize) -> Result<()> {
+    pub fn read_layer_0<E>(&mut self, on: On<'_>, weights: &Weights<E>, rank: usize) -> Result<()> {
         let attention = &weights.layers[0].attention;
+        let [down, keys, up] = seam_rows(rank, self.world_size, attention.up.weight.len());
         let spans = [
-            (&attention.down, INWARD, HIDDEN),
-            (&attention.keys, HEAD_WIDTH, HIDDEN),
-            (&attention.up, HEADS * HEAD_WIDTH, INWARD),
+            (&attention.down.weight, down, HIDDEN),
+            (&attention.keys.weight, keys, HIDDEN),
+            (&attention.up.weight, up, INWARD),
         ];
-        let world = self.world_size;
-        let part = |(of, rows, stride): (&'a Fp8, usize, usize)| {
-            let own = rows / world;
-            Some(Span { of: &of.weight, rows: rank * own..(rank + 1) * own, stride, head: stride })
-        };
-        self.read(on, spans.map(part))
+        self.read(on, spans.map(|(of, rows, stride)| Some(Span { of, rows, stride, head: stride })))
     }
 
     /// `start_early_prefetch`.
@@ -225,5 +221,32 @@ impl Early {
         }
         stream.record(&self.join)?;
         main.wait_for(&self.join)
+    }
+}
+
+/// Mirror run_few_for_world: TP2 computes the entire Q/KV projection
+/// locally. Only WqB can be rank-local in the pack (weights::attention).
+fn seam_rows(rank: usize, world: usize, up_bytes: usize) -> [Range<usize>; 3] {
+    let shard = |count: usize| rank * count / world..(rank + 1) * count / world;
+    let project = |count| if world == RANKS { shard(count) } else { 0..count };
+    let up = if up_bytes == HEADS * HEAD_WIDTH * INWARD { shard(HEADS * HEAD_WIDTH) } else { 0..up_bytes / INWARD };
+    [project(INWARD), project(HEAD_WIDTH), up]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seam_matches_tp2_local_projection_and_both_wqb_pack_layouts() {
+        let rows = HEADS * HEAD_WIDTH / 2;
+        for rank in 0..2 {
+            assert_eq!(seam_rows(rank, 2, rows * INWARD), [0..INWARD, 0..HEAD_WIDTH, 0..rows]);
+            assert_eq!(
+                seam_rows(rank, 2, 2 * rows * INWARD),
+                [0..INWARD, 0..HEAD_WIDTH, rank * rows..(rank + 1) * rows]
+            );
+        }
+        assert_eq!(seam_rows(3, 4, 2 * rows * INWARD), [960..1280, 384..512, 24576..32768]);
     }
 }
