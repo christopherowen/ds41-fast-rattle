@@ -209,4 +209,8 @@ impl Obey for Mover {
             Self::Waits(_) => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
         }
     }
+
+    fn ring(&self) -> Option<&dyn Ring> {
+        if let Self::Has(all) = self { Some(&*all.gpu.ring) } else { None }
+    }
 }

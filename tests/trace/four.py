@@ -8,6 +8,8 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 `cards_run` asks it. KIND is
 
 - `start`: the mover itself starts, does nothing, and stops. Then it may have nothing open any more at the network cards.
+- `early`: the mover itself gets orders that rank 0 also sends over the network cards, more than may be on their way at
+  once. Every rank has to have got each of them twice, and has to notice if its engine gives another one than rank 0's.
 - `wrong`: each order of the start comes twice, and an exchange fails. Nothing may go on after that.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
@@ -148,8 +150,10 @@ class Rank:
             data += more
         return None
     def why(self):
+        """What it said last, but for the count of orders that went over the network cards."""
         self.said.seek(0)
-        return self.said.read().strip().split('\n')[-1]
+        lines = self.said.read().strip().split('\n')
+        return [line for line in lines if ' orders went over the network cards too' not in line or line is lines[0]][-1]
 
 def reason(answer):
     if answer is None: return 'nothing'
@@ -160,7 +164,7 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
          tables={}, logs=None, again=None, left=False):
     """Lets four movers start, carry out `orders` and stop. Returns how they went: what `cards` decided, what each said
     last, and how its process ended. `change` may alter what a rank tells the others, and `kill` is a rank and the
-    step at which its process dies. `rails` has the names of a rank's cards, or in a ring of cables what alters its
+    step at which its process dies. An order may be a list, with one for each rank. `rails` has the names of a rank's cards, or in a ring of cables what alters its
     map. No pass has more than `most` rows, and `tables` has the folders of ranks whose tables are elsewhere. An order
     may be a function of the last answer. The folder `logs` gets what each rank wrote. The order `again` of the start comes
     twice. With `left`, nothing may be open at the network cards at the end."""
@@ -207,7 +211,8 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
         else: outcome = heard[0]
     if outcome[0] == 'ready':
         for order in [*orders, message(STOP)]:
-            answers = all_do([order(last[0]) if callable(order) else order] * 4, 3000)
+            order = order(last[0]) if callable(order) else order
+            answers = all_do(order if isinstance(order, list) else [order] * 4, 3000)
             wrong = [rank for rank, answer in enumerate(answers) if answer is None or answer[0] not in (DONE, TOKENS)]
             if wrong:
                 outcome = 'failed', wrong
@@ -236,6 +241,9 @@ def four(program='ringed', settings={}, each={}, orders=(), change=None, rails={
     if logs: subprocess.run(['cp', *(f'{place}/said{rank}' for rank in range(4)), logs], check=True)
     subprocess.run(['rm', '-rf', place])
     return outcome, [reason(answer) for answer in last], codes, said
+
+# What a rank says that waited for the copy of an order in vain.
+LOST = "an order of the engine didn't come over the network cards"
 
 # The interpreter takes long for big sums, so the clock of the ring's 5 s goes slower.
 # RAN=FOLDER keeps a list of the kernels that ran in each mover: `live.cpp`.
@@ -330,15 +338,47 @@ if kind == 'start':
     if not cables:
         result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}})
         judge('rank 2 has no messages', result[0] == ('stopped', 0) and result[2] == [0] * 4, result)
+elif kind == 'early':
+    WENT = r'mover: (\d+) orders went over the network cards too, and (\d+) of them came there first'
+    nothing, many = message(FORGET, 0), 150
+    with tempfile.TemporaryDirectory() as logs:
+        def went(rank): return re.findall(WENT, open(f'{logs}/said{rank}').read())
+        result = four('mover', orders=[nothing] * many, logs=logs)
+        counts = [went(rank) for rank in range(4)]
+        judge(f'{many} orders go over the network cards too: {counts}',
+              result[0][0] == 'stopped' and result[2] == [0] * 4 and counts[0] == [(str(many), '0')] and
+              all([both for both, _ in one] == [str(many)] for one in counts), result)
+        for rank in 1, 3:
+            other = [nothing] * 4
+            other[rank] = message(WARM)
+            result = four('mover', orders=[nothing, other])
+            fits = result[1][rank] == 'order 12 came over the network cards, and the engine gave another one, 4'
+            # Over cables the message to rank 2 passes through a neighbour, which may be the one that has just stopped.
+            lost = cables and result[1][2] == LOST
+            judge(f'rank {rank} gets another order than the others', fits and
+                  result[0] in [('failed', [rank])] + [('failed', sorted([rank, 2]))] * lost, result)
+        if not cables:
+            result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}}, orders=[nothing] * 3, logs=logs)
+            judge('one rank has no messages, so none goes over the cards', result[0][0] == 'stopped' and
+                  result[2] == [0] * 4 and not any(map(went, range(4))), result)
 elif kind == 'wrong':
     # Order 34 connects the cards, which is refused by a card that is connected already.
     for order, state in [(36 if cables else 33, 'is open'), (34, None), (35, 'runs')]:
         result = four('ringed', again=order)
         judge(f'order {order} comes twice', result[0][0] == 'stop' and None not in result[2] and
               (state is None or result[1] == [f"order {order} doesn't come here: the ring {state}"] * 4), result)
-    result = four('ringed', {**LIVE, 'EXAM': 'error'}, orders=[message(WARM)])
+    # Over cables a neighbour passes the order on to rank 2, and may end before it has. The 5 s that rank 2 waits then
+    # are of the slow clock.
+    result = four('ringed', {**LIVE, 'EXAM': 'error', 'RING_SLOW': '10'}, orders=[message(WARM)])
     judge('an exchange fails', result[0] == ('failed', [0, 1, 2, 3]) and
-          all('what runs meanwhile failed' in it for it in result[1]), result)
+          all('what runs meanwhile failed' in it or cables and rank == 2 and it == LOST
+              for rank, it in enumerate(result[1])), result)
+    if not cables:
+        # Rank 0 has to stay until its card has sent the order to rank 3 too.
+        result = four('ringed', {**LIVE, 'EXAM': 'error', 'RING_SLOW': '10'}, {0: {'RING_LATE': '3,500000'}},
+                      orders=[message(WARM)])
+        judge('an exchange fails while an order is still on its way', result[0] == ('failed', [0, 1, 2, 3]) and
+              all('what runs meanwhile failed' in it for it in result[1]), result)
 elif kind == 'exam':
     with tempfile.TemporaryDirectory() as launches:
         os.environ.setdefault('TRACE_OUT', f'{launches}/{{rank}}.txt')

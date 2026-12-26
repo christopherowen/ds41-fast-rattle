@@ -55,6 +55,26 @@ those two all ranks have the same slabs again. `ranks` has the loops around it, 
 others. Their contract is about the bytes in the pipe to a rank's mover: at every moment they are a front of the orders
 that `crew` gives it. `pipes` has the calls for that.
 
+### Orders over the network cards
+
+An order gets to the mover of another rank by way of rank 0's engine, TCP, and that rank's engine. Rank 0's mover has it
+sooner, and then waits for the others in its first sum. So it also sends each order to the other movers as a message over the
+network cards, before it begins. They watch for that for 2 ms after each answer, and carry out what comes first
+(`mover/src/early.rs`). It needs what `Start` says: that all ranks can send messages.
+
+This changes nothing in what the engines do or in what is proved about them. The engine's copy still decides: a mover only
+answers when it has both and all their words are the same, and otherwise it says so and ends. So what can go wrong with
+the message can stop the engine, and never make a rank answer for something that its engine didn't order. If rank 0's
+mover can't carry out an order, it says so, and ends only after the messages have gone out. Otherwise the others would
+wait 5 seconds for theirs, and say that it didn't come instead of what is wrong. In a ring of cables the message to rank 2
+passes through a neighbour. If that one stops, then rank 2 says so too, and the neighbour's reason is the right one.
+
+`Load`, `Map`, `Unmap` and `Stop` don't go that way, and neither does an order that is longer than a message. A message
+has up to 320 KiB at a switch and 4 KiB in a ring of cables. The answers all go over TCP: the next order comes only when
+rank 0 has them. In the C++ the workers don't answer, and rank 0 goes on when its own pass is done.
+
+Nobody has measured on Sparks yet how much time this saves.
+
 A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed
 socket isn't an error.
 

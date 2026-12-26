@@ -163,6 +163,20 @@ class Switch(whole.Whole):
             if first is None: first = same
             for mine, other in zip(first, same): self.assertEqual(mine, other, f'rank {rank}')
             self.assertEqual(len(first), len(same), f'rank {rank}')
+        self.early()
+
+    def early(self):
+        """Every order that all movers get went over the network cards too, if it fits into a message. On a computer that
+        is so busy, it is luck which copy comes first."""
+        due = [kind for _, (kind, rest), _, _ in self.said(0)
+               if (kind in (32, 56) or 3 < kind < 17) and 8 + 4 * len(rest) <= (4080 if self.cables else 327664)]
+        self.assertTrue(due)
+        for rank in range(4):
+            last = re.findall(r'mover: (\d+) orders went over the network cards too, and (\d+) of them came there first',
+                              self.log(rank))[-1:]
+            print(f'rank {rank}: {len(due)} orders should go over the network cards, and it says {last}', file=sys.stderr)
+            self.assertEqual([both for both, _ in last], [str(len(due))])
+            if rank == 0: self.assertEqual(last[0][1], '0')
 
     def given(self):
         """The names of the orders that the engine gave."""

@@ -13,6 +13,7 @@
 //   RING_SEED=N        what order and delays to choose
 //   RING_DELAY=US      the longest delay of a part, 30 if not given
 //   RING_SLOW=N,US     queue pair N of each process is late by US more
+//   RING_LATE=N,US     what this process sends to rank N goes out US after it was posted, or later
 //   RING_FAIL=CALL:N   the Nth call of CALL fails: a function without `ibv_`, or `wc` (a completion with an error),
 //                      `cut` (the cable is pulled after N messages: they end with an error), `mute` (they don't end),
 //                      `pull` (the same for one cable of a ring, and its other end sees it too), or `note` (the
@@ -78,6 +79,7 @@ struct Waiting {
     bool signaled;
     uint64_t from, to;
     uint32_t bytes, key, imm;
+    uint64_t posted;
     bool is_inline;
     std::string copy;
 };
@@ -115,6 +117,8 @@ int g_contexts = 0, g_domains = 0, g_cqs = 0, g_channels = 0;
 uint32_t g_next_key = 0x1100;
 Sea* g_sea = nullptr;
 unsigned g_rank = 0;
+unsigned g_late_rank = ~0u;
+uint64_t g_late_us = 0;
 uint64_t g_delay_us = 30, g_messages = 0, g_cut_after = ~0ull, g_pull_after = ~0ull;
 bool g_mute = false, g_apart = false, g_cables = false;
 std::string g_cabling;
@@ -241,6 +245,7 @@ bool send_some(Qp* qp, Random& random, uint64_t now) {
     if (is_pulled(qp)) return false;
     Pair& mine = pair_of(qp->pub.qp_num);
     Waiting& next = qp->queue.front();
+    if (g_late_us && rank_of(mine.dest.load()) == g_late_rank && now < next.posted + g_late_us) return false;
     Part part{};
     part.bytes = uint32_t(std::min<uint64_t>(kPart, next.bytes - qp->offset));
     part.message_bytes = next.bytes;
@@ -450,6 +455,7 @@ void begin() {
             g_cabling.assign(cabling, size_t(colon - cabling)); g_cabling_at = unsigned(atoi(colon + 1));
         }
         if (const char* slow = setting("RING_SLOW")) sscanf(slow, "%u,%lu", &g_slow_pair, &g_slow_us);
+        if (const char* late = setting("RING_LATE")) sscanf(late, "%u,%lu", &g_late_rank, &g_late_us);
         if (const char* fail = setting("RING_FAIL")) {
             const char* colon = strchr(fail, ':');
             g_fail.call.assign(fail, colon ? size_t(colon - fail) : strlen(fail));
@@ -545,6 +551,7 @@ int post_send(ibv_qp* pub, ibv_send_wr* first, ibv_send_wr** bad) {
         Waiting next{};
         next.name = wr->wr_id; next.op = wr->opcode; next.signaled = (wr->send_flags & IBV_SEND_SIGNALED) != 0;
         next.is_inline = (wr->send_flags & IBV_SEND_INLINE) != 0;
+        next.posted = now_us();
         next.to = wr->wr.rdma.remote_addr; next.key = wr->wr.rdma.rkey; next.imm = wr->imm_data;
         std::string from = "inline";
         if (wr->num_sge == 1) {

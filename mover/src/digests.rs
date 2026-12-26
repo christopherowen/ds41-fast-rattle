@@ -211,6 +211,10 @@ impl Obey for Shows {
     fn meet(&mut self, order: crate::cards::Order) -> Result<crate::cards::Answer> {
         self.0.meet(order)
     }
+
+    fn ring(&self) -> Option<&dyn crate::ring::Ring> {
+        self.0.ring()
+    }
 }
 
 #[cfg(test)]

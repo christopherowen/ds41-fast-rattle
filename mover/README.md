@@ -13,6 +13,7 @@ This is also the guide for those who port the rest. Paths and lines of ds41-fast
 | File | What |
 |---|---|
 | `main.rs`, `arguments.rs`, `pipe.rs`, `orders.rs`, `words.rs` | the pipes, the orders and the answers |
+| `early.rs` | orders that also come [over the network cards](../docs/engine.md#orders-over-the-network-cards) |
 | `mover.rs` | `Loaded`, which has all that is on the GPU, and which function each order goes to |
 | `device.rs`, `order.rs` | streams, events and graphs, and what each stream has waited for |
 | `memory.rs`, `pages.rs` | buffers, pinned memory, and addresses that get memory slab by slab |
@@ -324,6 +325,7 @@ tests/trace/four.py FOUR prompt 100                     # they run a prompt and 
 tests/trace/four.py FOUR digests 48                     # they write digests, and a changed number has to be found
 tests/trace/four.py FOUR misfit                         # one says something that doesn't fit: all have to stop
 tests/trace/four.py FOUR broken 60 1                    # a call of one fails, or it dies: all have to stop
+tests/trace/four.py FOUR early                          # orders that come over the network cards too
 tests/trace/four.sh mover/target/release bazel-bin/tests/cards_run/cards_run FOUR TABLES TAG    # for cables too
 tests/trace/four.py FOUR exam cables                    # each check above also goes in a ring of cables
 tests/trace/four.py FOUR cabling cables                 # a cable is missing or two are swapped: a rank names its card
@@ -381,7 +383,7 @@ stand-ins until one fails. A bug counts as caught only then.
 | :--- | :--- | :--- |
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 44 of 44 | 25 December 2026 |
-| `mover` | 55 of 57, and the other two change nothing | 26 December 2026 |
+| `mover` | 65 of 67, and the other two change nothing | 26 December 2026 |
 
 `mover-disk` and 39 of the bugs in `mover-ring` ran with the code of 15077a07. Numbers 23, 29, 32 and 39 were caught with
 a51fc7b7: 23 has a new place in the code, and the other three got through before. The new checks `behind`, `after` and
@@ -391,6 +393,10 @@ Number 28 got through all of these. A rank in a ring of cables then waits for th
 before it writes to the opposite rank. That one piece already says that the opposite rank has begun the operation, so its
 slot is free, and only the time differs. `mover-ring/tests/phases.rs` finds it, by christomitov: the real thread runs there
 with a writer that says when each piece arrives. It finds 29 too.
+
+Bugs 58 to 67 are about the orders that go over the network cards. 67 got through at first: rank 0 then ends once its
+last order has gone out to rank 1, and the others may miss it. `wrong` finds it now, since the stand-in for the cards
+can hold back what goes to one rank (`RING_LATE`).
 
 21 of the bugs in `mover` were caught with the code of 17088ea2. That run let 2, 3, 4, 14 and 19 through. 28 and 29 only ran into
 the script's limit of 10 minutes, and most likely 27 too, which has no reason in the log: `exam` takes 5 to 6 minutes without any
@@ -587,7 +593,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 15 | `Sample` | (slot, position, sample)* | Tokens |
 | 16 | `Ahead` | slot, first position, token* | Done |
 | 17 | `Stop`, the last one | | Done |
-| 32 | `Experts`, only on rank 0 | | Experts |
+| 32 | `Experts`, to which only rank 0 knows the answer | | Experts |
 | 33 | `Open` | index of the address, text*2: the network cards of both rails | Opened |
 | 34 | `Connect` | what each of the four ranks answered to `Open` | Connected |
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |

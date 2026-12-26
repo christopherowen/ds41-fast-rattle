@@ -9,7 +9,7 @@ use mover::pipe;
 
 fn serve() -> Result<()> {
     let mut mover = Shows(Mover::new(None, arguments::connect()));
-    pipe::serve(&mut std::io::stdin().lock(), &mut pipe::answers()?, &mut mover)
+    pipe::serve(&mut pipe::orders()?, &mut pipe::answers()?, &mut mover)
 }
 
 fn main() {

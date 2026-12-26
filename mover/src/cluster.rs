@@ -21,6 +21,7 @@ mod sums;
 use crate::cards::{Answer, Order};
 use crate::check;
 use crate::device::{Device, Stream};
+use crate::early::Early;
 use crate::error::{Error, Result};
 use crate::kernels::Kernels;
 use crate::memory::{Read, Write};
@@ -88,6 +89,8 @@ pub struct Cluster {
     watch: Rc<Watch>,
     /// The kernel that adds up a single row waits by itself.
     waits: Cell<bool>,
+    /// The number of the next order that goes over the network cards, if all ranks can send messages.
+    order: Cell<Option<u32>>,
 }
 
 impl Cluster {
@@ -105,6 +108,7 @@ impl Cluster {
             ahead: Ahead::new(device)?,
             watch: Rc::default(),
             waits: Cell::new(false),
+            order: Cell::new(None),
         })
     }
 
@@ -118,6 +122,11 @@ impl Cluster {
     pub fn alone(&self) -> Arc<Slab> {
         *self.stage.borrow_mut() = Stage::Alone;
         Arc::clone(&self.slab)
+    }
+
+    /// The number of the next order over the network cards.
+    fn next_order(&self) -> Result<u32> {
+        self.order.get().ok_or_else(|| Error::new("not all ranks can send messages"))
     }
 
     fn is_alone(&self) -> bool {
@@ -179,6 +188,8 @@ impl Cluster {
             cpu::stay_on(step as usize)?;
         }
         mesh.greet(messages)?;
+        // Greeting took number 0.
+        self.order.set(messages.then_some(1));
         *self.stage.borrow_mut() = Stage::Running(mesh);
         Ok(Answer::Started)
     }
@@ -226,6 +237,44 @@ impl Ring for Cluster {
         };
         *self.stage.borrow_mut() = next;
         Ok(answer)
+    }
+
+    fn orders(&self) -> Option<Early> {
+        let Stage::Running(mesh) = &*self.stage.borrow() else { return None };
+        self.order.get().map(|_| Early { sends: self.rank == 0, most: mesh.longest_message() })
+    }
+
+    fn pass_on(&self, order: &[u8]) -> Result<()> {
+        let seq = self.next_order()?;
+        let Stage::Running(mesh) = &mut *self.stage.borrow_mut() else { return Err(Error::new("no ring runs")) };
+        for rank in 1..RANKS as u32 {
+            mesh.sent(rank, seq.wrapping_sub(1))?;
+            // The engine gives an order only when all ranks have answered the one before.
+            mesh.answered(rank)?;
+            mesh.send(rank, order, seq)?;
+        }
+        self.order.set(Some(seq.wrapping_add(1)));
+        Ok(())
+    }
+
+    fn all_passed_on(&self) {
+        let (Some(seq), 0, Stage::Running(mesh)) = (self.order.get(), self.rank, &mut *self.stage.borrow_mut()) else {
+            return;
+        };
+        for rank in 1..RANKS as u32 {
+            // A rank that is gone takes nothing any more, and the others still get theirs.
+            let _ = mesh.sent(rank, seq.wrapping_sub(1));
+        }
+    }
+
+    fn hear(&self, order: &mut Vec<u8>) -> Result<bool> {
+        let seq = self.next_order()?;
+        let Stage::Running(mesh) = &mut *self.stage.borrow_mut() else { return Err(Error::new("no ring runs")) };
+        let came = mesh.take(0, seq, order)?;
+        if came {
+            self.order.set(Some(seq.wrapping_add(1)));
+        }
+        Ok(came)
     }
 
     /// `drain_gpu_for_teardown`, and then what `ClusterMesh` does when it goes away.

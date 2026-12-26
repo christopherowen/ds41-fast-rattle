@@ -9,6 +9,7 @@
 use crate::cards;
 use crate::check;
 use crate::device::{Device, Stream};
+use crate::early::Early;
 use crate::error::{Error, Result};
 use crate::memory::{Open, Read, Shared, Write};
 use crate::model::HIDDEN;
@@ -204,6 +205,24 @@ pub trait Ring {
     /// Carries out an order that connects the ranks. All others need that, except for `memory`, `way` and `flags`.
     fn meet(&self, order: cards::Order) -> Result<cards::Answer> {
         missing("connect the ranks")
+    }
+
+    /// How orders go over the network cards, if all ranks can send messages: `early`.
+    fn orders(&self) -> Option<Early> {
+        None
+    }
+
+    /// Rank 0 sends an order to all others. They have answered all orders before it.
+    fn pass_on(&self, order: &[u8]) -> Result<()> {
+        missing("send orders")
+    }
+
+    /// Waits until the last order has gone out to all that still take it. If the process ends before that, it is lost.
+    fn all_passed_on(&self) {}
+
+    /// Takes rank 0's next order if it is there.
+    fn hear(&self, order: &mut Vec<u8>) -> Result<bool> {
+        missing("take orders")
     }
 
     /// Ends it, after the last work and before the process goes. All ranks have to do that at the same time.

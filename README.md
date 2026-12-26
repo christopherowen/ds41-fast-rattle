@@ -416,9 +416,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - `mover-disk` and ds41-fast's readers, on a [stand-in](tests/trace/disk) for the kernel. They made the same 124,128
   calls in 100 scripts, with the same bytes and files. In 200 more scripts, with 228,375 calls, a call or a read failed
   in 159. Again there was no difference, but for 22 that failed while the reader started only the results were compared.
-- 137 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in `mover-disk`, all 44
-  in `mover-ring` and 55 of 57 in `mover`, where [the other two](mover/README.md#with-bugs-put-in) change nothing. Four of those in
-  `mover-ring` got through until 25 December. One of them gave a wrong result if a rank reads its slot late.
+- 147 bugs that were put into `mover-ring`, `mover-disk` and `mover`, one at a time. The checks find all 36 in
+  `mover-disk`, all 44 in `mover-ring` and 65 of 67 in `mover`, where [the other two](mover/README.md#with-bugs-put-in)
+  change nothing. Four of those in `mover-ring` got through until 25 December. One of them gave a wrong result if a rank
+  reads its slot late.
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
@@ -545,9 +546,12 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | Eleven of the longest answers at once, which take memory and give it back, and more checkpoints than there is room for: `Map`, `Unmap`, `Forget` | passed | passed |
   | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | passed |
 
-  - All ran with the engine `865e7a55` and the mover `be561d69`, the first digits of their SHA-256. No mover refused an
+  - All ran with the engine `865e7a55` and the mover `17568130`, the first digits of their SHA-256. No mover refused an
     order but the one with the wrong pack, and no answer was one that the engine didn't expect. Every rank got the
     orders of rank 0 and gave the same answers, or the test would have failed.
+  - All orders that [go over the network cards too](docs/engine.md#orders-over-the-network-cards) did so, 185 at the
+    switch and 192 in the ring, and each time both copies were the same. The three other movers got 149 of the 1,131
+    copies over the cards first. On a computer that is so busy this is luck, and says nothing about a Spark.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
     with a map of the cables. The driver, the network cards and the disk are the stand-ins of `tests/trace`. The packs and
@@ -565,9 +569,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
     their chances are, as in ds41-fast. Of two slots none is checked: two zeros count as a chance of 0.00004, and a row
     isn't worth its time below 0.05 at the least. That rule is the original's too. Copies from the prompt count as 0.99
     for each token, so they are checked there as well, and those in this test are wrong.
-  - The movers' clock goes ten times slower, or the ring would give up on kernels that are interpreted. So no time here says
-    anything about a Spark. After a kill the other movers were killed too, 20 seconds later, since they still waited. The
-    ring gives up when nothing has come for 5 seconds of its own clock. How long that takes on a Spark wasn't measured.
+  - The movers' clock goes ten times slower, and five times in a ring of cables, or the ring would give up on kernels
+    that are interpreted. So no time here says anything about a Spark. After a kill the other movers were killed too, 20
+    seconds later, since they still waited. The ring gives up when nothing has come for 5 seconds of its own clock. How
+    long that takes on a Spark wasn't measured.
   - A pass with 604 rows took 9 seconds at the switch and 11 in the ring. The engine waits 60 for an order, so
     much longer prompts don't fit into this test. It never has `Replay` and `Ahead` for that reason: like ds41-fast, the
     engine runs rows of another slot again only for prompts of 5,228 tokens or more, with 2,688 that are the same.

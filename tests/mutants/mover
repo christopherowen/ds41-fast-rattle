@@ -238,3 +238,49 @@ COMPARED.contains(&rows);
     masked.map_or(Ok(()), |masked| masked.check(count))?;
 =>
 
+----
+        to_all && 8 + 4 * words <= self.most
+=>
+        to_all
+----
+Order::Load { .. } | Order::Map { .. } | Order::Unmap { .. } | Order::Stop
+=>
+Order::Load { .. } | Order::Unmap { .. } | Order::Stop
+----
+            check_same(&message, &given?)?;
+=>
+            given?;
+----
+            check_same(&from_cards(&heard)?, &given)?;
+=>
+            from_cards(&heard)?;
+----
+            let given = from_engine(from);
+            let (message, answer) = done?;
+=>
+            let (message, answer) = done?;
+            let given = from_engine(from);
+----
+            mesh.answered(rank)?;
+=>
+----
+        self.order.set(messages.then_some(1));
+=>
+        self.order.set(Some(1));
+----
+        if came {
+            self.order.set(Some(seq.wrapping_add(1)));
+        }
+=>
+        self.order.set(Some(seq.wrapping_add(u32::from(came) * 2)));
+----
+        if let (Err(_), Some(ring)) = (&done, mover.ring()) {
+            ring.all_passed_on();
+        }
+=>
+----
+            let _ = mesh.sent(rank, seq.wrapping_sub(1));
+=>
+            if mesh.sent(rank, seq.wrapping_sub(1)).is_err() || rank == 1 {
+                break;
+            }

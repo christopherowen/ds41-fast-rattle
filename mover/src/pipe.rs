@@ -3,16 +3,18 @@
 //! Orders 33 to 35 connect the ranks and have words of their own (`cards`). All others are in `orders`.
 //!
 //! A message is two words, its kind and how many words follow, and then these. The mover answers each order before it
-//! reads the next one. If anything goes wrong, it says so in a last answer and ends: what the GPU has may be wrong
-//! then, and only the engine can decide what to do about that.
+//! reads the next one. An order may also come over the network cards (`early`). If anything goes wrong, it says so in a
+//! last answer and ends: what the GPU has may be wrong then, and only the engine can decide what to do about that.
 
 use crate::cards;
 use crate::check;
+use crate::early::{self, Early};
 use crate::error::{During, Error, Result};
 use crate::orders::{Answer, Order};
+use crate::ring::Ring;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 
 /// More than any order has. The largest is a pass of 16384 rows, with all pages of 64 slots.
 const MOST_WORDS: u32 = 1 << 24;
@@ -39,10 +41,43 @@ pub fn read(from: &mut impl Read) -> Result<Option<(u32, Vec<u32>)>> {
 }
 
 pub fn write(to: &mut impl Write, kind: u32, words: &[u32]) -> Result<()> {
+    to.write_all(&message(kind, words)?).and_then(|()| to.flush()).during("write to the pipe")
+}
+
+/// The bytes of a message.
+fn message(kind: u32, words: &[u32]) -> Result<Vec<u8>> {
     let count = u32::try_from(words.len()).ok().filter(|&count| count <= MOST_WORDS);
     let count = count.ok_or_else(|| Error::new(format!("a message of {} words", words.len())))?;
-    let bytes: Vec<u8> = [kind, count].iter().chain(words).flat_map(|word| word.to_le_bytes()).collect();
-    to.write_all(&bytes).and_then(|()| to.flush()).during("write to the pipe")
+    Ok([kind, count].iter().chain(words).flat_map(|word| word.to_le_bytes()).collect())
+}
+
+/// Where orders come from.
+pub trait Source: Read {
+    /// Whether there is something to read, or nobody is there any more who could write.
+    fn has_more(&self) -> Result<bool>;
+}
+
+impl Source for File {
+    fn has_more(&self) -> Result<bool> {
+        let mut asked = libc::pollfd { fd: self.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: it is one descriptor, which lives as long as the call.
+        let found = unsafe { libc::poll(&mut asked, 1, 0) };
+        // A signal is no reason to end: whoever asks will ask again.
+        Ok(found > 0)
+    }
+}
+
+/// The pipe for orders, which is the standard input. It has no buffer here, or `has_more` wouldn't see what is in that.
+pub fn orders() -> Result<File> {
+    // SAFETY: this only copies a descriptor, and the copy belongs to nobody else.
+    let orders = unsafe {
+        let orders = libc::fcntl(libc::STDIN_FILENO, libc::F_DUPFD_CLOEXEC, 3);
+        if orders < 0 {
+            return Err(std::io::Error::last_os_error()).during("take the pipe for orders");
+        }
+        File::from_raw_fd(orders)
+    };
+    Ok(orders)
 }
 
 /// The pipe for answers, which is the standard output. Whatever a library prints there goes to the errors from now on.
@@ -66,12 +101,18 @@ pub trait Obey {
     fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
         Err(Error::new(format!("order {} is for a ring", order.kind())))
     }
+
+    /// What brings orders over the network cards, if anything does.
+    fn ring(&self) -> Option<&dyn Ring> {
+        None
+    }
 }
 
 /// Carries out orders until the last one, or until something goes wrong.
-pub fn serve(from: &mut impl Read, to: &mut impl Write, mover: &mut impl Obey) -> Result<()> {
+pub fn serve(from: &mut impl Source, to: &mut impl Write, mover: &mut impl Obey) -> Result<()> {
+    let mut counts = Counts::default();
     loop {
-        let done = next(from, mover);
+        let done = next(from, mover, &mut counts);
         let told = match &done {
             Ok((kind, words, _)) => write(to, *kind, words),
             Err(error) => {
@@ -79,32 +120,101 @@ pub fn serve(from: &mut impl Read, to: &mut impl Write, mover: &mut impl Obey) -
                 write(to, failed.kind(), &failed.words())
             }
         };
+        // The others wait for their copies of an order, also if this rank can't carry it out. Else they would only say
+        // that it didn't come, and not what is wrong with it.
+        if let (Err(_), Some(ring)) = (&done, mover.ring()) {
+            ring.all_passed_on();
+        }
         // The first of the two is why it ends.
         let (_, _, last) = done?;
         told?;
         if last {
+            if counts.both > 0 {
+                let Counts { both, first } = counts;
+                eprintln!("mover: {both} orders went over the network cards too, and {first} of them came there first");
+            }
             return Ok(());
         }
     }
 }
 
+/// How many orders came over the network cards too, and how many of these before the engine's copy.
+#[derive(Default)]
+struct Counts {
+    both: u64,
+    first: u64,
+}
+
+/// The engine's next order.
+fn from_engine(from: &mut impl Read) -> Result<(u32, Vec<u32>)> {
+    read(from)?.ok_or_else(|| Error::new("the engine is gone"))
+}
+
+/// What came over the network cards, which is one message and nothing else.
+fn from_cards(mut order: &[u8]) -> Result<(u32, Vec<u32>)> {
+    let message = read(&mut order)?;
+    let whole = message.filter(|_| order.is_empty());
+    whole.ok_or_else(|| Error::new("the network cards brought more or less than an order"))
+}
+
 /// The kind and the words of the answer to the next order, and whether that was the last one.
-fn next(from: &mut impl Read, mover: &mut impl Obey) -> Result<(u32, Vec<u32>, bool)> {
-    let (kind, words) = read(from)?.ok_or_else(|| Error::new("the engine is gone"))?;
-    if cards::is_one(kind) {
-        let answer = mover.meet(cards::Order::read(kind, &words)?)?;
+fn next(from: &mut impl Source, mover: &mut impl Obey, counts: &mut Counts) -> Result<(u32, Vec<u32>, bool)> {
+    let way = mover.ring().and_then(|ring| ring.orders());
+    let mut heard = Vec::new();
+    if let (Some(ring), Some(Early { sends: false, .. })) = (mover.ring(), way) {
+        if early::is_first(from, ring, &mut heard)? {
+            let done = carry_out(&heard, way, mover);
+            // The engine only expects an answer to an order that it gave, also if the answer is an error.
+            let given = from_engine(from);
+            let (message, answer) = done?;
+            check_same(&message, &given?)?;
+            counts.both += 1;
+            counts.first += 1;
+            return Ok((answer.kind(), answer.words(), false));
+        }
+    }
+    let given = from_engine(from)?;
+    let (kind, words) = &given;
+    if cards::is_one(*kind) {
+        let answer = mover.meet(cards::Order::read(*kind, words)?)?;
         return Ok((answer.kind(), answer.words(), false));
     }
-    let order = Order::read(kind, &words)?;
+    let order = Order::read(*kind, words)?;
+    if let (Some(ring), Some(way)) = (mover.ring(), way.filter(|way| way.has(&order, words.len()))) {
+        if way.sends {
+            ring.pass_on(&message(*kind, words)?)?;
+        } else {
+            early::wait(ring, &mut heard)?;
+            check_same(&from_cards(&heard)?, &given)?;
+        }
+        counts.both += 1;
+    }
     let last = order == Order::Stop;
     let answer = mover.obey(order)?;
     Ok((answer.kind(), answer.words(), last))
+}
+
+/// Carries out an order that came over the network cards before the engine gave it.
+fn carry_out(heard: &[u8], way: Option<Early>, mover: &mut impl Obey) -> Result<((u32, Vec<u32>), Answer)> {
+    let message = from_cards(heard)?;
+    let order = Order::read(message.0, &message.1)?;
+    check!(way.is_some_and(|way| way.has(&order, message.1.len())), "order {} came over the network cards", message.0);
+    Ok((message, mover.obey(order)?))
+}
+
+fn check_same(heard: &(u32, Vec<u32>), given: &(u32, Vec<u32>)) -> Result<()> {
+    let (one, other) = (heard.0, given.0);
+    check!(heard == given, "order {one} came over the network cards, and the engine gave another one, {other}");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::orders::tests::one_of_each;
+    use std::cell::{Cell, RefCell};
+    use std::collections::VecDeque;
+    use std::rc::Rc;
 
     /// Keeps what it is told, and fails at one order.
     #[derive(Default)]
@@ -121,8 +231,20 @@ mod tests {
         }
     }
 
+    impl Source for &[u8] {
+        fn has_more(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
+
     /// Gives a byte at a time.
     struct Slowly<'a>(&'a [u8]);
+
+    impl Source for Slowly<'_> {
+        fn has_more(&self) -> Result<bool> {
+            Ok(true)
+        }
+    }
 
     impl Read for Slowly<'_> {
         fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
@@ -181,5 +303,232 @@ mod tests {
         }
         let long = [4u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat();
         assert!(read(&mut &long[..]).is_err());
+    }
+
+    /// Network cards that note what they are asked to send, and bring what is in `coming`: how many orders have to be
+    /// answered before, and the message.
+    struct Cards {
+        early: Early,
+        sent: RefCell<Vec<Vec<u8>>>,
+        coming: RefCell<VecDeque<(usize, Vec<u8>)>>,
+        /// So often they have nothing, before each order.
+        late: usize,
+        looks: Cell<usize>,
+        /// What happens, in its order.
+        log: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Ring for Cards {
+        fn orders(&self) -> Option<Early> {
+            Some(self.early)
+        }
+
+        fn pass_on(&self, order: &[u8]) -> Result<()> {
+            self.log.borrow_mut().push("sent");
+            self.sent.borrow_mut().push(order.to_vec());
+            Ok(())
+        }
+
+        fn all_passed_on(&self) {
+            self.log.borrow_mut().push("gone out");
+        }
+
+        fn hear(&self, order: &mut Vec<u8>) -> Result<bool> {
+            let answered = self.log.borrow().iter().filter(|&&what| what == "answered").count();
+            if self.coming.borrow().front().is_none_or(|&(before, _)| answered < before) {
+                return Ok(false);
+            }
+            self.looks.set(self.looks.get() + 1);
+            if self.looks.get() <= self.late {
+                return Ok(false);
+            }
+            self.looks.set(0);
+            self.log.borrow_mut().push("heard");
+            *order = self.coming.borrow_mut().pop_front().expect("it isn't empty").1;
+            Ok(true)
+        }
+    }
+
+    struct WithCards {
+        fake: Fake,
+        cards: Cards,
+    }
+
+    impl Obey for WithCards {
+        fn obey(&mut self, order: Order) -> Result<Answer> {
+            self.cards.log.borrow_mut().push("obeyed");
+            self.fake.obey(order)
+        }
+
+        fn ring(&self) -> Option<&dyn Ring> {
+            Some(&self.cards)
+        }
+    }
+
+    /// The engine's pipe, of which `there` says when it has something. `left` is what is still to come of an order.
+    struct Engine<'a> {
+        orders: &'a [u8],
+        left: usize,
+        there: bool,
+        log: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Read for Engine<'_> {
+        fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+            if let (0, Some(&[a, b, c, d])) = (self.left, self.orders.get(4..8)) {
+                self.log.borrow_mut().push("read");
+                self.left = 8 + 4 * u32::from_le_bytes([a, b, c, d]) as usize;
+            }
+            let got = self.orders.read(to)?;
+            self.left -= got;
+            Ok(got)
+        }
+    }
+
+    impl Source for Engine<'_> {
+        fn has_more(&self) -> Result<bool> {
+            Ok(self.there)
+        }
+    }
+
+    struct Answers(Vec<u8>, Rc<RefCell<Vec<&'static str>>>);
+
+    impl Write for Answers {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.1.borrow_mut().push("answered");
+            self.0.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    const MOST: usize = 4080;
+
+    fn bytes(orders: &[Order]) -> Vec<Vec<u8>> {
+        orders.iter().map(|order| message(order.kind(), &order.words()).unwrap()).collect()
+    }
+
+    /// Whether the test's cards are to carry it. This says it again, word by word, and doesn't ask `Early`.
+    fn goes(order: &Order) -> bool {
+        ![1, 2, 3, 17].contains(&order.kind()) && 8 + 4 * order.words().len() <= MOST
+    }
+
+    /// What a mover does with the engine's orders and with what the cards bring: its result, the orders it carried out,
+    /// its answers, what it sent, and what happened.
+    #[allow(clippy::type_complexity)]
+    fn with_cards(
+        engine: &[Order],
+        coming: Vec<(usize, Vec<u8>)>,
+        sends: bool,
+        there: bool,
+        late: usize,
+        fails_at: Option<usize>,
+    ) -> (Result<()>, Vec<Order>, Vec<Answer>, Vec<Vec<u8>>, Vec<&'static str>) {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let cards = Cards {
+            early: Early { sends, most: MOST },
+            sent: RefCell::default(),
+            coming: RefCell::new(coming.into()),
+            late,
+            looks: Cell::new(0),
+            log: log.clone(),
+        };
+        let mut mover = WithCards { fake: Fake { fails_at, ..Fake::default() }, cards };
+        let mut said = Answers(Vec::new(), log.clone());
+        let orders = bytes(engine).concat();
+        let mut from = Engine { orders: &orders, left: 0, there, log: log.clone() };
+        let done = serve(&mut from, &mut said, &mut mover);
+        let log = log.borrow().clone();
+        (done, mover.fake.got, answers(&said.0), mover.cards.sent.into_inner(), log)
+    }
+
+    #[test]
+    fn rank_0_sends_each_order_on_that_all_get_and_that_fits() {
+        let mut orders = one_of_each();
+        orders.insert(4, Order::Ahead { slot: 0, from: 0, tokens: vec![5; 2000] });
+        let (done, got, said, sent, log) = with_cards(&orders, vec![], true, true, 0, None);
+        assert_eq!((done, &got), (Ok(()), &orders));
+        assert_eq!(said, vec![Answer::Done; orders.len()]);
+        let due: Vec<Order> = orders.iter().filter(|order| goes(order)).cloned().collect();
+        assert!(due.len() > 15 && due.len() < orders.len());
+        assert_eq!(sent, bytes(&due));
+        // The others can begin before rank 0 does.
+        assert!(log.windows(2).all(|two| two[0] != "sent" || two[1] == "obeyed"));
+        assert!(!log.contains(&"gone out"));
+    }
+
+    #[test]
+    fn rank_0_ends_only_after_its_last_order_has_gone_out() {
+        let (done, _, said, _, log) = with_cards(&[Order::Warm, Order::Stop], vec![], true, true, 0, Some(1));
+        assert_eq!(done, Err(Error::new("the GPU is broken")));
+        assert_eq!(said, [Answer::Failed("the GPU is broken".into())]);
+        // Its own engine hears of it first, as a rank that is gone would take seconds.
+        assert_eq!(log, ["read", "sent", "obeyed", "answered", "gone out"]);
+    }
+
+    #[test]
+    fn the_first_copy_is_carried_out_and_the_other_one_is_there_before_the_answer() {
+        let orders = one_of_each();
+        let coming: Vec<_> = bytes(&orders).into_iter().enumerate().filter(|&(at, _)| goes(&orders[at])).collect();
+        for (there, late) in [(false, 0), (false, 40), (true, 0), (true, 40), (true, 100), (true, 1000)] {
+            let (done, got, said, sent, log) = with_cards(&orders, coming.clone(), false, there, late, None);
+            assert_eq!((done, &got), (Ok(()), &orders));
+            assert_eq!(said, vec![Answer::Done; orders.len()]);
+            assert!(sent.is_empty());
+            let (mut reads, mut hears, mut obeyed, mut firsts) = (0, 0, 0, 0);
+            for what in log {
+                match what {
+                    "read" => reads += 1,
+                    "heard" => hears += 1,
+                    "obeyed" => {
+                        firsts += usize::from(reads == obeyed);
+                        obeyed += 1;
+                    }
+                    _ => {
+                        assert_eq!((reads, obeyed), (obeyed, reads));
+                        assert_eq!(hears, orders[..obeyed].iter().filter(|order| goes(order)).count());
+                    }
+                }
+            }
+            // The cards were looked at 64 times before the pipe was.
+            assert_eq!(firsts, if there && late > 64 { 0 } else { coming.len() });
+        }
+    }
+
+    #[test]
+    fn two_copies_that_differ_end_it() {
+        let orders = [Order::Warm, Order::Reset { slots: vec![3] }, Order::Stop];
+        let other = Order::Reset { slots: vec![4] };
+        for (there, late, carried_out) in [(false, 0, 2), (true, 100, 1)] {
+            let two = [other.clone(), Order::Warm];
+            for wrong in [bytes(&two[..1]).concat(), bytes(&two).concat(), vec![4, 0, 0]] {
+                let coming = vec![(0, bytes(&orders[..1]).concat()), (1, wrong)];
+                let (done, got, said, _, _) = with_cards(&orders, coming, false, there, late, None);
+                assert!(done.is_err());
+                assert!(got.len() <= carried_out);
+                assert!(matches!(said[..], [Answer::Done, Answer::Failed(_)]), "{said:?}");
+            }
+        }
+        // Nothing that the engine may keep to itself comes over the cards.
+        let map = [Order::Map { slabs: vec![1] }];
+        let (done, got, ..) = with_cards(&map, vec![(0, bytes(&map).concat())], false, false, 0, None);
+        assert!(done.is_err() && got.is_empty());
+    }
+
+    #[test]
+    fn an_early_order_is_only_answered_if_the_engine_gives_it_too() {
+        let early = vec![(0, bytes(&[Order::Warm]).concat())];
+        let (done, got, said, _, _) = with_cards(&[], early, false, false, 0, None);
+        assert_eq!((done.is_err(), got.len()), (true, 1));
+        assert!(matches!(said[..], [Answer::Failed(_)]));
+        // If it fails, that is the reason, and it is said after the engine's order.
+        let orders = [Order::Warm, Order::Stop];
+        let first = vec![(0, bytes(&orders[..1]).concat())];
+        let (done, _, said, _, log) = with_cards(&orders, first, false, false, 0, Some(1));
+        assert_eq!(done, Err(Error::new("the GPU is broken")));
+        assert_eq!(said, [Answer::Failed("the GPU is broken".into())]);
+        assert_eq!(log, ["heard", "obeyed", "read", "answered", "gone out"]);
     }
 }

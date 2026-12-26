@@ -531,6 +531,10 @@ impl Obey for Examined {
     fn meet(&mut self, order: cards::Order) -> Result<cards::Answer> {
         self.mover.meet(order)
     }
+
+    fn ring(&self) -> Option<&dyn Ring> {
+        self.mover.ring()
+    }
 }
 
 /// A mover with a ring and no weights.
@@ -561,10 +565,14 @@ impl Obey for Bare {
             None => Err(Error::new(format!("order {} comes before the one to load", order.kind()))),
         }
     }
+
+    fn ring(&self) -> Option<&dyn Ring> {
+        self.0.as_ref().map(|exam| &*exam.ring as &dyn Ring)
+    }
 }
 
 fn serve() -> Result<()> {
-    let (mut orders, mut answers) = (std::io::stdin().lock(), pipe::answers()?);
+    let (mut orders, mut answers) = (pipe::orders()?, pipe::answers()?);
     if std::env::args().nth(1).is_some_and(|how| how == "bare") {
         return pipe::serve(&mut orders, &mut answers, &mut Bare(None));
     }
