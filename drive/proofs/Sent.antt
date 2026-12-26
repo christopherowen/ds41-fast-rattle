@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Sent {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use All_widened, Fits, Widens
 from Rattle.begin.specs.Runs use
     All_sent, Asks_well, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
@@ -12,6 +12,7 @@ from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Cuts use word
 from Rattle.drive.specs.Sent use
     Comes_flown, Flies, Flown, Runs_of, Sends, Sends_next, Shaped, Works_on, ends, prompt_at, writes
+from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use Comes, Doing, request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.specs use all_parts as all_places
@@ -62,14 +63,14 @@ either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
 either true = inl refl
 either false = inr refl
 
-has-front : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
+pub has-front : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
 has-front _ [] _ there = absurd (grind only there)
 has-front at (first ∷ more) rest there = elim (either (eqb first at)) [
       | inl same ↦ ap (λ test. test || has at (more ++ rest)) same
       | inr differs ↦ ap (λ test. test || has at (more ++ rest)) differs ∙ has-front at more rest (grind only (there, differs))
     ]
 
-has-back : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
+pub has-back : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
 has-back _ [] _ there = there
 has-back at (first ∷ more) rest there =
     ap (λ test. eqb first at || test) (has-back at more rest there) ∙ grind only (either (eqb first at))
@@ -157,7 +158,7 @@ mod _ (engine : Engine) (rows : List Part) where
 
 -- ## The parts of a turn
 
-part-at : (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+pub part-at : (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
     → (at < length parts) × (get_or parts at nobody ≡ part)
 part-at [] _ _ never = absurd (grind only never)
 part-at (_ ∷ _) zero _ found = (omega, grind only found)
@@ -177,7 +178,7 @@ shape-at _ (_ ∷ _) (_ ∷ _) zero shaped _ = (shaped.0, shaped.1)
 shape-at engine (_ ∷ rows) (_ ∷ shapes) (suc at) shaped below = shape-at engine rows shapes at shaped.2 (omega only below)
 
 -- What a request asked for says where its own prompt ends, but in a pass of kind 2.
-asked-prompt : (engine : Engine) (lines : List Line) (kind : ℕ) (rows : List Part) (at : ℕ) (one : Asked) (job : Job)
+pub asked-prompt : (engine : Engine) (lines : List Line) (kind : ℕ) (rows : List Part) (at : ℕ) (one : Asked) (job : Job)
     → at < length rows → asked_at engine lines kind rows at ≡ Some one → job_of (get_or rows at nobody).slot engine ≡ Some job
     → one.prompt ≡ cond (eqb kind 2) 0 job.prompt
 asked-prompt engine lines kind rows at one job below is is_job =
@@ -188,12 +189,6 @@ asked-prompt engine lines kind rows at one job below is is_job =
     on : (line : Option Line) → line_of job.id lines ≡ line → one.prompt ≡ cond (eqb kind 2) 0 job.prompt
     on None no_line = absurd (grind only (is, is-part rows at below, is_job, no_line))
     on (Some line) its = grind only (is, is-part rows at below, is_job, its)
-
--- Nothing that this says is about a slot or a text of a length that doesn't fit.
-abbrev pub Small : Engine → List Part → Type 0
-Small engine parts =
-    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
-    → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32)
 
 mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
     (small : Small engine parts) (flies : Flies engine parts flight shapes) where

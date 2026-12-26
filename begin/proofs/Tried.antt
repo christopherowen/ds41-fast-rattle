@@ -1,31 +1,34 @@
 -- Both models agree after a turn with branches too. `stage` has branches between a `Fork` and its `Join`, and `World` doesn't
 -- know them: their slots are empty before and after, and a branch that wins is as if its tokens had been the part's drafts.
--- Start at `lost-agrees` and `won-agrees`.
+-- Start at `lost-turn` and `won-turn`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Tried ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.types use Branch as Branch_ran
 from Rattle.begin.crate.proofs.Agrees use Others, agrees-put, resets-agree, used-agrees
 from Rattle.begin.crate.proofs.Lists use beyond, both, either, long-set, set-beside, set-here, which
 from Rattle.begin.crate.proofs.Orders use at-other, at-same
 from Rattle.begin.crate.proofs.Runs use
-    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, may-run, no-rows, nothing-more, one-agrees, plain, taken
+    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, may-run, no-rows,
+    nothing-more, one-agrees, plain, taken
 from Rattle.begin.crate.proofs.Turns use cut-agrees, long-take, or-false, runs-beside, runs-here, turn-passes
 from Rattle.begin.specs.Agrees use Agrees, Distinct, Same_place, Same_point
 from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, resets
 from Rattle.begin.specs.Runs use
-    All_idle, All_sent, Sent, Settles, Shortens, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of, prompt_in,
-    rows-held, runs_with, slots_in, taken_over, texts_of, turned
+    All_idle, All_sent, Sent, Settles, Shortens, Stays, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of,
+    prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.resume.types use Piece
-from Rattle.serve.specs use Passed, Planned, held_by, job_of, nothing, text_of
+from Rattle.serve.specs use Passed, Planned, on_branch, held_by, job_of, nothing, text_of
 from Rattle.serve.types use Answer, Engine, Part
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes, fresh, give, goes_well, has_all, have_run, is_branch, in_fork, is_half, is_in, is_some, is_whole, join_known,
-    known_of, leaves_out, lesser, may_run, length_of, once, part_known, part_one, part_takes, point_of, prompt_of, put, reset, rows_at, rows_in, rows_of, routed_by, run, split, split_one,
-    unless, used, win
+    begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes, fresh, give,
+    goes_well, has_all, have_run, is_branch, in_fork, is_half, is_in, is_some, is_whole, join_known, known_of, leaves_out,
+    lesser, may_run, length_of, once, part_known, part_one, part_takes, point_of, prompt_of, put, reset, rows_at, rows_in,
+    rows_of, routed_by, run, split, split_one, unless, used, win
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -871,10 +874,40 @@ runs-too _ agrees = record {
   };
 }
 
+abbrev Place_so : Engine → World → Part → Type 0
+Place_so after world part = 0 < held_by part.slot after
+    → world.places part.slot ≡ Place.Has (take (held_by part.slot after) (text_of part.slot after))
+
+abbrev Ready_so : (before after : Engine) → World → Part → Type 0
+Ready_so before after world part = (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt
+    → job.prompt ≤ held_by part.slot after → world.ready part.slot ≡ true
+
+-- `Passes` doesn't say anything of drafts.
+as-branch : {part : Part} {alone : List Bool} {before after : Engine} {world world' : World} (chosen : Option Branch_ran)
+    → Passes [ part ] alone before after world world' → Passes [ on_branch chosen part ] alone before after world world'
+as-branch {part} {alone} {before} {after} {world} {world'} chosen passes = record {
+  rest = λ slot beside. passes.rest slot (λ at one found same.
+      beside 0 its refl (same ∙ sym (ap (λ (part : Part). part.slot) (only-part part at one found))));
+  place = λ at one found. subst (Place_so after world') (only-part its at one found) (passes.place 0 part refl);
+  ran = λ at one found. at_ran at one found;
+  closed = λ at one found. subst (λ (part : Part). world'.opens part.slot ≡ false) (only-part its at one found) (passes.closed 0 part refl);
+  ready = λ at one found. subst (Ready_so before after world') (only-part its at one found) (passes.ready 0 part refl);
+  same = passes.same;
+}
+  where
+    its : Part
+    its = on_branch chosen part
+    at_ran : (at : ℕ) (one : Part) → get_elem? [ its ] at ≡ Some one
+        → (piece : Piece) × (world'.runs one.slot ≡ piece ∷ world.runs one.slot)
+          × ((job : _) → job_of one.slot before ≡ Some job → Was (get_or alone at false) job.prompt (world.places one.slot) one piece)
+    at_ran zero one found = subst (λ (one : Part). (piece : Piece) × (world'.runs one.slot ≡ piece ∷ world.runs one.slot)
+          × ((job : _) → job_of one.slot before ≡ Some job → Was (get_or alone 0 false) job.prompt (world.places one.slot) one piece))
+        (only-part its 0 one found) (passes.ran 0 part refl)
+    at_ran (suc _) _ never = absurd (grind only never)
+
 mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} {stage last : Stage} {own : Rows} {rows : List Rows}
-    {branches : List Branch} {asked : List Asked} (agrees : Agrees world stage) {keep : Bool}
-    {given : List (List (Option ℕ))} {answers : List Answer} (planned : Planned before [ part ])
-    (passed : Passed keep [ part ] given answers before after) (tries : Tries stage last own rows branches asked)
+    {branches : List Branch} {asked : List Asked} (agrees : Agrees world stage) (planned : Planned before [ part ])
+    (tries : Tries stage last own rows branches asked)
     (idle : All_idle before branches) (its_slot : own.slot ≡ part.slot) (its_from : own.from ≤ part.from) where
   has_run : Has_run stage last own rows branches
   has_run = tried-ran {stage = stage} {forked = tries.forked} {ready = tries.ready} {last = last} {base = tries.base}
@@ -893,10 +926,14 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
   inside = (planned.each 0 part refl).fits
 
   -- No branch has won. The `Shorten` says how many drafts stay.
-  pub lost-turn : (one : Asked) (kept : ℕ) {cuts : List Cut} {joined ends : Stage} → Sent before part one own
-      → give (Order.Join own.slot none kept) last ≡ some joined → Settles after [ part ] cuts → Shortens cuts joined ends
-      → (world' : World) × Passes [ part ] alone before after world world' × Agrees world' ends
-  lost-turn one kept {cuts} {joined} {ends} its joins settles shortens =
+  --
+  -- `chosen` is a branch that the text went on with, although it doesn't win: its rows had numbers that aren't any. Then the
+  -- request has ended, and nothing stays.
+  pub lost-turn : (one : Asked) (kept : ℕ) (chosen : Option Branch_ran) {cuts : List Cut} {joined ends : Stage}
+      → Sent before part one own → Stays before after part → give (Order.Join own.slot none kept) last ≡ some joined
+      → Settles after [ part ] cuts → Shortens cuts joined ends
+      → (world' : World) × Passes [ on_branch chosen part ] alone before after world world' × Agrees world' ends
+  lost-turn one kept chosen {cuts} {joined} {ends} its stays joins settles shortens =
       let sent : All_sent before [ part ] [ one ] [ own ] = record {
           apart = refl;
           each_part = λ at other found.
@@ -911,20 +948,20 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
           agrees has_run {texts = texts_of before} one kept {joined = joined} joins far in
       let world' : World = turned before [ part ] [ one ] [ own ] cuts without_them in
       (world',
-        passes-beside {branches = branches} {world = world}
+        as-branch chosen (passes-beside {branches = branches} {world = world}
           (turn-passes {before = before} {after = after} {parts = [ part ]} {asked = [ one ]} {rows = [ own ]} {cuts = cuts}
-            alone without_them planned passed sent settles) idle part_beside,
+            alone without_them planned (λ at other found. subst (Stays before after) (only-part part at other found) stays) sent
+            settles) idle part_beside),
         cut-agrees {before = before} {after = after} {parts = [ part ]} {asked = [ one ]} {rows = [ own ]} {cuts = cuts}
           without_them {middle = joined} {last = ends} sent settles first shortens)
 
-  abbrev tokens : List ℕ
-  tokens = (get_or answers 0 nothing).tokens
-
   -- A branch has won. Its tokens are the drafts of `part` from there on, and `Join` says how many of them stay.
-  pub won-turn : (winner kept : ℕ) {joined : Stage} → Wins part tokens rows winner kept
+  pub won-turn : (winner kept : ℕ) {joined : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
+      → Passed keep [ part ] given answers before after → Wins part (get_or answers 0 nothing).tokens rows winner kept
       → give (Order.Join own.slot (some winner) kept) last ≡ some joined
       → (world' : World) × Passes [ part ] alone before after world world' × Agrees world' joined
-  won-turn winner kept {joined} wins joins =
+  won-turn winner kept {joined} {answers = answers} passed wins joins =
+      let tokens : List ℕ = (get_or answers 0 nothing).tokens in
       let some_kept = won-some {world = world} {stage = stage} {last = last} {own = own} {rows = rows} {branches = branches}
           agrees has_run winner kept joins in
       let took = passed.took 0 part refl in

@@ -10,11 +10,12 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
+ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.gallery.specs use Ordered };
-ghost { from Rattle.orders.types use Order };
+ghost { from Rattle.orders.types use Cut, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right };
 ghost { from Rattle.drive.specs.Follows use Follows };
@@ -26,6 +27,7 @@ ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use Bool };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌≢◌ };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -946,6 +948,14 @@ impl Books {
                 × Asks engine.now self.lines span.now.kind parts.now which.now own
                 × (run own (work_of self.others.copies engine.now span.now (picked parts.now which.now)) stage ≡ Some sent.1)
         }
+        ensures tries {
+            (sent : _) → result ≡ Some sent → forks.now ≢ []
+            → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how (own ++ alike own forks.now) words)
+                × Asks engine.now self.lines span.now.kind parts.now which.now own
+                × (run (own ++ alike own forks.now)
+                    (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) stage
+                  ≡ Some sent.1)
+        }
     {
         let mut books = self;
         if !books.album.are_whole(&shown, parts, which) {
@@ -1045,6 +1055,12 @@ impl Books {
         ensures joined {
             (part : _) → forks.now ≢ [] → parts.now ≡ [ part ]
             → (later : List Order) × (self.new.orders ≡ self.old.orders ++ (join_of part.slot won ∷ later))
+        }
+        ensures won { won ≢ None → self.new.orders ≡ self.old.orders ++ joins forks.now parts.now won }
+        ensures lost {
+            won ≡ None
+            → (cuts : List Cut) × (self.new.orders ≡ self.old.orders ++ (joins forks.now parts.now None ++ cut_by cuts))
+                × Keeps_right engine.now parts.now cuts
         }
     {
         if forks.len() > 0 && let [part] = parts {

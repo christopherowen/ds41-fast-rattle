@@ -501,3 +501,21 @@ return masked.len() <= 1 };
     let span = Span { kind: forward.kind, from, to: LAYERS };
 =>
     let span = Span { kind: forward.kind, from, to: if forward.kind == PROMPT && from == 0 { 20 } else { LAYERS } };
+----
+        if let None = won {
+            let slots = shortened(engine, parts, wrote);
+=>
+        if won.is_none() && forks.len() == 0 {
+            let slots = shortened(engine, parts, wrote);
+----
+        let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, true, us);
+=>
+        let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, false, us);
+----
+        return say(books, Doing::Tries(run, flight, forks), stage, shown, order);
+=>
+        return say(books, Doing::Turn(run, flight, 0), stage, shown, order);
+----
+    let span = Span { kind: forward.kind, from: 0, to: LAYERS };
+=>
+    let span = Span { kind: forward.kind, from: 0, to: LAYERS - 20 };

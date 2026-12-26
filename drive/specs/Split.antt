@@ -1,0 +1,96 @@
+-- A turn with branches. `begin.proofs.Tried` says what the mover has after it, if the driver does what is said here. Start at
+-- `Sends_tries` and `Splits`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.accept.specs.Along use given_on
+from Rattle.accept.types use Branch
+from Rattle.begin.specs.Runs use Settles, Wins
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Branches use alike, join_of, said_of
+from Rattle.drive.types use Comes, Doing, request-Line as Line
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.lead.specs use fork_rows, picked, with_forks, work_of
+from Rattle.orders.specs use kind
+from Rattle.orders.types use Asked, Cut, How, Order
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use Passed, Planned, held_by, on_branch
+from Rattle.serve.types use Answer, Engine, Fork, Part, Won
+from Rattle.stage.specs use run
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use None, Some, ⊤
+from native.List use get_elem?, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- The order for the pass that is next, with these branches behind its own parts. `stage` takes it.
+abbrev pub Sends_tries : Engine → Flight → List Fork → (before after : Stage) → Order → Type 0
+Sends_tries engine flight forks before after order =
+    (forward : Forward) × (how : How) × (own : List Asked) × (words : List ℕ) × (lines : List Line) × (copies : List Copied)
+    × (get_elem? flight.forwards flight.at ≡ Some forward) × (order ≡ Order.Run how (own ++ alike own forks) words)
+    × Asks engine lines forward.kind flight.parts forward.parts own
+    × (run (own ++ alike own forks)
+        (with_forks (work_of copies engine (record { kind = forward.kind; from = 0; to = 40 }) (picked flight.parts forward.parts))
+          forks) before
+      ≡ some after)
+
+-- A turn gets branches by the order that waits now, and that one says the same of them. No turn without branches has such an
+-- order before it.
+abbrev pub Splits : Doing → (held : Option Order) → Type 0
+Splits (Doing.Tries run _ forks) held =
+    (part : Part) × (run.step.pass.parts ≡ [ part ]) × (forks ≢ [])
+    × (held ≡ Some (Order.Fork part.slot part.from (said_of forks)))
+Splits (Doing.Turn _ _ _) held = (order : Order) → held ≡ Some order → kind order ≢ kind (Order.Fork 0 0 [])
+Splits (Doing.Rests _) _ = ⊤
+Splits (Doing.Layers _ _) _ = ⊤
+Splits (Doing.Asks _ _ _ _ _) _ = ⊤
+
+abbrev pub Comes_split : Comes → Type 0
+Comes_split (Comes.Say after) = Splits after.doing after.held
+Comes_split (Comes.Pass _ _) = ⊤
+Comes_split (Comes.Rest _) = ⊤
+Comes_split (Comes.Fault _) = ⊤
+
+-- A `Join` ends the branches, if there are some.
+abbrev pub joins : List Fork → List Part → Option Won → List Order
+joins [] _ _ = []
+joins (_ ∷ _) [] _ = []
+joins (_ ∷ _) (part ∷ []) won = [ join_of part.slot won ]
+joins (_ ∷ _) (_ ∷ _ ∷ _) _ = []
+
+abbrev pub cut_by : List Cut → List Order
+cut_by [] = []
+cut_by (cut ∷ rest) = [ Order.Shorten (cut ∷ rest) ]
+
+-- No cut is for a slot that isn't there, or as long as nothing can be.
+abbrev pub Small : Engine → List Part → Type 0
+Small engine parts =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32)
+
+-- A slot that has any rows after the turn has those of its part, and of so many drafts.
+abbrev pub Within : (after : Engine) → List Part → Type 0
+Within after parts =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < held_by part.slot after
+    → (part.from + length part.tokens ≤ held_by part.slot after)
+      × (held_by part.slot after ≤ part.from + length part.tokens + length part.drafts)
+
+-- These cuts keep what the requests have after the turn.
+abbrev pub Keeps_right : (after : Engine) → List Part → List Cut → Type 0
+Keeps_right after parts cuts =
+    (before : Engine) → Planned before parts → Within after parts → Small after parts → Settles after parts cuts
+
+-- ## The end of the turn
+
+-- What the driver's `Join` says is so: the row of the branch that it names, and how many of its tokens stay. If it names none,
+-- the drafts of the part itself were looked at, or the request has ended because of numbers that weren't any.
+abbrev pub Ends_so : (before after : Engine) → Part → List Fork → (given : List (Option ℕ)) → Answer → Option Branch → Option Won
+    → Type 0
+Ends_so before after part _ given answer _ None =
+    Passed true [ part ] [ given ] [ answer ] before after ⊎ (held_by part.slot after ≡ 0)
+Ends_so before after part forks given answer went_on (Some won) =
+    Planned before [ on_branch went_on part ]
+    × Passed true [ on_branch went_on part ] [ given_on went_on given ] [ answer ] before after
+    × Wins (on_branch went_on part) answer.tokens (fork_rows forks) won.slot won.kept

@@ -236,8 +236,20 @@ The driver is proved to do both:
   have `All_sent`, and that only a pass that gives tokens ends a prompt. Masks may go out between them.
 
 The piece of a chunk that stops between two layers leaves both in agreement too, and what is remembered of the slots stays so
-(`piece-agrees`). Not proved yet: the same for passes with branches. The theorems aren't joined to one about the whole time that
-the engine runs either: that would need the `World` as a part of `Drive`.
+(`piece-agrees`).
+
+A turn with [branches](drafts.md#a-pass-with-a-branch) has a `Fork` before its pass and a `Join` behind it. `begin/proofs/Tried.antt`
+shows that these leave both in agreement too, and that nobody misses what was in the branches' slots:
+
+- `won-turn`: a branch wins. The slot then has the state after as many tokens as the `Join` says, and these are the request's.
+- `lost-turn`: none does. It is as if the part had run alone, and the `Shorten` says how many of its own drafts stay.
+
+What these need, the driver does (`drive/proofs/Split.antt`). `turn-split`: the `Fork` and the `Run` have the same branches, in
+slots that nobody has, and the only part of the plan. `turn-ends`: the `Join` names the branch that the request's tokens came
+from, with the right count. If the rows of that branch had numbers that aren't any, it names none, and the request has ended.
+
+Not proved: these theorems aren't joined to one about the whole time that the engine runs. That would need the `World` as a part
+of `Drive`.
 
 | Choice | From | Orders before the first pass |
 | :--- | :--- | :--- |

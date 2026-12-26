@@ -13,6 +13,7 @@ ghost { from Rattle.begin.specs use Fits };
 ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
+ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next };
@@ -498,6 +499,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
     ensures flown { (world : _) → Fits books.pasts run.step.pass.engine world → Comes_flown result }
+    ensures splits { Comes_split result }
 {
     let rows = books.pasts.rows(run.engine(), run.parts());
     let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
@@ -526,6 +528,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     requires tried { Tried doing }
     ensures kept { Kept stage shown result }
     ensures no_pass { (after : _) (pass : _) → result ≡ Comes.Pass after pass → ⊥ }
+    ensures holds { (after : _) → result ≡ Comes.Say after → after.held ≡ Some order }
     ensures works { Works_on doing result }
     ensures all { Still_wait (order ∷ books.orders) result }
     ensures means { Means result }
@@ -619,6 +622,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
         (after : _) (order : _) → result ≡ Comes.Pass after order → Sends_next run.step.pass.engine flight stage after.stage order
     }
     ensures works { Works_on (Doing.Turn run flight us) result }
+    ensures splits { Comes_split result }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,
@@ -656,6 +660,11 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
+    ensures sends {
+        (after : _) (order : _) → result ≡ Comes.Pass after order → forks ≢ []
+        → Sends_tries run.step.pass.engine flight forks stage after.stage order
+    }
+    ensures works { Works_on (Doing.Tries run flight forks) result }
 {
     let Some(forward) = flight.forward() else {
         return Comes::Fault(Fault::Stall);

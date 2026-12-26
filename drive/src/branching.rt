@@ -8,7 +8,10 @@ ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_in, said_of, winner_of };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.drive.specs.Follows use Follows };
-ghost { from Rattle.serve.specs.Forks use Forked };
+ghost { from Rattle.accept.specs.Along use given_on };
+ghost { from Rattle.serve.specs use Passed, job_of, on_branch, text_of };
+ghost { from Rattle.serve.specs.Forks use Forked, branches_of, chosen };
+ghost { from std.Bool use true };
 ghost { from Rattle.serve.types use Answer };
 
 use crate::books::number;
@@ -130,6 +133,12 @@ pub fn take(
         (part : _) (own : _) → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ]
         → (answer : Answer) × (result.1 ≡ [ answer ])
             × (result.2 ≡ winner_of run.step.pass.engine part forks.now own forked.now answer.reason answer.tokens)
+    }
+    ensures took {
+        (part : _) (own : _) → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ]
+        → let engine = run.step.pass.engine in
+          let won = chosen (job_of part.slot engine) part (text_of part.slot engine) own (branches_of 0 forks.now forked.now) in
+          Passed true [ on_branch won part ] [ given_on won own ] result.1 engine result.0.inner.engine
     }
 {
     if forks.len() > 0 && let [own] = given {

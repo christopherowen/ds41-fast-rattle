@@ -12,14 +12,14 @@ from Rattle.begin.specs use Fits
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
-    All_sent, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Takes_runs, With_masks,
-    all_asked, all_parts, all_ran, all_stopped, cut_once, ends_prompt, is_cut, long, one_cut, one_ran, piece_of, place_after,
-    place_cut, prompt_in, ran, ready_cut, rows-held, runs_with, shorter, texts_of, turned
+    All_sent, All_stay, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Stays,
+    Takes_runs, With_masks, all_asked, all_parts, all_ran, all_stopped, cut_once, ends_prompt, is_cut, long, one_cut,
+    one_ran, piece_of, place_after, place_cut, prompt_in, ran, ready_cut, rows-held, runs_with, shorter, texts_of, turned
 from Rattle.begin.types use Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
 from Rattle.resume.types use Piece
-from Rattle.serve.specs use Passed, Planned, Took, held_by, job_of, nothing, text_of, tokens_of
+from Rattle.serve.specs use IsPart, Passed, Planned, Took, held_by, job_of, nothing, text_of, tokens_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
@@ -252,9 +252,50 @@ answers-so _ _ _ _ true = (refl, omega, λ _. refl)
 answers-so stop left drafts given false =
     let (same, few) = drafts-kept stop left drafts given in (same, few, λ never. absurd (grind only never))
 
+-- What the requests get says which rows stay.
+pub passed-stay : {before after : Engine} {parts : List Part} {keep : Bool} {given : List (List (Option ℕ))}
+    {answers : List Answer} → Planned before parts → Passed keep parts given answers before after → All_stay before after parts
+passed-stay {before} {after} {keep = keep} {given = given} {answers = answers} planned passed at part found =
+    record {
+      least = λ some_held. let count = holds some_held in omega only count;
+      most = λ some_held. let count = holds some_held in omega only (count, few);
+      text = λ some_held.
+        rows-stay text part.drafts answer.tokens far (held_by part.slot after) plan.fits plan.drafts same
+            (λ more. none_more (grind only more)) few (holds some_held)
+          ∙ ap (take (held_by part.slot after)) (sym took.text);
+    }
+  where
+    text : List ℕ
+    text = text_of part.slot before
+    answer : Answer
+    answer = get_or answers at nothing
+    far : ℕ
+    far = part.from + length part.tokens
+    plan : IsPart before part
+    plan = planned.each at part found
+    took : Took keep part (get_or given at []) answer before after
+    took = passed.took at part found
+    answers_are : Answers part.drafts (ltb far (length text)) answer.tokens
+    answers_are = subst (Answers part.drafts (ltb far (length text))) (sym took.tokens)
+        (answers-so took.one.stop (took.one.end - length text) part.drafts (get_or given at []) (ltb far (length text)))
+    same : take (length answer.tokens - 1) part.drafts ≡ take (length answer.tokens - 1) answer.tokens
+    same = answers_are.0
+    few : length answer.tokens ≤ suc (length part.drafts)
+    few = answers_are.1
+    none_more : ltb far (length text) ≡ true → answer.tokens ≡ []
+    none_more = answers_are.2
+    holds : 0 < held_by part.slot after → held_by part.slot after ≡ far + (length answer.tokens - 1)
+    holds = rows-held took
+
+-- A slot that has none now.
+pub none-stays : {before after : Engine} (part : Part) → held_by part.slot after ≡ 0 → Stays before after part
+none-stays _ empty = record {
+  least = λ held. absurd (omega only (held, empty)); most = λ held. absurd (omega only (held, empty));
+  text = λ held. absurd (omega only (held, empty));
+}
+
 mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} {cuts : List Cut} (world : World)
-    {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer} (planned : Planned before parts)
-    (passed : Passed keep parts given answers before after) (sent : All_sent before parts asked rows)
+    (planned : Planned before parts) (stays : All_stay before after parts) (sent : All_sent before parts asked rows)
     (settles : Settles after parts cuts) {at : ℕ} {part : Part} (found : get_elem? parts at ≡ Some part) where
   abbrev ran_so : World
   ran_so = all_ran (texts_of before) asked rows world
@@ -262,17 +303,11 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
   abbrev text : List ℕ
   text = text_of part.slot before
 
-  abbrev answer : Answer
-  answer = get_or answers at nothing
-
   abbrev far : ℕ
   far = part.from + length part.tokens
 
   abbrev held : ℕ
   held = held_by part.slot after
-
-  took : Took keep part (get_or given at []) answer before after
-  took = passed.took at part found
 
   abbrev row : Rows
   row = (sent.each_part at part found).2
@@ -306,18 +341,8 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
           (ends_prompt one row)) its.slot here in
       record { place_is = moved.place_is ∙ place; opens_is = moved.opens_is; ready_is = moved.ready_is; }
 
-  answers_are : Answers part.drafts (ltb far (length text)) answer.tokens
-  answers_are = subst (Answers part.drafts (ltb far (length text))) (sym took.tokens)
-      (answers-so took.one.stop (took.one.end - length text) part.drafts (get_or given at []) (ltb far (length text)))
-
-  holds : 0 < held → held ≡ far + (length answer.tokens - 1)
-  holds = rows-held took
-
-  stay : 0 < held → take held (take far text ++ part.drafts) ≡ take held (text_of part.slot after)
-  stay some_held =
-      rows-stay text part.drafts answer.tokens far held inside (planned.each at part found).drafts answers_are.0
-          (λ more. answers_are.2 (grind only more)) answers_are.1 (holds some_held)
-        ∙ ap (take held) (sym took.text)
+  its_rows : Stays before after part
+  its_rows = stays at part found
 
   long_all : length (take far text ++ part.drafts) ≡ far + length part.drafts
   long_all = long-append (take far text) part.drafts ∙ ap (◌+ length part.drafts) (long-take far text inside)
@@ -333,17 +358,16 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
       let bare : length row.drafts ≡ 0 = drafts_same ∙ none in
       record {
         place = λ some_held.
-          let all : length (take far text ++ part.drafts) ≤ held = omega only (long_all, none, holds some_held) in
+          let all : length (take far text ++ part.drafts) ≤ held = omega only (long_all, none, its_rows.least some_held) in
           here.place_is ∙ after_runs.place_is
-            ∙ ap Place.Has (sym (take-long {n = held} (take far text ++ part.drafts) all) ∙ stay some_held);
+            ∙ ap Place.Has (sym (take-long {n = held} (take far text ++ part.drafts) all) ∙ its_rows.text some_held);
         closed = here.opens_is ∙ after_runs.opens_is ∙ ap (ltb 0) bare;
         ready = λ job is_job later reaches.
           let asks = its.prompt job is_job in
-          let count = holds (omega only (later, reaches)) in
-          let few = answers_are.1 in
+          let most = its_rows.most (omega only (later, reaches)) in
           let near : leb one.prompt (row.from + length row.tokens) ≡ true =
             let far_enough : one.prompt ≤ row.from + length row.tokens =
-              omega only (asks, reaches, count, few, none, its.ends) in grind only far_enough in
+              omega only (asks, reaches, most, none, its.ends) in grind only far_enough in
           here.ready_is ∙ after_runs.ready_is ∙ ap (◌&& leb one.prompt (row.from + length row.tokens)) (ap (λ n. eqb n 0) bare)
             ∙ near;
       }
@@ -355,12 +379,12 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
       record {
         place = λ some_held.
           here.place_is ∙ ap (place_cut cut.length) after_runs.place_is
-            ∙ ap Place.Has (ap (λ n. take n (take far text ++ part.drafts)) (right.held some_held) ∙ stay some_held);
+            ∙ ap Place.Has (ap (λ n. take n (take far text ++ part.drafts)) (right.held some_held) ∙ its_rows.text some_held);
         closed = here.opens_is;
         ready = λ job is_job later reaches.
           let some_held : 0 < held = omega only (later, reaches) in
-          let count = holds some_held in
-          let few = answers_are.1 in
+          let least = its_rows.least some_held in
+          let most = its_rows.most some_held in
           let asks = its.prompt job is_job in
           let now : ready_from cut (ran_so.places part.slot) (ran_so.opens part.slot) (ran_so.ready part.slot)
               ≡ ready_from cut ran_place (ltb 0 (length row.drafts)) (ends_prompt one row) =
@@ -376,11 +400,11 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
                 let near : ends_prompt one row ≡ true =
                   let no_drafts : length row.drafts ≡ 0 = drafts_same ∙ none in
                   let far_enough : one.prompt ≤ row.from + length row.tokens =
-                    omega only (asks, reaches, count, few, none, its.ends) in
+                    omega only (asks, reaches, most, none, its.ends) in
                   grind only (no_drafts, far_enough) in
                 let as_long : eqb cut.length (length (take far text ++ part.drafts)) ≡ true =
                   let same_long : cut.length ≡ length (take far text ++ part.drafts) =
-                    omega only (right.held some_held, count, few, none, long_all) in grind only same_long in
+                    omega only (right.held some_held, least, most, none, long_all) in grind only same_long in
                 ap (λ is_open. ready_from cut ran_place is_open (ends_prompt one row)) bare
                   ∙ ap (◌&& eqb cut.length (length (take far text ++ part.drafts))) near ∙ as_long
           ];
@@ -424,10 +448,9 @@ runs-here before world (first ∷ rest) ordered (suc at) part found =
 
 -- What a turn leaves is what `Passes` asks for.
 pub turn-passes : {before after : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} {cuts : List Cut}
-    (alone : List Bool) (world : World) {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
-    → Planned before parts → Passed keep parts given answers before after → All_sent before parts asked rows
+    (alone : List Bool) (world : World) → Planned before parts → All_stay before after parts → All_sent before parts asked rows
     → Settles after parts cuts → Passes parts alone before after world (turned before parts asked rows cuts world)
-turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned passed sent settles = record {
+turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned stays sent settles = record {
   rest = λ slot beside _.
     let first = ran-beside (texts_of before) asked rows world slot (sent.others slot beside) in
     let last = cuts-beside cuts (all_ran (texts_of before) asked rows world) slot (settles.others slot beside) in
@@ -447,7 +470,7 @@ turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned p
   where
     done : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
         → Part_done before after part (shorter cuts (all_ran (texts_of before) asked rows world))
-    done at part found = part-done world planned passed sent settles {at = at} {part = part} found
+    done at part found = part-done world planned stays sent settles {at = at} {part = part} found
 
 -- ## `stage` agrees
 
@@ -601,7 +624,7 @@ turn-agrees {before} {after} {parts} {cuts} runs alone {world} {stage} {middle} 
       runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = middle} taken well agrees in
     (turned before parts asked rows cuts world,
       turn-passes {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} alone world
-        planned passed sent settles,
+        planned (passed-stay planned passed) sent settles,
       cut-agrees {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} world
         {middle = middle} {last = last} sent settles first shortens)
 

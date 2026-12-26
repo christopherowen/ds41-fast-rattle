@@ -4,13 +4,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Cuts {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.begin.specs.Runs use Cuts_part, Not_in, Settles, cut_once, held-within, is_cut
+from Rattle.begin.specs.Runs use Cuts_part, Not_in, Settles, cut_once, is_cut
 from Rattle.drive.specs use has_drafts
 from Rattle.drive.specs.Cuts use all_cuts, cut_for, rows_kept, word
+from Rattle.drive.specs.Split use Small, Within
 from Rattle.orders.types use Cut
-from Rattle.serve.specs use Passed, Planned, held_by
-from Rattle.serve.types use Answer, Engine, Part
-from RattleGenerated.Prelude use Option, Some, cond, leb
+from Rattle.serve.specs use Planned, held_by
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -183,12 +184,9 @@ has-drafts (first ∷ rest) (suc at) part found some_drafts =
     ap (λ test. ltb 0 (length first.drafts) || test) (has-drafts rest at part found some_drafts)
       ∙ always (ltb 0 (length first.drafts))
 
-settles-so : (engine : Engine) (wrote : List Bool) (parts : List Part) {before : Engine} {keep : Bool}
-    {given : List (List (Option ℕ))} {answers : List Answer} → Planned before parts → Passed keep parts given answers before engine
-    → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
-      → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32))
-    → Settles engine parts (cond (has_drafts parts) (all_cuts engine wrote 0 parts) [])
-settles-so engine wrote parts planned passed inside = elim (either (has_drafts parts)) [
+settles-so : (engine : Engine) (wrote : List Bool) (parts : List Part) {before : Engine} → Planned before parts → Within engine parts
+    → Small engine parts → Settles engine parts (cond (has_drafts parts) (all_cuts engine wrote 0 parts) [])
+settles-so engine wrote parts planned within inside = elim (either (has_drafts parts)) [
       | inl some_drafts ↦ subst (λ test. Settles engine parts (cond test (all_cuts engine wrote 0 parts) [])) (sym some_drafts)
           (record {
             apart = cuts-apart engine wrote 0 parts planned.ordered;
@@ -203,7 +201,7 @@ settles-so engine wrote parts planned passed inside = elim (either (has_drafts p
                 right-rows (held_by part.slot engine) part (planned.each at part found).some (inside at part found).1 in
               subst (Cuts_part engine part) (sym its) (record {
                 some_rows = some_rows;
-                held = λ some_held. let (least, most) = held-within (passed.took at part found) some_held in long least most;
+                held = λ some_held. let (least, most) = within at part found some_held in long least most;
               });
             others = λ slot beside. none-beside engine wrote 0 parts slot beside;
           })
@@ -217,7 +215,7 @@ settles-so engine wrote parts planned passed inside = elim (either (has_drafts p
     ]
 
 pub flying-shortened-returns-clause-settles : goal.flying-shortened-returns-clause-settles-goal
-flying-shortened-returns-clause-settles it before keep given answers planned passed inside =
+flying-shortened-returns-clause-settles it before planned within inside =
     let engine = it.args.engine.now in
     let wrote = it.args.wrote.now in
     let parts = it.args.parts.now in
@@ -228,14 +226,14 @@ flying-shortened-returns-clause-settles it before keep given answers planned pas
     let some_so : has_drafts parts ≡ true = grind only (it.some_drafts.ensures.value, it.if-not-some_drafts.is) in
     let is : cond (has_drafts parts) (all_cuts engine wrote 0 parts) [] ≡ it.loop-part.all =
       ap (λ test. cond test (all_cuts engine wrote 0 parts) []) some_so ∙ sym all in
-    subst (Settles engine parts) is (settles-so engine wrote parts planned passed inside)
+    subst (Settles engine parts) is (settles-so engine wrote parts planned within inside)
 
 pub flying-shortened-returns-then-not-some_drafts-clause-settles : goal.flying-shortened-returns-then-not-some_drafts-clause-settles-goal
-flying-shortened-returns-then-not-some_drafts-clause-settles it before keep given answers planned passed inside =
+flying-shortened-returns-then-not-some_drafts-clause-settles it before planned within inside =
     let engine = it.args.engine.now in
     let wrote = it.args.wrote.now in
     let parts = it.args.parts.now in
     let bare : has_drafts parts ≡ false = grind only (it.some_drafts.ensures.value, it.if-not-some_drafts.is) in
     let is : cond (has_drafts parts) (all_cuts engine wrote 0 parts) [] ≡ it.new.result =
       ap (λ test. cond test (all_cuts engine wrote 0 parts) []) bare ∙ sym it.new.ensures.value in
-    subst (Settles engine parts) is (settles-so engine wrote parts planned passed inside)
+    subst (Settles engine parts) is (settles-so engine wrote parts planned within inside)

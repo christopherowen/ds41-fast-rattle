@@ -13,6 +13,7 @@ pub mod Owed
 pub mod Queue
 pub mod Sent
 pub mod Spare
+pub mod Split
 pub mod Turning
 pub mod Wants
 from Rattle.core.specs.Lemmas.Auto use auto

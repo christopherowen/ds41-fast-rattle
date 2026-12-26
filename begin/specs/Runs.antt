@@ -127,6 +127,17 @@ abbrev pub cut_once : List Cut → Bool
 cut_once [] = true
 cut_once (one ∷ rest) = not (is_cut one.slot rest) && cut_once rest
 
+-- Which rows the slot of a part has after the turn, if it has any: those of the part, and of its first drafts.
+pub record Stays (before after : Engine) (part : Part) : Type 0 where
+  pub least : 0 < held_by part.slot after → part.from + length part.tokens ≤ held_by part.slot after
+  pub most : 0 < held_by part.slot after → held_by part.slot after ≤ part.from + length part.tokens + length part.drafts
+  pub text : 0 < held_by part.slot after
+      → take (held_by part.slot after) (take (part.from + length part.tokens) (text_of part.slot before) ++ part.drafts)
+        ≡ take (held_by part.slot after) (text_of part.slot after)
+
+abbrev pub All_stay : (before after : Engine) → List Part → Type 0
+All_stay before after parts = (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Stays before after part
+
 -- What a `Shorten` has to say of a part: which rows its slot has now. If the slot is empty, that doesn't matter.
 pub record Cuts_part (after : Engine) (part : Part) (one : Cut) : Type 0 where
   pub some_rows : 0 < one.rows

@@ -3,8 +3,8 @@
 ghost { from Rattle.drive.specs use Asks, has_drafts, line_of };
 ghost { from Rattle.drive.specs.Cuts use all_cuts, cut_for };
 ghost { from Rattle.drive.specs.Sent use Shaped, ends, prompt_at, writes };
-ghost { from Rattle.begin.specs.Runs use Settles };
-ghost { from Rattle.serve.specs use Passed, Planned, held_by };
+ghost { from Rattle.drive.specs.Split use Keeps_right };
+ghost { from Rattle.serve.specs use held_by };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use false };
 ghost { from std.List use [] };
@@ -166,13 +166,7 @@ fn is_so(wrote: &[bool], at: usize) -> bool
 #[total]
 pub fn shortened(engine: &Engine, parts: &[Part], wrote: &[bool]) -> Vec<Cut>
     ensures is { result ≡ cond (has_drafts parts.now) (all_cuts engine.now wrote.now 0 parts.now) [] }
-    ensures settles {
-        (before : _) (keep : _) (given answers : _) → Planned before parts.now
-        → Passed keep parts.now given answers before engine.now
-        → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part
-          → (part.slot < engine.now.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 32))
-        → Settles engine.now parts.now result
-    }
+    ensures settles { Keeps_right engine.now parts.now result }
 {
     let (mut all, mut at) = (Vec::new(), 0);
     if !some_drafts(parts) {

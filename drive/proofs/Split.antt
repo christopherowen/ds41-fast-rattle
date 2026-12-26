@@ -1,0 +1,475 @@
+-- A turn with branches: what the mover gets for it, and what the driver makes of the answer. Start at `turn-split`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Split {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.accept.specs use find, lacks, last, other, unless as if_not, walked, why
+from Rattle.accept.specs.Along use given_on
+from Rattle.accept.types use Branch, End, Fault, Length, Reason
+from Rattle.admit.specs.Memory use is_parked
+from Rattle.begin.specs.Runs use All_idle, Sent, Tries, held-within, is_among, slots_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Branches use alike, join_of, said_of
+from Rattle.drive.specs.Sent use Flies, Works_on
+from Rattle.drive.specs.Split use Comes_split, Ends_so, Sends_tries, Splits, Within
+from Rattle.drive.types use Comes, Doing
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use distinct, has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of, rows_of_fork, with_forks, work_of
+from Rattle.orders.types use Asked, Branch as Order_branch, How, Order
+from Rattle.serve.specs use Beside, Ends, IsPart, Passed, Planned, Took, held_by, job_of, keeps, on_branch, stop_of, text_of
+from Rattle.serve.specs.Forks use Forked, IsFork, branches_of, chosen, first_token, unless_fault, won_of
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use begin_fork, branches_run, fork_takes, give, is_in, may_run, rows_at, run, unless as stage-unless
+from Rattle.stage.types use Forked as Forked_now, Stage
+from RattleGenerated.Prelude use None, Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, length-append, length-take, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Option use Option as Maybe
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+only-one : {A : Type 0} {all : List A} {one : A} → length all ≡ 1 → get_elem? all 0 ≡ Some one → all ≡ [ one ]
+only-one {all = []} never _ = absurd (omega only never)
+only-one {all = _ ∷ []} _ is = grind only is
+only-one {all = _ ∷ _ ∷ _} never _ = absurd (omega only never)
+
+-- ## What the driver says
+
+-- What waits after `say` is the order that it was given, for the same turn.
+no-fork : {doing : Doing} {order : Order} (comes : Comes) → ((after : _) → comes ≡ Comes.Say after → after.held ≡ Some order)
+    → Works_on doing comes → Splits doing (Some order) → Comes_split comes
+no-fork {doing} {order} (Comes.Say after) holds works splits =
+    subst (λ held. Splits after.doing held) (sym (holds after refl)) (subst (λ doing. Splits doing (Some order)) (sym works) splits)
+no-fork (Comes.Pass _ _) _ _ _ = _
+no-fork (Comes.Rest _) _ _ _ = _
+no-fork (Comes.Fault _) _ _ _ = _
+
+pub depart-returns-then-len-eq1-clause-splits : goal.depart-returns-then-len-eq1-clause-splits-goal
+depart-returns-then-len-eq1-clause-splits it =
+    let part = it.element-value.value in
+    let forks = it.branches-forks.result in
+    let same : it.parts-then-len-gt0.result.now ≡ [ part ] = only-one it.if-len-eq1.is it.element-value.is in
+    let order : it.branch_off-order.result ≡ Order.Fork part.slot part.from (said_of forks) =
+      it.branch_off-order.ensures.value
+        ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value in
+    no-fork it.say.result it.say.ensures.holds it.say.ensures.works (part, sym it.parts-then-len-gt0.ensures.is ∙ same,
+      λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none)), ap Some order)
+
+pub depart-returns-in-Some-clause-splits : goal.depart-returns-in-Some-clause-splits-goal
+depart-returns-in-Some-clause-splits it =
+    no-fork it.say-in-Some.result it.say-in-Some.ensures.holds it.say-in-Some.ensures.works (λ order same.
+      let reads = it.ahead.ensures.reads it.in-Some.field-0 it.in-Some.is in grind only (same, reads))
+
+pub try_out-returns-clause-sends : goal.try_out-returns-clause-sends-goal
+try_out-returns-clause-sends it after order is there = elim it.match-pass.branch [
+      | inl way ↦
+          let sent = way.in-Some-pass.field-0 in
+          let forward = it.in-Some.field-0.now in
+          let engine = it.args.run.step.pass.engine in
+          let books = it.args.books in
+          let (how, own, words, order_is, asks, ran) =
+            it.pass.ensures.tries sent way.in-Some-pass.is (λ none. there (sym it.as_slice-3.ensures.value ∙ none)) in
+          (forward, how, own, words, books.lines, books.others.copies,
+            it.forward-forward.ensures.some it.in-Some.field-0 it.in-Some.is, grind (order_is, way.value-2-is, is), grind (asks),
+            grind (ran, way.value-2-is, is))
+      | inr way ↦ absurd (grind only (way.value-2-is, is))
+    ]
+
+-- ## What it makes of the answer
+
+one-passed : {keep : Bool} {won : Option Branch} {part : Part} {given : List (Option ℕ)} {answer : Answer} {answers : List Answer}
+    {before after : Engine} → answers ≡ [ answer ] → Took keep (on_branch won part) given answer before after
+    → Beside part.slot before after → Passed keep [ on_branch won part ] [ given ] answers before after
+one-passed {keep = keep} {won = won} {part = part} {given = given} {answer = answer} {before = before} {after = after} is took beside =
+    subst (λ answers. Passed keep [ on_branch won part ] [ given ] answers before after) (sym is) (record {
+      count = refl;
+      took = λ at one found. only at one found;
+      rest = λ slot not_in. beside.others slot (not_in 0 (on_branch won part) refl);
+      same_size = beside.same_size;
+    })
+  where
+    only : (at : ℕ) (one : Part) → get_elem? [ on_branch won part ] at ≡ Some one
+        → Took keep one (get_or [ given ] at []) (get_or [ answer ] at Rattle.serve.specs.nothing) before after
+    only zero one found =
+        subst (λ part. Took keep part given answer before after) (grind only found) took
+    only (suc _) _ never = absurd (grind only never)
+
+pub branching-take-returns-then-len-eq1-clause-took : goal.branching-take-returns-then-len-eq1-clause-took-goal
+branching-take-returns-then-len-eq1-clause-took it part own _ alone given =
+    let (took, beside, _) = it.take_branched-stepper.ensures.took part alone in
+    let answer = it.take_branched-stepper.result.1 in
+    let answers : it.borrow-push.new ≡ [ answer ] =
+      it.push.ensures.value ∙ ap (λ answers. answers ++ [ answer ]) it.new-answers.ensures.value in
+    let won_with : List (Option ℕ) → Option Branch = λ own.
+        chosen (job_of part.slot it.args.run.step.pass.engine) part (text_of part.slot it.args.run.step.pass.engine) own
+          (branches_of 0 it.args.forks.now it.args.forked.now) in
+    let its : it.as_slice.result.now ≡ own = grind only (it.as_slice.ensures.value, it.element-given.is, given, get_elem?) in
+    subst (λ own.
+        Passed true [ on_branch (won_with own) part ] [ given_on (won_with own) own ] it.borrow-push.new
+          it.args.run.step.pass.engine it.take_branched-stepper.result.0.inner.engine)
+      its (one-passed {won = won_with it.as_slice.result.now} {part = part} answers took beside)
+
+pub books-impl-Books-land-returns-clause-joined : goal.books-impl-Books-land-returns-clause-joined-goal
+books-impl-Books-land-returns-clause-joined it stepper part own is there alone given =
+    let (answer, _, won) = it.take-stepper.ensures.won part own there alone (it.as_slice-3.ensures.value ∙ given) in
+    let old : List Order = it.args.self.old.orders in
+    let same : it.as_slice-6.result.now ≡ [ part ] =
+      it.as_slice-6.ensures.value ∙ it.copy_parts-parts.ensures.value ∙ it.parts.ensures.is ∙ alone in
+    let (cuts, first) = it.settle.ensures.joined part there same in
+    let mine : List Order = it.ran-orders.result in
+    let join : Order = join_of part.slot it.take-stepper.result.2 in
+    let told : it.borrow-tell-3.new.orders ≡ old = ap (λ books. books.orders) it.tell.ensures.same in
+    let settled : it.borrow-settle.new.orders ≡ old ++ join ∷ cuts = first ∙ ap (λ orders. orders ++ join ∷ cuts) told in
+    let blamed : it.borrow-blame.new.orders ≡ old ++ join ∷ (cuts ++ mine) =
+      it.blame.ensures.orders ∙ it.append.ensures.elements ∙ ap (λ orders. orders ++ mine) settled
+        ∙ append_assoc old (join ∷ cuts) mine in
+    let winner = ap (λ won. join_of part.slot won) won in
+    let end : it.args.self.new.orders ≡ it.if-len-gt0.self.orders = ap (λ books. books.orders) it.end-self in
+    elim it.if-len-gt0.branch [
+      | inl way ↦
+          let (more, is) = way.tidy.ensures.orders in
+          (answer, (cuts ++ mine) ++ more,
+            end ∙ ap (λ books. books.orders) way.self-is ∙ is ∙ ap (λ orders. orders ++ more) blamed
+              ∙ append_assoc old (join ∷ (cuts ++ mine)) more ∙ ap (λ join. old ++ join ∷ ((cuts ++ mine) ++ more)) winner)
+      | inr way ↦
+          (answer, cuts ++ mine,
+            end ∙ ap (λ books. books.orders) way.self-is ∙ blamed ∙ ap (λ join. old ++ join ∷ (cuts ++ mine)) winner)
+    ]
+
+-- ## The only pass has the only part
+
+distinct-front : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct one ≡ true
+distinct-front [] _ _ = refl
+distinct-front (first ∷ more) rest all = elim (either (has first more)) [
+      | inl twice ↦ absurd (grind only (all, has-front {𝓁} first more rest twice))
+      | inr alone ↦ let others = distinct-front more rest (grind only all) in grind only (alone, others)
+    ]
+
+distinct-back : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct rest ≡ true
+distinct-back [] _ all = all
+distinct-back (_ ∷ more) rest all = distinct-back more rest (grind only all)
+
+in-all : (forwards : List Forward) (at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward
+    → ((part : ℕ) → has part forward.parts ≡ true → has part (all_places forwards) ≡ true)
+      × (distinct (all_places forwards) ≡ true → distinct forward.parts ≡ true)
+in-all [] _ _ never = absurd (grind only never)
+in-all (first ∷ rest) zero forward found =
+    let same : first ≡ forward = grind only found in
+    subst (λ (forward : Forward). ((part : ℕ) → has part forward.parts ≡ true → has part (all_places (first ∷ rest)) ≡ true)
+        × (distinct (all_places (first ∷ rest)) ≡ true → distinct forward.parts ≡ true)) same
+      (λ part there. has-front {𝓁} part first.parts (all_places rest) there, distinct-front first.parts (all_places rest))
+in-all (first ∷ rest) (suc at) forward found =
+    let (there_too, apart) = in-all rest at forward found in
+    (λ part there. has-back {𝓁} part first.parts (all_places rest) (there_too part there),
+      λ all. apart (distinct-back first.parts (all_places rest) all))
+
+none-or-first : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < 1) → distinct which ≡ true
+    → (which ≡ []) ⊎ (which ≡ [ 0 ])
+none-or-first [] _ _ = inl refl
+none-or-first (first ∷ []) below _ =
+    let small = below first grind in
+    let zero_so : first ≡ 0 = omega only small in inr (ap (λ at. [ at ]) zero_so)
+none-or-first (first ∷ second ∷ rest) below apart =
+    let small = below first grind in
+    let small_too = below second grind in
+    let same : first ≡ second = omega only (small, small_too) in
+    absurd (grind only (apart, same))
+
+-- ## The branches, as `stage` hears of them
+
+idle-in : (engine : Engine) (forks : List Fork)
+    → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+      → (job_of fork.part.slot engine ≡ None) × (is_parked fork.part.slot engine.memory.parked ≡ false))
+    → All_idle engine (said_of forks)
+idle-in _ [] _ _ never = absurd (grind only never)
+idle-in engine (fork ∷ rest) idle slot there = elim (same_or_not fork.part.slot slot) [
+      | inl same ↦
+          subst (λ slot. (job_of slot engine ≡ None) × (is_parked slot engine.memory.parked ≡ false)) same (idle 0 fork refl)
+      | inr differs ↦ idle-in engine rest (λ at fork found. idle (suc at) fork found) slot (grind only (there, differs))
+    ]
+
+among-them : (forks : List Fork) (slot : ℕ) → is_in slot (fork_rows forks) ≡ true → is_among slot (slots_in (said_of forks)) ≡ true
+among-them [] _ never = absurd (grind only never)
+among-them (fork ∷ rest) slot there = elim (same_or_not fork.part.slot slot) [
+      | inl same ↦ grind only same
+      | inr differs ↦ let others = among-them rest slot (grind only (there, differs)) in grind only others
+    ]
+
+not-there : (forks : List Fork) (slot : ℕ)
+    → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → fork.part.slot ≢ slot) → rows_at slot (fork_rows forks) ≡ 0
+not-there [] _ _ = refl
+not-there (fork ∷ rest) slot apart =
+    let differs = apart 0 fork refl in
+    let others = not-there rest slot (λ at fork found. apart (suc at) fork found) in
+    grind only (differs, others)
+
+if-true : {A : Type 0} (test : Bool) {given : Maybe A} {last : A} → cond test given none ≡ some last → (test ≡ true) × (given ≡ some last)
+if-true true is = (refl, is)
+if-true false never = absurd (grind only never)
+
+unforked-so : (was : Maybe Forked_now) {given : Maybe Stage} {last : Stage} → stage-unless was given ≡ some last → given ≡ some last
+unforked-so none is = is
+unforked-so (some _) never = absurd (grind only never)
+
+begins-with : (forked : Forked_now) (given : Maybe Stage) {last : Stage} → begin_fork forked given ≡ some last
+    → last.forked ≡ some forked
+begins-with _ none never = absurd (grind only never)
+begins-with forked (some stage) {last = last} is =
+    let same : record stage { forked = some forked } ≡ last = grind only is in
+    sym (ap (λ (stage : Stage). stage.forked) same)
+
+begins-fork : (slot base : ℕ) (branches : List Order_branch) (stage : Stage) {forked : Stage}
+    → give (Order.Fork slot base branches) stage ≡ some forked
+    → forked.forked ≡ some (record { slot = slot; base = base; branches = branches; ran = false; })
+begins-fork slot base branches stage is =
+    begins-with _ _ (if-true _ (unforked-so stage.forked is)).1
+
+takes-fork : (asked : List Asked) (work : Work) (stage : Stage) {last : Stage} → run asked work stage ≡ some last
+    → fork_takes stage.forked work ≡ true
+takes-fork asked work stage is = let (may, _) = if-true (may_run stage asked work) is in grind only may
+
+is-fork : {engine : Engine} {part : Part} {forks : List Fork} → Forked engine [ part ] forks → (at : ℕ) (fork : Fork)
+    → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork
+is-fork {engine} {part} {forks} fit at fork found =
+    let same : fit.part ≡ part = grind only fit.alone in
+    subst (λ part. IsFork engine part forks at fork) same (fit.each at fork found)
+
+mod _ {engine : Engine} {part : Part} {forks : List Fork} {flight : Flight} {shapes : List Shape} (planned : Planned engine [ part ])
+    (flies : Flies engine [ part ] flight shapes) (fit : Forked engine [ part ] forks) where
+  -- The part as it goes out: maybe with rows before it that run again.
+  abbrev itself : Part
+  itself = get_or flight.parts 0 nobody
+
+  apart-from : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → fork.part.slot ≢ part.slot
+  apart-from at fork found same =
+      let is_job = (planned.each 0 part refl).is_job in
+      let nobody_there = (is-fork fit at fork found).idle.0 in
+      let never : None ≡ Some (planned.each 0 part refl).one = sym nobody_there ∙ ap (λ slot. job_of slot engine) same ∙ is_job in
+      absurd (grind only never)
+
+  -- What goes out for a turn with branches is what `begin.proofs.Tried` asks for, if `stage` takes both orders.
+  pub turn-split : {stage forked last : Stage} {order : Order} → forks ≢ []
+      → give (Order.Fork part.slot part.from (said_of forks)) stage ≡ some forked
+      → Sends_tries engine flight forks forked last order
+      → (how : How) × (asked : List Asked) × (words : List ℕ) × (one : Asked) × (order ≡ Order.Run how asked words)
+        × Sent engine part one (rows_of engine itself) × All_idle engine (said_of forks)
+        × Tries stage last (rows_of engine itself) (fork_rows forks) (said_of forks) asked
+  turn-split {stage} {forked} {last} some_forks splits (forward, how, own, words, lines, copies, found, is, asks, ran) =
+      let asked : List Asked = own ++ alike own forks in
+      let which = forward.parts in
+      let (all_in, once_in) = in-all flight.forwards flight.at forward found in
+      let work : Work = with_forks
+          (work_of copies engine (record { kind = forward.kind; from = 0; to = 40 }) (picked flight.parts which)) forks in
+      let long : length flight.parts ≡ 1 = flies.widens.0 in
+      let begun = begins-fork part.slot part.from (said_of forks) stage splits in
+      let takes : (eqb forward.kind 2 && branches_run (rows_at part.slot work.parts) work.parts (said_of forks)) ≡ true =
+        let fork_too = ap (λ forked. fork_takes forked work) (sym begun) ∙ takes-fork asked work forked ran in grind only fork_too in
+      let writes : forward.kind ≡ 2 = grind only takes in
+      let which_is : which ≡ [ 0 ] =
+        elim (none-or-first which
+            (λ at there. let small = flies.all.no_other at (all_in at there) in omega only (small, flies.count, long))
+            (once_in flies.all.distinct)) [
+          | inl empty ↦ absurd (nothing-ran forks some_forks work.parts
+              (ap (λ which. rows_at part.slot (all_rows engine (picked flight.parts which) ++ fork_rows forks)) empty
+                ∙ not-there forks part.slot apart-from) (grind only takes))
+          | inr first ↦ first
+        ] in
+      let (one, _, own_is, its, _) = subst (λ which. Asks engine lines forward.kind flight.parts which own) which_is asks in
+      let (row, row_there, widens) = flies.widens.1 0 part refl in
+      let row_is : itself ≡ row = (part-at {𝓁} flight.parts 0 row row_there).1 in
+      let its_slot : itself.slot ≡ part.slot = ap (λ (row : Part). row.slot) row_is ∙ widens.slot in
+      (how, asked, words, one, is,
+        subst (λ row. Sent engine part one (rows_of engine row)) (sym row_is) (record {
+          slot = widens.slot; from_ = widens.from_; ends = widens.ends; tokens = widens.tokens; drafts = widens.drafts;
+          prompt = λ job is_job.
+            let none_asked : one.prompt ≡ cond (eqb forward.kind 2) 0 job.prompt =
+              asked-prompt {𝓁} engine lines forward.kind flight.parts 0 one job (omega only long) its
+                (ap (λ slot. job_of slot engine) its_slot ∙ is_job) in
+            let zero_so : one.prompt ≡ 0 = none_asked ∙ ap (λ kind. cond (eqb kind 2) 0 job.prompt) writes in
+            omega only zero_so;
+        }),
+        idle-in engine forks (λ at fork found. (is-fork fit at fork found).idle),
+        record {
+          base = part.from; work = work; forked = forked; ready = forked;
+          forks = subst (λ slot. give (Order.Fork slot part.from (said_of forks)) stage ≡ some forked) (sym its_slot) splits;
+          masks = inl refl; runs = ran;
+          parts = ap (λ which. all_rows engine (picked flight.parts which) ++ fork_rows forks) which_is;
+          writes = writes; within = among-them forks;
+        })
+    where
+      nothing-ran : (forks : List Fork) → forks ≢ [] → (parts : List Rows) {own : ℕ} → own ≡ 0
+          → branches_run own parts (said_of forks) ≡ true → ⊥
+      nothing-ran [] there _ _ _ = there refl
+      nothing-ran (_ ∷ _) _ _ none_ran runs = grind only (runs, none_ran)
+
+-- ## The end of the turn
+
+-- The branch is that of one of these.
+abbrev Is_of : List Fork → Branch → Type 0
+Is_of forks branch =
+    (at : ℕ) × (fork : Fork) × (get_elem? forks at ≡ Some fork) × (branch.slot ≡ fork.part.slot) × (branch.depth ≡ fork.depth)
+    × (branch.drafts ≡ fork.part.drafts)
+
+finds : (forks : List Fork) (from_ depth token : ℕ) (forked : List (List (Option ℕ))) (branch : Branch)
+    → find depth token (branches_of from_ forks forked) ≡ Some branch → Is_of forks branch
+finds [] _ _ _ _ _ never = absurd (grind only never)
+finds (fork ∷ rest) from_ depth token forked branch is =
+    elim (either (eqb fork.depth depth && eqb (first_token fork.part) token)) [
+      | inl this ↦
+          let same : record {
+              slot = fork.part.slot; depth = fork.depth; token = first_token fork.part; drafts = fork.part.drafts;
+              given = get_or forked from_ [];
+            } ≡ branch = grind only (is, this) in
+          (0, fork, refl, sym (ap (λ (branch : Branch). branch.slot) same), sym (ap (λ (branch : Branch). branch.depth) same),
+            sym (ap (λ (branch : Branch). branch.drafts) same))
+      | inr other ↦
+          let (at, one, found, slot, its_depth, drafts) = finds rest (from_ + 1) depth token forked branch (grind only (is, other)) in
+          (suc at, one, found, slot, its_depth, drafts)
+    ]
+
+-- A branch is only chosen where the text goes on after the part's own tokens.
+chosen-of : (job : Option Job) (part : Part) (text : List ℕ) (given : List (Option ℕ)) (forks : List Fork)
+    (forked : List (List (Option ℕ))) (branch : Branch) → chosen job part text given (branches_of 0 forks forked) ≡ Some branch
+    → (length text ≤ part.from + length part.tokens) × Is_of forks branch
+chosen-of None _ _ _ _ _ _ never = absurd (grind only never)
+chosen-of (Some job) part text given forks forked branch is =
+    let far : Bool = ltb (part.from + length part.tokens) (length text) in
+    let left = job.end - length text in
+    let first : List ℕ = walked job.stop left part.drafts given in
+    let ended : Option Reason = why (lacks job.stop left part.drafts given) (stop_of job text) first in
+    let branches = branches_of 0 forks forked in
+    elim (either far) [
+      | inl more ↦ absurd (grind only (ap (λ test. cond test None (other ended branches first)) (sym more) ∙ is))
+      | inr goes_on ↦
+          let went : other ended branches first ≡ Some branch =
+            ap (λ test. cond test None (other ended branches first)) (sym goes_on) ∙ is in
+          (grind only goes_on, finds forks 0 (length first - 1) (last first) forked branch (not-ended ended went))
+    ]
+  where
+    not-ended : (ended : Option Reason) {found : Option Branch} → if_not ended found ≡ Some branch → found ≡ Some branch
+    not-ended None is = is
+    not-ended (Some _) never = absurd (grind only never)
+
+row-of : (forks : List Fork) (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork
+    → get_elem? (fork_rows forks) at ≡ Some (rows_of_fork fork)
+row-of [] _ _ never = absurd (grind only never)
+row-of (_ ∷ _) zero fork found = grind only found
+row-of (_ ∷ rest) (suc at) fork found = row-of rest at fork found
+
+abbrev Has_fault : Option Reason → Type 0
+Has_fault (Some Fault) = ⊤
+Has_fault (Some End) = ⊥
+Has_fault (Some Length) = ⊥
+Has_fault None = ⊥
+
+fault-or-won : (reason : Option Reason) (won : Won)
+    → (Has_fault reason × (unless_fault reason won ≡ None)) ⊎ (unless_fault reason won ≡ Some won)
+fault-or-won (Some Fault) _ = inl (_, refl)
+fault-or-won (Some End) _ = inr refl
+fault-or-won (Some Length) _ = inr refl
+fault-or-won None _ = inr refl
+
+nothing-kept : {before after : Engine} {held slot : ℕ} (reason : Option Reason) → Has_fault reason
+    → (reason ≢ None → Ends (keeps true reason) held slot before after) → held_by slot after ≡ 0
+nothing-kept (Some Fault) _ ends = elim (ends (λ never. absurd (grind only never))).leaves [
+      | inl (_, never, _, _) ↦ absurd (grind only never)
+      | inr (_, empty, _) ↦ empty
+    ]
+nothing-kept (Some End) never _ = absurd never
+nothing-kept (Some Length) never _ = absurd never
+nothing-kept None never _ = absurd never
+
+mod _ {engine after : Engine} {part : Part} {forks : List Fork} (planned : Planned engine [ part ])
+    (fit : Forked engine [ part ] forks) where
+  plan : IsPart engine part
+  plan = planned.each 0 part refl
+
+  -- A pass with a branch that the text goes on with is one that `serve` might have planned.
+  branch-planned : (branch : Branch) → length (text_of part.slot engine) ≤ part.from + length part.tokens → Is_of forks branch
+      → Planned engine [ on_branch (Some branch) part ]
+  branch-planned branch all_known (at, fork, found, _, its_depth, its_drafts) = record {
+      each = λ at one found. subst (IsPart engine) (only at one found) itself;
+      ordered = λ at at' one other is is' less. absurd (omega only (less, alone at one is, alone at' other is'));
+    }
+    where
+      mine : Part
+      mine = on_branch (Some branch) part
+      its : IsFork engine part forks at fork
+      its = is-fork fit at fork found
+      one_token : length fork.part.tokens ≡ 1
+      one_token = ap length its.token
+      tried : List ℕ
+      tried = take branch.depth part.drafts ++ (branch.token ∷ branch.drafts)
+      front : length (take branch.depth part.drafts) ≤ branch.depth
+      front = let is = length-take branch.depth part.drafts in omega only is
+      long : length tried ≡ length (take branch.depth part.drafts) + suc (length branch.drafts)
+      long = length-append (take branch.depth part.drafts) (branch.token ∷ branch.drafts)
+      itself : IsPart engine mine
+      itself = record {
+        one = plan.one; is_job = plan.is_job; from = plan.from; some = plan.some; fits = plan.fits; tokens = plan.tokens;
+        drafts = λ _. all_known;
+        room =
+          let room = its.fits plan.one plan.is_job in
+          let from_ = its.from in
+          let drafts = ap length its_drafts in
+          omega only (room, from_, drafts, one_token, long, front, its_depth);
+      }
+      alone : (at : ℕ) (one : Part) → get_elem? [ mine ] at ≡ Some one → at ≡ 0
+      alone zero _ _ = refl
+      alone (suc _) _ never = absurd (grind only never)
+      only : (at : ℕ) (one : Part) → get_elem? [ mine ] at ≡ Some one → mine ≡ one
+      only zero _ found = grind only found
+      only (suc _) _ never = absurd (grind only never)
+
+  -- What the driver's `Join` says is so.
+  pub turn-ends : (given : List (Option ℕ)) (forked : List (List (Option ℕ))) (answer : Answer) (went_on : Option Branch)
+      → chosen (job_of part.slot engine) part (text_of part.slot engine) given (branches_of 0 forks forked) ≡ went_on
+      → Passed true [ on_branch went_on part ] [ given_on went_on given ] [ answer ] engine after
+      → Ends_so engine after part forks given answer went_on (won_of went_on answer.reason answer.tokens)
+  turn-ends given forked answer None _ passed = inl passed
+  turn-ends given forked answer (Some branch) is passed =
+      let (all_known, (at, fork, found, its_slot, its_depth, its_drafts)) =
+        chosen-of (job_of part.slot engine) part (text_of part.slot engine) given forks forked branch is in
+      let won : Won = record { slot = branch.slot; kept = length answer.tokens - (branch.depth + 1) } in
+      let took = passed.took 0 (on_branch (Some branch) part) refl in
+      elim (fault-or-won answer.reason won) [
+        | inl (fault, nobody_won) ↦
+            subst (Ends_so engine after part forks given answer (Some branch)) (sym nobody_won)
+              (inr (nothing-kept answer.reason fault took.ends))
+        | inr has_won ↦
+            subst (Ends_so engine after part forks given answer (Some branch)) (sym has_won)
+              (branch-planned branch all_known (at, fork, found, its_slot, its_depth, its_drafts), passed, record {
+                place = at; row = rows_of_fork fork; depth = branch.depth;
+                found = row-of forks at fork found; slot = sym its_slot;
+                from_ = (is-fork fit at fork found).from ∙ ap (λ depth. part.from + length part.tokens + depth) (sym its_depth);
+                stay = refl;
+              })
+      ]
+
+-- So the cuts for a turn whose branches have all lost are right as well (`Keeps_right`).
+pub ends-within : {before after : Engine} {part : Part} {forks : List Fork} {given : List (Option ℕ)} {answer : Answer}
+    (went_on : Option Branch) → Ends_so before after part forks given answer went_on None → Within after [ part ]
+ends-within {after = after} {part = part} {given = given} {answer = answer} _ ends zero one found some_held =
+    let same : part ≡ one = grind only found in
+    subst (λ part. (part.from + length part.tokens ≤ held_by part.slot after)
+        × (held_by part.slot after ≤ part.from + length part.tokens + length part.drafts)) same
+      (elim ends [
+        | inl passed ↦ held-within (passed.took 0 part refl) (subst (λ (part : Part). 0 < held_by part.slot after) (sym same) some_held)
+        | inr empty ↦
+            let none_held : held_by one.slot after ≡ 0 = subst (λ (part : Part). held_by part.slot after ≡ 0) same empty in
+            absurd (omega only (some_held, none_held))
+      ])
+ends-within _ _ (suc _) _ never _ = absurd (grind only never)

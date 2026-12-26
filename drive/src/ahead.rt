@@ -1,6 +1,9 @@
 //! What the movers read while a chunk of a prompt runs.
 
+ghost { from Rattle.orders.specs use kind };
+ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.stage.specs use give, used };
+ghost { from std.List use [] };
 
 use orders::Order;
 use serve::Engine;
@@ -17,6 +20,7 @@ const BEFORE: u32 = 3;
 pub fn ahead(engine: &Engine, soon: Option<Soon>, stage: &Stage) -> Option<Order>
     requires { (one : _) → soon ≡ Some one → one.slot < engine.now.memory.count }
     ensures { (order : _) → result ≡ Some order → give order stage.now ≡ Some (used stage.now) }
+    ensures reads { (order : _) → result ≡ Some order → kind order ≡ kind (Order.Ahead 0 0 []) }
 {
     let one = soon?;
     let from = if one.from > BEFORE { one.from - BEFORE } else { 0 };
