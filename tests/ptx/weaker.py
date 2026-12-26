@@ -19,8 +19,9 @@ import ptx
 KINDS = os.environ.get('KINDS', 'arbfmsw')
 
 def noted(module, make, sizes, weak=()):
-    """What the detector says of our kernels in this case, and which they are. `weak` has the instructions that order nothing, as (a kernel, a number)."""
-    buffers, _, port, *more = make(np.random.default_rng(0), **sizes); links = more[1] if len(more) > 1 else {}; out = set(); names = []
+    """What the detector says of our kernels in this case, which they are, and the words with which they tell the CPU or the network card that all is there. `weak`
+    has the instructions that order nothing, as (a kernel, a number)."""
+    buffers, _, port, *more = make(np.random.default_rng(0), **sizes); links = more[1] if len(more) > 1 else {}; out = set(); bells = set(); names = []
     mine = ptx.linked({n: ptx.fresh(b) for n, b in buffers.items()}, links)
     for it in [port] if isinstance(port, ptx.Call) else port:
         for a in it.args:
@@ -28,18 +29,23 @@ def noted(module, make, sizes, weak=()):
         for a, n in it.aligned.items(): module.align(it.name, a, n)
         if its := [at for kernel, at in weak if kernel == it.name]: ptx.LIB.px_weak((ctypes.c_int * len(its))(*its), len(its))
         ptx.outside(buffers, mine); module.run(it.name, it.grid, it.block, it.args, mine, it.shared, races=True, only=it.only, sets=it.sets, jobs=1)
-        out |= {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent'))}; names.append(it.name)
-    return out, dict.fromkeys(names)
+        out |= {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent', 'loose'))}; bells |= {n for n in module.notes.split('\n') if n.startswith('bell ')}; names.append(it.name)
+    return out, dict.fromkeys(names), bells
 
 def check(module, name, make, cases=({},), **_):
     """The number of instructions, and those that nothing misses."""
     start = time.time(); reached = []; usual = []
     for sizes in cases:
         for n in noted(module, make, sizes)[1]: module.cover(n, reset=True)
-        notes, names = noted(module, make, sizes); usual.append(notes)
+        notes, names, bells = noted(module, make, sizes); usual.append((notes, bells))
         reached.append({(n, i) for n in names for i, (ran, kind) in enumerate(zip(module.cover(n), module.ordering(n))) if ran == '1' and kind in KINDS})
     every = sorted(set().union(*reached))
-    missed = lambda it, weak: any(it in its and noted(module, make, sizes, weak)[0] - notes for sizes, its, notes in zip(cases, reached, usual))
+    def missed(it, weak):
+        for sizes, its, (notes, bells) in zip(cases, reached, usual):
+            if it not in its: continue
+            more, _, left = noted(module, make, sizes, weak)
+            if more - notes or bells - left: return True
+        return False
     left = [it for it in every if not missed(it, [it])]; out = []
     for it in left:
         double = bool(out) and missed(it, [*out, it]); kernel, at = it

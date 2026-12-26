@@ -531,6 +531,26 @@ for name, (body, right) in ORDERS.items():
     fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
     print(f'{"ok  " if fine else "FAIL"} order: {name}: ' + (min(notes) if notes else 'in order'))
 
+# If what is handed on is written and read as an atomic, a missing order is no race. The reader may still see what was there before.
+SOFTLY = lambda body: body.replace(WRITE, 'st.relaxed.gpu.global.u32 [%rd3], %r5;').replace('ld.global.u32 %r9, [%rd4]', 'ld.relaxed.gpu.global.u32 %r9, [%rd4]')
+LOOSES = dict(
+    soft_last=(SOFTLY(last(ADD.format('.acq_rel.gpu'))), None),
+    soft_last_relaxed=(SOFTLY(last(ADD.format('.relaxed.gpu'))), 'loose numbers'),
+    soft_last_releases=(SOFTLY(last(ADD.format('.release.gpu'))), 'loose numbers'),
+    # Its own numbers it knows, and an acquire is what hands things on.
+    soft_own=('st.relaxed.gpu.global.u32 [%rd3], %r5; ld.relaxed.gpu.global.u32 %r9, [%rd3]; st.relaxed.gpu.global.u32 [%rd3], %r9;', None),
+    soft_flag=('@%p1 ld.acquire.gpu.global.u32 %r7, [%rd9]; @%p1 st.release.gpu.global.u32 [%rd9], %r5;', None),
+    soft_flag_relaxed=('@%p1 ld.relaxed.gpu.global.u32 %r7, [%rd9]; @%p1 st.release.gpu.global.u32 [%rd9], %r5;', 'loose count'),
+)
+for name, (body, right) in LOOSES.items():
+    with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
+        file.write(HEAD + ORDER.format(name=name, body=body.replace('{name}', name))); file.flush(); notes = set()
+        for seed in range(2):
+            mine = dict(numbers=np.zeros(4 * 1024, np.uint8), out=np.zeros(1024, np.uint8), count=np.zeros(4, np.uint8)); module = Module(file.name)
+            module.run(name, 4, 64, [*mine], {n: fresh(b) for n, b in mine.items()}, races=True, reverse=seed == 1, seed=seed, jobs=1); notes |= {n for n in module.notes.split('\n') if n.startswith(('unordered', 'loose'))}
+    fine = not notes if right is None else bool(notes) and all(right in n for n in notes); bad += not fine
+    print(f'{"ok  " if fine else "FAIL"} loose: {name}: ' + (min(notes) if notes else 'in order'))
+
 # The same for what the CPU or the network card did before it raised `count`: it wrote `numbers`, or read them if the case has `sent`. With `down` the flag isn't up yet.
 SEE, TOUCH, TAKE = 'ld{}.global.u32 %r7, [%rd9];', 'ld.global.u32 %r9, [%rd3]; st.global.u32 [%rd3], %r9;', 'ld.acquire.sys.global.u32 %r7, [%rd9];'
 HANDS = dict(
@@ -550,6 +570,9 @@ HANDS = dict(
     bell_too_early=('bar.sync 0; @%p1 st.release.sys.global.u32 [%rd9], %r5; st.relaxed.sys.global.u32 [%rd3], %r5;', 'unsent numbers'),
     bell_no_barrier=('st.relaxed.sys.global.u32 [%rd3], %r5; @%p1 st.release.sys.global.u32 [%rd9], %r5;', 'unsent numbers'),
     card_sent_early=('st.global.u32 [%rd3], %r5;' + TAKE, 'writes what the CPU or the card read'),
+    # Without an order, it's no bell.
+    mute=('st.relaxed.sys.global.u32 [%rd3], %r5; bar.sync 0; @%p1 st.relaxed.sys.global.u32 [%rd9], %r5;', None),
+    mute_gpu=('st.relaxed.sys.global.u32 [%rd3], %r5; bar.sync 0; @%p1 st.release.gpu.global.u32 [%rd9], %r5;', None),
 )
 for name, (body, right) in HANDS.items():
     with tempfile.NamedTemporaryFile('w', suffix='.ptx') as file:
@@ -557,6 +580,7 @@ for name, (body, right) in HANDS.items():
         mine = {n: fresh(np.zeros(size, np.uint8)) for n, size in dict(numbers=4 * 1024, out=1024, count=4).items()}; at = lambda n: mine[n].ctypes.data
         LIB.px_outside((c.c_uint64 * 2)(at('count'), int('down' not in name)), 1, (c.c_uint64 * 6)(at('numbers'), 1024, int('sent' in name), 1, 0, 1), 1)
         module.run(name, 4, 64, [*mine], mine, races=True, jobs=1); notes = {n for n in module.notes.split('\n') if n.startswith(('unordered', 'unsent'))}
-    fine = not notes if right is None else bool(notes) and any(right in n for n in notes); bad += not fine
+    rung = {n for n in module.notes.split('\n') if n.startswith('bell ')}; as_said = rung == ({'bell count+0'} if name.startswith('bell') else set())
+    fine = as_said and (not notes if right is None else bool(notes) and any(right in n for n in notes)); bad += not fine
     print(f'{"ok  " if fine else "FAIL"} hand: {name}: ' + (min(notes) if notes else 'in order'))
-print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(LISTED) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS) + len(HANDS)) - bad} of {all} cases'); sys.exit(bool(bad))
+print(f'{"FAIL" if bad else "PASS"}: {(all := len(CASES) + len(SCALES) + len(COUNTS) + len(LISTED) + len(TURNS) + len(PLACES) + len(SUMS) + len(STILLS) + len(GAPS) + len(ORDERS) + len(LOOSES) + len(HANDS)) - bad} of {all} cases'); sys.exit(bool(bad))

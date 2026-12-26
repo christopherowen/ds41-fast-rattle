@@ -1,0 +1,8 @@
+# Reads of what other blocks write at the same time, with nothing that orders them: a kernel, a buffer, and why that's fine there.
+# Such a block may get an old number or a new one. It mustn't conclude from it that anything else is there.
+bound_drafted best the largest number that any block has found so far. An older one is lower, and a lower one is right too: more is looked at
+list_likely taken how many have been taken so far, which only grows. If it is too old, `fetch_add` still says no
+count_map state+20 a fault. Only one thread looks and tells its block, and without this look it would count bits that nobody uses
+send_lost_bits state+20 a fault. Each thread only decides whether to go on, and none waits for another. Nobody uses what a stopped ring sends
+take_lost_bits state+20 a fault, as in send_lost_bits
+take_more state+20 a fault. Only one thread looks, and tells its block

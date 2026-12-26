@@ -1,5 +1,5 @@
 """Runs kernels from PTX on the CPU, and compares two of them. See README.md."""
-import ctypes as c, os, re, struct, subprocess, sys, tempfile, time, zlib
+import ctypes as c, os, pathlib, re, struct, subprocess, sys, tempfile, time, zlib
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -248,11 +248,13 @@ def weaker(cpp, rust):
     return [f'{what} at scope {names[scope]}' for what, scope in sorted(cpp) if not any((w == what or (what, w) == ('atomic or', 'atomic cas')) and x >= scope for w, x in rust)]
 
 
+LOOSE = {tuple(line.split()[:2]) for line in (pathlib.Path(__file__).parent / 'loose.txt').read_text().splitlines() if line and line[0] != '#'}  # the kernels and buffers in it
+
 class Pair:
     """A kernel in C++ and its port. `make(rng, **sizes)` returns the buffers, the C++ launch or launches, the Rust ones, buffers that may differ, and `linked`'s links."""
     lists = ()  # See `listed`.
 
-    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]
+    def __init__(self, cuda, rust): self.cuda, self.rust, self.ran, self.failed, self.compared, self.variants = cuda, rust, 0, 0, set(), set(); self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.bells = [set(), set()]; self.loose = [set(), set()]
 
     def once(self, make, seed, flip=None, reverse=False, races=False, fuse=0, scales=(0, 0), **sizes):
         rust_ran = self.differ = 0
@@ -270,7 +272,7 @@ class Pair:
                 if module is self.rust: rust_ran = max(rust_ran, ran)
                 hinted[-1] += module.hinted; self.differ |= module.differ; k = module is self.rust; waited[k] |= module.waited; go[k] |= module.lets_go
                 for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
-                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('unordered')}; self.unsent[k] |= {n.split(':')[0][7:] for n in module.notes.split('\n') if n.startswith('unsent')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('unordered', 'unsent', 'over ', 'still: '))}; self.stills[k] |= {n[7:] for n in module.notes.split('\n') if n.startswith('still: ')}
+                if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('unordered')}; self.unsent[k] |= {n.split(':')[0][7:] for n in module.notes.split('\n') if n.startswith('unsent')}; self.bells[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('bell ')}; self.loose[k] |= {(it.name, n[6:]) for n in module.notes.split('\n') if n.startswith('loose ')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('unordered', 'unsent', 'bell ', 'loose ', 'over ', 'still: '))}; self.stills[k] |= {n[7:] for n in module.notes.split('\n') if n.startswith('still: ')}
             sides.append(listed(unlinked(mine, links), buffers, self.lists))
         self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
@@ -293,7 +295,7 @@ class Pair:
 
     def check(self, name, make, cases=({},), seeds=2, flips=24, handover=None, hints=False, order=None, fused=None, early=None, pairs=None, named=None, over=(), later=(), by_grid=(), lists=()):
         """`by_grid` names what depends on how many blocks there are, for `least.py`. `handover` says what blocks hand on to others, for `one_block.py`. `over` names the buffers in which blocks write over each other's results in turn, where the C++ of the test has other buffers. `later` names those that a flag for the CPU says nothing about, so that they may come after it. `lists` names lists whose order is up to the GPU, see `listed`. With `hints`, prefetches count too. `order` says why the order of memory may be weaker than in C++, `fused` why it doesn't matter what ptxas fuses, `early` why it may do otherwise than the C++ while the kernel before still runs, `pairs` why it doesn't matter what `pairs.py` can't tell, and `named` why it's right what `named.py` finds. Compares in all cases. Then corrupts instructions of the Rust kernel one at a time, and counts how many are noticed."""
-        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; self.lists = lists; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.notes = set(); again = 0
+        start = time.time(); self.longest = 0; self.hints = hints; self.early = early; self.lists = lists; changes = False; self.races = [set(), set()]; self.overs = [set(), set()]; self.stills = [set(), set()]; self.unsent = [set(), set()]; self.bells = [set(), set()]; self.loose = [set(), set()]; self.notes = set(); again = 0
         try:
             for sizes in cases:
                 for seed in range(seeds):
@@ -319,6 +321,11 @@ class Pair:
             if more := self.overs[1] - self.overs[0] - set(over): raise Wrong(f'blocks of the Rust kernel write over what others wrote in {", ".join(sorted(more))}, and those of the C++ don\'t')
             if self.stills[1]: raise Wrong('the Rust kernel writes what it also reads with .nc, which sees no write for sure\n  ' + '\n  '.join(sorted(self.stills[1])))
             if self.races[1]: raise Wrong('nothing orders this in the Rust kernel\n  ' + '\n  '.join(sorted(self.races[1])))
+            if os.environ.get('LOOSE'):
+                for k in 0, 1:
+                    for n, it in sorted(self.loose[k]): print(f'     LOOSE {"Rust" if k else "C++"} {name} {n}: {it}')
+            if more := {f'{n}: {it}' for n, it in self.loose[1] if not {(n, it.split()[0]), (n, it.split('+')[0])} & LOOSE}: raise Wrong('the Rust kernel reads what another block may have written, and nothing orders this read. If it only needs this one number, whenever it is from, `loose.txt` can say so\n  ' + '\n  '.join(sorted(more)))
+            if more := self.bells[0] - self.bells[1]: raise Wrong(f'the C++ tells the CPU or the network card with {", ".join(sorted(more))} that all before it is there. The Rust kernel doesn\'t, or not in order')
             if more := self.unsent[1] - self.unsent[0] - set(later): raise Wrong(f'the Rust kernel rings for the network card, and what it wrote to {", ".join(sorted(more))} may come later. In C++ it can\'t')
         except Wrong as e:
             self.failed += 1; print(f'FAIL {name}: {e}', flush=True); return False

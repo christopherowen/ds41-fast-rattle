@@ -849,9 +849,13 @@ struct Run {
         }
         seen.by.resize(left); if (!write) seen.by.push_back(me); return true;
     }
+    std::set<std::pair<const Ins*, const Buffer*>> loose;
     void meet(const Ins& i, const Block& b, const Warp& w, int lane, Buffer& q, u64 at, u64 n, bool write) {
         std::lock_guard<std::recursive_mutex> g(order); const u64 me = step(i, b, w, lane); if (!q.came.empty() || !q.went.empty()) touch(i, b, w, lane, q, at, n, write);
         if (write && !i.soft) for (u64 k = at; k < at + n; ++k) if (u64 last = q.wrote[k]; last && !(last & SOFT) && last >> 40 != me >> 40) { std::lock_guard<std::mutex> h(lock); notes.insert("over " + q.name); break; }
+        // No race, but the lane may just as well see what was there before. That is fine for a flag, a counter or a fault, and not for what they announce.
+        if (i.soft && !write && !(i.sem & 1)) for (u64 k = at; k < at + n; ++k) if (u64 last = q.wrote[k]; last & SOFT && !knows(b, w, lane, last)) {
+            std::lock_guard<std::mutex> h(lock); if (loose.insert({&i, &q}).second) notes.insert("loose " + q.name + "+" + std::to_string(k) + " in `" + i.text.substr(0, 90) + "` (" + std::to_string(&i - p.code.data()) + ")"); break; }
         for (u64 k = at; k < at + n; ++k) {
             if (u64 last = q.wrote[k]; last && !(i.soft && last & SOFT) && !knows(b, w, lane, last)) return apart(i, b, w, lane, write, last, " wrote", q.name + "+" + std::to_string(k));
             if (write) { if (auto it = q.seen.find(k); it != q.seen.end()) { if (!reads(i, b, w, lane, it->second, me, true, q.name + "+" + std::to_string(k))) return; if (it->second.by.empty()) q.seen.erase(it); } q.wrote[k] = me; }
@@ -903,8 +907,10 @@ struct Run {
         if (wide && full) { auto it = all(b, w.id * 32 + lane, k.near, k.far, k.step); k.gave[1].all = k.gave[0].all = it; k.fenced = both(k.fenced, it); }
     }
     // What a launch wrote and rang for, but not in order. It doesn't matter for the flags with which it rang. Only the buffers that the CPU or the card reads matter, and the caller knows them.
+    // The words with which it rang are a note too: a kernel that forgets the order rings no bell at all.
     void unsent() {
         if (!rung) return;
+        for (u64 a : bells) notes.insert("bell " + where(a));
         for (auto& q : bufs) if (q.wrote) { u64 n = 0, first = 0; for (u64 k = 0; k < q.size; ++k) if (u64 it = q.wrote[k]; it && !((it & SOFT) && bells.contains(q.at + k & ~7ull))) { auto& page = (*rung)[(it >> 40) - 1]; if (!page || (*page)[it >> 30 & 1023] <= (it & (SOFT - 1))) { if (!n++) first = k; } }
             if (n) { u64 it = q.wrote[first]; notes.insert("unsent " + q.name + ": " + std::to_string(n) + " bytes, the first at " + std::to_string(first) + " by block " + std::to_string((it >> 40) - 1) + " thread " + std::to_string(it >> 30 & 1023)); } }
     }
