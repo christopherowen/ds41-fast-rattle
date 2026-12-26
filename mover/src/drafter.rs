@@ -633,6 +633,20 @@ fn dspark_stream_prices_enabled() -> bool {
     )
 }
 
+/// Inputs actually used to cut a neural proposal, before SAM and verifier feedback.
+pub enum DraftCut {
+    Disabled,
+    DeadRows,
+    InvalidConfidence,
+    Priced {
+        world: mover_exec::WorldSize,
+        curve: StreamPriceCurve,
+        renewal_tps_x1000: u64,
+        p_cold_q16: u32,
+        calibrated_q16: Vec<u32>,
+    },
+}
+
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
@@ -929,8 +943,21 @@ impl PldSpecController {
     ///   pricing. `DS41_TP2_C1_PRICES_V019=1` opts dynamic TP2 steps into the v0.19 row cost.
     /// - On `active_reqs > 1` or `DS41_STREAM_PRICES=0`: falls back cleanly to `prune_dspark_drafts`.
     pub fn prune_dspark_drafts_adaptive(&mut self, drafts: &Drafts, active_reqs: u32, p_cold_q16: u32) -> Vec<u32> {
+        self.prune_dspark_drafts_observed(drafts, active_reqs, p_cold_q16, |_| {})
+    }
+
+    /// The ordinary specialization drops the already-computed vector with no extra
+    /// copies or runtime logging switch. An audit can retain it even when K is zero.
+    pub fn prune_dspark_drafts_observed(
+        &mut self,
+        drafts: &Drafts,
+        active_reqs: u32,
+        p_cold_q16: u32,
+        observe: impl FnOnce(DraftCut),
+    ) -> Vec<u32> {
         if active_reqs != 1 || self.c1_curve.is_none() {
             self.last_draft_qs_q16.clear();
+            observe(DraftCut::DeadRows);
             return self.prune_dspark_drafts(drafts, p_cold_q16);
         }
         let mut tokens = Vec::with_capacity(drafts.tokens.len());
@@ -943,6 +970,7 @@ impl PldSpecController {
             if conf > mover_exec::spec::Q16_ONE {
                 // Invalid sentinel -> fail-safe keep all drafts alive.
                 self.last_draft_qs_q16.clear();
+                observe(DraftCut::InvalidConfidence);
                 return drafts.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect();
             }
             raw_qs.push(conf);
@@ -955,6 +983,13 @@ impl PldSpecController {
             self.renewal_tps_x1000,
             self.step_curve,
         );
+        observe(DraftCut::Priced {
+            world: self.world,
+            curve: self.step_curve,
+            renewal_tps_x1000: self.renewal_tps_x1000,
+            p_cold_q16,
+            calibrated_q16: cal_qs,
+        });
         raw_qs.truncate(keep);
         self.last_draft_qs_q16 = raw_qs;
         tokens.truncate(keep);
@@ -1621,6 +1656,51 @@ mod tests {
         ctrl.append_tokens(&[10, 20, 30, 35, 40, 50, 60, 61, 62, 63, 10, 20, 30, 35]);
         assert_eq!(ctrl.propose_pld(1, 6), vec![40, 50, 60, 61, 62, 63]);
         assert_eq!(ctrl.step_curve, StreamPriceCurve::Legacy);
+    }
+
+    #[test]
+    fn priced_audit_preserves_the_full_calibrated_vector_before_feedback() {
+        let mut ctrl = PldSpecController::new(2, 267, 192).unwrap();
+        ctrl.c1_curve = Some(StreamPriceCurve::Tp2V019);
+        ctrl.c1_neural_max_k = 5;
+        ctrl.renewal_tps_x1000 = 42_000;
+        let proposal = Drafts {
+            tokens: (10..15).map(Some).collect(),
+            sure: vec![0.72f32.to_bits(); 5],
+            ..Drafts::default()
+        };
+        // Match the Python fixture. The first proposal bypasses the dynamic depth choice.
+        for (expected, keep) in [(StreamPriceCurve::Legacy, 5), (StreamPriceCurve::Tp2V019, 3)] {
+            if expected == StreamPriceCurve::Tp2V019 {
+                ctrl.choose_early_stop_k(1, 5, false);
+            }
+            let mut recorded = None;
+            let tokens = ctrl.prune_dspark_drafts_observed(&proposal, 1, 6554, |d| recorded = Some(d));
+            let Some(DraftCut::Priced {
+                world,
+                curve,
+                renewal_tps_x1000,
+                p_cold_q16,
+                calibrated_q16,
+            }) = recorded
+            else {
+                panic!("expected a priced step");
+            };
+            assert_eq!((world, curve), (mover_exec::WorldSize::Two, expected));
+            assert_eq!((renewal_tps_x1000, p_cold_q16), (42_000, 6554));
+            assert_eq!(calibrated_q16, [47186; 5]);
+            assert_eq!(tokens.len(), keep);
+            assert_eq!(ctrl.last_draft_qs_q16.len(), keep);
+        }
+        ctrl.observe_telemetry(mover_exec::PagingTelemetry::from_counts(40, 0));
+        let mut recorded = None;
+        let traced = ctrl.prune_dspark_drafts_observed(&proposal, 1, 0, |d| recorded = Some(d));
+        let Some(DraftCut::Priced { calibrated_q16, .. }) = recorded else {
+            panic!()
+        };
+        assert!(calibrated_q16[0] < 47186);
+        assert_eq!(&calibrated_q16[1..], &[47186; 4]);
+        assert_eq!(traced, ctrl.prune_dspark_drafts_adaptive(&proposal, 1, 0));
     }
 
     #[test]

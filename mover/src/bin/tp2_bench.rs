@@ -29,7 +29,7 @@ use step::{Phase, Proposal, Proposals, StepControl};
 use mover::arguments::{connect_for_mode, parse_mode};
 use mover::cards;
 use mover::check;
-use mover::drafter::PldSpecController;
+use mover::drafter::{DraftCut, PldSpecController};
 use mover::error::{Error, Result};
 use mover::model::{LAYERS, PAGE, SOURCES, VOCABULARY, halves};
 use mover::mover::Mover;
@@ -1689,10 +1689,18 @@ fn run() -> Result<()> {
                     let p_cold_q16 = args
                         .dead_rows_p_cold
                         .unwrap_or_else(|| slots[slot_idx].pld_ctrl.p_cold_ewma_q16());
-                    let mut pruned: Vec<u32> = if !args.no_dead_rows {
-                        slots[slot_idx].pld_ctrl.prune_dspark_drafts_adaptive(&slice, active_c, p_cold_q16)
-                    } else {
+                    let mut trace = (audit_c1 && timed_started).then_some(DraftCut::Disabled);
+                    let mut pruned: Vec<u32> = if args.no_dead_rows {
                         slice.tokens.iter().take_while(|t| t.is_some()).flatten().copied().collect()
+                    } else if let Some(cut) = trace.as_mut() {
+                        slots[slot_idx].pld_ctrl.prune_dspark_drafts_observed(
+                            &slice,
+                            active_c,
+                            p_cold_q16,
+                            |decision| *cut = decision,
+                        )
+                    } else {
+                        slots[slot_idx].pld_ctrl.prune_dspark_drafts_adaptive(&slice, active_c, p_cold_q16)
                     };
                     if timed_started {
                         dead_pruned_drafts += raw_len.saturating_sub(pruned.len());
@@ -1757,8 +1765,8 @@ fn run() -> Result<()> {
                     }
                     packed.push(pruned.len() as u32);
                     packed.extend_from_slice(&pruned);
-                    if audit_c1 && timed_started {
-                        raw_neural = Some(slice);
+                    if let Some(cut) = trace {
+                        raw_neural = Some((slice, cut));
                     }
                     if neural_depth {
                         packed.push(kept_neural as u32);
@@ -2061,10 +2069,11 @@ fn run() -> Result<()> {
                 proposals[source as usize].record(total_verify_rows, batch_accepted, batch_emitted, elapsed);
                 if matches!(source, Proposal::Neural) {
                     chains.record(batch_proposed_k, kept_neural, batch_pruned_k, batch_accepted, same_first);
-                    if let Some(drafts) = raw_neural {
+                    if let Some((drafts, cut)) = raw_neural {
                         audit_steps.push(audit::Step {
                             start: slots[0].generated.len() - batch_emitted,
                             drafts,
+                            cut,
                             kept: kept_neural,
                             checked: batch_pruned_k,
                             accepted: batch_accepted,

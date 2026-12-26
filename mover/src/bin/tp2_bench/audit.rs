@@ -2,11 +2,13 @@
 //! Each row describes a decision at an actual step boundary. A different cutoff
 //! would change later boundaries, so these observations cannot predict a new TPS.
 
-use super::Drafts;
+use super::{DraftCut, Drafts};
+use mover_exec::tree::StreamPriceCurve;
 
 pub(super) struct Step {
     pub start: usize,
     pub drafts: Drafts,
+    pub cut: DraftCut,
     pub kept: usize,
     pub checked: usize,
     pub accepted: usize,
@@ -71,6 +73,31 @@ fn q16(bits: Option<u32>) -> i32 {
     }
 }
 
+fn cut_fields(cut: &DraftCut) -> String {
+    match cut {
+        DraftCut::Disabled => "curve=disabled".into(),
+        DraftCut::DeadRows => "curve=dead_rows".into(),
+        DraftCut::InvalidConfidence => "curve=invalid_confidence".into(),
+        DraftCut::Priced {
+            world,
+            curve,
+            renewal_tps_x1000,
+            p_cold_q16,
+            calibrated_q16,
+        } => {
+            let curve = match curve {
+                StreamPriceCurve::Legacy => "legacy",
+                StreamPriceCurve::Tp2V019 => "tp2_v019",
+            };
+            let qs = calibrated_q16.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            format!(
+                "curve={curve} world={} renewal_tps_x1000={renewal_tps_x1000} p_cold_q16={p_cold_q16} calibrated_q16={qs}",
+                *world as u8,
+            )
+        }
+    }
+}
+
 impl Step {
     pub fn report(&self, name: &str, generated: &[u32]) {
         let Some(s) = generated.get(self.start..).and_then(|ids| score(&self.drafts, ids)) else {
@@ -100,8 +127,9 @@ impl Step {
                 .filter(|g| g.token.is_some())
                 .map(|g| g.chance)
         });
+        let cut = cut_fields(&self.cut);
         eprintln!(
-            "TP2_C1_AUDIT name={name} start={} raw={} kept={} checked={} accepted={} matched={} alternate={} continuation={} hot={} cold={} proxy_us={} draft_us={} step_us={} sure={sure} seen={seen} second={second}",
+            "TP2_C1_AUDIT name={name} start={} raw={} kept={} checked={} accepted={} matched={} alternate={} continuation={} hot={} cold={} proxy_us={} draft_us={} step_us={} sure={sure} seen={seen} second={second} {cut}",
             self.start,
             s.raw,
             self.kept,
@@ -129,6 +157,24 @@ mod tests {
             token: Some(token),
             chance: 0.25f32.to_bits(),
         }
+    }
+
+    #[test]
+    fn price_fields_distinguish_disabled_and_invalid_from_priced_zero() {
+        let cut = DraftCut::Priced {
+            world: mover_exec::WorldSize::Two,
+            curve: StreamPriceCurve::Tp2V019,
+            renewal_tps_x1000: 42000,
+            p_cold_q16: 6554,
+            calibrated_q16: vec![10000; 3],
+        };
+        assert_eq!(
+            cut_fields(&cut),
+            "curve=tp2_v019 world=2 renewal_tps_x1000=42000 p_cold_q16=6554 calibrated_q16=10000,10000,10000"
+        );
+        assert_eq!(cut_fields(&DraftCut::Disabled), "curve=disabled");
+        assert_eq!(cut_fields(&DraftCut::DeadRows), "curve=dead_rows");
+        assert_eq!(cut_fields(&DraftCut::InvalidConfidence), "curve=invalid_confidence");
     }
 
     #[test]
