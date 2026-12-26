@@ -31,9 +31,6 @@ was-left {slot} still = record {
 pub nothing-stopped : {slot : ℕ} {engine : Engine} → Stopped slot engine engine
 nothing-stopped = was-left untouched-same
 
-pub none-stopped : {parts : List Part} {engine : Engine} → Stops_some parts engine engine
-none-stopped = record { those = λ _. nothing-stopped; others = λ _ _. untouched-same; same_size = (refl, omega) }
-
 pub stopped-then : {slot : ℕ} {a b c : Engine} → Stopped slot a b → Stopped slot b c → Stopped slot a c
 stopped-then {slot} {a} {b} {c} first then = record { text = then.text ∙ first.text; left = on first.left then.left }
   where

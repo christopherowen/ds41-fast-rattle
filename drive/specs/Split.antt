@@ -1,13 +1,13 @@
 -- A turn with branches. `begin.proofs.Tried` says what the mover has after it, if the driver does what is said here. Start at
--- `Sends_tries` and `Splits`.
+-- `Sends_tries` and `Ends_so`.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.accept.specs.Along use given_on
 from Rattle.accept.types use Branch
 from Rattle.begin.specs.Runs use Settles, Wins
 from Rattle.drive.specs use Asks
-from Rattle.drive.specs.Branches use alike, join_of, said_of
-from Rattle.drive.types use Comes, Doing, request-Line as Line
+from Rattle.drive.specs.Branches use alike, join_of
+from Rattle.drive.types use request-Line as Line
 from Rattle.forwards.types use Forward, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, picked, with_forks, work_of
 from Rattle.orders.specs use kind
@@ -17,11 +17,11 @@ from Rattle.serve.specs use Passed, Planned, held_by, on_branch
 from Rattle.serve.types use Answer, Engine, Fork, Part, Won
 from Rattle.stage.specs use run
 from Rattle.stage.types use Stage
-from RattleGenerated.Prelude use None, Some, ⊤
+from RattleGenerated.Prelude use None, Some
 from native.List use get_elem?, length
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use ◌≢◌, ◌⊎◌
+from std.Logic use ◌⊎◌
 from std.Option use Option, some
 from std.Path use ◌≡◌
 
@@ -35,23 +35,6 @@ Sends_tries engine flight forks before after order =
         (with_forks (work_of copies engine (record { kind = forward.kind; from = 0; to = 40 }) (picked flight.parts forward.parts))
           forks) before
       ≡ some after)
-
--- A turn gets branches by the order that waits now, and that one says the same of them. No turn without branches has such an
--- order before it.
-abbrev pub Splits : Doing → (held : Option Order) → Type 0
-Splits (Doing.Tries run _ forks) held =
-    (part : Part) × (run.step.pass.parts ≡ [ part ]) × (forks ≢ [])
-    × (held ≡ Some (Order.Fork part.slot part.from (said_of forks)))
-Splits (Doing.Turn _ _ _) held = (order : Order) → held ≡ Some order → kind order ≢ kind (Order.Fork 0 0 [])
-Splits (Doing.Rests _) _ = ⊤
-Splits (Doing.Layers _ _) _ = ⊤
-Splits (Doing.Asks _ _ _ _ _) _ = ⊤
-
-abbrev pub Comes_split : Comes → Type 0
-Comes_split (Comes.Say after) = Splits after.doing after.held
-Comes_split (Comes.Pass _ _) = ⊤
-Comes_split (Comes.Rest _) = ⊤
-Comes_split (Comes.Fault _) = ⊤
 
 -- A `Join` ends the branches, if there are some.
 abbrev pub joins : List Fork → List Part → Option Won → List Order

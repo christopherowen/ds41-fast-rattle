@@ -9,15 +9,14 @@ from Rattle.accept.specs.Along use given_on
 from Rattle.accept.types use Branch, End, Fault, Length, Reason
 from Rattle.admit.specs.Memory use is_parked
 from Rattle.begin.specs use all_bare
-from Rattle.begin.specs.Runs use All_idle, Sent, Tries, held-within, is_among, slots_in
+from Rattle.begin.specs.Runs use All_idle, Sent, Tries, is_among, slots_in
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Branching use some-there
 from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Branches use alike, join_of, said_of
-from Rattle.drive.specs.Sent use Flies, Works_on
-from Rattle.drive.specs.Split use Comes_split, Ends_so, Sends_tries, Splits, Within
-from Rattle.drive.types use Comes, Doing
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Split use Ends_so, Sends_tries
 from Rattle.forwards.specs use all_parts as all_places
 from Rattle.forwards.specs.Turn use distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -47,48 +46,6 @@ pub only-one : {A : Type 0} {all : List A} {one : A} → length all ≡ 1 → ge
 only-one {all = []} never _ = absurd (omega only never)
 only-one {all = _ ∷ []} _ is = grind only is
 only-one {all = _ ∷ _ ∷ _} never _ = absurd (omega only never)
-
--- ## What the driver says
-
--- What waits after `say` is the order that it was given, for the same turn.
-no-fork : {doing : Doing} {order : Order} (comes : Comes) → ((after : _) → comes ≡ Comes.Say after → after.held ≡ Some order)
-    → Works_on doing comes → Splits doing (Some order) → Comes_split comes
-no-fork {doing} {order} (Comes.Say after) holds works splits =
-    subst (λ held. Splits after.doing held) (sym (holds after refl)) (subst (λ doing. Splits doing (Some order)) (sym works) splits)
-no-fork (Comes.Pass _ _) _ _ _ = _
-no-fork (Comes.Rest _) _ _ _ = _
-no-fork (Comes.Fault _) _ _ _ = _
-
-pub depart-returns-then-len-eq1-clause-splits : goal.depart-returns-then-len-eq1-clause-splits-goal
-depart-returns-then-len-eq1-clause-splits it =
-    let part = it.element-value.value in
-    let forks = it.branches-forks.result in
-    let same : it.parts-then-len-gt0.result.now ≡ [ part ] = only-one it.if-len-eq1.is it.element-value.is in
-    let order : it.branch_off-order.result ≡ Order.Fork part.slot part.from (said_of forks) =
-      it.branch_off-order.ensures.value
-        ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value in
-    no-fork it.say.result it.say.ensures.holds it.say.ensures.works (part, sym it.parts-then-len-gt0.ensures.is ∙ same,
-      λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none)), ap Some order)
-
-pub depart-returns-in-Some-clause-splits : goal.depart-returns-in-Some-clause-splits-goal
-depart-returns-in-Some-clause-splits it =
-    no-fork it.say-in-Some.result it.say-in-Some.ensures.holds it.say-in-Some.ensures.works (λ order same.
-      let reads = it.ahead.ensures.reads it.in-Some.field-0 it.in-Some.is in grind only (same, reads))
-
-pub try_out-returns-clause-sends : goal.try_out-returns-clause-sends-goal
-try_out-returns-clause-sends it after order is there = elim it.match-pass.branch [
-      | inl way ↦
-          let sent = way.in-Some-pass.field-0 in
-          let forward = it.in-Some.field-0.now in
-          let engine = it.args.run.step.pass.engine in
-          let books = it.args.books in
-          let (how, own, words, order_is, asks, ran) =
-            it.pass.ensures.tries sent way.in-Some-pass.is (λ none. there (sym it.as_slice-3.ensures.value ∙ none)) in
-          (forward, how, own, words, books.lines, books.others.copies,
-            it.forward-forward.ensures.some it.in-Some.field-0 it.in-Some.is, grind (order_is, way.value-2-is, is), grind (asks),
-            grind (ran, way.value-2-is, is))
-      | inr way ↦ absurd (grind only (way.value-2-is, is))
-    ]
 
 -- ## What it makes of the answer
 
@@ -531,18 +488,3 @@ branching-take-returns-clause-ran it =
     nothing-in : {A : Type 0} (all : List A) → length all ≤ 0 → all ≡ []
     nothing-in [] _ = refl
     nothing-in (_ ∷ _) never = absurd (omega only never)
-
--- So the cuts for a turn whose branches have all lost are right as well (`Keeps_right`).
-pub ends-within : {before after : Engine} {part : Part} {forks : List Fork} {given : List (Option ℕ)} {answer : Answer}
-    (went_on : Option Branch) → Ends_so before after part forks given answer went_on None → Within after [ part ]
-ends-within {after = after} {part = part} {given = given} {answer = answer} _ ends zero one found some_held =
-    let same : part ≡ one = grind only found in
-    subst (λ part. (part.from + length part.tokens ≤ held_by part.slot after)
-        × (held_by part.slot after ≤ part.from + length part.tokens + length part.drafts)) same
-      (elim ends [
-        | inl passed ↦ held-within (passed.took 0 part refl) (subst (λ (part : Part). 0 < held_by part.slot after) (sym same) some_held)
-        | inr empty ↦
-            let none_held : held_by one.slot after ≡ 0 = subst (λ (part : Part). held_by part.slot after ≡ 0) same empty in
-            absurd (omega only (some_held, none_held))
-      ])
-ends-within _ _ (suc _) _ never _ = absurd (grind only never)

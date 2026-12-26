@@ -569,3 +569,33 @@ return masked.len() <= 1 };
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
 =>
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), 0);
+----
+            let order = Order::Mask { rows: masks.rows, words: masks.words };
+=>
+            let order = Order::Map { slabs: masks.rows };
+----
+    drive.sent = sent;
+=>
+    drive.sent = Sent::Plain;
+----
+                    return out(after, row, Sent::Run);
+=>
+                    return out(after, row, Sent::Plain);
+----
+Next::Rest(drive) } else { out(drive, row, Sent::Plain) }
+=>
+Next::Rest(drive) } else { out(drive, row, Sent::Map) }
+----
+        self.orders.push(Order::Warm);
+    }
+=>
+        self.orders.push(Order::Stop);
+    }
+----
+                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Experts);
+=>
+                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Warm);
+----
+        Order::Map { .. } => Sent::Map,
+=>
+        Order::Map { .. } => Sent::Plain,

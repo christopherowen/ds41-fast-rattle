@@ -50,15 +50,6 @@ pub unmoved : {before after : Engine} → Unmoved before.memory after.memory →
 unmoved same jobs slot one job =
     (ap (λ jobs. get_or jobs slot None) (sym jobs) ∙ job, λ table _. ap (λ tables. get_or tables table []) same.tables)
 
--- The request in this slot is gone, or it had none.
-pub one-goes : {slot : ℕ} {before after : Engine} → Beside slot before after → job_of slot after ≡ None → Keeps before after
-one-goes {slot} {before} {after} beside gone other one job = elim (same_or_not other slot) [
-    | inl same ↦ absurd (none-some (sym gone ∙ ap (λ slot. job_of slot after) (sym same) ∙ job))
-    | inr differs ↦
-        let still = beside.others other differs in
-        (sym still.job ∙ job, still.tables)
-  ]
-
 mod _ {others others' : Others} {slot : ℕ} (tables : others'.tables ≡ others.tables) (marks : others'.known ≡ set others.known slot false) where
   -- A slot that is marked now was marked before, and isn't this one.
   still-marked : (other : ℕ) → get_or others'.known other false ≡ true → (other ≢ slot) × (get_or others.known other false ≡ true)
