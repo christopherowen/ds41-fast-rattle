@@ -882,9 +882,11 @@ pub mod doorbell_wait_cold {
 }
 
 /// Non-blocking 1-warp cold-beside doorbell ringer (`DS41_TP2_COLD_BESIDE=1`):
-/// snapshots a 384-bit `cold_state[0..12]` bitmap + `cold_state[12] = cold_count`, zeroes
-/// `work[0..4]` for hot+cold W1/W3 & W2 passes, and IMMEDIATELY rings `doorbell[0]` WITHOUT
-/// spinning so all hot GPU-resident experts compute IN PARALLEL with CPU NVMe cold reads!
+/// snapshots dense `hot_indices[0..hot_count]` & `cold_indices[0..cold_count]` + 384-bit
+/// `cold_state[0..12]` bitmap + `cold_state[12] = cold_count`, `cold_state[13] = pending_seq`,
+/// `cold_state[14] = hot_count`, zeroes `work[0..4]` for hot+cold W1/W3 & W2 passes, and
+/// IMMEDIATELY rings `doorbell[0]` WITHOUT spinning so all hot GPU-resident experts compute
+/// IN PARALLEL with CPU NVMe cold reads!
 #[cuda_module]
 pub mod doorbell_ring_cold {
     use super::*;
@@ -898,7 +900,7 @@ pub mod doorbell_ring_cold {
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
         active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 800,
-        cold_state.len() >= 16, work.len() >= 4,
+        cold_state.len() >= 16, work.len() >= 4, hot_indices.len() == 384, cold_indices.len() == 384,
     ))]
     pub fn doorbell_ring_cold(
         active: &[u32],
@@ -907,6 +909,8 @@ pub mod doorbell_ring_cold {
         doorbell: &[SystemAtomicU32],
         mut cold_state: DisjointSlice<u32>,
         mut work: DisjointSlice<u32>,
+        mut hot_indices: DisjointSlice<u32>,
+        mut cold_indices: DisjointSlice<u32>,
         layer: u32,
     ) {
         let _ = launch;
@@ -936,10 +940,12 @@ pub mod doorbell_ring_cold {
             let mut k = lane;
             while k < n {
                 doorbell[HINT_EIDS_BASE + k].store(active[k], Relaxed);
+                put!(hot_indices, k, k as u32);
                 k += 32;
             }
             warp::sync_mask(u32::MAX);
             if lane == 0 {
+                put!(cold_state, 14, n as u32);
                 doorbell[HINT_LAYER_WORD].store(layer, Relaxed);
                 doorbell[HINT_N_WORD].store(n as u32, Relaxed);
                 doorbell[5].fetch_add(1, Relaxed);
@@ -957,8 +963,9 @@ pub mod doorbell_ring_cold {
         }
         warp::sync_mask(u32::MAX);
 
-        // Lane 0 builds exact 384-bit `cold_state[0..12]` bitmap, stores `cold_count` & `pending_seq`,
-        // and rings `doorbell[0]` NON-BLOCKING so GPU immediately launches hot MoE kernels!
+        // Lane 0 builds dense `hot_indices` / `cold_indices` + 384-bit `cold_state[0..12]` bitmap,
+        // stores `cold_count`, `hot_count` & `pending_seq`, and rings `doorbell[0]` NON-BLOCKING
+        // so GPU immediately launches software-pipelined hot MoE kernels!
         if lane == 0 {
             if doorbell[2].load(Acquire) != 0 {
                 return;
@@ -969,12 +976,17 @@ pub mod doorbell_ring_cold {
             }
             let mut bits = [0u32; 12];
             let mut cold_count = 0u32;
+            let mut hot_count = 0u32;
             let mut i = 0usize;
             while i < n {
                 let eid = active[i] as usize;
                 if eid < EXPERTS && w1[eid].is_empty() {
                     bits[eid >> 5] |= 1u32 << (eid & 31);
+                    put!(cold_indices, cold_count as usize, i as u32);
                     cold_count += 1;
+                } else {
+                    put!(hot_indices, hot_count as usize, i as u32);
+                    hot_count += 1;
                 }
                 i += 1;
             }
@@ -984,6 +996,7 @@ pub mod doorbell_ring_cold {
                 w += 1;
             }
             put!(cold_state, 12, cold_count);
+            put!(cold_state, 14, hot_count);
             doorbell[3].store(layer, Relaxed);
             doorbell[4].store(n as u32, Relaxed);
             doorbell[6].fetch_add(1, Relaxed);

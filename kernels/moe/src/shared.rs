@@ -10,7 +10,8 @@ use crate::{each, gated_unit};
 use cuda_device::async_copy::{cp_async_commit_group, cp_async_wait_all, cp_async_wait_group};
 use cuda_device::wmma::ldmatrix_x4;
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, thread, verify, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, verify, warp,
 };
 use ds41_common::{Grid, HIDDEN, Quad, inverse, put};
 
@@ -407,6 +408,7 @@ pub mod shared {
     /// RDMA TX slab (`st.global.cg.v4.b32`), ringing the RDMA doorbell from the last CTA via
     /// `wire::Out::done` — eliminating 40 `stage_floats` launches + 40 full-hidden HBM round-trips
     /// per decode step!
+    #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
@@ -428,6 +430,7 @@ pub mod shared {
         let _ = launch;
         let out = Out::new(control, state, waves, slab, 0, op_code, flags, true);
         out.wait();
+        wait_for_kernel(true);
         let row = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
         if row < m as usize && column < 1280 && !state.is_empty() && state[0].failed.get() == 0 {

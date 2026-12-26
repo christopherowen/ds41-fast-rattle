@@ -727,6 +727,16 @@ impl Stream {
         Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
     }
 
+    /// Descriptions of tiles from a dynamically updated `Buffer<[u64; 16]>` (e.g. paged TP2 prefill TMA).
+    pub fn tiles_of_buffer<'a>(
+        &self, of: &'a Buffer<[u64; 16]>, range: impl RangeBounds<usize>,
+    ) -> Result<Read<'a, cuda_device::tma::TmaDescriptor>> {
+        let view = of.view(self, range, false)?;
+        let (count, storage) = (view.len(), view.into_storage());
+        // SAFETY: a description is these 16 words. `from_storage` checks that they start at 64 bytes.
+        Ok(Read { view: unsafe { DeviceBuffer::from_storage(storage, count) }?, from: PhantomData })
+    }
+
     /// For a slice that the C++ kernel takes as a null pointer.
     pub fn nothing<T: 'static>(&self) -> Result<Read<'static, T>> {
         Ok(Read { view: self.empty()?, from: PhantomData })
@@ -1317,6 +1327,10 @@ impl MatrixSlots {
             self.data.len() / self.bytes,
             self.bytes,
         )
+    }
+
+    pub(crate) fn host_addresses(&self) -> &[[u64; 2]] {
+        &self.host_addresses
     }
 
     pub(crate) fn host_addresses_clone(&self) -> Vec<[u64; 2]> {
