@@ -433,6 +433,7 @@ impl PagedPrefill {
 
         let all_resident_hit = resident.all_resident();
         resident.before_prefill(rows0 as u32, &halves1, true)?;
+        resident.prefill_mark(on, 0, "start");
 
         // Embed ONLY each chunk's `sp_own` rows directly into disjoint halves of `rows.streams`
         // (`0 MiB` extra `streams` VRAM, `0` copies!).
@@ -515,7 +516,9 @@ impl PagedPrefill {
                         attn_crossed.clone(),
                         whole,
                     )?;
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run_sp_local_bf16(on, half, weights, slots, pass_cur, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                     p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
                     p21b_between_halves_at(
                         on,
@@ -596,7 +599,9 @@ impl PagedPrefill {
             on.ring.gather(on.stream, &mut on.stream.write(&mut rows.input, ..rows1 * HIDDEN)?.of()?)?;
             attention.compress(on, 0..rows1, Form::Many, weights, slots, &mut pass1, rows)?;
             on.side.join(on.stream)?;
+            resident.prefill_mark(on, LAYERS, "finish");
             on.stream.finish()?;
+            resident.report_prefill();
             on.ring.check()?;
             if engram_active {
                 engram.end()?;
@@ -643,9 +648,13 @@ impl PagedPrefill {
                     rows.share(on, &layer.attention_mix, count, kept)?;
                 }
                 if use_sp_attn {
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run_sp_to_output(on, *half, weights, slots, &mut pass1, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                 } else {
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run(on, *half, weights, slots, &mut pass1, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                 }
                 if kept == 0 {
                     continue;
@@ -701,7 +710,9 @@ impl PagedPrefill {
         }
         if !chooses {
             on.side.join(on.stream)?;
+            resident.prefill_mark(on, LAYERS, "finish");
             on.stream.finish()?;
+            resident.report_prefill();
             on.ring.check()?;
             if engram_active {
                 engram.end()?;
@@ -720,7 +731,9 @@ impl PagedPrefill {
         on.side.join(on.stream)?;
         head.pack(on, &pass1, &slots.faults, 1, Suspects::None, false)?;
         head.send(on, 1)?;
+        resident.prefill_mark(on, LAYERS, "finish");
         on.stream.finish()?;
+        resident.report_prefill();
         on.ring.check()?;
         let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
         if engram_active {
@@ -765,6 +778,7 @@ impl PagedPrefill {
         let halves = plan::plan_for_world(1, kind, rows_count, after)?;
         let all_resident_hit = resident.all_resident();
         resident.before_prefill(rows_count as u32, &halves, false)?;
+        resident.prefill_mark(on, 0, "start");
         // True end-to-end `Form::Blocks` SP prefill on bottom 20 layers (`0..19`):
         // uses in-place `rt_mhc_p21b_128t_kernel` (`start_layer` / `between_halves` / `end_layer` /
         // `update_twice`) + 3-stage warp-specialized TMA `tiles::sum_kept`, reusing `rows.next` as
@@ -894,6 +908,7 @@ impl PagedPrefill {
                                 whole,
                             )?;
                         }
+                        resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                         attention.run_sp_local_bf16_batch(
                             on,
                             *half,
@@ -904,6 +919,7 @@ impl PagedPrefill {
                             pass,
                             rows,
                         )?;
+                        resident.prefill_mark(on, half.layer, "attention");
                         p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
                         p21b_between_halves(
                             on,
@@ -1021,7 +1037,9 @@ impl PagedPrefill {
                             attn_shares.clone(), attn_crossed.clone(), whole,
                         )?;
                     }
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run_sp_local_bf16(on, *half, weights, slots, pass, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                     p21b_split_mix(on, &layer.forward_mix, &mut rows.next, split_range.clone())?;
                     p21b_between_halves(
                         on, &layer.forward_mix, rows, sp_own.clone(), attended_range.clone(), split_range.clone(),
@@ -1097,9 +1115,13 @@ impl PagedPrefill {
                     rows.share(on, &layer.attention_mix, count, kept)?;
                 }
                 if use_sp_attn {
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run_sp_to_output(on, *half, weights, slots, pass, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                 } else {
+                    resident.prefill_mark(on, half.layer, "mix_and_previous_sum");
                     attention.run(on, *half, weights, slots, pass, rows)?;
+                    resident.prefill_mark(on, half.layer, "attention");
                 }
                 if kept == 0 {
                     continue;
@@ -1192,7 +1214,9 @@ impl PagedPrefill {
         }
         if !chooses {
             on.side.join(on.stream)?;
+            resident.prefill_mark(on, LAYERS, "finish");
             on.stream.finish()?;
+            resident.report_prefill();
             if world_size > 1 {
                 on.ring.check()?;
             }
@@ -1218,7 +1242,9 @@ impl PagedPrefill {
         on.side.join(on.stream)?;
         head.pack(on, pass, &slots.faults, wanted.len(), Suspects::None, false)?;
         head.send(on, wanted.len())?;
+        resident.prefill_mark(on, LAYERS, "finish");
         on.stream.finish()?;
+        resident.report_prefill();
         if world_size > 1 {
             on.ring.check()?;
         }

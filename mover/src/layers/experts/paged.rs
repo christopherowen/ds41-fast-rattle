@@ -6,6 +6,8 @@
 //!   `WS_LOAN` reclaim guards before prefill workspace use, and batched rows beyond `m <= 3`.
 //! - `PagedShort`: legacy synchronous short-prompt helper preserved for compatibility.
 
+mod timing;
+
 use super::offload::{
     OffloadState, PagingGraphEligibility, PagingTelemetry, PromotionPlan, ResidencyMode, debug_small_cap_enabled,
     prefill_seed_enabled_env, prefill_seed_max_env, ws_loan_enabled_env,
@@ -2818,6 +2820,7 @@ pub(super) struct Paged {
     upload_done: Event,
     /// Sender and consumer completion events, reused only after the corresponding slot is free.
     w2_events: Vec<(Event, Event)>,
+    timeline: timing::Timeline,
     /// Same-layer `staging` reuse cache for `2×16K L0..L19` Layer-Major Prefill (`0.00 ms` Chunk 1!).
     staged_cache: Option<StagedLayerCache>,
     /// Deferred post-MoE GPU-to-GPU `prefill_seed` flushed before `staging` is overwritten by `L+1`.
@@ -2850,6 +2853,7 @@ impl Paged {
         subset: PrefillSubset,
     ) -> Result<usize> {
         let On { kernels, stream, .. } = on;
+        self.timeline.mark(stream, layer, "up_setup");
         let (cold, staged, offset) = match subset {
             PrefillSubset::Hot => (false, false, 0),
             PrefillSubset::Staged(hot_n) => (true, true, hot_n),
@@ -2967,6 +2971,7 @@ impl Paged {
                 &*stream.read(pf_count, slot..slot + 1)?,
             )?;
         }
+        self.timeline.mark(stream, layer, if cold { "cold_up" } else { "hot_up" });
         Ok(n)
     }
 
@@ -3207,14 +3212,25 @@ impl PagedResident {
     /// split/sliced), activates `WS_LOAN` (`+384` free resident experts from idle `staging`) on
     /// decode passes (`rows <= DOORBELL_MAX_ROWS`), drains any prior doorbell pass, and resets stats.
     pub fn before_pass(&mut self, rows: u32, split: bool, sliced: bool) -> Result<()> {
+        self.experts.few.timeline = timing::Timeline::default();
         self.experts.few.tp2_prefill = false;
         self.experts.few.paired_prefill = false;
         self.before_pass_layers(rows, split, sliced, LAYERS)
     }
 
+    pub(crate) fn prefill_mark(&self, on: On<'_>, layer: usize, phase: &'static str) {
+        self.experts.few.timeline.mark(on.stream, layer, phase);
+    }
+
+    pub(crate) fn report_prefill(&mut self) {
+        let few = &mut self.experts.few;
+        few.timeline.report(self.weights.rank, few.paired_prefill, few.pass_index);
+    }
+
     /// Pass kind is explicit: a short prompt must reclaim WS_LOAN just like a long one.
     pub fn before_prefill(&mut self, rows: u32, halves: &[Halves], paired: bool) -> Result<()> {
         let tp2 = self.experts.few.world_size == 2;
+        self.experts.few.timeline = timing::Timeline::begin(tp2);
         self.experts.few.tp2_prefill = tp2;
         self.experts.few.paired_prefill = paired;
         let limit = speculative_layers(tp2, halves.iter().map(|h| h.kept()));
@@ -3445,6 +3461,7 @@ impl PagedResident {
         all_resident_hit: bool,
         owner: Option<&mut OwnerOutput>,
     ) -> Result<(PagingTelemetry, Option<Sent>)> {
+        self.prefill_mark(on, half.layer, "pre_moe");
         let elig = self.graph_eligibility(all_resident_hit);
         if on.stream.device().recording() {
             check!(
@@ -3466,6 +3483,7 @@ impl PagedResident {
         } else {
             self.experts.begin_short(on, weights, half, images, rows)?;
         }
+        self.prefill_mark(on, half.layer, "router");
         self.experts.paged_with_fast_path(
             on,
             &weights.experts,
@@ -3616,6 +3634,7 @@ impl Experts<Paged> {
                 paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 w2_events: Vec::new(),
+                timeline: timing::Timeline::default(),
                 staged_cache: None,
                 pending_seed: None,
                 pass_index: 0,
@@ -3815,6 +3834,7 @@ impl Experts<Paged> {
                 paired_prefill: false,
                 upload_done: device.event("ev_paged_upload_done")?,
                 w2_events: Vec::new(),
+                timeline: timing::Timeline::default(),
                 staged_cache: None,
                 pending_seed: None,
                 pass_index: 0,
@@ -4043,6 +4063,7 @@ impl Experts<Paged> {
                 let counts = act.iter().map(|&e| (e, 1)).collect();
                 (act, counts)
             };
+            self.few.timeline.mark(stream, layer, "csr_host");
             // The second layer-major chunk can find the NEXT layer already in flight.
             // Publish only to this job. A later chunk repairs any additional IDs from disk.
             if let Some(pf) = &self.few.prefill_stream
@@ -4186,6 +4207,7 @@ impl Experts<Paged> {
                             }
                             nvme_us += t_d.elapsed().as_micros() as u64;
                         }
+                        self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
                         check!(loan_meta.is_none(), "unexpected WS_LOAN active during PrefillStream PromoteInPlace");
                         let layer_slots = &mut self.few.resident_layers[layer];
@@ -4212,6 +4234,7 @@ impl Experts<Paged> {
                             return Err(err);
                         }
                         let put_us = t_put.elapsed().as_micros() as u64;
+                        self.few.timeline.mark(stream, layer, "upload");
                         pending_upload = Some((Some(bank), HashMap::new()));
                         if let Some(shared) = &self.few.shared
                             && let Ok(mut g) = shared.lock()
@@ -4276,6 +4299,7 @@ impl Experts<Paged> {
                         }
                         let nvme_us = t_nvme.elapsed().as_micros() as u64;
 
+                        self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
                         let layer_slots = &mut self.few.resident_layers[layer];
                         if let (Some(cold_stage), Some(addr_stage)) =
@@ -4402,6 +4426,7 @@ impl Experts<Paged> {
                             for (&eid, w) in missing_cold.iter().zip(loaded.into_iter()) {
                                 extra_map.insert(eid, w);
                             }
+                            self.few.timeline.mark(stream, layer, "bank_gap");
                             let t_put = Instant::now();
                             let append_res: Result<()> = (|| {
                                 for plane in 0..3 {
@@ -4422,6 +4447,7 @@ impl Experts<Paged> {
                                 return Err(err);
                             }
                             put_us = t_put.elapsed().as_micros() as u64;
+                            self.few.timeline.mark(stream, layer, "upload");
                             pending_upload = Some((None, extra_map));
                             if let Some(cache) = &mut self.few.staged_cache {
                                 for (off, &eid) in missing_cold.iter().enumerate() {
@@ -4557,6 +4583,7 @@ impl Experts<Paged> {
                             }
                         };
 
+                        self.few.timeline.mark(stream, layer, "bank_gap");
                         let t_put = Instant::now();
                         let bank_is_vmm = streamed_bank.as_ref().is_some_and(PrefillStreamBank::is_vmm);
                         if layer < self.few.resident_layers.len() {
@@ -4581,6 +4608,7 @@ impl Experts<Paged> {
                                 let _ = stream.finish();
                                 return Err(err);
                             }
+                            self.few.timeline.mark(stream, layer, "upload");
                             pending_upload = Some((streamed_bank, fallback_batch));
                             let mut cold_staging_slot = [usize::MAX; EXPERTS];
                             for (slot_idx, &eid) in cold_ids.iter().enumerate() {
@@ -4838,6 +4866,7 @@ impl Experts<Paged> {
             return Ok((telemetry, None));
         }
 
+        self.few.timeline.mark(stream, layer, "plan");
         if hot_first_w1w3_done {
             // Hot and staged/promoted W1+W3 launches populated the original pair
             // positions in `p.codes` and `p.scales`. Run W2 once over the full CSR.
@@ -5081,6 +5110,7 @@ impl Experts<Paged> {
         }
 
         let parts = Parts::of(rows, count);
+        self.few.timeline.mark(stream, layer, "unified_up");
         if use_prefill_w2_1152 {
             // Compiled SM121a fused prefill W2 (`CHUNKS = 2` for `inner = 1152`): folds `outside`
             // (`rows.shared[parts.shared]`) directly into slot 0 and writes final FP32 outputs into
@@ -5475,6 +5505,7 @@ impl Experts<Paged> {
         // immediately after W2 on `stream`; on earlier layers `0..LAYERS - 1`, defer flushing until
         // the next distinct layer enters `StagingFallback` (so `2×16K L0..L19` Layer-Major Chunk 1
         // reuses ALL 384 experts of `layer` at `0.00 ms` NVMe & DMA!).
+        self.few.timeline.mark(stream, layer, "down_and_direct");
         let seed_res: Result<()> = if launch_res.is_ok() && layer + 1 == LAYERS {
             self.few.flush_pending_seed(stream)
         } else {
