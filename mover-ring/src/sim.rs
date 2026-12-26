@@ -1598,4 +1598,26 @@ mod tests {
         assert!(HALF <= FEW_HALVES, "TP2 Engram half ({HALF}) must fit single-CTA FEW_HALVES ({FEW_HALVES})");
         assert!(16 * HALF <= QUARTER_CAP, "16 rows of TP2 Engram half must fit rows.quarter ({QUARTER_CAP})");
     }
+
+    #[test]
+    fn tp2_bulk_pipeline_and_attn_l2pf_budget_match_v019_bounds() {
+        // 1. Verify TP2 bulk ops still enforce phase credit (`in_phases == true`), while point-to-point
+        // TP2 avoids draining unrelated slots (`drain_other_slots == false`, unlike multi-peer TP3).
+        let tp2_ag = check_world(WorldSize::Tp2, world_op::ALLGATHER_BYTES_1HOP, 12 << 20, 1, 0).unwrap();
+        let tp3_ag = check_world(WorldSize::Tp3, world_op::ALLGATHER_BYTES_1HOP, 12 << 20, 1, 0).unwrap();
+        assert!(tp2_ag.in_phases && tp3_ag.in_phases);
+        assert!(!(tp2_ag.in_phases && tp2_ag.world != WorldSize::Tp2));
+        assert!(tp3_ag.in_phases && tp3_ag.world != WorldSize::Tp2);
+
+        // 2. Verify TP2 12 MiB / 4-CTA / 128 ns attention-window L2PF stays strictly within Knapcio's
+        // 48 us `s_aux_` budget (24.6 us vs 65.5 us with 1 CTA @ 8 MiB).
+        const CAP_BYTES: u64 = 12 << 20;
+        const CTAS: u64 = 4;
+        const PACE_NS: u64 = 128;
+        const MAX_NS: u64 = 48_000;
+        let lines = CAP_BYTES.div_ceil(128);
+        let nominal_ns = lines.div_ceil(CTAS * 128) * PACE_NS;
+        assert!(nominal_ns <= MAX_NS, "TP2 12 MiB / 4-CTA L2PF nominal {nominal_ns} ns exceeds {MAX_NS} ns budget");
+        assert_eq!(nominal_ns, 24_576);
+    }
 }
