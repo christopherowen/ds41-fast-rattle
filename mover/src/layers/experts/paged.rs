@@ -15,6 +15,7 @@ use crate::check;
 use crate::device::Device;
 use crate::error::{During, Error, Result};
 use crate::experts::ExpertPool;
+use crate::long::experts::{PROCESSORS, TILES};
 use crate::memory::{Buffer, MatrixSlots, Pinned, Words, apply_slot_replacements_with_loan};
 use crate::model::{EXPERTS, LAYERS};
 use crate::pack::ExpertFile;
@@ -31,7 +32,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -89,6 +90,228 @@ fn verify_experts_list_env() -> bool {
         std::env::var("DS41_VERIFY_EXPERTS_LIST").ok().as_deref().map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
+}
+
+/// Enable background overlapped next-layer NVMe prefill prefetch (`DS41_PREFILL_STREAM=1`, default ON).
+fn prefill_stream_enabled_env() -> bool {
+    !matches!(
+        std::env::var("DS41_PREFILL_STREAM").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Parallel `O_DIRECT` pread worker count for `PrefillStreamWorker` (`DS41_PREFILL_IO_WORKERS`, default 24
+/// matching Odin's measured 5.8–6.4 GB/s sweet spot in `#212`).
+fn prefill_io_workers_env() -> usize {
+    std::env::var("DS41_PREFILL_IO_WORKERS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(1, 32))
+        .unwrap_or(24)
+}
+
+/// Enable compiled SM121a prefill MoE kernels (`copied_64`/`copied_128` W1+W3 and
+/// `down_32_by_64_1152`/`down_by_expert_1152` W2) for batched prefill `count >= 32` (default ON).
+fn prefill_fast_kernels_env() -> bool {
+    !matches!(
+        std::env::var("DS41_PREFILL_FAST_KERNELS").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
+/// Reusable zero-alloc flat host plane buffers (`[w1, w3, w2]`) ping-ponged between the main thread
+/// and `PrefillStreamWorker` so layer `L+1`'s cold experts read from NVMe at full ~6 GB/s while
+/// layer `L`'s GPU MoE compute + RoCE all-reduce + layer `L+1`'s Attention execute in parallel!
+struct PrefillStreamBank {
+    planes: [Vec<u8>; 3],
+    w_bytes: usize,
+}
+
+impl PrefillStreamBank {
+    fn new(w_bytes: usize) -> Self {
+        Self { planes: [Vec::new(), Vec::new(), Vec::new()], w_bytes }
+    }
+
+    fn ensure_experts(&mut self, count: usize) -> Result<()> {
+        let need = count.checked_mul(self.w_bytes).ok_or_else(|| Error::new("prefill bank size overflow"))?;
+        for plane in &mut self.planes {
+            if plane.len() < need {
+                plane.resize(need, 0);
+            }
+        }
+        Ok(())
+    }
+
+    fn plane_slice(&self, plane: usize, idx: usize) -> &[u8] {
+        let start = idx * self.w_bytes;
+        &self.planes[plane][start..start + self.w_bytes]
+    }
+}
+
+enum PrefillJob {
+    Read { layer: usize, cold_ids: Vec<u32>, bank: PrefillStreamBank },
+    Stop,
+}
+
+struct PrefillReady {
+    layer: usize,
+    cold_ids: Vec<u32>,
+    bank: PrefillStreamBank,
+    result: Result<()>,
+    nvme_us: u64,
+}
+
+/// Background `O_DIRECT` next-layer cold-expert prefetcher (`DS41_PREFILL_STREAM=1`).
+///
+/// Owns a dedicated `ExpertFile` + persistent per-worker aligned `O_DIRECT` scratch buffers
+/// (`0` bytes allocated until first `rows >= 32` prefill). Exclusive ownership of `PrefillStreamBank`
+/// passes cleanly across channels so there is zero shared mutable aliasing and zero per-expert `Vec`
+/// allocation across all 40 layers.
+struct PrefillStreamWorker {
+    tx: Option<mpsc::Sender<PrefillJob>>,
+    rx: mpsc::Receiver<PrefillReady>,
+    thread: Option<JoinHandle<()>>,
+    bank: Option<PrefillStreamBank>,
+    in_flight_layer: Option<usize>,
+    plan: Vec<Vec<u32>>,
+    w_bytes: usize,
+}
+
+impl PrefillStreamWorker {
+    fn start(path: &Path, rank: usize, world_size: u8, w_bytes: usize) -> Result<Self> {
+        let mut file = ExpertFile::open(path, rank, world_size as usize)?;
+        let workers = prefill_io_workers_env();
+        let (job_tx, job_rx) = mpsc::channel::<PrefillJob>();
+        let (done_tx, done_rx) = mpsc::channel::<PrefillReady>();
+        let handle = std::thread::Builder::new()
+            .name(format!("tp{world_size}-r{rank}-prefill-stream"))
+            .spawn(move || {
+                let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
+                while let Ok(job) = job_rx.recv() {
+                    match job {
+                        PrefillJob::Stop => break,
+                        PrefillJob::Read { layer, cold_ids, mut bank } => {
+                            let t0 = Instant::now();
+                            let result = bank.ensure_experts(cold_ids.len()).and_then(|()| {
+                                let [p0, p1, p2] = &mut bank.planes;
+                                let mut slices = [p0.as_mut_slice(), p1.as_mut_slice(), p2.as_mut_slice()];
+                                file.read_many_into_planes(layer, &cold_ids, &mut slices, &mut scratch)
+                            });
+                            let nvme_us = t0.elapsed().as_micros() as u64;
+                            if done_tx
+                                .send(PrefillReady { layer, cold_ids, bank, result, nvme_us })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .during("spawn PrefillStreamWorker")?;
+        Ok(Self {
+            tx: Some(job_tx),
+            rx: done_rx,
+            thread: Some(handle),
+            bank: Some(PrefillStreamBank::new(w_bytes)),
+            in_flight_layer: None,
+            plan: Vec::new(),
+            w_bytes,
+        })
+    }
+
+    fn drain(&mut self) {
+        if self.in_flight_layer.take().is_some()
+            && let Ok(ready) = self.rx.recv()
+        {
+            self.bank = Some(ready.bank);
+        }
+        self.plan.clear();
+    }
+
+    fn begin_prefill(&mut self, cold_by_layer: Vec<Vec<u32>>) {
+        self.drain();
+        self.plan = cold_by_layer;
+        if let Some(bank) = self.bank.take() {
+            self.kick_from(0, bank);
+        }
+    }
+
+    fn kick_from(&mut self, start_layer: usize, bank: PrefillStreamBank) {
+        for next_l in start_layer..self.plan.len() {
+            if !self.plan[next_l].is_empty() {
+                if let Some(tx) = &self.tx {
+                    let cold_ids = self.plan[next_l].clone();
+                    if tx.send(PrefillJob::Read { layer: next_l, cold_ids, bank }).is_ok() {
+                        self.in_flight_layer = Some(next_l);
+                        return;
+                    }
+                }
+                // Channel closed; recreate empty bank so we stay consistent.
+                self.bank = Some(PrefillStreamBank::new(self.w_bytes));
+                self.in_flight_layer = None;
+                return;
+            }
+        }
+        self.bank = Some(bank);
+        self.in_flight_layer = None;
+    }
+
+    fn kick_after(&mut self, completed_layer: usize, bank: PrefillStreamBank) {
+        self.kick_from(completed_layer + 1, bank);
+    }
+
+    /// If `layer` was prefetched in the background, waits for completion and returns
+    /// `Some((cold_ids, bank, bg_nvme_us, exposed_wait_us))`. Caller MUST return `bank` via
+    /// `kick_after(layer, bank)` once GPU upload completes!
+    fn take_layer(&mut self, layer: usize) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
+        while let Some(in_flight) = self.in_flight_layer {
+            if in_flight > layer {
+                return Ok(None);
+            }
+            let t_wait = Instant::now();
+            let ready = self
+                .rx
+                .recv()
+                .map_err(|_| Error::new("PrefillStreamWorker exited unexpectedly"))?;
+            let wait_us = t_wait.elapsed().as_micros() as u64;
+            self.in_flight_layer = None;
+            if ready.layer == layer {
+                if let Err(err) = ready.result {
+                    self.bank = Some(ready.bank);
+                    return Err(err);
+                }
+                return Ok(Some((ready.cold_ids, ready.bank, ready.nvme_us, wait_us)));
+            }
+            // Stale earlier layer (e.g. skipped because layer took AllResidentHit/PromoteInPlace):
+            // reclaim bank and loop (no further in-flight).
+            self.bank = Some(ready.bank);
+        }
+        Ok(None)
+    }
+
+    /// Called when `layer` did not consume its prefetched batch (e.g. `AllResidentHit` or
+    /// `PromoteInPlace`): reclaims any stale job for `<= layer` and immediately kicks `layer + 1`.
+    fn advance_if_skipped(&mut self, layer: usize) {
+        if let Some(in_flight) = self.in_flight_layer
+            && in_flight <= layer
+            && let Ok(ready) = self.rx.recv()
+        {
+            self.in_flight_layer = None;
+            self.kick_after(layer, ready.bank);
+        }
+    }
+}
+
+impl Drop for PrefillStreamWorker {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(PrefillJob::Stop);
+        }
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Runtime headroom (MiB) reserved AFTER weights + staging for `Slots` (KV), `Rows`, `Attention`,
@@ -235,6 +458,7 @@ pub struct PassPagingStats {
     pub loan_slots: u32,
     pub doorbell_layers: u32,
     pub nvme_us: u64,
+    pub prefill_bg_nvme_us: u64,
     pub gpu_put_us: u64,
 }
 
@@ -715,6 +939,8 @@ pub(super) struct Paged {
     shared: Option<Arc<Mutex<ProxyShared>>>,
     /// Background GPU-doorbell + `MultiHopPrefetcher` proxy (active when `DS41_TP2_GPU_DOORBELL=1`).
     proxy: Option<DoorbellProxy>,
+    /// Background zero-alloc `O_DIRECT` next-layer cold prefetcher (`DS41_PREFILL_STREAM=1`).
+    prefill_stream: Option<PrefillStreamWorker>,
     pass_index: u64,
 }
 
@@ -907,9 +1133,13 @@ impl PagedResident {
         if let Some(proxy) = &self.experts.few.proxy {
             proxy.drain_and_check()?;
         }
+        if let Some(pf) = &mut self.experts.few.prefill_stream {
+            pf.drain();
+        }
         self.experts.few.pass_index += 1;
         let device = self.experts.few.device.clone();
         let stage_slots = self.experts.few.matrices[0].raw_device_ptrs().2;
+        let mut prefill_plan: Option<Vec<Vec<u32>>> = None;
         if let Some(shared) = &self.experts.few.shared {
             let mut guard = shared.lock().map_err(|_| Error::new("offload lock poisoned"))?;
             let is_decode_pass = !split && !sliced && (rows as usize) <= DOORBELL_MAX_ROWS;
@@ -935,6 +1165,22 @@ impl PagedResident {
                     device.settle()?;
                 }
             }
+            // Kick `DS41_PREFILL_STREAM=1` BEFORE layer 0 Attention/Router so layer 0's cold experts
+            // start streaming from NVMe immediately (100% overlapped with embed + L0 Attention)!
+            if (rows as usize) >= 32
+                && prefill_stream_enabled_env()
+                && guard.offload.mode().uses_nvme_offload()
+                && self.experts.few.prefill_stream.is_some()
+            {
+                let mut plan = Vec::with_capacity(LAYERS);
+                for l in 0..LAYERS {
+                    let cold: Vec<u32> = (0..EXPERTS as u32)
+                        .filter(|&eid| !guard.offload.is_resident(l, eid as u16))
+                        .collect();
+                    plan.push(cold);
+                }
+                prefill_plan = Some(plan);
+            }
             let cur_hits = self
                 .experts
                 .few
@@ -944,6 +1190,9 @@ impl PagedResident {
             guard.last_hit_count = cur_hits;
             let loan_slots = guard.offload.total_loaned_slots();
             guard.pass_stats = PassPagingStats { rows, loan_slots, ..PassPagingStats::default() };
+        }
+        if let (Some(pf), Some(plan)) = (&mut self.experts.few.prefill_stream, prefill_plan) {
+            pf.begin_prefill(plan);
         }
         Ok(())
     }
@@ -1005,7 +1254,7 @@ impl PagedResident {
                 let ws = guard.offload.mode().world_size();
                 eprintln!(
                     "[tp{ws}_paging] pass#{idx} rows={} doorbell={} loan={} hit_layers={}/{LAYERS} \
-                     promoted={} fallback={} seeded={} cold={} pf_hits={} nvme_ms={:.2} put_ms={:.2}",
+                     promoted={} fallback={} seeded={} cold={} pf_hits={} nvme_ms={:.2} bg_nvme_ms={:.2} put_ms={:.2}",
                     s.rows,
                     s.doorbell_layers,
                     s.loan_slots,
@@ -1016,6 +1265,7 @@ impl PagedResident {
                     s.cold_experts,
                     s.prefetch_hits,
                     s.nvme_us as f64 / 1000.0,
+                    s.prefill_bg_nvme_us as f64 / 1000.0,
                     s.gpu_put_us as f64 / 1000.0,
                 );
             }
@@ -1119,6 +1369,7 @@ impl Experts<Paged> {
                 h_starts: None,
                 shared: None,
                 proxy: None,
+                prefill_stream: None,
                 pass_index: 0,
             })
         })
@@ -1208,6 +1459,7 @@ impl Experts<Paged> {
         let lookahead_env = std::env::var("DS41_TP2_LOOKAHEAD_MAX").ok();
         let lookahead_max = resolve_lookahead_max(lookahead_env.as_deref(), true, world);
         let enable_proxy = offload.gpu_doorbell() && offload.mode().uses_nvme_offload();
+        let enable_prefill_stream = offload.mode().uses_nvme_offload() && prefill_stream_enabled_env();
         let shared = Arc::new(Mutex::new(ProxyShared {
             offload,
             host_addrs,
@@ -1220,6 +1472,11 @@ impl Experts<Paged> {
         }));
         let proxy = if enable_proxy {
             Some(DoorbellProxy::start(device, path, rank, world_size, &resident_layers, &staging, Arc::clone(&shared))?)
+        } else {
+            None
+        };
+        let prefill_stream = if enable_prefill_stream {
+            Some(PrefillStreamWorker::start(path, rank, world_size, bytes)?)
         } else {
             None
         };
@@ -1238,6 +1495,7 @@ impl Experts<Paged> {
                 h_starts: Some(h_starts),
                 shared: Some(shared),
                 proxy,
+                prefill_stream,
                 pass_index: 0,
             })
         })
@@ -1373,6 +1631,9 @@ impl Experts<Paged> {
             };
             match plan {
                 PromotionPlan::AllResidentHit(tel) => {
+                    if let Some(pf) = &mut self.few.prefill_stream {
+                        pf.advance_if_skipped(layer);
+                    }
                     if let Some(shared) = &self.few.shared
                         && let Ok(mut g) = shared.lock()
                     {
@@ -1382,6 +1643,9 @@ impl Experts<Paged> {
                     (true, tel)
                 }
                 PromotionPlan::PromoteInPlace { replacements, telemetry: tel } => {
+                    if let Some(pf) = &mut self.few.prefill_stream {
+                        pf.advance_if_skipped(layer);
+                    }
                     let mut cold_weights: Vec<Option<[Vec<u8>; 3]>> = Vec::with_capacity(replacements.len());
                     let mut missing = Vec::new();
                     if let Some(shared) = &self.few.shared
@@ -1484,10 +1748,12 @@ impl Experts<Paged> {
                     (true, tel)
                 }
                 PromotionPlan::StagingFallback(tel) => {
-                    // Wide prefill (`active.len() > cap`): read ONLY the cold experts from NVMe (3.2x less
-                    // NVMe + GPU I/O than re-reading all 384 experts!), seed the top hottest prompt experts
-                    // into `resident_layers[layer]` (`DS41_TP2_PREFILL_SEED=1`), and merge `staging` pointers
-                    // with `resident_layers[layer]` so hot + seeded experts execute directly from resident VRAM!
+                    // Wide prefill (`active.len() > cap`):
+                    // 1. Consume background `DS41_PREFILL_STREAM=1` zero-alloc `O_DIRECT` flat bank
+                    //    (already prefetched during layer `L-1` GPU compute + layer `L` Attention!).
+                    // 2. Seed top hottest prompt experts into `resident_layers[layer]` (`DS41_TP2_PREFILL_SEED=1`).
+                    // 3. Upload ONLY remaining cold experts into `staging` merged with `resident_layers[layer]`.
+                    // 4. Immediately kick `PrefillStreamWorker` for layer `L+1` BEFORE launching GPU MoE compute!
                     let cold_ids: Vec<u32> = if let Some(shared) = &self.few.shared
                         && let Ok(g) = shared.lock()
                     {
@@ -1495,16 +1761,59 @@ impl Experts<Paged> {
                     } else {
                         active.clone()
                     };
-                    let t_nvme = Instant::now();
-                    let cold_batch = self.few.pool.read_uncached_many(layer, &cold_ids)?;
-                    let nvme_us = t_nvme.elapsed().as_micros() as u64;
+                    let streamed = match &mut self.few.prefill_stream {
+                        Some(pf) => pf.take_layer(layer)?,
+                        None => None,
+                    };
+                    let (mut nvme_us, bg_nvme_us, streamed_bank, stream_pos, fallback_batch) =
+                        if let Some((ready_eids, bank, bg_us, wait_us)) = streamed {
+                            let mut pos = [usize::MAX; EXPERTS];
+                            for (idx, &eid) in ready_eids.iter().enumerate() {
+                                if (eid as usize) < EXPERTS {
+                                    pos[eid as usize] = idx;
+                                }
+                            }
+                            let delta_ids: Vec<u32> =
+                                cold_ids.iter().copied().filter(|&eid| pos[eid as usize] == usize::MAX).collect();
+                            let mut delta_map: HashMap<u32, [Vec<u8>; 3]> = HashMap::new();
+                            let mut extra_wait = wait_us;
+                            if !delta_ids.is_empty() {
+                                let t_d = Instant::now();
+                                let delta_loaded = self.few.pool.read_uncached_many(layer, &delta_ids)?;
+                                extra_wait += t_d.elapsed().as_micros() as u64;
+                                for (eid, w) in delta_ids.into_iter().zip(delta_loaded.into_iter()) {
+                                    delta_map.insert(eid, w);
+                                }
+                            }
+                            (extra_wait, bg_us, Some(bank), pos, delta_map)
+                        } else {
+                            let t_nvme = Instant::now();
+                            let loaded = self.few.pool.read_uncached_many(layer, &cold_ids)?;
+                            let elapsed = t_nvme.elapsed().as_micros() as u64;
+                            let mut map: HashMap<u32, [Vec<u8>; 3]> = HashMap::with_capacity(cold_ids.len());
+                            for (&eid, w) in cold_ids.iter().zip(loaded.into_iter()) {
+                                map.insert(eid, w);
+                            }
+                            (elapsed, elapsed, None, [usize::MAX; EXPERTS], map)
+                        };
+
+                    let cold_slice = |plane: usize, eid: u32| -> &[u8] {
+                        let idx = stream_pos[eid as usize];
+                        if idx != usize::MAX
+                            && let Some(bank) = streamed_bank.as_ref()
+                        {
+                            bank.plane_slice(plane, idx)
+                        } else {
+                            fallback_batch[&eid][plane].as_slice()
+                        }
+                    };
 
                     let t_put = Instant::now();
                     let mut seeded_count = 0u32;
                     let mut seeded_mask = [false; EXPERTS];
-                    let mut cold_pos = [usize::MAX; EXPERTS];
-                    for (idx, &eid) in cold_ids.iter().enumerate() {
-                        cold_pos[eid as usize] = idx;
+                    let mut is_cold_mask = [false; EXPERTS];
+                    for &eid in &cold_ids {
+                        is_cold_mask[eid as usize] = true;
                     }
                     if prefill_seed_enabled_env()
                         && !cold_ids.is_empty()
@@ -1520,10 +1829,7 @@ impl Experts<Paged> {
                             for (plane, slots) in layer_slots.iter_mut().enumerate() {
                                 let repl_slices: Vec<(usize, Option<u32>, u32, &[u8])> = seed_repls
                                     .iter()
-                                    .map(|r| {
-                                        let idx = cold_pos[r.new_eid as usize];
-                                        (r.slot, r.old_eid, r.new_eid, cold_batch[idx][plane].as_slice())
-                                    })
+                                    .map(|r| (r.slot, r.old_eid, r.new_eid, cold_slice(plane, r.new_eid)))
                                     .collect();
                                 slots.replace_slots(device, &repl_slices)?;
                             }
@@ -1546,7 +1852,7 @@ impl Experts<Paged> {
                         && let Ok(g) = shared.lock()
                     {
                         for &eid in &active {
-                            if !g.offload.is_resident(layer, eid as u16) && cold_pos[eid as usize] == usize::MAX {
+                            if !g.offload.is_resident(layer, eid as u16) && !is_cold_mask[eid as usize] {
                                 stage_extra_ids.push(eid);
                             }
                         }
@@ -1554,16 +1860,18 @@ impl Experts<Paged> {
                     let extra_batch = if stage_extra_ids.is_empty() {
                         Vec::new()
                     } else {
-                        self.few.pool.read_uncached_many(layer, &stage_extra_ids)?
+                        let t_e = Instant::now();
+                        let loaded = self.few.pool.read_uncached_many(layer, &stage_extra_ids)?;
+                        nvme_us += t_e.elapsed().as_micros() as u64;
+                        loaded
                     };
                     if layer < self.few.resident_layers.len() {
                         for plane in 0..3 {
                             let unseeded_cold = cold_ids
                                 .iter()
                                 .copied()
-                                .enumerate()
-                                .filter(|&(_, eid)| !seeded_mask[eid as usize])
-                                .map(|(idx, eid)| (eid, cold_batch[idx][plane].as_slice()));
+                                .filter(|&eid| !seeded_mask[eid as usize])
+                                .map(|eid| (eid, cold_slice(plane, eid)));
                             let extra_iter = stage_extra_ids
                                 .iter()
                                 .copied()
@@ -1576,12 +1884,22 @@ impl Experts<Paged> {
                             )?;
                         }
                     } else {
-                        for (i, slots) in self.few.matrices.iter_mut().enumerate() {
-                            slots.put(device, cold_ids.iter().copied().zip(cold_batch.iter().map(|w| w[i].as_slice())))?;
+                        for (plane, slots) in self.few.matrices.iter_mut().enumerate() {
+                            slots.put(
+                                device,
+                                cold_ids.iter().copied().map(|eid| (eid, cold_slice(plane, eid))),
+                            )?;
                         }
                     }
                     device.settle()?;
                     let put_us = t_put.elapsed().as_micros() as u64;
+
+                    // Immediately release `streamed_bank` back to `PrefillStreamWorker` to start reading
+                    // layer `L+1`'s cold experts IN PARALLEL with layer `L`'s GPU MoE W1/W3 + W2 + RoCE!
+                    if let (Some(pf), Some(bank)) = (&mut self.few.prefill_stream, streamed_bank) {
+                        pf.kick_after(layer, bank);
+                    }
+
                     if let Some(shared) = &self.few.shared
                         && let Ok(mut g) = shared.lock()
                     {
@@ -1590,6 +1908,7 @@ impl Experts<Paged> {
                         g.pass_stats.hot_experts += tel.layer_hits;
                         g.pass_stats.cold_experts += (cold_ids.len() + stage_extra_ids.len()) as u32;
                         g.pass_stats.nvme_us += nvme_us;
+                        g.pass_stats.prefill_bg_nvme_us += bg_nvme_us;
                         g.pass_stats.gpu_put_us += put_us;
                     }
                     (false, tel)
@@ -1612,34 +1931,208 @@ impl Experts<Paged> {
         } else {
             None
         };
-        if count >= PARTED {
-            stream.fill(&mut p.next, ..2, 0)?;
+        let use_prefill_w1w3 = prefill_fast_kernels_env() && count >= 32 && inner.is_multiple_of(96);
+        let use_prefill_w2_1152 = prefill_fast_kernels_env() && inner == 1152 && count >= 32;
+
+        if use_prefill_w1w3 {
+            // High-throughput SM121a tiled prefill W1+W3 (`copied_64` for 32..=1024 rows,
+            // `copied_128` for >1024 rows) directly against `MatrixSlots` GPU slabs!
+            let tile_rows = if count <= 1024 { 64 } else { 128 };
+            let most_tiles = (pairs / tile_rows + EXPERTS).min(TILES);
+            let list = &kernels.prefill.lists;
+            list.list_tiles_in_order(
+                stream,
+                &*kernels.one(1, 384, |shape| list.prepare_list_tiles_in_order(shape))?,
+                &*stream.read(&p.starts, ..EXPERTS)?,
+                &*stream.read(&p.starts, 1..)?,
+                &*stream.read(&p.actives, ..)?,
+                &mut *stream.write(&mut p.tile_expert, ..)?,
+                &mut *stream.write(&mut p.tile_first, ..)?,
+                &mut *stream.write(&mut p.tiles, ..)?,
+                &mut *stream.write(&mut p.next, ..32)?,
+                tile_rows as u32,
+            )?;
+            let shape = [inner / 96, most_tiles];
+            let w1_q = w1.read_quads_with_loan(stream, aux_backing.map(|m| &m[0]))?;
+            let w3_q = w3.read_quads_with_loan(stream, aux_backing.map(|m| &m[1]))?;
+            if tile_rows == 64 {
+                let program = &kernels.prefill.copied_64;
+                program.copied_64(
+                    stream,
+                    &*kernels.two_sharing(shape, [384, 1], 40960, |s| program.prepare_copied_64(s))?,
+                    &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                    &*stream.read(&p.rows, ..pairs)?.of()?,
+                    &*stream.read(&p.weights, ..pairs)?.of()?,
+                    &*stream.read(&p.starts, ..)?.of()?,
+                    &*stream.read(&p.active, ..)?,
+                    &*stream.read(&p.tile_expert, ..)?,
+                    &*stream.read(&p.tile_first, ..)?.of()?,
+                    &*stream.read(&p.tiles, ..)?,
+                    &*w1_q,
+                    &*stream.places(&experts.w1.scales)?,
+                    &*stream.places(&experts.w1.rows)?,
+                    &*w3_q,
+                    &*stream.places(&experts.w3.scales)?,
+                    &*stream.places(&experts.w3.rows)?,
+                    &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
+                    &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                    inner as u32,
+                )?;
+            } else {
+                let program = &kernels.prefill.copied_128;
+                program.copied_128(
+                    stream,
+                    &*kernels.two_sharing(shape, [384, 1], 57344, |s| program.prepare_copied_128(s))?,
+                    &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                    &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                    &*stream.read(&p.rows, ..pairs)?.of()?,
+                    &*stream.read(&p.weights, ..pairs)?.of()?,
+                    &*stream.read(&p.starts, ..)?.of()?,
+                    &*stream.read(&p.active, ..)?,
+                    &*stream.read(&p.tile_expert, ..)?,
+                    &*stream.read(&p.tile_first, ..)?.of()?,
+                    &*stream.read(&p.tiles, ..)?,
+                    &*w1_q,
+                    &*stream.places(&experts.w1.scales)?,
+                    &*stream.places(&experts.w1.rows)?,
+                    &*w3_q,
+                    &*stream.places(&experts.w3.scales)?,
+                    &*stream.places(&experts.w3.rows)?,
+                    &mut *stream.write(&mut p.codes, ..pairs * inner)?.of()?,
+                    &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                    inner as u32,
+                )?;
+            }
+        } else {
+            if count >= PARTED {
+                stream.fill(&mut p.next, ..2, 0)?;
+            }
+            let program = &kernels.moe.up_tiles_16;
+            let blocks = (pairs * (inner / 32)).min(192);
+            program.up_tiles_16(
+                stream,
+                &*kernels.one(blocks, 128, |shape| program.prepare_up_tiles_16(shape))?,
+                &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
+                &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
+                &*stream.read(&p.rows, ..pairs)?,
+                &*stream.read(&p.weights, ..pairs)?.of()?,
+                &*stream.read(&p.starts, ..)?,
+                &*stream.read(&p.active, ..)?,
+                &*w1.read_with_loan(stream, aux_backing.map(|m| &m[0]))?,
+                &*stream.places(&experts.w1.scales)?,
+                &*stream.places(&experts.w1.rows)?,
+                &*w3.read_with_loan(stream, aux_backing.map(|m| &m[1]))?,
+                &*stream.places(&experts.w3.scales)?,
+                &*stream.places(&experts.w3.rows)?,
+                &mut *stream.write(&mut p.codes, ..pairs * inner)?,
+                &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
+                inner as u32,
+                &*stream.read(&p.actives, ..)?,
+                &*stream.write(&mut p.next, ..1)?.shared()?,
+            )?;
         }
-        let program = &kernels.moe.up_tiles_16;
-        let blocks = (pairs * (inner / 32)).min(192);
-        program.up_tiles_16(
-            stream,
-            &*kernels.one(blocks, 128, |shape| program.prepare_up_tiles_16(shape))?,
-            &*stream.read(&rows.codes, ..count * HIDDEN)?.of()?,
-            &*stream.read(&rows.scales, ..count * HIDDEN / SCALED)?.of()?,
-            &*stream.read(&p.rows, ..pairs)?,
-            &*stream.read(&p.weights, ..pairs)?.of()?,
-            &*stream.read(&p.starts, ..)?,
-            &*stream.read(&p.active, ..)?,
-            &*w1.read_with_loan(stream, aux_backing.map(|m| &m[0]))?,
-            &*stream.places(&experts.w1.scales)?,
-            &*stream.places(&experts.w1.rows)?,
-            &*w3.read_with_loan(stream, aux_backing.map(|m| &m[1]))?,
-            &*stream.places(&experts.w3.scales)?,
-            &*stream.places(&experts.w3.rows)?,
-            &mut *stream.write(&mut p.codes, ..pairs * inner)?,
-            &mut *stream.write(&mut p.scales, ..pairs * inner / SCALED)?,
-            inner as u32,
-            &*stream.read(&p.actives, ..)?,
-            &*stream.write(&mut p.next, ..1)?.shared()?,
-        )?;
 
         let parts = Parts::of(rows, count);
+        if use_prefill_w2_1152 {
+            // Compiled SM121a fused prefill W2 (`CHUNKS = 2` for `inner = 1152`): folds `outside`
+            // (`rows.shared[parts.shared]`) directly into slot 0 and writes final FP32 outputs into
+            // `rows.output[..count * HIDDEN]`, skipping `add_experts` and 6x pair staging!
+            stream.wait_for(&self.shared_made)?;
+            let band_bytes = count * HIDDEN * size_of::<f32>();
+            let band_range = parts.pairs.start..parts.pairs.start + band_bytes;
+            let w2_q = w2.read_quads_with_loan(stream, aux_backing.map(|m| &m[2]))?;
+            if count <= 512 {
+                let list = &kernels.prefill.lists;
+                list.list_tiles_in_order(
+                    stream,
+                    &*kernels.one(1, 384, |shape| list.prepare_list_tiles_in_order(shape))?,
+                    &*stream.read(&p.starts, ..EXPERTS)?,
+                    &*stream.read(&p.starts, 1..)?,
+                    &*stream.read(&p.actives, ..)?,
+                    &mut *stream.write(&mut p.tile_expert, ..)?,
+                    &mut *stream.write(&mut p.tile_first, ..)?,
+                    &mut *stream.write(&mut p.tiles, ..)?,
+                    &mut *stream.write(&mut p.next, ..32)?,
+                    32,
+                )?;
+                let ([outside], [band]) = stream.parts(&mut rows.shared, [parts.shared], [band_range])?;
+                let program = &kernels.prefill.down_32_by_64_1152;
+                program.down_32_by_64_1152(
+                    stream,
+                    &*kernels.one(3 * PROCESSORS, 128, |s| program.prepare_down_32_by_64_1152(s))?,
+                    &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                    &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
+                    &*stream.read(&p.rows, ..pairs)?,
+                    &*stream.read(&p.slots, ..pairs)?,
+                    &*stream.read(&p.starts, ..)?,
+                    &*stream.read(&p.active, ..)?,
+                    &*stream.read(&p.tile_expert, ..TILES)?,
+                    &*stream.read(&p.tile_first, ..TILES)?,
+                    &*stream.read(&p.tiles, ..)?,
+                    &*w2_q,
+                    &*stream.places(&experts.w2.scales)?,
+                    &*stream.places(&experts.w2.rows)?,
+                    &*outside.of()?,
+                    false,
+                    &mut *band.of()?,
+                    &*stream.write(&mut p.turns, ..count * (HIDDEN / 64))?.shared()?,
+                    &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
+                    &*stream.write(&mut p.next, ..1)?.shared()?,
+                    HIDDEN as u32,
+                    0,
+                    HIDDEN as u32,
+                    // `turn = u32::MAX` (-1i32) routes all `0..count` rows directly to rank 0 (`own`).
+                    [count as u32, 0, 0, 0, u32::MAX],
+                    &*stream.nothing()?,
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    32,
+                    false,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                    &*stream.nothing()?,
+                )?;
+            } else {
+                stream.fill(&mut p.next, ..1, 0)?;
+                let ([outside], [band]) = stream.parts(&mut rows.shared, [parts.shared], [band_range])?;
+                let program = &kernels.prefill.down_by_expert_1152;
+                program.down_by_expert_1152(
+                    stream,
+                    &*kernels.one_sharing(PROCESSORS, 512, 96848, |s| program.prepare_down_by_expert_1152(s))?,
+                    &*stream.read(&p.codes, ..pairs * inner)?.of()?,
+                    &*stream.read(&p.scales, ..pairs * inner / SCALED)?.of()?,
+                    &*stream.read(&p.rows, ..pairs)?,
+                    &*stream.read(&p.slots, ..pairs)?,
+                    &*stream.read(&p.starts, ..)?,
+                    &*stream.nothing()?,
+                    &*stream.read(&p.active, ..)?,
+                    0,
+                    &*w2_q,
+                    &*stream.places(&experts.w2.scales)?,
+                    &*stream.places(&experts.w2.rows)?,
+                    &*outside.of()?,
+                    &mut *band.of()?,
+                    &*stream.write(&mut p.turns, ..count * (HIDDEN / 256))?.shared()?,
+                    &mut *stream.write(&mut rows.output, ..count * HIDDEN)?.of()?,
+                    &*stream.write(&mut p.next, ..1)?.shared()?,
+                    &*stream.nothing()?,
+                    0,
+                    [count as u32, 0, 0, 0, u32::MAX],
+                    0,
+                    &mut *stream.nothing_mut()?,
+                    0,
+                    (HIDDEN / 256) as u32,
+                    HIDDEN as u32,
+                    0,
+                    false,
+                    false,
+                )?;
+            }
+            return Ok(telemetry);
+        }
+
         let down_blocks = (pairs * (HIDDEN / 128)).min(192);
         let w2_read = w2.read_with_loan(stream, aux_backing.map(|m| &m[2]))?;
         if inner == 576 {
