@@ -128,6 +128,13 @@ impl Own {
     fn io_kept(&self) -> Range<usize> {
         self.kept.start - self.io_base..self.kept.end - self.io_base
     }
+
+    /// Absolute position of the first key in the gathered block. Pass::leave_out
+    /// has already advanced inline by io_base for a trimmed CED layer. A
+    /// ping-pong sub-batch keeps the original inline and a zero io_base.
+    fn block_origin(&self, inline: Option<u32>, from: usize) -> Option<u32> {
+        inline.map(|first| first + (from - self.io_base) as u32)
+    }
 }
 
 /// Rows in a part of `Rows::shared` that starts at `start` for each row that there is room for.
@@ -664,10 +671,9 @@ impl Attention {
         let On { kernels, stream, .. } = on;
         let (m, number, source) = (own.kept.len(), half.layer, source_for(half.layer));
         // The rows that go in are all in a row if they are fourths, or if the pass says so.
-        // For sub-batches (`half.from > 0`) under Ping-Pong or CED `Form::Blocks`, `keys[0]` is at `inline + half.from`.
         let origin = match own.spread {
             Spread::Fourths => pass.texts(half.from..half.end).first().map(|text| text.from as u32),
-            _ => pass.inline.map(|first| first + half.from as u32),
+            _ => own.block_origin(pass.inline, half.from),
         };
         let (tops, found) = if let Some(at) = found_offset {
             (To::Pass(own.kept.start), source.is_some().then(|| at..at + m))
@@ -1092,4 +1098,54 @@ fn back_swapped(
         if count >= 2048 { 24 } else { 16 },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod window_origin_tests {
+    use super::*;
+    use crate::layers::plan::plan_for_world;
+    use crate::work::Kind;
+
+    #[test]
+    fn trimmed_keys_cover_every_live_query_window_on_both_ranks() {
+        // The paged path plans replicated rows, then repartitions eligible layers.
+        for rows in [1466, 2541, 2542, 2736, 8192, 16_384] {
+            let halves = plan_for_world(1, Kind::PromptEnd, rows, Some(0)).unwrap();
+            for base in [0, 16_384u32] {
+                let mut inline = base;
+                let mut previous = 0;
+                for half in &halves {
+                    inline += (half.from - previous) as u32; // Pass::leave_out
+                    previous = half.from;
+                    if half.layer < TRIMS || half.kept().saturating_sub(sp_stride_for_world(2, half.kept())) < MAPPED {
+                        continue;
+                    }
+                    for rank in 0..2 {
+                        let own = Own::for_ced_tp2(half, rank, 2).unwrap();
+                        let origin = own.block_origin(Some(inline), half.from).unwrap();
+                        assert_eq!(origin, base + half.from as u32);
+                        assert_eq!(own.block_origin(None, half.from), None);
+                        for query in own.kept {
+                            let last = base as usize + query;
+                            let first = (last + 1).saturating_sub(WINDOW);
+                            // Any earlier key can only belong to a previous chunk.
+                            assert!(first.max(base as usize) >= origin as usize);
+                            assert!(last - (origin as usize) < half.rows());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ping_pong_preserves_second_batch_offset() {
+        for batch in [0..4096, 4096..8192] {
+            for rank in 0..2 {
+                let own = Own::for_batch(&batch, rank, 2).unwrap();
+                assert_eq!(own.block_origin(Some(8192), batch.start), Some(8192 + batch.start as u32));
+                assert_eq!(own.block_origin(None, batch.start), None);
+            }
+        }
+    }
 }
