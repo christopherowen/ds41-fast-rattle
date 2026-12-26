@@ -16,6 +16,7 @@
 pub mod decode;
 pub mod graphs;
 pub mod prefill;
+pub mod sam;
 pub mod spec;
 pub mod topology;
 pub mod tree;

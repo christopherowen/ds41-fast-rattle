@@ -417,6 +417,68 @@ pub fn verify_batch_gated_greedy(
     verify_greedy(drafts, given, depth as usize, eos, left)
 }
 
+/// Maximum extra tokens chained onto the tail of a DSpark draft (`DS41_SAM_CHAIN_MAX = 4`).
+const SAM_CHAIN_MAX: u32 = 4;
+/// Maximum concurrent active requests allowed for post-DSpark SAM chaining (`DS41_SAM_CHAIN_MAX_B = 2`).
+const SAM_CHAIN_MAX_B: u32 = 2;
+/// Maximum cold-miss EWMA (Q16, `0.25 = 16384`) under which post-DSpark SAM chaining is enabled.
+const SAM_CHAIN_MAX_P_COLD_Q16: u32 = 16384;
+
+/// Pure-integer total live draft depth after post-DSpark SAM tail chaining (`DS41_SAM_CHAIN=1`):
+/// allows up to `+SAM_CHAIN_MAX (4)` extra tokens ONLY when `1 <= active_reqs <= 2` and
+/// `p_cold_q16 <= 16384`, never exceeding `max_total_k`.
+#[total]
+pub fn sam_chain_total_k(
+    active_reqs: u32,
+    k_neural: u32,
+    max_total_k: u32,
+    p_cold_q16: u32,
+) -> u32
+    requires bounded_total { max_total_k ≤ 48 }
+    requires neural_le_total { k_neural ≤ max_total_k }
+    ensures bounded_total_out { result ≤ max_total_k }
+    ensures high_batch_neural_only { 2 < active_reqs → result ≡ k_neural }
+    ensures high_cold_neural_only { 16384 < p_cold_q16 → result ≡ k_neural }
+    ensures bounded_extra { result ≤ k_neural + 4 }
+{
+    if active_reqs == 0 || active_reqs > SAM_CHAIN_MAX_B || p_cold_q16 > SAM_CHAIN_MAX_P_COLD_Q16 {
+        return k_neural;
+    }
+    let cap = k_neural + SAM_CHAIN_MAX;
+    if cap < max_total_k { cap } else { max_total_k }
+}
+
+/// End-to-end lossless verification for DSpark + read-only post-DSpark SAM tail chaining:
+/// proves concurrency gating (`active_reqs > 2 -> accepted_drafts <= k_neural`), exact `K=0`
+/// greedy equivalence, and zero leaked rollback rows across any SAM-chained suffix.
+#[total]
+pub fn verify_sam_chained_greedy(
+    active_reqs: u32,
+    k_neural: u32,
+    p_cold_q16: u32,
+    drafts: &[u32],
+    given: &[Option<u32>],
+    eos: Option<u32>,
+    left: usize,
+) -> VerifyStep
+    requires some_left { 0 < left }
+    requires bounded_drafts { length drafts.now ≤ 23 }
+    requires neural_le_drafts { k_neural ≤ length drafts.now }
+    ensures high_batch_neural_only { 2 < active_reqs → result.accepted_drafts ≤ k_neural }
+    ensures exact_k0 {
+        (model : Model) (history : _) → Follows model history drafts.now given.now
+        → result.tokens ≡ run model history (length result.tokens)
+    }
+    ensures rollback_zero {
+        result.reason ≡ Some VerifyReason.Fault
+        → (result.kept_rows ≡ 0) × (result.accepted_drafts ≡ 0) × (result.tokens ≡ [])
+    }
+{
+    let total_k = drafts.len() as u32;
+    let live = sam_chain_total_k(active_reqs, k_neural, total_k, p_cold_q16);
+    verify_greedy(drafts, given, live as usize, eos, left)
+}
+
 // ============================================================================
 // 4. Chunked Prefill, `CED_TAIL_ROWS`, `PREFILL_EVEN_ROWS`, & Prefix Resume
 // ============================================================================

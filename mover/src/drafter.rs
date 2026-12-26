@@ -547,6 +547,7 @@ pub const fn batch_gated_draft_depth(active_reqs: u32, consecutive_full_accepts:
 pub struct PldSpecController {
     world: mover_exec::WorldSize,
     pld: mover_exec::spec::PldPlanner,
+    sam: mover_exec::sam::SamChainDrafter,
     governor: mover_exec::spec::DynamicKGovernor,
     depth_tracker: mover_exec::spec::SlotDraftDepthTracker,
     dead_rows_cfg: mover_exec::spec::DeadRowsConfig,
@@ -563,6 +564,7 @@ impl PldSpecController {
         Ok(Self {
             world,
             pld: mover_exec::spec::PldPlanner::new(world),
+            sam: mover_exec::sam::SamChainDrafter::new(),
             governor: mover_exec::spec::DynamicKGovernor::new(cfg),
             depth_tracker: mover_exec::spec::SlotDraftDepthTracker::new(),
             dead_rows_cfg: mover_exec::spec::DeadRowsConfig::for_world(world),
@@ -591,14 +593,29 @@ impl PldSpecController {
         self.depth_tracker.reset();
     }
 
-    /// Feeds prompt or newly committed tokens into the lockstep PLD n-gram table.
+    /// Feeds prompt or newly committed tokens into the lockstep PLD & SAM indices.
     pub fn append_tokens(&mut self, tokens: &[u32]) {
         self.pld.append_slice(tokens);
+        self.sam.append_slice(tokens);
     }
 
-    /// Truncates the PLD history on slot rollback so zero rejected speculative tokens leak.
+    /// Truncates the PLD & SAM history on slot rollback so zero rejected speculative tokens leak.
     pub fn truncate_to(&mut self, len: usize) {
         self.pld.truncate_to(len);
+        self.sam.truncate_to(len);
+    }
+
+    /// Read-only post-DSpark SAM tail chaining (`DS41_SAM_CHAIN=1`, `sam_chain_max=4`, `sam_chain_max_b=2`):
+    /// appends up to 4 free suffix continuation tokens onto pruned DSpark drafts using the committed
+    /// `SuffixAutomaton` + `SkeletonSam` without mutating any state or running extra GPU draft passes.
+    pub fn chain_sam_after_dspark(
+        &self,
+        active_reqs: u32,
+        dspark_tokens: &[u32],
+        max_total_k: u32,
+    ) -> Vec<u32> {
+        self.sam
+            .extend_post_dspark(active_reqs, dspark_tokens, max_total_k, self.governor.p_cold_ewma_q16())
     }
 
     /// Updates resident capacity bounds after lockstep `Order::Warm` cap agreement.
@@ -674,6 +691,10 @@ impl PldSpecController {
         if room == 0 {
             return Vec::new();
         }
+        let sam_toks = self.sam.propose_standalone(room as usize);
+        if !sam_toks.is_empty() {
+            return sam_toks;
+        }
         self.pld.propose(room).tokens
     }
 
@@ -733,6 +754,7 @@ impl PldSpecController {
         self.depth_tracker.observe(drafts.len() as u32, outcome.accepted_drafts);
         self.governor.observe_step(telemetry, outcome.accepted_drafts, drafts.len() as u32, 1, None);
         self.pld.append_slice(&outcome.emitted);
+        self.sam.append_slice(&outcome.emitted);
         Ok(outcome)
     }
 
@@ -752,6 +774,7 @@ impl PldSpecController {
         self.depth_tracker.observe(proposed, outcome.accepted_drafts as u32);
         self.governor.observe_step(telemetry, outcome.accepted_drafts as u32, proposed, 1, None);
         self.pld.append_slice(&outcome.tokens);
+        self.sam.append_slice(&outcome.tokens);
         outcome
     }
 }

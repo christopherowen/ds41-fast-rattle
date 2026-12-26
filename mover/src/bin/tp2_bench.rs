@@ -121,6 +121,7 @@ struct Args {
     fixed_k: bool,
     spec_mode: SpecMode,
     no_dead_rows: bool,
+    no_sam_chain: bool,
     dead_rows_p_cold: Option<u32>,
     max_rows: u32,
     pages: u32,
@@ -161,6 +162,7 @@ impl Args {
         let mut fixed_k = false;
         let mut spec_mode = SpecMode::Hybrid;
         let mut no_dead_rows = false;
+        let mut no_sam_chain = false;
         let mut dead_rows_p_cold: Option<u32> = None;
         let mut max_rows: Option<u32> = None;
         let mut pages: Option<u32> = None;
@@ -223,6 +225,7 @@ impl Args {
                 "--fixed-k" => fixed_k = true,
                 "--spec-mode" => spec_mode = SpecMode::parse(&next("--spec-mode", &mut it)?)?,
                 "--no-dead-rows" => no_dead_rows = true,
+                "--no-sam-chain" => no_sam_chain = true,
                 "--dead-rows-p-cold" => {
                     dead_rows_p_cold = Some(parse_num("--dead-rows-p-cold", &next("--dead-rows-p-cold", &mut it)?)?)
                 }
@@ -251,7 +254,7 @@ impl Args {
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
                          [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
-                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
+                         [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] [--no-sam-chain] \
                          [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
                          [--prompt-file PATH] [--max-rows 4096] [--pages 512] [--slab 64] [--seed 42] \
                          [--checks] [--no-engram] [--no-warm]"
@@ -325,6 +328,7 @@ impl Args {
             fixed_k,
             spec_mode,
             no_dead_rows,
+            no_sam_chain,
             dead_rows_p_cold,
             max_rows,
             pages,
@@ -1154,6 +1158,7 @@ fn run() -> Result<()> {
     let mut timed_slot_steps = 0usize;
     let mut timed_batches = 0usize;
     let mut dead_pruned_drafts = 0usize;
+    let mut sam_chained_drafts = 0usize;
     let mut sum_proposed_k = 0usize;
     let mut sum_pruned_k = 0usize;
     let mut sum_hot_experts = 0u64;
@@ -1255,13 +1260,28 @@ fn run() -> Result<()> {
                     let p_cold_q16 = args
                         .dead_rows_p_cold
                         .unwrap_or_else(|| slots[slot_idx].pld_ctrl.p_cold_ewma_q16());
-                    let pruned: Vec<u32> = if !args.no_dead_rows {
+                    let mut pruned: Vec<u32> = if !args.no_dead_rows {
                         slots[slot_idx].pld_ctrl.prune_dspark_drafts(&slice, p_cold_q16)
                     } else {
                         slice.tokens.into_iter().take_while(Option::is_some).flatten().collect()
                     };
                     if timed_started {
                         dead_pruned_drafts += raw_len.saturating_sub(pruned.len());
+                    }
+                    // Post-DSpark read-only SAM tail chaining (`DS41_SAM_CHAIN=1`, up to +4 free tokens
+                    // inside `MAX_FAST_DECODE_ROWS = 48` when `active_c <= 2` and cold misses are low).
+                    if !args.no_sam_chain && !pruned.is_empty() {
+                        let phase_left = target_limit - slots[slot_idx].emitted;
+                        let chain_cap = graph_row_k_cap
+                            .min(phase_left.saturating_sub(1) as u32)
+                            .min(mover_exec::spec::MAX_SPEC_K);
+                        let chained = slots[slot_idx]
+                            .pld_ctrl
+                            .chain_sam_after_dspark(active_c, &pruned, chain_cap);
+                        if timed_started {
+                            sam_chained_drafts += chained.len();
+                        }
+                        pruned.extend_from_slice(&chained);
                     }
                     packed.push(pruned.len() as u32);
                     packed.extend_from_slice(&pruned);
@@ -1562,7 +1582,7 @@ fn run() -> Result<()> {
         let (rg_c, rg_r, rg_cap, rg_e) = gstats.draft;
         println!(
             "BENCH_RESULT world_size={} concurrency={} preset={} warmup_rounds={} prefill_len={} prefill_s={:.4} prefill_tok_s={:.2} \
-             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} \
+             warmup_steps={} decode_steps={} spec_k={} fixed_k={} spec_mode={} dead_rows={} dead_pruned={} sam_chained={} \
              verify_batches={} accepted_per_step={:.2} mean_proposed_k={:.2} mean_pruned_k={:.2} \
              decode_s={:.4} decode_tok_s={:.2} agg_tok_s={:.2} per_stream_tok_s={:.2} \
              step_ms_p50={:.2} step_ms_mean={:.2} step_ms_min={:.2} step_ms_max={:.2} \
@@ -1583,6 +1603,7 @@ fn run() -> Result<()> {
             args.spec_mode.as_str(),
             !args.no_dead_rows,
             dead_pruned_drafts,
+            sam_chained_drafts,
             timed_batches,
             accepted_per_step,
             mean_proposed_k,
