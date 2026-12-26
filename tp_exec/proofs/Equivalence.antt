@@ -972,3 +972,17 @@ pub tp2-stride-disjoint : (pairs i j : ℕ)
     → (i < 48 + j) × (48 + j < 96)
 tp2-stride-disjoint pairs i j hp hi hj =
     (omega only (hp, hi), omega only (hp, hj))
+
+-- The TP2 Engram gather stores every rank-zero half before any rank-one half.
+-- A slot in either rank fits the input, including the last 16-byte vector.
+pub tp2-engram-half-order : (m r s : ℕ)
+    → r < m → s < m → (r < m + s) × (m + s < 2 * m)
+tp2-engram-half-order m r s hr hs =
+    (omega only hr, omega only hs)
+
+pub tp2-engram-half-copy : (m r v : ℕ)
+    → r < m → v < 1600
+    → ((m + r) * 1600 + v < m * 3200)
+      × ((2 * r + 1) * 1600 + v ≡ r * 3200 + 1600 + v)
+tp2-engram-half-copy m r v hr hv =
+    (omega only (hr, hv), omega)

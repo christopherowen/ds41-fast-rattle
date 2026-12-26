@@ -381,6 +381,7 @@ struct Tp2PrefillModes {
     one_w2: bool,
     engram: bool,
     raw_wob_only: bool,
+    engram_batch: bool,
 }
 
 impl Tp2PrefillModes {
@@ -393,13 +394,20 @@ impl Tp2PrefillModes {
             | (u32::from(self.layer_major) << 4)
             | (u32::from(direct) << 5)
             | (u32::from(self.engram) << 6)
-            | (u32::from(self.raw_wob_only) << 7);
+            | (u32::from(self.raw_wob_only) << 7)
+            | (u32::from(self.engram && self.engram_batch) << 8);
         (u64::from(limit) | (u64::from(flags) << 32)).to_le_bytes()
     }
 }
 
 impl PagedPrefill {
-    pub(crate) fn tp2_startup_frame(limit: u32, one_w2: bool, engram: bool, raw_wob_only: bool) -> [u8; 8] {
+    pub(crate) fn tp2_startup_frame(
+        limit: u32,
+        one_w2: bool,
+        engram: bool,
+        raw_wob_only: bool,
+        engram_batch: bool,
+    ) -> [u8; 8] {
         Tp2PrefillModes {
             attention: tp2_sp_prefill_enabled(),
             full: full_sp_prefill_enabled(),
@@ -409,6 +417,7 @@ impl PagedPrefill {
             one_w2,
             engram,
             raw_wob_only,
+            engram_batch,
         }
         .frame(limit)
     }
@@ -2052,6 +2061,7 @@ mod tests {
             one_w2: true,
             engram: true,
             raw_wob_only: true,
+            engram_batch: true,
         };
         let expected = modes.frame(16_384);
         assert_ne!(modes.frame(16_383), expected);
@@ -2064,12 +2074,33 @@ mod tests {
             Tp2PrefillModes { one_w2: false, ..modes },
             Tp2PrefillModes { engram: false, ..modes },
             Tp2PrefillModes {
+                engram_batch: false,
+                ..modes
+            },
+            Tp2PrefillModes {
                 raw_wob_only: false,
                 ..modes
             },
         ] {
             assert_ne!(other.frame(16_384), expected);
         }
+        let absent = Tp2PrefillModes { engram: false, ..modes };
+        assert_eq!(
+            absent.frame(2048),
+            Tp2PrefillModes {
+                engram_batch: false,
+                ..absent
+            }
+            .frame(2048)
+        );
+        assert_ne!(
+            modes.frame(2048),
+            Tp2PrefillModes {
+                engram_batch: false,
+                ..modes
+            }
+            .frame(2048)
+        );
         let no_full = Tp2PrefillModes { full: false, ..modes };
         let no_pair = Tp2PrefillModes { layer_major: false, ..no_full };
         assert_eq!(no_full.frame(16_384), Tp2PrefillModes { uneven: false, ping_pong: false, ..no_full }.frame(16_384));

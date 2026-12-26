@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::plan::{self, Form, Halves};
 use crate::layers::{EPSILON, Rows};
-use crate::memory::{Buffer, Pinned, Plain, Read, Write};
+use crate::memory::{Buffer, Fixed, Pinned, Plain, Read, Write};
 use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
 use crate::mover::Loaded;
 use crate::orders::Answer;
@@ -36,6 +36,51 @@ pub const LOOKED: usize = 6144;
 pub const MADE: usize = 5 * HIDDEN;
 /// The most rows of a prompt whose keys and values the ranks share. `kShardEngramWkvMaxM`.
 const SHARED: usize = 128;
+
+// A TP2 gather of M rows yields [rank, row, MADE/2]. The gate consumes
+// [row, rank, MADE/2]. Keep all permutations in one immutable allocation so
+// capture and replay never have to upload a map or reuse a mutable scratch slot.
+fn half_slots(count: usize) -> Range<usize> {
+    debug_assert!((1..=EARLY).contains(&count));
+    count * (count - 1)..count * (count + 1)
+}
+
+fn half_order() -> Vec<u32> {
+    (1..=EARLY as u32)
+        .flat_map(|m| (0..m).flat_map(move |r| [r, m + r]))
+        .collect()
+}
+
+#[test]
+fn tp2_engram_half_order_restores_the_gate_input() {
+    let slots = half_order();
+    let mut start = 0;
+    for m in 1..=EARLY {
+        let range = half_slots(m);
+        assert_eq!(range.start, start);
+        start = range.end;
+        let order = &slots[range];
+        assert_eq!(order.len(), m * 2);
+        // Check every column, including the key that crosses the rank boundary.
+        let half = MADE / 2;
+        let input: Vec<_> = (0..2)
+            .flat_map(|rank| (0..m).flat_map(move |row| {
+                let first = row * MADE + rank * half;
+                first..first + half
+            }))
+            .collect();
+        for (out, &slot) in order.iter().enumerate() {
+            let from = slot as usize * half;
+            assert!(
+                input[from..from + half]
+                    .iter()
+                    .copied()
+                    .eq(out * half..(out + 1) * half)
+            );
+        }
+    }
+    assert_eq!(start, slots.len());
+}
 
 fn tp2_sparse_blocks_match(count: usize) -> bool {
     let first = mover_engram::rules::share_range(0..count as u32, 0, 2);
@@ -85,6 +130,7 @@ pub struct Engram {
     /// The same for all of the pass's blocks of this rank.
     chosen_here: Pinned<u32>,
     sources_here: Pinned<u32>,
+    batch_order: Option<Fixed<u32>>,
     pub early: Early,
 }
 
@@ -156,6 +202,12 @@ impl Engram {
         check!(rank < world_size, "there is no rank {rank} in TP{world_size}");
         // A rank has all rows of a pass that isn't shared (TP1/TP2 Form::Many), or its share on TP3/TP4.
         let own = if world_size <= 2 { most } else { plan::SHARED.max(most / world_size + 2) };
+        let batch_order = if world_size == 2 && store.present() && std::env::var("DS41_TP2_ENGRAM_BATCH").as_deref() == Ok("1") {
+            eprintln!("TP2_ENGRAM_BATCH rank={rank} rows=2..={EARLY}");
+            Some(device.fixed("d_engram_tp2_half_order", &half_order())?)
+        } else {
+            None
+        };
         Ok(Self {
             store,
             rank,
@@ -168,6 +220,7 @@ impl Engram {
             sources: device.zeros("d_engram_dedup_map", BLOCK)?,
             chosen_here: device.pinned("h_engram_dedup_src", own)?,
             sources_here: device.pinned("h_engram_dedup_map", own)?,
+            batch_order,
             early: Early::new_for_world(device, world_size)?,
         })
     }
@@ -175,6 +228,10 @@ impl Engram {
     /// Whether the underlying store has live Engram tables (false under `--no-engram`).
     pub fn is_present(&self) -> bool {
         self.store.present()
+    }
+
+    pub(crate) fn batch_enabled(&self) -> bool {
+        self.batch_order.is_some()
     }
 
     /// Prefetches upcoming Engram 4-grams without touching `Loaded`.
@@ -379,21 +436,28 @@ impl Engram {
                 multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
                 gather(on, count, rows)?;
             } else if self.world_size == 2 && count <= EARLY {
-                // TP2 column-sharded Layer 1 Engram GEMM: halves `25600 x 6144` FP8 weight traffic
-                // (`157.3 MiB -> 78.6 MiB`) and gathers each row's `12800` BF16 half (`<= FEW_HALVES`)
-                // directly into row-major `rows.shared` via 1-CTA RoCE with zero `join_rows` kernel.
+                // TP2 column sharding reads only this rank's half of the FP8 projection.
                 let half = MADE / 2;
                 let cols = self.rank * half..(self.rank + 1) * half;
                 let to = stream.write(&mut rows.quarter, ..count * half)?;
                 multiply_few_cols(on, &engram.table, cols, count, &rows.codes, &rows.scales, to)?;
-                let row_bytes = MADE * size_of::<u16>();
-                for r in 0..count {
-                    let own = stream.read(&rows.quarter, r * half..(r + 1) * half)?;
-                    on.ring.gather_rows(
-                        stream,
-                        &own,
-                        &mut stream.write(&mut rows.shared, r * row_bytes..(r + 1) * row_bytes)?.of()?,
-                    )?;
+                if count > 1
+                    && let Some(order) = &self.batch_order
+                {
+                    gather_tp2_batch(on, count, rows, order)?;
+                } else {
+                    // For a single row both orders coincide. This path needs no transpose.
+                    let row_bytes = MADE * size_of::<u16>();
+                    for r in 0..count {
+                        let own = stream.read(&rows.quarter, r * half..(r + 1) * half)?;
+                        on.ring.gather_rows(
+                            stream,
+                            &own,
+                            &mut stream
+                                .write(&mut rows.shared, r * row_bytes..(r + 1) * row_bytes)?
+                                .of()?,
+                        )?;
+                    }
                 }
             } else {
                 let to = stream.write(&mut rows.shared, ..count * MADE * size_of::<u16>())?;
@@ -489,6 +553,35 @@ pub(super) fn multiply_few_cols<T: Plain>(
         _ => product!(on, coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
                       table, columns, rows, codes, scales, to),
     }
+}
+
+/// One TP2 wire exchange for all projected halves. The TP4 join kernel
+/// assumes four ranks. Instead, copy whole halves with the existing 16-byte
+/// slot gather, preserving every BF16 bit without any floating point work.
+fn gather_tp2_batch(on: On<'_>, count: usize, rows: &mut Rows, order: &Fixed<u32>) -> Result<()> {
+    const WIDTH: usize = MADE / 2 * size_of::<u16>() / size_of::<u128>();
+    const _: () = assert!(WIDTH * 2 * size_of::<u128>() == MADE * size_of::<u16>());
+    const _: () = assert!(EARLY * (MADE / 2) <= plan::FEW * MADE / RANKS);
+    const _: () = assert!(EARLY * (MADE / 2) * size_of::<u16>() <= mover_ring::rounds::AREA as usize);
+    let On {
+        kernels, stream, ring, ..
+    } = on;
+    let len = count * MADE;
+    ring.gather_rows(
+        stream,
+        &stream.read(&rows.quarter, ..len / 2)?,
+        &mut stream.write(&mut rows.quarters, ..len)?,
+    )?;
+    let program = &kernels.head.taps;
+    program.gather_taps(
+        stream,
+        &*kernels.two([WIDTH.div_ceil(256), 2 * count], [256, 1], |shape| program.prepare_gather_taps(shape))?,
+        &*stream.read(&rows.quarters, ..len)?.of()?,
+        &*stream.read(order, half_slots(count))?,
+        &mut *stream.write(&mut rows.shared, ..len * size_of::<u16>())?.of()?,
+        WIDTH as u32,
+    )?;
+    Ok(())
 }
 
 /// All ranks' quarters of the keys and values, from `quarter` to `shared`. `run_allgather_bf16`.
