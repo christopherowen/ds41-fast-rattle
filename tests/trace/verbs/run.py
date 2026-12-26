@@ -84,6 +84,15 @@ def long_ones(seed):
     return [gpu(op, r.randrange(least, 2 * least), width, 0, 1, r.randrange(2)) for op, least, width
         in r.choices(sizes, k=10)]
 
+def routes():
+    """An operation for each shorter route of a ring of cables: in pairs, passed on in one, two and four waves, around,
+    and to those who read the last rows. Then the largest that don't go in pairs, around or passed on yet,
+    and one of a kind that never is."""
+    return [gpu(6, 140_000, 4, 0, 1), gpu(7, 40_000, 2, 0, 1), gpu(11, ROWS * 103, 4, 103, 9),
+        gpu(12, ROWS * 52, 4, 52, 9), gpu(8, 140_000, 1, 0, 1), gpu(8, 50_000, 1, 0, 65),
+        gpu(6, 131_072, 4, 0, 1), gpu(8, 131_072, 1, 0, 1), gpu(7, 32_767, 2, 0, 1), gpu(11, ROWS * 102, 4, 102, 9),
+        gpu(12, ROWS * 51, 4, 51, 9), gpu(10, ROWS * 13, 4, 13, 1)] if cables else []
+
 def script(seed, small=False, lines=14):
     r, out, message = random.Random(seed), [], 0
     while len(out) < lines:
@@ -205,8 +214,8 @@ elif kind == "apart":
 elif kind == "same":
     lines = 0
     for seed in range(seed0, seed0 + rounds):
-        runs = [ring(names(which, seed), script(seed, small=True), seed, {"RING_DELAY": "5"}, trace=True) for which
-            in ("original", "ported")]
+        runs = [ring(names(which, seed), routes() + script(seed, small=True), seed, {"RING_DELAY": "5"}, trace=True)
+            for which in ("original", "ported")]
         for said, codes, _ in runs:
             if codes != [0] * 4: failed(seed, [], said, codes, "it should end well")
         for rank in range(4):
