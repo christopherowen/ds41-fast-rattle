@@ -431,7 +431,8 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
 - Reading a request, building its grammar and its tokens takes long for a large one. `door` gives that to `errands`, which has
   threads for it, and goes on with all others. More on that is below.
-- When the engine is gone, whoever waits for it gets an error, and what a socket takes at once still goes out.
+- When the engine is gone, whoever waits for it gets an error, also if its request is still being read. What a socket takes at once
+  still goes out.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.

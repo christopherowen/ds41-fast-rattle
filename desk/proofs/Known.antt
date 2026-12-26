@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, ℕ, ◌≤◌
 from Rattle.desk.specs.State use Spot, rising
 from Rattle.desk.specs.Step use
-    IsKnown, break_all, break_one, break_tally, each_tally, find, gone_tally, is_ask, is_quiet, moved, read_ones,
+    IsKnown, break_all, break_one, break_tally, each_tally, find, gone_tally, is_ask, is_owed_after, is_quiet, moved, read_ones,
     share_all, share_gets, share_one, share_outcome, share_tally, spot_after, tick_all, tick_one, tick_outcome,
     tick_tally, told, told_tally, without, works_after
 from Rattle.desk.specs.Tally use
@@ -371,8 +371,8 @@ break-kept : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : �
     → works stage ≡ true
 break-kept _ _ _ _ (Reads _ _) _ _ is = is
 break-kept _ _ _ _ (Whole _) _ _ is = is
-break-kept _ _ _ _ Open _ _ is = is
-break-kept _ _ _ _ (Looks _) _ _ is = is
+break-kept _ _ _ _ Open _ _ is = absurd (grind only is)
+break-kept _ _ _ _ (Looks _) _ _ is = absurd (grind only is)
 break-kept _ _ _ _ (Asks _) _ _ _ = refl
 break-kept _ _ _ _ (Runs _ _) _ _ _ = refl
 break-kept _ _ _ _ Ends _ _ is = is
@@ -391,12 +391,12 @@ break-known vocabulary limits ready now next spots tally rises known =
 
 break-quiet-one : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (stage : Stage) (line : Flow)
     → (until : ℕ)
-    → works_after
+    → is_owed_after
         (break_one vocabulary limits ready now (record { stage = stage; line = line; until = until; })).0 ≡ false
 break-quiet-one _ _ _ _ (Reads _ _) _ _ = refl
 break-quiet-one _ _ _ _ (Whole _) _ _ = refl
-break-quiet-one _ _ _ _ Open _ _ = refl
-break-quiet-one _ _ _ _ (Looks _) _ _ = refl
+break-quiet-one _ _ _ _ Open _ _ = grind
+break-quiet-one _ _ _ _ (Looks _) _ _ = grind
 break-quiet-one _ _ _ _ (Asks _) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Fresh _)) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Answer _)) _ _ = grind
@@ -413,7 +413,7 @@ break-quiet vocabulary limits ready now (spot ∷ rest) =
       (break-quiet vocabulary limits ready now rest)
   where
     by : (after : Option Seated) → (break_one vocabulary limits ready now spot.place).0 ≡ after
-        → works_after (break_one vocabulary limits ready now spot.place).0 ≡ false
+        → is_owed_after (break_one vocabulary limits ready now spot.place).0 ≡ false
         → is_quiet (break_all vocabulary limits ready now rest).0 ≡ true
         → is_quiet (break_all vocabulary limits ready now (spot ∷ rest)).0 ≡ true
     by None none _ more = grind (none, more)

@@ -42,6 +42,7 @@ use pace::rule::Rule;
 use pace::stream::Sent;
 use pace::{News as Paced, Pace};
 use plan::{no_room, plan, Facts, Plan};
+use respond::last::told_fault;
 use respond::Stored;
 use seat::{sooner, After, Done, Event, Limits, Seat, Work};
 use std::sync::Arc;
@@ -391,9 +392,14 @@ fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now
     ensures { view_after result ≡ specs.break_one vocabulary.now limits.now ready now (view seat) }
     ensures stored { result.stored ≡ None }
 {
-    let refusal = match seat.asks() {
-        Some(work) => Some(no_room(work, ready)),
-        None => None,
+    let refusal = if seat.is_open() || seat.looks().is_some() {
+        // Its request is being read, or its pictures. Nobody waits for that any more.
+        Some(told_fault(Fault::Gone))
+    } else {
+        match seat.asks() {
+            Some(work) => Some(no_room(work, ready)),
+            None => None,
+        }
     };
     if let Some(refusal) = refusal {
         return seat.step(vocabulary, Event::Say(refusal), now, limits);
@@ -709,7 +715,7 @@ impl Desk {
 
     /// The engine is gone. Who waits for it gets the tokens that `pace` has held, and then an error.
     ///
-    /// `quiet`: after that nobody waits for the engine.
+    /// `quiet`: after that nobody waits for the engine, or for somebody who reads a request or its pictures.
     #[total]
     pub fn breaks(&mut self, now: u64)
         requires { now ≤ 2 ^ 62 }

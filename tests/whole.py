@@ -1315,18 +1315,22 @@ class Whole(unittest.TestCase):
         self.at_once(6)
         self.stop()
 
+    def huge(self):
+        """A request that takes seconds to read. It has more tokens than the model takes."""
+        arguments = '{' + ','.join(f'"a{nth}":1' for nth in range(HUGE)) + '}'
+        call = {'id': 'one', 'type': 'function', 'function': {'name': 'read', 'arguments': arguments}}
+        return {'max_tokens': 5, 'messages': [{'role': 'user', 'content': 'Read.'},
+                                              {'role': 'assistant', 'content': '', 'tool_calls': [call]},
+                                              {'role': 'tool', 'tool_call_id': 'one', 'content': 'Done.'}]}
+
     def test_huge_requests_beside_a_stream(self):
         """It takes seconds to read a request with many megabytes. The others go on meanwhile, and get their answers."""
         self.start()
-        arguments = '{' + ','.join(f'"a{nth}":1' for nth in range(HUGE)) + '}'
-        call = {'id': 'one', 'type': 'function', 'function': {'name': 'read', 'arguments': arguments}}
-        huge = {'max_tokens': 5, 'messages': [{'role': 'user', 'content': 'Read.'},
-                                              {'role': 'assistant', 'content': '', 'tool_calls': [call]},
-                                              {'role': 'tool', 'tool_call_id': 'one', 'content': 'Done.'}]}
+        huge = self.huge()
         stream = Stream()
         stream.start()
         time.sleep(1)
-        # One alone, for its time. It has more tokens than the model takes.
+        # One alone, for its time.
         began = time.monotonic()
         one = Answer('/v1/chat/completions', huge, limit=300 * SLOWER).whole()
         alone = time.monotonic() - began
@@ -1844,6 +1848,18 @@ class Whole(unittest.TestCase):
                 os.kill(self.child(rank, 'mover'), signal.SIGKILL)
                 self.fails_together(40)
                 self.hear_of_the_end(found)
+
+    def test_a_mover_that_is_killed_while_a_request_is_read(self):
+        """The engine doesn't have that request yet, but its client waits for an answer too."""
+        self.start()
+        answer = Answer('/v1/chat/completions', self.huge(), limit=300 * SLOWER)
+        # Rank 0 takes a piece of it in each turn. Then a thread reads it, which takes a few times as long as this.
+        time.sleep(0.5 * SLOWER)
+        os.kill(self.child(0, 'mover'), signal.SIGKILL)
+        self.fails_together(40)
+        answer.whole()
+        self.assertEqual(answer.status, 500, answer.bytes[:300])
+        self.assertIn('error', json.loads(answer.bytes))
 
     def test_a_mover_that_hangs(self):
         self.start()

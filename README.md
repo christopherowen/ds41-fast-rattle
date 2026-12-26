@@ -550,7 +550,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   left out, for `strace`, for the program for pictures, or since they need real time or QEMU's own memory.
   - **One failed, and it was the engine's fault.** A mover was killed while a thread still read a client's request. The other
     clients got an error, but this one's connection closed without a word. It has been possible since threads read requests, and
-    is likely only where reading takes long: in an emulator, or with a request of many megabytes.
+    is likely only where reading takes long: in an emulator, or with a request of many megabytes. Now such a client gets the error
+    too, and so does one whose pictures aren't there yet. A test kills a mover while a huge request is read. The engine from before
+    fails it on x86-64 too.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for

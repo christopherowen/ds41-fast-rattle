@@ -15,13 +15,14 @@ from Rattle.job.specs use streams
 from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.specs use admitted, after_all, earliest, given, left as left_in, slack as slack_in
 from Rattle.pace.types use News as Paced, Pace, stream-Sent as Sent
+from Rattle.respond.specs use told_fault
 from Rattle.respond.types use Stored
 from Rattle.seat.specs use
     Ask, Enter, Look, Moment, News as Heard, Place as Seated, Say, Tick, asks, drafted, due as due_of, fresh, full,
     is_open, is_reading, is_stuck, is_whole, looks, number_in, on, requested, sooner, step, stored_by, works
 from Rattle.seat.specs.Play use Came as came, Took as took
 from Rattle.seat.types use
-    Answer, Asks, Done, Fails, Fresh, Length, Limits, Probe, Response, Runs, Seat, Stop, Work
+    Answer, Asks, Done, Fails, Fresh, Length, Limits, Looks, Open, Probe, Response, Runs, Seat, Stage, Stop, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb, ltb
@@ -329,11 +330,14 @@ slack now state = slack_in state.pace.rule now state.pace.streams
 
 -- ## The end of the engine
 
--- A request that the engine has gets an error. One that it hasn't answered is refused.
+-- A request that the engine has gets an error. One that it hasn't answered is refused. One that is still being read, or
+-- whose pictures are, never gets to the engine, so that is an error too.
 abbrev pub break_one : Vocabulary → Limits → (ready : Bool) (now : ℕ) → Seated → Option Seated × Option ℕ
 break_one vocabulary limits ready now place = elim place.stage [
   | Runs _ _ ↦ step vocabulary limits place (Heard [] (Some (Fails Fault.Gone)) 0 now)
   | Asks work ↦ step vocabulary limits place (Say (no_room work ready) now)
+  | Open ↦ step vocabulary limits place (Say (told_fault Fault.Gone) now)
+  | Looks _ ↦ step vocabulary limits place (Say (told_fault Fault.Gone) now)
   | _ ↦ on place
 ]
 
@@ -367,9 +371,19 @@ last_ones (spot ∷ rest) = last_of (number_in spot.place.stage) ++ last_ones re
 abbrev pub breaks : (now : ℕ) → State → State
 breaks now state = fail now (pass_on (last_ones state.spots) [] now state)
 
+-- Its client has sent a request, and has to hear of it.
+abbrev pub is_owed : Stage → Bool
+is_owed Open = true
+is_owed (Looks _) = true
+is_owed stage = works stage
+
+abbrev pub is_owed_after : Option Seated → Bool
+is_owed_after None = false
+is_owed_after (Some place) = is_owed place.stage
+
 abbrev pub is_quiet : List Spot → Bool
 is_quiet [] = true
-is_quiet (spot ∷ rest) = not (works spot.place.stage) && is_quiet rest
+is_quiet (spot ∷ rest) = not (is_owed spot.place.stage) && is_quiet rest
 
 -- ## Requests
 

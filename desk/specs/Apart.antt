@@ -10,6 +10,7 @@ from Rattle.desk.types use Act
 from Rattle.drive.types use request-News as News
 from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.types use stream-Sent as Sent
+from Rattle.respond.specs use told_fault
 from Rattle.seat.specs use
     Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, has_same,
     is_entry, is_reading, number_after, number_in, step
@@ -151,10 +152,10 @@ break-same vocabulary limits ready now place = by place.stage
             (number_in stage) ≡ true
     by (Runs id work) = kept (Runs id work) (Heard [] (Some (Fails Fault.Gone)) 0 now) refl
     by (Asks work) = kept (Asks work) (Say (no_room work ready) now) refl
+    by Open = kept Open (Say (told_fault Fault.Gone) now) refl
+    by (Looks draft) = kept (Looks draft) (Say (told_fault Fault.Gone) now) refl
     by (Reads _ _) = refl
     by (Whole _) = refl
-    by Open = refl
-    by (Looks _) = refl
     by Ends = refl
 
 pub break-fewer : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : ℕ) (spots : List Spot)

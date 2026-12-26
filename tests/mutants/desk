@@ -351,3 +351,15 @@ pictures: Vec::new(), held: held_for(None, until) })
 self.acts.push(Act::Settle(number, draft));
 =>
 self.acts.push(Act::Settle(0, draft));
+----
+if seat.is_open() || seat.looks().is_some() {
+=>
+if seat.looks().is_some() {
+----
+if seat.is_open() || seat.looks().is_some() {
+=>
+if seat.is_open() {
+----
+        Some(told_fault(Fault::Gone))
+=>
+        Some(told_fault(Fault::Late))
