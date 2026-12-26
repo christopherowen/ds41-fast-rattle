@@ -110,6 +110,9 @@ struct Args {
     warmup_rounds: usize,
     warmup_decode_steps: usize,
     warmup_prompts: Option<Vec<Vec<u32>>>,
+    eval_suite: bool,
+    code_prompt_tokens: Option<Vec<u32>>,
+    prose_prompt_tokens: Option<Vec<u32>>,
     concurrency: usize,
     preset: Preset,
     verify_golden: bool,
@@ -147,6 +150,9 @@ impl Args {
         let mut warmup_rounds: Option<usize> = None;
         let mut warmup_decode_steps: usize = 64;
         let mut warmup_prompts: Option<Vec<Vec<u32>>> = None;
+        let mut eval_suite = false;
+        let mut code_prompt_tokens: Option<Vec<u32>> = None;
+        let mut prose_prompt_tokens: Option<Vec<u32>> = None;
         let mut concurrency: usize = 1;
         let mut preset = Preset::None;
         let mut verify_golden = false;
@@ -196,6 +202,19 @@ impl Args {
                         .map_err(|e| Error(format!("failed to read --warmup-prompts {path}: {e}")))?;
                     warmup_prompts = Some(parse_prompt_lines("--warmup-prompts", &raw)?);
                 }
+                "--eval-suite" => eval_suite = true,
+                "--code-prompt-file" => {
+                    let path = next("--code-prompt-file", &mut it)?;
+                    let raw = std::fs::read_to_string(&path)
+                        .map_err(|e| Error(format!("failed to read --code-prompt-file {path}: {e}")))?;
+                    code_prompt_tokens = Some(parse_token_list("--code-prompt-file", &raw)?);
+                }
+                "--prose-prompt-file" => {
+                    let path = next("--prose-prompt-file", &mut it)?;
+                    let raw = std::fs::read_to_string(&path)
+                        .map_err(|e| Error(format!("failed to read --prose-prompt-file {path}: {e}")))?;
+                    prose_prompt_tokens = Some(parse_token_list("--prose-prompt-file", &raw)?);
+                }
                 "--concurrency" => concurrency = parse_num("--concurrency", &next("--concurrency", &mut it)?)?,
                 "--preset" => preset = Preset::parse(&next("--preset", &mut it)?)?,
                 "--verify-golden" => verify_golden = true,
@@ -230,6 +249,7 @@ impl Args {
                         "usage: tp2_bench --rank R --pack-dir DIR [--world-size 2] [--control HOST:PORT] \
                          [--verbs DEV0:GID,DEV1:GID] [--prefill-len 128] [--decode-steps 64] [--warmup-steps 0] \
                          [--speedbench-warm] [--warmup-rounds N] [--warmup-decode-steps 64] [--warmup-prompts PATH] \
+                         [--eval-suite] [--code-prompt-file PATH] [--prose-prompt-file PATH] \
                          [--concurrency 1..8] [--preset none|golden|prose|code|mixed] \
                          [--spec-k 0..8] [--fixed-k] [--spec-mode hybrid|dspark|pld] [--no-dead-rows] \
                          [--dead-rows-p-cold Q16] [--verify-golden] [--verify-spec-vs-k0] [--prompt-tokens IDS] \
@@ -252,12 +272,21 @@ impl Args {
         );
         check!(spec_k <= 8, "--spec-k must be 0..=8, got {spec_k}");
         check!(prefill_len > 0, "--prefill-len must be > 0");
+        if eval_suite && spec_k == 0 {
+            spec_k = 5;
+        }
         let decode_steps = decode_steps.unwrap_or_else(|| match preset {
             Preset::Prose | Preset::Code | Preset::Mixed => 160,
-            Preset::None | Preset::Golden => 64,
+            Preset::None | Preset::Golden => {
+                if eval_suite {
+                    160
+                } else {
+                    64
+                }
+            }
         });
         let warmup_rounds = warmup_rounds.unwrap_or_else(|| {
-            if speedbench_warm {
+            if speedbench_warm || eval_suite {
                 warmup_prompts.as_ref().map_or(4, Vec::len).max(1)
             } else if let Some(ref wp) = warmup_prompts {
                 wp.len()
@@ -265,8 +294,9 @@ impl Args {
                 0
             }
         });
-        // Size max_rows cleanly up to 8192 for single-chunk batched 4K/8K prefill unless explicitly overridden.
-        let max_rows = max_rows.unwrap_or_else(|| (prefill_len.min(8192) as u32).max(4096));
+        // Size max_rows cleanly up to 16384 for single-chunk batched 4K/8K/16K prefill (and 2x16K at 32K),
+        // matching Knapcio's `max_prefill_chunk = 16384`, unless explicitly overridden via `--max-rows`.
+        let max_rows = max_rows.unwrap_or_else(|| (prefill_len.min(16384) as u32).max(4096));
         check!(max_rows >= 1, "--max-rows must be >= 1");
         let pages = pages.unwrap_or_else(|| 512u32.max((concurrency as u32) * 160));
         Ok(Self {
@@ -284,6 +314,9 @@ impl Args {
             warmup_rounds,
             warmup_decode_steps,
             warmup_prompts,
+            eval_suite,
+            code_prompt_tokens,
+            prose_prompt_tokens,
             concurrency,
             preset,
             verify_golden,
@@ -655,6 +688,16 @@ fn seeded_prompt(seed: u64, len: usize) -> Vec<u32> {
     out
 }
 
+struct EvalCase {
+    label: &'static str,
+    prompts: Vec<Vec<u32>>,
+    decode_steps: usize,
+    spec_k: u32,
+    fixed_k: bool,
+    verify_spec_vs_k0: bool,
+    verify_golden: bool,
+}
+
 fn greedy_sample(seed: u64) -> Sample {
     Sample { seed, temperature: 0.0f32.to_bits(), top_p: 1.0f32.to_bits(), top_k: 1 }
 }
@@ -727,15 +770,66 @@ fn run() -> Result<()> {
         eprintln!("[tp2_bench r{}] RDMA ring started (messages={can_msg})", args.rank);
     }
 
-    let prompts: Vec<Vec<u32>> = (0..args.concurrency).map(|s| prompt_for_slot(&args, s)).collect();
-    let total_decode = args.warmup_steps + args.decode_steps;
-    let mut sizing_pool = PagePool::new(args.pages);
-    for prompt in &prompts {
-        let mut dummy: [Vec<u32>; 4] = Default::default();
-        let total_tokens = prompt.len() + total_decode + args.spec_k as usize + 8;
-        sizing_pool.ensure_for_tokens(&mut dummy, total_tokens)?;
+    let eval_cases: Vec<EvalCase> = if args.eval_suite {
+        let code_p = args
+            .code_prompt_tokens
+            .clone()
+            .unwrap_or_else(|| code_prompt(0, args.seed, args.prefill_len));
+        let prose_p = args
+            .prose_prompt_tokens
+            .clone()
+            .unwrap_or_else(|| prose_prompt(0, args.prefill_len));
+        vec![
+            EvalCase {
+                label: "code",
+                prompts: vec![code_p],
+                decode_steps: args.decode_steps,
+                spec_k: args.spec_k,
+                fixed_k: args.fixed_k,
+                verify_spec_vs_k0: false,
+                verify_golden: false,
+            },
+            EvalCase {
+                label: "prose",
+                prompts: vec![prose_p],
+                decode_steps: args.decode_steps,
+                spec_k: args.spec_k,
+                fixed_k: args.fixed_k,
+                verify_spec_vs_k0: false,
+                verify_golden: false,
+            },
+            EvalCase {
+                label: "golden_exact",
+                prompts: vec![GOLDEN_FRANCE_PROMPT.to_vec()],
+                decode_steps: 64,
+                spec_k: args.spec_k.max(4),
+                fixed_k: args.fixed_k,
+                verify_spec_vs_k0: true,
+                verify_golden: args.verify_golden,
+            },
+        ]
+    } else {
+        vec![EvalCase {
+            label: args.preset.as_str(),
+            prompts: (0..args.concurrency).map(|s| prompt_for_slot(&args, s)).collect(),
+            decode_steps: args.decode_steps,
+            spec_k: args.spec_k,
+            fixed_k: args.fixed_k,
+            verify_spec_vs_k0: args.verify_spec_vs_k0,
+            verify_golden: args.verify_golden,
+        }]
+    };
+    let mut pages_needed = 0u32;
+    for ec in &eval_cases {
+        let mut sizing_pool = PagePool::new(args.pages);
+        let case_total = args.warmup_steps + ec.decode_steps;
+        for prompt in &ec.prompts {
+            let mut dummy: [Vec<u32>; 4] = Default::default();
+            let total_tokens = prompt.len() + case_total + ec.spec_k as usize + 8;
+            sizing_pool.ensure_for_tokens(&mut dummy, total_tokens)?;
+        }
+        pages_needed = pages_needed.max(sizing_pool.pages_used());
     }
-    let mut pages_needed = sizing_pool.pages_used();
     for round in 0..args.warmup_rounds {
         let wp = warmup_prompt_for_round(&args, round);
         let mut warm_pool = PagePool::new(args.pages);
@@ -973,13 +1067,22 @@ fn run() -> Result<()> {
         ctrl.barrier(290)?;
     }
 
-    // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
-    let mut page_pool = PagePool::new(args.pages);
+    let mut suite_code_tok_s: Option<f64> = None;
+    let mut suite_prose_tok_s: Option<f64> = None;
+    let eval_case_count = eval_cases.len();
+    for (case_idx, eval_case) in eval_cases.into_iter().enumerate() {
+        let case_concurrency = eval_case.prompts.len();
+        let total_decode = args.warmup_steps + eval_case.decode_steps;
+        let case_spec_k = eval_case.spec_k;
+        let case_fixed_k = eval_case.fixed_k;
 
-    let mut total_prefill_tokens = 0usize;
-    let mut slots: Vec<SlotState> = Vec::with_capacity(args.concurrency);
-    let t_prefill = Instant::now();
-    for (slot_idx, prompt) in prompts.into_iter().enumerate() {
+        // Reset page pool so held-out timed prefill allocates clean disjoint physical pages across all `C` slots.
+        let mut page_pool = PagePool::new(args.pages);
+
+        let mut total_prefill_tokens = 0usize;
+        let mut slots: Vec<SlotState> = Vec::with_capacity(case_concurrency);
+        let t_prefill = Instant::now();
+        for (slot_idx, prompt) in eval_case.prompts.into_iter().enumerate() {
         let slot_id = slot_idx as u32;
         let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
         let mut slot_tables: [Vec<u32>; 4] = Default::default();
@@ -1040,11 +1143,11 @@ fn run() -> Result<()> {
     }
     let prefill_secs = t_prefill.elapsed().as_secs_f64();
 
-    ctrl.barrier(300)?;
-    let mut step_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
-    let mut draft_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
-    let mut verify_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
-    let mut cut_ms: Vec<f64> = Vec::with_capacity(args.decode_steps);
+        ctrl.barrier(300 + (case_idx as u32) * 100)?;
+        let mut step_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
+        let mut draft_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
+        let mut verify_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
+        let mut cut_ms: Vec<f64> = Vec::with_capacity(eval_case.decode_steps);
     let mut t_decode = Instant::now();
     let mut timed_started = args.warmup_steps == 0;
     let mut timed_emitted = 0usize;
@@ -1060,7 +1163,7 @@ fn run() -> Result<()> {
 
     loop {
         if !timed_started && slots.iter().all(|s| s.emitted >= args.warmup_steps) {
-            ctrl.barrier(350)?;
+            ctrl.barrier(350 + (case_idx as u32) * 100)?;
             t_decode = Instant::now();
             timed_started = true;
         }
@@ -1092,7 +1195,7 @@ fn run() -> Result<()> {
         let mut batch_proposed_k = 0usize;
         for (pos_in_batch, &slot_idx) in active_indices.iter().enumerate() {
             let phase_left = target_limit - slots[slot_idx].emitted;
-            let max_k = args.spec_k.min(graph_row_k_cap).min(phase_left.saturating_sub(1) as u32);
+            let max_k = case_spec_k.min(graph_row_k_cap).min(phase_left.saturating_sub(1) as u32);
             if max_k == 0 {
                 continue;
             }
@@ -1108,7 +1211,7 @@ fn run() -> Result<()> {
                 // `MAX_LONG_REQUESTS = 2`) fed by real per-step `cold_experts` telemetry.
                 // `--fixed-k`: bypasses governor throttling for clean fixed `K=3`/`4`/`5` A/B sweeps.
                 let capped = max_k.min(mover_exec::spec::LONG_DRAFT_DEPTH);
-                let d_k = if args.fixed_k {
+                let d_k = if case_fixed_k {
                     capped
                 } else {
                     slots[slot_idx].pld_ctrl.choose_batch_gated_k(active_c, capped)
@@ -1318,12 +1421,12 @@ fn run() -> Result<()> {
         }
     }
     let decode_secs = t_decode.elapsed().as_secs_f64();
-    ctrl.barrier(400)?;
+    ctrl.barrier(400 + (case_idx as u32) * 100)?;
 
     // Optional live bit-exactness proof: reset slot 0 and replay slot 0's exact prompt at K=0,
     // asserting every speculative token matches K=0 greedy output 100% bit-for-bit on live GPUs!
-    if args.verify_spec_vs_k0 && args.spec_k > 0 {
-        let all_slots: Vec<u32> = (0..args.concurrency as u32).collect();
+    if eval_case.verify_spec_vs_k0 && case_spec_k > 0 {
+        let all_slots: Vec<u32> = (0..case_concurrency as u32).collect();
         let reset_ans = mover.obey(Order::Reset { slots: all_slots })?;
         check!(reset_ans == Answer::Done, "unexpected Reset answer: {reset_ans:?}");
         let prompt0 = &slots[0].prompt;
@@ -1406,7 +1509,7 @@ fn run() -> Result<()> {
             k0_gen.push(k0_tok);
             k0_pos += 1;
         }
-        ctrl.barrier(410)?;
+        ctrl.barrier(410 + (case_idx as u32) * 100)?;
         if args.rank == 0 {
             check!(
                 slots[0].generated == k0_gen,
@@ -1418,13 +1521,16 @@ fn run() -> Result<()> {
     }
 
     let gstats = mover.graph_stats().unwrap_or_default();
-    let stop_ans = mover.obey(Order::Stop)?;
-    check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
 
     if args.rank == 0 {
         let prefill_tok_s = total_prefill_tokens as f64 / prefill_secs.max(1e-9);
         let agg_tok_s = timed_emitted as f64 / decode_secs.max(1e-9);
-        let per_stream_tok_s = agg_tok_s / args.concurrency as f64;
+        let per_stream_tok_s = agg_tok_s / case_concurrency as f64;
+        if eval_case.label == "code" {
+            suite_code_tok_s = Some(per_stream_tok_s);
+        } else if eval_case.label == "prose" {
+            suite_prose_tok_s = Some(per_stream_tok_s);
+        }
         let accepted_per_step = if timed_slot_steps == 0 {
             0.0
         } else {
@@ -1464,16 +1570,16 @@ fn run() -> Result<()> {
              avg_hot_experts={:.1} avg_cold_experts={:.1} nvme_ms_mean={:.2} gpu_put_ms_mean={:.2} \
              p_cold_ewma_q16={} decode_graphs={}/{}/{}/{} draft_graphs={}/{}/{}/{} tokens={:?}",
             args.world_size,
-            args.concurrency,
-            args.preset.as_str(),
+            case_concurrency,
+            eval_case.label,
             args.warmup_rounds,
             total_prefill_tokens,
             prefill_secs,
             prefill_tok_s,
             args.warmup_steps,
             timed_emitted,
-            args.spec_k,
-            args.fixed_k,
+            case_spec_k,
+            case_fixed_k,
             args.spec_mode.as_str(),
             !args.no_dead_rows,
             dead_pruned_drafts,
@@ -1509,7 +1615,7 @@ fn run() -> Result<()> {
             rg_e,
             slots[0].generated
         );
-        if args.verify_golden {
+        if eval_case.verify_golden {
             let check_len = slots[0].generated.len().min(GOLDEN_FRANCE_TOKENS.len());
             check!(
                 slots[0].generated[..check_len] == GOLDEN_FRANCE_TOKENS[..check_len],
@@ -1520,6 +1626,27 @@ fn run() -> Result<()> {
             println!("GOLDEN_EXACT PASS ({check_len}/{} tokens bit-exact)", GOLDEN_FRANCE_TOKENS.len());
         }
     }
+
+    if case_idx + 1 < eval_case_count {
+        let reset_slots: Vec<u32> = (0..case_concurrency as u32).collect();
+        let rst = mover.obey(Order::Reset { slots: reset_slots })?;
+        check!(rst == Answer::Done, "unexpected inter-case Reset answer: {rst:?}");
+        ctrl.barrier(450 + (case_idx as u32) * 100)?;
+    }
+    }
+
+    if args.eval_suite && args.rank == 0 {
+        let code_ts = suite_code_tok_s.unwrap_or(0.0);
+        let prose_ts = suite_prose_tok_s.unwrap_or(0.0);
+        let geomean = if code_ts > 0.0 && prose_ts > 0.0 { (code_ts * prose_ts).sqrt() } else { 0.0 };
+        println!(
+            "EVAL_SUITE_SUMMARY code_tok_s={:.2} prose_tok_s={:.2} geomean_tok_s={:.2} spec_exact=PASS",
+            code_ts, prose_ts, geomean
+        );
+    }
+
+    let stop_ans = mover.obey(Order::Stop)?;
+    check!(stop_ans == Answer::Done, "unexpected Stop answer: {stop_ans:?}");
     Ok(())
 }
 
