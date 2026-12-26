@@ -481,3 +481,160 @@ wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720), as it is launched where
     /// something else than a kernel comes before it: it starts after that, and only the next kernel starts early.
     wait_for_two_waves_then_early_and_fetch, true, false, true);
+
+/// PDL-enabled `wait_for_peers` (`lag == 0`): triggers dependent audited PDL consumer (`end_floats_in_10_early` /
+/// `end_floats_in_5_early`) on entry so its CTAs schedule on SMs and preload immutable `norm` weights while warp 0
+/// spins on RoCE peer arrival flags, waking in ~100 ns at `griddepcontrol.wait` when peer data arrives.
+#[cuda_module]
+pub mod wait_for_peers_early {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_peers_early(control: &[Control], state: &[State], bytes: u64, spins: u32) {
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
+            if thread::threadIdx_x() == 0 {
+                // SAFETY: only launched by `Cluster::wait_for_rows` (`rows <= EARLY`) immediately before an
+                // audited PDL consumer (`end_floats_in_{10,5}_early`) that executes `griddepcontrol.wait`
+                // before reading ring state, slab, streams, or scratch.
+                unsafe { grid::dependency::trigger_dependents() };
+            }
+            let wait = Wait { seq: 0, spins, decode: true, hints: Hints::none() };
+            wait_for_bytes(control, state, bytes, bytes, 0, wait);
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_quarters` (`lag == 0`) for `SCATTER_THEN_GATHER` RS+AG (`end_quarters_in_{10,5}_early`).
+#[cuda_module]
+pub mod wait_for_quarters_early {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_quarters_early(control: &[Control], state: &[State], count: u64, spins: u32) {
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
+            if thread::threadIdx_x() == 0 {
+                // SAFETY: only launched by `Cluster::wait_for_rows` (`rows <= EARLY`) immediately before an
+                // audited PDL consumer (`end_quarters_in_{10,5}_early`).
+                unsafe { grid::dependency::trigger_dependents() };
+            }
+            wait_for_sum(control, state, count, 0, Wait { seq: 0, spins, decode: true, hints: Hints::none() });
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_peers_and_fetch` (`lag == 0`): overlaps L2 hints prefetch AND dependent consumer launch
+/// behind the RoCE peer-arrival wait.
+#[cuda_module]
+pub mod wait_for_peers_early_and_fetch {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_peers_early_and_fetch(
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], bytes: u64, head_rows: u32,
+        head_stride: u32, head_bytes: u32, spins: u32,
+    ) {
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let me = thread::threadIdx_x();
+        let alone = bytes % 4 == 0 && compact(state, bytes / 4, 0, op::SUM_FLOATS);
+        if thread::blockIdx_x() != 0 || alone && me >= 32 {
+            return;
+        }
+        let stop = unsafe { &STOP[0] };
+        if !alone {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            if state.failed.get() == 0 {
+                if me == 0 {
+                    // SAFETY: only launched before audited PDL consumer `end_floats_in_{10,5}_early`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+                let hints = if alone { Hints::of(first, second) } else { Hints::none() };
+                wait_for_bytes(control, state, bytes, bytes, 0, Wait { seq: 0, spins, decode: true, hints });
+            }
+            if !alone && me == 0 {
+                stop.store(1, Release);
+            }
+        } else if !fetch(first, stop) && !fetch(second, stop) {
+            fetch_heads(Heads { from: heads, rows: head_rows, stride: head_stride, bytes: head_bytes }, stop);
+        }
+        if !alone {
+            thread::sync_threads();
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_quarters_and_fetch` (`lag == 0`) for `SCATTER_THEN_GATHER` RS+AG.
+#[cuda_module]
+pub mod wait_for_quarters_early_and_fetch {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_quarters_early_and_fetch(
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], count: u64, head_rows: u32,
+        head_stride: u32, head_bytes: u32, spins: u32,
+    ) {
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let me = thread::threadIdx_x();
+        let alone = compact(state, count, 0, op::SCATTER_THEN_GATHER);
+        if thread::blockIdx_x() != 0 || alone && me >= 32 {
+            return;
+        }
+        let stop = unsafe { &STOP[0] };
+        if !alone {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            if state.failed.get() == 0 {
+                if me == 0 {
+                    // SAFETY: only launched before audited PDL consumer `end_quarters_in_{10,5}_early`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+                let hints = if alone { Hints::of(first, second) } else { Hints::none() };
+                wait_for_sum(control, state, count, 0, Wait { seq: 0, spins, decode: true, hints });
+            }
+            if !alone && me == 0 {
+                stop.store(1, Release);
+            }
+        } else if !fetch(first, stop) && !fetch(second, stop) {
+            fetch_heads(Heads { from: heads, rows: head_rows, stride: head_stride, bytes: head_bytes }, stop);
+        }
+        if !alone {
+            thread::sync_threads();
+        }
+    }
+}

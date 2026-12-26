@@ -176,6 +176,40 @@ impl Cluster {
         ));
         Ok(())
     }
+
+    /// PDL-enabled `wait_for_bytes` (`lag == 0`): only called when immediately followed by an audited PDL
+    /// consumer (`end_floats_in_{10,5}_early`) so its CTAs schedule and preload `norm` behind the RoCE wait.
+    pub(super) fn wait_for_bytes_early(&self, on: &Stream, bytes: usize, hints: &Hints) -> Result<()> {
+        let (Parts { control, state, .. }, bytes) = (self.parts()?, bytes as u64);
+        if !hints.any() {
+            launch!(self, on, 1 x 32, wait_for_peers_early.prepare_wait_for_peers_early,
+                wait_for_peers_early(&control, &state, bytes, LOOKS));
+            return Ok(());
+        }
+        let nothing = on.nothing::<u8>()?;
+        let [first, second, third] = parts_of(hints, &nothing);
+        let (rows, each) = as_row(third);
+        launch!(self, on, 1 x 256, wait_for_peers_early_and_fetch.prepare_wait_for_peers_early_and_fetch,
+            wait_for_peers_early_and_fetch(&control, &state, first, second, third, bytes, rows, each, each, LOOKS));
+        Ok(())
+    }
+
+    /// PDL-enabled `wait_for_quarters` (`lag == 0`): only called when immediately followed by an audited PDL
+    /// consumer (`end_quarters_in_{10,5}_early`).
+    pub(super) fn wait_for_quarters_early(&self, on: &Stream, count: usize, hints: &Hints) -> Result<()> {
+        let (Parts { control, state, .. }, count) = (self.parts()?, count as u64);
+        if !hints.any() {
+            launch!(self, on, 1 x 32, wait_for_quarters_early.prepare_wait_for_quarters_early,
+                wait_for_quarters_early(&control, &state, count, LOOKS));
+            return Ok(());
+        }
+        let nothing = on.nothing::<u8>()?;
+        let [first, second, third] = parts_of(hints, &nothing);
+        let (rows, each) = as_row(third);
+        launch!(self, on, 1 x 256, wait_for_quarters_early_and_fetch.prepare_wait_for_quarters_early_and_fetch,
+            wait_for_quarters_early_and_fetch(&control, &state, first, second, third, count, rows, each, each, LOOKS));
+        Ok(())
+    }
 }
 
 /// The three parts of the weights to read ahead, of which some may be missing.
