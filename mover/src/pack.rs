@@ -998,7 +998,15 @@ impl ExpertFile {
         }
     }
 
-    /// Returns raw `DS41EXPB` `O_DIRECT` file descriptor and plane offsets when backed by an
+    /// Status of the actual demand descriptor, including any buffered fallback in `open`.
+    pub(crate) fn expert_open_flags(&self) -> std::io::Result<i32> {
+        let file = self.external.as_ref().map_or(&self.file, |expb| &expb.file);
+        // SAFETY: F_GETFL takes no additional argument and only queries this live descriptor.
+        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+        if flags < 0 { Err(std::io::Error::last_os_error()) } else { Ok(flags) }
+    }
+
+    /// Returns the raw `DS41EXPB` file descriptor and plane offsets when backed by an
     /// external `rank{r}.experts.bin` with `verify_sha256 == false` and contiguous 4K-aligned
     /// `W1`/`W3` layout (used by `DoorbellProxy`'s `io_uring` `READ_FIXED` engine).
     pub fn expb_io_info(&self) -> Option<ExpbIoInfo> {

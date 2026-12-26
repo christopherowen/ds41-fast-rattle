@@ -90,6 +90,50 @@ pub fn irq_padding(commands: usize) -> usize {
     (8 - commands % 8) % 8
 }
 
+/// TP2 decode only. Large keeps one SQE per plane, Roles combines contiguous
+/// W1 and W3 into a single read and puts every W13 ahead of every W2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DemandStripe {
+    Mdts,
+    Large,
+    Roles,
+}
+
+impl DemandStripe {
+    pub fn resolve(world_size: u8, policy: Option<&str>) -> Self {
+        match (world_size, policy) {
+            (2, Some("large")) => Self::Large,
+            (2, Some("roles")) => Self::Roles,
+            _ => Self::Mdts,
+        }
+    }
+
+    /// Tags 0..=2 still name individual planes. Tag 3 covers BOTH up planes
+    /// only when W1 has unread bytes. A complete W1 is already queued by
+    /// the prefix handler and must never receive another DMA callback.
+    pub fn reads(
+        self,
+        prefixes: &[usize],
+        w_bytes: usize,
+        early_w13: bool,
+    ) -> impl Iterator<Item = (usize, usize)> {
+        let roles = self == Self::Roles;
+        demand_planes(prefixes.len(), early_w13 || roles).filter_map(move |(slot, plane)| {
+            if roles && plane != 2 {
+                (plane == 0).then(|| (slot, if prefixes[slot] < w_bytes { 3 } else { 1 }))
+            } else {
+                Some((slot, plane))
+            }
+        })
+    }
+}
+
+/// Same range for file geometry, per-plane completion counters and DMA.
+/// The caller extracts the low two tag bits after excluding padding CQEs.
+pub fn demand_plane_range(tag: usize) -> std::ops::Range<usize> {
+    if tag == 3 { 0..2 } else { tag..tag + 1 }
+}
+
 /// The completion tag always names the original (slot, plane). Only the
 /// submission order changes, so W2 for the first miss need not delay W1/W3
 /// for later misses when the GPU can consume the up projection separately.
@@ -168,6 +212,80 @@ mod tests {
         assert_eq!(up.start(19, 4), (slot, 8192));
         // A failed read after start does not call save.
         assert_eq!(up.start(19, 4), (slot, 0));
+    }
+
+    #[test]
+    fn roles_are_tp2_only_and_keep_the_other_orders_intact() {
+        use DemandStripe::*;
+        assert_eq!(DemandStripe::resolve(2, Some("roles")), Roles);
+        assert_eq!(DemandStripe::resolve(2, Some("large")), Large);
+        for value in [None, Some("mdts128k"), Some("unknown")] {
+            assert_eq!(DemandStripe::resolve(2, value), Mdts);
+        }
+        for world in [1, 3, 4] {
+            assert_eq!(DemandStripe::resolve(world, Some("roles")), Mdts);
+            assert_eq!(DemandStripe::resolve(world, Some("large")), Mdts);
+        }
+        let prefixes = [0, 4096, 8192, 12288];
+        for early in [false, true] {
+            for stripe in [Mdts, Large] {
+                let order = stripe.reads(&prefixes, 8192, early);
+                assert!(order.eq(demand_planes(4, early)));
+            }
+            let up = [(0, 3), (1, 3), (2, 1), (3, 1)];
+            let down = (0..4).map(|slot| (slot, 2));
+            let order = Roles.reads(&prefixes, 8192, early);
+            assert!(order.eq(up.into_iter().chain(down)));
+        }
+    }
+
+    #[test]
+    fn joined_read_and_reverse_completions_cover_each_plane_once() {
+        const W: usize = 1152 * 2560;
+        const MDTS: usize = 128 * 1024;
+        for w2 in [W, W + 4096] {
+            for prefix in (0..2 * W + w2).step_by(4096) {
+                for early in [false, true] {
+                    let mut next = prefix;
+                    let mut commands = 0;
+                    let mut pending = [0; 3];
+                    let mut completions = Vec::new();
+                    for (_, tag) in DemandStripe::Roles.reads(&[prefix], W, early) {
+                        let planes = demand_plane_range(tag);
+                        let start = planes.start * W;
+                        let size = if tag == 2 { w2 } else { planes.len() * W };
+                        let mut at = plane_prefix_skip(prefix, start, size);
+                        while at < size {
+                            let n = demand_read_bytes(true, early && tag == 2, size - at, MDTS);
+                            assert_eq!(start + at, next);
+                            assert!(n > 0 && n.is_multiple_of(4096));
+                            commands += n.div_ceil(MDTS);
+                            for p in planes.clone() {
+                                pending[p] += 1;
+                            }
+                            completions.push(tag);
+                            next += n;
+                            at += n;
+                        }
+                    }
+                    assert_eq!(next, 2 * W + w2);
+                    if prefix == 0 {
+                        assert_eq!(commands, 68);
+                        assert_eq!(irq_padding(commands), 4);
+                        assert_eq!(completions.len(), if early { 24 } else { 2 });
+                    }
+                    let mut callbacks = [usize::from(prefix >= W), usize::from(prefix >= 2 * W), 0];
+                    for tag in completions.into_iter().rev() {
+                        for p in demand_plane_range(tag) {
+                            assert!(pending[p] > 0);
+                            pending[p] -= 1;
+                            callbacks[p] += usize::from(pending[p] == 0);
+                        }
+                    }
+                    assert_eq!(callbacks, [1, 1, 1]);
+                }
+            }
+        }
     }
 
     #[test]

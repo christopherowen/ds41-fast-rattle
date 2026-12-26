@@ -45,7 +45,7 @@ use mover_paging::prefill_reads::{
     routed_only, speculative_layers, stage_misses, staging_order,
 };
 use mover_paging::read_prefix::{
-    ReadPrefix, UP_SLOTS, UpSlots, demand_planes, demand_read_bytes, irq_padding, plane_prefix_skip,
+    DemandStripe, ReadPrefix, UP_SLOTS, UpSlots, demand_plane_range, demand_read_bytes, irq_padding, plane_prefix_skip,
 };
 use mover_paging::router_read;
 use mover_paging::{ABS_MIN_FREE_RAM_MIB, BITMAP_WORDS, WorldSize};
@@ -573,7 +573,7 @@ struct DoorbellUring {
     prefetch_buf: Pages,
     // Only the proxy thread can touch this registered buffer and its prefix.
     resume_enabled: bool,
-    large_demand: bool,
+    stripe: DemandStripe,
     pending: Option<ReadPrefix>,
     up_slots: Option<UpSlots>,
     up_bytes: u64,
@@ -603,7 +603,8 @@ impl DoorbellUring {
         if total_slot_bytes > (1usize << 30) {
             return None;
         }
-        let pad_buf = Pages::new(4096, 0).ok()?;
+        // Up to seven mod-8 pads can be in flight together. Give each its own page.
+        let pad_buf = Pages::new(7 * 4096, 0).ok()?;
         let prefetch_buf = Pages::new(slot_io_bytes, 0).ok()?;
         // Prefer zero-copy GB10 `HostNumaVmm` (`O_DIRECT` `READ_FIXED` -> `cuMemcpyDtoDAsync_v2`
         // with ZERO CPU `memcpy`!); transparently fall back to `Pages` if VMM or `register` fails.
@@ -641,8 +642,7 @@ impl DoorbellUring {
             slot_buf,
             pad_buf,
             prefetch_buf,
-            large_demand: world_size == 2
-                && std::env::var("DS41_TP2_NVME_STRIPE_POLICY").as_deref() == Ok("large"),
+            stripe: DemandStripe::resolve(world_size, std::env::var("DS41_TP2_NVME_STRIPE_POLICY").ok().as_deref()),
             resume_enabled: world_size == 2 && !matches!(
                 std::env::var("DS41_TP2_LOOKAHEAD_RESUME").ok().as_deref().map(str::trim),
                 Some("0" | "false" | "FALSE" | "no" | "NO")
@@ -673,7 +673,7 @@ impl DoorbellUring {
         Ok((first, len, skip))
     }
 
-    /// Submits registered reads per plane (W1, W3, W2). Pad the combined
+    /// Submits registered reads per plane or role (W13, W2). Pad the combined
     /// batch by estimated device commands, even when one large SQE covers
     /// multiple commands. Invoke on_plane_ready when each plane
     /// finishes — overlapping `W1`+`W3` GPU DMA behind `W2` NVMe reads with ZERO CPU `memcpy` when
@@ -749,11 +749,18 @@ impl DoorbellUring {
                     reused += prefix;
                 }
             }
-            let role_major = try_publish_w13.is_some() && sub_len == miss_eids.len();
-            for (local, plane) in demand_planes(sub_len, role_major) {
+            let early = try_publish_w13.is_some() && sub_len == miss_eids.len();
+            for (local, tag) in self.stripe.reads(&prefixes[..sub_len], w_bytes, early) {
                 let (base, w2_first, w2_len) = regions[local];
-                let offset = plane * w_bytes;
-                let (from, size) = if plane == 2 { (w2_first, w2_len) } else { (base + offset as u64, w_bytes) };
+                let planes = demand_plane_range(tag);
+                let offset = planes.start * w_bytes;
+                // expb_io_info requires W1 at 0, W3 at w_bytes. Only W2 has
+                // a scale gap and possibly a leading partial page.
+                let (from, size) = if tag == 2 {
+                    (w2_first, w2_len)
+                } else {
+                    (base + offset as u64, planes.len() * w_bytes)
+                };
                 let (slot, slot_off, buffer) = if dedicated == Some(local) {
                     (self.prefetch_buf.start(), 0, 2)
                 } else {
@@ -766,10 +773,10 @@ impl DoorbellUring {
                 let mut off = plane_prefix_skip(prefixes[local], offset, size);
                 while off < size {
                     let len = demand_read_bytes(
-                        self.large_demand, role_major && plane == 2, size - off, URING_MDTS_BYTES,
+                        self.stripe != DemandStripe::Mdts, early && tag == 2, size - off, URING_MDTS_BYTES,
                     );
                     commands += len.div_ceil(URING_MDTS_BYTES);
-                    let name = ((local as u64) << 34) | ((plane as u64) << 32) | (len as u64);
+                    let name = ((local as u64) << 34) | ((tag as u64) << 32) | (len as u64);
                     // SAFETY: each (slot, plane) occurs once. The suffix and prefix are disjoint.
                     // Slot capacity includes the leading and trailing W2 covering bytes.
                     let ok = unsafe {
@@ -784,22 +791,24 @@ impl DoorbellUring {
                             name,
                         )
                     };
-                    check!(ok, "io_uring SQ full pushing demand plane {plane}");
-                    rem_plane[local][plane] += 1;
+                    check!(ok, "io_uring SQ full pushing demand tag {tag}");
+                    for plane in planes.clone() {
+                        rem_plane[local][plane] += 1;
+                    }
                     total_sqes += 1;
                     off += len;
                 }
             }
             // CQEs track submitted SQEs. Only IRQ coalescing counts MDTS units.
             let pad_needed = irq_padding(commands);
-            for _ in 0..pad_needed {
-                // SAFETY: `pad_buf` is registered at buffer 1 (4 KiB).
+            for pad in 0..pad_needed {
+                // SAFETY: registered buffer 1 has seven disjoint 4 KiB pages.
                 let ok = unsafe {
                     self.uring.push(
                         Work::Read {
                             file: fd,
                             from: 0,
-                            to: self.pad_buf.start(),
+                            to: self.pad_buf.start().add(pad * 4096),
                             len: 4096,
                             buffer: Some(1),
                         },
@@ -867,15 +876,26 @@ impl DoorbellUring {
                         return Ok(());
                     }
                     let local = (name >> 34) as usize;
-                    let plane = ((name >> 32) & 3) as usize;
+                    let tag = ((name >> 32) & 3) as usize;
+                    check!(local < sub_len, "unexpected demand CQE slot={local}");
+                    let planes = demand_plane_range(tag);
+                    let joined = self.stripe == DemandStripe::Roles && prefixes[local] < w_bytes;
+                    check!(
+                        (tag == 2 || (tag == 3) == joined)
+                            && planes.clone().all(|p| rem_plane[local][p] > 0),
+                        "unexpected demand CQE slot={local} tag={tag}"
+                    );
                     let expected_len = (name & 0xFFFF_FFFF) as i32;
                     check!(
-                        got as i32 == expected_len,
+                        expected_len > 0 && got as i32 == expected_len,
                         "io_uring demand read failed/short: got={} expected={expected_len}",
                         got as i32
                     );
-                    rem_plane[local][plane] -= 1;
-                    if rem_plane[local][plane] == 0 {
+                    for plane in planes.clone() {
+                        rem_plane[local][plane] -= 1;
+                        if rem_plane[local][plane] != 0 {
+                            continue;
+                        }
                         let (mem, slot_off, direct) = source(local);
                         if direct {
                             host_to_gpu_dma_fence();
@@ -891,7 +911,7 @@ impl DoorbellUring {
                     }
                     // No extra synchronization. Poll only while draining the W2 tail.
                     if let Some(poll) = try_publish_w13.as_mut()
-                        && (plane == 2 || rem_plane[local][plane] == 0)
+                        && (tag == 2 || rem_plane[local][planes.start] == 0)
                         && w13_has_tail(&rem_plane[..sub_len], miss_eids.len())
                         && poll()?
                     {
@@ -944,7 +964,7 @@ impl DoorbellUring {
             let mut offset = 0;
             let mut sqes = 0;
             while offset < n {
-                let size = demand_read_bytes(self.large_demand, false, n - offset, URING_MDTS_BYTES);
+                let size = demand_read_bytes(self.stripe != DemandStripe::Mdts, false, n - offset, URING_MDTS_BYTES);
                 let at = completed + offset;
                 // SAFETY: the lane has exclusive access to one slot in
                 // [4,8). Offsets are within the first two contiguous planes.
@@ -2668,14 +2688,19 @@ impl DoorbellProxy {
                 };
                 let mut uring = DoorbellUring::try_new(&ctx, &proxy_file, plane_bytes, world_size);
                 if world_size == 2 {
-                    let stripe = match &uring {
-                        Some(u) if u.large_demand => "large",
-                        Some(_) => "mdts128k",
+                    let stripe = match uring.as_ref().map(|u| u.stripe) {
+                        Some(DemandStripe::Roles) => "roles",
+                        Some(DemandStripe::Large) => "large",
+                        Some(DemandStripe::Mdts) => "mdts128k",
                         None => "pread",
+                    };
+                    let flags = match proxy_file.expert_open_flags() {
+                        Ok(f) => format!("direct={} open_flags={f:#x}", f & libc::O_DIRECT != 0),
+                        Err(e) => format!("direct=unknown open_flags_error={e:?}"),
                     };
                     let up = uring.as_ref().is_some_and(|u| u.up_slots.is_some());
                     let vmm = uring.as_ref().is_some_and(|u| u.slot_buf.is_vmm());
-                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered} lookahead_w13={up} vmm={vmm}");
+                    eprintln!("TP2_DEMAND_IO rank={rank} stripe={stripe} early_w13={early_w13} ordered_hits={ordered} lookahead_w13={up} vmm={vmm} {flags}");
                 }
                 let mut proxy_scratch: Vec<Vec<u8>> = (0..DOORBELL_DMA_CHUNK).map(|_| Vec::new()).collect();
                 let mut last_req = 0u32;
@@ -3202,7 +3227,7 @@ fn service_doorbell_miss(
         if miss_len > 0 {
             let t_nvme = Instant::now();
             if let Some(u) = uring.as_deref_mut() {
-                // True `io_uring` `READ_FIXED` (`128 KiB` MDTS + mod-8 pad, skipping ~600 KiB
+                // True `io_uring` `READ_FIXED` (per-plane or W13/W2 + mod-8 pad, skipping ~600 KiB
                 // scales) with per-plane early DMA pipelining (`W1` -> `W3` -> `W2`): fires
                 // zero-copy `cuMemcpyDtoDAsync_v2` straight from `HostNumaVmm` the exact microsecond
                 // each plane completes (ZERO CPU `memcpy`!), or pinned `dma_data` bounce fallback.
