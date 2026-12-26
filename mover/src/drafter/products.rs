@@ -254,6 +254,24 @@ pub fn multiply(on: On<'_>, x: Coded<'_>, table: &Fp8, sizes: Sizes, to: Write<'
     Ok(())
 }
 
+/// TP2 seed projection for a complete row or one contiguous half. Each
+/// CTA computes 32 output channels, aligned to one FP8 scale group.
+pub(super) fn multiply_seed(
+    on: On<'_>, x: Coded<'_>, table: &Fp8, sizes: Sizes, to: Write<'_, u16>,
+) -> Result<()> {
+    check!(
+        (1..=16).contains(&sizes.rows) && sizes.groups == 1
+            && matches!(sizes.made, 2560 | 5120) && sizes.row.is_multiple_of(32)
+            && sizes.row + sizes.made <= HIDDEN && sizes.looked == HIDDEN * 3
+            && sizes.columns == sizes.looked && sizes.column == 0
+            && to.len() == sizes.made * sizes.rows,
+        "invalid seed projection {sizes:?}"
+    );
+    let mut to = to.of()?;
+    product!(on, moe.decode_16x32_bf16, prepare_decode_16x32_bf16, [32, 16], 128, x, table, sizes, [&mut *to]);
+    Ok(())
+}
+
 /// Rows in bf16 for more than 128 rows. `rt_linear_mxfp8_mma_tiled_kernel`.
 pub fn multiply_wide(on: On<'_>, x: Coded<'_>, table: &Fp8, sizes: Sizes, to: Write<'_, u8>) -> Result<()> {
     let mut to = to.of()?;

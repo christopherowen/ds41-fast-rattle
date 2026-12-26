@@ -299,8 +299,8 @@ fn tp2_prefill_agrees(local: [u8; 8], all: &[u8]) -> bool {
 
 // Each of these changes the number or size of ring operations. Compare
 // effective modes in the existing layout frame before either peer launches.
-fn tp2_projection_bits(qkv: bool, mhc: bool, drafter: bool) -> u64 {
-    (u64::from(qkv) << 8) | (u64::from(qkv && mhc) << 9) | (u64::from(drafter) << 10)
+fn tp2_projection_bits(qkv: bool, mhc: bool, drafter: bool, seed: u8) -> u64 {
+    (u64::from(qkv) << 8) | (u64::from(qkv && mhc) << 9) | (u64::from(drafter) << 10) | (u64::from(seed) << 11)
 }
 
 impl PagedLoaded {
@@ -445,7 +445,10 @@ impl PagedLoaded {
             };
             let projection = if world_size == 2 {
                 use crate::layers::attention::{tp2_shard_mhc_enabled, tp2_shard_qkv_enabled};
-                tp2_projection_bits(tp2_shard_qkv_enabled(), tp2_shard_mhc_enabled(), drafter::tp2_shard_drafter_enabled())
+                tp2_projection_bits(
+                    tp2_shard_qkv_enabled(), tp2_shard_mhc_enabled(), drafter::tp2_shard_drafter_enabled(),
+                    drafter::SeedMain::get() as u8,
+                )
             } else {
                 0
             };
@@ -463,7 +466,7 @@ impl PagedLoaded {
                 check!(
                     theirs == bytes,
                     "rank {rank} disagrees on rows, pages, cuBLASLt, draft head, embedding offload \
-                     or SHARD_QKV/SHARD_MHC/SHARD_DRAFTER, local={own:?}"
+                     or SHARD_QKV/SHARD_MHC/SHARD_DRAFTER/SEED_MAIN, local={own:?}"
                 );
             }
             // Exchange per-layer resident capacities across ranks and clamp to exact element-wise
@@ -920,18 +923,20 @@ mod cache_tests {
     fn tp2_ring_modes_have_unique_layouts_without_changing_legacy_bits() {
         let mut seen = std::collections::BTreeSet::new();
         for draft in [false, true] {
-            assert_eq!(tp2_projection_bits(false, false, draft), tp2_projection_bits(false, true, draft));
-            for (qkv, mhc) in [(false, false), (true, false), (true, true)] {
-                let bits = tp2_projection_bits(qkv, mhc, draft);
-                for embed in [0u64, 1 << 63] {
-                    for head in 0..4 {
-                        assert!(seen.insert(bits | head | embed));
+            for seed in 0..=2 {
+                assert_eq!(tp2_projection_bits(false, false, draft, seed), tp2_projection_bits(false, true, draft, seed));
+                for (qkv, mhc) in [(false, false), (true, false), (true, true)] {
+                    let bits = tp2_projection_bits(qkv, mhc, draft, seed);
+                    for embed in [0u64, 1 << 63] {
+                        for head in 0..4 {
+                            assert!(seen.insert(bits | head | embed));
+                        }
                     }
                 }
             }
         }
-        assert_eq!(tp2_projection_bits(false, true, false), 0);
-        assert_eq!(seen.len(), 48);
+        assert_eq!(tp2_projection_bits(false, true, false, 0), 0);
+        assert_eq!(seen.len(), 144);
     }
 
     #[test]

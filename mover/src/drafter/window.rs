@@ -5,7 +5,8 @@
 //! The windows are in `Slots::drafter`, as a slot's checkpoint has them too. A row's keys are at the place of its
 //! position in the window, so the rows of a slot can come in any order.
 
-use super::products::{Coded, Sizes, coded, multiply, multiply_wide};
+use super::products::{Coded, Sizes, coded, multiply, multiply_seed, multiply_wide};
+use super::seed::SeedMain;
 use crate::check;
 use crate::device::{Device, Graph};
 use crate::error::{Error, Result};
@@ -367,8 +368,8 @@ impl Window {
         Ok(())
     }
 
-    /// From the taps of some rows to what the keys are made of, in fp8. On TP4 each rank makes a quarter and gathers;
-    /// on TP1–TP3 each rank projects all `HIDDEN` columns locally with zero RDMA gather.
+    /// From taps to the input of the key projections. TP4 gathers quarters.
+    /// TP2 can gather two halves or keep the full product local.
     /// `project_dspark_seed_main`.
     fn project<E>(&mut self, tools: &mut Tools<'_, E>, taps: Read<'_, u16>, count: usize) -> Result<()> {
         let On { kernels, stream, ring, .. } = tools.on;
@@ -407,8 +408,42 @@ impl Window {
                     (each * size_of::<u16>() / size_of::<Quad>()) as u32,
                 )?;
             }
+        } else if let Some(plan) = SeedMain::get().plan(tools.weights.ranks, tools.weights.rank, count) {
+            const _: () = assert!(HIDDEN == 5120 && TAPS == 3 && WINDOW == 128);
+            const _: () = assert!(WINDOW * HIDDEN / 2 <= crate::layers::plan::FEW * crate::engram::MADE / RANKS);
+            const _: () = assert!(WINDOW * HIDDEN * size_of::<u16>() / 2 <= mover_ring::rounds::AREA as usize);
+            let sizes = Sizes { row: plan.first, ..Sizes::whole(count, plan.columns, TAP) };
+            let len = count * HIDDEN;
+            let states = &tools.weights.draft.states;
+            if plan.columns == HIDDEN {
+                multiply_seed(tools.on, x, states, sizes, stream.write(&mut self.input, ..len)?)?;
+            } else {
+                let Rows { quarter, quarters, .. } = &mut *tools.rows;
+                let to = stream.write(quarter, ..len / 2)?;
+                if plan.small {
+                    multiply_seed(tools.on, x, states, sizes, to)?;
+                } else {
+                    multiply_wide(tools.on, x, states, sizes, to.of()?)?;
+                }
+                let own = stream.read(quarter, ..len / 2)?;
+                if count == 1 {
+                    ring.gather_rows(stream, &own, &mut stream.write(&mut self.input, ..len)?)?;
+                } else {
+                    ring.gather_rows(stream, &own, &mut stream.write(quarters, ..len)?)?;
+                    // The gather is [rank, row, half]. Join before the
+                    // unchanged whole-row normalization and quantization.
+                    let program = &kernels.draft_body.taps;
+                    program.join_bands(
+                        stream,
+                        &*kernels.two([3, count], [256, 1], |shape| program.prepare_join_bands(shape))?,
+                        &*stream.read(quarters, ..len)?.of()?,
+                        &mut *stream.write(&mut self.input, ..len)?.of()?,
+                        count as u32,
+                        (HIDDEN / 2 / 8) as u32,
+                    )?;
+                }
+            }
         } else {
-            // TP1/TP2/TP3: compute all `HIDDEN` columns locally in 1 tiled GEMM (zero RDMA gather).
             let to = stream.write(&mut self.input, ..count * HIDDEN)?.of()?;
             multiply_wide(tools.on, x, &tools.weights.draft.states, Sizes::whole(count, HIDDEN, TAP), to)?;
         }

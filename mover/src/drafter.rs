@@ -11,6 +11,7 @@ mod experts;
 mod graphs;
 mod products;
 mod rollout;
+mod seed;
 mod window;
 
 use crate::check;
@@ -36,6 +37,7 @@ use mover_exec::tree::StreamPriceCurve;
 use rollout::Rollout;
 pub use rollout::dspark_1ag_enabled;
 pub(crate) use attention::tp2_shard_drafter_enabled;
+pub(crate) use seed::SeedMain;
 use std::sync::atomic::{AtomicU32, Ordering};
 use window::{Row, Taps, Tools, Window};
 
@@ -114,6 +116,9 @@ fn prefetch_draft(
 impl Drafter {
     /// `on` has to finish before anybody drafts. Works for TP1–TP4 (`&Weights<E>`, including `PagedExperts`).
     pub fn new<E>(device: &Device, on: On<'_>, weights: &Weights<E>) -> Result<Self> {
+        if weights.ranks == 2 {
+            eprintln!("TP2_SEED_MAIN rank={} mode={:?}", weights.rank, SeedMain::get());
+        }
         let scratch = if weights.ranks != RANKS {
             let inner = weights
                 .draft

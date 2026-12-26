@@ -1075,3 +1075,22 @@ tp2-engram-slab page row byte hp hr hb =
 pub tp2-engram-rebase : (base offset byte : ℕ)
     → (base + offset + byte) - base ≡ offset + byte
 tp2-engram-rebase base offset byte = omega
+
+-- TP2 seed projection assigns 80 whole 32-channel scale groups to each
+-- rank. Each group contains four 8-word vectors. Stitching the rank
+-- bands restores the channel and preserves the scale group boundary.
+pub tp2-seed-channel : (rank group vec lane : ℕ)
+    → rank < 2 → group < 80 → vec < 4 → lane < 8
+    → ((rank * 320 + group * 4 + vec) * 8 + lane
+        ≡ (rank * 80 + group) * 32 + vec * 8 + lane)
+      × ((rank * 320 + group * 4 + vec) * 8 + lane < 5120)
+tp2-seed-channel rank group vec lane hr hg hv hl =
+    (omega, omega only (hr, hg, hv, hl))
+
+-- In the gathered buffer, a rank's last vector strictly precedes
+-- the next rank's first. Both bands fit the original output buffer.
+pub tp2-seed-bands : (rows i vec : ℕ)
+    → i < rows → vec < 320
+    → (i * 320 + vec < rows * 320)
+      × ((rows + i) * 320 + vec < rows * 640)
+tp2-seed-bands rows i vec hi hv = (omega only (hi, hv), omega only (hi, hv))
