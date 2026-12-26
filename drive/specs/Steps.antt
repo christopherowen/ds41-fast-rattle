@@ -136,8 +136,19 @@ Steps (Doing.Asks run flight forks _ _) sent stage held orders pasts =
 abbrev pub Goes_so : Drive → Type 0
 Goes_so drive = Steps drive.doing drive.sent drive.stage drive.held drive.books.orders drive.books.pasts
 
-abbrev pub Comes_so : Comes → Type 0
-Comes_so (Comes.Say after) = Goes_so after
-Comes_so (Comes.Pass after _) = Goes_so after
-Comes_so (Comes.Rest after) = Goes_so after
-Comes_so (Comes.Fault _) = ⊤
+-- Nothing is on its way when more is to come, but for a pass that has just been given.
+abbrev pub Comes_sent : Comes → Type 0
+Comes_sent (Comes.Say after) = after.sent ≡ Sent.Nothing
+Comes_sent (Comes.Pass after _) = after.sent ≡ Sent.Run
+Comes_sent (Comes.Rest after) = after.sent ≡ Sent.Nothing
+Comes_sent (Comes.Fault _) = ⊤
+
+-- Which answer an order gets that isn't a pass.
+abbrev pub awaited_by : Order → Sent
+awaited_by (Order.Choose _) = Sent.First
+awaited_by (Order.Map _) = Sent.Map
+awaited_by (Order.Draft _ _) = Sent.Drafts
+awaited_by (Order.Follow _ _ _) = Sent.Follow
+awaited_by Order.Experts = Sent.Experts
+awaited_by (Order.Look number _ _ _) = Sent.Look number
+awaited_by _ = Sent.Plain

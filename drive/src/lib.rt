@@ -15,7 +15,7 @@ ghost { from Rattle.drive.specs use Tried, engine_of, slots_of };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Sent use Comes_flown, Flown, Sends_next, Works_on };
 ghost { from Rattle.drive.specs.Split use Comes_split, Sends_tries };
-ghost { from Rattle.drive.specs.Steps use All_ran, Comes_so, Goes_so, Steps, Turn_fits };
+ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
@@ -138,6 +138,7 @@ pub struct Drive {
     ghost size: { slots_of doing ≡ books.settings.slots },
     ghost knows: { Follows books.others (engine_of doing) },
     ghost tried: { Tried doing },
+    ghost steps: { Steps doing sent stage held books.orders books.pasts },
 }
 
 impl Drive {
@@ -303,7 +304,8 @@ impl Drive {
         ensures waits { (order : _) → self.held ≡ Some order → result ≡ Comes.Say self }
         ensures all { Still_wait (waiting self.held self.books.orders) result }
         ensures means { Means result }
-        ensures steps { self.sent ≡ Sent.Nothing → Goes_so self → Comes_so result }
+        requires nothing { self.sent ≡ Sent.Nothing }
+        ensures sent { Comes_sent result }
     {
         if let Some(_) = &self.held {
             return Comes::Say(self);
@@ -335,7 +337,6 @@ impl Drive {
     pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault>
         ensures { (after : _) → result ≡ Ok after → after.held ≡ self.held }
         ensures flown { (after : _) → result ≡ Ok after → Flown self.doing → Flown after.doing }
-        ensures steps { (after : _) → result ≡ Ok after → Goes_so self → Goes_so after }
     {
         let Drive { mut books, doing, stage, shown, sent, held } = self;
         match (sent, answer) {
@@ -444,9 +445,7 @@ fn end(
     requires all { length forked ≡ length forks }
     ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
     ensures flown { (after : _) → result ≡ Ok after → Flown after.doing }
-    ensures steps {
-        (after : _) → result ≡ Ok after → held ≡ none → books.orders ≡ [] → All_ran books.pasts run flight forks stage → Goes_so after
-    }
+    requires steps { (held ≡ none) × (books.orders ≡ []) × All_ran books.pasts run flight forks stage }
 {
     let mut books = books;
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
@@ -467,7 +466,8 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
-    ensures steps { Steps (Doing.Rests stepper) Sent.Nothing stage none books.orders books.pasts → Comes_so result }
+    requires steps { Steps (Doing.Rests stepper) Sent.Nothing stage none books.orders books.pasts }
+    ensures sent { Comes_sent result }
 {
     let (mut books, mut stepper) = (books, stepper);
     if books.orders.len() == 0 {
@@ -509,7 +509,8 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     ensures means { Means result }
     ensures flown { (world : _) → Fits books.pasts run.step.pass.engine world → Comes_flown result }
     ensures splits { Comes_split result }
-    ensures steps { (world : _) → Agrees world stage → Turn_fits books.pasts run world → books.orders ≡ [] → Comes_so result }
+    requires steps { (world : _) × Agrees world stage × Turn_fits books.pasts run world × (books.orders ≡ []) }
+    ensures sent { Comes_sent result }
 {
     let rows = books.pasts.rows(run.engine(), run.parts());
     let shapes = shapes_of(run.engine(), &books.pasts, &shown, rows.as_slice());
@@ -542,14 +543,17 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     ensures works { Works_on doing result }
     ensures all { Still_wait (order ∷ books.orders) result }
     ensures means { Means result }
-    ensures steps { Steps doing Sent.Nothing stage (some order) books.orders books.pasts → Comes_so result }
+    requires steps { Steps doing Sent.Nothing stage (some order) books.orders books.pasts }
+    ensures sent { Comes_sent result }
 {
     Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
 }
 
 /// Which answer an order gets that isn't a pass.
 #[total]
-fn awaited(order: &Order) -> Sent {
+fn awaited(order: &Order) -> Sent
+    ensures { result ≡ awaited_by order.now }
+{
     match order {
         Order::Choose { .. } => Sent::First,
         Order::Map { .. } => Sent::Map,
@@ -587,6 +591,12 @@ fn tell(drive: Drive) -> Option<(Drive, Order)>
         (after : _) (order : _) → result ≡ Some (after, order)
         → (after.held ≡ None) × (after.books.orders ≡ drive.books.orders)
     }
+    requires nothing { drive.sent ≡ Sent.Nothing }
+    ensures goes {
+        (after : _) (order : _) → result ≡ Some (after, order)
+        → (after.sent ≡ Sent.Nothing)
+          × Steps after.doing (awaited_by order) after.stage after.held after.books.orders after.books.pasts
+    }
 {
     let Drive { books, doing, stage, shown, sent, held } = drive;
     let order = held?;
@@ -602,6 +612,7 @@ fn tell(drive: Drive) -> Option<(Drive, Order)>
 #[total]
 fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
     requires { May_go row }
+    requires steps { Steps drive.doing sent drive.stage drive.held drive.books.orders drive.books.pasts }
     ensures goes { (after : _) (order : _) → result ≡ Next.Order after order → Goes row order }
     ensures same {
         (after : _) (order : _) → result ≡ Next.Order after order → (after.stage ≡ drive.stage) × (after.shown ≡ drive.shown)
@@ -634,9 +645,8 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     }
     ensures works { Works_on (Doing.Turn run flight us) result }
     ensures splits { Comes_split result }
-    ensures steps {
-        Steps (Doing.Turn run flight us) Sent.Nothing stage none books.orders books.pasts → Comes_so result
-    }
+    requires steps { Steps (Doing.Turn run flight us) Sent.Nothing stage none books.orders books.pasts }
+    ensures sent { Comes_sent result }
 {
     let from = match run.kind() {
         Kind::End(_, from) => from,
@@ -679,9 +689,8 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
         → Sends_tries run.step.pass.engine flight forks stage after.stage order
     }
     ensures works { Works_on (Doing.Tries run flight forks) result }
-    ensures steps {
-        Steps (Doing.Tries run flight forks) Sent.Nothing stage none books.orders books.pasts → Comes_so result
-    }
+    requires steps { Steps (Doing.Tries run flight forks) Sent.Nothing stage none books.orders books.pasts }
+    ensures sent { Comes_sent result }
 {
     let Some(forward) = flight.forward() else {
         return Comes::Fault(Fault::Stall);
@@ -704,7 +713,8 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
-    ensures steps { Steps (Doing.Layers stepper piece) Sent.Nothing stage none books.orders books.pasts → Comes_so result }
+    requires steps { Steps (Doing.Layers stepper piece) Sent.Nothing stage none books.orders books.pasts }
+    ensures sent { Comes_sent result }
 {
     let Some(part) = stepper.part() else {
         return Comes::Fault(Fault::Stall);

@@ -2,7 +2,7 @@
 
 ghost { from Rattle.step.specs use Rest };
 ghost { from Rattle.weave.specs use begun_part };
-ghost { from Rattle.serve.specs use job_of };
+ghost { from Rattle.serve.specs use held_by, job_of };
 ghost { from Rattle.serve.specs.Right use Right };
 ghost { from Rattle.accept.specs use Model };
 ghost { from Rattle.admit.specs.Memory use MustStay, Unmoved };
@@ -24,6 +24,7 @@ impl Stepper {
         requires bounded { capacity < 2 ^ 31 }
         requires some { 0 < slab }
         ensures nobody { (slot : _) → job_of slot result.inner.engine ≡ None }
+        ensures empty { (slot : _) → held_by slot result.inner.engine ≡ 0 }
         ensures size { result.inner.engine.memory.count ≡ count }
         ensures start {
             (result.inner.begun ≡ None) × (result.owed ≡ false) × (result.started ≡ None)

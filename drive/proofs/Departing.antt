@@ -18,8 +18,9 @@ from std.Logic use inl, inr
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub depart-returns-then-len-eq1-clause-steps : goal.depart-returns-then-len-eq1-clause-steps-goal
-depart-returns-then-len-eq1-clause-steps it world agrees right empty =
+pub depart-say-requires-clause-steps : goal.depart-say-requires-clause-steps-goal
+depart-say-requires-clause-steps it =
+    let (world, agrees, right, empty) = it.requires.steps in
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
@@ -31,7 +32,7 @@ depart-returns-then-len-eq1-clause-steps it world agrees right empty =
     let order : it.branch_off-order.result ≡ Order.Fork part.slot part.from (said_of forks) =
       it.branch_off-order.ensures.value
         ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value in
-    it.say.ensures.steps (empty, record {
+    (empty, record {
       first = world; start = it.args.stage; part = part; agrees = agrees;
       begins = record {
         planned = subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned; right = right;
@@ -42,8 +43,9 @@ depart-returns-then-len-eq1-clause-steps it world agrees right empty =
       waits = inl (ap some order, refl);
     })
 
-pub depart-returns-in-Some-clause-steps : goal.depart-returns-in-Some-clause-steps-goal
-depart-returns-in-Some-clause-steps it world agrees right empty =
+pub depart-say-in-Some-requires-clause-steps : goal.depart-say-in-Some-requires-clause-steps-goal
+depart-say-in-Some-requires-clause-steps it =
+    let (world, agrees, right, empty) = it.requires.steps in
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
@@ -53,14 +55,15 @@ depart-returns-in-Some-clause-steps it world agrees right empty =
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
     let order = it.in-Some.field-0 in
-    it.say-in-Some.ensures.steps (empty, (it.args.stage, ran, (inl refl,
+    (empty, (it.args.stage, ran, (inl refl,
       inr (order, refl, no-map-ahead order (it.ahead.ensures.reads order it.in-Some.is), λ next given.
         let uses = it.ahead.ensures.value order it.in-Some.is in
         let same : next ≡ used it.args.stage = grind only (uses, given) in
         inr (start, same)))))
 
-pub depart-returns-clause-steps : goal.depart-returns-clause-steps-goal
-depart-returns-clause-steps it world agrees right empty =
+pub depart-fly-requires-clause-steps : goal.depart-fly-requires-clause-steps-goal
+depart-fly-requires-clause-steps it =
+    let (world, agrees, right, empty) = it.requires.steps in
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
@@ -69,4 +72,4 @@ depart-returns-clause-steps it world agrees right empty =
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
-    it.fly.ensures.steps (empty, (it.args.stage, ran, (inl refl, inl refl)))
+    (empty, (it.args.stage, ran, (inl refl, inl refl)))

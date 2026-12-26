@@ -1,0 +1,53 @@
+-- An order leaves the driver, and `Steps` holds with it on its way.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Telling {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Stepping use steps-map, steps-sent, steps-tell
+from Rattle.drive.specs.Steps use Steps, awaited_by
+from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.orders.types use Order
+from Rattle.stage.specs use give
+from Rattle.stage.types use Stage
+from std.List use List
+from std.Option use none, some
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+at-hand : (drive : Drive) {order : Order} → drive.sent ≡ Sent.Nothing → drive.held ≡ some order
+    → Steps drive.doing drive.sent drive.stage drive.held drive.books.orders drive.books.pasts
+    → Steps drive.doing Sent.Nothing drive.stage (some order) drive.books.orders drive.books.pasts
+at-hand drive {order} nothing held goes =
+    subst (λ sent. Steps drive.doing sent drive.stage (some order) drive.books.orders drive.books.pasts) nothing
+      (subst (λ held. Steps drive.doing drive.sent drive.stage held drive.books.orders drive.books.pasts) held goes)
+
+steps-out : (doing : Doing) (order : Order) {stage next : Stage} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
+    → Steps doing (awaited_by order) next none orders pasts
+steps-out doing (Order.Map slabs) steps given = steps-map doing {slabs = slabs} steps given
+steps-out doing (Order.Choose asked) steps given = steps-sent doing Sent.First _ (steps-tell doing steps given)
+steps-out doing (Order.Draft count slots) steps given = steps-sent doing Sent.Drafts _ (steps-tell doing steps given)
+steps-out doing (Order.Follow before token wanted) steps given = steps-sent doing Sent.Follow _ (steps-tell doing steps given)
+steps-out doing Order.Experts steps given = steps-sent doing Sent.Experts _ (steps-tell doing steps given)
+steps-out doing (Order.Look number high wide patches) steps given =
+    steps-sent doing (Sent.Look number) _ (steps-tell doing steps given)
+steps-out doing order steps given = steps-sent doing Sent.Plain _ (steps-tell doing steps given)
+
+pub tell-invariant_of-result : goal.tell-invariant_of-result-goal
+tell-invariant_of-result it =
+    let drive = it.args.drive in
+    record {
+      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      steps = subst (λ sent. Steps drive.doing sent it.in_ok-give.field-0 none drive.books.orders drive.books.pasts)
+          (sym it.requires.nothing)
+          (steps-tell drive.doing (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps)
+            (sym it.give.ensures.value ∙ it.in_ok-give.is));
+    }
+
+pub tell-returns-clause-goes : goal.tell-returns-clause-goes-goal
+tell-returns-clause-goes it after order is =
+    let drive = it.args.drive in
+    let goes = steps-out drive.doing it.in_ok-held.field-0
+        (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps)
+        (sym it.give.ensures.value ∙ it.in_ok-give.is) in
+    grind only (is, it.requires.nothing, goes)

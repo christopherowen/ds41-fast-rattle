@@ -2,7 +2,7 @@
 //! before the next pass, and what the requests got.
 
 ghost { from Rattle.admit.specs.Memory use must };
-ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, way_at, way_end };
+ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, Unused, nobody, past_at, way_at, way_end };
 ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
 ghost { from Rattle.begin.specs.Shown use Limited };
@@ -163,6 +163,10 @@ impl Books {
         requires some { 0 < settings.slab }
         ensures same { result.settings ≡ settings }
         ensures knows { (engine : _) → Follows result.others engine }
+        ensures nothing { (result.orders ≡ []) × ((slot : ℕ) → past_at slot result.pasts ≡ nobody) }
+        ensures right {
+            (engine : _) (world : World) → engine.memory.count ≡ settings.slots → Unused engine world → Fits result.pasts engine world
+        }
     {
         let (mut limits, mut left) = (Vec::new(), settings.slots);
         while left > 0 {
@@ -222,6 +226,7 @@ impl Books {
         ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
         ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
         ensures others { self.new.others ≡ self.old.others }
+        ensures steps { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;

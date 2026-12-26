@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
+from Rattle.drive.types use Sent
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts
@@ -240,7 +241,8 @@ impl-Drive-next = record {
       × (are_quiet now.row ≡ true) × (now.words < 65536) × (length now.row ≡ 0 → now.words ≡ 0)
       × Begun now.args.self.held now.drive.held now.row
       × Among (waiting now.args.self.held now.args.self.books.orders)
-          (now.row ++ waiting now.drive.held now.drive.books.orders);
+          (now.row ++ waiting now.drive.held now.drive.books.orders)
+      × (now.drive.sent ≡ Sent.Nothing);
   loop-row-measure = λ now. 64 - length now.row;
 }
 

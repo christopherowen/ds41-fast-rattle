@@ -4,20 +4,28 @@ from RattleGenerated.Prelude use ThisTarget
 mod Others {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.begin.specs use Unused
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Lemmas.Agrees use start-agrees
+from Rattle.begin.specs.Lemmas.Settled use settled-from
+from Rattle.begin.specs.Lemmas.Told use told-neutral
+from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.specs.Settled use Settled
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Matches use Matches
 from Rattle.lead.types use Others
 from Rattle.pool.specs.Slots use Backed
-from Rattle.serve.specs use backing_of
-from Rattle.serve.types use Engine
+from Rattle.serve.specs use backing_of, job_of
+from Rattle.serve.types use Engine, Job
 from Rattle.share.specs use parts_fit
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some
 from std.Bool use Bool, false, true
-from std.List use ◌++◌
+from std.List use [], ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -101,11 +109,43 @@ books-impl-Books-mapped-loop-slab-preserved it =
       (alike-then only.0 (unmoved-alike it.add_slab.ensures.same it.add_slab.ensures.same_texts.0 it.add_slab.ensures.same_texts.1),
         it.add_slab.ensures.begun.0 ∙ only.1))
 
+-- What the mover has before its first order.
+nothing_yet : World
+nothing_yet = record {
+  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; checks = λ _. None; salts = λ _. 0; runs = λ _. [];
+}
+
 pub impl-Drive-new-invariant_of-result : goal.impl-Drive-new-invariant_of-result-goal
+unfolding nothing_yet
 impl-Drive-new-invariant_of-result it =
-    let engine = it.bare.result.inner.engine in
+    let inner = it.bare.result.inner in
+    let engine = inner.engine in
+    let settings = it.args.settings in
+    let few = it.requires.bounded.0 in
+    let no_job : (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → ⊥ =
+      λ slot job runs. absurd (grind only (it.bare.ensures.nobody slot, runs)) in
+    let unused : Unused engine nothing_yet = record {
+      few = subst (◌≤ 64) (sym it.bare.ensures.size) few;
+      slots = λ slot. grind only (it.bare.ensures.nobody slot, it.bare.ensures.empty slot);
+      checks = λ _. refl;
+    } in
+    let books = it.new-books.result in
+    let (orders, more, neutral, same) = it.open.ensures.says in
+    let agrees : Agrees nothing_yet it.new-stage.result =
+      subst (Agrees nothing_yet) (sym it.new-stage.ensures.value) (start-agrees _ _ _ _ ((λ _. (refl, refl, refl)), (λ _. refl))) in
+    let matches : Matches books.pasts inner nothing_yet = record {
+      fits = it.new-books.ensures.right engine nothing_yet it.bare.ensures.size unused;
+      clean = λ slot _. it.new-books.ensures.nothing.1 slot;
+      shut = λ _ _ _ _. refl;
+      short = λ slot job runs. absurd (no_job slot job runs);
+    } in
+    let settled : Settled (Matches books.pasts inner) it.new-stage.result orders =
+      settled-from (nothing_yet, agrees, nothing_yet, told-neutral orders neutral, matches) in
     record {
       size = it.bare.ensures.size ∙ sym (ap (λ settings. settings.slots) (it.open.ensures.same ∙ it.new-books.ensures.same));
       knows = subst (λ others. Follows others engine) (sym it.open.ensures.others) (it.new-books.ensures.knows engine);
       tried = tt;
+      steps = subst (λ pasts. Settled (Matches pasts inner) it.new-stage.result it.borrow-open.new.orders) (sym same)
+          (subst (Settled (Matches books.pasts inner) it.new-stage.result)
+            (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
     }

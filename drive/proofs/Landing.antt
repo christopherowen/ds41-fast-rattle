@@ -289,17 +289,15 @@ lands-settled {old} {new} {run} {flight} {inner} {stage = stage} same (orders, a
     subst (Settled (Matches new.pasts inner) stage) (sym (added ∙ ap (◌++ orders) none_wait))
       (turn-lands lands begun (subst (λ forks. All_ran old.pasts run flight forks stage) (sym same) ran))
 
-pub end-returns-clause-steps : goal.end-returns-clause-steps-goal
-end-returns-clause-steps it after is none_held none_wait ran =
+pub end-invariant_of-result-2 : goal.end-invariant_of-result-2-goal
+end-invariant_of-result-2 it =
+    let (none_held, none_wait, ran) = it.requires.steps in
     let new = it.borrow-land.new in
     let stepper = it.in-Some.field-0 in
     let settled : Settled (Matches new.pasts stepper.inner) it.args.stage new.orders =
       lands-settled {old = it.args.books} {new = new} it.as_slice.ensures.value (it.land-stepper.ensures.lands stepper it.in-Some.is)
         (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
-    let done : Drive = record {
-        books = new; doing = Doing.Rests stepper; stage = it.args.stage; shown = it.args.shown; sent = Sent.Nothing;
-        held = it.args.held;
-      } in
-    let after_is : done ≡ after = grind only is in
-    subst Goes_so after_is
-      (subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled)
+    record {
+      size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _;
+      steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
+    }
