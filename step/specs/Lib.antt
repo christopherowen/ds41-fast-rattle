@@ -9,7 +9,7 @@ from Rattle.serve.types use Engine, Job, Part, Want
 from Rattle.step.types use Asked, Choice, Kind, Next, Piece, Running, Started, Stepper, Times
 from Rattle.turn.specs use hold_of, makes, want_for
 from Rattle.turn.types use Hold, Waits
-from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with
+from Rattle.weave.specs use Goes_on_or_ends, begun_part, chunk, is_begun, wants_with
 from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb, ltb
@@ -223,6 +223,11 @@ engine_in (Next.Pass run) = run.step.pass.engine
 
 abbrev pub slots_in : Next → ℕ
 slots_in next = (engine_in next).memory.count
+
+-- A chunk that was under way still is, or it ends in this pass.
+abbrev pub Keeps_begun : Option Begun → Next → Type 0
+Keeps_begun begun (Next.Layers then _) = (slot : ℕ) → is_begun slot begun ≡ true → is_begun slot then.inner.begun ≡ true
+Keeps_begun begun (Next.Pass run) = Goes_on_or_ends begun run.step
 
 -- ## Between two steps
 

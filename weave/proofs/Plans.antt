@@ -59,7 +59,7 @@ longer (_ ∷ rest) n = omega only (longer rest n)
 
 -- ## Parts
 
-part-slot : (want : Want) (slot from : ℕ) (text : List ℕ) (job : Option Job) {part : Part}
+pub part-slot : (want : Want) (slot from : ℕ) (text : List ℕ) (job : Option Job) {part : Part}
     → part_for want slot from text job ≡ Some part → part.slot ≡ slot
 part-slot _ _ _ _ None never = absurd (not-none (sym never))
 part-slot want slot from text (Some job) is = on (eqb (min want.rows (length text - from)) 0) refl is

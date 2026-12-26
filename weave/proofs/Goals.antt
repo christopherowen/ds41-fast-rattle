@@ -6,10 +6,11 @@ from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.serve.specs use Beside, Untouched, held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Part, Want
 use Rattle.weave.crate.needs {𝓁} as goal
-from Rattle.weave.crate.proofs.Plans use from-slot, has-part, longer, no-part, not-none, one-more, part-job, same-some
+from Rattle.weave.crate.proofs.Plans use from-slot, has-part, longer, no-part, not-none, one-more, part-job, part-slot, same-some
 from Rattle.weave.specs use chunk, idle, is_begun, part_from, wants_with
 from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
 from native.List use get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-set, set
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -183,6 +184,22 @@ impl-Loop-plan-returns-clause-ended it ends =
         it.deref_mut.ensures.before it.end-value it.deref_mut.ensures.after it.as_slice-2.ensures.value in
       let (at, there) = is-one-of {engine = engine} {wants = it.args.wants} {one = one} {count = engine.memory.count} below does in
       (at, ap (λ those. get_elem? those at) (it.plan-2.ensures.parts ∙ ap (λ those. parts_of engine those engine.memory.count) given) ∙ there))
+
+pub impl-Loop-plan-returns-clause-stops : goal.impl-Loop-plan-returns-clause-stops-goal
+impl-Loop-plan-returns-clause-stops it slot under_way =
+    let one = it.in-Some.field-0 in
+    let engine = it.args.self.engine in
+    let same : eqb one.slot slot ≡ true = ap (is_begun slot) (sym it.in-Some.is) ∙ under_way in
+    let its : one.slot ≡ slot = grind only same in
+    elim it.if-ends-2.branch [
+      | inl way ↦
+          let (part, is) = it.ranges.self-invariant.there one it.in-Some.is in
+          let (at, there) = (impl-Loop-plan-returns-clause-ended it way.if-ends-2.is).2 part
+            (ap (λ begun. part_from begun engine) it.in-Some.is ∙ is) in
+          inr (at, part, there,
+            part-slot (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine) is ∙ its)
+      | inr way ↦ inl (ap (is_begun slot) way.value-is ∙ same)
+    ]
 
 -- ## What a pass with branches leaves to the chunk
 

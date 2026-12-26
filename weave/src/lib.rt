@@ -8,7 +8,7 @@
 
 #![targets("x86_64-linux")]
 
-ghost { from Rattle.weave.specs use begun_part, chunk, is_begun, wants_with };
+ghost { from Rattle.weave.specs use Goes_on_or_ends, begun_part, chunk, is_begun, wants_with };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
@@ -296,6 +296,7 @@ impl Loop {
             result.pass.parts ≡ parts_of self.engine (wants_with self.begun ends wants) self.engine.memory.count
         }
         ensures goes_on { ends ≡ false → result.begun ≡ self.begun }
+        ensures stops { Goes_on_or_ends self.begun result }
         ensures whole { self.begun ≡ None → result.ended ≡ false }
         ensures others {
             (slot : _) (part : _) → is_begun slot self.begun ≡ false → slot < length wants

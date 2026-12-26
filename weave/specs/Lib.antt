@@ -3,12 +3,14 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Rattle.serve.specs use nothing_wanted, part_of
 from Rattle.serve.types use Engine, Part, Want
-from Rattle.weave.types use Begun, Loop
+from Rattle.weave.types use Begun, Loop, Step
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
-from native.List use length, set
+from native.List use get_elem?, length, set
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
 
 -- What is wanted of the chunk's slot in the pass that ends it.
 abbrev pub chunk : (rows : ℕ) → Want
@@ -35,3 +37,10 @@ abbrev pub wants_with : Option Begun → (ends : Bool) → List Want → List Wa
 wants_with None _ wants = wants
 wants_with (Some one) ends wants =
     set (wants ++ idle (one.slot + 1 - length wants)) one.slot (chunk (cond ends one.rows 0))
+
+-- A chunk that was under way still is, or it ends in this pass.
+abbrev pub Goes_on_or_ends : Option Begun → Step → Type 0
+Goes_on_or_ends begun step =
+    (slot : ℕ) → is_begun slot begun ≡ true
+    → (is_begun slot step.begun ≡ true)
+      ⊎ ((at : ℕ) × (part : Part) × (get_elem? step.pass.parts at ≡ Some part) × (part.slot ≡ slot))

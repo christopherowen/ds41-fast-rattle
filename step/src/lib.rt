@@ -9,8 +9,8 @@
 
 ghost {
     from Rattle.step.specs use
-        Begins, Does, Goes_on, Is_own, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice, engine_in,
-        held_after, is_others, learned, left, left_before, makers_of, patience, slots_in
+        Begins, Does, Goes_on, Is_own, Keeps_begun, Legal_piece, Lets_others, Makes_all, Rest, Runs_all, Runs_layers, asked, choice,
+        engine_in, held_after, is_others, learned, left, left_before, makers_of, patience, slots_in
 };
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
@@ -30,7 +30,7 @@ ghost { from Rattle.serve.specs use Planned, backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Ran, Right, Says };
 ghost { from Rattle.turn.specs use Turned, hold_of, is_free };
 ghost { from Rattle.turn.specs use stays as stays_there };
-ghost { from Rattle.weave.specs use begun_part, is_begun, part_from };
+ghost { from Rattle.weave.specs use Goes_on_or_ends, begun_part, is_begun, part_from };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use not, ◌&&◌ };
 ghost { from std.List use [] };
@@ -376,6 +376,7 @@ impl Stepper {
         }
         ensures tokens { Makes_all self result }
         ensures engine { engine_in result ≡ self.inner.engine }
+        ensures begun { Keeps_begun self.inner.begun result }
     {
         let mut after = self.waits.copy();
         let wants = wishes(self.inner.engine(), &mut after, order, shape, drafts, firsts);
@@ -456,6 +457,7 @@ impl Stepper {
             0 < makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count → 0 < length result.step.pass.parts
         }
         ensures tokens { Makes_all self (Next.Pass result) }
+        ensures begun { Goes_on_or_ends self.inner.begun result.step }
     {
         let Stepper { inner, waits, pacer, layer, owed: _, started } = self;
         let wants = others(inner.engine(), drafts);
@@ -468,6 +470,7 @@ impl Stepper {
         requires inside { (one.from < to) × (to ≤ 20) }
         requires own { Is_own self one }
         ensures does { Runs_layers self one to after now result }
+        ensures begun { (slot : _) → is_begun slot self.inner.begun ≡ true → is_begun slot result.inner.begun ≡ true }
     {
         let Stepper { inner, waits, pacer, layer: _, owed: _, started } = self;
         let mut inner = inner;
@@ -487,6 +490,7 @@ impl Stepper {
         requires none { asked ≡ None → self.inner.begun ≡ None }
         ensures does { Runs_all self asked wants after now result }
         ensures ends { (0 < length result.step.pass.parts) ⊎ (self.inner.begun ≡ None) }
+        ensures begun { Goes_on_or_ends self.inner.begun result.step }
         ensures tokens {
             length wants ≡ self.inner.engine.memory.count
             → ((slot : _) (job : _) → job_of slot self.inner.engine ≡ Some job → job.prompt ≤ held_by slot self.inner.engine
