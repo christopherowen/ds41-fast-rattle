@@ -433,6 +433,16 @@ fn warmup_prompt_for_round(args: &Args, round: usize) -> Vec<u32> {
     }
 }
 
+/// Whether TP2 multi-chunk prompts (`24K`/`32K`/`64K`/`128K`) pair adjacent equal-sized chunks
+/// through `Mover::run_prefill_pair` (`L0..L19` Layer-Major, `DS41_TP2_PREFILL_LAYER_MAJOR=1` default ON,
+/// `=0` opt-out fallback to sequential chunks).
+fn tp2_prefill_layer_major_enabled() -> bool {
+    !matches!(
+        std::env::var("DS41_TP2_PREFILL_LAYER_MAJOR").ok().as_deref().map(str::trim),
+        Some("0" | "false" | "FALSE" | "no" | "NO")
+    )
+}
+
 fn parse_num<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T> {
     raw.parse::<T>().map_err(|_| Error(format!("invalid integer for {flag}: {raw:?}")))
 }
@@ -1267,7 +1277,92 @@ fn run() -> Result<()> {
         let chunks = PagedPrefill::plan_chunks(args.world_size, prompt.len() as u32, args.max_rows)?;
         let mut slot_tables: [Vec<u32>; 4] = Default::default();
         let mut first_tok_local: Option<u32> = None;
-        for span in &chunks {
+        let lm_eligible = tp2_prefill_layer_major_enabled()
+            && args.world_size == 2
+            && mover_exec::prefill::plan_tp2_layer_major_pair(
+                mover_exec::WorldSize::Two,
+                prompt.len() as u32,
+                args.max_rows,
+                7_400,
+                3_072,
+            )
+            .is_some();
+        let mut ci = 0usize;
+        while ci < chunks.len() {
+            let span = chunks[ci];
+            let can_pair = lm_eligible
+                && ci + 1 < chunks.len()
+                && !span.is_last
+                && span.len == chunks[ci + 1].len
+                && span.len >= 8_192
+                && (span.len & 1) == 0
+                && (prompt.len() as u32).saturating_sub(span.start + span.len) >= mover_exec::prefill::CED_L20_TAIL;
+            if can_pair {
+                let span1 = chunks[ci + 1];
+                let end0 = (span.start + span.len) as usize;
+                page_pool.ensure_for_tokens(&mut slot_tables, end0)?;
+                let work0 = Work {
+                    copies: Vec::new(),
+                    kind: Kind::Prompt as u32,
+                    from: 0,
+                    to: LAYERS as u32,
+                    parts: vec![Rows {
+                        slot: slot_id,
+                        from: span.start,
+                        tokens: prompt[span.start as usize..end0].to_vec(),
+                        drafts: Vec::new(),
+                        tables: slot_tables.clone(),
+                        same: [0; 4],
+                    }],
+                };
+                let w0 = tables.write(&work0);
+                tables.follow(&w0)?;
+
+                let end1 = (span1.start + span1.len) as usize;
+                page_pool.ensure_for_tokens(&mut slot_tables, end1)?;
+                let work1 = Work {
+                    copies: Vec::new(),
+                    kind: if span1.is_last { Kind::PromptEnd as u32 } else { Kind::Prompt as u32 },
+                    from: 0,
+                    to: LAYERS as u32,
+                    parts: vec![Rows {
+                        slot: slot_id,
+                        from: span1.start,
+                        tokens: prompt[span1.start as usize..end1].to_vec(),
+                        drafts: Vec::new(),
+                        tables: slot_tables.clone(),
+                        same: [0; 4],
+                    }],
+                };
+                let w1 = tables.write(&work1);
+                tables.follow(&w1)?;
+
+                let asked_pair = [Asked { prompt: prompt.len() as u32, sample }];
+                let t_chunk = Instant::now();
+                let ans = mover.run_prefill_pair(false, &asked_pair, &w0, &asked_pair, &w1)?;
+                let chunk_wall_ms = t_chunk.elapsed().as_secs_f64() * 1000.0;
+                let cps = mover.last_paging_stats().unwrap_or_default();
+                let chunk_nvme_ms = cps.nvme_us as f64 / 1000.0;
+                let chunk_put_ms = cps.gpu_put_us as f64 / 1000.0;
+                let chunk_gpu_ms = (chunk_wall_ms - chunk_nvme_ms - chunk_put_ms).max(0.0);
+                prefill_chunk_stats.push(PrefillChunkStat {
+                    len: span.len + span1.len,
+                    wall_ms: chunk_wall_ms,
+                    gpu_ms: chunk_gpu_ms,
+                    nvme_ms: chunk_nvme_ms,
+                    put_ms: chunk_put_ms,
+                    cold: cps.cold_experts,
+                    pf_hits: cps.prefetch_hits,
+                });
+                if span1.is_last {
+                    first_tok_local = match ans {
+                        Answer::Tokens(toks) => toks.first().copied().flatten(),
+                        other => return Err(Error(format!("unexpected prefill pair answer: {other:?}"))),
+                    };
+                }
+                ci += 2;
+                continue;
+            }
             let end = (span.start + span.len) as usize;
             page_pool.ensure_for_tokens(&mut slot_tables, end)?;
             let chunk_work = Work {
@@ -1313,6 +1408,7 @@ fn run() -> Result<()> {
                     other => return Err(Error(format!("unexpected prefill Run answer: {other:?}"))),
                 };
             }
+            ci += 1;
         }
         let first_tok = if args.rank == 0 {
             let tok = first_tok_local.ok_or_else(|| Error::new("rank 0 produced no token on prefill"))?;

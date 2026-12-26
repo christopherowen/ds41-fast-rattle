@@ -138,6 +138,23 @@ impl Mover {
             _ => None,
         }
     }
+
+    /// Runs two contiguous equal-sized TP2 prefill chunks (`c0`, `c1`) in `L0..L19` lockstep
+    /// layer-major order (`PagedPrefill::run_prefill_layer_major_pair`, `DS41_TP2_PREFILL_LAYER_MAJOR=1`),
+    /// sharing each encoder layer's loaded cold experts once across both chunks (`0 MiB` extra `streams` VRAM).
+    pub fn run_prefill_pair(
+        &mut self,
+        as_shown: bool,
+        asked0: &[Asked],
+        work0: &[u32],
+        asked1: &[Asked],
+        work1: &[u32],
+    ) -> Result<Answer> {
+        match self {
+            Self::Paged(paged) => paged.run_prefill_pair(as_shown, asked0, work0, asked1, work1),
+            _ => Err(Error::new("run_prefill_pair is only supported on paged TP2 runtime")),
+        }
+    }
 }
 
 impl Gpu {
@@ -366,6 +383,41 @@ impl PagedLoaded {
             asked,
         )?;
         reply_paged(&chosen, scores)
+    }
+
+    fn run_prefill_pair(
+        &mut self,
+        as_shown: bool,
+        asked0: &[Asked],
+        work0: &[u32],
+        asked1: &[Asked],
+        work1: &[u32],
+    ) -> Result<Answer> {
+        if let Some(d) = self.drafter.as_mut() {
+            d.moves_on();
+        }
+        let work0 = self.tables.follow(work0)?;
+        let work1 = self.tables.follow(work1)?;
+        let Self { gpu, resident, slots, pass, rows, attention, engram, head, drafter, .. } = self;
+        let on = gpu.on();
+        let chosen = PagedPrefill::run_prefill_layer_major_pair(
+            &gpu.device,
+            on,
+            resident,
+            slots,
+            pass,
+            rows,
+            attention,
+            engram,
+            head,
+            drafter.as_mut(),
+            &work0,
+            asked0,
+            &work1,
+            asked1,
+            as_shown,
+        )?;
+        reply_paged(&chosen, false)
     }
 
     fn sample(&mut self, asked: &[Sampling]) -> Result<Answer> {
