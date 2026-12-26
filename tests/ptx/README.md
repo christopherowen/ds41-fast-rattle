@@ -31,6 +31,7 @@ inputs. Every byte that either writes has to be the same. It needs no GPU, and d
 | `starts.py` | The same for the addresses that the mover gives to a kernel, from recordings of `tests/trace` |
 | `unaligned.py` | Puts each such array at a place that is too narrow, and expects the test of its kernel to stop there |
 | `boxes.py` | Reads finished programs: whether the boxes of tensor maps go to a multiple of 1024 in shared memory. `uncub.py` takes the machine code out of a program |
+| `prefill_maps.py` | Checks the generated TP2 W1/W3 entries for 128-byte system-scope tensor-map acquisitions. The CPU interpreter ignores proxy fences. |
 | `descriptors.py` | Reads finished programs too: whether each access to memory reads a descriptor that its kernel has written. `ptxas` 13.0 once named registers that nobody had filled, and the GPU stops there |
 | `record.py` | Writes down the launches of the tests of a crate, with their buffers |
 | `card.py` | Does those launches on a Spark's GPU, with the machine code of `libds41_fast.so` and of the mover |
@@ -50,6 +51,7 @@ CPP=/tmp/original RUST=kernels python3 tests/ptx/unaligned.py core [PART-OF-A-NA
 CPP=/tmp/original RUST=kernels python3 tests/ptx/weaker.py core [PART-OF-A-NAME...]    # hours for all. PART=2/12 does a part
 python3 tests/ptx/widths.py kernels/*/ds41_*.ptx                                      # a run of all tests of a crate does it too
 python3 tests/ptx/boxes.py MOVER [BELLS...]                                          # finished programs. Needs nvdisasm, takes minutes
+python3 tests/ptx/prefill_maps.py kernels/prefill/ds41_prefill.ptx                  # generated PTX, no device needed
 python3 tests/ptx/descriptors.py MOVER [BELLS...]                                    # the same
 RUST=kernels python3 tests/ptx/tested.py                                             # which kernels have to be tested again
 CPP=/tmp/original RUST=kernels python3 tests/ptx/named.py core [PART-OF-A-NAME...]
