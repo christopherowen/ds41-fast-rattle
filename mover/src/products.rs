@@ -110,8 +110,7 @@ macro_rules! coded {
 pub fn sum<T: Plain>(on: On<'_>, x: &Coded<'_>, w: &Part<'_>, to: Write<'_, T>) -> Result<()> {
     match x.rows() {
         rows if is_small(rows, w.makes.len()) => coded!(on, x, w, to, coded_64x64, prepare_coded_64x64, 64, false),
-        ..=FEW => coded!(on, x, w, to, coded_128x128, prepare_coded_128x128, 128, false),
-        rows => Err(Error::new(format!("no prompt has {rows} rows with a product that is a sum over the ranks"))),
+        _ => coded!(on, x, w, to, coded_128x128, prepare_coded_128x128, 128, false),
     }
 }
 
