@@ -231,7 +231,7 @@ impl Cluster {
     /// PDL-overlapping variant of `wait_for_placed` used strictly inside `wait_for_rows` when `rows <= EARLY`
     /// and the very next kernel in `mix` is an audited PDL consumer (`end_{floats,quarters}_in_{10,5}_early`).
     fn wait_for_placed_early(&self, on: &Stream, values: usize, sent: Sent) -> Result<()> {
-        if !wait_pdl_enabled() {
+        if !wait_pdl_enabled() || crate::decode_timing::eager(on) {
             return self.wait_for_placed(on, values, sent);
         }
         let hints = self.ahead.take();

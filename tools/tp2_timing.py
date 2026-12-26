@@ -17,7 +17,9 @@ def samples(lines):
         fields = dict(part.split("=", 1) for part in text.split() if "=" in part)
         if int(fields.pop("captures")):
             continue
-        key = (int(fields.pop("rank")), fields.pop("kind"), int(fields.pop("rows")))
+        path = {"1": "eager", "0": "segments", None: "legacy"}[fields.pop("eager", None)]
+        depth = int(fields.pop("depth", 0))
+        key = (path, int(fields.pop("rank")), fields.pop("kind"), depth, int(fields.pop("rows")))
         values = {name: float(value) for name, value in fields.items()}
         if any(not isfinite(x) or x < 0 for x in values.values()):
             raise ValueError("invalid sample " + text.strip())
@@ -37,21 +39,25 @@ def report(lines, skip):
         groups[key].append(sample)
     means = {}
     for key, rows in sorted(groups.items()):
-        rank, kind, width = key
+        path, rank, kind, depth, width = key
         rows = rows[skip:]
         if not rows:
             continue
         names = sorted(set().union(*(r.keys() for r in rows)))
         avg = {name: fmean(r[name] for r in rows if name in r) for name in names}
         means[key] = avg
+        if avg.get("hot", 0) and avg.get("moe_hot_ms", 0):
+            avg["us_per_hot"] = 1000 * avg["moe_hot_ms"] / avg["hot"]
+            # Packed plane bytes per rank divided by measured time, excluding scales.
+            avg["hot_payload_GB_s"] = 8.4375 * 2**20 / (1000 * avg["us_per_hot"])
         mid = median(r["total_ms"] for r in rows)
         fields = " ".join(f"{k}={v:.3f}" for k, v in avg.items())
-        print(f"rank={rank} kind={kind} rows={width} n={len(rows)} median_total_ms={mid:.3f} means {fields}")
-        base = means.get((rank, "verify", 1))
+        print(f"rank={rank} kind={kind} rows={width} path={path} depth={depth} n={len(rows)} median_total_ms={mid:.3f} means {fields}")
+        base = means.get((path, rank, "verify", 0, 1))
         if kind == "verify" and width > 1 and base:
             common = sorted(avg.keys() & base.keys(), key=lambda k: abs(avg[k] - base[k]), reverse=True)
             delta = " ".join(f"{k}={avg[k] - base[k]:+.3f}" for k in common)
-            print(f"rank={rank} verify_rows={width}-1 delta {delta}")
+            print(f"rank={rank} verify_rows={width}-1 path={path} delta {delta}")
     if not means:
         raise ValueError("no uncaptured samples after filtering")
 

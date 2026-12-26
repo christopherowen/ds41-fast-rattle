@@ -200,7 +200,7 @@ impl Drafter {
         slots: &[Drafting],
         allow_twins: bool,
     ) -> Result<()> {
-        let trace = crate::decode_timing::Trace::begin(on.stream, weights.ranks == 2)?;
+        let trace = crate::decode_timing::Trace::begin(on.stream, weights.ranks == 2, shape.depth)?;
         let captures = self.graphs.stats().2;
         let speeds = attention.speeds_of(on.stream, 0)?;
         let mut tools = Tools { on, weights, speeds, rows };
@@ -235,6 +235,7 @@ impl Drafter {
             rollout.run_with_twins(on, weights, head, rows, batch, shape, allow_twins)?;
             on.side.join(on.stream)
         })?;
+        crate::decode_timing::segment(on.stream, 0, "draft_graph")?;
         crate::decode_timing::mark(on.stream, 0, "draft_head")?;
         rollout.fetch(on.stream, shape.drafts * shape.depth + after)?;
         if engram.is_present() {

@@ -435,6 +435,7 @@ impl Ring for Cluster {
         self.together(|| {
             self.ensure_control_world();
             let count = rows.scale.len();
+            crate::decode_timing::before_wait(on)?;
             self.wait_for_rows(on, count, sent)?;
             // A fused single-row wait is inseparable from the following mix.
             if !self.waits.get() {

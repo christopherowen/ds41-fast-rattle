@@ -165,7 +165,7 @@ impl PagedDecode {
         }
 
         let rank = resident.weights().rank;
-        let trace = crate::decode_timing::Trace::begin(on.stream, world_size == 2)?;
+        let trace = crate::decode_timing::Trace::begin(on.stream, world_size == 2, 0)?;
         let captures = self.graphs.stats().2;
         let wait_l2pf = world_size > 1 && ring_wait_l2pf_enabled();
         let segments: &[(usize, usize)] = if engram_active {
@@ -273,6 +273,12 @@ impl PagedDecode {
                 crate::decode_timing::mark(on.stream, end - 1, "join")?;
                 Ok(())
             })?;
+            let label = match first {
+                0 => "segment_first",
+                1 => "segment_l1",
+                _ => "segment_l14",
+            };
+            crate::decode_timing::segment(on.stream, first, label)?;
         }
 
         let sure = work.parts.iter().all(|part| part.len() == 1);

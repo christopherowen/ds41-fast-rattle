@@ -41,6 +41,10 @@ impl Graphs {
     /// What it changes of the mover's own state has to be as before when it ends, since a graph doesn't change that.
     pub fn run(&mut self, stream: &Stream, shape: Shape, give: impl FnOnce() -> Result<()>) -> Result<()> {
         self.runs += 1;
+        if crate::decode_timing::eager(stream) {
+            self.eager += 1;
+            return give();
+        }
         if let Some(kept) = self.kept.get_mut(&shape) {
             kept.used = self.runs;
             self.replays += 1;

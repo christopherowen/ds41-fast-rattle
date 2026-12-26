@@ -127,7 +127,7 @@ impl Graphs {
         give: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         self.runs += 1;
-        if !gate.is_capturable() {
+        if !gate.is_capturable() || crate::decode_timing::eager(stream) {
             self.eager += 1;
             return give();
         }
