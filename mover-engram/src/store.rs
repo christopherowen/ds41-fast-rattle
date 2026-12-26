@@ -20,8 +20,37 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Advisory only. Separate rank processes each read a local SSD. Count concurrent
+/// prefill bank reads, never the time they spend parked waiting for router IDs.
+static BANK_READS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn idle_lookahead(ranks: u32) -> bool {
+    ranks == 2 && std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref() == Ok("idle")
+}
+
+#[must_use]
+pub struct BankRead(());
+
+impl BankRead {
+    pub fn begin() -> Self {
+        BANK_READS.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for BankRead {
+    fn drop(&mut self) {
+        BANK_READS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn defer_bulk(idle_only: bool, next: Turn) -> bool {
+    idle_only && next == Turn::Later && BANK_READS.load(Ordering::Relaxed) != 0
+}
 
 /// A token and the three before it, the nearest one first.
 pub type Four = [u32; 4];
@@ -165,6 +194,7 @@ struct State {
 /// them has such a hand-over: this one rests on `Mutex` alone.
 #[derive(Default)]
 struct Shared {
+    idle_only: bool,
     timing: bool,
     state: Mutex<State>,
     changed: Condvar,
@@ -193,7 +223,14 @@ impl Shared {
             let other = &state.layers[1 - late];
             let other_busy = other.busy || !other.passes.is_empty();
             let own = &mut state.layers[late];
-            match turn(late == 1, other_busy, own.passes.len(), own.ahead[0].len(), own.ahead[1].len()) {
+            let next = turn(late == 1, other_busy, own.passes.len(), own.ahead[0].len(), own.ahead[1].len());
+            if defer_bulk(self.idle_only, next) {
+                // A pass, draft hint or shutdown wakes us immediately. The bank
+                // thread needs no lock or notification on its critical path.
+                state = self.changed.wait_timeout(state, Duration::from_millis(1)).unwrap_or_else(PoisonError::into_inner).0;
+                continue;
+            }
+            match next {
                 Turn::Wait => state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner),
                 Turn::Pass => {
                     let Some((ticket, lists)) = own.passes.pop_front() else { continue };
@@ -360,7 +397,7 @@ impl Store {
         let tables = [table(false)?, table(true)?];
         let awake = KeepAwake::start(&tables[0].path)?;
         let timing = ranks == 2 && std::env::var("DS41_TP2_ENGRAM_TIMING").as_deref() == Ok("1");
-        let shared = Arc::new(Shared { timing, ..Shared::default() });
+        let shared = Arc::new(Shared { timing, idle_only: idle_lookahead(ranks), ..Shared::default() });
         let mut store = Self {
             me,
             ranks,
@@ -467,7 +504,9 @@ impl Store {
             return Ok(());
         }
         let fours: Arc<[Four]> = fours.into();
-        for work in &mut state.layers {
+        // L14 already has the first 13 layers to hide its prompt read.
+        let count = if self.shared.idle_only && queue == 1 { 1 } else { 2 };
+        for work in &mut state.layers[..count] {
             work.ahead[queue].push_back(Later { fours: fours.clone(), read: 0 });
             if work.ahead[queue].len() > WAITING[queue] {
                 work.ahead[queue].pop_front();
@@ -551,6 +590,10 @@ impl Store {
         let first = first.filter(|&first| 0 < first && first <= tokens);
         let first = first.ok_or_else(|| Error("the first half has no tokens, or too many".into()))?;
         let pass = Pass { tokens, first, whole: !shared };
+        if self.shared.idle_only {
+            // Demand supersedes any unissued slices for this chunk.
+            self.shared.lock().layers[0].ahead[1].retain(|job| job.fours.as_ref() != fours);
+        }
         // Validate both tables before issuing a ticket. Start L1 before building
         // L14's per-peer lists so the worker can already resolve its misses.
         let places = [self.places(false, fours)?, self.places(true, fours)?];
@@ -718,6 +761,21 @@ impl Drop for Store {
 mod tests {
     use super::*;
     use crate::rules::sent;
+
+    #[test]
+    fn only_speculative_bulk_yields_until_the_last_bank_read_finishes() {
+        let first = BankRead::begin();
+        let second = BankRead::begin();
+        assert!(!defer_bulk(false, Turn::Later));
+        for next in [Turn::Pass, Turn::Ahead, Turn::Wait] {
+            assert!(!defer_bulk(true, next));
+        }
+        assert!(defer_bulk(true, Turn::Later));
+        drop(first);
+        assert!(defer_bulk(true, Turn::Later));
+        drop(second);
+        assert!(!defer_bulk(true, Turn::Later));
+    }
 
     #[test]
     fn timing_skips_unused_paths_and_separates_worker_and_foreground_time() {

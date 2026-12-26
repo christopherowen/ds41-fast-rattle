@@ -1415,6 +1415,7 @@ impl PrefillStreamWorker {
             .spawn(move || {
                 let _ = ctx_bg.bind_to_thread();
                 let mut pf_uring = PrefillUring::try_new(&file, w_bytes);
+                let idle_only = mover_engram::store::idle_lookahead(world_size as u32);
                 let mut scratch: Vec<Vec<u8>> = (0..workers).map(|_| Vec::new()).collect();
                 while let Ok(job) = job_rx.recv() {
                     match job {
@@ -1460,11 +1461,13 @@ impl PrefillStreamWorker {
                                     let chunk_end = (done + batch).min(cold_ids.len());
                                     let chunk = &cold_ids[done..chunk_end];
                                     let mut slices = bank.aligned_slices_at_mut(done, chunk.len());
+                                    let reading = idle_only.then(mover_engram::store::BankRead::begin);
                                     let step_res = if let Some(u) = pf_uring.as_mut() {
                                         u.read_chunk_into_planes(&file, layer, chunk, &mut slices)
                                     } else {
                                         file.read_many_into_planes(layer, chunk, &mut slices, &mut scratch, true)
                                     };
+                                    drop(reading);
                                     if let Err(err) = step_res {
                                         result = Err(err);
                                         break;

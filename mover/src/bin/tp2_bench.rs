@@ -1266,7 +1266,7 @@ fn run() -> Result<()> {
         let mut slots: Vec<SlotState> = Vec::with_capacity(case_concurrency);
         let hint_engram = args.world_size == 2
             && !args.no_engram
-            && std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref() == Ok("1");
+            && matches!(std::env::var("DS41_ENGRAM_LOOKAHEAD").as_deref(), Ok("1" | "idle"));
         let t_prefill = Instant::now();
         for (slot_idx, prompt) in eval_case.prompts.into_iter().enumerate() {
         let slot_id = slot_idx as u32;
