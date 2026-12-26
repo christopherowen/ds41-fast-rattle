@@ -459,7 +459,7 @@ impl Rollout {
         check!(0 < count && count <= ROWS, "the logits of {count} guesses");
         let head_rows = self.head_rows;
         let logits = ..count * head_rows;
-        if let DraftHead::SharedG16(_) = head {
+        if let DraftHead::SharedG16(policy) = head {
             check!(count <= 64, "SharedG16 draft head supports up to 64 rows, got {count}");
             let x_u128 = stream.read(input, ..count * HIDDEN)?.of::<u128>()?;
             let codes = stream.read(&weights.packed_head.coarse, ..)?.of::<u128>()?;
@@ -499,6 +499,25 @@ impl Rollout {
                 most as u32,
                 count as u32,
             )?;
+            // Match the v0.19.0 SharedG16 proposal path up to its 56-row limit. Only the
+            // shortlisted logits are replaced. Target verification has its own head.
+            if policy.requantize_int8 && policy.can_launch(count) {
+                let refine = &kernels.head.refine_g16_int8;
+                refine.refine_g16_int8(
+                    stream,
+                    &*kernels.two([most.div_ceil(8), count], [256, 1], |shape| {
+                        refine.prepare_refine_g16_int8(shape)
+                    })?,
+                    &*x_u128,
+                    &*stream.read(&weights.head, ..)?.of::<u128>()?,
+                    &*stream.read(&self.shortlist, ..count * most)?,
+                    &mut *stream.write(&mut self.logits, logits)?,
+                    most as u32,
+                    count as u32,
+                    head_rows as u32,
+                )?;
+                return Ok(());
+            }
             let refine = &kernels.head.refine_bf16_few;
             refine.refine_bf16_few(
                 stream,

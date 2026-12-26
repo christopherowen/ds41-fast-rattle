@@ -45,6 +45,8 @@ pub enum DraftHead {
 pub struct SharedG16Policy {
     pub enabled: bool,
     pub refine_from_bf16: bool,
+    /// Reconstruct the proposal head's INT8 rows from BF16 only for shortlisted IDs.
+    pub requantize_int8: bool,
     pub max_rows: usize,
     pub vocab_local: usize,
 }
@@ -56,7 +58,7 @@ impl SharedG16Policy {
         let valid_shard = matches!(vocab_local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320);
         let default_on = matches!(world_size, 1 | 2);
         let enabled = default_on && valid_shard && !save_draft_logits;
-        Self { enabled, refine_from_bf16: enabled, max_rows: Self::MAX_ROWS, vocab_local }
+        Self { enabled, refine_from_bf16: enabled, requantize_int8: false, max_rows: Self::MAX_ROWS, vocab_local }
     }
 
     pub const fn can_launch(&self, rows: usize) -> bool {
@@ -90,9 +92,10 @@ impl DraftHead {
             std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
             Some("0" | "false" | "FALSE" | "no" | "NO")
         );
-        let policy = SharedG16Policy::for_world(world_size, local, false);
+        let mut policy = SharedG16Policy::for_world(world_size, local, false);
         if !env_off && policy.enabled {
             crate::check!(head.len() == local * HIDDEN, "wrong physical draft head width {local}");
+            policy.requantize_int8 = world_size == 2 && std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
             return Ok(Self::SharedG16(policy));
         }
         Self::with_rows(device, kernels, head, local)
@@ -154,6 +157,14 @@ impl DraftHead {
     /// Returns true if this draft head shares the target's `packed_head.coarse` + BF16 `weights.head`.
     pub fn is_shared_g16(&self) -> bool {
         matches!(self, Self::SharedG16(_))
+    }
+
+    pub(crate) fn mode_name(&self) -> &'static str {
+        match self {
+            Self::SharedG16(p) if p.requantize_int8 => "shared_g16_int8_from_bf16",
+            Self::SharedG16(_) => "shared_g16_bf16",
+            Self::Packed(_) => "packed_draft5_7b",
+        }
     }
 
     /// Persistent extra device memory footprint (bytes) allocated exclusively by this `DraftHead`.
@@ -277,6 +288,7 @@ mod tests {
         let tp4 = SharedG16Policy::for_world(4, 32_320, false);
         assert!(tp1.enabled && tp1.refine_from_bf16 && tp1.can_launch(8));
         assert!(tp2.enabled && tp2.refine_from_bf16 && tp2.can_launch(56) && !tp2.can_launch(57));
+        assert!(!tp1.requantize_int8 && !tp2.requantize_int8);
         assert!(!tp2_logits.enabled && !tp2_logits.can_launch(1));
         assert!(!tp4.enabled);
         assert_eq!(SharedG16Policy::refine_cap(8), 128);

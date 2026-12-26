@@ -453,3 +453,138 @@ impl Load<'_> {
         if self.id < 0 { [0; 4] } else { self.packed.weights(self.id as usize * 10 + tile, mask, offset) }
     }
 }
+
+#[cuda_module]
+pub mod refine_g16_int8 {
+    use super::*;
+    use crate::requant;
+
+    /// v0.19.0 G16 refinement from head.weight. Each warp owns one shortlisted token.
+    /// The shared head keeps no INT8 table, so recover the scale from exactly that BF16 row.
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (256, 1, 1), requires = (
+        x.len() == 640 * rows, head.len() == 640 * tokens, ids.len() == rows * most,
+        logits.len() == tokens * rows, most <= 8 * grid.x, rows <= grid.y,
+    ))]
+    pub fn refine_g16_int8(
+        x: &[u128],
+        head: &[u128],
+        ids: &[i32],
+        mut logits: DisjointSlice<f32, Grid>,
+        most: u32,
+        rows: u32,
+        tokens: u32,
+    ) {
+        static mut BOARD: SharedArray<u128, 512, 16> = SharedArray::UNINIT;
+        static mut OF_X: SharedArray<u128, ROW, 16> = SharedArray::UNINIT;
+        static mut SCALES: SharedArray<f32, 8> = SharedArray::UNINIT;
+        let _ = launch;
+        begin!(chained);
+        let (row, thread) = (thread::blockIdx_y() as usize, thread::threadIdx_x() as usize);
+        let (lane, warp) = (thread % 32, thread / 32);
+        let (tokens, most) = (tokens as usize, most as usize);
+        let first = thread::blockIdx_x() as usize * 8;
+        if row >= rows as usize || first >= most {
+            return;
+        }
+        let id_at = |i: usize| {
+            if first + i < most {
+                ids[row * most + first + i] as usize
+            } else {
+                tokens
+            }
+        };
+        let id = id_at(warp);
+        let mut high = 0;
+        if id < tokens {
+            let mut at = lane;
+            while at < ROW {
+                high = high.max(requant::largest(head[id * ROW + at]));
+                at += 32;
+            }
+        }
+        let scale = requant::row_scale(warp::redux_sync_max_u32(u32::MAX, high));
+        let by = requant::inverse(scale);
+        let fetch = |at: usize| {
+            if id < tokens {
+                requant::codes(head[id * ROW + at], by)
+            } else {
+                [0; 2]
+            }
+        };
+        if rows <= 8 {
+            // g16d_refine_gemv_kernel assigns each lane two adjacent groups of eight in every tile.
+            if id >= tokens {
+                return;
+            }
+            let mut sum = 0.0f32;
+            let mut at = 2 * lane;
+            while at < ROW {
+                sum += dot_8(floats(fetch(at)), x[row * ROW + at]);
+                sum += dot_8(floats(fetch(at + 1)), x[row * ROW + at + 1]);
+                at += 64;
+            }
+            each!(OFF in [16 8 4 2 1] {
+                sum += warp::shuffle_down_f32(sum, OFF as u32);
+            });
+            if lane == 0 {
+                put!(logits, row * tokens + id, sum * scale);
+            }
+            return;
+        }
+
+        // g16d_refine_tc_kernel uses ascending K16 MMA steps for wider batches.
+        // A padded token supplies zero weights and participates in every block barrier.
+        if lane == 0 {
+            unsafe { SCALES[warp] = scale };
+        }
+        let board = unsafe { Shared::new(&raw mut BOARD[0], 512) };
+        let of_x = unsafe { Shared::new(&raw mut OF_X[0], ROW) };
+        let mut at = thread;
+        while at < ROW {
+            of_x.set(at, x[row * ROW + at]);
+            at += 256;
+        }
+        let x_words = unsafe { Shared::new(of_x.start() as *mut u32, PAIRS) };
+        let words = unsafe { Shared::new(board.start() as *mut u32, 2048) };
+        let mut sums = [0.0f32; 4];
+        let mut tile = 0usize;
+        while tile < 10 {
+            let at = (tile * 32 + lane) * 2;
+            let [a, b] = fetch(at);
+            let [c, d] = fetch(at + 1);
+            let [low, high] = of_i8([a, b, c, d]);
+            board.set(lane * 16 + warp, low);
+            board.set(lane * 16 + 8 + warp, high);
+            thread::sync_threads();
+            if warp == 0 {
+                let mut step = 0usize;
+                while step < 32 {
+                    let at = (tile * 32 + step) * 8 + lane % 4;
+                    let a = if lane < 4 {
+                        [x_words.get(at), 0, x_words.get(at + 4), 0]
+                    } else {
+                        [0; 4]
+                    };
+                    let b = [words.get(step * 64 + lane), words.get(step * 64 + 32 + lane)];
+                    sums = unsafe { wmma::mma_m16n8k16_f32_bf16(sums, a, b) };
+                    step += 1;
+                }
+            }
+            thread::sync_threads();
+            tile += 1;
+        }
+        if thread < 4 {
+            each!(E in [0 1] {
+                let i = 2 * thread + E;
+                let id = id_at(i);
+                if id < tokens {
+                    let scale = unsafe { SCALES[i] };
+                    put!(logits, row * tokens + id, sums[E] * scale);
+                }
+            });
+        }
+    }
+}

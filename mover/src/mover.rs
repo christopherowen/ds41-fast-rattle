@@ -285,7 +285,7 @@ impl PagedLoaded {
             let dh = DraftHead::for_world(&device, &kernels, &resident.weights().head, head_rows, world_size as usize)?;
             eprintln!(
                 "[tp{world_size}_drafter r{rank}] DraftHead mode={} extra_mib={:.1}",
-                if dh.is_shared_g16() { "shared_g16_bf16" } else { "packed_draft5_7b" },
+                dh.mode_name(),
                 dh.memory_bytes() as f64 / (1024.0 * 1024.0)
             );
             let dr = Drafter::new(&device, on, resident.weights())?;

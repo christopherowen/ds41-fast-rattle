@@ -74,6 +74,11 @@ impl StepControl {
             // collective. A policy mismatch could strand one in Order::Draft.
             let strict_copy = std::env::var("DS41_TP2_C1_STRICT_COPY").as_deref() == Ok("1");
             let exact_sam = std::env::var("DS41_TP2_C1_EXACT_SAM").as_deref() == Ok("1");
+            let g16_int8 = std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
+            let shared_g16 = !matches!(
+                std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
+                Some("0" | "false" | "FALSE" | "no" | "NO")
+            );
             let replay = args
                 .speedbench_replay
                 .map_or(u32::MAX, |index| index as u32);
@@ -83,6 +88,8 @@ impl StepControl {
                 u32::from(exact_sam),
                 u32::from(priced_tail),
                 u32::from(neural_depth),
+                u32::from(shared_g16),
+                u32::from(g16_int8),
                 replay,
                 args.spec_k,
                 args.spec_mode as u32,
@@ -95,8 +102,9 @@ impl StepControl {
             let all = ctrl.allgather_words(rank, world, &setting)?;
             check!(
                 all.iter().all(|s| *s == setting),
-                "match TP2 control, copy and depth policies, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
+                "match TP2 control, copy and depth policies, G16 head, replay index, K, mode, fixed K, corpus/chain disables, tree and early-stop disable across ranks: {all:?}"
             );
+            check!(!g16_int8 || shared_g16, "DS41_TP2_DSPARK_G16_INT8 needs the shared G16 draft head");
             eprintln!(
                 "TP2_STEP_CONFIG rank={rank} roce={roce} strict_copy={strict_copy} exact_sam={exact_sam} priced_tail={priced_tail} neural_depth={neural_depth} chain={} tree={} replay={:?}",
                 !args.no_sam_chain, args.c1_tree, args.speedbench_replay

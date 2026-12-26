@@ -17,6 +17,7 @@ pub mod likely;
 pub mod nibble;
 pub mod older;
 pub mod packed;
+mod requant;
 pub mod tap;
 pub mod verdict;
 
@@ -49,6 +50,7 @@ ds41_common::programs! {
     refine_few = drafted::refine_few,
     refine_many = drafted::refine_many,
     refine_bf16_few = drafted::refine_bf16_few,
+    refine_g16_int8 = drafted::refine_g16_int8,
     seed_rows = exact::seed_rows,
     join_bounds_16 = exact::join_bounds_16,
     join_bounds_64 = exact::join_bounds_64,
