@@ -158,6 +158,21 @@ impl PrefillRoutes {
         self.release();
     }
 
+    /// Of the reads already issued before the exact mask, how many were useful?
+    /// Only for diagnostics. The mask never changes after publication.
+    pub fn useful(&self, issued: &[u32]) -> Option<usize> {
+        let mask = self.exact.get()?;
+        Some(
+            issued
+                .iter()
+                .filter(|&&eid| {
+                    let e = eid as usize;
+                    e < EXPERTS && mask[e / 64] & (1 << (e % 64)) != 0
+                })
+                .count(),
+        )
+    }
+
     /// Returns None until the routes arrive. Once applied, no further compaction is necessary.
     pub fn prune(&self, cold: &mut Vec<u32>, done: usize) -> Option<usize> {
         let mask = self.exact.get()?;
@@ -178,6 +193,17 @@ impl PrefillRoutes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_issued_routes_present_in_the_final_mask_count_as_useful() {
+        let routes = PrefillRoutes::default();
+        let issued = [0, 63, 64, 128, 383];
+        assert_eq!(routes.useful(&issued), None);
+        routes.publish(&[63, 128, 383]);
+        assert_eq!(routes.useful(&issued[..3]), Some(1));
+        assert_eq!(routes.useful(&issued), Some(3));
+        assert_eq!(routes.useful(&[]), Some(0));
+    }
 
     #[test]
     fn ced_router_never_samples_trimmed_prefix_rows() {

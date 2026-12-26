@@ -1157,6 +1157,8 @@ struct PrefillReady {
     result: Result<()>,
     pruned: usize,
     nvme_us: u64,
+    parked_us: u64,
+    before_exact: usize,
 }
 
 /// Enable double-buffered `PrefillStreamBank` ping-pong (`DS41_PREFILL_DOUBLE_BANK`, auto-enabled
@@ -1371,6 +1373,7 @@ struct PrefillStreamWorker {
     spare_bank: Option<PrefillStreamBank>,
     in_flight_layer: Option<usize>,
     prune_enabled: bool,
+    trace_rank: Option<usize>,
     guess: Option<PrefillGuess>,
     routes: Option<Arc<PrefillRoutes>>,
     pruned: usize,
@@ -1426,6 +1429,7 @@ impl PrefillStreamWorker {
                             mut routes,
                         } => {
                             let mut pruned = 0;
+                            let mut before_exact = None;
                             let t0 = Instant::now();
                             let mut parked = Duration::ZERO;
                             let mut done = 0usize;
@@ -1444,6 +1448,7 @@ impl PrefillStreamWorker {
                                     // Recheck routing between uring submissions. Never move a slot
                                     // that has already been filled or cancel a routed read.
                                     if let Some(skipped) = routes.as_ref().and_then(|r| r.prune(&mut cold_ids, done)) {
+                                        before_exact = Some(done);
                                         pruned = skipped;
                                         routes = None;
                                         if done == cold_ids.len() {
@@ -1483,6 +1488,8 @@ impl PrefillStreamWorker {
                                     result,
                                     pruned,
                                     nvme_us,
+                                    parked_us: parked.as_micros() as u64,
+                                    before_exact: before_exact.unwrap_or(done),
                                 })
                                 .is_err()
                             {
@@ -1504,6 +1511,8 @@ impl PrefillStreamWorker {
             spare_bank: None,
             in_flight_layer: None,
             prune_enabled,
+            trace_rank: (world_size == 2 && std::env::var("DS41_TP2_PREFILL_TIMING").as_deref() == Ok("layers"))
+                .then_some(rank),
             guess,
             routes: None,
             pruned: 0,
@@ -1665,6 +1674,35 @@ impl PrefillStreamWorker {
         Ok(())
     }
 
+    /// Report SSD service separately from time parked for the exact router and
+    /// main-thread wait. The latter overlaps GPU work during a hot-first launch.
+    fn trace_bank(&self, ready: &PrefillReady, wait_us: u64) {
+        let Some(rank) = self.trace_rank else { return };
+        let read = ready.cold_ids.len();
+        let mut before = ready.before_exact;
+        let useful = if let Some(routes) = &self.routes {
+            routes.useful(&ready.cold_ids[..before])
+        } else if ready.layer >= self.plan.len() {
+            // A routed-only job has an exact list at submission.
+            before = 0;
+            Some(0)
+        } else {
+            // Pruning disabled. There is no exact mask to compare against.
+            None
+        };
+        let unused = useful.map_or(-1, |n| (before - n) as i64);
+        eprintln!(
+            "TP2_PREFILL_BANK rank={rank} layer={} read={read} before_exact={before} unused={unused} \
+             pruned={} ssd_us={} parked_us={} wait_us={wait_us} bytes={} vmm={}",
+            ready.layer,
+            ready.pruned,
+            ready.nvme_us,
+            ready.parked_us,
+            read * 3 * self.w_bytes,
+            ready.bank.is_vmm()
+        );
+    }
+
     /// Consume the routed bank. Short passes without route pruning can cancel speculation
     /// and repair the missing IDs on demand. A spare bank starts the next layer immediately.
     fn take_layer(&mut self, layer: usize, cancel_spec: bool) -> Result<Option<(Vec<u32>, PrefillStreamBank, u64, u64)>> {
@@ -1684,6 +1722,7 @@ impl PrefillStreamWorker {
             let wait_us = t_wait.elapsed().as_micros() as u64;
             self.in_flight_layer = None;
             if ready.layer == layer {
+                self.trace_bank(&ready, wait_us);
                 self.pruned += ready.pruned;
                 if let Err(err) = ready.result {
                     self.bank = Some(ready.bank);
@@ -1708,7 +1747,11 @@ impl PrefillStreamWorker {
         {
             self.cancel_read();
             if resume_after_hit(tp2_prefill, self.staging_seen, layer) {
+                let started = self.trace_rank.map(|_| Instant::now());
                 if let Ok(ready) = self.rx.recv() {
+                    if let Some(started) = started {
+                        self.trace_bank(&ready, started.elapsed().as_micros() as u64);
+                    }
                     self.in_flight_layer = None;
                     self.pruned += ready.pruned;
                     self.kick_from(layer + 1, ready.bank);
