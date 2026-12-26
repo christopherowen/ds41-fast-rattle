@@ -83,6 +83,9 @@ pub struct Layer {
     own: u64,
     disk: Disk,
     buffer: Arc<dyn Memory>,
+    // Only populated for DS41_ENGRAM_LANES=wide. Entry zero aliases
+    // buffer, which remains the only destination for small reads.
+    rooms: Vec<Arc<dyn Memory>>,
     cache: Cache,
     /// The bytes of the cache's slots.
     kept: Vec<u8>,
@@ -161,6 +164,20 @@ fn lane_range(index: usize, count: usize) -> std::ops::Range<usize> {
     index * width..(index + 1) * width
 }
 
+fn open_wide(
+    path: &std::path::Path,
+    first: &Arc<dyn Memory>,
+) -> Result<(Readers, Vec<Arc<dyn Memory>>)> {
+    let mut rooms = Vec::with_capacity(READERS);
+    rooms.push(Arc::clone(first));
+    for _ in 1..READERS {
+        rooms.push(Arc::new(Pages::new(BUFFER, 0)?));
+    }
+    let readers = Readers::open_separate(path, rooms.as_slice().try_into().expect("one room per reader"))?;
+    rooms.truncate(readers.count());
+    Ok((readers, rooms))
+}
+
 /// Only this reader accesses the pages in its lane until all the readers have joined.
 fn read_lane(
     reader: &mut Reader,
@@ -231,11 +248,28 @@ impl Layer {
         foreground: bool,
     ) -> Result<Self> {
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0)?);
+        let mut rooms = Vec::new();
         let mut disk = if several {
             let cpus = std::env::var("DS41_ENGRAM_READER_CPUS").ok().and_then(|s| helper_cpus(&s));
-            let lanes = std::env::var("DS41_ENGRAM_LANES").as_deref() == Ok("1");
-            let mode = if lanes { Parallel::Lanes } else { Parallel::Slabs };
-            Disk::Several(Readers::open(&table.path, &buffer)?, cpus, mode)
+            let policy = std::env::var("DS41_ENGRAM_LANES");
+            let mode = if matches!(policy.as_deref(), Ok("1" | "wide")) {
+                Parallel::Lanes
+            } else {
+                Parallel::Slabs
+            };
+            let readers = if policy.as_deref() == Ok("wide") {
+                let (readers, separate) = open_wide(&table.path, &buffer)?;
+                rooms = separate;
+                eprintln!(
+                    "TP2_ENGRAM_LANES rank={me} readers={} fixed={} bytes_per_lane={BUFFER}",
+                    readers.count(),
+                    readers.all().iter().filter(|r| r.registered()).count(),
+                );
+                readers
+            } else {
+                Readers::open(&table.path, &buffer)?
+            };
+            Disk::Several(readers, cpus, mode)
         } else if foreground {
             // Same 16 MiB slab, ordinary synchronous slab boundaries. No L1
             // lane or L1 helper setting applies to this L14 worker.
@@ -267,7 +301,7 @@ impl Layer {
         check!(first.is_direct(), "{}: the file system can't read around its cache (O_DIRECT)", table.path.display());
         check!(first.is_quick(), "{}: the system has no io_uring to read this with", table.path.display());
         let cache = Cache::new(0).ok_or_else(|| Error("no memory".into()))?;
-        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, cache, kept: Vec::new() })
+        Ok(Self { own: held(&table.pieces, me), table, disk, buffer, rooms, cache, kept: Vec::new() })
     }
 
     /// From now on `room` rows stay in memory: `init_hot_cache`.
@@ -369,6 +403,7 @@ impl Layer {
             targets.sort_unstable_by_key(|&(offset, _)| offset);
             let mut jobs = partition(&mut targets, readers.count());
             let count = jobs.len();
+            check!(self.rooms.is_empty() || self.rooms.len() >= count, "missing Engram reader slab");
             let setup = |i: usize| {
                 if let Some(cpus) = *cpus {
                     let _ = mover_ring::cpu::stay_on(cpus[i]);
@@ -376,7 +411,13 @@ impl Layer {
             };
             readers
                 .run_lanes(&mut jobs, setup, beat, |i, reader, job, beat| {
-                    read_lane(reader, &self.buffer, lane_range(i, count), job, beat)
+                    // Retry uses the same disjoint destination even on the
+                    // primary reader. Its registration is selected by Arc identity.
+                    if self.rooms.is_empty() {
+                        read_lane(reader, &self.buffer, lane_range(i, count), job, beat)
+                    } else {
+                        read_lane(reader, &self.rooms[i], 0..BUFFER, job, beat)
+                    }
                 })
                 .during(self.table.path.display())?;
         } else {
@@ -549,6 +590,7 @@ pub(crate) fn test_layer(name: &str, room: usize) -> Layer {
         own: 30,
         disk,
         buffer,
+        rooms: Vec::new(),
         cache: Cache::new(0).unwrap(),
         kept: Vec::new(),
     };
@@ -751,13 +793,14 @@ mod tests {
         drop(file);
         let buffer: Arc<dyn Memory> = Arc::new(Pages::new(BUFFER, 0).unwrap());
         let readers = Readers::open(&path, &buffer).unwrap();
+        let (wide, rooms) = open_wide(&path, &buffer).unwrap();
         let single = Reader::open(&path, &buffer).unwrap();
         std::fs::remove_file(&path).unwrap(); // The readers hold open descriptors.
         assert_eq!(readers.count(), READERS);
         let own = pages as u64 * 15;
         let table = Arc::new(Table { path, start: PAGE, pieces: Vec::new(), mark: [0; 32] });
         let disk = Disk::Several(readers, None, Parallel::Slabs);
-        let mut layer = Layer { table, own, disk, buffer, cache: Cache::new(0).unwrap(), kept: Vec::new() };
+        let mut layer = Layer { table, own, disk, buffer, rooms: Vec::new(), cache: Cache::new(0).unwrap(), kept: Vec::new() };
         let mut lists = Lists::default();
         for page in (0..pages as u64).rev() {
             // First and last rows in each page, plus a duplicate going to another rank.
@@ -814,6 +857,27 @@ mod tests {
                 assert!(out == expected, "lane bytes changed at cache size {room}, pass {repeat}");
             }
         }
+        assert_eq!(rooms.len(), READERS);
+        assert!(Arc::ptr_eq(&rooms[0], &layer.buffer));
+        for (i, room) in rooms.iter().enumerate() {
+            assert_eq!(room.len(), BUFFER);
+            assert!(rooms[..i].iter().all(|r| !Arc::ptr_eq(room, r)));
+        }
+        layer.disk = Disk::Several(wide, None, Parallel::Lanes);
+        layer.rooms = rooms;
+        layer.keep(pages * 2).unwrap();
+        for misses in [2 * pages, 0] {
+            out.iter_mut().for_each(|entries| entries.fill(0xAA));
+            assert_eq!(layer.fetch_counted(&lists, &mut out, || ()).unwrap(), (3 * pages, misses));
+            assert!(out == expected, "separate lanes changed bytes");
+        }
+        // Small requests still use the primary slab, even with wide lanes.
+        layer.keep(0).unwrap();
+        let mut small = Lists::default();
+        small[0] = lists[0][..2].to_vec();
+        assert_eq!(layer.fetch_counted(&small, &mut out, || ()).unwrap(), (2, 2));
+        assert_eq!(out[0], expected[0][..2 * ENTRY]);
+        layer.rooms.clear();
         // L14 uses one reader. Count physical coalesced runs, including
         // multiple rows per page, instead of counting the requested IDs.
         layer.disk = Disk::One(Box::new(single));

@@ -48,6 +48,30 @@ distinct missing rows in each job before page coalescing. It does not count phys
 with peers. Both exclude subsequent GPU copies and kernels. `worker_ms` measures background cache lookup and fill,
 including disk reads and, for read-ahead, row discovery. Worker time overlaps foreground work.
 
+### Isolating prompt reads
+
+The standalone probe exercises one rank and one layer on a local Linux host. It expects a pack directory and
+a text manifest with one `label|id,id,...` per line. It uses paired sequence-parallel row order, a fresh
+150 MiB software cache per case and no GPU, expert traffic or peer exchange.
+
+```sh
+cargo build --release --locked --manifest-path mover-engram/Cargo.toml --bin tp2_engram_probe
+probe=mover-engram/target/release/tp2_engram_probe
+"$probe" "$PACK" 1 1 prose.ids single
+"$probe" "$PACK" 1 1 prose.ids parallel
+DS41_ENGRAM_READER_CPUS="$CPUS" DS41_ENGRAM_LANES=1 "$probe" "$PACK" 1 1 prose.ids parallel
+DS41_ENGRAM_READER_CPUS="$CPUS" DS41_ENGRAM_LANES=wide "$probe" "$PACK" 1 1 prose.ids parallel
+```
+
+Set `CPUS` to three distinct available helper CPUs outside the worker's CPU (7 for L1, 8 for L14).
+Compare output digests, misses, submitted pieces, registration and elapsed time within each rank/layer.
+Repeat for layer 14. Parallel mode applies the L1 policy to either file. The live L14 foreground policy
+only uses its helper CPUs (`DS41_TP2_ENGRAM_FOREGROUND_CPUS`) once the consumer reaches the ticket.
+
+The default shares a 16 MiB buffer, joining helpers on each slab. With `DS41_ENGRAM_LANES=1` one team
+processes all large L1 misses in disjoint portions of that buffer. `wide` gives each active reader its
+own 16 MiB buffer, up to 48 MiB extra per rank. Small reads still use only the primary buffer.
+
 ## What stops the start
 
 With these the answer to `Load` is `Failed`, and the message has the file's path. ds41-fast checks the first three too:

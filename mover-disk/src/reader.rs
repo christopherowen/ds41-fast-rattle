@@ -689,6 +689,14 @@ impl Readers {
         Ok(Self { readers })
     }
 
+    /// As `open`, with one registration per worker. The caller keeps the
+    /// rooms in this order, even for readers using unregistered I/O.
+    pub fn open_separate(path: &Path, rooms: &[Arc<dyn Memory>; READERS]) -> Result<Self> {
+        let mut readers = vec![Reader::open(path, &rooms[0])?];
+        readers.extend(rooms[1..].iter().map_while(|room| Reader::open(path, room).ok()));
+        Ok(Self { readers })
+    }
+
     /// How many parts `read` takes at most.
     pub fn count(&self) -> usize {
         self.readers.len()
