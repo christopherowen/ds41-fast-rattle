@@ -6,10 +6,10 @@ from Rattle.http.types use Reader, Why
 from Rattle.intake.types use Draft
 from Rattle.respond.types use Stored
 from Rattle.seat.specs.Line use Flow, is_empty, is_stuck
-from Rattle.seat.specs.Said use go_on, late, refused
+from Rattle.seat.specs.Said use go_on
 from Rattle.seat.specs.Step use
-    Place, asked, came, comment_for, drafted, entered, looked, made, news, requested, say, started, ticked, too_late,
-    number_in, took_some
+    Place, asked, came, comment_for, drafted, entered, late_by, looked, made, news, number_in, refused_by, requested,
+    say, started, ticked, too_late, took_some
 from Rattle.seat.types use Asks, Done, Event, Limits, Looks, Open, Reads, Runs, Stage, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb
@@ -79,11 +79,11 @@ real (Real bytes ∷ rest) = bytes ++ real rest
 
 abbrev pub told_reader : Reader → (told : Bool) → List Piece
 told_reader reader told = cond (is_over reader.stage)
-  (elim (finished reader) [ Ok _ ↦ [] | Err why ↦ [ Real (refused why) ] ])
+  (elim (finished reader) [ Ok _ ↦ [] | Err why ↦ [ Real (refused_by reader why) ] ])
   (cond (not told && waits reader) [ Aside go_on ] [])
 
 abbrev pub told_overdue : Stage → List Piece
-told_overdue (Reads _ _) = [ Real late ]
+told_overdue (Reads reader _) = [ Real (late_by reader) ]
 told_overdue (Runs _ work) = [ Real (too_late work) ]
 told_overdue _ = []
 
@@ -261,8 +261,8 @@ in_steps (step ∷ steps) last done cached when =
 -- All that a client can get. The engine's answer is the one to the request that was asked, and nothing is left out.
 pub data Answer (vocabulary : Vocabulary) (events : List Moment) : (out : List ℕ) → Type 0 where
   silent : Answer vocabulary events []
-  refuses : (why : Why) → Answer vocabulary events (refused why)
-  hurries : Answer vocabulary events late
+  refuses : (reader : Reader) (why : Why) → Answer vocabulary events (refused_by reader why)
+  hurries : (reader : Reader) → Answer vocabulary events (late_by reader)
   says : (before after : List Moment) (answer : List ℕ) (now : ℕ) → events ≡ before ++ Say answer now ∷ after
       → Answer vocabulary events answer
   speaks : (before between after : List Moment) (work : Work) (id now heard : ℕ) (is_late : Bool)

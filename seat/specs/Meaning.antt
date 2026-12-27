@@ -13,9 +13,10 @@ from Rattle.seat.specs.Play use
     Answer, Ask, Aside, Batch, Came, Enter, Look, Moment, News, Piece, Pictures, Real, Request, Say, Tick, Took,
     and_then, answer_for, has_same, hurries, in_steps, is_calm, is_entry, late_for, news_in, number_after, play, real,
     refuses, saying, says, silent, speaks, step, storing, then_on
-from Rattle.seat.specs.Said use go_on, late, refused
+from Rattle.seat.specs.Said use go_on
 from Rattle.seat.specs.Step use
-    Place, add, answered, comment_for, end, entered, fresh, made, number_in, started, time_for, too_late
+    Place, add, answered, comment_for, end, entered, fresh, late_by, made, number_in, refused_by, started, time_for,
+    too_late
 from Rattle.seat.types use
     Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Length, Limits, Looks, Open, Reads, Response, Runs, Stage,
     Stop, Whole, Work
@@ -182,8 +183,8 @@ More vocabulary event rest told = Answer vocabulary rest told → Answer vocabul
 
 more : (vocabulary : Vocabulary) (event : Moment) (rest : List Moment) (told : List ℕ) → More vocabulary event rest told
 more _ _ _ _ silent = silent
-more _ _ _ _ (refuses why) = refuses why
-more _ _ _ _ hurries = hurries
+more _ _ _ _ (refuses reader why) = refuses reader why
+more _ _ _ _ (hurries reader) = hurries reader
 more _ event _ _ (says before after answer now is) = says (event ∷ before) after answer now (ap (event ∷◌) is)
 more _ event _ _ (speaks before between after work id now heard is_late is) =
     speaks (event ∷ before) between after work id now heard is_late (ap (event ∷◌) is)
@@ -295,7 +296,7 @@ read-word vocabulary limits rest early reader told bytes now line until =
     whole over (Ok request) is = more vocabulary (Came bytes now) rest _
         (subst (λ out. Answer vocabulary rest out) (grind only (over, is)) (early (Whole request) line until tt))
     whole over (Err why) is = subst (λ out. Answer vocabulary (Came bytes now ∷ rest) out)
-        (grind only (over, is, last-word vocabulary limits line (refused why) None now rest)) (refuses why)
+        (grind only (over, is, last-word vocabulary limits line (refused_by next why) None now rest)) (refuses next why)
 
 early-tick : (vocabulary : Vocabulary) (limits : Limits) (rest : List Moment) → EarlyRight vocabulary limits rest
     → (now : ℕ) (stage : Stage) (line : Flow) (until : ℕ) → IsEarly stage
@@ -322,7 +323,7 @@ early-tick vocabulary limits rest early now stage line until is = elim (true_or_
     by : is_stuck now line ≡ false → leb until now ≡ true → (stage : Stage) → IsEarly stage
         → Answer vocabulary (Tick now ∷ rest) (out vocabulary limits (at stage line until) (Tick now ∷ rest))
     by goes over (Reads reader told) _ = subst (λ out. Answer vocabulary (Tick now ∷ rest) out)
-        (grind only (goes, over, last-word vocabulary limits line late None now rest)) hurries
+        (grind only (goes, over, last-word vocabulary limits line (late_by reader) None now rest)) (hurries reader)
     by goes over (Whole request) _ = more vocabulary (Tick now) rest _
         (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early (Whole request) line until tt))
     by goes over Open _ = more vocabulary (Tick now) rest _
