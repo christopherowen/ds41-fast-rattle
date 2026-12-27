@@ -17,6 +17,7 @@ from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Lined use lines-same
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
 from Rattle.drive.crate.proofs.Split use turn-ends
@@ -24,6 +25,7 @@ from Rattle.drive.crate.proofs.Taking use none-held
 from Rattle.drive.crate.proofs.Waits use waits-same
 from Rattle.drive.specs.Branches use join_of, winner_of
 from Rattle.drive.specs.Fitting use Lands, Still_begun
+from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
@@ -337,6 +339,14 @@ lands-settled {old} {new} {run} {flight} {inner} {stage = stage} same (orders, a
     subst (Settled (Matches new.pasts inner) stage) (sym (added ∙ ap (◌++ orders) none_wait))
       (turn-lands lands begun (subst (λ forks. All_ran old.pasts run flight forks stage) (sym same) ran))
 
+-- Nobody gets a slot in a turn.
+pub lands-lined : {old new : Books} {run : Running} {inner : Loop} {given : List (List (Option ℕ))} {forks : List Fork}
+    {forked : List (List (Option ℕ))} → (orders : List Order) × (new.orders ≡ old.orders ++ orders)
+      × Lands old.pasts new.pasts (engine_in run) inner.engine (parts_in run) given forks forked orders
+    → Still_begun run.step.begun inner → new.lines ≡ old.lines → Has_lines old.lines (engine_in run) → Has_lines new.lines inner.engine
+lands-lined {old} {new} {run} {inner} (_, _, lands) begun same =
+    lines-same old.lines new.lines {before = engine_in run} {after = inner.engine} same (was-there {run = run} lands begun)
+
 pub end-invariant_of-result-2 : goal.end-invariant_of-result-2-goal
 end-invariant_of-result-2 it =
     let (none_held, none_wait, ran) = it.requires.steps in
@@ -350,4 +360,6 @@ end-invariant_of-result-2 it =
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
       memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;
       taken = (none-held none_held, tt);
+      lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)
+          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is) it.requires.lined;
     }

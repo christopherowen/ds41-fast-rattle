@@ -723,3 +723,28 @@ stage.may_follow(*before, 0),
     let (stage, shown) = (stage.give(&order).unwrap(), shown.give(&order, length).unwrap());
 =>
     let shown = shown.give(&order, length).unwrap();
+----
+        if let Some(_) = slot_of(engine, line.id) {
+=>
+        if let None = slot_of(engine, line.id) {
+----
+            lines.push(Line { id, sample, salt, cached });
+=>
+            lines.push(Line { id: salt, sample, salt, cached });
+----
+            lines[at].cached = cached;
+=>
+            lines[at].id = cached as u64;
+----
+            if job.id == id {
+                return Some(slot);
+=>
+            if job.id != id {
+                return Some(slot);
+----
+            let mut lines = kept(self.lines.as_slice(), stepper.engine());
+=>
+            let mut lines = Vec::new();
+            if self.ran {
+                lines = kept(self.lines.as_slice(), stepper.engine());
+            }

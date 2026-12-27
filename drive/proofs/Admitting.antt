@@ -19,11 +19,13 @@ from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts, Way
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.drive.crate.proofs.Backed use backed-begun
-from Rattle.drive.crate.proofs.Between use nothing-said
+from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
 from Rattle.drive.crate.proofs.Known use begun, known-begun
+from Rattle.drive.crate.proofs.Lined use line-begins
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines
 from Rattle.drive.specs.Matches use Matches, Says
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
 from Rattle.forms.specs use Limits, all_masks, session_of
@@ -50,7 +52,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -70,7 +72,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
       same-then it.args.self.old was_books now_books slabs
         (it.begins-begun.result.orders, it.append-2.ensures.elements, it.begins-begun.ensures.plain, refl,
           ap (λ (inner : Loop). mapped_in inner.engine) same
-            ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing))
+            ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing),
+      λ has. subst (λ (inner : Loop). Has_lines it.borrow-push-2.new inner.engine) (sym same) (gets_line (lines has)))
   where
     old : Books
     old = it.args.self.old
@@ -161,6 +164,21 @@ books-impl-Books-admit-loop-self-preserved-2 it =
           ∙ ap all_starts (it.as_slice-4.ensures.value ∙ sym same_ways))
         (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is)
 
+    -- Whoever has a slot keeps its line, and the new one gets one.
+    gets_line : Keeps_lines it.loop-self.self-lines it.borrow-push-2.new before.engine after.engine
+    gets_line =
+        let engine = it.engine-3.ensures.value in
+        let sizes = it.engine-3.range-invariant.sane.size in
+        subst (λ lines. Keeps_lines it.loop-self.self-lines lines before.engine after.engine) (sym it.push-2.ensures.value)
+          (line-begins {slot = got.slot} {before = before.engine} {after = after.engine} {one = job} it.loop-self.self-lines it.kept-lines.result
+            _ refl (it.submit_text-got.ensures.there got it.in-Some-submit_text.is)
+            (λ other one differs is.
+              (begun {before = before.engine} {after = after.engine} submitted it.submit_text-got.ensures.running other one differs is).0)
+            (λ other one is.
+              let there : job_of other it.engine-3.result.now ≡ Some one = ap (job_of other) engine ∙ is in
+              subst (λ lines. Has_line lines one.id → Has_line it.kept-lines.result one.id) it.as_slice-6.ensures.value
+                (it.kept-lines.ensures.value other one (omega only (job-below it.engine-3.result.now.jobs other there, sizes)) there)))
+
     given : Says was_books now_books before it.match-hold.stepper.inner
     given =
         ( it.begins-begun.result.orders, it.append-2.ensures.elements, λ world matches.
@@ -191,7 +209,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =

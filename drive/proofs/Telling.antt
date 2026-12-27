@@ -93,7 +93,7 @@ tell-invariant_of-result it =
     let next = it.unwrap.result in
     let given = sym it.give.ensures.value ∙ it.unwrap.ensures.value in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.drive-invariant.more;
+      size = grind_qf; knows = grind_qf; lined = it.ranges.drive-invariant.lined; tried = grind_qf; more = it.ranges.drive-invariant.more;
       steps = subst (λ sent. Steps drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
           (steps-out drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given);
       memory = subst (λ sent. Slabs_so drive.doing sent next none drive.books) (sym it.awaited.ensures.value)

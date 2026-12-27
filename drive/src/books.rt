@@ -30,7 +30,9 @@ ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Follows use Follows };
+ghost { from Rattle.drive.specs.Lines use Has_line, Keeps_lines };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
+ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
@@ -240,6 +242,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures steps { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures mapping { self.new.mapping ≡ self.old.mapping }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         if self.next_id == 18446744073709551615 || !self.could_run(&request) {
             return None;
@@ -274,6 +277,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, stage, shown, id, End::Cancelled);
@@ -314,6 +318,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
         while slot < count {
@@ -344,6 +349,7 @@ impl Books {
         ensures says { (self.new.orders ≡ self.old.orders ++ [ Order.Map slabs ]) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         self.mapping = copy(slabs.as_slice());
         self.orders.push(Order::Map { slabs });
@@ -361,6 +367,7 @@ impl Books {
         }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         let backing = stepper.engine().memory().backing();
         self.pages = number(backing.away.len());
@@ -384,6 +391,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         for &slab in self.mapping.as_slice() {
             stepper.add_slab(slab);
@@ -399,6 +407,7 @@ impl Books {
         ensures says { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         let mut slabs = Vec::new();
         slabs.append(&mut self.mapping);
@@ -434,6 +443,7 @@ impl Books {
                 × Loses self.old.others.copies gone stepper.old.inner.engine stepper.new.inner.engine
                 × Few gone stepper.old.inner.engine.memory.slots.pool.free
         }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         if let Some(_) = stepper.part() {
             return;
@@ -554,6 +564,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         let mut at = 0;
         while at < self.waiting.len() {
@@ -627,6 +638,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         let bad = self.pasts.spoiled(stepper.engine());
         for &slot in bad.as_slice() {
@@ -654,6 +666,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         let Some(job) = stepper.engine().job(slot) else {
             return;
@@ -699,6 +712,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];
@@ -794,6 +808,7 @@ impl Books {
         }
         ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
         ensures others { self.new.others ≡ self.old.others }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         if self.waiting.len() == 0 {
             return;
@@ -833,6 +848,7 @@ impl Books {
         }
         ensures takes { (order : _) → result ≡ Some order → Taken order stage.now × Shows order stage.now shown.now }
         ensures others { self.new.others ≡ self.old.others }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         if self.guessed {
             return None;
@@ -889,6 +905,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
     {
         if has_idle(stepper.engine()) || !self.has_side(stepper.engine(), stage, shown) {
             return;
@@ -1057,6 +1074,7 @@ impl Books {
                     (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) stage
                   ≡ Some sent.1)
         }
+        ensures lines { (sent : _) → result ≡ Some sent → sent.0.lines ≡ self.lines }
     {
         let mut books = self;
         if !books.album.are_whole(&shown, parts, which) {
@@ -1099,6 +1117,7 @@ impl Books {
             (engine : _) (world : World) → Fits self.old.pasts engine world → Fits self.new.pasts engine world
         }
         ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -1131,6 +1150,7 @@ impl Books {
                 × Heard self.old.forms.vocabulary.words self.old.forms.vocabulary.end (sessions_in self.old.forms.all)
                     (sessions_in self.new.forms.all) answers.now news
         }
+        ensures lines { self.new.lines ≡ self.old.lines }
     {
         let [answer, answers @ ..] = answers else { return parts.len() == 0 };
         let [part, parts @ ..] = parts else { return false };
@@ -1217,6 +1237,7 @@ impl Books {
                   forks.now forked.now orders
         }
         ensures begun { (it : _) → result ≡ Some it → Still_begun run.step.begun it.inner }
+        ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());
@@ -1330,7 +1351,9 @@ fn origin(ways: &[Way], choice: usize) -> Option<Origin>
 
 /// Notes that for a request that has begun anew.
 #[total]
-fn note(lines: &mut Vec<Line>, id: u64, cached: u32) {
+fn note(lines: &mut Vec<Line>, id: u64, cached: u32)
+    ensures { (one : ℕ) → Has_line lines.old one → Has_line lines.new one }
+{
     let mut at = 0;
     while at < lines.len() {
         if lines[at].id == id {
@@ -1374,7 +1397,9 @@ fn is_end(end: Option<End>) -> bool {
 
 /// The slot that has this request.
 #[total]
-fn slot_of(engine: &Engine, id: u64) -> Option<u32> {
+fn slot_of(engine: &Engine, id: u64) -> Option<u32>
+    ensures none { result ≡ None → (slot : ℕ) (job : _) → slot < engine.now.memory.count → job_of slot engine.now ≡ Some job → job.id ≢ id }
+{
     let mut slot = 0;
     while slot < engine.memory().count() {
         if let Some(job) = engine.job(slot) {
@@ -1403,7 +1428,12 @@ pub fn load_of(engine: &Engine) -> (u32, u32) {
 
 /// Those whose requests have a slot.
 #[total]
-fn kept(lines: &[Line], engine: &Engine) -> Vec<Line> {
+fn kept(lines: &[Line], engine: &Engine) -> Vec<Line>
+    ensures {
+        (slot : ℕ) (job : _) → slot < engine.now.memory.count → job_of slot engine.now ≡ Some job → Has_line lines.now job.id
+        → Has_line result job.id
+    }
+{
     let mut all = Vec::new();
     for &line in lines {
         if let Some(_) = slot_of(engine, line.id) {

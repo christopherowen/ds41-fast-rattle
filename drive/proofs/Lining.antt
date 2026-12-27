@@ -1,0 +1,131 @@
+-- Each function that changes who has a slot, or the lines, leaves a line for everybody. The lemmas are in `Lined.antt`.
+
+from RattleGenerated.Prelude use Some, ThisTarget
+mod Lining {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Between use cancel-lets
+from Rattle.drive.crate.proofs.Lined use
+    alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
+from Rattle.drive.crate.proofs.Known use begun-again
+from Rattle.drive.specs.Lines use Has_line, Keeps_lines, No_more
+from Rattle.drive.types use books-Books as Books
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine
+from Rattle.step.types use Stepper
+from Rattle.weave.types use Loop
+from native.List use set
+from std.List use ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The lines
+
+pub books-note-loop-at-preserved : goal.books-note-loop-at-preserved-goal
+books-note-loop-at-preserved it one has = elim it.if-id-id.branch [
+    | inl way ↦
+        let now : it.if-id-id.lines ≡ set it.loop-at.lines it.loop-at.at (record way.element-value-2.value { cached = it.args.cached }) =
+          grind only (way.lines-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        subst (λ lines. Has_line lines one) (sym now)
+          (line-set it.loop-at.lines it.loop-at.at {was = way.element-value-2.value} _ one
+            (grind only (way.element-value-2.is, way.deref_mut.ensures.before)) refl (it.loop-at.invariant one has))
+    | inr way ↦ subst (λ lines. Has_line lines one) (sym way.lines-is) (it.loop-at.invariant one has)
+  ]
+
+pub books-kept-loop-line-preserved : goal.books-kept-loop-line-preserved-goal
+books-kept-loop-line-preserved it slot job below there has =
+    let one = it.in-Some.field-0.now in
+    let grown : (it.after-match-slot_of.all ≡ it.loop-line.all ++ [ one ]) ⊎ ((it.after-match-slot_of.all ≡ it.loop-line.all) × (one.id ≢ job.id)) =
+      elim it.after-match-slot_of.branch [
+        | inl way ↦ inl (way.all-is ∙ way.push.ensures.value)
+        | inr way ↦ inr (way.all-is, λ same. it.slot_of.ensures.none way.in-None.is slot job below there (sym same))
+      ] in
+    line-next one {rest = it.borrow-next.new} job.id grown
+      (subst (λ left. Has_line it.loop-line.all job.id ⊎ Has_line left job.id) {y = one ∷ it.borrow-next.new}
+        (grind only (it.next.ensures.value, it.in-Some.is))
+        (it.loop-line.invariant slot job below there has))
+
+-- ## The slots
+
+pub books-impl-Books-mapped-returns-clause-lines : goal.books-impl-Books-mapped-returns-clause-lines-goal
+books-impl-Books-mapped-returns-clause-lines it =
+    lines-same it.args.self.old.lines it.args.self.new.lines {before = it.args.stepper.old.inner.engine} {after = it.args.stepper.new.inner.engine}
+      (ap (λ (books : Books). books.lines) it.end-self)
+      (subst (λ (stepper : Stepper). No_more it.args.stepper.old.inner.engine stepper.inner.engine) (sym it.end-stepper)
+        (alike-no-more it.loop-slab.invariant.2.0))
+
+pub books-impl-Books-shrink-returns-clause-lines : goal.books-impl-Books-shrink-returns-clause-lines-goal
+books-impl-Books-shrink-returns-clause-lines it =
+    lines-same it.args.self.old.lines it.args.self.new.lines {before = it.args.stepper.old.inner.engine} {after = it.args.stepper.new.inner.engine}
+      (ap (λ (books : Books). books.lines) it.end-self)
+      (subst (λ (stepper : Stepper). No_more it.args.stepper.old.inner.engine stepper.inner.engine) (sym it.end-stepper)
+        (alike-no-more it.loop-slabs.invariant.4.0))
+
+pub books-impl-Books-make_room-returns-clause-lines : goal.books-impl-Books-make_room-returns-clause-lines-goal
+books-impl-Books-make_room-returns-clause-lines it =
+    let evicted : No_more it.args.stepper.old.inner.engine it.borrow-evict.new.inner.engine =
+      jobs-no-more {before = it.args.stepper.old.inner.engine} {after = it.borrow-evict.new.inner.engine} it.evict.ensures.same.1 in
+    elim it.if-evict.branch [
+      | inl way ↦
+          lines-same it.args.self.old.lines it.args.self.new.lines {before = it.args.stepper.old.inner.engine} {after = it.args.stepper.new.inner.engine}
+            way.tidy.ensures.lines (λ slot job is. evicted slot job (lets-no-more way.tidy.ensures.empties.0.lets_go slot job is))
+      | inr way ↦
+          lines-same it.args.self.old.lines it.args.self.new.lines {before = it.args.stepper.old.inner.engine} {after = it.args.stepper.new.inner.engine}
+            (ap (λ (books : Books). books.lines) way.end-self)
+            (subst (λ (stepper : Stepper). No_more it.args.stepper.old.inner.engine stepper.inner.engine) (sym way.end-stepper) evicted)
+    ]
+
+pub books-impl-Books-end_one-returns-clause-lines : goal.books-impl-Books-end_one-returns-clause-lines-goal
+books-impl-Books-end_one-returns-clause-lines it =
+    lines-same it.args.self.old.lines it.args.self.new.lines {before = before} {after = it.args.stepper.new.inner.engine}
+      (ap (λ (books : Books). books.lines) it.end-self ∙ it.tidy.ensures.lines)
+      (subst Fewer (sym it.end-stepper) (no-more-then {a = before} {b = it.if-has_places.stepper.inner.engine}
+        {c = it.borrow-tidy-2.new.inner.engine} evicted
+        (lets-no-more it.tidy.ensures.empties.0.lets_go)))
+  where
+    before : Engine
+    before = it.args.stepper.old.inner.engine
+
+    Fewer : Stepper → Type 0
+    Fewer stepper = No_more before stepper.inner.engine
+
+    cancelled : Fewer it.borrow-cancel.new
+    cancelled = lets-no-more (cancel-lets (it.cancel.ensures.cancelled it.if-not-cancel.is) it.cancel.ensures.others)
+
+    evicted : Fewer it.if-has_places.stepper
+    evicted = elim it.if-has_places.branch [
+      | inl way ↦ elim way.after-match-stopped.branch [
+          | inl open_one ↦ elim open_one.if-length-gt0.branch [
+              | inl long ↦ subst Fewer (sym (way.stepper-is ∙ open_one.stepper-is ∙ long.stepper-is)) cancelled
+              | inr empty ↦ subst Fewer (sym (way.stepper-is ∙ open_one.stepper-is ∙ empty.stepper-is))
+                  (no-more-then {a = before} {b = it.borrow-cancel.new.inner.engine} {c = empty.borrow-evict.new.inner.engine} cancelled
+                    (jobs-no-more {before = it.borrow-cancel.new.inner.engine} {after = empty.borrow-evict.new.inner.engine}
+                      empty.evict.ensures.same.1))
+            ]
+          | inr cut_one ↦ subst Fewer (sym (way.stepper-is ∙ cut_one.stepper-is)) cancelled
+        ]
+      | inr way ↦ subst Fewer (sym way.stepper-is) cancelled
+    ]
+
+pub books-impl-Books-restart-returns-clause-lines : goal.books-impl-Books-restart-returns-clause-lines-goal
+books-impl-Books-restart-returns-clause-lines it =
+    let old = it.args.self.old in
+    let slot = it.args.slot in
+    let before = it.args.stepper.old.inner.engine in
+    let after = it.borrow-restart.new.inner.engine in
+    let got = it.in-Some-restart.field-0 in
+    let job = it.in-Some.field-0 in
+    let is_job : job_of slot before ≡ Some job =
+      ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is in
+    let same : it.args.stepper.new.inner ≡ it.borrow-restart.new.inner = elim it.match-hold.branch [
+        | inl way ↦ way.wait-waits.ensures.same.0
+        | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.end-stepper
+      ] in
+    let again : Keeps_lines old.lines it.borrow-note.new before after =
+      line-again {from_ = slot} {to = got.slot} {before = before} {after = after} {one = job} old.lines it.borrow-note.new is_job
+        (it.restart-got.ensures.there got job it.in-Some-restart.is is_job)
+        (λ other one differs is.
+          (begun-again {before = before} {after = after} (it.restart-got.ensures.restarted got it.in-Some-restart.is)
+            it.restart-got.ensures.running other one differs is).0)
+        it.note.ensures.value in
+    subst (λ (books : Books). Keeps_lines old.lines books.lines before it.args.stepper.new.inner.engine) (sym it.end-self)
+      (subst (λ (inner : Loop). Keeps_lines old.lines it.borrow-note.new before inner.engine) (sym same) again)

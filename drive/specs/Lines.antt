@@ -1,0 +1,25 @@
+-- What the driver notes of each request that has a slot: how its tokens are to be chosen. Without such a line there could be no
+-- pass for the slot. Start at `Has_lines`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.drive.specs use line_of
+from Rattle.drive.types use request-Line as Line
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use Some
+from std.List use List
+from std.Path use ◌≡◌
+
+abbrev pub Has_line : List Line → (id : ℕ) → Type 0
+Has_line lines id = (line : Line) × (line_of id lines ≡ Some line)
+
+abbrev pub Has_lines : List Line → Engine → Type 0
+Has_lines lines engine = (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → Has_line lines job.id
+
+-- Whoever has a slot afterwards has a line, if that was so before.
+abbrev pub Keeps_lines : (old new : List Line) → (before after : Engine) → Type 0
+Keeps_lines old new before after = Has_lines old before → Has_lines new after
+
+-- Nobody has got a slot.
+abbrev pub No_more : (before after : Engine) → Type 0
+No_more before after = (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job

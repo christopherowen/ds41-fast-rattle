@@ -13,6 +13,7 @@ from Rattle.drive.crate.proofs.Split use turn-split
 from Rattle.drive.crate.proofs.Waits use same-slabs, waits-same
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so
 from Rattle.drive.specs.Sent use Flies, Sends_next
@@ -59,6 +60,10 @@ fly-invariant_of-result it =
       | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
       | inr later ↦ ap (λ books. books.mapping) later.books-is
     ] in
+    let lines : books.lines ≡ it.args.books.lines = elim it.if-len-eq0.branch [
+      | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
+      | inr later ↦ ap (λ books. books.lines) later.books-is
+    ] in
     let (how, own, words, order_is, asks, runs) = it.pass.ensures.runs sent sends refl in
     let work = work_of books.others.copies (engine_in run) (record { kind = forward.kind; from = it.match-kind.from; to = 40 })
       (picked flight.parts forward.parts) in
@@ -74,6 +79,7 @@ fly-invariant_of-result it =
       memory = passes it.args.books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends ∙ same.0)
           ((it.pass.ensures.slabs sent sends).0 ∙ mapping) it.requires.memory;
       taken = (tt, tt);
+      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends ∙ lines)) it.requires.lined;
     }
 
 pub try_out-invariant_of-result : goal.try_out-invariant_of-result-goal
@@ -112,6 +118,7 @@ try_out-invariant_of-result it =
           })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
       taken = (tt, tt);
+      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
     }
 
 pub slice-invariant_of-result : goal.slice-invariant_of-result-goal
@@ -144,4 +151,5 @@ slice-invariant_of-result it =
         subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
       taken = (tt, tt);
+      lined = subst (λ lines. Has_lines lines inner.engine) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
     }

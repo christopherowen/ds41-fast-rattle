@@ -8,10 +8,13 @@ from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.drive.crate.proofs.Blame use inside-of
-from Rattle.drive.crate.proofs.Landing use lands-settled
+from Rattle.drive.crate.proofs.Landing use lands-lined, lands-settled
+from Rattle.drive.crate.proofs.Lined use lined-with
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
 from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
 from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
+from Rattle.drive.specs use engine_of
+from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
@@ -62,6 +65,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
           (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
       taken = (none-held (taken-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.taken).0, tt);
+      lined = it.mapped.ensures.lines (lined-with old it.in-Rests.is it.ranges.self-invariant.lined);
     }
 
 pub impl-Drive-heard-unwrap-stage-allowed : goal.impl-Drive-heard-unwrap-stage-allowed-goal
@@ -89,6 +93,7 @@ impl-Drive-heard-invariant_of-result-in-Full it =
         subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
       taken = (none-held (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0,
         maps-between old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps));
+      lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.refused.ensures.lines) it.ranges.self-invariant.lined;
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Tokens : goal.impl-Drive-heard-invariant_of-result-in-Tokens-goal
@@ -103,6 +108,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
       memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
           (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
       taken = taken-with old refl it.in-First.is it.ranges.self-invariant.taken;
+      lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.first.ensures.lines) it.ranges.self-invariant.lined;
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Asks : goal.impl-Drive-heard-invariant_of-result-in-Asks-goal
@@ -121,6 +127,9 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
       memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
           (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
       taken = (asked.0, tt);
+      lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks.field-0} (it.land-stepper.ensures.lands stepper it.in-Some.is)
+          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is)
+          (lined-with old it.in-Asks.is it.ranges.self-invariant.lined);
     }
 
 pub impl-Drive-heard-end-requires-clause-steps : goal.impl-Drive-heard-end-requires-clause-steps-goal
@@ -154,4 +163,5 @@ impl-Drive-heard-invariant_of-result-in-Some it =
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
       memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
       taken = (none-held none_held, tt);
+      lined = lined-with old it.in-Turn.is it.ranges.self-invariant.lined;
     }

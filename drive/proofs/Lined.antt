@@ -1,0 +1,140 @@
+-- Whoever has a slot has a line, from one step to the next. What a line is stands in `drive/specs/Lines.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lined ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.begin.specs use Lets_go
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.begin.specs.Lemmas.Slots use Alike
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use has-job
+from Rattle.drive.crate.proofs.Known use Keeps
+from Rattle.drive.specs use engine_of, line_of
+from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, No_more
+from Rattle.drive.types use Doing, Drive, request-Line as Line
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Slots
+
+pub lets-no-more : {before after : Engine} → Lets_go before after → No_more before after
+lets-no-more {after = after} lets slot job is = (lets.slots slot (has-job {slot = slot} {engine = after} is)).3 job is
+
+pub jobs-no-more : {before after : Engine} → after.jobs ≡ before.jobs → No_more before after
+jobs-no-more same slot _ is = ap (λ jobs. get_or jobs slot None) (sym same) ∙ is
+
+pub keeps-no-more : {before after : Engine} → Keeps before after → No_more before after
+keeps-no-more keeps slot job is = (keeps slot job is).0
+
+pub alike-no-more : {before after : Engine} → Alike before after → No_more before after
+alike-no-more alike slot job is = sym (alike.each_slot slot).job ∙ is
+
+pub no-more-then : {a b c : Engine} → No_more a b → No_more b c → No_more a c
+no-more-then one other slot job is = one slot job (other slot job is)
+
+-- ## Lines
+
+pub lines-same : (old new : List Line) {before after : Engine} → new ≡ old → No_more before after → Keeps_lines old new before after
+lines-same old new same less has slot job is = subst (λ lines. Has_line lines job.id) (sym same) (has slot job (less slot job is))
+
+pub lines-then : {a b c : List Line} {x y z : Engine} → Keeps_lines a b x y → Keeps_lines b c y z → Keeps_lines a c x z
+lines-then one other has = other (one has)
+
+-- More lines after these.
+pub line-more : (lines more : List Line) (id : ℕ) → Has_line lines id → Has_line (lines ++ more) id
+line-more [] _ _ (_, never) = absurd (grind only never)
+line-more (line ∷ rest) more id (one, is) = on (eqb line.id id) refl is (line-more rest more id)
+  where
+    on : (test : Bool) → eqb line.id id ≡ test → cond test (Some line) (line_of id rest) ≡ Some one
+        → (Has_line rest id → Has_line (rest ++ more) id) → Has_line ((line ∷ rest) ++ more) id
+    on true same _ _ = (line, ap (λ test. cond test (Some line) (line_of id (rest ++ more))) same)
+    on false other is later =
+        let (found, there) = later (one, is) in
+        (found, ap (λ test. cond test (Some line) (line_of id (rest ++ more))) other ∙ there)
+
+pub line-last : (lines : List Line) (line : Line) → Has_line (lines ++ [ line ]) line.id
+line-last [] line = (line, grind)
+line-last (first ∷ rest) line = on (eqb first.id line.id) refl (line-last rest line)
+  where
+    on : (test : Bool) → eqb first.id line.id ≡ test → Has_line (rest ++ [ line ]) line.id
+        → Has_line ((first ∷ rest) ++ [ line ]) line.id
+    on true same _ = (first, ap (λ test. cond test (Some first) (line_of line.id (rest ++ [ line ]))) same)
+    on false other (found, there) =
+        (found, ap (λ test. cond test (Some first) (line_of line.id (rest ++ [ line ]))) other ∙ there)
+
+-- `note` changes one line, and not whose it is.
+pub line-set : (lines : List Line) (at : ℕ) {was : Line} (now : Line) (id : ℕ) → get_elem? lines at ≡ Some was → now.id ≡ was.id
+    → Has_line lines id → Has_line (set lines at now) id
+line-set [] _ _ _ never _ _ = absurd (grind only never)
+line-set (first ∷ rest) zero {was} now id found same (one, is) = on (eqb now.id id) refl
+  where
+    on : (test : Bool) → eqb now.id id ≡ test → Has_line (now ∷ rest) id
+    on true here = (now, ap (λ test. cond test (Some now) (line_of id rest)) here)
+    on false other = (one, ap (λ test. cond test (Some now) (line_of id rest)) other
+        ∙ sym (ap (λ test. cond test (Some first) (line_of id rest)) {x = eqb first.id id} {y = false} (grind only (found, same, other))) ∙ is)
+line-set (first ∷ rest) (suc at) now id found same (one, is) =
+    on (eqb first.id id) refl is (λ (has : Has_line rest id). line-set rest at now id found same has)
+  where
+    on : (test : Bool) → eqb first.id id ≡ test → cond test (Some first) (line_of id rest) ≡ Some one
+        → (Has_line rest id → Has_line (set rest at now) id) → Has_line (first ∷ set rest at now) id
+    on true here _ _ = (first, ap (λ test. cond test (Some first) (line_of id (set rest at now))) here)
+    on false other is later =
+        let (found, there) = later (one, is) in
+        (found, ap (λ test. cond test (Some first) (line_of id (set rest at now))) other ∙ there)
+
+-- `kept` looks at one line after the other, and leaves out only those of requests without a slot.
+pub line-next : (one : Line) {all all' rest : List Line} (id : ℕ) → (all' ≡ all ++ [ one ]) ⊎ ((all' ≡ all) × (one.id ≢ id))
+    → Has_line all id ⊎ Has_line (one ∷ rest) id → Has_line all' id ⊎ Has_line rest id
+line-next one {all} id (inl more) (inl has) = inl (subst (λ all. Has_line all id) (sym more) (line-more all [ one ] id has))
+line-next _ id (inr (same, _)) (inl has) = inl (subst (λ all. Has_line all id) (sym same) has)
+line-next one {all} {all'} {rest} id grown (inr (found, is)) = on (eqb one.id id) refl is
+  where
+    here : eqb one.id id ≡ true → Has_line all' id
+    here same = elim grown [
+      | inl more ↦ subst (λ all. Has_line all id) (sym more)
+          (subst (Has_line (all ++ [ one ])) {x = one.id} {y = id} (grind only same) (line-last all one))
+      | inr (_, differs) ↦ absurd (grind only (same, differs))
+    ]
+
+    on : (test : Bool) → eqb one.id id ≡ test → cond test (Some one) (line_of id rest) ≡ Some found → Has_line all' id ⊎ Has_line rest id
+    on true same _ = inl (here same)
+    on false _ is = inr (found, is)
+
+-- ## A request gets a slot
+
+-- The lines of requests without a slot went first.
+pub line-begins : {slot : ℕ} {before after : Engine} {one : Job} (lines kept : List Line) (line : Line) → line.id ≡ one.id
+    → job_of slot after ≡ Some one
+    → ((other : ℕ) (job : Job) → other ≢ slot → job_of other after ≡ Some job → job_of other before ≡ Some job)
+    → ((other : ℕ) (job : Job) → job_of other after ≡ Some job → Has_line lines job.id → Has_line kept job.id)
+    → Keeps_lines lines (kept ++ [ line ]) before after
+line-begins {slot} {after = after} {one} _ kept line whose there elsewhere stays has other job is = elim (same_or_not other slot) [
+    | inl same ↦
+        let own : one ≡ job = same-some (sym there ∙ ap (λ slot. job_of slot after) (sym same) ∙ is) in
+        subst (Has_line (kept ++ [ line ])) (whose ∙ ap (λ (job : Job). job.id) own) (line-last kept line)
+    | inr differs ↦ line-more kept [ line ] job.id (stays other job is (has other job (elsewhere other job differs is)))
+  ]
+
+-- It had one, and gets another or the same.
+pub line-again : {from_ to : ℕ} {before after : Engine} {one : Job} (lines noted : List Line) → job_of from_ before ≡ Some one
+    → job_of to after ≡ Some one
+    → ((other : ℕ) (job : Job) → other ≢ to → job_of other after ≡ Some job → job_of other before ≡ Some job)
+    → ((id : ℕ) → Has_line lines id → Has_line noted id) → Keeps_lines lines noted before after
+line-again {from_} {to} {after = after} {one} _ noted was there elsewhere stays has other job is = elim (same_or_not other to) [
+    | inl same ↦
+        let own : one ≡ job = same-some (sym there ∙ ap (λ slot. job_of slot after) (sym same) ∙ is) in
+        stays job.id (subst (λ (job : Job). Has_line _ job.id) own (has from_ one was))
+    | inr differs ↦ stays job.id (has other job (elsewhere other job differs is))
+  ]
+
+-- The same, by what the driver does.
+pub lined-with : (drive : Drive) {doing : Doing} → drive.doing ≡ doing → Has_lines drive.books.lines (engine_of drive.doing)
+    → Has_lines drive.books.lines (engine_of doing)
+lined-with drive same = subst (λ doing. Has_lines drive.books.lines (engine_of doing)) same

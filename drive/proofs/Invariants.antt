@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use Some, ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
+from Rattle.drive.specs.Lines use Has_line, Keeps_lines
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
@@ -20,18 +21,20 @@ from Rattle.begin.specs.Mover use World
 from Rattle.drive.specs.Fitting use Empties
 from Rattle.drive.specs.Matches use Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.specs.Memory use Same_slabs, Then_waits, mapped_in
+from Rattle.serve.specs use job_of
 from Rattle.shown.specs use has_picture, has_place
 from Rattle.slabs.specs use Each_turns, turned
-from Rattle.serve.types use Engine
+from Rattle.serve.types use Engine, Job
 from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
 from Rattle.orders.types use Asked
-from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use cond, false, true, ⊤
 from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use false
 from std.List use List, [], ◌++◌
+from std.Logic use ◌≢◌, ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub ahead-ahead {𝓁} : given.ahead-ahead-given {𝓁, _}
@@ -71,14 +74,16 @@ books-impl-Books-prepare = record {
       × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says_counted now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
-        (mapped_in now.stepper.old.inner.engine);
+        (mapped_in now.stepper.old.inner.engine)
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
       × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says_agreed now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Then_waits now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
-        (mapped_in now.stepper.old.inner.engine);
+        (mapped_in now.stepper.old.inner.engine)
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-self-2-measure = λ now. now.tries;
 }
 
@@ -90,7 +95,8 @@ books-impl-Books-go_on = record {
       × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count)
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
-        (mapped_in now.stepper.old.inner.engine);
+        (mapped_in now.stepper.old.inner.engine)
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -162,7 +168,7 @@ books-impl-Books-blame = record {
 
 abbrev pub books-note {𝓁} : given.books-note-given {𝓁, _}
 books-note = record {
-  loop-at = λ now. ⊤;
+  loop-at = λ now. (one : ℕ) → Has_line now.args.lines.old one → Has_line now.lines.old one;
   loop-at-measure = λ now. length now.lines - now.at;
 }
 
@@ -179,7 +185,8 @@ books-impl-Books-admit = record {
       × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
-        (mapped_in now.stepper.old.inner.engine);
+        (mapped_in now.stepper.old.inner.engine)
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
   loop-self-measure = λ now. length now.self.waiting;
 }
 
@@ -297,7 +304,8 @@ pictures-impl-Album-learned = record {
 
 abbrev pub books-slot_of {𝓁} : given.books-slot_of-given {𝓁, _}
 books-slot_of = record {
-  loop-slot = λ now. now.slot ≤ now.engine.now.memory.count;
+  loop-slot = λ now. (now.slot ≤ now.engine.now.memory.count)
+    × ((slot : ℕ) (job : Job) → slot < now.slot → job_of slot now.engine.now ≡ Some job → job.id ≢ now.id);
   loop-slot-measure = λ now. now.engine.memory.count - now.slot;
 }
 
@@ -379,4 +387,10 @@ limits-limited = record {
   loop-at = λ now.
       now.all ++ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.at-iterator now.row
         ≡ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.which.now 0;
+}
+
+abbrev pub books-kept {𝓁} : given.books-kept-given {𝓁, _}
+books-kept = record {
+  loop-line = λ now. (slot : ℕ) (job : Job) → slot < now.engine.now.memory.count → job_of slot now.engine.now ≡ Some job
+    → Has_line now.lines.now job.id → Has_line now.all job.id ⊎ Has_line now.line-iterator job.id;
 }
