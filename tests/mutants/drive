@@ -945,7 +945,7 @@ const WORDS: usize = 1_048_576;
 ----
 which, forks.as_slice(), stage, shown);
 =>
-which, &[], stage, shown);
+which, &forks.as_slice()[..0], stage, shown);
 ----
 let is_plain = writer.slot == part.slot && row.from == part.from
 =>
@@ -957,7 +957,7 @@ let is_plain = writer.slot == part.slot && row.from <= part.from
 ----
     if forks.len() > 0 && let [part] = run.parts()
 =>
-    if let [part] = run.parts()
+    if flight.parts.len() > 0 && let [part] = run.parts()
 ----
                 if tokens.len() != 1 {
                     return Err(Fault::Answer);
