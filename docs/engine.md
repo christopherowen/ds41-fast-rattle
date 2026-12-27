@@ -296,8 +296,9 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
 
 For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
 branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
-rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes`, `part_takes`). The first five are proved for
-all passes but those with branches, so for these nobody looks at them any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
+rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes` for a chunk that has stopped, `part_takes`
+for all others). All but `part_takes` are proved for the passes without branches, so for these nobody looks at them any more
+(`Stage::run_held`, `drive/proofs/Formed.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -316,6 +317,11 @@ all passes but those with branches, so for these nobody looks at them any more (
   the slot's own request does that, and never for more than its own prompt (`needs` in `begin/specs/Lib.antt`). Until its prompt has
   run, the request only reads that prompt on, and then the rows are there. No pass of a turn has a slot that another one had, so all
   of this still holds before the last one (`drive/proofs/Enough.antt`).
+- **A chunk that has stopped goes on where it stopped.** The mover keeps one, with its rows, its kind, how long its prompt is and
+  its next layer. `ghost halves` in `Drive` says at each moment that this is the chunk that the driver has, once all orders that
+  wait have gone out (`drive/specs/Halves.antt`). So the next pass takes up just those rows from that layer, or it lets them wait
+  and runs only slots that write (`drive/proofs/Resumes.antt`). Only its last piece ends the chunk, or a `Reset` or `Shorten` of its
+  slot when its request has gone.
 
 What it doesn't say:
 
