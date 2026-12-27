@@ -7,6 +7,17 @@ SETTINGS="DS41_HOSTS DS41_PEERS DS41_VERBS DS41_SPARKNET_MAP DS41_SPARKNET_LIB_D
   DS41_HEALTH_TIMEOUT DS41_STOP_TIMEOUT DS41_SSH"
 
 die() { echo "$(basename "$0"): $*" >&2; exit 1; }
+# With a full drive the engine must still be stopped. If `/tmp` takes no file, those that this makes, and those of the shell for
+# texts like `<<<`, go to the memory disk of Linux.
+takes_file() {
+  local file full=0
+  file="$(mktemp "$1/ds41-room.XXXXXX" 2>/dev/null)" || return 1
+  { printf '%65536s' "" >"$file"; } 2>/dev/null || full=1
+  rm -f "$file"
+  return $full
+}
+if [[ -z "${TMPDIR:-}" ]] && ! takes_file /tmp && takes_file /dev/shm; then export TMPDIR=/dev/shm; fi
+
 usage() { awk 'NR == 1 { next } /^$/ { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 # Settings in a file are data. Nothing in it is run: no `$`, no backquotes, no globs.
@@ -15,6 +26,8 @@ CFG_TAIL='([[:space:]]+(#.*)?)?$'
 CFG_SCALAR="^(DS41_[A-Z0-9_]+)=(${CFG_WORD})?${CFG_TAIL}"
 CFG_ARRAY="^(DS41_[A-Z0-9_]+)=[(]([[:space:]]*${CFG_WORD})*[[:space:]]*[)]${CFG_TAIL}"
 
+# These may be a list. Of any other setting the shell would take the first word, and nobody would notice the rest.
+is_list() { [[ "$1" == DS41_HOSTS || "$1" == DS41_SSH ]]; }
 is_setting() { case " $(echo $SETTINGS) " in *" $1 "*) return 0 ;; esac; return 1; }
 
 load_config() {
@@ -22,11 +35,13 @@ load_config() {
   [[ -f "$file" && -r "$file" ]] || die "can't read the settings in $file"
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n + 1))
+    line="${line%$'\r'}"
     line="${line#"${line%%[![:space:]]*}"}"
     [[ -z "$line" || "$line" == \#* ]] && continue
     if [[ "$line" =~ $CFG_SCALAR || "$line" =~ $CFG_ARRAY ]]; then
       name="${BASH_REMATCH[1]}"
       is_setting "$name" || die "$file:$n: the port has no setting '$name'"
+      [[ "$line" != "$name=("* ]] || is_list "$name" || die "$file:$n: $name takes one value, not a list"
       eval "$line"
     else
       [[ "$line" != *"~"* ]] || die "$file:$n: expected DS41_NAME=value, and a path with a ~ in quotes"
@@ -117,6 +132,8 @@ began() {
   [ "${#fields[@]}" -ge 20 ] && [ "${fields[0]}" != Z ] || return 1
   printf "%s\n" "${fields[19]}"
 }
+# The last lines of the log, for a message in a terminal.
+ending() { tail -n 5 "$LOG" 2>/dev/null | tail -c 2048 | tr "\n" "|" | LC_ALL=C tr -cd "\40-\176"; }
 is_ours() {
   local start
   start="$(began "$1")" && [ "$start" = "$2" ] && { tr "\0" "\n" <"/proc/$1/cmdline" | grep -Fxq -- "$TAG"; } 2>/dev/null

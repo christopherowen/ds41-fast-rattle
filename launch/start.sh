@@ -16,7 +16,7 @@
 #                        rank 2 has no cable to rank 0          (none)
 #   DS41_SPARKNET_LIB_DIR       where libsparknet_roce.so is     (~/ds41-run)
 #   DS41_SPARKNET_PROXY_CPU     the CPU of that library's thread (fast)
-#   DS41_SPARKNET_QP_TIMEOUT    how long a card waits, 2^n       (10)
+#   DS41_SPARKNET_QP_TIMEOUT    how long a card waits, 2^n       (14)
 #   DS41_ENGINE          the engine on each node                 (~/ds41-run/engine)
 #   DS41_MOVER           the mover on each node                  (~/ds41-run/mover)
 #   DS41_PICTURES        reads images for rank 0. Only a pack with the image model needs it    (~/ds41-run/pictures)
@@ -68,7 +68,7 @@ DS41_VERBS="${DS41_VERBS:-rocep1s0f0:3,roceP2p1s0f0:3}"
 DS41_SPARKNET_MAP="${DS41_SPARKNET_MAP:-none}"
 DS41_SPARKNET_LIB_DIR="${DS41_SPARKNET_LIB_DIR:-~/ds41-run}"
 DS41_SPARKNET_PROXY_CPU="${DS41_SPARKNET_PROXY_CPU:-fast}"
-DS41_SPARKNET_QP_TIMEOUT="${DS41_SPARKNET_QP_TIMEOUT:-10}"
+DS41_SPARKNET_QP_TIMEOUT="${DS41_SPARKNET_QP_TIMEOUT:-14}"
 DS41_ENGINE="${DS41_ENGINE:-~/ds41-run/engine}"
 DS41_MOVER="${DS41_MOVER:-~/ds41-run/mover}"
 DS41_PICTURES="${DS41_PICTURES:-~/ds41-run/pictures}"
@@ -105,6 +105,7 @@ between DS41_PREBOOT_COMPACT 0 1
 between DS41_RAISE_MEMLOCK 0 1
 between DS41_HEALTH_TIMEOUT 1 86400
 between DS41_SPARKNET_QP_TIMEOUT 1 31
+((DS41_SPARKNET_QP_TIMEOUT >= 14)) || echo "$(basename "$0"): with DS41_SPARKNET_QP_TIMEOUT=$DS41_SPARKNET_QP_TIMEOUT a short pause of the network can stop the engine. The default is 14" >&2
 [[ "$DS41_SPARKNET_PROXY_CPU" =~ ^[A-Za-z0-9,-]+$ ]] || die "DS41_SPARKNET_PROXY_CPU has to be a word like fast, or a CPU"
 [[ "$DS41_SPARKNET_MAP" == none || "$DS41_SPARKNET_MAP" == /* || "$DS41_SPARKNET_MAP" == "~/"* ]] || die "DS41_SPARKNET_MAP has to be a whole path"
 for name in DS41_SPARKNET_MAP DS41_SPARKNET_LIB_DIR DS41_ENGINE DS41_MOVER DS41_PICTURES DS41_PACK_DIR DS41_PACK_MANIFEST DS41_TOKENIZER DS41_CUDA_LIB_DIR DS41_RUN_DIR; do
@@ -315,21 +316,23 @@ CUDA_LOG_FILE=stderr LD_LIBRARY_PATH="$CUDA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
   "$ENGINE" --rank "$RANK" --sees "$SEES" --pack "$PACKS/rank$RANK.ds41" --tokenizer "$TOKENIZER" --map "$MAP" --build "$BUILD" --weights "$WEIGHTS" --table "$TABLE" "$@" \
   >"$LOG" 2>&1 </dev/null 9>&- &
 PID=$!
+START="$(began "$PID")" || fail "it ended at once: $(ending)"
+# Before anything can wait or fail: without this file `stop.sh` would not find the process.
+printf "%s %s %s\n" "$PID" "$START" "$OURS" >"$FILE.new" && mv -f "$FILE.new" "$FILE" || { kill -KILL "$PID" 2>/dev/null; fail "can not write $FILE"; }
 for ((i = 0; i < 100; i++)); do
-  START="$(began "$PID")" || fail "it ended at once: $(tail -n 5 "$LOG" | tr "\n" "|")"
+  [ "$(began "$PID")" = "$START" ] || fail "it ended at once: $(ending)"
   ! is_ours "$PID" "$START" || break
   sleep 0.1
 done
 # If it ends from here on, the check of all ranks says so, with its log.
 [ "$i" -lt 100 ] || { kill -KILL "$PID" 2>/dev/null; fail "process $PID did not start"; }
-printf "%s %s %s\n" "$PID" "$START" "$OURS" >"$FILE.new" && mv -f "$FILE.new" "$FILE" || { kill -TERM "$PID"; fail "can not write $FILE"; }
 echo "STARTED process $PID, log $LOG"
 '
 
 ALIVE='RUN_DIR_IN="$1"; RANK="$2"; WANTED="$3"
 '"$NODE"'
 look
-[ "$STATE" = running ] && [ "$NAME" = "$WANTED" ] && [ ! -e "$OVER" ] || fail "it has ended: $(tail -n 5 "$LOG" 2>/dev/null | tr "\n" "|")"
+[ "$STATE" = running ] && [ "$NAME" = "$WANTED" ] && [ ! -e "$OVER" ] || fail "it has ended: $(ending)"
 echo "OK $(available) MiB free"
 '
 
