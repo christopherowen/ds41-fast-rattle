@@ -187,6 +187,7 @@ pub struct Books {
     /// Each is made so that `message` writes it once `stage` has taken it.
     ghost made: { All_made orders },
     ghost known: { Sized others settings.slots },
+    ghost owed: { length others.copies ≤ 1048580 },
     /// No order waits here that only fits one moment, such as `Draft`, `Fork` or `Run`.
     ghost waits: { All_wait orders },
     ghost numbered: { Lines_below next_id lines × Waiting_below next_id waiting },
@@ -785,6 +786,7 @@ impl Books {
         let marks = self.album.marks(slot);
         let limits = self.album.limits(self.pasts.rules.chunk, marks, job.prompt, self.limits.as_slice());
         let ways = self.pasts.ways(stepper.engine(), stepper.engine().text(slot), job.prompt, marks, salt, limits.as_slice());
+        let ways = if self.others.is_full() { Vec::new() } else { ways };
         let Some(got) = stepper.restart(slot, starts(ways.as_slice()).as_slice()) else {
             return;
         };
@@ -879,6 +881,8 @@ impl Books {
                 (None, Some(ways)) => ways,
                 _ => self.pasts.ways(stepper.engine(), text.as_slice(), prompt, marks.as_slice(), salt, limits.as_slice()),
             };
+            // Without a start no page has to be copied.
+            let ways = if self.others.is_full() { Vec::new() } else { ways };
             let Some(got) = stepper.submit_text(id, text, prompt, most, stop, starts(ways.as_slice()).as_slice()) else {
                 self.forms.ends(id);
                 self.news.push(News { id, tokens: Vec::new(), end: Some(End::Refused), cached: 0 });

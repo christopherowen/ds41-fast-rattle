@@ -204,6 +204,7 @@ Whole books = (length books.pasts.slots ≡ books.settings.slots)
     × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))
     × (length books.limits ≡ books.settings.slots) × Sized books.others books.settings.slots × All_wait books.orders
     × Takes_all books.settings books.pasts.rules × (all_slabs books.settings ≤ 2 ^ 20) × All_made books.orders
+    × (length books.others.copies ≤ 1048580)
 
 -- Whether the mover's drafter can go on from the last of the `held` tokens of a slot.
 abbrev pub can_draft : Stage → (slot held : ℕ) → Bool

@@ -87,6 +87,15 @@ impl Others {
         false
     }
 
+    /// Whether so many copies wait for the next pass that a new request should bring no more. It never comes to that, unless
+    /// a quarter of a million requests are cancelled before anything runs.
+    #[total]
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ leb 1048576 (length self.now.copies) }
+    {
+        self.copies.len() >= 1048576
+    }
+
     /// The message that says what the ranks need to run some of these parts and all of these branches, with the copies. Nothing
     /// if there is no such part or no such slot, or if it is too long.
     #[total]

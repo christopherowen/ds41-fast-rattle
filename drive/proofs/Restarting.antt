@@ -15,6 +15,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Coming use Gets_slot, Waits_so, gets-over, moves-in
 from Rattle.drive.crate.proofs.Gets use restarted-free, restarted-others
+from Rattle.drive.crate.proofs.Owed use still-there
 from Rattle.drive.crate.proofs.Showing use comes-in, none-or
 from Rattle.drive.specs use cached_by, line_of
 from Rattle.drive.specs.Pictured use Goes_over, Known_there, None_over, Pictured, Shows_right, Waits_right
@@ -97,7 +98,7 @@ books-impl-Books-restart-returns-clause-shows it world places known =
           (it.ways-ways.ensures.sound world
             (subst (λ engine. Fits old.pasts engine world) (sym it.engine-2.ensures.value) matches.fits)
             (subst (Is_clean old.pasts) (sym it.engine-2.ensures.value) matches.clean)
-            at way (subst (λ ways. get_elem? ways at ≡ Some way) it.as_slice-9.ensures.value found)))) restarted in
+            at way (still-there at or_none found)))) restarted in
     let (_, _, _, _, rows) = subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways salt it.begins-begun.result world)
       same_engine well in
     let gets : Gets_slot old.pasts it.borrow-begins-2.new before after got.slot ways got.choice salt job it.begins-begun.result.orders = record {
@@ -156,6 +157,12 @@ books-impl-Books-restart-returns-clause-shows it world places known =
 
     ways : List Way
     ways = it.as_slice-9.result.now
+
+    or_none : (ways ≡ []) ⊎ (ways ≡ it.ways-ways.result)
+    or_none = elim it.if-is_full.branch [
+      | inl way ↦ inl (it.as_slice-9.ensures.value ∙ way.ways-is ∙ way.new-ways.ensures.value)
+      | inr way ↦ inr (it.as_slice-9.ensures.value ∙ way.ways-is)
+    ]
 
     salt : ℕ
     salt = it.in-Some-line_of.field-0.salt

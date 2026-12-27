@@ -33,6 +33,7 @@ from Rattle.drive.crate.proofs.Lined use line-begins
 from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Owed use few-owed, none-copied, still-there
 from Rattle.drive.crate.proofs.Showing use comes-in, more-shows
 from Rattle.drive.specs use cached_by
 from Rattle.drive.specs.Follows use Of_size
@@ -98,14 +99,14 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let now = both {𝓁} {settings = it.args.self.old.settings} {others = it.borrow-begins.new} {engine = after} refl refl (ap (λ inner. inner.engine) same)
       (knows, backed, of_size) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
-    let (sizes, bounded, limited, sized, wait, takes, few, made) = whole in
+    let (sizes, bounded, limited, sized, wait, takes, few, made, owed) = whole in
     ((grind (auto, sizes, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), bounded, limited,
         (ap (λ (tables : Tables). length tables.lists) begins.same.0 ∙ sized.0, begins.same.1 ∙ sized.1), subst All_wait (sym it.append-2.ensures.elements)
         (wait-in-both it.loop-self.self-orders it.begins-begun.result.orders wait it.begins-begun.ensures.waits),
         subst (Takes_all old.settings) (sym it.begins-begun.ensures.rules) takes, few, subst All_made (sym it.append-2.ensures.elements)
         (made-both it.loop-self.self-orders it.begins-begun.result.orders made
           (it.begins-begun.ensures.made (subst (◌≤ 64) (sym (ap (λ (engine : Engine). engine.memory.count) it.engine-4.ensures.value
-            ∙ it.submit_text-got.ensures.size ∙ size)) bounded.0)))), count, now, settings,
+            ∙ it.submit_text-got.ensures.size ∙ size)) bounded.0))), owes_few owed), count, now, settings,
       says-then it.args.self.old was_books now_books says given,
       same-then it.args.self.old was_books now_books slabs
         (it.begins-begun.result.orders, it.append-2.ensures.elements, it.begins-begun.ensures.plain, refl,
@@ -196,7 +197,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     waiting_below waits = subst (Waiting_below old.next_id) (sym it.remove-one-2.ensures.rest)
         (waiting-without it.loop-self.self-waiting 0 waits)
 
-    same_ways : ways ≡ it.after-match.ways
+    same_ways : ways ≡ it.if-is_full.ways
     same_ways = it.as_slice-9.ensures.value
 
     Sound_all : (limits : List ℕ) → List Way → Type 0
@@ -210,9 +211,9 @@ books-impl-Books-admit-loop-self-preserved-2 it =
       | inr way ↦ way.text-is
     ]
 
-    sound : (world : World) → Fits pasts before.engine world → Is_clean pasts before.engine
+    sound_first : (world : World) → Fits pasts before.engine world → Is_clean pasts before.engine
         → (limits : List ℕ) × Sound_all limits it.after-match.ways
-    sound world fits clean = elim it.after-match.branch [
+    sound_first world fits clean = elim it.after-match.branch [
       | inl way ↦
           let engine = it.engine-2.ensures.value in
           let (limits, sound) = it.wants-slabs.ensures.sound one (drop 1 it.loop-self.self-waiting) way.in-Some-3.field-0 world
@@ -235,11 +236,31 @@ books-impl-Books-admit-loop-self-preserved-2 it =
                 (sound at one_way (subst (λ ways. get_elem? ways at ≡ Some one_way) way.ways-is found))))
     ]
 
+    -- If too many copies wait, there are no starts.
+    or_none : (ways ≡ []) ⊎ (ways ≡ it.after-match.ways)
+    or_none = elim it.if-is_full.branch [
+      | inl way ↦ inl (same_ways ∙ way.ways-is ∙ way.new-ways.ensures.value)
+      | inr way ↦ inr (same_ways ∙ way.ways-is)
+    ]
+
+    sound : (world : World) → Fits pasts before.engine world → Is_clean pasts before.engine
+        → (limits : List ℕ) × Sound_all limits it.if-is_full.ways
+    sound world fits clean =
+        let (limits, all) = sound_first world fits clean in
+        (limits, λ at one found. all at one (still-there at or_none (subst (λ ways. get_elem? ways at ≡ Some one) (sym same_ways) found)))
+
     submitted : Submitted job text (all_starts ways) got before.engine after.engine
     submitted = subst (λ choices. Submitted job text choices got before.engine after.engine)
         (it.as_slice-5.ensures.value ∙ it.starts.ensures.value
           ∙ ap all_starts (it.as_slice-4.ensures.value ∙ sym same_ways))
         (it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is)
+
+    owes_few : length it.loop-self.self-others.copies ≤ 1048580 → length it.borrow-begins.new.copies ≤ 1048580
+    owes_few owed = few-owed {ways = ways} owed (it.begins.ensures.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value)
+        submitted.granted.few (elim it.if-is_full.branch [
+          | inl way ↦ inl (same_ways ∙ way.ways-is ∙ way.new-ways.ensures.value)
+          | inr way ↦ inr (sym it.is_full.ensures.value ∙ way.if-is_full.is)
+        ]) (λ none_. none-copied ways none_ submitted)
 
     -- Whoever has a slot keeps its line, and the new one gets one.
     gets_line : Keeps_lines it.loop-self.self-lines it.borrow-push-2.new before.engine after.engine
@@ -414,7 +435,7 @@ pub books-impl-Books-admit-loop-self-init : goal.books-impl-Books-admit-loop-sel
 books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made), it.requires.size, it.requires.knows, refl,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega,
       λ _ _ _ known. let (_, _, right) = known in (right, λ over. over))
 

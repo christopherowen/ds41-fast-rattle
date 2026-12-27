@@ -22,6 +22,7 @@ from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs.Sizes use Takes_all, all_slabs
 from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
+from Rattle.lead.types use Others
 from Rattle.orders.specs use All_made, All_wait
 from Rattle.orders.specs.Lemmas.Sendable use made-both
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
@@ -94,6 +95,7 @@ books-impl-Books-land-invariant_of-self it =
       takes = subst (λ rules. Takes_all old.settings rules) (sym goes.rules) it.ranges-returned-self-2.self-invariant.takes;
       right = it.ranges-returned-self-2.self-invariant.right;
       known = it.ranges-returned-self-2.self-invariant.known;
+      owed = it.ranges-returned-self-2.self-invariant.owed;
       waits = subst All_wait (sym it.append.ensures.elements)
         (wait-in-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.waits it.ran-orders.ensures.waits);
       made = subst All_made (sym it.append.ensures.elements)
@@ -127,6 +129,7 @@ books-impl-Books-land-invariant_of-self-2 it =
           takes = subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.self-is)
             way.ranges-returned-self-4.self-invariant.takes;
           right = it.loop-one.invariant.0;
+          owed = subst (λ (books : Books). length books.others.copies ≤ 1048580) (sym way.self-is) way.ranges-returned-self-4.self-invariant.owed;
           known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
             way.ranges-returned-self-4.self-invariant.known;
           waits = subst (λ (books : Books). All_wait books.orders) (sym way.self-is) way.ranges-returned-self-4.self-invariant.waits;
@@ -158,6 +161,8 @@ books-impl-Books-land-invariant_of-self-2 it =
                 (subst (λ rules. Takes_all old.settings rules) (sym (it.blame.ensures.rules ∙ goes.rules))
                   it.ranges-returned-self-2.self-invariant.takes));
             right = it.loop-one.invariant.0;
+            owed = subst (λ (books : Books). length books.others.copies ≤ 1048580) (sym way.self-is)
+              (subst (λ (others : Others). length others.copies ≤ 1048580) (sym it.blame.ensures.others) it.ranges-returned-self-2.self-invariant.owed);
             known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
               (subst (Sized it.borrow-blame.new.others) (sym (ap (λ (settings : Settings). settings.slots) same))
                 (subst (λ others. Sized others old.settings.slots) (sym it.blame.ensures.others) it.ranges-returned-self-2.self-invariant.known));

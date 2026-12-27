@@ -18,6 +18,7 @@ from Rattle.drive.crate.proofs.Gets use gets-matches, restarted-free, restarted-
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.crate.proofs.Layers use chunk-job
+from Rattle.drive.crate.proofs.Owed use still-there
 from Rattle.drive.specs.Halves use Leaves_half, half_in
 from Rattle.drive.specs.Lines use Keeps_lines
 from Rattle.drive.specs.Matches use Matches, Says
@@ -32,7 +33,7 @@ from Rattle.turn.types use Hold
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, length
 from std.Bool use Bool, false, not, true, ◌&&◌
-from std.List use List
+from std.List use List, []
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -66,6 +67,10 @@ books-impl-Books-restart-returns-clause-says it =
     let got = it.in-Some-restart.field-0 in
     let job = it.in-Some.field-0 in
     let ways = it.as_slice-9.result.now in
+    let or_none : (ways ≡ []) ⊎ (ways ≡ it.ways-ways.result) = elim it.if-is_full.branch [
+      | inl way ↦ inl (it.as_slice-9.ensures.value ∙ way.ways-is ∙ way.new-ways.ensures.value)
+      | inr way ↦ inr (it.as_slice-9.ensures.value ∙ way.ways-is)
+    ] in
     let salt = it.in-Some-line_of.field-0.salt in
     let limits = allowed pasts.origins.slots it.as_slice-3.result.now in
     let same_engine = it.engine-4.ensures.value in
@@ -96,7 +101,7 @@ books-impl-Books-restart-returns-clause-says it =
             it.engine-2.ensures.value
             (subst (λ text. Sound pasts it.engine-2.result.now job.prompt text salt limits way)
               (it.text.ensures.value ∙ ap (text_of slot) (it.engine-3.ensures.value ∙ sym it.engine-2.ensures.value))
-              (sound at way (subst (λ ways. get_elem? ways at ≡ Some way) it.as_slice-9.ensures.value found)))) restarted in
+              (sound at way (still-there at or_none found)))) restarted in
         let (world', told, now) = gets-matches {after = after} {got = got} {ways = ways} {result = it.begins-begun.result} matches there
           (matches.short slot job is_job)
           (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) salt job
@@ -139,7 +144,7 @@ books-impl-Books-go_on-loop-slot-init it =
     let count : it.count.result ≡ old.settings.slots =
       it.count.ensures.value ∙ ap (λ (memory : Memory). memory.count) (it.memory.ensures.value
         ∙ ap (λ (engine : Engine). engine.memory) it.engine.ensures.value) ∙ it.requires.size in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made), it.requires.size, it.requires.knows, refl, count, omega,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl, count, omega,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, refl, omega,
       λ _ _ known. (known.2, λ over. over))
 
@@ -195,7 +200,7 @@ books-impl-Books-go_on-loop-slot-preserved it =
               λ start. subst (λ stepper. None_over stepper it.slot.result) (sym way.stepper-is)
                 (one-over {stepper = it.loop-slot.stepper} (none start) it.slot.is (sym it.has_waited.ensures.value ∙ way.if-has_waited.is)))
         ] in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made), size', knows', settings',
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), size', knows', settings',
       count ∙ ap (λ (settings : Settings). settings.slots) (settings ∙ sym settings'),
       omega only (it.slot.is, it.loop-slot-test.is), says', slabs', lines', limit', halves', waiting', owing', over')
 

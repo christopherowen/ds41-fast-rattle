@@ -82,7 +82,7 @@ books-impl-Books-pass-invariant_of-books it =
     let lent = it.work.ensures.lent it.unwrap-work.result it.unwrap-work.ensures.value in
     let was = it.ranges.self-invariant in
     let known = it.sent.ensures.size it.args.self.settings.slots (lent.size.0 ∙ was.known.0, lent.size.1 ∙ was.known.1) in
-    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; takes = was.takes; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
+    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; owed = omega only (ap length it.sent.ensures.copies); takes = was.takes; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
 
 pub books-impl-Books-land-tell-requires-clause-knows : goal.books-impl-Books-land-tell-requires-clause-knows-goal
 books-impl-Books-land-tell-requires-clause-knows it =

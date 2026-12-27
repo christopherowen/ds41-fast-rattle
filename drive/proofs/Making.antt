@@ -208,7 +208,7 @@ books-impl-Books-shrink-invariant_of-self-2 it =
     let whole = it.ranges.self-invariant in
     record {
       sizes = whole.sizes; limited = whole.limited; bounded = whole.bounded; some = whole.some; whole = whole.whole; takes = whole.takes;
-      right = whole.right; known = whole.known; numbered = whole.numbered;
+      right = whole.right; known = whole.known; owed = whole.owed; numbered = whole.numbered;
       waits = grind (whole.waits, wait-in-both);
       made = elim it.if-len-gt0-2.branch [
         | inl way ↦
@@ -320,7 +320,7 @@ books-impl-Books-tidy-loop-one-preserved it =
 
 pub books-impl-Books-admit-invariant_of-self-in-Some : goal.books-impl-Books-admit-invariant_of-self-in-Some-goal
 books-impl-Books-admit-invariant_of-self-in-Some it =
-    let (sizes, bounded, limited, known, wait, takes, few, made) = it.loop-self.invariant.0 in
+    let (sizes, bounded, limited, known, wait, takes, few, made, owed) = it.loop-self.invariant.0 in
     let first = it.in-Some-whole.field-0.orders in
     let slots = it.borrow-push-in-Some.new in
     let one : Sampling = record {
@@ -339,7 +339,7 @@ books-impl-Books-admit-invariant_of-self-in-Some it =
       ] in
     record {
       sizes = sizes; limited = limited; bounded = bounded; some = it.ranges.self-invariant.some; whole = few; takes = takes;
-      right = it.ranges.self-invariant.right; known = known; numbered = (it.loop-self.invariant.7, it.loop-self.invariant.8);
+      right = it.ranges.self-invariant.right; known = known; owed = owed; numbered = (it.loop-self.invariant.7, it.loop-self.invariant.8);
       waits = grind (wait, wait-in-both);
       made = subst All_made (sym it.push-in-Some-2.ensures.value)
         (made-both it.if-len-gt0-in-Some.self-orders [ Order.Choose slots ] masked (choose, tt));

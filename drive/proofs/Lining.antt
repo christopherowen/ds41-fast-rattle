@@ -153,7 +153,7 @@ books-impl-Books-enter-invariant_of-self it =
     let was = it.ranges.self-invariant in
     let next = it.args.self.old.next_id in
     record {
-      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; owed = was.owed; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
       numbered = (lines-more {next = next} {more = next + 1} it.args.self.old.lines omega was.numbered.0,
         subst (Waiting_below (next + 1)) (sym it.push.ensures.value)
           (waiting-push it.args.self.old.waiting _ (waiting-more {next = next} {more = next + 1} it.args.self.old.waiting omega was.numbered.1) omega));
@@ -163,7 +163,7 @@ pub books-impl-Books-end_one-invariant_of-self : goal.books-impl-Books-end_one-i
 books-impl-Books-end_one-invariant_of-self it =
     let was = it.ranges.self-invariant in
     record {
-      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; owed = was.owed; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
       numbered = (was.numbered.0, subst (Waiting_below it.args.self.old.next_id) (sym it.remove.ensures.rest)
         (waiting-without it.args.self.old.waiting it.loop-at.at was.numbered.1));
     }

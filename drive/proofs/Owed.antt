@@ -2,21 +2,26 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Owed ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
 from Rattle.accept.specs use Model
+from Rattle.admit.types use memory-Admitted as Admitted
+from Rattle.begin.specs use all_starts
+from Rattle.begin.types use Way
 from Rattle.drive.specs use Loses
 from Rattle.lead.specs.Owed use
     Besides, NoneOwed, Owes, in_turn, is_in, is_owed, owes-lost
 from Rattle.pool.specs use TakesSlab, slab_of
 from Rattle.pool.specs.Cells use Beside, Cells, Rows
 from Rattle.pool.types use Copied
+from Rattle.serve.specs use Restarted, Submitted
 from Rattle.serve.specs.Right use Right
-from Rattle.serve.types use Engine
-from RattleGenerated.Prelude use cond
-from native.Bool use eqb
+from Rattle.serve.types use Engine, Job
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, leb
+from native.List use get_elem?, length, length-append
 from std.Bool use Bool, false, true, ◌||◌
-from std.List use List, [], ◌∷◌
-from std.Logic use ◌≢◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## Slabs that lose their memory
@@ -94,3 +99,31 @@ loses {owed} {gone} {before} so_far model rows real real' later right owes besid
     let (still, same) =
       owes-lost gone before.memory.slots.pool.backing.slab owed {later = later} so_far.none owes besides in
     (in_turn owed real', still, so_far.right model rows later (in_turn owed real') right same)
+
+none-there : {one : Way} (at : ℕ) → get_elem? [] at ≡ Some one → ⊥
+none-there _ never = grind only never
+
+-- If there are no starts, none of them is wrong.
+pub still-there : {ways those : List Way} {one : Way} (at : ℕ) → (those ≡ []) ⊎ (those ≡ ways) → get_elem? those at ≡ Some one
+    → get_elem? ways at ≡ Some one
+still-there at (inl none_) found = absurd (none-there at (subst (λ ways. get_elem? ways at ≡ Some _) none_ found))
+still-there at (inr same) found = subst (λ ways. get_elem? ways at ≡ Some _) same found
+
+-- A new request brings four copies at most, and none if there are too many.
+pub few-owed : {ways : List Way} {old new copies : List Copied} → length old ≤ 1048580 → new ≡ old ++ copies → length copies ≤ 4
+    → (ways ≡ []) ⊎ (leb 1048576 (length old) ≡ false) → (ways ≡ [] → copies ≡ []) → length new ≤ 1048580
+few-owed {old = old} {copies = copies} owed is few (inl none_) nothing =
+    omega only (ap length is, length-append old copies, ap length (nothing none_), owed)
+few-owed {old = old} {copies = copies} _ is few (inr room) _ =
+    let below : length old < 1048576 = grind only room in
+    omega only (ap length is, length-append old copies, few, below)
+
+pub none-copied : (ways : List Way) {job : Job} {text : List ℕ} {got : Admitted} {before after : Engine} → ways ≡ []
+    → Submitted job text (all_starts ways) got before after → got.copies ≡ []
+none-copied [] _ did = did.granted.gets.1
+none-copied (_ ∷ _) never _ = absurd (grind only never)
+
+pub none-copied-again : (ways : List Way) {slot : ℕ} {got : Admitted} {before after : Engine} → ways ≡ []
+    → Restarted slot (all_starts ways) got before after → got.copies ≡ []
+none-copied-again [] _ did = did.begins.granted.gets.1
+none-copied-again (_ ∷ _) never _ = absurd (grind only never)
