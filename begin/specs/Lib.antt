@@ -467,6 +467,12 @@ way_at ways at = get_elem? ways at
 abbrev pub new_slot : Option Way → (slot : ℕ) → Option ℕ
 new_slot way slot = cond (adopts way) None (Some slot)
 
+-- How many rows of its prompt a slot has that begins so.
+abbrev pub starts_with : Start → ℕ
+starts_with Start.Cold = 0
+starts_with (Start.Child _ tokens _) = tokens
+starts_with (Start.Adopt _ tokens) = tokens
+
 -- What `begins` changes, for the job that the slot has now.
 pub record Begins (old new : Pasts) (engine : Engine) (slot : ℕ) (way : Option Way) (salt : ℕ) (job : Job)
     (orders : List Order) : Type 0 where
@@ -497,6 +503,7 @@ Begins_well pasts engine got ways salt result world =
     let middle = admitted (start_at (all_starts ways) got.choice) got.slot salt world in
     Obeys result.orders middle × Fits pasts engine (after result.orders middle) × Waits_well got.slot engine result.hold
       × ((after result.orders middle).opens got.slot ≡ false)
+      × (held_by got.slot engine ≡ starts_with (start_at (all_starts ways) got.choice))
 
 -- Some slots aren't used any more, or their requests have ended, and nothing else has changed.
 pub record Lets_go (before after : Engine) : Type 0 where

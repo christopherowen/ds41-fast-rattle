@@ -14,7 +14,7 @@ from Rattle.begin.crate.proofs.Sweep use fits-left, swept-goes
 from Rattle.begin.specs use
     At_checkpoint, Begins, Fits, Lends, Sound, Swept, Waits_well, adopts, all_starts, begun, first_orders, forget,
     has_job, hold_for, is_kept, is_slot, is_used, left_over, lender, new_slot, nobody, past_at, start_of,
-    way_at
+    starts_with, way_at
 from Rattle.begin.specs.Mover use Obeys, World, admitted, after
 from Rattle.begin.types use Past, Pasts, Way
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -135,7 +135,8 @@ impl-Pasts-begins-returns-clause-right it before world job text limits fits shor
     subst (λ start. Obeys it.borrow-push_first.new (admitted start got.slot salt world)
         × Fits new engine (after it.borrow-push_first.new (admitted start got.slot salt world))
         × Waits_well got.slot engine it.hold_for.result
-        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false))
+        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false)
+        × (held_by got.slot engine ≡ starts_with start))
       (sym (start-is ways got.choice))
       (all-well {old = old} {before = before} {engine = engine} {world = world} {got = got} {ways = ways} {salt = salt}
         {job = job} {text = text} {limits = limits} fits short runs.prompt.0
@@ -303,7 +304,8 @@ impl-Pasts-begins-returns-clause-again it before world slot job limits fits shor
     subst (λ start. Obeys it.borrow-push_first.new (admitted start got.slot salt world)
         × Fits new engine (after it.borrow-push_first.new (admitted start got.slot salt world))
         × Waits_well got.slot engine it.hold_for.result
-        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false))
+        × ((after it.borrow-push_first.new (admitted start got.slot salt world)).opens got.slot ≡ false)
+        × (held_by got.slot engine ≡ starts_with start))
       (sym (start-is ways got.choice))
       (all-well {old = old} {before = between} {engine = engine} {world = world} {got = got} {ways = ways} {salt = salt}
         {job = job} {text = text} {limits = limits} now short runs.prompt.0

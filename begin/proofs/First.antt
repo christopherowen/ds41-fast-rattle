@@ -16,8 +16,7 @@ from Rattle.begin.crate.proofs.Sweep use
 from Rattle.begin.specs use
     At_checkpoint, Begins, Begins_well, Fits, Fits_slot, Lends, Numbered, Sound, Waits_well, adopts, all_starts, begun,
     cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used, left_over, lender,
-    new_slot,
-    nobody, past_at, stays, way_at
+    new_slot, nobody, past_at, starts_with, stays, way_at
 from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, at, check_of, restored, told_of
 from Rattle.begin.types use Begun, Past, Pasts, Way
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -356,6 +355,16 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
   first-shuts (Some (Way.Adopt donor tokens first as_full)) is sound =
       closed' donor tokens first as_full is (sound (Way.Adopt donor tokens first as_full) refl)
 
+  -- What it shares is what it has.
+  first-held : (way : Option Way) → way_at ways got.choice ≡ way → held_by got.slot engine ≡ starts_with (start_for way)
+  first-held None is = (granted None is).gets.2 3 omega
+  first-held (Some (Way.Wait slot donor kept)) is = (granted (Some (Way.Wait slot donor kept)) is).gets.2 3 omega
+  first-held (Some (Way.Replay donor from_ kept first)) is = (granted (Some (Way.Replay donor from_ kept first)) is).gets.2 3 omega
+  first-held (Some (Way.Share donor tokens first as_full)) is =
+      (granted (Some (Way.Share donor tokens first as_full)) is).gets.2 3 omega
+  first-held (Some (Way.Adopt donor tokens first as_full)) is =
+      (granted (Some (Way.Adopt donor tokens first as_full)) is).gets.3 3 omega
+
   waits-well : (way : Option Way) → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one)
       → Waits_well got.slot engine (hold_for way job.id)
   waits-well None _ = _
@@ -463,6 +472,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
 
     pub all-well : Obeys result.orders (middle way) × Fits new engine (after result.orders (middle way))
         × Waits_well got.slot engine result.hold × ((after result.orders (middle way)).opens got.slot ≡ false)
+        × (held_by got.slot engine ≡ starts_with (start_for way))
     all-well =
         ( subst (λ orders. Obeys orders (middle way)) (sym begins.gives)
             (obeys-both (forget gone) orders (middle way)
@@ -470,4 +480,5 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
               (subst (Obeys orders) (sym (after-forget gone (middle way))) first_ones.0))
         , subst (Fits new engine) (sym all_after) fits_after
         , subst (Waits_well got.slot engine) (sym holds) (waits-well way sound)
-        , ap (λ (world : World). world.opens got.slot) all_after ∙ first-shuts way is sound )
+        , ap (λ (world : World). world.opens got.slot) all_after ∙ first-shuts way is sound
+        , first-held way is )

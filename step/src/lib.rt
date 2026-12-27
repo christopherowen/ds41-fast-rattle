@@ -230,6 +230,7 @@ impl Stepper {
         ensures there { (got : _) → result ≡ Some got → job_of got.slot self.new.inner.engine ≡ Some (record { id = id; prompt = prompt; end = prompt + most; stop = stop; }) }
         ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
+        ensures free { (got : _) → result ≡ Some got → is_begun got.slot self.old.inner.begun ≡ false }
         ensures rest { Rest self.old self.new }
         ensures backing { backing_of self.new.inner.engine ≡ backing_of self.old.inner.engine }
         ensures running {
@@ -318,6 +319,7 @@ impl Stepper {
             (got : _) (job : _) → result ≡ Some got → job_of slot self.old.inner.engine ≡ Some job → job_of got.slot self.new.inner.engine ≡ Some job
         }
         ensures elsewhere { (got : _) → result ≡ Some got → is_begun slot self.old.inner.begun ≡ false }
+        ensures free { (got : _) → result ≡ Some got → is_begun got.slot self.old.inner.begun ≡ false }
         ensures size { self.new.inner.engine.memory.count ≡ self.old.inner.engine.memory.count }
         ensures begun { (self.new.inner.begun ≡ self.old.inner.begun) × (begun_part self.new.inner ≡ begun_part self.old.inner) }
         ensures rest { Rest self.old self.new }

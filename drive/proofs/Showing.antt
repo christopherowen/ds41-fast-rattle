@@ -110,12 +110,12 @@ goes-waits {slot = slot} {one = one} {hold = hold} it marks owing waits is =
 
 -- Requests have ended, and nobody has come.
 pub ends-right : {was now : Album} {old new : Pasts} {before after : Stepper} (orders later : List Order) {places : List Place}
-    → Same_album was now after.inner.engine
+    → Same_album was now after.inner.engine → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
     → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on old new before after slot one)
     → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → drops_any slot later ≡ false)
     → Pictured was old before.inner.engine [] orders places × Waits_right was old before
     → Pictured now new after.inner.engine [] (orders ++ later) places × Waits_right now new after
-ends-right {was} {now} {old} {new} {before} {after} orders later {places} album goes keeps (it, waits) =
+ends-right {was} {now} {old} {new} {before} {after} orders later {places} album count goes keeps (it, waits) =
     let marks_on : (slot : ℕ) → marks_at now slot ≡ marks_at was slot = λ slot. ap (λ marks. get_or marks slot []) album.marks in
     let on : Pictured was new after.inner.engine [] (orders ++ later) places =
       pictured-on orders later (record {
@@ -147,18 +147,20 @@ ends-right {was} {now} {old} {new} {before} {after} orders later {places} album 
       owing = λ one job among runs its is.
         let its_own = goes one.slot job runs in
         λ none. waits.owing one job (album.owed one among) its_own.job its is (sym its_own.hold ∙ none);
+      wide = ap (λ marks. length marks) album.marks ∙ waits.wide ∙ sym count;
     })
 
 -- The same, where the orders are known by an equation.
 pub ends-as : {was now : Album} {old new : Pasts} {before after : Stepper} {all : List Order} (orders later : List Order)
     {places : List Place} → all ≡ orders ++ later → Same_album was now after.inner.engine
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
     → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on old new before after slot one)
     → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → drops_any slot later ≡ false)
     → Pictured was old before.inner.engine [] orders places × Waits_right was old before
     → Pictured now new after.inner.engine [] all places × Waits_right now new after
-ends-as {now = now} {new = new} {after = after} orders later {places} are album goes keeps right =
+ends-as {now = now} {new = new} {after = after} orders later {places} are album count goes keeps right =
     subst (λ all. Pictured now new after.inner.engine [] all places × Waits_right now new after) (sym are)
-      (ends-right orders later album goes keeps right)
+      (ends-right orders later album count goes keeps right)
 
 pub album-same : {was now : Album} {engine : Engine} → now ≡ was → Same_album was now engine
 album-same same = record {
@@ -295,6 +297,7 @@ pub record Comes_in (was now : Album) (old new : Pasts) (before after : Stepper)
   pub waits : (entry : Owing) → entry.slot ≡ own → One_of entry now.owing → entry.waits ≡ true → hold_of own after.waits.holds ≢ None
   pub hold : hold_of own after.waits.holds ≢ None
       → ((past_at own new).waits ≡ true) × (length (text_of own after.inner.engine) ≡ one.prompt) × (is_begun own after.inner.begun ≡ false)
+  pub wide : length now.marks ≡ after.inner.engine.memory.count
 
 one-job : {one other : Job} {job : Option Job} → job ≡ Some one → job ≡ Some other → one ≡ other
 one-job is is_too = grind only (is, is_too)
@@ -372,6 +375,7 @@ comes-in {was} {now} {old} {new} {before} {after} {own} {one} orders later {plac
             let goes = it.others entry.slot job apart runs in
             λ none. waits.owing entry job (it.owed entry apart among) goes.job its is (sym goes.hold ∙ none)
       ];
+      wide = it.wide;
     })
   where
     last : (first : Bool) {other : Bool} → other ≡ true → (first || other) ≡ true

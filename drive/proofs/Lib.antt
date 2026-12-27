@@ -14,6 +14,7 @@ pub mod Blame
 pub mod Branching
 pub mod Choosing
 pub mod Chunk
+pub mod Coming
 pub mod Counting
 pub mod Covered
 pub mod Cuts

@@ -3,6 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.serve.specs use Beside, Untouched, held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Part, Want
 use Rattle.weave.crate.needs {𝓁} as goal
@@ -230,3 +231,33 @@ pub impl-Step-take_branched-returns-clause-begun : goal.impl-Step-take_branched-
 impl-Step-take_branched-returns-clause-begun it =
     let fit = it.requires.fit in
     (refl, goes-on fit.alone it.ranges.self-invariant.waits (it.take_branched-engine.ensures.took fit.part fit.alone).1)
+
+-- ## A request gets a slot
+
+-- The chunk's slot has a request.
+free-slot : (begun : Option Begun) {engine : Engine} (slot : ℕ)
+    → ((one : Begun) → begun ≡ Some one → (part : Part) × (part_of (chunk one.rows) one.slot engine ≡ Some part))
+    → job_of slot engine ≡ None → is_begun slot begun ≡ false
+free-slot None _ _ _ = refl
+free-slot (Some one) {engine} slot there free = on (eqb one.slot slot) refl
+  where
+    on : (its : Bool) → eqb one.slot slot ≡ its → eqb one.slot slot ≡ false
+    on false is = is
+    on true is =
+        let same : one.slot ≡ slot = grind only is in
+        let (_, does) = there one refl in
+        absurd (not-none (sym does ∙ ap (part_for (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine))
+          (ap (λ slot. job_of slot engine) same ∙ free)))
+
+pub impl-Loop-submit_text-returns-clause-free : goal.impl-Loop-submit_text-returns-clause-free-goal
+impl-Loop-submit_text-returns-clause-free it got is =
+    free-slot it.args.self.old.begun {engine = it.args.self.old.engine} got.slot it.ranges.self-invariant.there (it.submit_text.ensures.admitted got is).was_free
+
+pub impl-Loop-restart-returns-clause-free : goal.impl-Loop-restart-returns-clause-free-goal
+impl-Loop-restart-returns-clause-free it got is =
+    let did = it.restart.ensures.restarted got is in
+    elim (same_or_not got.slot it.args.slot) [
+      | inl same ↦ ap (λ slot. is_begun slot it.args.self.old.begun) same ∙ sym it.is_begun.ensures.value ∙ it.if-is_begun.is
+      | inr apart ↦ free-slot it.args.self.old.begun {engine = it.args.self.old.engine} got.slot it.ranges.self-invariant.there
+          (sym (did.ends.1.others got.slot apart).job ∙ did.begins.was_free)
+    ]

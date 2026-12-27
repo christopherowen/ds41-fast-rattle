@@ -4,7 +4,7 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use past_at
 from Rattle.begin.types use Pasts
-from Rattle.drive.specs.Pictures use marks_at, marks_in, number_of
+from Rattle.drive.specs.Pictures use marks_at, number_of
 from Rattle.drive.specs.Taken use length_for
 from Rattle.drive.types use
     books-Books as Books, pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture, pictures-Step as Step,
@@ -158,6 +158,8 @@ pub record Waits_right (album : Album) (pasts : Pasts) (stepper : Stepper) : Typ
         × ((mark : Mark) → One_of mark (marks_at album slot) → Owed album slot job.id mark)
   pub owing : (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot stepper.inner.engine ≡ Some job
       → job.id ≡ one.id → one.waits ≡ true → hold_of one.slot stepper.waits.holds ≢ None
+  -- The album has a list of pictures for each slot.
+  pub wide : length album.marks ≡ stepper.inner.engine.memory.count
 
 -- Whoever could go on has begun anew.
 abbrev pub None_over : Stepper → (count : ℕ) → Type 0
@@ -175,11 +177,3 @@ Shows_right books stepper places =
 
 abbrev pub Still_shows : (old new : Books) → (before after : Stepper) → Type 0
 Still_shows old new before after = (places : List Place) → Shows_right old before places → Shows_right new after places
-
--- The pictures of a request that has no slot yet are in its prompt.
-abbrev pub marks_of_waiting : Waiting → List Mark
-marks_of_waiting one = marks_in one.request.pictures
-
-abbrev pub All_may_show : List Waiting → Type 0
-All_may_show waiting = (one : Waiting) → One_of one waiting
-    → All_cover (marks_of_waiting one) (length one.request.prompt) one.request.prompt

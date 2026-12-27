@@ -1,0 +1,572 @@
+-- What a request has that gets a slot: the orders that go out for it, the rows that it begins with, and its pictures. Start at
+-- `moves-in` and `takes-in`.
+
+from RattleGenerated.Prelude use ThisTarget, cond
+mod Coming ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use start_at
+from Rattle.begin.specs use
+    Begins, all_starts, begun, first_orders, forget, hold_for, is_slot, left_over, lender, new_slot, nobody, past_at, start_of,
+    starts_with, way_at
+from Rattle.begin.specs.Lemmas.Lists use at-drop, long-drop, long-set, set-beside, set-here
+from Rattle.begin.types use Past, Pasts, Way
+from Rattle.drive.crate.proofs.Between use swept-same
+from Rattle.drive.crate.proofs.Halted use runs-held
+from Rattle.drive.crate.proofs.Seen use drops-both, drops-none, is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
+from Rattle.drive.crate.proofs.Showing use Comes_in, Goes_on, elsewhere-stays, elsewhere-was, forget-drops
+from Rattle.drive.specs use cached_by, spans_in
+from Rattle.drive.specs.Pictured use All_cover, Covers, One_of, Owed, Pictured, Waits_right, drops_any, first_row, mark_end
+from Rattle.drive.specs.Pictures use all_moved, left_by, marks_at, marks_in, moves, needed, owes_new, put_marks, those_elsewhere
+from Rattle.drive.types use pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.images.specs use fits, is_placeholders
+from Rattle.orders.types use Order
+from Rattle.serve.specs use Runs_on, held_by, job_of, text_of
+from Rattle.serve.types use Job
+from Rattle.shown.types use Place
+from Rattle.step.types use Stepper
+from Rattle.turn.specs use hold_of
+from Rattle.turn.types use Hold
+from Rattle.weave.specs use is_begun
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What goes out
+
+itself : (slot : ℕ) → eqb slot slot ≡ true
+itself slot = grind
+
+another : {slot other : ℕ} → other ≢ slot → eqb slot other ≡ false
+another {slot} {other} apart = on (eqb slot other) refl
+  where
+    on : (its : Bool) → eqb slot other ≡ its → its ≡ false
+    on false _ = refl
+    on true is = absurd (apart (grind only is))
+
+-- Whatever pictures the slot had places for, they are gone.
+pub first-drops : (way : Option Way) (slot prompt : ℕ) (text : List ℕ) → drops_any slot (first_orders way slot prompt text) ≡ true
+first-drops None slot _ _ = ap (λ its. (its || false) || false) (itself slot)
+first-drops (Some (Way.Wait _ _ _)) slot _ _ = ap (λ its. (its || false) || false) (itself slot)
+first-drops (Some (Way.Replay _ from_ kept _)) slot _ text =
+    ap (λ its. (its || false) || drops_any slot [ Order.Replay slot from_ kept, Order.Ahead slot (from_ - 3) (take 3 (drop (from_ - 3) text)) ])
+      (itself slot)
+first-drops (Some (Way.Share donor tokens _ _)) slot prompt _ =
+    ap (λ its. (its || false) || drops_any slot (Order.Restore slot tokens donor
+        ∷ cond (ltb tokens prompt || ltb tokens 512) [] [ Order.Keep slot tokens slot ])) (itself slot)
+first-drops (Some (Way.Adopt _ _ _ _)) slot _ _ = ap (λ its. its || false) (itself slot)
+
+first-keeps : (way : Option Way) (slot prompt : ℕ) (text : List ℕ) (other : ℕ) → other ≢ slot
+    → drops_any other (first_orders way slot prompt text) ≡ false
+first-keeps None slot _ _ other apart = ap (λ its. (its || false) || false) (another apart)
+first-keeps (Some (Way.Wait _ _ _)) slot _ _ other apart = ap (λ its. (its || false) || false) (another apart)
+first-keeps (Some (Way.Replay _ _ _ _)) slot _ _ other apart = ap (λ its. (its || false) || false) (another apart)
+first-keeps (Some (Way.Share _ tokens _ _)) slot prompt _ other apart =
+    ap (λ its. (its || false) || (its || drops_any other (cond (ltb tokens prompt || ltb tokens 512) [] [ Order.Keep slot tokens slot ])))
+        (another apart)
+      ∙ on (ltb tokens prompt || ltb tokens 512)
+  where
+    on : (few : Bool) → drops_any other (cond few [] [ Order.Keep slot tokens slot ]) ≡ false
+    on true = refl
+    on false = refl
+first-keeps (Some (Way.Adopt _ _ _ _)) slot _ _ other apart = ap (λ its. its || false) (another apart)
+
+-- ## How much of the prompt it has
+
+abbrev rows_from : Option Way → ℕ
+rows_from None = 0
+rows_from (Some way) = starts_with (start_of way)
+
+from-start : (ways : List Way) (at : ℕ) → starts_with (start_at (all_starts ways) at) ≡ rows_from (way_at ways at)
+from-start [] zero = refl
+from-start [] (suc _) = refl
+from-start (_ ∷ _) zero = refl
+from-start (_ ∷ rest) (suc at) = from-start rest at
+
+abbrev row_of : Past → (held : ℕ) → ℕ
+row_of past held = cond (eqb past.again 0) held past.again
+
+-- The books count at most the rows before the first one that runs.
+first-of : (way : Option Way) (prompt salt known held : ℕ) (own : Past) → held ≡ rows_from way
+    → cached_by way ≤ row_of (begun way prompt salt known own) held
+first-of None _ _ _ _ _ _ = omega
+first-of (Some (Way.Wait _ _ _)) _ _ _ _ _ _ = omega
+first-of (Some (Way.Replay _ from_ kept _)) _ _ _ held _ _ = on (eqb from_ 0) refl
+  where
+    on : (none : Bool) → eqb from_ 0 ≡ none → from_ ≤ cond none held from_
+    on true is = let zero : from_ ≡ 0 = grind only is in omega only zero
+    on false _ = omega
+first-of (Some (Way.Share _ tokens _ _)) _ _ _ _ _ is = subst (tokens ≤◌) (sym is) omega
+first-of (Some (Way.Adopt _ tokens _ _)) _ _ _ _ _ is = subst (tokens ≤◌) (sym is) omega
+
+waits-so : (way : Option Way) (prompt salt known id : ℕ) (own : Past) → hold_for way id ≢ None
+    → (begun way prompt salt known own).waits ≡ true
+waits-so None _ _ _ _ _ never = absurd (never refl)
+waits-so (Some (Way.Wait _ _ _)) _ _ _ _ _ _ = refl
+waits-so (Some (Way.Replay _ _ _ _)) _ _ _ _ _ never = absurd (never refl)
+waits-so (Some (Way.Share _ _ _ _)) _ _ _ _ _ never = absurd (never refl)
+waits-so (Some (Way.Adopt _ _ _ _)) _ _ _ _ _ never = absurd (never refl)
+
+-- ## The slot
+
+-- What is true of the slots after a request has got one, whether it is new or has waited.
+pub record Gets_slot (old new : Pasts) (before after : Stepper) (own : ℕ) (ways : List Way) (choice salt : ℕ) (one : Job)
+    (orders : List Order) : Type 0 where
+  pub runs : job_of own after.inner.engine ≡ Some one
+  pub begins : Begins old new after.inner.engine own (way_at ways choice) salt one orders
+  pub inside : own < length old.slots
+  pub held : held_by own after.inner.engine ≡ starts_with (start_at (all_starts ways) choice)
+  pub others : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job
+      → (job_of slot before.inner.engine ≡ Some job) × Runs_on slot before.inner.engine after.inner.engine
+  pub hold : (slot : ℕ) → slot ≢ own → hold_of slot after.waits.holds ≡ hold_of slot before.waits.holds
+  pub begun : after.inner.begun ≡ before.inner.begun
+
+not-new : (way : Option Way) (slot other : ℕ) → other ≢ slot → is_slot (new_slot way slot) other ≡ false
+not-new way slot other apart = on way
+  where
+    one : is_slot (Some slot) other ≡ false
+    one = grind only apart
+
+    on : (way : Option Way) → is_slot (new_slot way slot) other ≡ false
+    on None = one
+    on (Some (Way.Wait _ _ _)) = one
+    on (Some (Way.Replay _ _ _ _)) = one
+    on (Some (Way.Share _ _ _ _)) = one
+    on (Some (Way.Adopt _ _ _ _)) = refl
+
+mod _ {old new : Pasts} {before after : Stepper} {own : ℕ} {ways : List Way} {choice salt : ℕ} {one : Job} {orders : List Order}
+    (it : Gets_slot old new before after own ways choice salt one orders) where
+  abbrev way : Option Way
+  way = way_at ways choice
+
+  abbrev gone : List ℕ
+  gone = left_over old.slots after.inner.engine (new_slot way own) after.inner.engine.memory.count
+
+  abbrev known : ℕ
+  known = (past_at (lender way own) old).known
+
+  its_past : past_at own new ≡ begun way one.prompt salt known (past_at own old)
+  its_past = ap (λ slots. get_or slots own nobody) it.begins.slots
+      ∙ set-here it.begins.swept own _ nobody (omega only (it.inside, it.begins.sweeps.0))
+
+  pub others-go : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job → Goes_on old new before after slot job
+  others-go slot job apart is =
+      let (was, runs) = it.others slot job apart is in
+      record {
+        job = was;
+        past = ap (λ slots. get_or slots slot nobody) it.begins.slots ∙ set-beside it.begins.swept own slot _ nobody apart
+          ∙ swept-same {engine = after.inner.engine} {new = new_slot way own} slot it.begins.sweeps (not-new way own slot apart) is;
+        text = runs.text; held = runs-held runs; hold = it.hold slot apart; begun = λ none. ap (is_begun slot) it.begun ∙ none;
+      }
+
+  pub its-drops : drops_any own orders ≡ true
+  its-drops = ap (drops_any own) it.begins.gives
+      ∙ drops-both own (forget gone) (first_orders way own one.prompt (text_of own after.inner.engine))
+      ∙ ap (λ first. first || drops_any own (first_orders way own one.prompt (text_of own after.inner.engine))) (forget-drops gone own)
+      ∙ first-drops way own one.prompt (text_of own after.inner.engine)
+
+  pub others-keep : (slot : ℕ) → slot ≢ own → drops_any slot orders ≡ false
+  others-keep slot apart = ap (drops_any slot) it.begins.gives
+      ∙ drops-none slot (forget gone) (first_orders way own one.prompt (text_of own after.inner.engine)) (forget-drops gone slot)
+          (first-keeps way own one.prompt (text_of own after.inner.engine) slot apart)
+
+  pub its-rows : cached_by way ≤ first_row new after.inner.engine own
+  its-rows = subst (λ past. cached_by way ≤ row_of past (held_by own after.inner.engine)) (sym its_past)
+      (first-of way one.prompt salt known (held_by own after.inner.engine) (past_at own old) (it.held ∙ from-start ways choice))
+
+  pub its-waits : hold_for way one.id ≢ None → (past_at own new).waits ≡ true
+  its-waits some = ap (λ (past : Past). past.waits) its_past ∙ waits-so way one.prompt salt known one.id (past_at own old) some
+
+-- ## Its pictures
+
+pub mark-of : (all : List Picture) {mark : Mark} → One_of mark (marks_in all) → (one : Picture) × One_of one all × (one.mark ≡ mark)
+mark-of [] there = absurd (none-of there)
+mark-of (one ∷ rest) there = elim (one-or-later there) [
+  | inl same ↦ (one, is-first one rest, sym same)
+  | inr later ↦ let (other, among, is) = mark-of rest later in (other, is-later one among, is)
+]
+
+pub mark-among : (all : List Picture) {one : Picture} → One_of one all → One_of one.mark (marks_in all)
+mark-among [] there = absurd (none-of there)
+mark-among (first ∷ rest) there = elim (one-or-later there) [
+  | inl same ↦ (0, ap (λ (one : Picture). Some one.mark) (sym same))
+  | inr later ↦ is-later first.mark (mark-among rest later)
+]
+
+needed-was : (kept : ℕ) (all : List Picture) {one : Picture} → One_of one (needed kept all) → One_of one all
+needed-was _ [] there = there
+needed-was kept (first ∷ rest) {one} there = on (ltb kept (mark_end first.mark)) (needed-was kept rest) there
+  where
+    on : (test : Bool) → (One_of one (needed kept rest) → One_of one rest)
+        → One_of one (cond test (first ∷ needed kept rest) (needed kept rest)) → One_of one (first ∷ rest)
+    on true was there = elim (one-or-later there) [
+      | inl same ↦ (0, ap Some (sym same))
+      | inr later ↦ is-later first (was later)
+    ]
+    on false was there = is-later first (was there)
+
+needed-has : (kept : ℕ) (all : List Picture) {one : Picture} → One_of one all → kept < mark_end one.mark → One_of one (needed kept all)
+needed-has _ [] there _ = there
+needed-has kept (first ∷ rest) {one} there more = elim (one-or-later there) [
+  | inl same ↦
+      let test : ltb kept (mark_end first.mark) ≡ true =
+        ap (λ (one : Picture). ltb kept (mark_end one.mark)) (sym same) ∙ grind only more in
+      subst (λ test. One_of one (cond test (first ∷ needed kept rest) (needed kept rest))) (sym test) (0, ap Some (sym same))
+  | inr later ↦ on (ltb kept (mark_end first.mark)) (needed-has kept rest later more)
+]
+  where
+    on : (test : Bool) → One_of one (needed kept rest) → One_of one (cond test (first ∷ needed kept rest) (needed kept rest))
+    on true there = is-later first there
+    on false there = there
+
+pub left-was : (waits : Bool) (kept : ℕ) (all : List Picture) {one : Picture} → One_of one (left_by waits kept all) → One_of one all
+left-was true _ _ there = there
+left-was false kept all there = needed-was kept all there
+
+pub left-has : (waits : Bool) (kept : ℕ) (all : List Picture) {one : Picture} → One_of one all
+    → (waits ≡ true) ⊎ (kept < mark_end one.mark) → One_of one (left_by waits kept all)
+left-has true _ _ there _ = there
+left-has false kept all there why = elim why [
+  | inl never ↦ absurd (grind only never)
+  | inr more ↦ needed-has kept all there more
+]
+
+pub owes-was : (slot id : ℕ) (waits : Bool) (left : List Picture) {entry : Owing} → One_of entry (owes_new slot id waits left)
+    → entry ≡ record { slot = slot; id = id; waits = waits; left = left }
+owes-was _ _ _ [] there = absurd (none-of there)
+owes-was _ _ _ (_ ∷ _) there = elim (one-or-later {rest = []} there) [
+  | inl same ↦ same
+  | inr never ↦ absurd (none-of never)
+]
+
+pub owes-has : (slot id : ℕ) (waits : Bool) (left : List Picture) {one : Picture} → One_of one left
+    → One_of (record { slot = slot; id = id; waits = waits; left = left }) (owes_new slot id waits left)
+owes-has _ _ _ [] there = absurd (none-of there)
+owes-has _ _ _ (_ ∷ _) _ = (0, refl)
+
+-- ## Its prompt
+
+row-shows : (text : List ℕ) (count at : ℕ) → is_placeholders (take count text) ≡ true → count ≤ length text → at < count
+    → get_elem? text at ≡ Some 129264
+row-shows [] _ _ _ long less = absurd (omega only (long, less))
+row-shows (_ ∷ _) zero _ _ _ less = absurd (omega only less)
+row-shows (_ ∷ _) (suc _) zero is _ _ = ap Some (grind only is)
+row-shows (_ ∷ rest) (suc count) (suc at) is long less =
+    row-shows rest count at (grind only is) (omega only long) (omega only less)
+
+-- Whatever has room in the prompt covers rows that have the token for pictures.
+pub all-covered : (from_ : ℕ) (prompt : List ℕ) (pictures : List Picture) → fits from_ prompt (spans_in pictures) ≡ true
+    → All_cover (marks_in pictures) (length prompt) prompt
+all-covered _ _ [] _ _ among = absurd (none-of among)
+all-covered from_ prompt (one ∷ rest) is mark among = elim (one-or-later among) [
+  | inl same ↦ subst (λ mark. Covers mark (length prompt) prompt) (sym same) (record {
+      inside = inside;
+      images = λ row after before.
+        ap (get_elem? prompt) {x = row} {y = start + (row - start)} (omega only after) ∙ sym (at-drop start (row - start) prompt)
+          ∙ row-shows (drop start prompt) one.mark.count (row - start) shows (omega only (long-drop start prompt, inside)) (omega only (after, before));
+    })
+  | inr later ↦ all-covered (start + one.mark.count) prompt rest (grind only is) mark later
+]
+  where
+    start : ℕ
+    start = one.mark.start
+
+    inside : mark_end one.mark ≤ length prompt
+    inside = grind only is
+
+    shows : is_placeholders (take one.mark.count (drop start prompt)) ≡ true
+    shows = grind only is
+
+at-front : (first rest : List ℕ) (at : ℕ) → at < length first → get_elem? (first ++ rest) at ≡ get_elem? first at
+at-front [] _ _ less = absurd (omega only less)
+at-front (_ ∷ _) _ zero _ = refl
+at-front (_ ∷ first) rest (suc at) less = at-front first rest at (omega only less)
+
+-- With a token more it still has them.
+pub longer-covered : {marks : List Mark} {prompt : List ℕ} (more : List ℕ) → All_cover marks (length prompt) prompt
+    → All_cover marks (length prompt) (prompt ++ more)
+longer-covered {prompt = prompt} more covers mark among =
+    let it = covers mark among in
+    record { inside = it.inside; images = λ row after before. at-front prompt more row (omega only (before, it.inside)) ∙ it.images row after before; }
+
+-- ## From one slot to another
+
+abbrev pub came : (slot id : ℕ) (waits : Bool) (kept : ℕ) → Owing → Owing
+came slot id waits kept one = record { slot = slot; id = id; waits = waits; left = left_by waits kept one.left }
+
+mod _ (before slot id : ℕ) (waits : Bool) (kept : ℕ) where
+  abbrev later : List Owing → List Owing
+  later rest = all_moved before slot id waits kept rest
+
+  -- Whoever is owed something was there before, or it is this request.
+  pub moved-from : (all : List Owing) {entry : Owing} → One_of entry (all_moved before slot id waits kept all)
+      → (One_of entry all × (entry.slot ≢ slot))
+        ⊎ ((one : Owing) × One_of one all × (one.slot ≡ before) × (one.id ≡ id) × (entry ≡ came slot id waits kept one))
+  moved-from [] there = absurd (none-of there)
+  moved-from (one ∷ rest) {entry} there = on (moved-from rest) (moves before id one) refl (eqb one.slot slot) refl there
+    where
+      Was : List Owing → Type 0
+      Was all = (One_of entry all × (entry.slot ≢ slot))
+          ⊎ ((one : Owing) × One_of one all × (one.slot ≡ before) × (one.id ≡ id) × (entry ≡ came slot id waits kept one))
+
+      more : Was rest → Was (one ∷ rest)
+      more (inl (there, apart)) = inl (is-later one there, apart)
+      more (inr (other, there, slot, number, is)) = inr (other, is-later one there, slot, number, is)
+
+      on : (One_of entry (later rest) → Was rest) → (its : Bool) → moves before id one ≡ its → (here : Bool) → eqb one.slot slot ≡ here
+          → One_of entry (cond its (came slot id waits kept one ∷ later rest) (cond here (later rest) (one ∷ later rest))) → Was (one ∷ rest)
+      on was true is _ _ there = elim (one-or-later there) [
+        | inl same ↦ inr (one, is-first one rest, grind only is, grind only is, same)
+        | inr after ↦ more (was after)
+      ]
+      on was false _ true _ there = more (was there)
+      on was false _ false isnt there = elim (one-or-later there) [
+        | inl same ↦ inl ((0, ap Some (sym same)), λ here. absurd (grind only (isnt, sym (ap (λ (one : Owing). one.slot) same) ∙ here)))
+        | inr after ↦ more (was after)
+      ]
+
+  pub moved-stays : (all : List Owing) {entry : Owing} → One_of entry all → entry.slot ≢ slot → entry.slot ≢ before
+      → One_of entry (all_moved before slot id waits kept all)
+  moved-stays [] there _ _ = there
+  moved-stays (one ∷ rest) {entry} there apart differs = elim (one-or-later there) [
+    | inl same ↦
+        let here : eqb one.slot slot ≡ false = another (λ is. apart (ap (λ (one : Owing). one.slot) same ∙ sym is)) in
+        let isnt : eqb one.slot before ≡ false = another (λ is. differs (ap (λ (one : Owing). one.slot) same ∙ sym is)) in
+        subst (λ test. One_of entry (cond (test && eqb one.id id) (came slot id waits kept one ∷ later rest)
+            (cond (eqb one.slot slot) (later rest) (one ∷ later rest)))) (sym isnt)
+          (subst (λ test. One_of entry (cond test (later rest) (one ∷ later rest))) (sym here) (0, ap Some (sym same)))
+    | inr after ↦ on (moves before id one) (eqb one.slot slot) (moved-stays rest after apart differs)
+  ]
+    where
+      on : (its here : Bool) → One_of entry (later rest)
+          → One_of entry (cond its (came slot id waits kept one ∷ later rest) (cond here (later rest) (one ∷ later rest)))
+      on true _ there = is-later _ there
+      on false true there = there
+      on false false there = is-later one there
+
+  pub moved-there : (all : List Owing) {one : Owing} → One_of one all → one.slot ≡ before → one.id ≡ id
+      → One_of (came slot id waits kept one) (all_moved before slot id waits kept all)
+  moved-there [] there _ _ = absurd (none-of there)
+  moved-there (first ∷ rest) {one} there its number = elim (one-or-later there) [
+    | inl same ↦
+        let test : moves before id first ≡ true = ap (moves before id) (sym same) ∙ grind only (its, number) in
+        subst (λ test. One_of (came slot id waits kept one) (cond test (came slot id waits kept first ∷ later rest)
+            (cond (eqb first.slot slot) (later rest) (first ∷ later rest)))) (sym test)
+          (0, ap (λ one. Some (came slot id waits kept one)) (sym same))
+    | inr after ↦ on (moves before id first) (eqb first.slot slot) (moved-there rest after its number)
+  ]
+    where
+      on : (its here : Bool) → One_of (came slot id waits kept one) (later rest)
+          → One_of (came slot id waits kept one)
+              (cond its (came slot id waits kept first ∷ later rest) (cond here (later rest) (first ∷ later rest)))
+      on true _ there = is-later _ there
+      on false true there = there
+      on false false there = is-later first there
+
+-- ## Its marks
+
+pub long-put : (all : List (List Mark)) (slot : ℕ) (marks : List Mark) → length (put_marks all slot marks) ≡ length all
+long-put all slot marks = on (ltb slot (length all))
+  where
+    on : (test : Bool) → length (cond test (set all slot marks) all) ≡ length all
+    on true = long-set all slot marks
+    on false = refl
+
+pub marks-put : (all : List (List Mark)) (slot : ℕ) (marks : List Mark) → slot < length all → get_or (put_marks all slot marks) slot [] ≡ marks
+marks-put all slot marks inside =
+    let test : ltb slot (length all) ≡ true = grind only inside in
+    ap (λ test. get_or (cond test (set all slot marks) all) slot []) test ∙ set-here all slot marks [] inside
+
+pub marks-beside : (all : List (List Mark)) (slot : ℕ) (marks : List Mark) (other : ℕ) → other ≢ slot
+    → get_or (put_marks all slot marks) other [] ≡ get_or all other []
+marks-beside all slot marks other apart = on (ltb slot (length all))
+  where
+    on : (test : Bool) → get_or (cond test (set all slot marks) all) other [] ≡ get_or all other []
+    on true = set-beside all slot other marks [] apart
+    on false = refl
+
+-- ## All of it
+
+-- Whether it waits for another request now.
+abbrev pub Waits_so : Stepper → (own id : ℕ) → (waits : Bool) → Option Way → Type 0
+Waits_so after own id waits way =
+    ((hold_of own after.waits.holds ≡ None) × (waits ≡ false))
+      ⊎ ((hold_of own after.waits.holds ≢ None) × (waits ≡ true) × (hold_for way id ≢ None))
+
+mod _ {after : Stepper} {own id : ℕ} {waits : Bool} {way : Option Way} (so : Waits_so after own id waits way) where
+  does-wait : hold_of own after.waits.holds ≢ None → (waits ≡ true) × (hold_for way id ≢ None)
+  does-wait some = elim so [
+    | inl (none, _) ↦ absurd (some none)
+    | inr (_, is, way) ↦ (is, way)
+  ]
+
+  has-hold : waits ≡ true → hold_of own after.waits.holds ≢ None
+  has-hold is = elim so [
+    | inl (_, isnt) ↦ absurd (grind only (is, isnt))
+    | inr (some, _, _) ↦ some
+  ]
+
+-- What is owed to it, if it has so many rows.
+owed-if : {waits : Bool} {had row : ℕ} {mark : Mark} {one : Picture} {A : Type 0} → had ≤ row → one.mark ≡ mark → (A → waits ≡ true)
+    → A ⊎ (row < mark_end mark) → (waits ≡ true) ⊎ (had < mark_end one.mark)
+owed-if few same waits (inl some) = inl (waits some)
+owed-if few same waits (inr more) = inr (omega only (few, more, ap mark_end same))
+
+-- A request that has waited begins anew, in its slot or in another one.
+pub moves-in : {was now : Album} {old new : Pasts} {before after : Stepper} {own from : ℕ} {ways : List Way} {choice salt : ℕ}
+    {one : Job} {orders later : List Order} {places : List Place} {waits : Bool} {had : ℕ} {hold : Hold}
+    → Gets_slot old new before after own ways choice salt one later → Waits_so after own one.id waits (way_at ways choice)
+    → had ≡ cached_by (way_at ways choice)
+    → job_of from before.inner.engine ≡ Some one → hold_of from before.waits.holds ≡ Some hold
+    → ((slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job → slot ≢ from)
+    → text_of own after.inner.engine ≡ text_of from before.inner.engine
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count → own < before.inner.engine.memory.count
+    → now.marks ≡ put_marks (cond (eqb from own) was.marks (put_marks was.marks from [])) own (marks_at was from)
+    → now.owing ≡ all_moved from own one.id waits had was.owing → now.held ≡ was.held
+    → is_begun own after.inner.begun ≡ false
+    → Pictured was old before.inner.engine [] orders places × Waits_right was old before
+    → Comes_in was now old new before after own one later
+moves-in {was} {now} {old} {new} {before} {after} {own} {from} {ways} {choice} {one = one} {waits = waits} {had = had} {hold = hold}
+    it so few runs is_hold differs text count inside marks owing held begun (right, there) = record {
+  runs = it.runs;
+  others = others-go it;
+  drops = its-drops it;
+  keeps = λ slot _ apart _. others-keep it slot apart;
+  held = held;
+  marks = λ slot job apart runs. ap (λ marks. get_or marks slot []) marks ∙ marks-beside cleared own (marks_at was from) slot apart
+    ∙ still (eqb from own) slot (differs slot job apart runs);
+  owing = λ entry job apart runs among.
+    subst (One_of entry) (sym owing) (moved-stays from own one.id waits had was.owing among apart (differs entry.slot job apart runs));
+  owed = λ entry apart among. elim (moved-from from own one.id waits had was.owing (subst (One_of entry) owing among)) [
+    | inl (among, _) ↦ among
+    | inr (_, _, _, _, is) ↦ absurd (apart (ap (λ (entry : Owing). entry.slot) is))
+  ];
+  its = λ entry picture same among left. elim (moved-from from own one.id waits had was.owing (subst (One_of entry) owing among)) [
+    | inl (_, apart) ↦ absurd (apart same)
+    | inr (first, among, slot, number, is) ↦
+        let left' : One_of picture first.left =
+          left-was waits had first.left (subst (λ (entry : Owing). One_of picture entry.left) is left) in
+        subst (One_of picture.mark) (ap (marks_at was) slot ∙ sym its_marks)
+          (right.owed first picture one among left' (ap (λ slot. job_of slot before.inner.engine) slot ∙ runs) (sym number))
+  ];
+  needs = λ mark among why.
+    let owed = begins.3 mark (subst (One_of mark) its_marks among) in
+    record {
+      one = came own one.id waits had owed.one;
+      among = subst (One_of (came own one.id waits had owed.one)) (sym owing)
+        (moved-there from own one.id waits had was.owing owed.among owed.slot owed.id);
+      slot = refl; id = refl; picture = owed.picture;
+      left = left-has waits had owed.one.left owed.left
+        (owed-if {one = owed.picture} (subst (◌≤ first_row new after.inner.engine own) (sym few) (its-rows it)) owed.is (λ some. (waiting some).0) why);
+      is = owed.is;
+    };
+  covers = λ mark among. subst (Covers mark one.prompt) (sym text) (right.covered from one runs mark (subst (One_of mark) its_marks among));
+  waits = λ entry same among is. elim (moved-from from own one.id waits had was.owing (subst (One_of entry) owing among)) [
+    | inl (_, apart) ↦ absurd (apart same)
+    | inr (_, _, _, _, its) ↦ holding (sym (ap (λ (entry : Owing). entry.waits) its) ∙ is)
+  ];
+  hold = λ some. (its-waits it (waiting some).1, ap length text ∙ begins.1, begun);
+  wide = ap (λ marks. length marks) marks ∙ long-put cleared own (marks_at was from) ∙ long ∙ there.wide ∙ sym count;
+}
+  where
+    waiting : hold_of own after.waits.holds ≢ None → (waits ≡ true) × (hold_for (way_at ways choice) one.id ≢ None)
+    waiting = does-wait {after = after} {own = own} {id = one.id} {waits = waits} {way = way_at ways choice} so
+
+    holding : waits ≡ true → hold_of own after.waits.holds ≢ None
+    holding = has-hold {after = after} {own = own} {id = one.id} {waits = waits} {way = way_at ways choice} so
+
+    cleared : List (List Mark)
+    cleared = cond (eqb from own) was.marks (put_marks was.marks from [])
+
+    begins : ((past_at from old).waits ≡ true) × (length (text_of from before.inner.engine) ≡ one.prompt)
+        × (is_begun from before.inner.begun ≡ false) × ((mark : Mark) → One_of mark (marks_at was from) → Owed was from one.id mark)
+    begins = there.holds from one hold runs is_hold
+
+    long : length cleared ≡ length was.marks
+    long = on (eqb from own)
+      where
+        on : (test : Bool) → length (cond test was.marks (put_marks was.marks from [])) ≡ length was.marks
+        on true = refl
+        on false = long-put was.marks from []
+
+    its_marks : marks_at now own ≡ marks_at was from
+    its_marks = ap (λ marks. get_or marks own []) marks
+        ∙ marks-put cleared own (marks_at was from) (omega only (long, there.wide, inside))
+
+    still : (test : Bool) (slot : ℕ) → slot ≢ from
+        → get_or (cond test was.marks (put_marks was.marks from [])) slot [] ≡ get_or was.marks slot []
+    still true _ _ = refl
+    still false slot apart = marks-beside was.marks from [] slot apart
+
+-- A request that had no slot gets one.
+pub takes-in : {was now : Album} {old new : Pasts} {before after : Stepper} {own : ℕ} {ways : List Way} {choice salt : ℕ}
+    {one : Job} {orders later : List Order} {places : List Place} {waits : Bool} {had : ℕ} {pictures : List Picture}
+    → Gets_slot old new before after own ways choice salt one later → Waits_so after own one.id waits (way_at ways choice)
+    → had ≡ cached_by (way_at ways choice)
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count → own < before.inner.engine.memory.count
+    → now.marks ≡ put_marks was.marks own (marks_in pictures)
+    → now.owing ≡ those_elsewhere own was.owing ++ owes_new own one.id waits (left_by waits had pictures) → now.held ≡ was.held
+    → is_begun own after.inner.begun ≡ false → All_cover (marks_in pictures) one.prompt (text_of own after.inner.engine)
+    → (waits ≡ true → length (text_of own after.inner.engine) ≡ one.prompt)
+    → Pictured was old before.inner.engine [] orders places × Waits_right was old before
+    → Comes_in was now old new before after own one later
+takes-in {was} {now} {old} {new} {before} {after} {own} {ways} {choice} {one = one} {waits = waits} {had = had} {pictures = pictures}
+    it so few count inside marks owing held begun covers prompt (right, there) = record {
+  runs = it.runs;
+  others = others-go it;
+  drops = its-drops it;
+  keeps = λ slot _ apart _. others-keep it slot apart;
+  held = held;
+  marks = λ slot job apart runs. ap (λ marks. get_or marks slot []) marks ∙ marks-beside was.marks own (marks_in pictures) slot apart;
+  owing = λ entry job apart runs among.
+    subst (One_of entry) (sym owing) (of-left (those_elsewhere own was.owing) mine (elsewhere-stays own was.owing entry among apart));
+  owed = λ entry apart among. elim (either entry among) [
+    | inl among ↦ (elsewhere-was own was.owing entry among).0
+    | inr is ↦ absurd (apart (ap (λ (entry : Owing). entry.slot) is))
+  ];
+  its = λ entry picture same among left. elim (either entry among) [
+    | inl among ↦ absurd ((elsewhere-was own was.owing entry among).1 same)
+    | inr is ↦ subst (One_of picture.mark) (sym its_marks)
+        (mark-among pictures (left-was waits had pictures (subst (λ (entry : Owing). One_of picture entry.left) is left)))
+  ];
+  needs = λ mark among why.
+    let (picture, there, is) = mark-of pictures (subst (One_of mark) its_marks among) in
+    let left = left-has waits had pictures there
+      (owed-if {one = picture} (subst (◌≤ first_row new after.inner.engine own) (sym few) (its-rows it)) is (λ some. (waiting some).0) why) in
+    record {
+      one = record { slot = own; id = one.id; waits = waits; left = left_by waits had pictures };
+      among = subst (One_of _) (sym owing) (of-right (those_elsewhere own was.owing) mine (owes-has own one.id waits (left_by waits had pictures) left));
+      slot = refl; id = refl; picture = picture; left = left; is = is;
+    };
+  covers = λ mark among. covers mark (subst (One_of mark) its_marks among);
+  waits = λ entry same among is. elim (either entry among) [
+    | inl among ↦ absurd ((elsewhere-was own was.owing entry among).1 same)
+    | inr its ↦ holding (sym (ap (λ (entry : Owing). entry.waits) its) ∙ is)
+  ];
+  hold = λ some. let (is, way) = waiting some in (its-waits it way, prompt is, begun);
+  wide = ap (λ marks. length marks) marks ∙ long-put was.marks own (marks_in pictures) ∙ there.wide ∙ sym count;
+}
+  where
+    waiting : hold_of own after.waits.holds ≢ None → (waits ≡ true) × (hold_for (way_at ways choice) one.id ≢ None)
+    waiting = does-wait {after = after} {own = own} {id = one.id} {waits = waits} {way = way_at ways choice} so
+
+    holding : waits ≡ true → hold_of own after.waits.holds ≢ None
+    holding = has-hold {after = after} {own = own} {id = one.id} {waits = waits} {way = way_at ways choice} so
+
+    mine : List Owing
+    mine = owes_new own one.id waits (left_by waits had pictures)
+
+    either : (entry : Owing) → One_of entry now.owing → One_of entry (those_elsewhere own was.owing)
+        ⊎ (entry ≡ record { slot = own; id = one.id; waits = waits; left = left_by waits had pictures })
+    either entry among = elim (of-both (those_elsewhere own was.owing) mine (subst (One_of entry) owing among)) [
+      | inl there ↦ inl there
+      | inr new ↦ inr (owes-was own one.id waits (left_by waits had pictures) new)
+    ]
+
+    its_marks : marks_at now own ≡ marks_in pictures
+    its_marks = ap (λ marks. get_or marks own []) marks
+        ∙ marks-put was.marks own (marks_in pictures) (omega only (there.wide, inside))

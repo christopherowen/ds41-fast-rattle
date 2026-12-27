@@ -4,6 +4,7 @@
 from RattleGenerated.Prelude use None, Option, Some, ThisTarget
 mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Coming use all-covered
 from Rattle.drive.crate.proofs.Formed use only-one
 from Rattle.lead.specs use all_rows, are_there, nobody, picked, work_of
 from Rattle.serve.types use Engine, Part
@@ -63,6 +64,7 @@ books-impl-Books-enter-invariant_of it =
       short = can.4;
       more = λ _ never. absurd (grind only never);
       words = (prompt-words 0 it.args.request.pictures it.args.request.prompt can.5, λ _ never. absurd (grind only never));
+      shows = all-covered 0 it.args.request.prompt it.args.request.pictures (grind only can.7);
     }
 
 one-more : (one : Option ℕ) {prompt text : List ℕ} → Maybe_word one → Words prompt

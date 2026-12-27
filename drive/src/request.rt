@@ -1,5 +1,7 @@
 //! What a request is, and what it gets.
 
+ghost { from Rattle.drive.specs.Pictured use All_cover };
+ghost { from Rattle.drive.specs.Pictures use marks_in };
 ghost { from Rattle.vocabulary.specs use Maybe_word, Words };
 ghost { from native.List use length };
 
@@ -45,6 +47,8 @@ pub struct Waiting {
     /// It isn't the only one that the request gets.
     ghost more: { (token : _) → first ≡ Some token → 1 < request.most },
     ghost words: { Words request.prompt × Maybe_word first },
+    /// Its pictures are where the prompt has rows for them.
+    ghost shows: { All_cover (marks_in request.pictures) (length request.prompt) request.prompt },
 }
 
 /// What there is to know of a request that has a slot, beside its text. It goes by the request's number and not by its

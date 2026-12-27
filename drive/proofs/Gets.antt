@@ -81,7 +81,7 @@ pub gets-matches : {pasts pasts' : Pasts} {before after : Loop} {got : Admitted}
       → job_of other before.engine ≡ Some job)
     → (world' : World) × Told result.orders world world' × Matches pasts' after world'
 gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job} {world} matches is_job short begins
-    (obeys, fits, _, shut) clean (begun, chunk) apart others =
+    (obeys, fits, _, shut, _) clean (begun, chunk) apart others =
     (world_after result.orders middle, told, record {
       fits = fits;
       clean = clean;

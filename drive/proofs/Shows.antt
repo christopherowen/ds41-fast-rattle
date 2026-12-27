@@ -40,6 +40,7 @@ books-impl-Books-tidy-returns-clause-shows it places =
     ends-as {before = it.args.stepper.old} {after = after} old.orders (forget left)
       (ap (λ (books : Books). books.orders) it.end-self ∙ it.append.ensures.elements ∙ ap (old.orders ++◌) it.ended-orders.ensures.ended.2)
       (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) it.end-stepper ∙ empties.lets_go.count)
       (goes-alike {before = it.args.stepper.old} {after = after}
         (subst (Goes_on_alike it.args.stepper.old) (sym it.end-stepper) alike)
         (ap (λ (stepper : Stepper). stepper.inner.begun) it.end-stepper ∙ begun)
@@ -90,6 +91,7 @@ books-impl-Books-end_in-returns-clause-shows it places right =
         (subst (λ now. Same_album old.album now it.borrow-cancel.new.inner.engine)
           (sym (it.forget.ensures.same ∙ ap (λ owing. record old.album { owing = owing }) it.forget.ensures.owing))
           (forgets-album {was = old.album} slot did.ends.job))
+        it.cancel.ensures.others.same_size.0
         (λ other one is. (goes other one is).1) (λ other one is. closing-drops slot stopped other (goes other one is).0) right
 
 pub books-impl-Books-end_in-returns-else-job-clause-shows : goal.books-impl-Books-end_in-returns-else-job-clause-shows-goal
@@ -107,6 +109,7 @@ books-impl-Books-end_in-returns-else-job-clause-shows it places =
         (sym (ap (λ (books : Books). books.album) it.end-self ∙ it.forget.ensures.same
           ∙ ap (λ owing. record old.album { owing = owing }) it.forget.ensures.owing))
         (forgets-album {was = old.album} slot nobody))
+      (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) it.end-stepper)
       (goes-alike {before = before} {after = after}
         (subst (Goes_on_alike before) (sym it.end-stepper) (alike-none {stepper = before}))
         (ap (λ (stepper : Stepper). stepper.inner.begun) it.end-stepper)
@@ -122,6 +125,7 @@ books-impl-Books-make_room-returns-clause-shows it places right =
     elim it.if-evict.branch [
       | inl way ↦ way.tidy.ensures.shows places
           (ends-as {before = before} {after = middle} old.orders [] (sym (append-nil old.orders)) (album-same refl)
+            it.evict.ensures.others.same_size.0
             (goes-alike {before = before} {after = middle}
               (evict-alike it.evict.result {before = before} {after = middle} (λ no. (it.evict.ensures.not_parked no).0) it.evict.ensures.nobody
                 it.evict.ensures.others it.evict.ensures.begun.1 it.evict.ensures.rest.1.layer it.evict.ensures.rest.0)
@@ -143,6 +147,7 @@ books-impl-Books-mapped-returns-clause-shows it places =
     ends-as {before = before} {after = it.args.stepper.new} old.orders []
       (ap (λ (books : Books). books.orders) it.end-self ∙ sym (append-nil old.orders))
       (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) it.end-stepper ∙ it.loop-slab.invariant.0 ∙ sym it.requires.size)
       (subst (λ pasts. (slot : ℕ) (one : Job) → job_of slot it.args.stepper.new.inner.engine ≡ Some one
           → Goes_on old.pasts pasts before it.args.stepper.new slot one) (sym (ap (λ (books : Books). books.pasts) it.end-self))
         (goes-slabs {before = before} {after = it.args.stepper.new}
@@ -157,6 +162,7 @@ books-impl-Books-shrink-returns-clause-shows it places =
     let (gone, orders, _, _, _) = books-impl-Books-shrink-returns-clause-loses it in
     ends-as {before = before} {after = it.args.stepper.new} old.orders (unmaps gone) orders
       (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) it.end-stepper ∙ it.loop-slabs.invariant.0 ∙ sym it.requires.size)
       (subst (λ pasts. (slot : ℕ) (one : Job) → job_of slot it.args.stepper.new.inner.engine ≡ Some one
           → Goes_on old.pasts pasts before it.args.stepper.new slot one) (sym (ap (λ (books : Books). books.pasts) it.end-self))
         (goes-slabs {before = before} {after = it.args.stepper.new}
