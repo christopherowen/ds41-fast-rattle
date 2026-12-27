@@ -24,7 +24,7 @@
 
 ghost {
     from Rattle.slabs.specs use
-        Each_turns, allows, choose, empty_slabs, fewer_in, half_of, has_grown, is_recent, is_slow, left_in, mapped_slabs, more_in,
+        Each_turns, Rising, allows, choose, empty_slabs, fewer_in, half_of, has_grown, is_recent, is_slow, left_in, mapped_slabs, more_in,
         refused_in, spare_in, spare_slabs, wanted_in
 };
 ghost { from Rattle.pool.specs use pages_in };
@@ -119,6 +119,7 @@ impl Slabs {
             result ≡ choose backing.now.slab pages backing.now.mapped 0 0 (max 1 self.now.config.first)
         }
         ensures lack { Each_turns false result backing.now.mapped }
+        ensures rises { Rising 0 result }
     {
         choose(backing, pages, 0, if self.config.first == 0 { 1 } else { self.config.first })
     }
@@ -132,6 +133,7 @@ impl Slabs {
     pub fn wanted(&self, backing: &Backing, pages: u32, lacks: usize, free: u64, now: u64) -> Vec<u32>
         ensures { result ≡ wanted_in self.now backing.now pages lacks free now }
         ensures lack { Each_turns false result backing.now.mapped }
+        ensures rises { Rising 0 result }
     {
         let Some(more) = self.more(now) else {
             return Vec::new();
@@ -159,6 +161,7 @@ impl Slabs {
     pub fn fewer(&self, backing: &Backing, pages: u32, must: usize, free: u64, now: u64) -> Vec<u32>
         ensures { result ≡ fewer_in self.now backing.now pages must free now }
         ensures lack { Each_turns false result backing.now.mapped }
+        ensures rises { Rising 0 result }
     {
         let Some(_) = self.more(now) else {
             return Vec::new();
@@ -233,7 +236,8 @@ impl Slabs {
     /// when there are too many.
     #[total]
     pub fn spare(&self, backing: &Backing, used: &[bool], idle: bool, free: u64, now: u64) -> Vec<u32>
-        ensures { result ≡ spare_in self.now backing.now used.now idle free now }
+        ensures is { result ≡ spare_in self.now backing.now used.now idle free now }
+        ensures rises { Rising 0 result }
     {
         let (mapped, empty) = counts(backing.mapped.as_slice(), used);
         let short = free < self.config.short;
@@ -337,6 +341,7 @@ impl Slabs {
 fn choose(backing: &Backing, pages: u32, lacks: usize, more: u32) -> Vec<u32>
     ensures { result ≡ choose backing.now.slab pages backing.now.mapped 0 lacks more }
     ensures lack { Each_turns false result backing.now.mapped }
+    ensures rises { Rising 0 result }
 {
     let (mut chosen, mut slab, mut left, mut extra) = (Vec::new(), 0u32, lacks, more);
     let mut rest = backing.mapped.as_slice();
@@ -394,7 +399,8 @@ fn counts(mapped: &[bool], used: &[bool]) -> (usize, usize)
 #[total]
 fn spare(mapped: &[bool], used: &[bool], stay: usize) -> Vec<u32>
     requires few { length mapped.now < 2 ^ 32 }
-    ensures { result ≡ spare_slabs mapped.now used.now 0 stay }
+    ensures is { result ≡ spare_slabs mapped.now used.now 0 stay }
+    ensures rises { Rising 0 result }
 {
     let (mut spare, mut stay, mut at) = (Vec::new(), stay, 0);
     while at < mapped.len() {

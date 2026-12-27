@@ -3,13 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Lacking {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.slabs.crate.needs {𝓁} as goal
-from Prim.Native.Nat use suc, ℕ, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.slabs.crate.proofs.Choice use Lacks, have-none, rises, rises-from
-from Rattle.slabs.specs use Each, Each_turns, Rising, choose
-from native.List use get_or, get_or-set-ne, length, length-set, set
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.slabs.crate.proofs.Choice use Lacks, have-none, rises, rises-from, spare-rises
+from Rattle.slabs.specs use Each, Each_turns, Rising, choose, spare_slabs
+from native.List use drop, get_or, get_or-set-ne, length, length-set, set
 from std.Bool use Bool, false, not
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
-from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev Is : (was : Bool) → (mapped : List Bool) → (slab : ℕ) → Type 0
 Is was mapped slab = (slab < length mapped) × (get_or mapped slab false ≡ was)
@@ -49,3 +49,35 @@ choose-returns-clause-lack it =
     let is : it.loop-rest.chosen ≡ choose backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more = grind (append-nil it.loop-rest.chosen) in
     subst (λ (chosen : List ℕ). Each_turns false chosen backing.mapped) (sym is)
       (chosen-turn backing.slab it.args.pages backing.mapped it.args.lacks it.args.more)
+
+-- ## Each is above the one before it
+
+pub choose-returns-else-extra-gt0-clause-rises : goal.choose-returns-else-extra-gt0-clause-rises-goal
+choose-returns-else-extra-gt0-clause-rises it =
+    let backing = it.args.backing.now in
+    let is : it.loop-rest.chosen ≡ choose backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more = grind (append-nil it.loop-rest.chosen) in
+    subst (Rising 0) (sym is) (rises backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more)
+
+pub choose-returns-clause-rises : goal.choose-returns-clause-rises-goal
+choose-returns-clause-rises it =
+    let backing = it.args.backing.now in
+    let is : it.loop-rest.chosen ≡ choose backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more = grind (append-nil it.loop-rest.chosen) in
+    subst (Rising 0) (sym is) (rises backing.slab it.args.pages backing.mapped 0 it.args.lacks it.args.more)
+
+none-left : (at : ℕ) (list : List Bool) → length list ≤ at → drop at list ≡ []
+none-left zero [] _ = refl
+none-left zero (_ ∷ _) few = absurd (omega only few)
+none-left (suc _) [] _ = refl
+none-left (suc at) (_ ∷ rest) few = none-left at rest (omega only few)
+
+pub spare-returns-clause-rises : goal.spare-returns-clause-rises-goal
+spare-returns-clause-rises it =
+    let mapped = it.args.mapped.now in
+    let used = it.args.used.now in
+    let at = it.loop-at.at in
+    let left : drop at mapped ≡ [] = none-left at mapped (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let is : it.loop-at.spare ≡ spare_slabs mapped used 0 it.args.stay =
+      sym (append-nil it.loop-at.spare)
+        ∙ ap (λ mapped. it.loop-at.spare ++ spare_slabs mapped (drop at used) at it.loop-at.stay) (sym left)
+        ∙ it.loop-at.invariant.0 in
+    subst (Rising 0) (sym is) (spare-rises mapped used 0 it.args.stay)
