@@ -1,0 +1,279 @@
+-- Each pass of a turn has as many rows as the mover takes, or fewer. Start at `fits-in`.
+
+from RattleGenerated.Prelude use ThisTarget, leb
+mod Rows {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Widens
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Counting use in-either
+from Rattle.drive.crate.proofs.Passing use in-turn
+from Rattle.drive.crate.proofs.Sent use count-at, either, shape-at
+from Rattle.drive.specs.Few use Fits_in, Row_fits, Rows_fit, prompt_at, rows_writing, writes
+from Rattle.drive.specs.Limits use heads_all
+from Rattle.drive.specs.Sent use Flies, Shaped
+from Rattle.forwards.specs use
+    all_fine, all_plain, all_reading, all_write, any_ends, is_fine, is_reading, is_short, is_single, kind_of, nothing, rows_in, those, writing
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use nobody
+from Rattle.serve.specs use IsPart, Planned, job_of, text_of
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The parts of a pass
+
+all-fit : (test : Bool) (rows : List Part) (which : List ℕ) → ((at : ℕ) → has at which ≡ true → Row_fits test (get_or rows at nobody))
+    → Rows_fit test rows which
+all-fit _ _ [] _ = _
+all-fit test rows (one ∷ rest) each = (each one (grind), all-fit test rows rest (λ at there. each at (grind only there)))
+
+all-writing : (shapes : List Shape) (which : List ℕ) → all_write shapes which ≡ true → (at : ℕ) → has at which ≡ true
+    → (get_or shapes at nothing).writes ≡ true
+all-writing _ [] _ _ never = absurd (grind only never)
+all-writing shapes (one ∷ rest) all at there =
+    let later = all-writing shapes rest (grind only all) at in
+    grind only (all, there, later)
+
+all-reading : (shapes : List Shape) (which : List ℕ) → all_plain shapes which ≡ true → (at : ℕ) → has at which ≡ true
+    → (get_or shapes at nothing).writes ≡ false
+all-reading _ [] _ _ never = absurd (grind only never)
+all-reading shapes (one ∷ rest) all at there =
+    let later = all-reading shapes rest (grind only all) at in
+    grind only (all, there, later)
+
+fine-at : (shapes : List Shape) (forwards : List Forward) (place : ℕ) {forward : Forward} → all_fine shapes forwards ≡ true
+    → get_elem? forwards place ≡ Some forward → is_fine shapes forward ≡ true
+fine-at _ [] _ _ never = absurd (grind only never)
+fine-at _ (_ ∷ _) zero all found = grind only (all, found)
+fine-at shapes (_ ∷ rest) (suc place) all found = fine-at shapes rest place (grind only all) found
+
+reading-at : (shapes : List Shape) (forwards : List Forward) (place : ℕ) {forward : Forward} → all_reading shapes forwards ≡ true
+    → get_elem? forwards place ≡ Some forward → is_reading shapes forward ≡ true
+reading-at _ [] _ _ never = absurd (grind only never)
+reading-at _ (_ ∷ _) zero all found = grind only (all, found)
+reading-at shapes (_ ∷ rest) (suc place) all found = reading-at shapes rest place (grind only all) found
+
+-- A prompt needs one token.
+one-each : (rows : List Part) (which : List ℕ) → heads_all false rows which ≡ length which
+one-each _ [] = refl
+one-each rows (_ ∷ rest) = omega only (one-each rows rest)
+
+some-each : (shapes : List Shape) (which : List ℕ) → ((at : ℕ) → has at which ≡ true → 0 < (get_or shapes at nothing).rows)
+    → length which ≤ rows_in shapes which
+some-each _ [] _ = omega
+some-each shapes (one ∷ rest) each =
+    omega only (each one (grind), some-each shapes rest (λ at there. each at (grind only there)))
+
+single-kind : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → eqb forward.kind 2 ≡ false
+single-kind shapes forward one = on (get_or shapes (get_or forward.parts 0 0) nothing).ends (grind only one)
+  where
+    on : (ends : Bool) → eqb forward.kind (kind_of ends) ≡ true → eqb forward.kind 2 ≡ false
+    on true is = grind only is
+    on false is = grind only is
+
+short-kind : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → eqb forward.kind 2 ≡ false
+short-kind shapes forward one = on (any_ends shapes forward.parts) (grind only one)
+  where
+    on : (ends : Bool) → eqb forward.kind (kind_of ends) ≡ true → eqb forward.kind 2 ≡ false
+    on true is = grind only is
+    on false is = grind only is
+
+short-rows : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → rows_in shapes forward.parts ≤ 2048
+short-rows shapes forward one = grind only one
+
+only-one : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → length forward.parts ≡ 1
+only-one shapes forward one = grind only one
+
+only-reads : (shapes : List Shape) (which : List ℕ) → length which ≡ 1 → (get_or shapes (get_or which 0 0) nothing).writes ≡ false
+    → (at : ℕ) → has at which ≡ true → (get_or shapes at nothing).writes ≡ false
+only-reads _ [] never _ _ _ = absurd (omega only never)
+only-reads _ (_ ∷ _ ∷ _) never _ _ _ = absurd (omega only never)
+only-reads shapes (one ∷ []) _ is at there = grind only (is, there)
+
+-- Only those that write have kind 2.
+writes-all : (shapes : List Shape) (forward : Forward) → eqb forward.kind 2 ≡ true → is_fine shapes forward ≡ true
+    → all_write shapes forward.parts ≡ true
+writes-all shapes forward kind fine = elim (either {𝓁} (is_single shapes forward)) [
+    | inl one ↦ absurd (grind only (kind, single-kind shapes forward one))
+    | inr differs ↦ elim (either {𝓁} (is_short shapes forward)) [
+        | inl one ↦ absurd (grind only (kind, short-kind shapes forward one))
+        | inr too ↦ grind only (fine, differs, too)
+      ]
+  ]
+
+fits-as : {kind : ℕ} (rows : List Part) (which : List ℕ) {test : Bool} → eqb kind 2 ≡ test → Rows_fit test rows which
+    → heads_all test rows which ≤ cond test 192 2048 → Fits_in kind rows which
+fits-as rows which kind each few = record {
+  each = subst (λ test. Rows_fit test rows which) (sym kind) each;
+  few = subst (λ test. heads_all test rows which ≤ cond test 192 2048) (sym kind) few;
+}
+
+-- ## Those that write
+
+-- Their places are those of the shapes that write, and so these are all their rows.
+sum-those : (engine : Engine) (all rows : List Part) (shapes : List Shape) (at : ℕ) → Shaped engine rows shapes
+    → ((k : ℕ) → k < length rows → get_or all (at + k) nobody ≡ get_or rows k nobody)
+    → heads_all true all (those true at shapes) ≡ rows_writing engine rows
+sum-those _ _ [] [] _ _ _ = refl
+sum-those _ _ [] (_ ∷ _) _ never _ = absurd never
+sum-those _ _ (_ ∷ _) [] _ never _ = absurd never
+sum-those engine all (row ∷ rows) (shape ∷ shapes) at (test, _, _, others) same =
+    let later = sum-those engine all rows shapes (suc at) others (λ k inside.
+        ap (λ at. get_or all at nobody) {x = suc at + k} {y = at + suc k} omega ∙ same (suc k) (omega only inside)) in
+    let here : get_or all at nobody ≡ row = ap (λ at. get_or all at nobody) {x = at} {y = at + 0} omega ∙ same 0 omega in
+    on shape.writes refl later here
+  where
+    on : (test' : Bool) → shape.writes ≡ test' → heads_all true all (those true (suc at) shapes) ≡ rows_writing engine rows
+        → get_or all at nobody ≡ row → heads_all true all (those true at (shape ∷ shapes)) ≡ rows_writing engine (row ∷ rows)
+    on true is later here = grind only (test, is, later, here)
+    on false is later here = grind only (test, is, later, here)
+
+abbrev Alike : Engine → (row part : Part) → Type 0
+Alike engine row part = (writes engine row ≡ writes engine part) × (writes engine part ≡ true → row ≡ part)
+
+same-sum : (engine : Engine) (rows parts : List Part) → length rows ≡ length parts
+    → ((k : ℕ) → k < length parts → Alike engine (get_or rows k nobody) (get_or parts k nobody))
+    → rows_writing engine rows ≡ rows_writing engine parts
+same-sum _ [] [] _ _ = refl
+same-sum _ [] (_ ∷ _) never _ = absurd (omega only never)
+same-sum _ (_ ∷ _) [] never _ = absurd (omega only never)
+same-sum engine (row ∷ rows) (part ∷ parts) size alike =
+    let later = same-sum engine rows parts (omega only size) (λ k inside. alike (suc k) (omega only inside)) in
+    let (test, same) = alike 0 omega in
+    on (writes engine part) refl test same later
+  where
+    on : (test : Bool) → writes engine part ≡ test → writes engine row ≡ writes engine part → (writes engine part ≡ true → row ≡ part)
+        → rows_writing engine rows ≡ rows_writing engine parts → rows_writing engine (row ∷ rows) ≡ rows_writing engine (part ∷ parts)
+    on true is _ same later =
+        ap (λ (row : Part). cond (writes engine row) (length row.tokens + length row.drafts) 0 + rows_writing engine rows) (same is)
+          ∙ ap (cond (writes engine part) (length part.tokens + length part.drafts) 0 +◌) later
+    on false is test _ later = grind only (is, test, later)
+
+-- ## The passes of a turn
+
+-- What is so of a row, since it is so of its part.
+record Row (engine : Engine) (row part : Part) : Type 0 where
+  pub alike : Alike engine row part
+  pub fits : Row_fits (writes engine row) row
+  pub some : 0 < length row.tokens
+
+mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
+    (size : length engine.jobs ≡ engine.memory.count) (flies : Flies engine parts flight shapes) where
+  row-is : (at : ℕ) → at < length flight.parts → Row engine (get_or flight.parts at nobody) (get_or parts at nobody)
+  row-is at inside =
+      let part = get_or parts at nobody in
+      let there : get_elem? parts at ≡ Some part = is-there parts at nobody (omega only (inside, flies.widens.0)) in
+      let (row, found, widens) = flies.widens.1 at part there in
+      let is_row : get_or flight.parts at nobody ≡ row = (is-item {all = flight.parts} {at = at} nobody found).1 in
+      let is_part = planned.each at part there in
+      let inside_it : ltb part.slot engine.memory.count ≡ true =
+        grind only (job-below engine.jobs part.slot is_part.is_job, size) in
+      let prompt : prompt_at engine part.slot ≡ is_part.one.prompt =
+        ap (λ test. cond test (prompt_in (job_of part.slot engine)) 0) inside_it ∙ ap prompt_in is_part.is_job in
+      let of_row : writes engine row ≡ leb is_part.one.prompt row.from =
+        ap (λ slot. leb (prompt_at engine slot) row.from) widens.slot ∙ ap (λ prompt. leb prompt row.from) prompt in
+      let of_part : writes engine part ≡ leb is_part.one.prompt part.from = ap (λ prompt. leb prompt part.from) prompt in
+      let some : 0 < length row.tokens = omega only (widens.ends, widens.from_, is_part.some) in
+      subst (λ row. Row engine row part) (sym is_row) (on part row there found widens is_part of_row of_part some (writes engine part) refl)
+    where
+      on : (part row : Part) → get_elem? parts at ≡ Some part → get_elem? flight.parts at ≡ Some row
+          → Widens (text_of part.slot engine) part row → (is_part : IsPart engine part)
+          → writes engine row ≡ leb is_part.one.prompt row.from
+          → writes engine part ≡ leb is_part.one.prompt part.from → 0 < length row.tokens
+          → (test : Bool) → writes engine part ≡ test → Row engine row part
+      on part row there found widens is_part of_row of_part some true is =
+          let same_row = flies.writers at part is_part.one there is_part.is_job (grind only (of_part, is)) in
+          let same : row ≡ part = grind only (found, same_row) in
+          record {
+            alike = (ap (writes engine) same, λ _. same);
+            fits = subst (λ row. Row_fits (writes engine row) row) (sym same) (subst (λ test. Row_fits test part) (sym is) (flies.few.each at part there is));
+            some = some;
+          }
+      on part row there found widens is_part of_row of_part some false is =
+          let other : writes engine row ≡ false = grind only (of_row, of_part, is, widens.from_) in
+          record {
+            alike = (other ∙ sym is, λ never. absurd (grind only (never, is)));
+            fits = subst (λ test. Row_fits test row) (sym other) (ap length widens.drafts ∙ flies.few.none at part there is);
+            some = some;
+          }
+
+  shape-is : (at : ℕ) → at < length flight.parts → (get_or shapes at nothing).writes ≡ writes engine (get_or flight.parts at nobody)
+  shape-is at inside = (shape-at {𝓁} engine flight.parts shapes at flies.shaped inside).0
+
+  among : (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
+      → at < length flight.parts
+  among place {forward} found at there =
+      omega only (flies.all.no_other at (in-turn flight.forwards place {forward = forward} found at there), flies.count)
+
+  -- The rows of those that write, all together.
+  writers-few : heads_all true flight.parts (those true 0 shapes) ≤ 192
+  writers-few =
+      let all = sum-those engine flight.parts flight.parts shapes 0 flies.shaped
+        (λ k _. ap (λ at. get_or flight.parts at nobody) {x = 0 + k} {y = k} omega) in
+      let same = same-sum engine flight.parts parts flies.widens.0 (λ k inside. (row-is k (omega only (inside, flies.widens.0))).alike) in
+      omega only (all, same, flies.few.all)
+
+  some-rows : (at : ℕ) → at < length flight.parts → 0 < (get_or shapes at nothing).rows
+  some-rows at inside =
+      let count = count-at {𝓁} engine flight.parts shapes at flies.shaped inside in
+      omega only (count, (row-is at inside).some)
+
+  fits-writing : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < length flight.parts) → all_write shapes which ≡ true
+      → Rows_fit true flight.parts which
+  fits-writing which inside all = all-fit true flight.parts which (λ at there.
+      subst (λ test. Row_fits test (get_or flight.parts at nobody))
+        (sym (shape-is at (inside at there)) ∙ all-writing shapes which all at there) (row-is at (inside at there)).fits)
+
+  fits-reading : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < length flight.parts)
+      → ((at : ℕ) → has at which ≡ true → (get_or shapes at nothing).writes ≡ false) → Rows_fit false flight.parts which
+  fits-reading which inside others = all-fit false flight.parts which (λ at there.
+      subst (λ test. Row_fits test (get_or flight.parts at nobody))
+        (sym (shape-is at (inside at there)) ∙ others at there) (row-is at (inside at there)).fits)
+
+  pub fits-in : (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward
+      → Fits_in forward.kind flight.parts forward.parts
+  fits-in place {forward} found =
+      let inside = among place {forward = forward} found in
+      let fine = fine-at shapes flight.forwards place {forward = forward} flies.fine found in
+      let (first, are, reading) = flies.last in
+      elim (in-either first place (subst (λ forwards. get_elem? forwards place ≡ Some forward) are found)) [
+        | inl early ↦ reads forward inside (reading-at shapes first place {forward = forward} reading early)
+        | inr (at, late) ↦ write (those true 0 shapes) at late inside fine writers-few
+      ]
+    where
+      reads : (forward : Forward) → ((at : ℕ) → has at forward.parts ≡ true → at < length flight.parts)
+          → is_reading shapes forward ≡ true → Fits_in forward.kind flight.parts forward.parts
+      reads forward inside fine = elim (either {𝓁} (is_single shapes forward)) [
+        | inl one ↦
+            let kind : eqb forward.kind 2 ≡ false = single-kind shapes forward one in
+            fits-as flight.parts forward.parts kind
+              (fits-reading forward.parts inside (λ at there. only-reads shapes forward.parts (grind only one) (grind only one) at there))
+              (omega only (one-each flight.parts forward.parts, only-one shapes forward one))
+        | inr differs ↦
+            let short : is_short shapes forward ≡ true = grind only (fine, differs) in
+            let kind : eqb forward.kind 2 ≡ false = short-kind shapes forward short in
+            fits-as flight.parts forward.parts kind
+              (fits-reading forward.parts inside (all-reading shapes forward.parts (grind only short)))
+              (omega only (one-each flight.parts forward.parts, short-rows shapes forward short,
+                some-each shapes forward.parts (λ at there. some-rows at (inside at there))))
+      ]
+
+      write : (which : List ℕ) (at : ℕ) {forward : Forward} → get_elem? (writing which) at ≡ Some forward
+          → ((at : ℕ) → has at forward.parts ≡ true → at < length flight.parts) → is_fine shapes forward ≡ true
+          → heads_all true flight.parts which ≤ 192 → Fits_in forward.kind flight.parts forward.parts
+      write [] _ never _ _ _ = absurd (grind only never)
+      write (_ ∷ _) (suc _) never _ _ _ = absurd (grind only never)
+      write (one ∷ rest) zero {forward} found inside fine few =
+          let is : record { kind = 2; as_many = false; parts = one ∷ rest; } ≡ forward = grind only found in
+          let kind : eqb forward.kind 2 ≡ true = grind only is in
+          let all : all_write shapes forward.parts ≡ true = writes-all shapes forward kind fine in
+          fits-as flight.parts forward.parts kind (fits-writing forward.parts inside all)
+            (omega only (ap (λ (forward : Forward). heads_all true flight.parts forward.parts) is, few))

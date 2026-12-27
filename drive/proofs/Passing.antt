@@ -47,7 +47,7 @@ in-later : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at 
 in-later _ [] _ there = there
 in-later at (first ∷ more) rest there = let later = in-later at more rest there in grind only later
 
-in-turn : (forwards : List Forward) (place : ℕ) {forward : Forward} → get_elem? forwards place ≡ Some forward
+pub in-turn : (forwards : List Forward) (place : ℕ) {forward : Forward} → get_elem? forwards place ≡ Some forward
     → (at : ℕ) → has at forward.parts ≡ true → has at (all_places forwards) ≡ true
 in-turn [] _ never _ _ = absurd (grind only never)
 in-turn (first ∷ rest) zero {forward} found at there =

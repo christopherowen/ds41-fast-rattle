@@ -38,6 +38,10 @@ limits_whom forms engine part =
 abbrev pub heads_in : (writes : Bool) → Part → ℕ
 heads_in writes part = cond writes (length part.tokens + length part.drafts) 1
 
+abbrev pub heads_all : (writes : Bool) → List Part → (which : List ℕ) → ℕ
+heads_all _ _ [] = 0
+heads_all writes parts (at ∷ rest) = heads_in writes (get_or parts at nobody) + heads_all writes parts rest
+
 abbrev pub first_in : (writes : Bool) → Part → ℕ
 first_in writes part = cond writes (length part.tokens - 1) 0
 

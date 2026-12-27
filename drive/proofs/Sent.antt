@@ -10,11 +10,11 @@ from Rattle.begin.specs.Runs use
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Cuts use word
-from Rattle.drive.specs.Sent use
-    Flies, Runs_of, Sends, Sends_next, Shaped, ends, prompt_at, writes
+from Rattle.drive.specs.Few use Few, prompt_at, writes
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, ends
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use request-Line as Line
-from Rattle.forwards.specs use nothing
+from Rattle.forwards.specs use all_fine, nothing
 from Rattle.forwards.specs use all_parts as all_places
 from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last, distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -42,7 +42,7 @@ flying-shapes_of-returns-clause-shaped it =
 
 -- ## One list for all of them
 
-either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+pub either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
 either true = inl refl
 either false = inr refl
 
@@ -158,7 +158,16 @@ pub shape-at : (engine : Engine) (rows : List Part) (shapes : List Shape) (at : 
 shape-at _ [] _ _ _ never = absurd (omega only never)
 shape-at _ (_ ∷ _) [] _ never _ = absurd never
 shape-at _ (_ ∷ _) (_ ∷ _) zero shaped _ = (shaped.0, shaped.1)
-shape-at engine (_ ∷ rows) (_ ∷ shapes) (suc at) shaped below = shape-at engine rows shapes at shaped.2 (omega only below)
+shape-at engine (_ ∷ rows) (_ ∷ shapes) (suc at) shaped below = shape-at engine rows shapes at shaped.3 (omega only below)
+
+-- As many rows as the part has, if a word can say it.
+pub count-at : (engine : Engine) (rows : List Part) (shapes : List Shape) (at : ℕ) → Shaped engine rows shapes → at < length rows
+    → (get_or shapes at nothing).rows
+      ≡ min (length (get_or rows at nobody).tokens + length (get_or rows at nobody).drafts) 4294967295
+count-at _ [] _ _ _ never = absurd (omega only never)
+count-at _ (_ ∷ _) [] _ never _ = absurd never
+count-at _ (_ ∷ _) (_ ∷ _) zero shaped _ = shaped.2
+count-at engine (_ ∷ rows) (_ ∷ shapes) (suc at) shaped below = count-at engine rows shapes at shaped.3 (omega only below)
 
 -- What a request asked for says where its own prompt ends, but in a pass of kind 2.
 pub asked-prompt : (engine : Engine) (lines : List Line) (kind : ℕ) (rows : List Part) (at : ℕ) (one : Asked) (job : Job)
@@ -300,16 +309,18 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
 pub flies-so : {engine engine' engine_too : Engine} {parts parts' rows rows' : List Part} {shapes shapes' : List Shape} {flight : Flight}
     → engine' ≡ engine → engine_too ≡ engine → parts' ≡ parts → rows' ≡ rows → shapes' ≡ shapes → flight.parts ≡ rows
     → All_widened engine' parts' rows → Writers_same engine' parts' rows → Shaped engine_too rows' shapes
-    → length shapes ≡ length rows' → Writers_last shapes' flight.forwards → Once (length shapes') (all_places flight.forwards)
+    → length shapes ≡ length rows' → Few engine' parts' → all_fine shapes' flight.forwards ≡ true → Writers_last shapes' flight.forwards → Once (length shapes') (all_places flight.forwards)
     → ((at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes' forward)
     → Flies engine parts flight shapes
-flies-so {engine} {parts = parts} {rows = rows} {shapes = shapes} {flight = flight} one other same_parts same_rows same_shapes begins
-    widens writers shaped count last all go_on =
+flies-so {engine} {parts = parts} {parts' = parts'} {rows = rows} {shapes = shapes} {flight = flight} one other same_parts same_rows same_shapes begins
+    widens writers shaped count few fine last all go_on =
     record {
       widens = subst (All_widened engine parts) (sym begins)
           (subst (λ parts. All_widened engine parts rows) same_parts (subst (λ engine. All_widened engine _ rows) one widens));
       writers = subst (Writers_same engine parts) (sym begins)
           (subst (λ parts. Writers_same engine parts rows) same_parts (subst (λ engine. Writers_same engine _ rows) one writers));
+      few = subst (Few engine) same_parts (subst (λ engine. Few engine parts') one few);
+      fine = ap (λ shapes. all_fine shapes flight.forwards) (sym same_shapes) ∙ fine;
       last = subst (λ shapes. Writers_last shapes flight.forwards) same_shapes last;
       shaped = subst (λ rows. Shaped engine rows shapes) (same_rows ∙ sym begins)
           (subst (λ engine. Shaped engine _ shapes) other shaped);

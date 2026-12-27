@@ -15,7 +15,8 @@ from Rattle.drive.crate.proofs.Branching use some-there
 from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at, shape-at
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Branches use alike, join_of, said_of
-from Rattle.drive.specs.Sent use Flies, writes
+from Rattle.drive.specs.Few use writes
+from Rattle.drive.specs.Sent use Flies
 from Rattle.drive.specs.Split use Ends_so, Sends_tries
 from Rattle.forwards.specs use all_parts as all_places
 from Rattle.forwards.specs.Lemmas.Writers use last-writes

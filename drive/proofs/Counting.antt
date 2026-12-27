@@ -6,8 +6,7 @@ mod Counting ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.specs.Runs use prompt_in
-from Rattle.drive.specs.Few use Few, drafts_in, has_read, is_writing, rows_writing, writing
-from Rattle.drive.specs.Sent use prompt_at, writes
+from Rattle.drive.specs.Few use Few, drafts_in, has_read, is_writing, prompt_at, rows_writing, writes, writing
 from Rattle.guesses.specs use Each_short, all_of
 from Rattle.order.types use Order, Shape, Slice
 from Rattle.serve.specs use Runs, Sane, held_by, if_some, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
@@ -191,7 +190,7 @@ with-few (Some one) ends wants slot =
     omega only (set-few (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (cond ends one.rows 0),
       idle-few wants (one.slot + 1 - length wants) slot)
 
-in-either : {A : Type 0} (one : List A) {other : List A} (at : ℕ) {it : A} → get_elem? (one ++ other) at ≡ Some it
+pub in-either : {A : Type 0} (one : List A) {other : List A} (at : ℕ) {it : A} → get_elem? (one ++ other) at ≡ Some it
     → (get_elem? one at ≡ Some it) ⊎ ((place : ℕ) × (get_elem? other place ≡ Some it))
 in-either [] at is = inr (at, is)
 in-either (_ ∷ _) zero is = inl is

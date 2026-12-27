@@ -33,6 +33,7 @@ pub mod Owed
 pub mod Passing
 pub mod Preparing
 pub mod Queue
+pub mod Rows
 pub mod Sent
 pub mod Shortening
 pub mod Slabs

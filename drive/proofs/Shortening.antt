@@ -13,7 +13,8 @@ from Rattle.drive.crate.proofs.Cuts use cuts-apart, cuts-of, told
 from Rattle.drive.crate.proofs.Sent use part-at, shape-at
 from Rattle.drive.specs use has_drafts
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cut_for, cuts_after, is_writer, rows_kept, word
-from Rattle.drive.specs.Sent use Flies, Runs_of, prompt_at, writes
+from Rattle.drive.specs.Few use prompt_at, writes
+from Rattle.drive.specs.Sent use Flies, Runs_of
 from Rattle.drive.specs.Split use Small
 from Rattle.forwards.specs use all_parts as all_places, all_reading, nothing, those, writing
 from Rattle.forwards.specs.Lemmas.Writers use reads-only, those-write

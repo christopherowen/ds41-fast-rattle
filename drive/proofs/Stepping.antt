@@ -14,12 +14,13 @@ from Rattle.begin.specs.Runs use Run_of, Sent as Goes_out, Takes_runs, Tries, Wi
 from Rattle.begin.specs.Settled use No_map, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
-from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, writes
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped
 from Rattle.drive.specs.Steps use
     All_ran, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
 from Rattle.drive.types use Doing, Sent
-from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs use all_fine, all_parts as all_places
 from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
@@ -289,6 +290,8 @@ flies-on : {engine : Engine} {parts : List Part} {flight flight' : Flight} {shap
 flies-on {engine} {parts} {shapes = shapes} same same_too flies = record {
   widens = subst (All_widened engine parts) (sym same) flies.widens;
   writers = subst (Writers_same engine parts) (sym same) flies.writers;
+  few = flies.few;
+  fine = ap (all_fine shapes) same_too ∙ flies.fine;
   last = subst (Writers_last shapes) (sym same_too) flies.last;
   shaped = subst (λ rows. Shaped engine rows shapes) (sym same) flies.shaped;
   count = flies.count ∙ ap length (sym same);

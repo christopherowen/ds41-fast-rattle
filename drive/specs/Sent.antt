@@ -5,8 +5,9 @@ from Rattle.begin.specs use All_widened, Writers_same
 from Rattle.begin.specs.Runs use Run_of, prompt_in
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Cuts use word
+from Rattle.drive.specs.Few use Few, prompt_at, writes
 from Rattle.drive.types use request-Line as Line
-from Rattle.forwards.specs use all_parts, nothing
+from Rattle.forwards.specs use all_fine, all_parts, nothing
 from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use picked, work_of
@@ -20,19 +21,12 @@ from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use Some, cond, leb, ⊤
 from native.Bool use ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, not, ◌&&◌
+from std.Bool use Bool, not, true, ◌&&◌
 from std.List use List, [], ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
 -- ## Where a part runs
-
-abbrev pub prompt_at : Engine → (slot : ℕ) → ℕ
-prompt_at engine slot = cond (ltb slot engine.memory.count) (prompt_in (job_of slot engine)) 0
-
--- Its prompt is read already.
-abbrev pub writes : Engine → Part → Bool
-writes engine part = leb (prompt_at engine part.slot) part.from
 
 abbrev pub ends : Engine → Part → Bool
 ends engine part =
@@ -42,7 +36,8 @@ ends engine part =
 abbrev pub Shaped : Engine → List Part → List Shape → Type 0
 Shaped _ [] [] = ⊤
 Shaped engine (part ∷ rest) (shape ∷ more) =
-    (shape.writes ≡ writes engine part) × (shape.ends ≡ ends engine part) × Shaped engine rest more
+    (shape.writes ≡ writes engine part) × (shape.ends ≡ ends engine part)
+      × (shape.rows ≡ min (length part.tokens + length part.drafts) word) × Shaped engine rest more
 Shaped _ [] (_ ∷ _) = ⊥
 Shaped _ (_ ∷ _) [] = ⊥
 
@@ -72,6 +67,8 @@ pub record Flies (engine : Engine) (parts : List Part) (flight : Flight) (shapes
   pub writers : Writers_same engine parts flight.parts
   pub shaped : Shaped engine flight.parts shapes
   pub count : length shapes ≡ length flight.parts
+  pub few : Few engine parts
+  pub fine : all_fine shapes flight.forwards ≡ true
   pub last : Writers_last shapes flight.forwards
   pub all : Once (length shapes) (all_parts flight.forwards)
   pub go_on : (at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes forward
