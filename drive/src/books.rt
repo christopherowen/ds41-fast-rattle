@@ -32,7 +32,7 @@ ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, mark
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
 ghost { from Rattle.gallery.specs use Ordered };
-ghost { from Rattle.orders.specs use All_made, All_wait, Made, No_memory, Not_memory };
+ghost { from Rattle.orders.specs use All_made, All_wait, Made, No_memory, Not_memory, Sendable };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use asked_well, half_takes, prompts_go_on, run };
 ghost { from Rattle.forwards.specs.Turn use has };
@@ -1172,6 +1172,7 @@ impl Books {
         requires fits { Fits_in span.now.kind parts.now which.now }
         requires ends { Short_jobs engine.now }
         requires small { Each_fits (widest self.pasts.rules) parts.now }
+        requires most { stage.most ≡ self.settings.most }
         requires beside { forks.now ≢ [] → (rows : _) × Forked engine.now rows forks.now }
         requires lined { Has_lines self.lines engine.now }
         requires masked {
@@ -1252,6 +1253,7 @@ impl Books {
                   ≡ Some sent.1)
         }
         ensures lines { (sent : _) → result ≡ Some sent → sent.0.lines ≡ self.lines }
+        ensures sends { (sent : _) → result ≡ Some sent → Sendable sent.3 }
     {
         let mut books = self;
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);

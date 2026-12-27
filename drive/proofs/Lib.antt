@@ -86,6 +86,7 @@ pub mod Turned
 pub mod Turning
 pub mod Waits
 pub mod Wants
+pub mod Weighing
 pub mod Wide
 pub mod Writing
 from Rattle.core.specs.Lemmas.Auto use auto

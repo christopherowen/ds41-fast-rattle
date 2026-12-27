@@ -6,6 +6,7 @@ from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.admit.specs.Memory use HasPages, Sound, tokens_in
 from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.drive.crate.proofs.Pages use active-has
+from Rattle.drive.crate.proofs.Weighing use All_below, All_light, Light, weight
 from Rattle.drive.specs.Few use Fits_in, Row_fits, Rows_fit
 from Rattle.drive.specs.Goes use Short_jobs
 from Rattle.drive.specs.Limits use heads_all
@@ -16,19 +17,20 @@ from Rattle.lead.specs use Can_say, Sized, all_rows, are_there, fork_rows, nobod
 from Rattle.lead.types use Others
 from Rattle.pool.specs.Lent use Lends, Loan
 from Rattle.pool.specs.Slots use entries_of, pages, table_of
-from Rattle.pool.types use slots-Lent as Lent
+from Rattle.pool.types use Copied, slots-Lent as Lent
 from Rattle.serve.specs use Sane, job_of
 from Rattle.serve.specs.Forks use Forked, copies_of
 from Rattle.serve.specs.Right use all_rows as last_row
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.share.specs use part_fits, parts_fit, tables_short
+from Rattle.share.types use Rows
 from RattleGenerated.Prelude use Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, length-append
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
-from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 is-inside : {A : Type 0} {one : A} (list : List A) (at : ℕ) → get_elem? list at ≡ Some one → at < length list
 is-inside [] _ never = absurd (grind only never)
@@ -69,6 +71,18 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
       let three : length (get_or tables (4 * slot + 2) []) ≡ pages (job.end / 2) = have 2 omega in
       let four : length (get_or tables (4 * slot + 3) []) ≡ pages job.end = have 3 omega in
       (runs.inside, (omega only (one, few), omega only (two, few), omega only (three, few), omega only (four, few)))
+
+  -- So they are light, and each has its own place below the count of slots.
+  rows-light : (most : ℕ) (rows : List Part) (which : List ℕ) → engine.memory.count ≤ most → All_run engine rows which
+      → All_below most (all_rows engine (picked rows which)) × All_light (all_rows engine (picked rows which))
+  rows-light _ _ [] _ _ = (tt, tt)
+  rows-light most rows (at ∷ rest) few ((row, job, there, is_job), others_run) =
+      let (below, light) = rows-light most rows rest few others_run in
+      let same : row ≡ get_or rows at nobody = sym (picked-one rows at there) in
+      let (inside, (one, two, three, four)) = narrow row.slot job is_job in
+      let own : (row.slot < most) × Light (rows_of engine row) = (omega only (inside, few), (refl, omega only (one, two, three, four))) in
+      let (first, first_light) = subst (λ (row : Part). (row.slot < most) × Light (rows_of engine row)) same own in
+      ((first, below), (first_light, light))
 
   row-fits : (lists : List (List ℕ)) (row : Part) (job : Job) → length lists ≡ 4 * engine.memory.count → job_of row.slot engine ≡ Some job
       → length row.tokens ≤ 16384 → length row.drafts ≤ 8 → part_fits lists (rows_of engine row) ≡ true
@@ -168,6 +182,30 @@ fork-fits {engine} {forks = forks} lists size ends forked at fork is =
       four-short fork.tables one.lends.four (lent-few one.lends before (omega only (last, few))) in
     grind only (place, tokens, drafts, one.lends.four, tables)
 
+four-light : (tables : List (List ℕ)) → length tables ≡ 4 → ((source : ℕ) → source < 4 → length (table_of 0 source tables) ≤ 16384)
+    → weight tables ≤ 65536
+four-light (one ∷ two ∷ three ∷ four ∷ []) _ few = omega only (few 0 omega, few 1 omega, few 2 omega, few 3 omega)
+four-light _ never _ = absurd (omega only never)
+
+fork-light : {engine : Engine} {parts : List Part} {forks : List Fork} → Short_jobs engine → Forked engine parts forks
+    → (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → Light (rows_of_fork fork)
+fork-light {forks = forks} ends forked at fork is =
+    let one = forked.each at fork is in
+    let (job, is_job) = forked.runs in
+    let few = (ends forked.part.slot job is_job).1 in
+    let last = one.fits job is_job in
+    let before : forked.part.from ≤ 1048576 = omega only (one.from, last, few, from-first fork.part) in
+    (one.lends.four, four-light fork.tables one.lends.four (lent-few one.lends before (omega only (last, few))))
+
+each-light : (most : ℕ) (forks : List Fork)
+    → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → (fork.part.slot < most) × Light (rows_of_fork fork))
+    → All_below most (fork_rows forks) × All_light (fork_rows forks)
+each-light _ [] _ = (tt, tt)
+each-light most (fork ∷ rest) each =
+    let (below, light) = each-light most rest (λ at. each (suc at)) in
+    let (first, first_light) = each 0 fork refl in
+    ((first, below), (first_light, light))
+
 -- ## The message
 
 pub can-say : {others : Others} {engine : Engine} {kind : ℕ} (rows : List Part) (which : List ℕ) (forks : List Fork)
@@ -193,3 +231,32 @@ can-say {others} {engine} {kind} rows which forks sane sound ends size owed runs
         let (_, is) = forked (λ never. absurd (grind only never)) in
         (is.few, omega only (is.few, copies-few (one ∷ rest) (λ at fork there. (is.each at fork there).lends.few)),
           each-fits others.tables.lists (one ∷ rest) (fork-fits others.tables.lists size.0 ends is))
+
+light-both : (most : ℕ) (rows others : List Rows) → All_below most rows × All_light rows → All_below most others × All_light others
+    → All_below most (rows ++ others) × All_light (rows ++ others)
+light-both _ [] _ _ others = others
+light-both most (_ ∷ rest) others ((first, below), (first_light, light)) theirs =
+    let (more, more_light) = light-both most rest others (below, light) theirs in
+    ((first, more), (first_light, more_light))
+
+-- All rows of the pass together, and the copies that it brings.
+pub pass-light : {engine : Engine} (copies : List Copied) (rows : List Part) (which : List ℕ) (forks : List Fork)
+    → Sane engine.memory engine.texts engine.jobs
+    → Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity
+    → Short_jobs engine → engine.memory.count ≤ 64 → length copies ≤ 1048580 → All_run engine rows which
+    → (forks ≢ [] → (those : List Part) × Forked engine those forks)
+    → (length (copies ++ copies_of forks) ≤ 1048596)
+      × All_below 64 (all_rows engine (picked rows which) ++ fork_rows forks) × All_light (all_rows engine (picked rows which) ++ fork_rows forks)
+pass-light {engine} copies rows which forks sane sound ends few owed runs forked =
+    let own = rows-light sane sound ends 64 rows which few runs in
+    let (brought, theirs) = beside forks forked in
+    let (below, light) = light-both 64 (all_rows engine (picked rows which)) (fork_rows forks) own theirs in
+    (omega only (length-append copies (copies_of forks), owed, brought), below, light)
+  where
+    beside : (forks : List Fork) → (forks ≢ [] → (those : List Part) × Forked engine those forks)
+        → (length (copies_of forks) ≤ 16) × (All_below 64 (fork_rows forks) × All_light (fork_rows forks))
+    beside [] _ = (omega, (tt, tt))
+    beside (one ∷ rest) forked =
+        let (_, is) = forked (λ never. absurd (grind only never)) in
+        (omega only (is.few, copies-few (one ∷ rest) (λ at fork there. (is.each at fork there).lends.few)),
+          each-light 64 (one ∷ rest) (λ at fork there. (omega only ((is.each at fork there).inside, few), fork-light ends is at fork there)))

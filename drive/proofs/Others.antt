@@ -26,9 +26,10 @@ from Rattle.drive.crate.proofs.Halfway use not-begun, then-starts
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-most
-from Rattle.drive.crate.proofs.Saying use can-say
+from Rattle.drive.crate.proofs.Saying use can-say, pass-light
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
+from Rattle.drive.crate.proofs.Weighing use alike-fits, run-goes, run-well
 from Rattle.drive.specs.Branches use capped
 from Rattle.drive.specs.Goes use Short_jobs
 from Rattle.drive.specs.Pictured use Blank, Right_in
@@ -36,21 +37,21 @@ from Rattle.drive.specs.Sizes use Each_fits, Takes_all, all_pages, all_slabs, wi
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.drive.specs.Follows use Follows, Of_size
 from Rattle.drive.specs.Matches use Matches
-from Rattle.lead.specs use Sized, all_rows, fork_rows, picked, with_forks
+from Rattle.lead.specs use Sized, all_rows, fork_rows, picked, with_forks, work_of
 from Rattle.lead.specs.Lemmas.Both use fit-both
 from Rattle.lead.types use Others
-from Rattle.orders.specs use No_memory
-from Rattle.orders.types use How
+from Rattle.orders.specs use No_memory, Sendable, asked_fits, each_fits
+from Rattle.orders.types use Asked, How, Order
 from Rattle.pool.specs use all_away, slabs_of
 from Rattle.pool.specs.Slots use Backed, pages
 from Rattle.pool.types use Backing
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use backing_of, job_of, text_of
 from Rattle.serve.specs.Forks use Forked
-from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.share.specs use parts_fit
 from Rattle.share.types use Work
-from Rattle.stage.specs use Within, many
+from Rattle.stage.specs use Within, asked_well, many, run
 from Rattle.stage.specs.Lemmas.Within use start-within
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
@@ -58,8 +59,9 @@ from Rattle.weave.specs use part_from
 from RattleGenerated.Prelude use None, Some
 from native.List use length, set
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub both : {settings settings' : Settings} {others others' : Others} {engine engine' : Engine} → settings' ≡ settings → others' ≡ others
@@ -294,6 +296,44 @@ books-impl-Books-pass-returns-clause-masked it sent is =
     elim it.if-len-eq0.branch [
       | inl way ↦ run-clears it.asked_for-asked.result it.work-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+    ]
+
+-- ## Its message goes out
+
+with-none : (work : Work) (forks : List Fork) → length forks ≡ 0 → with_forks work forks ≡ work
+with-none work [] _ = ap (λ copies. record work { copies = copies; parts = work.parts ++ [] }) (append-nil work.copies)
+    ∙ ap (λ parts. record work { parts = parts }) (append-nil work.parts)
+with-none _ (_ ∷ _) never = absurd (omega only never)
+
+pub books-impl-Books-pass-returns-clause-sends : goal.books-impl-Books-pass-returns-clause-sends-goal
+books-impl-Books-pass-returns-clause-sends it sent is =
+    let books = it.args.self in
+    let forks = it.args.forks.now in
+    let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
+    let own = work_of books.others.copies it.args.engine.now it.args.span.now (picked it.args.parts.now it.args.which.now) in
+    let work = with_forks own forks in
+    let (copies, below, light) = pass-light books.others.copies it.args.parts.now it.args.which.now forks it.ranges.engine-invariant.sane
+      (subst (λ (memory : Memory). Sound memory.slots memory.parked memory.active memory.count memory.capacity) it.memory.ensures.value
+        it.memory.range-invariant.sound) it.requires.ends
+      (subst (◌≤ 64) (sym it.requires.size) it.ranges.self-invariant.bounded.0) it.ranges.self-invariant.owed it.requires.runs it.requires.beside in
+    let most : it.args.stage.most ≤ 16384 = omega only (it.requires.most, it.ranges.self-invariant.takes.4) in
+    let goes : (asked : List Asked) (its : Work) → its ≡ work → run asked its it.args.stage ≡ some sent.1 → each_fits asked_fits asked ≡ true
+          → sent.3 ≡ Order.Run how asked it.message-words.result → Sendable sent.3 =
+      λ asked its same ran fits order.
+        subst Sendable (sym (order ∙ ap (Order.Run how asked) it.message-words.ensures.value))
+          (run-goes how asked books.others.tables.lists work it.args.stage
+            (subst (λ work. asked_well it.args.stage asked work ≡ true) same (run-well asked its it.args.stage ran))
+            most below light copies fits) in
+    elim it.if-len-eq0.branch [
+      | inl way ↦
+          let none_ : length forks ≡ 0 = omega only (way.if-len-eq0.is, it.len.ensures.value) in
+          goes it.asked_for-asked.result it.work-work.result (it.work-work.ensures.is ∙ sym (with-none own forks none_)) grind_qf
+            it.asked_for-asked.ensures.fit grind_qf
+      | inr way ↦
+          goes way.borrow-ask_alike.new way.borrow-add_branches.new
+            (way.add_branches.ensures.value ∙ ap (λ work. with_forks work forks) it.work-work.ensures.is) grind_qf
+            (subst (λ asked. each_fits asked_fits asked ≡ true) (sym way.ask_alike.ensures.value)
+              (alike-fits it.asked_for-asked.result forks it.asked_for-asked.ensures.fit)) grind_qf
     ]
 
 -- ## Requests that end

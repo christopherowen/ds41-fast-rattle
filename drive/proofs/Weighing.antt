@@ -1,0 +1,161 @@
+-- The message of a pass is far shorter than the longest one that goes out. Start at `run-goes`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Weighing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs.Branches use alike
+from Rattle.orders.specs use Sendable, asked_fits, asked_words, distinct, each_fits, each_words, member
+from Rattle.orders.specs.Lemmas.Few use few-distinct
+from Rattle.orders.specs.Lemmas.Sizes use each_long
+from Rattle.orders.types use Asked, How, Order
+from Rattle.pool.types use Copied
+from Rattle.serve.types use Fork
+from Rattle.share.specs use copies_words, part_words, parts_words, same_front, table_words, tables_words, work_words
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use asked_well, is_in, is_long, may_run, once, rows_in, rows_of, run
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use cond, ⊤
+from native.Bool use eqb
+from native.List use get_or, length, length-append, length-drop
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## How many rows of slots
+
+abbrev slots : List Rows → List ℕ
+slots [] = []
+slots (part ∷ rest) = part.slot ∷ slots rest
+
+same-in : (slot : ℕ) (parts : List Rows) → is_in slot parts ≡ member slot (slots parts)
+same-in _ [] = refl
+same-in slot (part ∷ rest) = grind (same-in slot rest)
+
+same-once : (parts : List Rows) → once parts ≡ distinct (slots parts)
+same-once [] = refl
+same-once (part ∷ rest) = grind (same-in part.slot rest, same-once rest)
+
+-- Each part has a slot of its own.
+abbrev pub All_below : (most : ℕ) → List Rows → Type 0
+All_below _ [] = ⊤
+All_below most (part ∷ rest) = (part.slot < most) × All_below most rest
+
+below-in : (most : ℕ) (parts : List Rows) → All_below most parts → (slot : ℕ) → member slot (slots parts) ≡ true → slot < most
+below-in _ [] _ _ never = absurd (grind only never)
+below-in most (part ∷ rest) (here, later) slot is = on (eqb slot part.slot) refl (below-in most rest later slot)
+  where
+    on : (test : Bool) → eqb slot part.slot ≡ test → (member slot (slots rest) ≡ true → slot < most) → slot < most
+    on true same _ = let is : slot ≡ part.slot = grind only same in omega only (is, here)
+    on false other others = others (grind only (is, other))
+
+long-slots : (parts : List Rows) → length (slots parts) ≡ length parts
+long-slots [] = refl
+long-slots (_ ∷ rest) = ap suc (long-slots rest)
+
+few-parts : (parts : List Rows) → All_below 64 parts → once parts ≡ true → length parts ≤ 64
+few-parts parts below is =
+    omega only (long-slots parts, few-distinct 64 (slots parts) (below-in 64 parts below) (sym (same-once parts) ∙ is))
+
+-- ## How many rows
+
+abbrev total : List Rows → ℕ
+total [] = 0
+total (part ∷ rest) = rows_of part + total rest
+
+total-in : (before : ℕ) (parts : List Rows) → rows_in before parts < 4294967296 → before + total parts ≤ rows_in before parts
+total-in before [] _ = omega
+total-in before (part ∷ rest) few =
+    on (is_long (length part.tokens) || (is_long (length part.drafts) || is_long before)) (total-in (before + rows_of part) rest) few
+  where
+    on : (test : Bool)
+        → (rows_in (before + rows_of part) rest < 4294967296 → before + rows_of part + total rest ≤ rows_in (before + rows_of part) rest)
+        → cond test 4294967296 (rows_in (before + rows_of part) rest) < 4294967296
+        → before + (rows_of part + total rest) ≤ cond test 4294967296 (rows_in (before + rows_of part) rest)
+    on true _ never = absurd (omega only never)
+    on false others few = omega only (others few)
+
+-- ## The words of its tables
+
+abbrev pub weight : List (List ℕ) → ℕ
+weight [] = 0
+weight (one ∷ rest) = length one + weight rest
+
+-- There are four tables, with no more pages than those of four whole slots.
+abbrev pub Light : Rows → Type 0
+Light part = (length part.tables ≡ 4) × (weight part.tables ≤ 65536)
+
+abbrev pub All_light : List Rows → Type 0
+All_light [] = ⊤
+All_light (part ∷ rest) = Light part × All_light rest
+
+table-long : (old new : List ℕ) → length (table_words old new) ≤ 2 + length new
+table-long old new = omega only (length-drop (same_front old new) new)
+
+tables-long : (tables : List (List ℕ)) (at : ℕ) (lists : List (List ℕ)) → length (tables_words tables at lists) ≤ 2 * length lists + weight lists
+tables-long _ _ [] = omega
+tables-long tables at (list ∷ rest) =
+    omega only (length-append (table_words (get_or tables at []) list) (tables_words tables (suc at) rest),
+      table-long (get_or tables at []) list, tables-long tables (suc at) rest)
+
+part-long : (tables : List (List ℕ)) (part : Rows) → Light part → length (part_words tables part) ≤ rows_of part + 65548
+part-long tables part (four, light) =
+    let own = tables_words tables (4 * part.slot) part.tables in
+    omega only (length-append (length part.tokens ∷ part.tokens) ((length part.drafts ∷ part.drafts) ++ own),
+      length-append (length part.drafts ∷ part.drafts) own, tables-long tables (4 * part.slot) part.tables, four, light)
+
+parts-long : (tables : List (List ℕ)) (parts : List Rows) → All_light parts
+    → length (parts_words tables parts) ≤ total parts + 65548 * length parts
+parts-long _ [] _ = omega
+parts-long tables (part ∷ rest) (here, later) =
+    omega only (length-append (part_words tables part) (parts_words tables rest), part-long tables part here, parts-long tables rest later)
+
+copies-long : (copies : List Copied) → length (copies_words copies) ≡ 2 * length copies
+copies-long [] = refl
+copies-long (_ ∷ rest) = omega only (copies-long rest)
+
+-- ## The message
+
+pub run-goes : (how : How) (asked : List Asked) (tables : List (List ℕ)) (work : Work) (stage : Stage) → asked_well stage asked work ≡ true
+    → stage.most ≤ 16384 → All_below 64 work.parts → All_light work.parts → length work.copies ≤ 1048596
+    → each_fits asked_fits asked ≡ true → Sendable (Order.Run how asked (work_words tables work))
+run-goes how asked tables work stage well most below light copies fits =
+    let same : length asked ≡ length work.parts = grind only well in
+    let alone : once work.parts ≡ true = grind only well in
+    let rows : rows_in 0 work.parts ≤ stage.most = grind only well in
+    let few = few-parts work.parts below alone in
+    let all = total-in 0 work.parts (omega only (rows, most)) in
+    let words : length (work_words tables work) ≤ 5 + 2 * 1048596 + 16384 + 65548 * 64 =
+      omega only (length-append (copies_words work.copies) (parts_words tables work.parts), copies-long work.copies, copies,
+        parts-long tables work.parts light, all, rows, most, few) in
+    let asks : length (each_words asked_words asked) ≡ 6 * length asked = each_long asked_words 6 (λ _. refl) asked in
+    record {
+      fits = grind only (same, few, words, fits);
+      short = omega only (length-append (each_words asked_words asked) (length (work_words tables work) ∷ work_words tables work),
+        asks, same, few, words);
+    }
+
+-- The mover only runs a pass that `stage` takes, and none of those has too many rows.
+pub run-well : (asked : List Asked) (work : Work) (stage : Stage) {next : Stage} → run asked work stage ≡ some next
+    → asked_well stage asked work ≡ true
+run-well asked work stage is = on (may_run stage asked work) refl is
+  where
+    on : {given : Option Stage} {next : Stage} (test : Bool) → may_run stage asked work ≡ test → cond test given none ≡ some next
+        → asked_well stage asked work ≡ true
+    on true may _ = grind only may
+    on false _ never = absurd (grind only never)
+
+-- Each branch asks as its request does.
+pub alike-fits : (asked : List Asked) (forks : List Fork) → each_fits asked_fits asked ≡ true
+    → each_fits asked_fits (asked ++ alike asked forks) ≡ true
+alike-fits asked forks fits = both asked (alike asked forks) fits (own asked forks fits)
+  where
+    both : (one other : List Asked) → each_fits asked_fits one ≡ true → each_fits asked_fits other ≡ true
+        → each_fits asked_fits (one ++ other) ≡ true
+    both [] _ _ other = other
+    both (first ∷ rest) others one other = let later = both rest others in grind only (one, other, later)
+
+    own : (asked : List Asked) (forks : List Fork) → each_fits asked_fits asked ≡ true → each_fits asked_fits (alike asked forks) ≡ true
+    own _ [] _ = refl
+    own [] (_ ∷ _) _ = refl
+    own (first ∷ rest) (_ ∷ forks) fits = let later = own (first ∷ rest) forks fits in grind only (fits, later)
