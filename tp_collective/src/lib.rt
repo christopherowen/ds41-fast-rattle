@@ -1,14 +1,8 @@
-//! Unified TP1–TP4 GPU-direct collective & topology verification core.
+//! What two to four ranks send each other, for a model on one to four Sparks: who sends to whom, who adds what up in which
+//! order, when a slot may be written again, and what the ranks agree on when they start.
 //!
-//! Executable Rattle counterpart of `mover-ring/src/{topology.rs,rounds.rs,sim.rs}` covering
-//! `ds41-fast` v0.19.0 across `world_size in {1, 2, 3, 4}`:
-//! - Rank-order determinism & peer-routing bijection (including TP3 asymmetric `1 - k` RX areas,
-//!   subtraction non-underflow obligations, and non-tautological TP4 switchless `ring4` Paired-RS).
-//! - Non-aliasing 3-slot rotation, cursor/epoch monotonicity, injective 64-bit work-request tags,
-//!   Round-1/Round-2 disjointness, and sound causal happens-before safety across explicit RX-credit
-//!   (`TP3`, rooted ops, bulk `TP2`) and lockstep/phased (`TP2`, `TP4`) schedules.
-//! - Exact 1:1 structured 20-flag startup capability agreement with all 5 dependency-closure rules,
-//!   sticky first-fault latching, and fail-closed commit/rollback safety.
+//! The counterpart of `mover-ring/src/topology.rs`, `rounds.rs` and `sim.rs`. Nothing runs this package: it says what those
+//! have to do. `rounds` has the schedule of four ranks that the engine uses.
 
 #![targets("x86_64-linux")]
 
@@ -17,13 +11,11 @@ ghost {
 };
 ghost {
     from Rattle.tp_collective.specs use
-        Before_in, CapFlags, CommitState, Expr, ValidSchedule,
-        agree_caps, all_parts, canonical_expr, close_cap_deps, collective_step, count, decode_wr_id,
-        encode_wr_id, epoch_of, has_read, is_committed, lands, latch_fault, line, next_seq,
-        num_peers, op_is_bulk, op_is_rooted, paired_rs_expr, paired_rs_stage1, part_align,
-        part_len, part_offset, peer_index, peer_rank, reduce_expr_at, remote_peer_index,
-        round1_disjoint_round2, slot_of, sources, sp_all_rows, sp_stride, tp1_wire_ops,
-        uses_rx_credit, valid_world
+        Before_in, agree_caps, all_parts, all_quad_rails, are_ring4_neighbours, canonical_expr, close_cap_deps,
+        collective_step, count, decode_wr_id, encode_wr_id, epoch_of, has_read, is_committed, join_cap_flags, lands, latch_fault, line,
+        next_seq, num_peers, op_is_rooted, paired_rs_expr, part_align, part_len, part_offset, peer_index, peer_rank,
+        quad_rail_len, quad_rail_offset, reduce_expr_at, remote_peer_index, round1_disjoint_round2, slot_of, sources,
+        sp_all_rows, sp_stride, uses_rx_credit, valid_world
 };
 ghost { from RattleGenerated.Prelude use None, Option, Some, cond };
 ghost { from native.Bool use eqb, leb, ltb };
@@ -43,7 +35,7 @@ pub const ONE_PHASE: u64 = 524_288;
 pub const WR_SEQ_BITS: u32 = 60;
 pub const WR_SEQ_MASK: u64 = 1_152_921_504_606_846_975; // 2^60 - 1
 
-/// Validated tensor-parallel world size (`1..=4`).
+/// How many ranks there are.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum World {
     Tp1,
@@ -52,7 +44,7 @@ pub enum World {
     Tp4,
 }
 
-/// All 20 cluster capability flags matching `mover-ring/src/sim.rs::cap_flags` 1:1.
+/// What a rank can do: `cap_flags` of `sim.rs`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CapFlags {
     pub ring_direct: bool,
@@ -77,7 +69,7 @@ pub struct CapFlags {
     pub tp3_moe_2wave: bool,
 }
 
-/// Converts a raw rank count into a `World`, failing closed outside `1..=4`.
+/// The world of so many ranks, if there is one.
 #[total]
 pub fn world_of(count: u32) -> Option<World>
     ensures { result ≡ specs.world_of count }
@@ -96,21 +88,17 @@ pub fn world_of(count: u32) -> Option<World>
     }
 }
 
-/// Number of remote peers for a world size (`world - 1`).
-/// For TP1, zero peers -> zero RDMA transfers and zero host/GPU barriers.
+/// How many others a rank has.
 #[total]
 pub fn num_peers(world: u32) -> u32
     requires valid { valid_world world ≡ true }
     ensures { result ≡ num_peers world }
-    ensures tp1_zero { world ≡ 1 → (result ≡ 0) × (tp1_wire_ops ≡ 0) }
+    ensures alone { world ≡ 1 → result ≡ 0 }
 {
     world - 1
 }
 
-/// Remote peer rank for local peer index `k in 0..world-1`.
-/// - `TP2`: `me ^ 1` (symmetric)
-/// - `TP3`: `(me + 1 + k) % 3` (cyclic triangle; port 0 = next, port 1 = prev)
-/// - `TP4`: `me ^ (k + 1)` (1-factorization of K4, symmetric)
+/// The rank whose bytes `me` gets in area `k`. With three ranks, area 0 is for the next one and area 1 for the one before.
 #[total]
 pub fn peer_rank(world: u32, me: u32, k: u32) -> u32
     requires inside { (valid_world world ≡ true) × (me < world) × (k < num_peers world) }
@@ -129,9 +117,7 @@ pub fn peer_rank(world: u32, me: u32, k: u32) -> u32
     }
 }
 
-/// Local RX area index where `me` receives from `peer`, or `None` for self.
-/// Non-underflow of both `(peer + 3 - me) % 3 - 1` (TP3) and `(me ^ peer) - 1` (TP4)
-/// is explicitly proved in `Determinism.antt` and discharged in `Goals.antt`.
+/// The area in which `me` gets the bytes of `peer`. Its own are elsewhere.
 #[total]
 pub fn peer_index(world: u32, me: u32, peer: u32) -> Option<u32>
     requires inside { (valid_world world ≡ true) × (me < world) × (peer < world) }
@@ -152,8 +138,7 @@ pub fn peer_index(world: u32, me: u32, peer: u32) -> Option<u32>
     }
 }
 
-/// Remote RX area index on `peer_rank(world, me, k)` belonging to `me`:
-/// symmetric `k` for TP2 and TP4, asymmetric `1 - k` for TP3.
+/// The area of rank `peer_rank(world, me, k)` that is for the bytes of `me`. With three ranks it is the other one.
 #[total]
 pub fn remote_peer_index(world: u32, k: u32) -> u32
     requires inside { (valid_world world ≡ true) × (k < num_peers world) }
@@ -164,11 +149,9 @@ pub fn remote_peer_index(world: u32, k: u32) -> u32
     if world == 3 { 1 - k } else { k }
 }
 
-/// Rank-order determinism witness: every rank `me < world` reduces the exact same
-/// canonical parenthesization (`r0`, `r0+r1`, `(r0+r1)+r2`, `((r0+r1)+(r2+r3))`),
-/// every source rank contributes with multiplicity 1, and TP4 switchless Paired-RS
-/// (computed genuinely from the `me ^ 1` and `me ^ 3` direct-cable exchanges) equals
-/// `canonical_expr 4`.
+/// Every rank adds up the same numbers in the same order, whatever area it has them in: `(0 + 1) + (2 + 3)`. So does a ring
+/// of four with cables to the neighbours only, where each rank gets sums of two from `me ^ 3`. It is always `true`, and
+/// only its contract matters.
 #[total]
 pub fn canonical_rank_order_ok(world: u32, me: u32) -> bool
     requires inside { (valid_world world ≡ true) × (me < world) }
@@ -183,11 +166,14 @@ pub fn canonical_rank_order_ok(world: u32, me: u32) -> bool
     ensures paired_rs_exact {
         world ≡ 4 → paired_rs_expr me ≡ canonical_expr 4
     }
+    ensures paired_near {
+        world ≡ 4 → (are_ring4_neighbours me (bit_xor me 1) ≡ true) × (are_ring4_neighbours me (bit_xor me 3) ≡ true)
+    }
 {
     true
 }
 
-/// Alignment unit for 2-round RS+AG partitioning (64 for TP2/TP3, 4 for TP4, 1 for TP1).
+/// Each rank adds up a multiple of so many numbers, but for the last one.
 #[total]
 pub fn part_align(world: u32) -> u64
     requires valid { valid_world world ≡ true }
@@ -203,8 +189,7 @@ pub fn part_align(world: u32) -> u64
     }
 }
 
-/// Per-rank partition `(offset, len)` of `total` elements across `world` ranks.
-/// Guarantees contiguous, disjoint, aligned coverage of `0..total` across all ranks.
+/// Which of the `total` numbers a rank adds up: the first, and how many. Together the ranks add up each once.
 #[total]
 pub fn partition_share(world: u32, total: u64, rank: u32) -> (u64, u64)
     requires inside { (valid_world world ≡ true) × (rank < world) }
@@ -222,9 +207,8 @@ pub fn partition_share(world: u32, total: u64, rank: u32) -> (u64, u64)
     (offset, len)
 }
 
-/// Sequence-parallel (`Form::Blocks`) row stride per rank across `world in {1, 2, 3, 4}`.
-/// TP2 and TP3 round `ceil(m / world)` up to an even stride so 2:1 compressed KV pairs
-/// never straddle a rank boundary; guarantees lossless `W`-way partition/gather (`0..m`).
+/// How many of `m` rows each rank takes in a pass where they share the rows. With two or three ranks it is even, because
+/// two rows share an entry of the compressed keys. Together the ranks take each row once.
 #[total]
 pub fn sp_stride(world: u32, m: u32) -> u32
     requires inside { (valid_world world ≡ true) × (m ≤ 1048576) }
@@ -247,8 +231,7 @@ pub fn sp_stride(world: u32, m: u32) -> u32
     }
 }
 
-/// Slot rotation index for operation `seq >= 1` (`(seq - 1) % 3`).
-/// Proves boundedness (`< 3`), distinct slots for any 3 consecutive ops, and period 3.
+/// The slot of an operation. Three in a row have different ones.
 #[total]
 pub fn slot_of(seq: u64) -> u32
     requires positive { 0 < seq }
@@ -264,7 +247,7 @@ pub fn slot_of(seq: u64) -> u32
     ((seq - 1) % 3) as u32
 }
 
-/// Monotonic next sequence number below wraparound.
+/// The number of the next operation.
 #[total]
 pub fn next_seq(seq: u64) -> u64
     requires below_max { seq < 1152921504606846975 }
@@ -274,7 +257,7 @@ pub fn next_seq(seq: u64) -> u64
     seq + 1
 }
 
-/// Injective 64-bit RDMA work-request identifier encoding `(slot, seq)` with `slot < 3` and `seq < 2^60`.
+/// The name of a write, from its slot and the operation's number. No two have the same.
 #[total]
 pub fn encode_wr_id(slot: u32, seq: u64) -> Option<u64>
     ensures { result ≡ encode_wr_id slot seq }
@@ -292,13 +275,12 @@ pub fn encode_wr_id(slot: u32, seq: u64) -> Option<u64>
     Some((slot as u64) * 1_152_921_504_606_846_976 + seq)
 }
 
-/// Non-aliasing causal ordering policy across `world in {2, 3, 4}`:
-/// returns `uses_rx_credit(world, op, peer_bytes, ONE_PHASE)` and proves that under any
-/// `ValidSchedule` obeying this exact policy:
-/// - When `result ≡ true` (ALL `world == 3` ops, ALL rooted ops `13`/`14`, and bulk/oversized `TP2`),
-///   explicit RX credit (`credit_grant` -> `credit_wait`) proves `Before_in ... (has_read to seq) (lands from to (3 + seq))`.
-/// - When `result ≡ false` (non-rooted `TP2`/`TP4` ops), lockstep/phased causality proves the same
-///   ordering WITHOUT assuming `waited` on rooted ops!
+/// Whether the writes of an operation have to wait until each reader has said that it is done with what was in the slot
+/// before: `uses_rx_credit_for_op`. If they wait whenever this says so, then no rank writes over what another one still
+/// reads. If it says no, that follows from the operation before.
+///
+/// This is for the operation `3 + seq`, which has the slot of `seq`. `rooted` are operations in which one rank sends and the
+/// others don't. Such a one has to go in phases if the next one has no credit.
 #[total]
 pub fn slot_reuse_safe(world: u32, peer_bytes: u64, op: u32) -> bool
     requires valid { (valid_world world ≡ true) × (1 < world) }
@@ -307,9 +289,9 @@ pub fn slot_reuse_safe(world: u32, peer_bytes: u64, op: u32) -> bool
     ensures rooted_always_credit { op_is_rooted op ≡ true → result ≡ true }
     ensures no_overwrite_unread {
         (phased credit rooted : ℕ → Bool) (from to seq : ℕ)
-        → ValidSchedule world phased credit rooted
-        → credit seq ≡ result
-        → Before_in world phased credit rooted (has_read to seq) (lands from to (3 + seq))
+        → (result ≡ false → rooted (2 + seq) ≡ true → phased (2 + seq) ≡ true)
+        → credit (3 + seq) ≡ result
+        → Before_in phased credit rooted (has_read to seq) (lands from to (3 + seq))
     }
     ensures rounds_disjoint {
         (r1_len r2_len : ℕ) → r1_len ≤ 6291456 → r2_len ≤ 6291456
@@ -325,8 +307,19 @@ pub fn slot_reuse_safe(world: u32, peer_bytes: u64, op: u32) -> bool
     }
 }
 
-/// First-fault-wins sticky latch: once a non-zero fault code is recorded, it can never be
-/// cleared back to 0 or corrupted by bitwise-ORing another fault code.
+/// Which bytes go over which of four rails, if two ranks have two cables: the first, and how many. Together they are all.
+#[total]
+pub fn quad_rail_share(total: u64, rail: u32) -> (u64, u64)
+    requires inside { rail < 4 }
+    ensures { result ≡ (quad_rail_offset total rail, quad_rail_len total rail) }
+    ensures full_coverage { all_quad_rails total ≡ line 0 total }
+{
+    let base = total / 4;
+    let offset = rail as u64 * base;
+    (offset, if rail == 3 { total - offset } else { base })
+}
+
+/// The first fault stays.
 #[total]
 pub fn latch_fault(current: u32, code: u32) -> u32
     ensures { result ≡ latch_fault current code }
@@ -336,9 +329,8 @@ pub fn latch_fault(current: u32, code: u32) -> u32
     if current == 0 { code } else { current }
 }
 
-/// Fail-closed commit / rollback gate for a collective step:
-/// commits ONLY when `fault == 0` AND all expected `(peer, rail)` flags reached `seq`.
-/// Otherwise aborts fail-closed, preserving prior committed state untouched!
+/// Whether an operation counts, and the number of the last one that does. It counts only if there is no fault and
+/// everything came with the right number.
 #[total]
 pub fn commit_or_abort(fault: u32, all_arrived: bool, seq_matched: bool, prev_epoch: u64, seq: u64) -> (bool, u64)
     ensures {
@@ -360,7 +352,7 @@ pub fn commit_or_abort(fault: u32, all_arrived: bool, seq_matched: bool, prev_ep
     }
 }
 
-/// Closes all 5 capability-dependency rules identically to `mover-ring/src/sim.rs:150-189`.
+/// Takes out what can't be done without something that is out: the end of `agree_cluster_collective_caps`.
 #[total]
 pub fn close_cap_deps(mut f: CapFlags, mut max_elems: u64) -> (CapFlags, u64)
     ensures { result ≡ close_cap_deps f max_elems }
@@ -445,7 +437,44 @@ pub fn close_cap_deps(mut f: CapFlags, mut max_elems: u64) -> (CapFlags, u64)
     (f, max_elems)
 }
 
-/// Pairwise capability reducer step (commutative, idempotent, fail-closed, 1:1 with `sim.rs`).
+/// Whether both can do something.
+#[total]
+fn both(one: bool, other: bool) -> bool
+    ensures { result ≡ (one && other) }
+{
+    one && other
+}
+
+/// What both can do.
+#[total]
+pub fn join_cap_flags(a: CapFlags, b: CapFlags) -> CapFlags
+    ensures { result ≡ join_cap_flags a b }
+{
+    CapFlags {
+        ring_direct: both(a.ring_direct, b.ring_direct),
+        decode_rsag: both(a.decode_rsag, b.decode_rsag),
+        bf16_ag: both(a.bf16_ag, b.bf16_ag),
+        rsbal: both(a.rsbal, b.rsbal),
+        rabenseifner: both(a.rabenseifner, b.rabenseifner),
+        sp_prefill: both(a.sp_prefill, b.sp_prefill),
+        sp_w2_overlap: both(a.sp_w2_overlap, b.sp_w2_overlap),
+        ring_zero_copy: both(a.ring_zero_copy, b.ring_zero_copy),
+        ring_prefill_rs: both(a.ring_prefill_rs, b.ring_prefill_rs),
+        ring_decode_ag: both(a.ring_decode_ag, b.ring_decode_ag),
+        dspark_ring: both(a.dspark_ring, b.dspark_ring),
+        cdfp16_rs: both(a.cdfp16_rs, b.cdfp16_rs),
+        wormhole_roce: both(a.wormhole_roce, b.wormhole_roce),
+        w2_direct_mr_cdfp16: both(a.w2_direct_mr_cdfp16, b.w2_direct_mr_cdfp16),
+        rdma_ctrl: both(a.rdma_ctrl, b.rdma_ctrl),
+        lpt_wormhole_2w: both(a.lpt_wormhole_2w, b.lpt_wormhole_2w),
+        vision_roce_bcast: both(a.vision_roce_bcast, b.vision_roce_bcast),
+        ring4_paired_rs: both(a.ring4_paired_rs, b.ring4_paired_rs),
+        tp2_combine_tx: both(a.tp2_combine_tx, b.tp2_combine_tx),
+        tp3_moe_2wave: both(a.tp3_moe_2wave, b.tp3_moe_2wave),
+    }
+}
+
+/// What two ranks can do together, or `None` if they can't work together. It doesn't matter which one comes first.
 #[total]
 pub fn agree_pair(
     magic_ok: bool,
@@ -478,28 +507,7 @@ pub fn agree_pair(
     if !magic_ok || !world_ok || !checksum_ok || !flags_valid {
         return None;
     }
-    let joined = CapFlags {
-        ring_direct: a.ring_direct && b.ring_direct,
-        decode_rsag: a.decode_rsag && b.decode_rsag,
-        bf16_ag: a.bf16_ag && b.bf16_ag,
-        rsbal: a.rsbal && b.rsbal,
-        rabenseifner: a.rabenseifner && b.rabenseifner,
-        sp_prefill: a.sp_prefill && b.sp_prefill,
-        sp_w2_overlap: a.sp_w2_overlap && b.sp_w2_overlap,
-        ring_zero_copy: a.ring_zero_copy && b.ring_zero_copy,
-        ring_prefill_rs: a.ring_prefill_rs && b.ring_prefill_rs,
-        ring_decode_ag: a.ring_decode_ag && b.ring_decode_ag,
-        dspark_ring: a.dspark_ring && b.dspark_ring,
-        cdfp16_rs: a.cdfp16_rs && b.cdfp16_rs,
-        wormhole_roce: a.wormhole_roce && b.wormhole_roce,
-        w2_direct_mr_cdfp16: a.w2_direct_mr_cdfp16 && b.w2_direct_mr_cdfp16,
-        rdma_ctrl: a.rdma_ctrl && b.rdma_ctrl,
-        lpt_wormhole_2w: a.lpt_wormhole_2w && b.lpt_wormhole_2w,
-        vision_roce_bcast: a.vision_roce_bcast && b.vision_roce_bcast,
-        ring4_paired_rs: a.ring4_paired_rs && b.ring4_paired_rs,
-        tp2_combine_tx: a.tp2_combine_tx && b.tp2_combine_tx,
-        tp3_moe_2wave: a.tp3_moe_2wave && b.tp3_moe_2wave,
-    };
+    let joined = join_cap_flags(a, b);
     let min_max = if max_a < max_b { max_a } else { max_b };
     let max_thresh = if thresh_a > thresh_b { thresh_a } else { thresh_b };
     let (closed, max_elems) = close_cap_deps(joined, min_max);

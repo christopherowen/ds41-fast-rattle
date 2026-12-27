@@ -1,6 +1,6 @@
--- Formal specification of unified TP1..TP4 collective determinism, non-aliasing, and fail-closed agreement.
+-- What one to four ranks send each other, in which order they add it up, and what has to happen before what.
 
-from Prim.Native.Nat use bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 from Rattle.tp_collective.types use CapFlags, World
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
@@ -8,7 +8,7 @@ from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
--- ## World & Peer Routing (TP1..TP4)
+-- ## Ranks
 
 abbrev pub valid_world : (world : ℕ) → Bool
 valid_world world = ltb 0 world && leb world 4
@@ -29,23 +29,20 @@ world_of count =
 abbrev pub num_peers : (world : ℕ) → ℕ
 num_peers world = world - 1
 
-abbrev pub tp1_wire_ops : ℕ
-tp1_wire_ops = 0
-
--- Remote peer rank for local peer index `k < world - 1`.
+-- The rank whose bytes `me` has in area `k`.
 abbrev pub peer_rank : (world me k : ℕ) → ℕ
 peer_rank world me k =
     cond (eqb world 2) (bit_xor me 1)
       (cond (eqb world 3) ((me + 1 + k) % 3) (bit_xor me (k + 1)))
 
--- Local RX area index where `me` receives from `peer`.
+-- The area of `me` for the bytes of `peer`.
 abbrev pub peer_index : (world me peer : ℕ) → Option ℕ
 peer_index world me peer =
     cond (eqb me peer) None
       (cond (eqb world 2) (Some 0)
         (cond (eqb world 3) (Some ((peer + 3 - me) % 3 - 1)) (Some (bit_xor me peer - 1))))
 
--- Remote RX area index on `peer_rank world me k` belonging to `me` (`1 - k` for TP3, `k` for TP2/TP4).
+-- The area of `peer_rank world me k` for the bytes of `me`.
 abbrev pub remote_peer_index : (world k : ℕ) → ℕ
 remote_peer_index world k = cond (eqb world 3) (1 - k) k
 
@@ -56,7 +53,7 @@ abbrev pub count : ℕ → List ℕ → ℕ
 count _ [] = 0
 count one (other ∷ rest) = cond (eqb one other) 1 0 + count one rest
 
--- All ranks whose partial enters `me`'s reduction (self + all peers).
+-- All ranks whose numbers `me` adds up, its own ones first.
 abbrev pub sources : (world me : ℕ) → List ℕ
 sources world me =
     cond (eqb world 1) (me ∷ [])
@@ -64,7 +61,9 @@ sources world me =
         (cond (eqb world 3) (me ∷ peer_rank 3 me 0 ∷ peer_rank 3 me 1 ∷ [])
           (me ∷ peer_rank 4 me 0 ∷ peer_rank 4 me 1 ∷ peer_rank 4 me 2 ∷ [])))
 
--- ## Non-Associative Reduction Tree (Exact IEEE-754 FP32 Rank-Order Determinism)
+-- ## Sums
+--
+-- The order in which numbers are added changes the result, so an expression says whose numbers are added when.
 
 pub data Expr : Type 0 where
   Leaf : (rank : ℕ) → Expr
@@ -77,11 +76,7 @@ operand_from world me (Some k) = Expr.Leaf (peer_rank world me k)
 abbrev pub operand_at : (world me src : ℕ) → Expr
 operand_at world me src = operand_from world me (peer_index world me src)
 
--- Canonical parenthesization for `world in {1, 2, 3, 4}`:
---   W=1: r0
---   W=2: r0 + r1
---   W=3: (r0 + r1) + r2
---   W=4: (r0 + r1) + (r2 + r3)
+-- What every rank should add up.
 abbrev pub canonical_expr : (world : ℕ) → Expr
 canonical_expr world =
     cond (eqb world 1) (Expr.Leaf 0)
@@ -89,7 +84,7 @@ canonical_expr world =
         (cond (eqb world 3) (Expr.Add (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1)) (Expr.Leaf 2))
           (Expr.Add (Expr.Add (Expr.Leaf 0) (Expr.Leaf 1)) (Expr.Add (Expr.Leaf 2) (Expr.Leaf 3)))))
 
--- Reduction expression actually assembled by rank `me` from its local TX + peer RX buffers.
+-- What rank `me` adds up, from its own numbers and those in its areas.
 abbrev pub reduce_expr_at : (world me : ℕ) → Expr
 reduce_expr_at world me =
     cond (eqb world 1) (operand_at 1 me 0)
@@ -99,9 +94,8 @@ reduce_expr_at world me =
           (Expr.Add (Expr.Add (operand_at 4 me 0) (operand_at 4 me 1))
             (Expr.Add (operand_at 4 me 2) (operand_at 4 me 3)))))
 
--- Non-tautological TP4 switchless `ring4` relay-free Paired-RS computation:
--- Stage 1 exchanges raw FP32 operands across direct neighbor cable `me ^ 1` and orders the pair `(lo + hi)`.
--- Stage 2 exchanges Stage-1 pair sums across direct neighbor cable `me ^ 3` and orders `(pair_lo + pair_hi)`.
+-- In a ring of four with cables to the neighbours, a rank adds up its numbers and those of `me ^ 1`, the lower rank's first.
+-- Then it gets such a sum from `me ^ 3`, and adds up the two, again the lower rank's first.
 abbrev pub ordered_add : (a b : ℕ) → Expr
 ordered_add a b = cond (ltb a b) (Expr.Add (Expr.Leaf a) (Expr.Leaf b)) (Expr.Add (Expr.Leaf b) (Expr.Leaf a))
 
@@ -115,7 +109,7 @@ paired_rs_expr me =
     let cross = paired_rs_stage1 partner2 in
     cond (ltb me partner2) (Expr.Add own cross) (Expr.Add cross own)
 
--- ## Per-Rank Partition Coverage
+-- ## Who adds up which numbers
 
 abbrev pub line : (from count : ℕ) → List ℕ
 line _ zero = []
@@ -145,10 +139,7 @@ all_parts world total =
         (cond (eqb world 3) (part_span 3 total 0 ++ (part_span 3 total 1 ++ part_span 3 total 2))
           (part_span 4 total 0 ++ (part_span 4 total 1 ++ (part_span 4 total 2 ++ part_span 4 total 3)))))
 
--- ## Sequence-Parallel (`Form::Blocks`) Prefill Partition & Gather Across W in {1, 2, 3, 4}
---
--- TP2 and TP3 round ceil(m / w) up to an even row stride so 2:1 compressed KV pairs
--- never straddle rank boundaries.
+-- ## Who takes which rows
 
 abbrev pub sp_stride : (world m : ℕ) → ℕ
 sp_stride world m =
@@ -176,7 +167,7 @@ sp_all_rows world m =
         (cond (eqb world 3) (sp_span 3 m 0 ++ (sp_span 3 m 1 ++ sp_span 3 m 2))
           (sp_span 4 m 0 ++ (sp_span 4 m 1 ++ (sp_span 4 m 2 ++ sp_span 4 m 3)))))
 
--- ## Slot Rotation, Epoch Monotonicity, Tag Injectivity & Sound Causal Non-Aliasing
+-- ## Slots
 
 abbrev pub slot_of : (seq : ℕ) → ℕ
 slot_of seq = (seq - 1) % 3
@@ -205,53 +196,41 @@ uses_rx_credit world op peer_bytes one_phase =
       (cond (eqb world 2) (op_is_rooted op || (op_is_bulk op || ltb one_phase peer_bytes))
         (op_is_rooted op || (op_is_bulk op && ltb one_phase peer_bytes)))
 
--- Round-1 FP32 lands at `[HALF, HALF + r1_len)` and Round-2 BF16 lands at `[0, r2_len)`.
+-- The parts of a sum come into the second half of an area, and the sums into the first.
 abbrev pub round1_disjoint_round2 : (r1_len r2_len : ℕ) → Type 0
 round1_disjoint_round2 r1_len r2_len = (r2_len ≤ 6291456) × (6291456 + r1_len ≤ 12582912)
 
--- Events in a multi-rank collective timeline.
 pub data Event : Type 0 where
+  -- A rank's GPU asks for an operation.
   asks : (rank op : ℕ) → Event
   has_read : (rank op : ℕ) → Event
-  rx_credit : (from to op : ℕ) → Event
+  -- A rank tells another one that its slot is free for an operation.
+  grants : (from to op : ℕ) → Event
+  -- The ring's thread of a rank.
   begins : (rank op : ℕ) → Event
   ends : (rank op : ℕ) → Event
   lands : (from to op : ℕ) → Event
 
--- A schedule `(phased, credit, rooted)` obeys our `uses_rx_credit` policy:
---   1. Every TP3 op uses explicit RX credit (`world == 3 -> credit k == true`).
---   2. Every rooted op (`BCAST_ROOT0`, `QTAIL_ROOT2`) synchronizes via phase ACK + RX credit
---      (`rooted k == true -> (credit k == true) × (phased k == true)`).
-pub record ValidSchedule (world : ℕ) (phased credit rooted : ℕ → Bool) : Type 0 where
-  pub tp3_credit : (k : ℕ) → world ≡ 3 → credit k ≡ true
-  pub rooted_credit : (k : ℕ) → rooted k ≡ true → credit k ≡ true
-  pub rooted_phased : (k : ℕ) → rooted k ≡ true → phased k ≡ true
-
--- Sound causal happens-before order:
---   - `sent_all` / `waited` ONLY apply to non-rooted ops (`rooted op ≡ false`), where every rank sends to every peer!
---   - `sent_land`: if `from` writes into `to` for `op`, it lands only after `from` begins `op`.
---   - `credit_grant` / `credit_wait`: when `credit op ≡ true`, `to` emits `rx_credit` after `has_read to op`,
---     and `from` waits for that grant before beginning `3 + op`.
-pub data Before_in (world : ℕ) (phased credit rooted : ℕ → Bool) : Event → Event → Type 0 where
-  then : {a b c : Event} → Before_in world phased credit rooted a b → Before_in world phased credit rooted b c
-      → Before_in world phased credit rooted a c
-  asked : (rank op : ℕ) → Before_in world phased credit rooted (has_read rank op) (asks rank (2 + op))
+-- What comes before what. `phased` operations end only after all ranks have begun them. The writes of one with a `credit`
+-- wait until its reader has said that the slot is free, which is after it has read operation `op` there. In a `rooted`
+-- one only one rank sends, so the others wait for nothing from each other.
+pub data Before_in (phased credit rooted : ℕ → Bool) : Event → Event → Type 0 where
+  then : {a b c : Event} → Before_in phased credit rooted a b → Before_in phased credit rooted b c
+      → Before_in phased credit rooted a c
+  asked : (rank op : ℕ) → Before_in phased credit rooted (has_read rank op) (asks rank (2 + op))
   asked_next : (rank op : ℕ) → phased op ≡ false
-      → Before_in world phased credit rooted (has_read rank op) (asks rank (1 + op))
-  begun : (rank op : ℕ) → Before_in world phased credit rooted (asks rank op) (begins rank op)
-  sent_land : (from to op : ℕ) → Before_in world phased credit rooted (begins from op) (lands from to op)
-  waited : (from to op : ℕ) → rooted op ≡ false
-      → Before_in world phased credit rooted (lands from to op) (has_read to op)
-  begun_first : (rank op : ℕ) → Before_in world phased credit rooted (begins rank op) (ends rank op)
-  in_turn : (rank op : ℕ) → Before_in world phased credit rooted (ends rank op) (begins rank (1 + op))
-  in_phases : (one other op : ℕ) → phased op ≡ true
-      → Before_in world phased credit rooted (begins one op) (ends other op)
-  credit_grant : (from to op : ℕ) → credit op ≡ true
-      → Before_in world phased credit rooted (has_read to op) (rx_credit to from op)
-  credit_wait : (from to op : ℕ) → credit op ≡ true
-      → Before_in world phased credit rooted (rx_credit to from op) (begins from (3 + op))
+      → Before_in phased credit rooted (has_read rank op) (asks rank (1 + op))
+  begun : (rank op : ℕ) → Before_in phased credit rooted (asks rank op) (begins rank op)
+  sent_land : (from to op : ℕ) → Before_in phased credit rooted (begins from op) (lands from to op)
+  waited : (from to op : ℕ) → rooted op ≡ false → Before_in phased credit rooted (lands from to op) (has_read to op)
+  in_turn : (rank op : ℕ) → Before_in phased credit rooted (ends rank op) (begins rank (1 + op))
+  in_phases : (one other op : ℕ) → phased op ≡ true → Before_in phased credit rooted (begins one op) (ends other op)
+  granted : (from to op : ℕ) → credit (3 + op) ≡ true
+      → Before_in phased credit rooted (has_read to op) (grants to from (3 + op))
+  credited : (from to op : ℕ) → credit op ≡ true
+      → Before_in phased credit rooted (grants to from op) (lands from to op)
 
--- ## Fail-Closed Fault Latching, Commit/Rollback, and 20-Flag Structured Startup Agreement
+-- ## Faults, and what the ranks agree on
 
 abbrev pub latch_fault : (current code : ℕ) → ℕ
 latch_fault current code = cond (eqb current 0) code current
@@ -298,7 +277,6 @@ join_cap_flags a b = record {
     tp3_moe_2wave = a.tp3_moe_2wave && b.tp3_moe_2wave;
 }
 
--- Exact 5-rule dependency closure matching `mover-ring/src/sim.rs:150-189` 1:1.
 abbrev pub close_cap_deps : CapFlags → (max_elems : ℕ) → CapFlags × ℕ
 close_cap_deps f max_elems =
     let r_on = f.ring_direct && not (eqb max_elems 0) in
@@ -338,36 +316,17 @@ agree_caps magic_ok world_ok checksum_ok flags_valid a b max_a max_b thresh_a th
     let (closed, m) = close_cap_deps (join_cap_flags a b) (min max_a max_b) in
     cond ok (Some (closed, m, max thresh_a thresh_b)) None
 
--- ## TP2 Beat-v0.19.0 Collective Optimizations: Cached Self-TX, Fused Norm, Quad-Rail, PDL Safety
+-- ## Four rails between two ranks
 
--- Only this GPU's own TX buffer (`src == me`, read-only by NIC) uses L1-cached `ld.global`;
--- every remote peer RX buffer (`src != me`, written by NIC) uses `ld.global.cv`.
-abbrev pub load_is_cached : (me src : ℕ) → Bool
-load_is_cached me src = eqb me src
+abbrev pub quad_rail_offset : (total rail : ℕ) → ℕ
+quad_rail_offset total rail = rail * (total / 4)
 
--- Canonical FP32 reduction tree evaluated by `wait_and_add_residual_rmsnorm_tp2` before residual + RMSNorm,
--- resolving slot 0 and slot 1 through `operand_at 2 me` (self TX vs peer RX slot 0).
-abbrev pub fused_tp2_expr : (me : ℕ) → Expr
-fused_tp2_expr me = Expr.Add (operand_at 2 me 0) (operand_at 2 me 1)
-
--- Active peer-arrival flag lanes on TP2: 2 lanes (dual-rail) or 4 lanes (2-cable quad-rail).
-abbrev pub tp2_active_lanes : (quad : Bool) → ℕ
-tp2_active_lanes quad = cond quad 4 2
-
--- Contiguous 4-way quad-rail wire-byte split across both TP2 cables.
-abbrev pub quad_rail_base : (total : ℕ) → ℕ
-quad_rail_base total = total / 4
+abbrev pub quad_rail_len : (total rail : ℕ) → ℕ
+quad_rail_len total rail = cond (eqb rail 3) (total - 3 * (total / 4)) (total / 4)
 
 abbrev pub quad_rail_span : (total rail : ℕ) → List ℕ
-quad_rail_span total rail =
-    line (rail * quad_rail_base total)
-      (cond (eqb rail 3) (total - 3 * quad_rail_base total) (quad_rail_base total))
+quad_rail_span total rail = line (quad_rail_offset total rail) (quad_rail_len total rail)
 
 abbrev pub all_quad_rails : (total : ℕ) → List ℕ
 all_quad_rails total =
     quad_rail_span total 0 ++ (quad_rail_span total 1 ++ (quad_rail_span total 2 ++ quad_rail_span total 3))
-
--- PDL early-launch predicate in `wait_and_add_residual_rmsnorm_tp2`:
--- triggers dependents ONLY when no fault has occurred AND all peer arrival flags have reached `seq`.
-abbrev pub pdl_should_trigger : (fault : ℕ) (all_arrived : Bool) → Bool
-pdl_should_trigger fault all_arrived = eqb fault 0 && all_arrived
