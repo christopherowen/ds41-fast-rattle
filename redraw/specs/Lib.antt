@@ -1,0 +1,278 @@
+-- Which rows of a request draw again, and what comes of it. Start at `Rests`, `Right` and `Fine`.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.forms.specs use may_be, session_of
+from Rattle.forms.types use Forms
+from Rattle.masks.specs use allows
+from Rattle.masks.types use session-Session as Session
+from Rattle.orders.specs use again_fits, weighing_fits
+from Rattle.orders.types use Again, Answer, Order, Sample, Weighing
+from Rattle.redraw.types use Asks, Check, Path, Place, Step, Wants
+from Rattle.sieve.specs use picked
+from Rattle.sieve.types use Filter, Weighed
+from Rattle.vocabulary.specs use Tells
+from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## Rows that count
+
+-- A row after the first one counts only if the row before it counts and gave its draft. Behind a fault none does.
+abbrev pub reach : (drafts : List ℕ) → (tokens : List (Option ℕ)) → ℕ
+reach _ [] = 0
+reach _ (None ∷ _) = 0
+reach [] (Some _ ∷ _) = 1
+reach (draft ∷ drafts) (Some token ∷ rest) = cond (eqb token draft) (suc (reach drafts rest)) 1
+
+abbrev pub reach_of : Path → ℕ
+reach_of path = reach path.drafts path.tokens
+
+abbrev pub token_at : List (Option ℕ) → (row : ℕ) → Option ℕ
+token_at tokens row = get_or tokens row None
+
+-- ## What a grammar lets through
+
+abbrev pub allowed_in : Forms → Option Session → (drafts : List ℕ) → (token : ℕ) → Bool
+allowed_in _ None _ _ = true
+allowed_in forms (Some session) drafts token =
+    may_be forms.vocabulary.words forms.vocabulary.end forms.width session drafts token
+
+-- Whether the token may come for this request after these drafts. All may if it has no grammar.
+abbrev pub allowed : Forms → (id : ℕ) → (drafts : List ℕ) → (token : ℕ) → Bool
+allowed forms id drafts token = allowed_in forms (session_of id forms.all) drafts token
+
+-- Which token may come for each request after some of its drafts.
+abbrev pub May : Type 0
+May = (id : ℕ) → (drafts : List ℕ) → (token : ℕ) → Bool
+
+abbrev pub Same_forms : (old new : Forms) → Type 0
+Same_forms old new =
+    (new.vocabulary ≡ old.vocabulary) × (new.width ≡ old.width) × ((id : ℕ) → session_of id new.all ≡ session_of id old.all)
+
+-- The row's token is one that the grammar lets through, or there is none.
+abbrev pub Lets : May → Path → (row : ℕ) → Option ℕ → Type 0
+Lets _ _ _ None = ⊤
+Lets may path row (Some token) = may path.id (take row path.drafts) token ≡ true
+
+-- ## Where a request is
+
+-- The rows that are settled have no token that the grammar refuses.
+abbrev pub Fine : May → Path → Type 0
+Fine may path = (row : ℕ) → row < path.done → Lets may path row (token_at path.tokens row)
+
+-- Nothing is to be asked: the rows that count and aren't settled have tokens that may stay.
+abbrev pub Rests : May → Path → Type 0
+Rests may path =
+    (row : ℕ) → path.done ≤ row → row < reach_of path → (path.filter ≡ None) × Lets may path row (token_at path.tokens row)
+
+-- `says` gives the token that each row should have: the one with the best score among those that the grammar and the filter
+-- leave. The rows that are settled have it. Without a filter each other row has it too, if the grammar doesn't refuse
+-- the one that the row gave: to take other tokens away changes nothing.
+pub record Right (may : May) (says : ℕ → Option ℕ) (path : Path) : Type 0 where
+  pub settled : (row : ℕ) → row < path.done → token_at path.tokens row ≡ says row
+  pub free : (row token : ℕ) → path.done ≤ row → path.filter ≡ None → token_at path.tokens row ≡ Some token
+      → may path.id (take row path.drafts) token ≡ true → says row ≡ Some token
+
+abbrev pub Each : (Path → Type 0) → List Path → Type 0
+Each Is paths = (at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → Is path
+
+abbrev pub All_fine : May → List Path → Type 0
+All_fine may paths = Each (Fine may) paths
+
+abbrev pub All_right : May → (says : (at row : ℕ) → Option ℕ) → List Path → Type 0
+All_right may says paths = (at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → Right may (says at) path
+
+-- Only the tokens change, and how many rows are settled.
+abbrev pub Same_path : (old new : Path) → Type 0
+Same_path old new = (new ≡ record old { tokens = new.tokens; done = new.done; }) × (length new.tokens ≡ length old.tokens)
+
+pub record Same_paths (old new : List Path) : Type 0 where
+  pub size : length new ≡ length old
+  pub each : (at : ℕ) (path : Path) → get_elem? new at ≡ Some path
+      → (before : Path) × (get_elem? old at ≡ Some before) × Same_path before path
+
+-- How many rows aren't settled.
+abbrev pub left_in : List Path → ℕ
+left_in [] = 0
+left_in (path ∷ rest) = (length path.tokens - path.done) + left_in rest
+
+abbrev pub settled : (row : ℕ) → Option ℕ → Path → Path
+settled row token path =
+    cond (eqb row path.done && ltb row (reach_of path)) (record path { tokens = set path.tokens row token; done = row + 1; }) path
+
+-- ## What fits an order
+
+abbrev pub filter_fits : Option Filter → (temperature : ℕ) → Bool
+filter_fits None _ = true
+filter_fits (Some filter) temperature =
+    ltb 0 temperature && (leb filter.top_p 1065353216 && leb filter.min_p 1065353216)
+
+abbrev pub row_fits : Option ℕ → (drafts : ℕ) → Bool
+row_fits None _ = true
+row_fits (Some row) drafts = ltb (row + drafts) 4294967295
+
+-- The path's last row fits, so all do.
+abbrev pub path_fits : (row : Option ℕ) (slot position : ℕ) → Sample → Option Filter → (drafts : ℕ) → Bool
+path_fits row slot position sample filter drafts =
+    row_fits row drafts && (ltb slot 64 && (ltb (position + drafts) 1048576
+      && (ltb sample.temperature 2139095040 && filter_fits filter sample.temperature)))
+
+abbrev pub row_after : Option ℕ → ℕ → Option ℕ
+row_after None _ = None
+row_after (Some first) row = Some (first + row)
+
+abbrev pub or_all : Option Filter → Filter
+or_all None = record { top_p = 1065353216; top_k = 0; min_p = 0; }
+or_all (Some filter) = filter
+
+-- A row of the path, as an order has it.
+abbrev pub row_of : Path → (row : ℕ) → Weighing
+row_of path row = record {
+  again = record { row = row_after path.row row; slot = path.slot; position = path.position + row; sample = path.sample; };
+  own = token_at path.tokens row;
+  filter = or_all path.filter;
+}
+
+-- ## Masks
+
+abbrev pub mask_at : (masks : List ℕ) → (at : ℕ) → List ℕ
+mask_at masks at = take 4040 (drop (at * 4040) masks)
+
+-- Whether the mask at this place has the token. Without masks all tokens may come.
+abbrev pub lets : (masks : List ℕ) → (at token : ℕ) → Bool
+lets masks at token = cond (eqb (length masks) 0) true (allows (mask_at masks at) token)
+
+abbrev pub Mask_for : May → Path → (row : ℕ) → (masks : List ℕ) → (at : ℕ) → Type 0
+Mask_for may path row masks at = (token : ℕ) → lets masks at token ≡ may path.id (take row path.drafts) token
+
+-- No masks, or one for each row.
+abbrev pub So_many : (rows : ℕ) → (masks : List ℕ) → Type 0
+So_many rows masks = (length masks ≡ 0) ⊎ (length masks ≡ 4040 * rows)
+
+-- ## What is asked
+
+abbrev pub has_filter : Option Filter → Bool
+has_filter None = false
+has_filter (Some _) = true
+
+-- What one request asks for: `count` rows from `first` on, with these masks. The rows before them may stay as they are.
+pub record Wants_well (may : May) (path : Path) (wants : Wants) : Type 0 where
+  pub rests : wants.count ≡ 0 → Rests may path
+  pub from_ : path.done ≤ wants.first
+  pub inside : 0 < wants.count → wants.first + wants.count ≤ reach_of path
+  pub before : (row : ℕ) → path.done ≤ row → row < wants.first → (path.filter ≡ None) × Lets may path row (token_at path.tokens row)
+  pub many : So_many wants.count wants.masks
+  pub masked : 0 < wants.count → path.filter ≡ None → length wants.masks ≡ 4040 * wants.count
+  pub masks : (at : ℕ) → at < wants.count → Mask_for may path (wants.first + at) wants.masks at
+
+pub record Place_well (may : May) (paths : List Path) (weighs : Bool) (masks : List ℕ) (at : ℕ) (place : Place) : Type 0 where
+  pub path : Path
+  pub found : get_elem? paths place.path ≡ Some path
+  pub from_ : path.done ≤ place.row
+  pub counts : place.row < reach_of path
+  pub what : place.what ≡ row_of path place.row
+  pub filter : has_filter path.filter ≡ weighs
+  pub mask : Mask_for may path place.row masks at
+  pub fits : again_fits place.what.again ≡ true
+  pub weighed : weighs ≡ true → weighing_fits place.what ≡ true
+  pub word : (token : ℕ) → place.what.own ≡ Some token → token < 129280
+
+-- What the first `upto` requests ask for together, as far as it goes into one order.
+pub record Asks_well (may : May) (paths : List Path) (upto : ℕ) (asks : Asks) : Type 0 where
+  pub few : length asks.places ≤ 8
+  pub many : So_many (length asks.places) asks.masks
+  pub masked : asks.weighs ≡ false → length asks.masks ≡ 4040 * length asks.places
+  pub places : (at : ℕ) (place : Place) → get_elem? asks.places at ≡ Some place
+      → (place.path < upto) × Place_well may paths asks.weighs asks.masks at place
+  -- The first row is the next one of its request. So it is settled by whatever comes.
+  pub first : (place : Place) (path : Path) → get_elem? asks.places 0 ≡ Some place → get_elem? paths place.path ≡ Some path
+      → place.row ≡ path.done
+  pub rests : asks.places ≡ [] → (at : ℕ) (path : Path) → at < upto → get_elem? paths at ≡ Some path → Rests may path
+
+pub record Good_check (may : May) (check : Check) : Type 0 where
+  pub some_rows : check.asks.places ≢ []
+  pub fine : All_fine may check.paths
+  pub asks : Asks_well may check.paths (length check.paths) check.asks
+
+-- Each row that counts has a token that its grammar lets through. With a filter it has been weighed.
+pub record Finished (may : May) (path : Path) : Type 0 where
+  pub lets_through : (row : ℕ) → row < reach_of path → Lets may path row (token_at path.tokens row)
+  pub weighed : path.filter ≢ None → reach_of path ≤ path.done
+
+abbrev pub paths_in : Step → List Path
+paths_in (Step.Open check) = check.paths
+paths_in (Step.Settled paths) = paths
+
+-- These requests are as before, but for rows whose tokens may stay as they are.
+pub record Moved (may : May) (old new : List Path) : Type 0 where
+  pub same : Same_paths old new
+  pub left : left_in new ≤ left_in old
+  pub fine : All_fine may old → All_fine may new
+  pub right : (says : (at row : ℕ) → Option ℕ) → All_right may says old → All_right may says new
+
+abbrev pub Step_fine : May → Step → Type 0
+Step_fine may (Step.Open check) = Good_check may check
+Step_fine may (Step.Settled paths) = Each (Finished may) paths
+
+-- ## The order, and its answer
+
+-- So many rows of a path, from one on.
+abbrev pub places_of : (at : ℕ) → Path → (first count : ℕ) → List Place
+places_of _ _ _ zero = []
+places_of at path first (suc count) = record { path = at; row = first; what = row_of path first; } ∷ places_of at path (suc first) count
+
+abbrev pub all_rows : List Place → List Weighing
+all_rows [] = []
+all_rows (place ∷ rest) = place.what ∷ all_rows rest
+
+abbrev pub all_again : List Place → List Again
+all_again [] = []
+all_again (place ∷ rest) = place.what.again ∷ all_again rest
+
+abbrev pub order_of : Check → Order
+order_of check =
+    cond check.asks.weighs (Order.Weigh (all_rows check.asks.places) check.asks.masks)
+      (Order.Redraw (all_again check.asks.places) check.asks.masks)
+
+abbrev pub picks_of : List Place → List Weighed → List (Option ℕ)
+picks_of (place ∷ rest) (said ∷ more) = picked place.what.filter.top_p place.what.own said ∷ picks_of rest more
+picks_of _ _ = []
+
+-- The tokens that the answer gives to the rows.
+abbrev pub given_by : List Place → Answer → List (Option ℕ)
+given_by _ (Answer.Tokens tokens) = tokens
+given_by places (Answer.Weighed rows) = picks_of places rows
+given_by _ _ = []
+
+abbrev pub Suits : Asks → Answer → Type 0
+Suits asks (Answer.Tokens tokens) = (asks.weighs ≡ false) × (length tokens ≡ length asks.places)
+Suits asks (Answer.Weighed rows) = (asks.weighs ≡ true) × (length rows ≡ length asks.places)
+Suits _ _ = ⊥
+
+-- A token without a bit in its mask counts as a fault.
+abbrev pub final : (masks : List ℕ) → (at : ℕ) → Option ℕ → Option ℕ
+final _ _ None = None
+final masks at (Some token) = cond (lets masks at token) (Some token) None
+
+-- The mover gives each row the token that it should have, and that one may come.
+abbrev pub Answers_right : (says : (at row : ℕ) → Option ℕ) → Asks → Answer → Type 0
+Answers_right says asks answer =
+    (at : ℕ) (place : Place) → get_elem? asks.places at ≡ Some place
+    → (token_at (given_by asks.places answer) at ≡ says place.path place.row)
+      × ((token : ℕ) → says place.path place.row ≡ Some token → lets asks.masks at token ≡ true)
+
+-- What an answer leads to.
+pub record Goes_on (may : May) (check : Check) (answer : Answer) (step : Step) : Type 0 where
+  pub fine : Step_fine may step
+  pub same : Same_paths check.paths (paths_in step)
+  -- At least one row more is settled. So it ends.
+  pub less : left_in (paths_in step) < left_in check.paths
+  -- If the mover is right, so are the tokens.
+  pub right : (says : (at row : ℕ) → Option ℕ) → All_right may says check.paths → Answers_right says check.asks answer
+      → All_right may says (paths_in step)

@@ -4,8 +4,8 @@ use Rattle.forms.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.forms.crate.proofs.Answers {𝓁} use told-right
 from Rattle.forms.crate.proofs.Held {𝓁} use added, goes-out, gone, none-gone, others-stay, right-more, same-sessions, stays-in
-from Rattle.forms.crate.proofs.Limited {𝓁} use Is, limited, masks-more, numbers-more
-from Rattle.forms.specs use IsOnly, NextOf, IsRight, Limit, Right, all_masks, form_of, goes, kept, left_after, mask_at, numbers, session_in, session_of, told, without
+from Rattle.forms.crate.proofs.Limited {𝓁} use Is, limited, masks-more
+from Rattle.forms.specs use IsOnly, NextOf, IsRight, Limit, Right, all_masks, form_of, goes, kept, left_after, mask_at, session_in, session_of, told, without
 from Rattle.forms.types use Form
 from Rattle.masks.specs use RowsAre, SeenRight
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -92,8 +92,8 @@ mask_at-returns it =
     found (one ∷ rest) (suc at) row there = found rest at row there
 
 -- One more row, and its mask.
-pub impl-Forms-mask-loop-at-preserved : goal.impl-Forms-mask-loop-at-preserved-goal
-impl-Forms-mask-loop-at-preserved it =
+pub impl-Forms-limits-loop-at-preserved : goal.impl-Forms-limits-loop-at-preserved-goal
+impl-Forms-limits-loop-at-preserved it =
     let old = it.args.self.old in
     let words = old.vocabulary.words in
     let end = old.vocabulary.end in
@@ -101,24 +101,24 @@ impl-Forms-mask-loop-at-preserved it =
     let drafts = it.args.drafts.now in
     let at = it.loop-at.at in
     let (few, so-far) = it.loop-at.invariant in
-    let (mine, long, each, rows-are, words-are) = so-far in
+    let (mine, long, each, are) = so-far in
     let next : it.at.result ≡ at + 1 = it.at.is in
     let fits : at ≤ length drafts = omega only (it.loop-at-test.is, it.count.is, it.len.ensures.value) in
     let same = it.take-form.ensures.same in
     let made : RowsAre words end session drafts old.width it.rows-rows.result =
         subst (λ width. RowsAre words end session drafts width it.rows-rows.result) same.1
           (subst (λ v. RowsAre v.words v.end session drafts it.borrow-take.new.width it.rows-rows.result) same.0 it.rows-rows.ensures.value) in
-    let (mask, more, is) : (mask : List ℕ) × (it.match-mask_at.masks-words ≡ it.loop-at.masks-words ++ mask) × Is words end old.width session (mask_at it.rows-rows.result at) mask =
+    let (mask, more, is) : (mask : List ℕ) × (it.match-mask_at.masks ≡ it.loop-at.masks ++ mask) × Is words end old.width session (mask_at it.rows-rows.result at) mask =
         elim it.match-mask_at.branch [
           | inl way ↦
               let mask = way.in-Some-mask_at.field-0.now in
               let there : Some mask ≡ mask_at it.rows-rows.result at = grind only (it.mask_at.ensures.value, way.in-Some-mask_at.is) in
-              (mask, way.masks-words-is ∙ way.extend_from_copies.ensures.value, subst (λ row. Is words end old.width session row mask) there refl)
+              (mask, way.masks-is ∙ way.extend_from_copies.ensures.value, subst (λ row. Is words end old.width session row mask) there refl)
           | inr way ↦
               let mask = way.only.result in
               let nothing : None ≡ mask_at it.rows-rows.result at = grind only (it.mask_at.ensures.value, way.in-None-mask_at.is) in
               let ends : way.end.result ≡ end = way.end.ensures.value ∙ ap (λ v. v.end) same.0 in
-              (mask, way.masks-words-is ∙ way.extend_from_copies-in-None.ensures.value ∙ ap (λ row. it.loop-at.masks-words ++ row) way.as_slice.ensures.value,
+              (mask, way.masks-is ∙ way.extend_from_copies-in-None.ensures.value ∙ ap (λ row. it.loop-at.masks ++ row) way.as_slice.ensures.value,
                 subst (λ row. Is words end old.width session row mask) nothing
                   (subst (λ width. IsOnly end width mask) same.1
                     (subst (λ token. IsOnly token it.borrow-take.new.width mask) ends (way.only.ensures.length, way.only.ensures.same))))
@@ -133,10 +133,7 @@ impl-Forms-mask-loop-at-preserved it =
           | inr before ↦
               subst (Limit words end old.width session (take r drafts)) (sym (get_or-append mine [ mask ] [] r (omega only (before, long)))) (each r before)
         ]),
-      it.push.ensures.value ∙ ap (λ all. all ++ [ it.args.row + at ]) rows-are ∙ append_assoc it.args.masks.old.rows (numbers it.args.row at) [ it.args.row + at ]
-        ∙ ap (λ all. it.args.masks.old.rows ++ all) (sym (numbers-more it.args.row at) ∙ ap (numbers it.args.row) (sym next)),
-      more ∙ ap (λ all. all ++ mask) words-are ∙ append_assoc it.args.masks.old.words (all_masks mine) mask
-        ∙ ap (λ all. it.args.masks.old.words ++ all) (sym (masks-more mine mask))))
+      more ∙ ap (λ all. all ++ mask) are ∙ sym (masks-more mine mask)))
   where
     last-or-before : (r at : ℕ) → r < at + 1 → (r ≡ at) ⊎ (r < at)
     last-or-before r at few = omega
@@ -144,27 +141,27 @@ impl-Forms-mask-loop-at-preserved it =
     the-last [] _ = refl
     the-last (_ ∷ rest) row = the-last rest row
 
-pub impl-Forms-mask-returns-else-take-clause-sessions : goal.impl-Forms-mask-returns-else-take-clause-sessions-goal
-impl-Forms-mask-returns-else-take-clause-sessions it other =
+pub impl-Forms-limits-returns-else-take-clause-sessions : goal.impl-Forms-limits-returns-else-take-clause-sessions-goal
+impl-Forms-limits-returns-else-take-clause-sessions it other =
     ap (λ forms. session_of other forms.all) it.end-self
       ∙ ap (session_of other) it.take-form.ensures.value.0
       ∙ none-gone it.args.id other it.args.self.old.all (sym it.take-form.ensures.value.1 ∙ it.in-None.is)
 
-pub impl-Forms-mask-returns-clause-sessions : goal.impl-Forms-mask-returns-clause-sessions-goal
-impl-Forms-mask-returns-clause-sessions it other =
+pub impl-Forms-limits-returns-clause-sessions : goal.impl-Forms-limits-returns-clause-sessions-goal
+impl-Forms-limits-returns-clause-sessions it other =
     let form = it.in-Some.field-0 in
     let last : Form = record { id = it.args.id; session = form.session; seen = it.borrow-rows.new; } in
     ap (λ forms. session_of other forms.all) it.end-self
-      ∙ ap (session_of other) (it.push-2.ensures.value ∙ ap (λ all. all ++ [ last ]) it.take-form.ensures.value.0)
+      ∙ ap (session_of other) (it.push.ensures.value ∙ ap (λ all. all ++ [ last ]) it.take-form.ensures.value.0)
       ∙ same-sessions it.args.id other it.args.self.old.all form last (sym it.take-form.ensures.value.1 ∙ it.in-Some.is) refl refl
 
-pub impl-Forms-mask-invariant_of-self : goal.impl-Forms-mask-invariant_of-self-goal
-impl-Forms-mask-invariant_of-self it = record {
+pub impl-Forms-limits-invariant_of-self : goal.impl-Forms-limits-invariant_of-self-goal
+impl-Forms-limits-invariant_of-self it = record {
   wide = grind_qf;
   right =
     let vocabulary = it.borrow-take.new.vocabulary in
     let last : Form = record { id = it.args.id; session = it.in-Some.field-0.session; seen = it.borrow-rows.new; } in
-    subst (Right vocabulary.words vocabulary.end) (sym it.push-2.ensures.value)
+    subst (Right vocabulary.words vocabulary.end) (sym it.push.ensures.value)
       (right-more vocabulary.words vocabulary.end it.borrow-take.new.all last it.ranges-returned-self.self-invariant.right
         it.rows-rows.ensures.seen);
 }

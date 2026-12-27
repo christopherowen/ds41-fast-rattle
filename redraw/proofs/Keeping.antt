@@ -1,0 +1,184 @@
+-- Requests that stay as they are, but for rows that are passed over.
+from RattleGenerated.Prelude use ThisTarget
+mod Keeping ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.forms.specs use may_be, session_of
+from Rattle.forms.types use Forms
+from Rattle.masks.types use session-Session as Session
+from Rattle.redraw.specs use
+    All_fine, All_right, Fine, Finished, Lets, May, Moved, Rests, Right, Same_forms, Same_path, Same_paths, allowed, allowed_in, left_in, reach, reach_of, token_at
+from Rattle.redraw.types use Path
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length, length-set, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same grammars
+
+pub same-allowed : {old new : Forms} → Same_forms old new → allowed new ≡ allowed old
+same-allowed {old} {new} (words, width, sessions) = λ i id drafts token. one id drafts token i
+  where
+    one : (id : ℕ) (drafts : List ℕ) (token : ℕ) → allowed new id drafts token ≡ allowed old id drafts token
+    one id drafts token = grind (words, width, sessions id)
+
+pub forms-same : (forms : Forms) → Same_forms forms forms
+forms-same forms = (refl, refl, λ _. refl)
+
+pub forms-then : {one two three : Forms} → Same_forms one two → Same_forms two three → Same_forms one three
+forms-then (words, width, sessions) (words', width', sessions') = (words' ∙ words, width' ∙ width, λ id. sessions' id ∙ sessions id)
+
+-- ## The same requests
+
+pub paths-same : (paths : List Path) → Same_paths paths paths
+paths-same paths = record { size = refl; each = λ at path there. (path, there, (refl, refl)); }
+
+pub paths-then : {one two three : List Path} → Same_paths one two → Same_paths two three → Same_paths one three
+paths-then {one} first second = record {
+  size = second.size ∙ first.size;
+  each = λ at path there.
+      let (between, found, (same, long)) = second.each at path there in
+      let (before, found', (same', long')) = first.each at between found in
+      (before, found', (grind only (same, same'), long ∙ long'));
+}
+
+pub nothing-moved : (may : May) (paths : List Path) → Moved may paths paths
+nothing-moved may paths = record { same = paths-same paths; left = omega; fine = λ fine. fine; right = λ _ right. right; }
+
+pub moved-then : {may : May} {one two three : List Path} → Moved may one two → Moved may two three → Moved may one three
+moved-then first second = record {
+  same = paths-then first.same second.same;
+  left = omega only (first.left, second.left);
+  fine = λ fine. second.fine (first.fine fine);
+  right = λ says right. second.right says (first.right says right);
+}
+
+-- ## A row that counts has a token
+
+pub counted-some : (drafts : List ℕ) (tokens : List (Option ℕ)) (row : ℕ) → row < reach drafts tokens
+    → (token : ℕ) × (token_at tokens row ≡ Some token)
+counted-some _ [] row never = absurd (omega never)
+counted-some _ (None ∷ _) row never = absurd (omega never)
+counted-some [] (Some token ∷ _) zero _ = (token, refl)
+counted-some [] (Some _ ∷ _) (suc _) never = absurd (omega never)
+counted-some (_ ∷ _) (Some token ∷ _) zero _ = (token, refl)
+counted-some (draft ∷ drafts) (Some token ∷ rest) (suc row) less =
+    counted-some drafts rest row (behind (eqb token draft) less)
+  where
+    behind : (same : Bool) → suc row < cond same (suc (reach drafts rest)) 1 → row < reach drafts rest
+    behind true less = omega only less
+    behind false never = absurd (omega never)
+
+pub reach-few : (drafts : List ℕ) (tokens : List (Option ℕ)) → reach drafts tokens ≤ length tokens
+reach-few _ [] = omega
+reach-few _ (None ∷ _) = omega
+reach-few [] (Some _ ∷ _) = omega
+reach-few (draft ∷ drafts) (Some token ∷ rest) = either (eqb token draft) (reach-few drafts rest)
+  where
+    either : (same : Bool) → reach drafts rest ≤ length rest → cond same (suc (reach drafts rest)) 1 ≤ suc (length rest)
+    either true few = omega only few
+    either false _ = omega
+
+-- ## One request changes
+
+pub elem-set : (paths : List Path) (at other : ℕ) (path : Path) → at < length paths
+    → ((other ≡ at) × (get_elem? (set paths at path) other ≡ Some path))
+      ⊎ ((other ≢ at) × (get_elem? (set paths at path) other ≡ get_elem? paths other))
+elem-set [] at other path never = absurd (omega never)
+elem-set (one ∷ rest) zero zero path _ = inl (refl, refl)
+elem-set (one ∷ rest) zero (suc other) path _ = inr (omega, refl)
+elem-set (one ∷ rest) (suc at) zero path _ = inr (omega, refl)
+elem-set (one ∷ rest) (suc at) (suc other) path less = elim (elem-set rest at other path (omega only less)) [
+    | inl (same, is) ↦ inl (omega only same, is)
+    | inr (other', is) ↦ inr (omega only other', is)
+  ]
+
+pub elem-in : (paths : List Path) (at : ℕ) {path : Path} → get_elem? paths at ≡ Some path → at < length paths
+elem-in [] at never = absurd (grind_qf only never)
+elem-in (_ ∷ _) zero _ = omega
+elem-in (_ ∷ rest) (suc at) there = omega only (elem-in rest at there)
+
+pub left-set : (paths : List Path) (at : ℕ) (old new : Path) → get_elem? paths at ≡ Some old
+    → left_in (set paths at new) + (length old.tokens - old.done) ≡ left_in paths + (length new.tokens - new.done)
+left-set [] at old new never = absurd (grind_qf only never)
+left-set (one ∷ rest) zero old new there =
+    let same : one ≡ old = grind_qf only there in
+    grind only same
+left-set (one ∷ rest) (suc at) old new there =
+    let later = left-set rest at old new there in
+    omega only later
+
+-- The rows up to this one are passed over: their tokens stay.
+mod _ (may : May) (paths : List Path) (at : ℕ) (path : Path) (first : ℕ) (there : get_elem? paths at ≡ Some path)
+    (from_ : path.done ≤ first) (inside : first ≤ reach_of path)
+    (before : (row : ℕ) → path.done ≤ row → row < first → (path.filter ≡ None) × Lets may path row (token_at path.tokens row)) where
+  abbrev pub next : Path
+  next = record path { done = first; }
+
+  small : at < length paths
+  small = elem-in paths at there
+
+  one-fine : Fine may path → Fine may next
+  one-fine fine row less = elim (before-or-past row path.done) [
+        | inl early ↦ fine row early
+        | inr late ↦ (before row late less).1
+      ]
+    where
+      before-or-past : (row done : ℕ) → (row < done) ⊎ (done ≤ row)
+      before-or-past row done = omega
+
+  one-right : (says : ℕ → Option ℕ) → Right may says path → Right may says next
+  one-right says right = record {
+        settled = λ row less. elim (before-or-past row path.done) [
+            | inl early ↦ right.settled row early
+            | inr late ↦
+                let (token, is) = counted-some path.drafts path.tokens row (omega only (less, inside)) in
+                let (none, lets) = before row late less in
+                is ∙ sym (right.free row token late none is (subst (Lets may path row) is lets))
+          ];
+        free = λ row token late. right.free row token (omega only (late, from_));
+      }
+    where
+      before-or-past : (row done : ℕ) → (row < done) ⊎ (done ≤ row)
+      before-or-past row done = omega
+
+  each-of : {Is : (other : ℕ) → Path → Type 0} → (Is at path → Is at next)
+      → ((other : ℕ) (one : Path) → get_elem? paths other ≡ Some one → Is other one)
+      → (other : ℕ) (one : Path) → get_elem? (set paths at next) other ≡ Some one → Is other one
+  each-of {Is} turns all other one is = elim (elem-set paths at other next small) [
+      | inl (same, now) ↦
+          let one-is : next ≡ one = grind only (is, now) in
+          subst (Is other) one-is (subst (λ at. Is at next) (sym same) (turns (all at path there)))
+      | inr (_, now) ↦ all other one (sym now ∙ is)
+    ]
+
+  pub passed : Moved may paths (set paths at next)
+  passed = record {
+    same = record {
+      size = length-set paths at next;
+      each = each-of {Is = λ other one. (before : Path) × (get_elem? paths other ≡ Some before) × Same_path before one}
+        (λ _. (path, there, (refl, refl))) (λ other one is. (one, is, (refl, refl)));
+    };
+    left = omega only (left-set paths at path next there, from_);
+    fine = each-of {Is = λ _. Fine may} one-fine;
+    right = λ says. each-of {Is = λ other. Right may (says other)} (one-right (says at));
+  }
+
+-- ## Nothing more to ask
+
+pub finished : (may : May) (path : Path) → Fine may path → Rests may path → Finished may path
+finished may path fine rests = record {
+  lets_through = λ row counts. elim (before-or-past row path.done) [
+      | inl early ↦ fine row early
+      | inr late ↦ (rests row late counts).1
+    ];
+  weighed = λ filtered. elim (before-or-past path.done (reach_of path)) [
+      | inl never ↦ absurd (filtered (rests path.done omega never).0)
+      | inr late ↦ late
+    ];
+}
+  where
+    before-or-past : (row done : ℕ) → (row < done) ⊎ (done ≤ row)
+    before-or-past row done = omega

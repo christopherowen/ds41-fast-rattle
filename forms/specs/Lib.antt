@@ -152,9 +152,13 @@ abbrev pub all_masks : List (List ℕ) → List ℕ
 all_masks [] = []
 all_masks (mask ∷ rest) = mask ++ all_masks rest
 
-abbrev pub numbers : (first count : ℕ) → List ℕ
-numbers _ zero = []
-numbers first (suc count) = first ∷ numbers (suc first) count
+-- Whether the mask for the token after these drafts has this token.
+abbrev pub may_be : (words : List (List ℕ)) → (end width : ℕ) → Session → (drafts : List ℕ) → (token : ℕ) → Bool
+may_be words end width session drafts token =
+    inside width token && elim (place_after words end width session drafts) [
+      | None ↦ eqb token end
+      | Some state ↦ may_come session.grammar words end state token
+    ]
 
 abbrev pub mask_at : Option (List (Option (List ℕ))) → (at : ℕ) → Option (List ℕ)
 mask_at None _ = None

@@ -1,8 +1,8 @@
 -- The masks of a request.
 from RattleGenerated.Prelude use ThisTarget
 mod Limited {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
-from Rattle.forms.specs use IsOnly, Limit, LimitAt, all_masks, mask_at, numbers, place_after
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.forms.specs use IsOnly, Limit, LimitAt, all_masks, mask_at, place_after
 from Rattle.grammar.types use state-State as State
 from Rattle.masks.specs use RowFor, RowIs, RowsAre, after_drafts, drafted, if_any, may_come, one_draft, some_below
 from Rattle.masks.types use session-Session as Session
@@ -11,15 +11,6 @@ from native.List use get_or, length, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub numbers-more : (first count : ℕ) → numbers first (count + 1) ≡ numbers first count ++ [ first + count ]
-numbers-more first count = ap (numbers first) (plus count) ∙ go first count
-  where
-    plus : (count : ℕ) → count + 1 ≡ suc count
-    plus count = omega
-    go : (first count : ℕ) → numbers first (suc count) ≡ numbers first count ++ [ first + count ]
-    go first zero = ap (λ it. [ it ]) omega
-    go first (suc count) = ap (λ it. first ∷ it) (go (suc first) count ∙ ap (λ it. numbers (suc first) count ++ [ it ]) omega)
 
 pub masks-more : (mine : List (List ℕ)) (last : List ℕ) → all_masks (mine ++ [ last ]) ≡ all_masks mine ++ last
 masks-more [] last = append-nil last

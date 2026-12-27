@@ -1,0 +1,115 @@
+-- The masks of a request, and what of them goes into an order.
+from RattleGenerated.Prelude use ThisTarget
+mod Masks ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.forms.specs use Limits, all_masks, may_be, session_of
+from Rattle.forms.specs.Lemmas.Masks use mask-says, masks-long
+from Rattle.forms.types use Forms
+from Rattle.masks.specs use allows
+from Rattle.masks.types use session-Session as Session
+from Rattle.redraw.specs use Mask_for, allowed, allowed_in, lets, mask_at
+from Rattle.redraw.types use Path
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, drop-drop, length, length-drop, length-take_of_le, take, take-length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What `limits` gives.
+abbrev pub Gives : Forms → List ℕ → Option (List ℕ) → Option Session → Type 0
+Gives forms drafts given None = given ≡ None
+Gives forms drafts given (Some session) =
+    (mine : List (List ℕ)) × Limits forms.vocabulary.words forms.vocabulary.end forms.width session drafts mine
+      × (given ≡ Some (all_masks mine))
+
+none-given : (forms : Forms) (id : ℕ) (drafts : List ℕ) (given : Option (List ℕ)) (session : Option Session)
+    → Gives forms drafts given session → given ≡ None → (before : List ℕ) (token : ℕ) → allowed_in forms session before token ≡ true
+none-given forms id drafts given None _ _ before token = refl
+none-given forms id drafts given (Some session) (_, _, is) none before token = absurd (grind_qf only (is, none))
+
+pub no-masks : (forms : Forms) (id : ℕ) (drafts : List ℕ) (given : Option (List ℕ))
+    → Gives forms drafts given (session_of id forms.all) → given ≡ None → (before : List ℕ) (token : ℕ)
+    → allowed forms id before token ≡ true
+no-masks forms id drafts given gives none = none-given forms id drafts given (session_of id forms.all) gives none
+
+-- The words of all masks, and what each one lets through.
+pub record Has (forms : Forms) (id : ℕ) (drafts masks : List ℕ) : Type 0 where
+  pub long : length masks ≡ 4040 * (length drafts + 1)
+  pub says : (at token : ℕ) → at ≤ length drafts → allows (mask_at masks at) token ≡ allowed forms id (take at drafts) token
+
+some-given : (forms : Forms) (drafts : List ℕ) (given : Option (List ℕ)) (session : Option Session) (masks : List ℕ)
+    → forms.width ≡ 4040 → Gives forms drafts given session → given ≡ Some masks
+    → (length masks ≡ 4040 * (length drafts + 1))
+      × ((at token : ℕ) → at ≤ length drafts → allows (mask_at masks at) token ≡ allowed_in forms session (take at drafts) token)
+some-given forms drafts given None masks _ none is = absurd (grind_qf only (none, is))
+some-given forms drafts given (Some session) masks wide (mine, limits, are) is =
+    let same : all_masks mine ≡ masks = grind_qf only (are, is) in
+    let words = forms.vocabulary.words in
+    let end = forms.vocabulary.end in
+    let limits : Limits words end 4040 session drafts mine = subst (λ width. Limits words end width session drafts mine) wide limits in
+    (sym (ap (λ m. length m) same) ∙ masks-long words end 4040 session drafts mine limits,
+      λ at token few.
+        ap (λ m. allows (mask_at m at) token) (sym same)
+          ∙ mask-says words end 4040 session drafts mine at token limits few
+          ∙ ap (λ width. may_be words end width session (take at drafts) token) (sym wide))
+
+pub has-masks : (forms : Forms) (id : ℕ) (drafts : List ℕ) (given : Option (List ℕ)) (masks : List ℕ)
+    → forms.width ≡ 4040 → Gives forms drafts given (session_of id forms.all) → given ≡ Some masks → Has forms id drafts masks
+has-masks forms id drafts given masks wide gives is =
+    let (long, says) = some-given forms drafts given (session_of id forms.all) masks wide gives is in
+    record { long = long; says = says; }
+
+-- If there are masks, `lets` looks into one.
+pub lets-in : (masks : List ℕ) (at token : ℕ) → 0 < length masks → lets masks at token ≡ allows (mask_at masks at) token
+lets-in masks at token some = grind only some
+
+-- The masks from one on.
+pub mask-later : (masks : List ℕ) (first at : ℕ) → mask_at (drop (first * 4040) masks) at ≡ mask_at masks (first + at)
+mask-later masks first at =
+    ap (take 4040) (drop-drop (at * 4040) (first * 4040) masks ∙ ap (λ n. drop n masks) omega)
+
+-- One mask alone.
+pub mask-alone : (mask : List ℕ) → length mask ≡ 4040 → mask_at mask 0 ≡ mask
+mask-alone mask long = ap (λ n. take n mask) (sym long) ∙ take-length mask
+
+pub front-front : (few many : ℕ) (all : List ℕ) → few ≤ many → take few (take many all) ≡ take few all
+front-front zero _ _ _ = refl
+front-front (suc few) zero _ never = absurd (omega never)
+front-front (suc few) (suc many) [] _ = refl
+front-front (suc few) (suc many) (one ∷ rest) less = ap (λ it. one ∷ it) (front-front few many rest (omega only less))
+
+-- The masks of all rows of a path that count.
+mod _ (forms : Forms) (path : Path) {reach : ℕ} {masks : List ℕ} (some-row : 0 < reach) (few : reach ≤ length path.drafts + 1)
+    (has : Has forms path.id (take (reach - 1) path.drafts) masks) where
+  pub masks-size : length masks ≡ 4040 * reach
+  masks-size =
+      let there : length (take (reach - 1) path.drafts) ≡ reach - 1 = length-take_of_le (reach - 1) path.drafts (omega only few) in
+      has.long ∙ omega only (there, some-row)
+
+  pub row-says : (row token : ℕ) → row < reach → lets masks row token ≡ allowed forms path.id (take row path.drafts) token
+  row-says row token less =
+      let there : length (take (reach - 1) path.drafts) ≡ reach - 1 = length-take_of_le (reach - 1) path.drafts (omega only few) in
+      lets-in masks row token (omega only (masks-size, some-row))
+        ∙ has.says row token (omega only (there, less))
+        ∙ ap (λ before. allowed forms path.id before token) (front-front row (reach - 1) path.drafts (omega only less))
+
+  -- Those from `first` on are the masks of an order's rows.
+  pub later-for : (first at : ℕ) → first + at < reach → Mask_for (allowed forms) path (first + at) (drop (first * 4040) masks) at
+  later-for first at less token =
+      let long : length (drop (first * 4040) masks) ≡ 4040 * reach - first * 4040 = length-drop (first * 4040) masks ∙ ap (λ n. n - first * 4040) masks-size in
+      lets-in (drop (first * 4040) masks) at token (omega only (long, less))
+        ∙ ap (λ mask. allows mask token) (mask-later masks first at)
+        ∙ sym (lets-in masks (first + at) token (omega only (masks-size, some-row)))
+        ∙ row-says (first + at) token less
+
+  pub alone-for : (row : ℕ) → row < reach → Mask_for (allowed forms) path (row + 0) (mask_at masks row) 0
+  alone-for row less token =
+      let left : length (drop (row * 4040) masks) ≡ 4040 * reach - row * 4040 = length-drop (row * 4040) masks ∙ ap (λ n. n - row * 4040) masks-size in
+      let long : length (mask_at masks row) ≡ 4040 = length-take_of_le 4040 (drop (row * 4040) masks) (omega only (left, less)) in
+      lets-in (mask_at masks row) 0 token (omega only long)
+        ∙ ap (λ mask. allows mask token) (mask-alone (mask_at masks row) long)
+        ∙ sym (lets-in masks row token (omega only (masks-size, some-row)))
+        ∙ row-says row token less
+        ∙ ap (λ row. allowed forms path.id (take row path.drafts) token) {y = row + 0} omega

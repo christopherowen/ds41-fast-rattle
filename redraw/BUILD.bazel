@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "redraw",
+    deps = [
+        "//forms",
+        "//masks",
+        "//orders",
+        "//sieve",
+        "//vocabulary",
+        "@rattle//library/std",
+    ],
+)

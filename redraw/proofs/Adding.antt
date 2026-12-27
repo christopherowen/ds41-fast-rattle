@@ -1,0 +1,290 @@
+-- One request more in an order.
+from RattleGenerated.Prelude use ThisTarget
+mod Adding ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.masks.specs use allows
+from Rattle.orders.specs use again_fits, weighing_fits
+from Rattle.redraw.crate.proofs.Fitting use row-fits, row-weighed
+from Rattle.redraw.crate.proofs.Keeping use elem-set, reach-few
+from Rattle.redraw.crate.proofs.Masks use lets-in
+from Rattle.redraw.specs use
+    Asks_well, Mask_for, May, Place_well, Rests, So_many, Wants_well, has_filter, lets, mask_at, path_fits, places_of, reach_of, row_of
+from Rattle.redraw.types use Asks, Path, Place, Wants
+from Rattle.vocabulary.specs use Tells
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, drop-append_of_le, get_elem?, length, length-append, length-drop, length-take_of_le, set, take, take-append_of_le
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Its rows
+
+pub places-many : (at : ℕ) (path : Path) (first count : ℕ) → length (places_of at path first count) ≡ count
+places-many at path first zero = refl
+places-many at path first (suc count) = ap suc (places-many at path (suc first) count)
+
+pub place-is : (at : ℕ) (path : Path) (first count i : ℕ) (place : Place) → get_elem? (places_of at path first count) i ≡ Some place
+    → (i < count) × (place ≡ record { path = at; row = first + i; what = row_of path (first + i); })
+place-is at path first zero i place never = absurd (grind_qf only never)
+place-is at path first (suc count) zero place is =
+    (omega, sym (inside is) ∙ ap (λ row. record { path = at; row = row; what = row_of path row; }) {y = first + 0} omega)
+  where
+    inside : {one other : Place} → get_elem? (one ∷ places_of at path (suc first) count) 0 ≡ Some other → one ≡ other
+    inside is = grind_qf only is
+place-is at path first (suc count) (suc i) place is =
+    let (less, same) = place-is at path (suc first) count i place is in
+    (omega only less, same ∙ ap (λ row. record { path = at; row = row; what = row_of path row; }) {y = first + suc i} omega)
+
+pub elem-append : (one other : List Place) (i : ℕ) (place : Place) → get_elem? (one ++ other) i ≡ Some place
+    → ((i < length one) × (get_elem? one i ≡ Some place)) ⊎ ((j : ℕ) × (i ≡ length one + j) × (get_elem? other j ≡ Some place))
+elem-append [] other i place is = inr (i, omega, is)
+elem-append (first ∷ rest) other zero place is = inl (omega, is)
+elem-append (first ∷ rest) other (suc i) place is = elim (elem-append rest other i place is) [
+    | inl (less, is) ↦ inl (omega only less, is)
+    | inr (j, same, is) ↦ inr (j, omega only same, is)
+  ]
+
+-- ## Its masks
+
+pub mask-before : (one other : List ℕ) (at : ℕ) → (at + 1) * 4040 ≤ length one → mask_at (one ++ other) at ≡ mask_at one at
+mask-before one other at few =
+    ap (take 4040) (drop-append_of_le (at * 4040) one other (omega only few))
+      ∙ take-append_of_le 4040 (drop (at * 4040) one) other (omega only (few, length-drop (at * 4040) one))
+
+pub drop-past : (one other : List ℕ) (more : ℕ) → drop (length one + more) (one ++ other) ≡ drop more other
+drop-past [] other more = ap (λ n. drop n other) {y = more} omega
+drop-past (word ∷ one) other more =
+    ap (λ n. drop n (word ∷ (one ++ other))) {y = suc (length one + more)} omega ∙ drop-past one other more
+
+pub mask-after : (one other : List ℕ) (held at : ℕ) → length one ≡ 4040 * held → mask_at (one ++ other) (held + at) ≡ mask_at other at
+mask-after one other held at long =
+    ap (λ n. take 4040 (drop n (one ++ other))) {y = length one + at * 4040} (omega only long)
+      ∙ ap (take 4040) (drop-past one other (at * 4040))
+
+pub mask-of-front : (all : List ℕ) (count at : ℕ) → at < count → count * 4040 ≤ length all
+    → mask_at (take (count * 4040) all) at ≡ mask_at all at
+mask-of-front all count at less few = go (at * 4040) (count * 4040) all (omega only less)
+  where
+    front : {A : Type 0} (few many : ℕ) (all : List A) → few ≤ many → take few (take many all) ≡ take few all
+    front zero _ _ _ = refl
+    front (suc few) zero _ never = absurd (omega never)
+    front (suc few) (suc many) [] _ = refl
+    front (suc few) (suc many) (one ∷ rest) less = ap (λ it. one ∷ it) (front few many rest (omega only less))
+    go : (from_ until : ℕ) (all : List ℕ) → from_ + 4040 ≤ until → take 4040 (drop from_ (take until all)) ≡ take 4040 (drop from_ all)
+    go zero until all few = front 4040 until all (omega only few)
+    go (suc from_) zero all never = absurd (omega never)
+    go (suc from_) (suc until) [] _ = refl
+    go (suc from_) (suc until) (one ∷ rest) few = go from_ until rest (omega only few)
+
+-- ## All together
+
+mod _ (may : May) (paths : List Path) (at : ℕ) (path : Path) (asks : Asks) (wants : Wants) (count : ℕ)
+    (there : get_elem? paths at ≡ Some path) (small : at < length paths) (well : Wants_well may path wants)
+    (so_far : Asks_well may paths at asks) (some : 0 < count) (less : count ≤ wants.count) (room : length asks.places + count ≤ 8)
+    (alike : (length asks.places ≡ 0) ⊎ ((asks.weighs ≡ has_filter path.filter)
+      × (ltb 0 (length asks.masks) ≡ ltb 0 (length wants.masks))))
+    (all : length path.tokens ≡ length path.drafts + 1) (words-tell : Tells path.tokens)
+    (fits : path_fits path.row path.slot path.position path.sample path.filter (length path.drafts) ≡ true) where
+  abbrev held : ℕ
+  held = length asks.places
+
+  abbrev pub after : Path
+  after = record path { done = wants.first; }
+
+  abbrev pub words : ℕ
+  words = cond (eqb (length wants.masks) 0) 0 (count * 4040)
+
+  abbrev pub more : Asks
+  more = record {
+    places = asks.places ++ places_of at after wants.first count;
+    masks = asks.masks ++ take words wants.masks;
+    weighs = has_filter path.filter;
+  }
+
+  -- No order has masks for some of its rows only.
+  abbrev Both : Type 0
+  Both = ((length asks.masks ≡ 0) × (length wants.masks ≡ 0) × (more.masks ≡ []))
+      ⊎ ((length asks.masks ≡ 4040 * held) × (length wants.masks ≡ 4040 * wants.count)
+        × (more.masks ≡ asks.masks ++ take (count * 4040) wants.masks))
+
+  empty : (all : List ℕ) → length all ≡ 0 → all ≡ []
+  empty [] _ = refl
+  empty (_ ∷ _) never = absurd (omega never)
+
+  both : Both
+  both = elim (well.many) [
+      | inl none ↦
+          let old : length asks.masks ≡ 0 = elim alike [
+                | inl nothing ↦ elim so_far.many [ inl is ↦ is | inr is ↦ omega only (is, nothing) ]
+                | inr (_, same) ↦ grind only (same, none)
+              ] in
+          inl (old, none, grind only (empty asks.masks old, empty wants.masks none))
+      | inr long ↦
+          let there : 0 < length wants.masks = omega only (long, some, less) in
+          let old : length asks.masks ≡ 4040 * held = elim so_far.many [
+                | inr is ↦ is
+                | inl none ↦ elim alike [
+                    | inl nothing ↦ omega only (none, nothing)
+                    | inr (_, same) ↦ absurd (grind only (same, none, there))
+                  ]
+              ] in
+          let words-are : words ≡ count * 4040 = grind only there in
+          inr (old, long, ap (λ n. asks.masks ++ take n wants.masks) words-are)
+    ]
+
+  front-long : length wants.masks ≡ 4040 * wants.count → length (take (count * 4040) wants.masks) ≡ count * 4040
+  front-long long = length-take_of_le (count * 4040) wants.masks (omega only (long, less))
+
+  size : length more.places ≡ held + count
+  size = length-append asks.places (places_of at after wants.first count) ∙ ap (λ n. held + n) (places-many at after wants.first count)
+
+  many : So_many (length more.places) more.masks
+  many = elim both [
+      | inl (_, _, are) ↦ inl (ap (λ m. length m) are)
+      | inr (old, long, are) ↦
+          let front = front-long long in
+          let all : length more.masks ≡ length asks.masks + length (take (count * 4040) wants.masks) =
+              ap (λ m. length m) are ∙ length-append asks.masks (take (count * 4040) wants.masks) in
+          inr (omega only (old, front, size, all))
+    ]
+
+  -- What the masks of the rows before say stays.
+  old-lets : (i token : ℕ) → i < held → lets more.masks i token ≡ lets asks.masks i token
+  old-lets i token before = elim both [
+      | inl (none, _, are) ↦ grind only (none, are)
+      | inr (old, long, are) ↦
+          let front = front-long long in
+          let all : length more.masks ≡ length asks.masks + length (take (count * 4040) wants.masks) =
+              ap (λ m. length m) are ∙ length-append asks.masks (take (count * 4040) wants.masks) in
+          lets-in more.masks i token (omega only (old, all, before))
+            ∙ ap (λ mask. allows mask token) (ap (λ m. mask_at m i) are ∙ mask-before asks.masks (take (count * 4040) wants.masks) i (omega only (old, before)))
+            ∙ sym (lets-in asks.masks i token (omega only (old, before)))
+    ]
+
+  new-lets : (j token : ℕ) → j < count → lets more.masks (held + j) token ≡ lets wants.masks j token
+  new-lets j token before = elim both [
+      | inl (_, none, are) ↦ grind only (none, are)
+      | inr (old, long, are) ↦
+          let front = front-long long in
+          let all : length more.masks ≡ length asks.masks + length (take (count * 4040) wants.masks) =
+              ap (λ m. length m) are ∙ length-append asks.masks (take (count * 4040) wants.masks) in
+          lets-in more.masks (held + j) token (omega only (front, all, some))
+            ∙ ap (λ mask. allows mask token)
+              (ap (λ m. mask_at m (held + j)) are ∙ mask-after asks.masks (take (count * 4040) wants.masks) held j old
+                ∙ mask-of-front wants.masks count j before (omega only (long, less)))
+            ∙ sym (lets-in wants.masks j token (omega only (long, some, less)))
+    ]
+
+  now-there : get_elem? (set paths at after) at ≡ Some after
+  now-there = elim (elem-set paths at at after small) [ inl (_, is) ↦ is | inr (never, _) ↦ absurd (never refl) ]
+
+  others-there : (other : ℕ) → other < at → get_elem? (set paths at after) other ≡ get_elem? paths other
+  others-there other before = elim (elem-set paths at other after small) [
+      | inl (never, _) ↦ absurd (omega only (never, before))
+      | inr (_, is) ↦ is
+    ]
+
+  old-place : (i : ℕ) (place : Place) → get_elem? asks.places i ≡ Some place → i < held
+      → (place.path < at + 1) × Place_well may (set paths at after) more.weighs more.masks i place
+  old-place i place is before =
+      let (early, had) = so_far.places i place is in
+      let same : asks.weighs ≡ has_filter path.filter = elim alike [ inl never ↦ absurd (omega only (never, before)) | inr (same, _) ↦ same ] in
+      (omega only early, record {
+        path = had.path; found = others-there place.path early ∙ had.found; from_ = had.from_; counts = had.counts; what = had.what;
+        filter = had.filter ∙ same;
+        mask = λ token. old-lets i token before ∙ had.mask token;
+        fits = had.fits; weighed = λ weighs. had.weighed (same ∙ weighs); word = had.word;
+      })
+
+  new-place : (j : ℕ) (place : Place) → get_elem? (places_of at after wants.first count) j ≡ Some place
+      → (place.path < at + 1) × Place_well may (set paths at after) more.weighs more.masks (held + j) place
+  new-place j place is =
+      let (before, same) = place-is at after wants.first count j place is in
+      let inside : wants.first + wants.count ≤ reach_of path = well.inside (omega only (some, less)) in
+      let path-is : place.path ≡ at = ap (λ place. place.path) same in
+      let row-is : place.row ≡ wants.first + j = ap (λ place. place.row) same in
+      let what-is : place.what ≡ row_of path place.row = ap (λ place. place.what) same ∙ ap (row_of after) (sym row-is) in
+      let inside-drafts : place.row ≤ length path.drafts =
+          omega only (row-is, inside, before, less, reach-few path.drafts path.tokens, all) in
+      (omega only path-is, record {
+        path = after;
+        found = ap (get_elem? (set paths at after)) path-is ∙ now-there;
+        from_ = omega only row-is;
+        counts = omega only (row-is, inside, before, less);
+        what = what-is;
+        filter = refl;
+        mask = λ token. new-lets j token before ∙ well.masks j (omega only (before, less)) token
+          ∙ ap (λ row. may path.id (take row path.drafts) token) (sym row-is);
+        fits = subst (λ what. again_fits what.again ≡ true) (sym what-is) (row-fits path place.row fits inside-drafts);
+        weighed = λ weighs. subst (λ what. weighing_fits what ≡ true) (sym what-is)
+            (row-weighed path place.row fits inside-drafts weighs words-tell);
+        word = λ token own. words-tell place.row token (sym (ap (λ what. what.own) what-is) ∙ own);
+      })
+
+  pub added : Asks_well may (set paths at after) (at + 1) more
+  added = record {
+    few = omega only (size, room);
+    many = many;
+    masked = λ none.
+        let long = well.masked (omega only (some, less)) (no-filter path.filter none) in
+        elim both [
+          | inl (_, never, _) ↦ absurd (omega only (never, long, some, less))
+          | inr (old, long, are) ↦
+              let front = front-long long in
+              let all : length more.masks ≡ length asks.masks + length (take (count * 4040) wants.masks) =
+                  ap (λ m. length m) are ∙ length-append asks.masks (take (count * 4040) wants.masks) in
+              omega only (old, front, size, all)
+        ];
+    places = λ i place is. elim (elem-append asks.places (places_of at after wants.first count) i place is) [
+        | inl (before, is) ↦ old-place i place is before
+        | inr (j, same, is) ↦ subst (λ i. (place.path < at + 1) × Place_well may (set paths at after) more.weighs more.masks i place) (sym same)
+            (new-place j place is)
+      ];
+    first = λ place one is found. elim (elem-append asks.places (places_of at after wants.first count) 0 place is) [
+        | inl (before, is) ↦
+            let (early, _) = so_far.places 0 place is in
+            so_far.first place one is (sym (others-there place.path early) ∙ found)
+        | inr (j, same, is) ↦
+            let (_, same') = place-is at after wants.first count j place is in
+            let row-is : place.row ≡ wants.first + j = ap (λ place. place.row) same' in
+            let path-is : place.path ≡ at = ap (λ place. place.path) same' in
+            let one-is : after ≡ one = grind only (sym now-there ∙ ap (get_elem? (set paths at after)) (sym path-is) ∙ found) in
+            row-is ∙ omega only same ∙ ap (λ path. path.done) one-is
+      ];
+    rests = λ none. absurd (omega only (size, some, ap (λ all. length all) none));
+  }
+    where
+      no-filter : (filter : _) → has_filter filter ≡ false → filter ≡ None
+      no-filter None _ = refl
+      no-filter (Some _) never = absurd (grind_qf only never)
+
+-- Nothing is added.
+pub added-nothing : (may : May) (paths : List Path) (at : ℕ) (path : Path) (asks : Asks) → get_elem? paths at ≡ Some path
+    → Asks_well may paths at asks → (asks.places ≡ [] → Rests may path) → Asks_well may paths (at + 1) asks
+added-nothing may paths at path asks there so_far rests = record {
+  few = so_far.few; many = so_far.many; masked = so_far.masked;
+  places = λ i place is. let (early, had) = so_far.places i place is in (omega only early, had);
+  first = so_far.first;
+  rests = λ none other one before is. elim (last-or-before other at before) [
+      | inl last ↦ subst (Rests may) (same-one (sym there ∙ ap (get_elem? paths) (sym last) ∙ is)) (rests none)
+      | inr early ↦ so_far.rests none other one early is
+    ];
+}
+  where
+    same-one : {one other : Path} → Some one ≡ Some other → one ≡ other
+    same-one is = grind_qf only is
+    last-or-before : (other at : ℕ) → other < at + 1 → (other ≡ at) ⊎ (other < at)
+    last-or-before other at few = omega
+
+-- Nothing is asked before the first request.
+pub none-yet : (may : May) (paths : List Path) → Asks_well may paths 0 record { places = []; masks = []; weighs = false; }
+none-yet may paths = record {
+  few = omega;
+  many = inl refl;
+  masked = λ _. refl;
+  places = λ at place never. absurd (grind_qf only never);
+  first = λ place path never. absurd (grind_qf only never);
+  rests = λ _ at path never. absurd (omega only never);
+}

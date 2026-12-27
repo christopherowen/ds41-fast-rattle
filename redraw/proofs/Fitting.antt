@@ -1,0 +1,40 @@
+-- Each row of a request fits an order.
+from RattleGenerated.Prelude use ThisTarget
+mod Fitting ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use again_fits, is_number, slot_fits, token_fits, weighing_fits
+from Rattle.redraw.specs use filter_fits, has_filter, or_all, path_fits, row_after, row_fits, row_of, token_at
+from Rattle.redraw.types use Path
+from Rattle.sieve.types use Filter
+from Rattle.vocabulary.specs use Tells
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use leb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+number : (first : Option ℕ) (row drafts : ℕ) → row ≤ drafts → row_fits first drafts ≡ true → is_number (row_after first row) ≡ true
+number None row drafts _ _ = refl
+number (Some first) row drafts few fits = grind only (few, fits)
+
+mod _ (path : Path) (row : ℕ) (fits : path_fits path.row path.slot path.position path.sample path.filter (length path.drafts) ≡ true)
+    (inside : row ≤ length path.drafts) where
+  pub row-fits : again_fits (row_of path row).again ≡ true
+  row-fits =
+      let numbers = number path.row row (length path.drafts) inside (grind only fits) in
+      grind only (numbers, fits, inside)
+
+  pub row-weighed : has_filter path.filter ≡ true → Tells path.tokens → weighing_fits (row_of path row) ≡ true
+  row-weighed filtered words =
+      let own : token_fits (token_at path.tokens row) ≡ true = known (token_at path.tokens row) (words row) in
+      let last = filter path.filter filtered (grind only fits) in
+      grind only (row-fits, own, last)
+    where
+      known : (token : Option ℕ) → ((it : ℕ) → token ≡ Some it → it < 129280) → token_fits token ≡ true
+      known None _ = refl
+      known (Some it) less = grind only (less it refl)
+      filter : (filter : Option Filter) → has_filter filter ≡ true → filter_fits filter path.sample.temperature ≡ true
+          → (ltb 0 path.sample.temperature
+            && (leb (or_all filter).top_p 1065353216 && leb (or_all filter).min_p 1065353216)) ≡ true
+      filter None never _ = absurd (grind_qf only never)
+      filter (Some _) _ fits = fits

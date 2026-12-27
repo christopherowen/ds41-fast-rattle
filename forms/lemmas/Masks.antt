@@ -1,0 +1,85 @@
+-- What the words of a request's masks say, one after the other. Start at `mask-says`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Masks ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.forms.specs use Limit, LimitAt, Limits, all_masks, may_be, place_after
+from Rattle.grammar.types use state-State as State
+from Rattle.masks.specs use allows, inside, may_come
+from Rattle.masks.types use session-Session as Session
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use eqb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The masks that come after so many others.
+drop-more : (one rest : List ℕ) (count : ℕ) → drop (length one + count) (one ++ rest) ≡ drop count rest
+drop-more [] rest count = ap (λ n. drop n rest) {y = count} omega
+drop-more (word ∷ one) rest count = ap (λ n. drop n (word ∷ (one ++ rest))) {y = suc (length one + count)} omega ∙ drop-more one rest count
+
+take-all : (one rest : List ℕ) → take (length one) (one ++ rest) ≡ one
+take-all [] _ = refl
+take-all (word ∷ one) rest = ap (λ it. word ∷ it) (take-all one rest)
+
+abbrev All_wide : (width : ℕ) → List (List ℕ) → Type 0
+All_wide width masks = (at : ℕ) → suc at ≤ length masks → length (get_or masks at []) ≡ width
+
+mask-at : (width : ℕ) (masks : List (List ℕ)) (at : ℕ) → All_wide width masks → suc at ≤ length masks
+    → take width (drop (at * width) (all_masks masks)) ≡ get_or masks at []
+mask-at width [] at _ few = absurd (omega few)
+mask-at width (mask ∷ rest) zero wide few =
+    let long : length mask ≡ width = wide 0 omega in
+    ap (λ n. take width (drop n (mask ++ all_masks rest))) {y = 0} omega
+      ∙ ap (λ n. take n (mask ++ all_masks rest)) (sym long) ∙ take-all mask (all_masks rest)
+mask-at width (mask ∷ rest) (suc at) wide few =
+    let long : length mask ≡ width = wide 0 omega in
+    ap (λ n. take width (drop n (mask ++ all_masks rest))) {y = length mask + at * width} (omega only (long))
+      ∙ ap (take width) (drop-more mask (all_masks rest) (at * width))
+      ∙ mask-at width rest at (λ r few. wide (suc r) (omega only few)) (omega only few)
+
+all-long : (width : ℕ) (masks : List (List ℕ)) → All_wide width masks → length (all_masks masks) ≡ width * length masks
+all-long width [] _ = omega
+all-long width (mask ∷ rest) wide =
+    let long : length mask ≡ width = wide 0 omega in
+    let later = all-long width rest (λ r few. wide (suc r) (omega only few)) in
+    length-append mask (all_masks rest) ∙ omega only (long, later)
+
+mod _ (words : List (List ℕ)) (end width : ℕ) (session : Session) where
+  place-long : (place : Option (Option State)) (mask : List ℕ) → LimitAt words end width session place mask → length mask ≡ width
+  place-long None _ (long, _) = long
+  place-long (Some _) _ (_, long, _) = long
+
+  place-says : (place : Option (Option State)) (mask : List ℕ) (token : ℕ) → LimitAt words end width session place mask
+      → allows mask token ≡ (inside width token && elim place [
+          | None ↦ eqb token end
+          | Some state ↦ may_come session.grammar words end state token
+        ])
+  place-says None _ token (_, says) = says token
+  place-says (Some _) _ token (_, _, says) = says token
+
+  pub limit-long : (drafts mask : List ℕ) → Limit words end width session drafts mask → length mask ≡ width
+  limit-long drafts mask = place-long (place_after words end width session drafts) mask
+
+  pub limit-says : (drafts mask : List ℕ) (token : ℕ) → Limit words end width session drafts mask
+      → allows mask token ≡ may_be words end width session drafts token
+  limit-says drafts mask token = place-says (place_after words end width session drafts) mask token
+
+  all-wide : (drafts : List ℕ) (masks : List (List ℕ)) → Limits words end width session drafts masks → All_wide width masks
+  all-wide drafts masks (long, each) at few =
+      limit-long (take at drafts) (get_or masks at []) (each at (omega only (long, few)))
+
+  -- The mask at this place is the one for the token after so many drafts.
+  pub mask-says : (drafts : List ℕ) (masks : List (List ℕ)) (at token : ℕ) → Limits words end width session drafts masks
+      → at ≤ length drafts
+      → allows (take width (drop (at * width) (all_masks masks))) token ≡ may_be words end width session (take at drafts) token
+  mask-says drafts masks at token limits few =
+      let (long, each) = limits in
+      ap (λ mask. allows mask token) (mask-at width masks at (all-wide drafts masks limits) (omega only (long, few)))
+        ∙ limit-says (take at drafts) (get_or masks at []) token (each at few)
+
+  pub masks-long : (drafts : List ℕ) (masks : List (List ℕ)) → Limits words end width session drafts masks
+      → length (all_masks masks) ≡ width * (length drafts + 1)
+  masks-long drafts masks limits =
+      all-long width masks (all-wide drafts masks limits) ∙ ap (λ count. width * count) limits.0

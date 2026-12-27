@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.forms.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.forms.specs use Limit, Right, all_masks, form_of, numbers, without
+from Rattle.forms.specs use Limit, Right, all_masks, form_of, without
 from Rattle.masks.specs use SeenRight
 from RattleGenerated.Prelude use None, Some
 from native.List use get_or, length, take
@@ -30,14 +30,13 @@ impl-Forms-find = record {
 }
 
 -- The masks so far.
-abbrev pub impl-Forms-mask {𝓁} : given.impl-Forms-mask-given {𝓁, _}
-impl-Forms-mask = record {
+abbrev pub impl-Forms-limits {𝓁} : given.impl-Forms-limits-given {𝓁, _}
+impl-Forms-limits = record {
   loop-at = λ now.
       let old = now.args.self.old in
       (now.at ≤ now.count) × ((mine : List (List ℕ)) × (length mine ≡ now.at)
         × ((r : ℕ) → r < now.at
           → Limit old.vocabulary.words old.vocabulary.end old.width now.session (take r now.drafts.now) (get_or mine r []))
-        × (now.masks.old.rows ≡ now.args.masks.old.rows ++ numbers now.row now.at)
-        × (now.masks.old.words ≡ now.args.masks.old.words ++ all_masks mine));
+        × (now.masks ≡ all_masks mine));
   loop-at-measure = λ now. now.count - now.at;
 }

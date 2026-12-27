@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.redraw.crate.given as given
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.redraw.crate.proofs.Settling use So_far
+from Rattle.redraw.specs use Asks_well, Lets, Moved, Same_forms, allowed, reach_of, token_at
+from RattleGenerated.Prelude use ⊤
+from native.List use length
+
+abbrev pub impl-Path-wants {𝓁} : given.impl-Path-wants-given {𝓁, _}
+impl-Path-wants = record {
+  loop-row = λ now.
+      (now.first ≤ now.row) × ((row : ℕ) → now.first ≤ row → row < now.row
+        → Lets (allowed now.args.forms.old) now.self.now row (token_at now.self.now.tokens row));
+  loop-row-measure = λ now. now.reach - now.row;
+}
+
+abbrev pub reach-size {𝓁} : given.reach-size-type {𝓁}
+reach-size drafts tokens = length tokens.now
+
+abbrev pub impl-Path-places-size {𝓁} : given.impl-Path-places-size-type {𝓁}
+impl-Path-places-size self at first count into = count
+
+abbrev pub check {𝓁} : given.check-given {𝓁, _}
+check = record {
+  loop-at = λ now.
+      (now.at ≤ length now.paths) × Same_forms now.args.forms.old now.forms.old
+        × Moved (allowed now.args.forms.old) now.args.paths now.paths
+        × Asks_well (allowed now.args.forms.old) now.paths now.at now.asks;
+  loop-at-measure = λ now. length now.paths - now.at;
+}
+
+abbrev pub impl-Check-heard {𝓁} : given.impl-Check-heard-given {𝓁, _}
+impl-Check-heard = record {
+  loop-at = λ now.
+      (now.at ≤ length now.asks.places)
+        × So_far (allowed now.args.forms.old) now.args.self.paths now.asks now.args.answer.now now.at now.paths;
+  loop-at-measure = λ now. length now.asks.places - now.at;
+}
+
+abbrev pub weighings-size {𝓁} : given.weighings-size-type {𝓁}
+weighings-size places into = length places.now
+
+abbrev pub agains-size {𝓁} : given.agains-size-type {𝓁}
+agains-size places into = length places.now

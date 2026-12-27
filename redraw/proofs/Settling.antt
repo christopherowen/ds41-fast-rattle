@@ -1,0 +1,201 @@
+-- One row gets its last token.
+from RattleGenerated.Prelude use ThisTarget
+mod Settling ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.orders.types use Answer
+from Rattle.redraw.crate.proofs.Keeping use elem-in, elem-set, left-set, paths-same, paths-then, reach-few
+from Rattle.redraw.specs use
+    All_fine, All_right, Answers_right, Asks_well, Fine, Lets, Mask_for, May, Place_well, Right, Same_path, Same_paths, final,
+    given_by, left_in, lets, reach, reach_of, settled, token_at
+from Rattle.redraw.types use Asks, Path, Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## One request
+
+-- Either nothing changes, or it is the next row and it counts.
+pub either : (row : ℕ) (token : Option ℕ) (path : Path) → (settled row token path ≡ path)
+    ⊎ ((row ≡ path.done) × (row < reach_of path) × (settled row token path ≡ record path { tokens = set path.tokens row token; done = row + 1; }))
+either row token path = go (eqb row path.done && ltb row (reach_of path)) refl
+  where
+    go : (now : Bool) → (eqb row path.done && ltb row (reach_of path)) ≡ now → (settled row token path ≡ path)
+        ⊎ ((row ≡ path.done) × (row < reach_of path) × (settled row token path ≡ record path { tokens = set path.tokens row token; done = row + 1; }))
+    go false is = inl (ap (λ now. cond now (record path { tokens = set path.tokens row token; done = row + 1; }) path) is)
+    go true is = inr (grind only is, grind only is,
+        ap (λ now. cond now (record path { tokens = set path.tokens row token; done = row + 1; }) path) is)
+
+mod _ (may : May) (path : Path) (row : ℕ) (token : Option ℕ) where
+  pub settled-same : Same_path path (settled row token path)
+  settled-same = elim (either row token path) [
+      | inl same ↦ subst (Same_path path) (sym same) (refl, refl)
+      | inr (_, _, is) ↦ subst (Same_path path) (sym is) (refl, length-set path.tokens row token)
+    ]
+
+  pub settled-fine : Lets may path row token → Fine may path → Fine may (settled row token path)
+  settled-fine may-come fine = elim (either row token path) [
+      | inl same ↦ subst (Fine may) (sym same) fine
+      | inr (here, counts, is) ↦ subst (Fine may) (sym is) (λ at less. elim (last-or-before at row less) [
+          | inl last ↦ subst (λ at. Lets may path at (token_at (set path.tokens row token) at)) (sym last)
+              (subst (Lets may path row) (sym (get_or-set_same path.tokens row token None (inside counts))) may-come)
+          | inr early ↦ subst (Lets may path at) (sym (get_or-set-ne path.tokens row at token None (omega only early)))
+              (fine at (omega only (early, here)))
+        ])
+    ]
+    where
+      last-or-before : (at row : ℕ) → at < row + 1 → (at ≡ row) ⊎ (at < row)
+      last-or-before at row few = omega
+      inside : row < reach_of path → row < length path.tokens
+      inside counts = omega only (counts, reach-few path.drafts path.tokens)
+
+  pub settled-right : (says : ℕ → Option ℕ) → token ≡ says row → Right may says path → Right may says (settled row token path)
+  settled-right says gives right = elim (either row token path) [
+      | inl same ↦ subst (Right may says) (sym same) right
+      | inr (here, counts, is) ↦ subst (Right may says) (sym is) record {
+          settled = λ at less. elim (last-or-before at row less) [
+              | inl last ↦ ap (token_at (set path.tokens row token)) last
+                  ∙ get_or-set_same path.tokens row token None (inside counts) ∙ gives ∙ ap says (sym last)
+              | inr early ↦ get_or-set-ne path.tokens row at token None (omega only early) ∙ right.settled at (omega only (early, here))
+            ];
+          free = λ at one late none is. right.free at one (omega only (late, here)) none
+            (sym (get_or-set-ne path.tokens row at token None (omega only late)) ∙ is);
+        }
+    ]
+    where
+      last-or-before : (at row : ℕ) → at < row + 1 → (at ≡ row) ⊎ (at < row)
+      last-or-before at row few = omega
+      inside : row < reach_of path → row < length path.tokens
+      inside counts = omega only (counts, reach-few path.drafts path.tokens)
+
+  -- How many rows are left of one request.
+  pub settled-left : length (settled row token path).tokens - (settled row token path).done ≤ length path.tokens - path.done
+  settled-left = elim (either row token path) [
+      | inl same ↦ subst (λ now. length now.tokens - now.done ≤ length path.tokens - path.done) (sym same) omega
+      | inr (here, _, is) ↦ subst (λ now. length now.tokens - now.done ≤ length path.tokens - path.done) (sym is)
+          (omega only (here, length-set path.tokens row token))
+    ]
+
+  pub settled-less : row ≡ path.done → row < reach_of path
+      → length (settled row token path).tokens - (settled row token path).done < length path.tokens - path.done
+  settled-less here counts = elim (either row token path) [
+      | inl same ↦ absurd (stuck same)
+      | inr (_, _, is) ↦ subst (λ now. length now.tokens - now.done < length path.tokens - path.done) (sym is)
+          (omega only (here, counts, length-set path.tokens row token, reach-few path.drafts path.tokens))
+    ]
+    where
+      stuck : settled row token path ≡ path → ⊥
+      stuck same = grind only (ap (λ path. path.done) same, here, counts)
+
+one-of : {one other : Path} → Some one ≡ Some other → one ≡ other
+one-of is = grind_qf only is
+
+-- ## All of them
+
+-- Where the requests are after the first `upto` rows of the answer.
+pub record So_far (may : May) (old : List Path) (asks : Asks) (answer : Answer) (upto : ℕ) (now : List Path) : Type 0 where
+  pub begins : upto ≡ 0 → now ≡ old
+  pub same : Same_paths old now
+  pub fine : All_fine may now
+  pub left : left_in now ≤ left_in old
+  pub less : 0 < upto → left_in now < left_in old
+  pub right : (says : (at row : ℕ) → Option ℕ) → All_right may says old → Answers_right says asks answer → All_right may says now
+
+pub starts : (may : May) (old : List Path) (asks : Asks) (answer : Answer) → All_fine may old → So_far may old asks answer 0 old
+starts may old asks answer fine = record {
+  begins = λ _. refl; same = paths-same old; fine = fine; left = omega; less = λ never. absurd (omega only never); right = λ _ right _. right;
+}
+
+mod _ (may : May) (old : List Path) (asks : Asks) (answer : Answer) (upto : ℕ) (now : List Path)
+    (well : Asks_well may old (length old) asks) (so_far : So_far may old asks answer upto now)
+    (place : Place) (there : get_elem? asks.places upto ≡ Some place) (path : Path) (is : get_elem? now place.path ≡ Some path) where
+  abbrev token : Option ℕ
+  token = final asks.masks upto (token_at (given_by asks.places answer) upto)
+
+  abbrev after : Path
+  after = settled place.row token path
+
+  small : place.path < length now
+  small = elem-in now place.path is
+
+  asked : Place_well may old asks.weighs asks.masks upto place
+  asked = (well.places upto place there).1
+
+  -- The request as it was when the row was asked for.
+  was : (before : Path) × (get_elem? old place.path ≡ Some before) × Same_path before path
+  was = so_far.same.each place.path path is
+
+  may-as : Mask_for may path place.row asks.masks upto
+  may-as =
+      let (before, had, (same, _)) = was in
+      let one : asked.path ≡ before = grind only (asked.found, had) in
+      let id : path.id ≡ asked.path.id = grind only (same, one) in
+      let drafts : path.drafts ≡ asked.path.drafts = grind only (same, one) in
+      λ token. asked.mask token ∙ ap (λ id. may id (take place.row asked.path.drafts) token) (sym id)
+        ∙ ap (λ drafts. may path.id (take place.row drafts) token) (sym drafts)
+
+  may-come : Lets may path place.row token
+  may-come = go (token_at (given_by asks.places answer) upto)
+    where
+      go : (said : Option ℕ) → Lets may path place.row (final asks.masks upto said)
+      go None = tt
+      go (Some it) = lets-or-not (lets asks.masks upto it) refl
+        where
+          lets-or-not : (yes' : Bool) → lets asks.masks upto it ≡ yes'
+              → Lets may path place.row (cond (lets asks.masks upto it) (Some it) None)
+          lets-or-not true has = subst (λ has. Lets may path place.row (cond has (Some it) None)) (sym has) (sym (may-as it) ∙ has)
+          lets-or-not false has = subst (λ has. Lets may path place.row (cond has (Some it) None)) (sym has) tt
+
+  each-of : {Is : (other : ℕ) → Path → Type 0} → (Is place.path path → Is place.path after)
+      → ((other : ℕ) (one : Path) → get_elem? now other ≡ Some one → Is other one)
+      → (other : ℕ) (one : Path) → get_elem? (set now place.path after) other ≡ Some one → Is other one
+  each-of {Is} turns all other one found = elim (elem-set now place.path other after small) [
+      | inl (same, got) ↦
+          let one-is : after ≡ one = grind only (found, got) in
+          subst (Is other) one-is (subst (λ at. Is at after) (sym same) (turns (all place.path path is)))
+      | inr (_, got) ↦ all other one (sym got ∙ found)
+    ]
+
+  one-step : Same_paths now (set now place.path after)
+  one-step = record {
+    size = length-set now place.path after;
+    each = each-of {Is = λ other one. (before : Path) × (get_elem? now other ≡ Some before) × Same_path before one}
+      (λ _. (path, is, settled-same may path place.row token)) (λ other one found. (one, found, (refl, refl)));
+  }
+
+  gives : (says : (at row : ℕ) → Option ℕ) → Answers_right says asks answer → token ≡ says place.path place.row
+  gives says right = go (says place.path place.row) refl
+    where
+      go : (said : Option ℕ) → says place.path place.row ≡ said → token ≡ says place.path place.row
+      go said is =
+          let (given, may-too) = right upto place there in
+          ap (final asks.masks upto) (given ∙ is) ∙ kept said (λ it same. may-too it (is ∙ same)) ∙ sym is
+        where
+          kept : (said : Option ℕ) → ((it : ℕ) → said ≡ Some it → lets asks.masks upto it ≡ true) → final asks.masks upto said ≡ said
+          kept None _ = refl
+          kept (Some it) has = ap (λ has. cond has (Some it) None) (has it refl)
+
+  pub goes-on : So_far may old asks answer (upto + 1) (set now place.path after)
+  goes-on = record {
+    begins = λ never. absurd (omega only never);
+    same = paths-then so_far.same one-step;
+    fine = each-of {Is = λ _. Fine may} (settled-fine may path place.row token may-come) so_far.fine;
+    left = omega only (so_far.left, left-set now place.path path after is, settled-left may path place.row token);
+    less = λ _. first-or-later upto refl;
+    right = λ says right answers. each-of {Is = λ other. Right may (says other)}
+      (settled-right may path place.row token (says place.path) (gives says answers)) (so_far.right says right answers);
+  }
+    where
+      -- The first row settles one. Later ones don't take it back.
+      first-or-later : (at : ℕ) → upto ≡ at → left_in (set now place.path after) < left_in old
+      first-or-later (suc at) later =
+          omega only (so_far.less (omega only later), left-set now place.path path after is, settled-left may path place.row token)
+      first-or-later zero first =
+          let had : get_elem? old place.path ≡ Some path = sym (ap (λ all. get_elem? all place.path) (so_far.begins first)) ∙ is in
+          let one : asked.path ≡ path = one-of (sym asked.found ∙ had) in
+          let here : place.row ≡ path.done = well.first place path (sym (ap (λ at. get_elem? asks.places at) first) ∙ there) had in
+          let counts : place.row < reach_of path = subst (λ path. place.row < reach_of path) one asked.counts in
+          omega only (so_far.left, left-set now place.path path after is, settled-less may path place.row token here counts)

@@ -1,0 +1,64 @@
+-- What an answer says of one row.
+from RattleGenerated.Prelude use ThisTarget
+mod Answering ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.orders.specs use each_fits, in_vocabulary, token_fits, weighed_fits
+from Rattle.orders.types use Answer
+from Rattle.redraw.specs use Suits, final, given_by, lets, picks_of, token_at
+from Rattle.redraw.types use Asks, Place
+from Rattle.sieve.specs use picked
+from Rattle.sieve.types use Best, Weighed
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The token that is picked for a weighed row.
+pub pick-at : (places : List Place) (rows : List Weighed) (at : ℕ) (place : Place) (said : Weighed)
+    → get_elem? places at ≡ Some place → get_elem? rows at ≡ Some said
+    → token_at (picks_of places rows) at ≡ picked place.what.filter.top_p place.what.own said
+pick-at [] _ _ _ _ never _ = absurd (grind_qf only never)
+pick-at (_ ∷ _) [] _ _ _ _ never = absurd (grind_qf only never)
+pick-at (one ∷ _) (it ∷ _) zero place said here says = both (same here) (same says)
+  where
+    same : {A : Type 0} {one other : A} → Some one ≡ Some other → one ≡ other
+    same is = grind_qf only is
+    both : one ≡ place → it ≡ said
+        → picked one.what.filter.top_p one.what.own it ≡ picked place.what.filter.top_p place.what.own said
+    both same same' = λ i. picked (same i).what.filter.top_p (same i).what.own (same' i)
+pick-at (_ ∷ places) (_ ∷ rows) (suc at) place said here says = pick-at places rows at place said here says
+
+fits-at : {A : Type 0} (fits : A → Bool) (all : List A) (at : ℕ) (one : A) → each_fits fits all ≡ true → get_elem? all at ≡ Some one
+    → fits one ≡ true
+fits-at fits [] _ _ _ never = absurd (grind_qf only never)
+fits-at fits (first ∷ _) zero one all there = ap fits (sym (same there)) ∙ grind only all
+  where
+    same : Some first ≡ Some one → first ≡ one
+    same is = grind_qf only is
+fits-at fits (_ ∷ rest) (suc at) one all there = fits-at fits rest at one (grind only all) there
+
+pub token-fits : (tokens : List (Option ℕ)) (at : ℕ) (one : Option ℕ) → each_fits token_fits tokens ≡ true → get_elem? tokens at ≡ Some one
+    → (token : ℕ) → one ≡ Some token → token < 129280
+token-fits tokens at one all there token is = grind only (fits-at token_fits tokens at one all there, is)
+
+pub picked-fits : (top_p : ℕ) (own : Option ℕ) (rows : List Weighed) (at : ℕ) (said : Weighed)
+    → each_fits weighed_fits rows ≡ true → get_elem? rows at ≡ Some said → ((token : ℕ) → own ≡ Some token → token < 129280)
+    → (token : ℕ) → picked top_p own said ≡ Some token → token < 129280
+picked-fits top_p own rows at said all there small token is =
+    one said (fits-at weighed_fits rows at said all there) is
+  where
+    one : (said : Weighed) → weighed_fits said ≡ true → picked top_p own said ≡ Some token → token < 129280
+    one record { faulty = true; total = total; own = held; best = best; } fits is = absurd (grind only is)
+    one record { faulty = false; total = total; own = None; best = None; } fits is = absurd (grind only is)
+    one record { faulty = false; total = total; own = None; best = Some best; } fits is = grind only (fits, is)
+    one record { faulty = false; total = total; own = Some ahead; best = None; } fits is = grind only (fits, is, small token)
+    one record { faulty = false; total = total; own = Some ahead; best = Some best; } fits is = grind only (fits, is, small token)
+
+-- A token that its mask doesn't have is a fault.
+pub final-none : (masks : List ℕ) (at : ℕ) (token : Option ℕ) → token ≡ None → None ≡ final masks at token
+final-none masks at token is = ap (final masks at) (sym is)
+
+pub final-some : (masks : List ℕ) (at : ℕ) (token : Option ℕ) (it : ℕ) → token ≡ Some it
+    → cond (lets masks at it) (Some it) None ≡ final masks at token
+final-some masks at token it is = ap (final masks at) (sym is)

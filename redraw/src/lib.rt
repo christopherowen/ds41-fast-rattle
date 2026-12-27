@@ -1,0 +1,390 @@
+//! Tokens for requests that don't take each one: those with a grammar, and those that let only their likeliest tokens come.
+//!
+//! A pass draws among all tokens. The noise of a token depends on the seed, the position and the token alone, and a mask only
+//! takes tokens out of the choice. So a token that may come is also the one that the row gives if only such tokens may come.
+//! Only where the grammar refuses a token does the row draw again, among those that may come. That is the order `Redraw`. If
+//! only the likeliest tokens may come, rank 0 has to know more of a row than the token that it gave. That is the order
+//! `Weigh`, and `sieve::pick` chooses.
+//!
+//! The rows of a slot stand one behind the other. The first one gives the token after the slot's text, and each other one
+//! the token after one more draft. It counts only if all rows before it gave their drafts. The others are left alone. When a
+//! row draws again and gives its draft, the next one counts too. So this goes in rounds, and each round settles at least one
+//! row (`less` of `Check::heard`). In the end each row that counts has the token that it should have (`right`), and none has
+//! one that its grammar refuses, whatever the mover says (`fine`).
+//!
+//! In ds41-fast these are `MaskedRedraw` and `FilteredRedraw` in `include/ds41_grammar_mask.hpp`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost {
+    from Rattle.redraw.specs use
+        All_fine, Asks_well, Goes_on, Good_check, Moved, Same_forms, So_many, Step_fine, Suits, Wants_well,
+        all_again, all_rows, allowed, filter_fits, final, given_by, lets, order_of, path_fits, paths_in, places_of, reach, reach_of, row_of,
+        settled, token_at
+};
+ghost { from Rattle.orders.specs use in_vocabulary };
+ghost { from Rattle.vocabulary.specs use Tells };
+ghost { from native.List use drop, get_elem?, length };
+ghost { from std.List use ◌++◌ };
+
+use forms::Forms;
+use masks::row::allows;
+use orders::{Again, Answer, Order, Sample, Weighing, MASK, MOST_AGAIN};
+use sieve::{pick, Filter};
+use std::vec::Vec;
+
+/// The words of one mask.
+const WORDS: usize = MASK as usize;
+
+/// A request's rows of a pass, one behind the other.
+#[derive(Drop)]
+pub struct Path {
+    pub id: u64,
+    pub slot: u32,
+    /// The first of its rows in the pass, or none for the state after the slot's last row.
+    pub row: Option<u32>,
+    /// Where that row stands in the text.
+    pub position: u32,
+    pub sample: Sample,
+    pub filter: Option<Filter>,
+    pub drafts: Vec<u32>,
+    /// What each row gave: the token after the text, and those after the drafts. None is a fault.
+    pub tokens: Vec<Option<u32>>,
+    /// So many rows are settled.
+    pub done: usize,
+    ghost all: { length tokens ≡ length drafts + 1 },
+    ghost words: { Tells tokens },
+    ghost fits: { path_fits row slot position sample filter (length drafts) ≡ true },
+}
+
+/// What one request asks for: `count` rows from `first` on, and a mask for each, or none.
+#[derive(Drop)]
+pub struct Wants {
+    pub first: usize,
+    pub count: usize,
+    pub masks: Vec<u32>,
+}
+
+/// A row that the mover has to say something about.
+#[derive(Clone, Copy, Drop)]
+pub struct Place {
+    /// Which request it is.
+    pub path: usize,
+    /// Which of its rows.
+    pub row: usize,
+    pub what: Weighing,
+}
+
+/// What goes into one order.
+#[derive(Drop)]
+pub struct Asks {
+    pub places: Vec<Place>,
+    /// The masks of these rows, one after the other. None if all tokens may come.
+    pub masks: Vec<u32>,
+    /// Whether the rows are weighed. Otherwise they draw again.
+    pub weighs: bool,
+}
+
+#[derive(Drop)]
+pub struct Check {
+    pub paths: Vec<Path>,
+    pub asks: Asks,
+}
+
+#[derive(Drop)]
+pub enum Step {
+    /// The mover gets this order next.
+    Open(Check),
+    /// Each row that counts has its token.
+    Settled(Vec<Path>),
+}
+
+/// Whether a filter goes with this temperature. Without noise there is nothing to choose among.
+#[total]
+pub fn filter_fits(filter: &Option<Filter>, temperature: u32) -> bool
+    ensures { result ≡ filter_fits filter.now temperature }
+{
+    match filter {
+        None => true,
+        Some(filter) => 0 < temperature && filter.top_p <= 1_065_353_216 && filter.min_p <= 1_065_353_216,
+    }
+}
+
+/// How many rows count.
+#[total]
+fn reach(drafts: &[u32], tokens: &[Option<u32>]) -> usize
+    ensures { result ≡ reach drafts.now tokens.now }
+    ensures few { result ≤ length tokens.now }
+{
+    let [first, later @ ..] = tokens else { return 0 };
+    let Some(token) = first else { return 0 };
+    let [draft, rest @ ..] = drafts else { return 1 };
+    if token == draft { reach(rest, later) + 1 } else { 1 }
+}
+
+/// The words of the masks from this place on.
+#[total]
+fn masks_from(masks: &[u32], at: usize) -> &[u32]
+    requires { at * 4040 ≤ length masks.now }
+    ensures { result.now ≡ drop (at * 4040) masks.now }
+{
+    masks.split_at(at * WORDS).1
+}
+
+/// Whether the mask at this place has the token.
+#[total]
+fn lets(masks: &[u32], at: usize, token: u32) -> bool
+    requires { (length masks.now ≡ 0) ⊎ ((at + 1) * 4040 ≤ length masks.now) }
+    ensures { result ≡ lets masks.now at token }
+{
+    if masks.len() == 0 {
+        return true;
+    }
+    allows(masks_from(masks, at).split_at(WORDS).0, token as usize)
+}
+
+impl Path {
+    /// How many of its rows count.
+    #[total]
+    fn reach(&self) -> usize
+        ensures { result ≡ reach_of self.now }
+        ensures few { result ≤ length self.now.tokens }
+    {
+        reach(self.drafts.as_slice(), self.tokens.as_slice())
+    }
+
+    /// What it asks for next. With a filter that is each row that counts. Without one it is the first row whose token the
+    /// grammar refuses.
+    #[total]
+    fn wants(&self, forms: &mut Forms) -> Wants
+        ensures { Wants_well (allowed forms.old) self.now result }
+        ensures same { Same_forms forms.old forms.new }
+    {
+        let (first, reach) = (self.done, self.reach());
+        if first >= reach {
+            return Wants { first, count: 0, masks: Vec::new() };
+        }
+        let masks = forms.limits(self.id, self.drafts.as_slice().split_at(reach - 1).0);
+        let is_weighed = self.filter.is_some();
+        let Some(masks) = masks else {
+            return Wants { first, count: if is_weighed { reach - first } else { 0 }, masks: Vec::new() };
+        };
+        if is_weighed {
+            let mut own = Vec::new();
+            own.extend_from_copies(masks_from(masks.as_slice(), first));
+            return Wants { first, count: reach - first, masks: own };
+        }
+        let mut row = first;
+        while row < reach {
+            if let Some(token) = self.tokens[row] && !lets(masks.as_slice(), row, token) {
+                let mut own = Vec::new();
+                own.extend_from_copies(masks_from(masks.as_slice(), row).split_at(WORDS).0);
+                return Wants { first: row, count: 1, masks: own };
+            }
+            row += 1;
+        }
+        Wants { first, count: 0, masks: Vec::new() }
+    }
+
+    /// One of its rows, as an order has it.
+    #[total]
+    fn row_of(&self, row: usize) -> Weighing
+        requires inside { row < length self.now.tokens }
+        ensures { result ≡ row_of self.now row }
+    {
+        let place = match self.row {
+            None => None,
+            Some(first) => Some(first + row as u32),
+        };
+        let again = Again { row: place, slot: self.slot, position: self.position + row as u32, sample: self.sample };
+        let filter = match self.filter {
+            None => Filter { top_p: 1_065_353_216, top_k: 0, min_p: 0 },
+            Some(filter) => filter,
+        };
+        Weighing { again, own: self.tokens[row], filter }
+    }
+
+    /// So many of its rows, from this one on.
+    #[total]
+    fn places(&self, at: usize, first: usize, count: usize, into: &mut Vec<Place>)
+        requires { first + count ≤ length self.now.tokens }
+        ensures { into.new ≡ into.old ++ places_of at self.now first count }
+    {
+        if count > 0 {
+            into.push(Place { path: at, row: first, what: self.row_of(first) });
+            self.places(at, first + 1, count - 1, into);
+        }
+    }
+
+    /// The row has its last token, if it is the next one and counts.
+    #[total]
+    fn settle(&mut self, row: usize, token: Option<u32>)
+        requires word { (it : _) → token ≡ Some it → it < 129280 }
+        ensures { self.new ≡ settled row token self.old }
+    {
+        if row == self.done && row < self.reach() {
+            self.tokens[row] = token;
+            self.done = row + 1;
+        }
+    }
+}
+
+impl Asks {
+    #[total]
+    fn new() -> Asks
+        ensures { result ≡ record { places = []; masks = []; weighs = false; } }
+    {
+        Asks { places: Vec::new(), masks: Vec::new(), weighs: false }
+    }
+
+    /// Adds what the request at this place asks for, if it goes into the same order: all rows of one order are weighed or
+    /// none is, and all have masks or none has. What doesn't go in is asked for in a later round.
+    #[total]
+    fn add(&mut self, paths: &mut Vec<Path>, at: usize, forms: &mut Forms)
+        requires there { at < length paths.old }
+        requires so_far { Asks_well (allowed forms.old) paths.old at self.old }
+        ensures { Asks_well (allowed forms.old) paths.new (at + 1) self.new }
+        ensures same { Same_forms forms.old forms.new }
+        ensures moved { Moved (allowed forms.old) paths.old paths.new }
+    {
+        let path = &mut paths[at];
+        let wants = path.wants(forms);
+        let weighs = path.filter.is_some();
+        let held = self.places.len();
+        let alike = held == 0 || (self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 0));
+        if wants.count == 0 || held >= MOST_AGAIN || !alike {
+            return;
+        }
+        self.weighs = weighs;
+        path.done = wants.first;
+        let count = if wants.count < MOST_AGAIN - held { wants.count } else { MOST_AGAIN - held };
+        path.places(at, wants.first, count, &mut self.places);
+        let words = if wants.masks.len() == 0 { 0 } else { count * WORDS };
+        self.masks.extend_from_copies(wants.masks.as_slice().split_at(words).0);
+    }
+
+    /// Whether the answer is one to this order.
+    #[total]
+    fn suits(&self, answer: &Answer) -> bool
+        ensures yes { result ≡ true → Suits self.now answer.now }
+        ensures no { Suits self.now answer.now → result ≡ true }
+    {
+        match answer {
+            Answer::Tokens { tokens } => !self.weighs && tokens.len() == self.places.len(),
+            Answer::Weighed { rows } => self.weighs && rows.len() == self.places.len(),
+            _ => false,
+        }
+    }
+
+    /// The token that the answer gives to the row at this place. One that its mask doesn't have is a fault.
+    #[total]
+    fn given(&self, answer: &Answer, at: usize) -> Option<u32>
+        requires there { at < length self.now.places }
+        requires masks { So_many (length self.now.places) self.now.masks }
+        requires suits { Suits self.now answer.now }
+        requires words { in_vocabulary answer.now ≡ true }
+        requires own {
+            (place : _) → get_elem? self.now.places at ≡ Some place → (token : _) → place.what.own ≡ Some token → token < 129280
+        }
+        ensures { result ≡ final self.now.masks at (token_at (given_by self.now.places answer.now) at) }
+        ensures word { (token : _) → result ≡ Some token → token < 129280 }
+    {
+        let token = match answer {
+            Answer::Tokens { tokens } => tokens[at],
+            Answer::Weighed { rows } => {
+                let asked = self.places[at].what;
+                pick(asked.filter.top_p, asked.own, rows[at])
+            }
+            _ => None,
+        };
+        if let Some(it) = token && lets(self.masks.as_slice(), at, it) { Some(it) } else { None }
+    }
+}
+
+/// What the mover has to say next for these requests, or that nothing more is to be asked.
+#[total]
+pub fn check(paths: Vec<Path>, forms: &mut Forms) -> Step
+    requires fine { All_fine (allowed forms.old) paths }
+    ensures { Step_fine (allowed forms.old) result }
+    ensures same { Same_forms forms.old forms.new }
+    ensures moved { Moved (allowed forms.old) paths (paths_in result) }
+{
+    let mut paths = paths;
+    let (mut asks, mut at) = (Asks::new(), 0);
+    while at < paths.len() {
+        asks.add(&mut paths, at, forms);
+        at += 1;
+    }
+    if asks.places.len() == 0 { Step::Settled(paths) } else { Step::Open(Check { paths, asks }) }
+}
+
+/// The rows from this place on, as they are asked for.
+#[total]
+fn weighings(places: &[Place], into: &mut Vec<Weighing>)
+    ensures { into.new ≡ into.old ++ all_rows places.now }
+{
+    if let [place, rest @ ..] = places {
+        into.push(place.what);
+        weighings(rest, into);
+    }
+}
+
+/// The same for rows that draw again.
+#[total]
+fn agains(places: &[Place], into: &mut Vec<Again>)
+    ensures { into.new ≡ into.old ++ all_again places.now }
+{
+    if let [place, rest @ ..] = places {
+        into.push(place.what.again);
+        agains(rest, into);
+    }
+}
+
+impl Check {
+    /// What the mover gets next.
+    #[total]
+    pub fn order(&self) -> Order
+        ensures { result ≡ order_of self.now }
+    {
+        let mut masks = Vec::new();
+        masks.extend_from_copies(self.asks.masks.as_slice());
+        if self.asks.weighs {
+            let mut rows = Vec::new();
+            weighings(self.asks.places.as_slice(), &mut rows);
+            Order::Weigh { rows, masks }
+        } else {
+            let mut rows = Vec::new();
+            agains(self.asks.places.as_slice(), &mut rows);
+            Order::Redraw { rows, masks }
+        }
+    }
+
+    /// What there is to do after the answer. None if it isn't an answer to this order.
+    ///
+    /// Whatever the mover says, no token is left that a grammar refuses, and at least one row more is settled. If it gives each
+    /// row the token that the row should have, each row that is settled has it.
+    #[total]
+    pub fn heard(self, answer: &Answer, forms: &mut Forms) -> Option<Step>
+        requires good { Good_check (allowed forms.old) self }
+        requires words { in_vocabulary answer.now ≡ true }
+        ensures takes { Suits self.asks answer.now → result ≢ None }
+        ensures same { Same_forms forms.old forms.new }
+        ensures { (step : _) → result ≡ Some step → Goes_on (allowed forms.old) self answer.now step }
+    {
+        let Check { paths, asks } = self;
+        if !asks.suits(answer) {
+            return None;
+        }
+        let mut paths = paths;
+        let mut at = 0;
+        while at < asks.places.len() {
+            let place = asks.places[at];
+            let token = asks.given(answer, at);
+            let path = &mut paths[place.path];
+            path.settle(place.row, token);
+            at += 1;
+        }
+        Some(check(paths, forms))
+    }
+}

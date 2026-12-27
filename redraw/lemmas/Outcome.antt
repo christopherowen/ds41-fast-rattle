@@ -1,0 +1,108 @@
+-- What others need of a check. Its order is one that the mover takes (`check-made`), and what the grammars of other requests
+-- do changes nothing (`check-with`). In the end start at `Finished`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use Made, again_fits, each_fits, few_again, masks_fit, plain_fits, weighing_fits
+from Rattle.orders.types use Again, Order, Weighing
+from Rattle.redraw.specs use
+    All_fine, Asks_well, Each, Fine, Finished, Good_check, Lets, Mask_for, May, Place_well, Rests, all_again, all_rows, lets,
+    order_of, reach_of, token_at
+from Rattle.redraw.types use Check, Path, Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Its order
+
+again-count : (places : List Place) → length (all_again places) ≡ length places
+again-count [] = refl
+again-count (_ ∷ rest) = ap suc (again-count rest)
+
+rows-count : (places : List Place) → length (all_rows places) ≡ length places
+rows-count [] = refl
+rows-count (_ ∷ rest) = ap suc (rows-count rest)
+
+again-fits : (places : List Place) → ((at : ℕ) (place : Place) → get_elem? places at ≡ Some place → again_fits place.what.again ≡ true)
+    → each_fits again_fits (all_again places) ≡ true
+again-fits [] _ = refl
+again-fits (one ∷ rest) fit =
+    let first = fit 0 one refl in
+    let later = again-fits rest (λ at place there. fit (suc at) place there) in
+    grind only (first, later)
+
+rows-fit : (places : List Place) → ((at : ℕ) (place : Place) → get_elem? places at ≡ Some place → weighing_fits place.what ≡ true)
+    → each_fits weighing_fits (all_rows places) ≡ true
+rows-fit [] _ = refl
+rows-fit (one ∷ rest) fit =
+    let first = fit 0 one refl in
+    let later = rows-fit rest (λ at place there. fit (suc at) place there) in
+    grind only (first, later)
+
+some-there : (places : List Place) → places ≢ [] → 0 < length places
+some-there [] never = absurd (never refl)
+some-there (_ ∷ _) _ = omega
+
+pub check-made : {may : May} (check : Check) → Good_check may check → Made (order_of check)
+check-made check good = by (check.asks.weighs) refl
+  where
+    places : List Place
+    places = check.asks.places
+    by : (weighs : Bool) → check.asks.weighs ≡ weighs → Made (order_of check)
+    by true is =
+        subst Made (sym (ap (λ weighs. cond weighs (Order.Weigh (all_rows places) check.asks.masks) (Order.Redraw (all_again places) check.asks.masks)) is))
+          (let fit = rows-fit places (λ at place there. (good.asks.places at place there).1.weighed is) in
+            let some = some-there places good.some_rows in
+            grind only (fit, some, rows-count places, good.asks.few, good.asks.many))
+    by false is =
+        subst Made (sym (ap (λ weighs. cond weighs (Order.Weigh (all_rows places) check.asks.masks) (Order.Redraw (all_again places) check.asks.masks)) is))
+          (let fit = again-fits places (λ at place there. (good.asks.places at place there).1.fits) in
+            let some = some-there places good.some_rows in
+            grind only (fit, some, again-count places, good.asks.few, good.asks.masked is))
+
+-- ## Other grammars change
+
+-- For these requests the same may come as before.
+abbrev pub Same_may : (old new : May) → List Path → Type 0
+Same_may old new paths = (at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → new path.id ≡ old path.id
+
+mod _ {old new : May} (path : Path) (same : new path.id ≡ old path.id) where
+  lets-with : (row : ℕ) (token : Option ℕ) → Lets old path row token → Lets new path row token
+  lets-with _ None _ = tt
+  lets-with row (Some token) may = ap (λ may. may (take row path.drafts) token) same ∙ may
+
+  fine-with : Fine old path → Fine new path
+  fine-with fine row settled = lets-with row (token_at path.tokens row) (fine row settled)
+
+  rests-with : Rests old path → Rests new path
+  rests-with rests row since counts =
+      let (none, may) = rests row since counts in (none, lets-with row (token_at path.tokens row) may)
+
+  pub finished-with : Finished old path → Finished new path
+  finished-with done = record {
+    lets_through = λ row counts. lets-with row (token_at path.tokens row) (done.lets_through row counts); weighed = done.weighed;
+  }
+
+place-with : {old new : May} {paths : List Path} {weighs : Bool} {masks : List ℕ} {at : ℕ} {place : Place} → Same_may old new paths
+    → Place_well old paths weighs masks at place → Place_well new paths weighs masks at place
+place-with {old = old} {new = new} {place = place} same well = record {
+  path = well.path; found = well.found; from_ = well.from_; counts = well.counts; what = well.what; filter = well.filter;
+  mask = λ token. well.mask token
+    ∙ sym (ap (λ (may : List ℕ → ℕ → Bool). may (take place.row well.path.drafts) token) (same place.path well.path well.found));
+  fits = well.fits; weighed = well.weighed; word = well.word;
+}
+
+pub check-with : {old new : May} (check : Check) → Same_may old new check.paths → Good_check old check → Good_check new check
+check-with {old} {new} check same good = record {
+  some_rows = good.some_rows;
+  fine = λ at path there. fine-with {old = old} {new = new} path (same at path there) (good.fine at path there);
+  asks = record {
+    few = good.asks.few; many = good.asks.many; masked = good.asks.masked;
+    places = λ at place there. let (early, well) = good.asks.places at place there in (early, place-with {old = old} {new = new} same well);
+    first = good.asks.first;
+    rests = λ none at path early there. rests-with {old = old} {new = new} path (same at path there) (good.asks.rests none at path early there);
+  };
+}
