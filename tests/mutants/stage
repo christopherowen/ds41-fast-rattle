@@ -389,12 +389,6 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 =>
         if !self.asked_well(asked, work) && !fork_takes
 ----
-        if !half_takes(&self.half, asked, work) {
-            return None;
-        }
-        let has_all
+half_takes(&self.half, asked, work) && self.prompts_go_on(
 =>
-        if !self.asked_well(asked, work) {
-            return None;
-        }
-        let has_all
+half_takes(&self.half, asked, work) || self.prompts_go_on(

@@ -104,7 +104,7 @@ mod _ {pasts : Pasts} {turn : Running} {flight : Flight} {shapes : List Shape} {
         (flies-run begins.planned flies flight.at {forward = forward} found)
 
   -- One that waits isn't in it.
-  beside : Apart_from (half_beside pasts turn) rows
+  pub beside : Apart_from (half_beside pasts turn) rows
   beside at one is =
       let (place, part, there, slot) = slots at one is in
       not-half pasts (engine_in turn) turn.step.begun turn.layer one.slot

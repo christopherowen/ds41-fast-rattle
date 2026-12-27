@@ -244,11 +244,9 @@ impl Stage {
         requires masks { all_below (heads_of work.now) self.masked ≡ true }
         requires copies { copies_there self work.now.copies ≡ true }
         requires enough { prompts_go_on self (eqb work.now.kind 2) asked.now work.now.parts ≡ true }
+        requires half { half_takes self.half asked.now work.now ≡ true }
         ensures { result ≡ run asked.now work.now self }
     {
-        if !half_takes(&self.half, asked, work) {
-            return None;
-        }
         let has_all = self.has_all(slots);
         self.run_on(asked, work, has_all)
     }

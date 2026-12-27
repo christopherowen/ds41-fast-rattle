@@ -5,6 +5,7 @@ from Rattle.begin.specs use past_at, widened
 from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Past, Pasts
 from Rattle.cut.types use Chunk
+from Rattle.drive.specs.Few use writes
 from Rattle.drive.types use books-Settings as Settings
 from Rattle.lead.specs use nobody
 from Rattle.pool.specs.Slots use pages
@@ -19,6 +20,7 @@ from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
 from native.List use get_elem?, get_or, length
+from std.Bool use true
 from std.List use List
 from std.Logic use ◌≢◌
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
@@ -92,6 +94,11 @@ abbrev pub Ends_alone : Running → Type 0
 Ends_alone run =
     (chunk : Chunk) (from_ : ℕ) → run.kind ≡ Kind.End chunk from_
     → (run.step.begun ≡ None) × ((at : ℕ) (one : Part) → get_elem? run.step.pass.parts at ≡ Some one → get_elem? run.step.pass.parts 0 ≡ Some one)
+
+-- While a chunk waits, only requests that make tokens run beside it.
+abbrev pub Beside_writes : Running → Type 0
+Beside_writes run =
+    run.step.begun ≢ None → (at : ℕ) (part : Part) → get_elem? run.step.pass.parts at ≡ Some part → writes run.step.pass.engine part ≡ true
 
 -- No part has more rows than this: a whole chunk, or what some short ones may have together.
 abbrev pub widest : Rules → ℕ

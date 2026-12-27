@@ -313,6 +313,16 @@ idle-get [] (suc count) (suc slot) = idle-get [] count slot
 idle-get (_ ∷ _) _ zero = refl
 idle-get (_ ∷ rest) count (suc slot) = idle-get rest count slot
 
+-- What a pass runs of a slot that doesn't end the chunk: what was wanted, or nothing.
+pub without-chunk : (begun : Option Begun) (wants : List Want) (slot : ℕ)
+    → (get_or (wants_with begun false wants) slot nothing_wanted ≡ get_or wants slot nothing_wanted)
+      ⊎ ((get_or (wants_with begun false wants) slot nothing_wanted).rows ≡ 0)
+without-chunk None _ _ = inl refl
+without-chunk (Some one) wants slot = elim (set-get (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (chunk 0)) [
+    | inl same ↦ inl (same ∙ idle-get wants (one.slot + 1 - length wants) slot)
+    | inr (_, is) ↦ inr (ap (λ (want : Want). want.rows) is)
+  ]
+
 -- What a pass runs of a slot: what was wanted, or the chunk that is under way, or nothing.
 pub with-get : (begun : Option Begun) (ends : Bool) (wants : List Want) (slot : ℕ)
     → (get_or (wants_with begun ends wants) slot nothing_wanted ≡ get_or wants slot nothing_wanted)
@@ -323,9 +333,9 @@ with-get (Some one) true wants slot = elim (set-get (wants ++ idle (one.slot + 1
     | inl same ↦ inl (same ∙ idle-get wants (one.slot + 1 - length wants) slot)
     | inr (at, is) ↦ inr (inr (one, refl, at, is))
   ]
-with-get (Some one) false wants slot = elim (set-get (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (chunk 0)) [
-    | inl same ↦ inl (same ∙ idle-get wants (one.slot + 1 - length wants) slot)
-    | inr (_, is) ↦ inr (inl (ap (λ (want : Want). want.rows) is))
+with-get (Some one) false wants slot = elim (without-chunk (Some one) wants slot) [
+    | inl same ↦ inl same
+    | inr none ↦ inr (inl none)
   ]
 
 up-more : (first : ℕ) {one other : ℕ} → one ≤ other → up_to first one ≤ up_to first other

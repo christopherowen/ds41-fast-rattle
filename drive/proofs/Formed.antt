@@ -12,14 +12,19 @@ from Rattle.drive.crate.proofs.Below use masks-below
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Covered use copies-fit, covers, has-too
 from Rattle.drive.crate.proofs.Enough use all-go-on, enough, turn-goes-on
+from Rattle.drive.crate.proofs.Halfway use at-rest
+from Rattle.drive.crate.proofs.Halves use nothing-waits
 from Rattle.drive.crate.proofs.Layers use widened-slot
 from Rattle.drive.crate.proofs.Midway use alone
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-least, widened-most
-from Rattle.drive.crate.proofs.Sent use asked-prompt, either
+from Rattle.drive.crate.proofs.Resumes use from_for, takes-up, turn-takes
+from Rattle.drive.crate.proofs.Sent use asked-prompt, either, shape-at
+from Rattle.drive.crate.proofs.Stays use says-prompt
 from Rattle.drive.specs use Asks, asked_at
+from Rattle.drive.specs.Halves use stopped_at
 from Rattle.drive.specs.Limits use limited_in, limited_rows
 from Rattle.drive.specs.Memory use Covers
-from Rattle.drive.specs.Sent use Shaped
+from Rattle.drive.specs.Sent use Shaped, ends
 from Rattle.drive.specs.Sizes use Takes_all, widest
 from Rattle.drive.types use books-Settings as Settings, request-Line as Line
 from Rattle.forwards.specs use nothing
@@ -32,7 +37,7 @@ from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use backing_of, held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Work
-from Rattle.stage.specs use all_below, copies_there, goes_well, heads_of, prompts_go_on
+from Rattle.stage.specs use all_below, copies_there, goes_well, half_takes, heads_of, prompts_go_on
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use chunk, part_from
 from Rattle.weave.types use Begun
@@ -42,6 +47,7 @@ from native.List use get_or, length, take
 from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
+from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The widest pass is one that the mover takes.
@@ -98,9 +104,9 @@ fly-pass-requires-clause-well it _ asked asks =
         books.others.copies from_ asked stage refl early reads_all asks) asked asks
 
 pub try_out-pass-requires-clause-well : goal.try_out-pass-requires-clause-well-goal
-try_out-pass-requires-clause-well it none =
+try_out-pass-requires-clause-well it none_there =
     let (_, tries) = it.requires.steps in
-    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none))
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
 -- ## Some layers of a chunk
 
@@ -213,9 +219,9 @@ fly-pass-requires-clause-enough it _ asked asks =
       (λ asked asks. turn-goes-on {𝓁} ran masks {forward = forward.now} place size writing books.lines asked asks) asked asks
 
 pub try_out-pass-requires-clause-enough : goal.try_out-pass-requires-clause-enough-goal
-try_out-pass-requires-clause-enough it none =
+try_out-pass-requires-clause-enough it none_there =
     let (_, tries) = it.requires.steps in
-    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none))
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
 pub slice-pass-requires-clause-enough : goal.slice-pass-requires-clause-enough-goal
 slice-pass-requires-clause-enough it _ asked asks =
@@ -259,6 +265,94 @@ slice-pass-requires-clause-enough it _ asked asks =
         subst (λ at. asked_at engine books.lines kind [ row ] at ≡ Some one
             → goes_well stage (eqb kind 2) one (rows_of engine (get_or [ row ] at nobody)) ≡ true) first (here one)))
       asked asks
+
+-- ## The chunk that has stopped
+
+-- A pass takes it up where it is, or lets it wait.
+abbrev Takes_half : List Line → List Copied → Span → Stage → Engine → List Part → (which : List ℕ) → Type 0
+Takes_half lines copies span stage engine rows which = (asked : List Asked) → Asks engine lines span.kind rows which asked
+    → half_takes stage.half asked (work_of copies engine span (picked rows which)) ≡ true
+
+half-as : (lines : List Line) (copies : List Copied) (span : Span) (stage : Stage) {engine engine' : Engine} {rows rows' : List Part}
+    {which which' : List ℕ} → engine' ≡ engine → rows' ≡ rows → which' ≡ which → Takes_half lines copies span stage engine rows which
+    → Takes_half lines copies span stage engine' rows' which'
+half-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three takes =
+    subst (λ engine. Takes_half lines copies span stage engine rows' which') (sym one)
+      (subst (λ rows. Takes_half lines copies span stage engine rows which') (sym two)
+        (subst (Takes_half lines copies span stage engine rows) (sym three) takes))
+
+pub fly-pass-requires-clause-half : goal.fly-pass-requires-clause-half-goal
+fly-pass-requires-clause-half it _ asked asks =
+    let (empty, (_, ran, _)) = it.requires.steps in
+    let run = it.args.run in
+    let flight = it.args.flight in
+    let stage = it.args.stage in
+    let books = it.if-len-eq0.books in
+    let forward = it.unwrap-forward.result in
+    let engine_is = it.engine-2.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    let span : Span = record { kind = forward.now.kind; from = it.match-kind.from; to = 40 } in
+    let from_ : it.match-kind.from ≡ from_for {𝓁} run.kind = elim it.match-kind.branch [
+        | inl way ↦ way.from-is ∙ sym (ap (from_for {𝓁}) (sym it.kind.ensures.value ∙ way.in-End.is))
+        | inr way ↦ elim way.in_default.is [
+              | inl others ↦ way.from-is ∙ sym (ap (from_for {𝓁}) (sym it.kind.ensures.value ∙ others.is))
+              | inr all ↦ way.from-is ∙ sym (ap (from_for {𝓁}) (sym it.kind.ensures.value ∙ all.is))
+            ]
+      ] in
+    let has = nothing-waits {stage = stage} (at-rest {stage = stage} {held = none} refl empty it.requires.halves) in
+    half-as books.lines books.others.copies span stage engine_is it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (λ asked asks. turn-takes {𝓁} {pasts = it.args.books.pasts} {turn = run} {flight = flight} {forward = forward.now} {stage = stage}
+        ran.begins ran.flies.1 ran.rows size place books.lines books.others.copies span asked refl from_ asks has) asked asks
+
+pub try_out-pass-requires-clause-half : goal.try_out-pass-requires-clause-half-goal
+try_out-pass-requires-clause-half it none_there =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+
+pub slice-pass-requires-clause-half : goal.slice-pass-requires-clause-half-goal
+slice-pass-requires-clause-half it _ asked asks =
+    let (empty, settled) = it.requires.steps in
+    let (_, _, matches) = settled-now settled in
+    let books = it.args.books in
+    let stage = it.args.stage in
+    let engine = it.args.stepper.inner.engine in
+    let part = it.unwrap.result in
+    let part_is : part_from it.args.stepper.inner.begun engine ≡ Some part = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let (_, _, (job, is_job, _)) = matches.narrow part part_is in
+    let past = past_at part.slot books.pasts in
+    let text = text_of part.slot engine in
+    let row = widened past text part in
+    let made : it.rows-rows.result ≡ [ row ] =
+      it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+        ∙ ap (all_widened books.pasts engine)
+          (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+    let its_job : job_of row.slot engine ≡ Some job = ap (λ slot. job_of slot engine) (widened-slot past text part) ∙ is_job in
+    let size : length engine.jobs ≡ engine.memory.count =
+      subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-3.ensures.value it.engine-3.range-invariant.sane.size.1 in
+    let shapes = it.shapes_of-shapes.result in
+    let shaped : Shaped engine [ row ] shapes =
+      subst (λ rows. Shaped engine rows shapes) (it.as_slice-2.ensures.value ∙ made)
+        (subst (λ engine. Shaped engine it.as_slice-2.result.now shapes) it.engine-2.ensures.value it.shapes_of-shapes.ensures.shaped) in
+    let ends_is : it.element-value.value.ends ≡ ends engine row =
+      ap (λ (shape : Shape). shape.ends) {x = it.element-value.value} {y = get_or shapes 0 nothing}
+          (grind only (it.element-value.is, it.deref.ensures.value))
+        ∙ (shape-at {𝓁} engine [ row ] shapes 0 shaped omega).1 in
+    let kind_is : it.if-ends.kind ≡ cond (ends engine row) 1 0 = elim it.if-ends.branch [
+        | inl way ↦ way.kind-is ∙ sym (ap (λ test. cond test 1 0) (sym ends_is ∙ way.if-ends.is))
+        | inr way ↦ way.kind-is ∙ sym (ap (λ test. cond test 1 0) (sym ends_is ∙ way.if-ends.is))
+      ] in
+    let small_kind : it.if-ends.kind ≤ 1 = elim it.if-ends.branch [
+        | inl way ↦ omega only way.kind-is
+        | inr way ↦ omega only way.kind-is
+      ] in
+    let span : Span = record { kind = it.if-ends.kind; from = it.args.piece.from; to = it.args.piece.to } in
+    let has = nothing-waits {stage = stage} (at-rest {stage = stage} {held = none} refl empty it.requires.halves) in
+    half-as books.lines books.others.copies span stage {which = [ 0 ]} {which' = [ 0 ]} it.engine-3.ensures.value (it.as_slice-3.ensures.value ∙ made) refl
+      (λ asked asks. ap (λ half. half_takes half asked (work_of books.others.copies engine span [ row ]))
+          (has ∙ ap (λ part. stopped_at books.pasts engine part it.args.piece.from) part_is)
+        ∙ takes-up {𝓁} {pasts = books.pasts} {engine = engine} {part = part} it.args.piece.from row asked (work_of books.others.copies engine span [ row ])
+          refl refl refl kind_is (says-prompt {𝓁} engine books.lines it.if-ends.kind row asked its_job size small_kind asks)) asked asks
 
 -- ## Branches
 

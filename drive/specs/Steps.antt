@@ -2,7 +2,7 @@
 -- gone out, and what waits leads from there to a mover that fits the records. Start at `Steps`.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
-from Rattle.begin.specs use Fits
+from Rattle.begin.specs use Fits, all_widened
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Runs use All_idle, Not_in, Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
@@ -13,7 +13,7 @@ from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Flies, Runs_of
-from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Ends_alone, Ends_read, Narrow, Waits_out, widest
+from Rattle.drive.specs.Sizes use Beside_writes, Chunk_fits, Each_fits, Ends_alone, Ends_read, Narrow, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -50,6 +50,7 @@ pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 wh
   pub small : Narrow (widest pasts.rules) pasts (engine_in run) (parts_in run)
   pub ends : Ends_read run
   pub alone : Ends_alone run
+  pub beside : Beside_writes run
 
 pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
   pub planned : Planned (engine_in run) (parts_in run)
@@ -65,6 +66,7 @@ pub record Ran_to (pasts : Pasts) (run : Running) (flight : Flight) (done : List
   pub agrees : Agrees first start
   pub begins : Begins_turn pasts run first
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub rows : flight.parts ≡ all_widened pasts (engine_in run) (parts_in run)
   pub small : Each_fits (widest pasts.rules) flight.parts
   pub flown : Runs_of (engine_in run) flight.parts done runs
   pub taken : Takes_runs runs start stage

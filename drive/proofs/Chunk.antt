@@ -7,12 +7,14 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 from Rattle.begin.specs use Fits, Placed, firsts_of, has_job, is_kept, past_at
 from Rattle.begin.specs.Lemmas.Lists use both, not-none, same-some
 from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.specs.Runs use prompt_in
 from Rattle.begin.types use Past, Pasts
 from Rattle.cut.specs use cut, holds, may_stop
 from Rattle.cut.types use Chunk as CutChunk, Pacer
 from Rattle.drive.crate.proofs.Counting use each-one
-from Rattle.drive.crate.proofs.Narrow use firsts-at, part-is, part-long, slices-most, up-most, want-few, with-get
-from Rattle.drive.specs.Sizes use Chunk_fits, Ends_read, Reads, rows_again
+from Rattle.drive.crate.proofs.Narrow use firsts-at, part-is, part-long, slices-most, up-most, want-few, with-get, without-chunk
+from Rattle.drive.specs.Few use prompt_at, writes
+from Rattle.drive.specs.Sizes use Beside_writes, Chunk_fits, Ends_read, Reads, rows_again
 from Rattle.order.types use Order, Shape
 from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Job, Part, Want
@@ -24,7 +26,7 @@ from Rattle.turn.types use Waits
 from Rattle.weave.specs use begun_part, chunk, part_from, wants_with
 from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option, Some, cond
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, []
@@ -289,3 +291,45 @@ ends-read {self = self} {asked_ = asked_} {wants = wants} {pasts = pasts} {run =
     let (_, many, reads) = subst (λ (inner : Loop). Chunk_fits pasts inner.begun inner.engine) (sym same.inner) old part
           (end-part all (there this.inner.begun refl) at part (ap (λ (run : Running). get_elem? run.step.pass.parts at) (sym run_is) ∙ found)) in
     (many, subst (λ engine. Reads engine part) (sym engine_is) reads)
+
+-- ## Beside a chunk that waits
+
+-- What a turn wants for the others is nothing for those that still read.
+lets-write : (engine : Engine) (drafts : List ℕ) (slot : ℕ) (part : Part) (want : Want)
+    → want ≡ want_for [] 0 drafts true (held_by slot engine) (job_of slot engine) → slot < engine.memory.count
+    → part_of want slot engine ≡ Some part → writes engine part ≡ true
+lets-write engine drafts slot part want wants inside made =
+    let (job, has, same, from_, _) = part-is engine want slot part made in
+    on job has same from_ (ltb (held_by slot engine) job.prompt) refl
+  where
+    on : (job : Job) → job_of slot engine ≡ Some job → part.slot ≡ slot → part.from ≡ held_by slot engine
+        → (test : Bool) → ltb (held_by slot engine) job.prompt ≡ test → writes engine part ≡ true
+    on job has _ _ true reads =
+        let none : want.rows ≡ 0 =
+          ap (λ (want : Want). want.rows) (wants ∙ ap (want_for [] 0 drafts true (held_by slot engine)) has)
+            ∙ ap (λ test. (cond {A = Want} test (record { rows = 0; drafts = [] }) (record { rows = job.end; drafts = drafts })).rows) reads in
+        absurd (nothing-of engine want slot none made)
+    on job has same from_ false reads =
+        let there : ltb slot engine.memory.count ≡ true = grind only inside in
+        let prompt : prompt_at engine slot ≡ job.prompt = ap (λ test. cond test (prompt_in (job_of slot engine)) 0) there ∙ ap prompt_in has in
+        let read : job.prompt ≤ held_by slot engine = grind only reads in
+        let late : prompt_at engine slot ≤ part.from = omega only (prompt, from_, read) in
+        ap (λ slot. leb (prompt_at engine slot) part.from) same ∙ grind only late
+
+pub only-writers : {self : Stepper} {asked_ : Option Asked} {wants : List Want} {after : Waits} {drafts : List (List ℕ)} {times : Times}
+    {run : Running} (choice : Choice) → Does self asked_ wants after drafts times choice (Next.Pass run) → Beside_writes run
+only-writers {drafts = drafts} {run = run} Choice.Others (this, made, is, same, others) = λ _ at part found.
+    let run_is : run ≡ made = grind only is in
+    let engine = this.inner.engine in
+    let engine_is : run.step.pass.engine ≡ engine = ap (λ (run : Running). run.step.pass.engine) run_is ∙ others.passes.engine in
+    let all = wants_with this.inner.begun false others.wants in
+    let (slot, inside, there) = each-one engine all engine.memory.count omega at part
+          (ap (λ parts. get_elem? parts at) (sym (ap (λ (run : Running). run.step.pass.parts) run_is ∙ others.passes.parts)) ∙ found) in
+    subst (λ engine. writes engine part ≡ true) (sym engine_is) (elim (without-chunk this.inner.begun others.wants slot) [
+      | inl want ↦ lets-write engine (get_or drafts slot []) slot part (get_or all slot nothing_wanted) (want ∙ others.each slot inside) inside there
+      | inr zero_rows ↦ absurd (nothing-of engine (get_or all slot nothing_wanted) slot zero_rows there)
+    ])
+only-writers (Choice.Stop _ _) (_, _, never, _, _) = absurd (grind only never)
+only-writers {run = run} Choice.Go (this, made, is, same, all) = λ some_begun.
+    let run_is : run ≡ made = grind only is in
+    absurd (some_begun (ap (λ (run : Running). run.step.begun) run_is ∙ all.passes.begun))

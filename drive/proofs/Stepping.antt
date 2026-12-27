@@ -65,7 +65,7 @@ ran-uses {run = run} {flight = flight} {stage = stage} empty ran =
     record {
       first = ran.first; start = used stage; runs = ran.runs;
       agrees = used-agrees (subst (Agrees ran.first) (sym same) ran.agrees);
-      begins = ran.begins; flies = ran.flies; small = ran.small; flown = ran.flown;
+      begins = ran.begins; flies = ran.flies; rows = ran.rows; small = ran.small; flown = ran.flown;
       taken = subst (λ runs. Takes_runs runs (used stage) (used stage)) (sym no_runs) refl;
     }
 
@@ -190,7 +190,7 @@ pub ran-more : {pasts : Pasts} {run : Running} {flight : Flight} {ran_out stage 
     → Ran_to pasts run flight (take (flight.at + 1) flight.forwards) next
 ran-more {run = run} {flight = flight} ran masks (forward, one, _, _, is, _, sends, runs) = record {
     first = ran.first; start = ran.start; runs = ran.runs ++ [ one ];
-    agrees = ran.agrees; begins = ran.begins; flies = ran.flies; small = ran.small;
+    agrees = ran.agrees; begins = ran.begins; flies = ran.flies; rows = ran.rows; small = ran.small;
     flown = subst (λ done. Runs_of (engine_in run) flight.parts done (ran.runs ++ [ one ]))
       (sym (ap (λ count. take count flight.forwards) (suc-one flight.at) ∙ take-one-more flight.forwards flight.at forward is))
       (runs-more {engine = engine_in run} {rows = flight.parts} (take flight.at flight.forwards) ran.runs ran.flown sends);
@@ -207,7 +207,7 @@ begins-ran {pasts} {run} {flight} {shapes} {world} {stage} start planned inside 
     subst (λ done. Ran_to pasts run flight done stage) (sym (take-none flight.forwards) ∙ ap (λ at. take at flight.forwards) (sym start))
       (record {
         first = world; start = stage; runs = []; agrees = agrees; begins = record { planned = planned; inside = inside; waits = waits; right = right };
-        flies = (shapes, flies); flown = _; taken = refl;
+        flies = (shapes, flies); flown = _; taken = refl; rows = rows;
         small = subst (Each_fits (widest pasts.rules)) (sym rows) (each-fits (widest pasts.rules) pasts (engine_in run) (parts_in run) right.small);
       })
 
@@ -249,6 +249,14 @@ matches-too {pasts} {pasts'} {inner} (fits, clean, rules, slots) world matches =
   narrow = narrow-too {pasts = pasts} {pasts' = pasts'} {begun = inner.begun} {engine = inner.engine} rules slots matches.narrow;
 }
 
+-- The rows of the turn are the same ones.
+all-as-before : {pasts pasts' : Pasts} (engine : Engine) (parts : List Part) → pasts'.slots ≡ pasts.slots
+    → all_widened pasts' engine parts ≡ all_widened pasts engine parts
+all-as-before _ [] _ = refl
+all-as-before {pasts} {pasts'} engine (part ∷ rest) slots =
+    ap (λ slots. widened (get_or slots part.slot nothing_past) (text_of part.slot engine) part ∷ all_widened pasts' engine rest) slots
+      ∙ ap (widened (past_at part.slot pasts) (text_of part.slot engine) part ∷◌) (all-as-before {pasts = pasts} {pasts' = pasts'} engine rest slots)
+
 begins-too : {pasts pasts' : Pasts} {run : Running} {world : World} → Fit_too pasts pasts' → Begins_turn pasts run world
     → Begins_turn pasts' run world
 begins-too {pasts} {pasts'} {run} {world} (fits, _, rules, slots) begins = record {
@@ -257,15 +265,16 @@ begins-too {pasts} {pasts'} {run} {world} (fits, _, rules, slots) begins = recor
     fits = fits (engine_in run) world begins.right.fits; shut = begins.right.shut; short = begins.right.short;
     narrow = narrow-too {pasts = pasts} {pasts' = pasts'} {begun = run.step.begun} {engine = engine_in run} rules slots begins.right.narrow;
     small = small-too {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} {parts = parts_in run} rules slots begins.right.small;
-    ends = begins.right.ends; alone = begins.right.alone;
+    ends = begins.right.ends; alone = begins.right.alone; beside = begins.right.beside;
   };
 }
 
 ran-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {done : List Forward} {stage : Stage} → Fit_too pasts pasts'
     → Ran_to pasts run flight done stage → Ran_to pasts' run flight done stage
-ran-too {pasts} {pasts'} {flight = flight} too ran = record {
+ran-too {pasts} {pasts'} {run} {flight = flight} too ran = record {
   first = ran.first; start = ran.start; runs = ran.runs; agrees = ran.agrees; begins = begins-too too ran.begins;
   flies = ran.flies; flown = ran.flown; taken = ran.taken;
+  rows = ran.rows ∙ sym (all-as-before {pasts = pasts} {pasts' = pasts'} (engine_in run) (parts_in run) too.3);
   small = each-too {pasts = pasts} {pasts' = pasts'} {rows = flight.parts} too ran.small;
 }
 
@@ -339,7 +348,8 @@ pub ran-on : {pasts : Pasts} {run : Running} {flight flight' : Flight} {stage : 
     → Ran_to pasts run flight' (take flight'.at flight'.forwards) stage
 ran-on {pasts} {run} {flight} {flight'} (at, same, same_too) ran = record {
   first = ran.first; start = ran.start; runs = ran.runs; agrees = ran.agrees; begins = ran.begins;
-  flies = (ran.flies.0, flies-on same same_too ran.flies.1); small = subst (Each_fits (widest pasts.rules)) (sym same) ran.small;
+  flies = (ran.flies.0, flies-on same same_too ran.flies.1); rows = same ∙ ran.rows;
+  small = subst (Each_fits (widest pasts.rules)) (sym same) ran.small;
   flown = subst (λ rows. Runs_of (engine_in run) rows (take flight'.at flight'.forwards) ran.runs) (sym same)
       (subst (λ done. Runs_of (engine_in run) flight.parts done ran.runs)
         (ap (λ at. take at flight.forwards) (sym at) ∙ ap (take flight'.at) (sym same_too)) ran.flown);

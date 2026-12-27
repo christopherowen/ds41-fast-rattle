@@ -805,6 +805,10 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
 =>
         Kind::End(_, from) => from + 20,
 ----
+        Kind::End(_, from) => from,
+=>
+        Kind::End(_, _) => 0,
+----
 from: piece.from, to: piece.to };
 =>
 from: piece.from, to: piece.to - 1 };

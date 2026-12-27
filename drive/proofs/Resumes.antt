@@ -1,0 +1,318 @@
+-- A pass takes a chunk that has stopped up where it is, or it lets it wait. Start at `turn-takes` and `slice-takes`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Resumes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Accepted use distinct-at
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Passing use in-turn
+from Rattle.drive.crate.proofs.Rows use fine-at
+from Rattle.drive.crate.proofs.Sent use either, has-front, not-before, shape-at
+from Rattle.drive.crate.proofs.Stays use Apart_from, beside, says-prompt
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Few use prompt_at, writes
+from Rattle.drive.specs.Halves use half_before, half_beside, half_first, stopped_at
+from Rattle.drive.specs.Sent use Flies, ends
+from Rattle.drive.specs.Steps use Begins_turn, engine_in, parts_in
+from Rattle.drive.types use request-Line as Line
+from Rattle.forwards.specs use all_plain, all_write, any_ends, is_fine, is_short, is_single, nothing
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use distinct, has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
+from Rattle.lead.types use Span
+from Rattle.orders.types use Asked
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use goes_on, half_takes, is_in, prompt_of, same_part, same_tables, same_words
+from Rattle.stage.types use Half, Stage
+from Rattle.step.types use Kind, Running
+from Rattle.weave.specs use part_from
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same rows
+
+same : (number : ℕ) → eqb number number ≡ true
+same _ = grind
+
+both : {one other : Bool} → one ≡ true → other ≡ true → (one && other) ≡ true
+both one other = grind only (one, other)
+
+words-same : (words : List ℕ) → same_words words words ≡ true
+words-same [] = refl
+words-same (_ ∷ rest) = let later = words-same rest in grind only later
+
+tables-same : (tables : List (List ℕ)) → same_tables tables tables ≡ true
+tables-same [] = refl
+tables-same (one ∷ rest) = both (words-same one) (tables-same rest)
+
+part-same : (part : Rows) → same_part part part ≡ true
+part-same part =
+    both (same part.slot) (both (same part.from) (both (words-same part.tokens) (both (words-same part.drafts) (tables-same part.tables))))
+
+-- ## The chunk goes on
+
+-- A pass of just the rows that have stopped, from the layer where they did.
+pub takes-up : {pasts : Pasts} {engine : Engine} {part : Part} (from_ : ℕ) (row : Part) (asked : List Asked) (work : Work)
+    → row ≡ widened (past_at part.slot pasts) (text_of part.slot engine) part → work.parts ≡ [ rows_of engine row ] → work.from ≡ from_
+    → work.kind ≡ cond (ends engine row) 1 0 → prompt_of asked ≡ prompt_at engine row.slot
+    → half_takes (stopped_at pasts engine (Some part) from_) asked work ≡ true
+takes-up zero _ _ _ _ _ begins _ _ = grind only begins
+takes-up {pasts} {engine} {part} (suc before) row asked work is parts begins kind prompt =
+    let half : Half = record { part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt_at engine row.slot; layer = suc before; } in
+    let goes : goes_on (rows_of engine row) work.parts ≡ true = ap (goes_on (rows_of engine row)) parts ∙ part-same (rows_of engine row) in
+    let later : eqb work.from 0 ≡ false = grind only begins in
+    let all : (eqb work.from half.layer && (eqb work.kind half.kind && (eqb (prompt_of asked) half.prompt && goes_on half.part work.parts)))
+        ≡ true = both (grind only begins) (both (ap (λ number. eqb number half.kind) kind ∙ same half.kind)
+            (both (ap (λ number. eqb number half.prompt) prompt ∙ same half.prompt) goes)) in
+    subst (λ row. half_takes (some (record { part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt_at engine row.slot; layer = suc before; }))
+        asked work ≡ true) is
+      (ap (λ test. cond test (eqb work.kind 2 && not (is_in half.part.slot work.parts))
+          (eqb work.from half.layer && (eqb work.kind half.kind && (eqb (prompt_of asked) half.prompt && goes_on half.part work.parts)))) later ∙ all)
+
+-- ## It waits
+
+not-in : (half : Half) (rows : List Rows) → Apart_from {𝓁} (some half) rows → is_in half.part.slot rows ≡ false
+not-in _ [] _ = refl
+not-in half (one ∷ rest) each =
+    let first = each zero one refl in
+    let later = not-in half rest (λ at. each (suc at)) in
+    grind only (first, later)
+
+lets-wait : (half : Option Half) (asked : List Asked) (work : Work) → work.from ≡ 0 → Apart_from {𝓁} half work.parts
+    → (half ≢ none → eqb work.kind 2 ≡ true) → half_takes half asked work ≡ true
+lets-wait none _ _ begins _ _ = grind only begins
+lets-wait (some half) _ work begins apart kind =
+    let its_kind = kind (λ never. absurd (grind only never)) in
+    let isnt = not-in half work.parts apart in
+    grind only (begins, its_kind, isnt)
+
+-- ## A turn
+
+-- The layer where its passes begin.
+abbrev pub from_for : Kind → ℕ
+from_for (Kind.End _ from_) = from_
+from_for Kind.Others = 0
+from_for Kind.All = 0
+
+-- How long the prompt of a slot is.
+its-prompt : (engine : Engine) (slot : ℕ) {job : Job} → job_of slot engine ≡ Some job → length engine.jobs ≡ engine.memory.count
+    → prompt_at engine slot ≡ job.prompt
+its-prompt engine slot is_job size =
+    let below = job-below engine.jobs slot is_job in
+    let there : ltb slot engine.memory.count ≡ true = grind only (below, size) in
+    ap (λ test. cond test (prompt_in (job_of slot engine)) 0) there ∙ ap prompt_in is_job
+
+up-to-not : (one other : ℕ) → other < one → leb one other ≡ false
+up-to-not _ _ less = grind only less
+
+-- The first place of a pass.
+first-of : (shapes : List Shape) (forward : Forward) → is_fine shapes forward ≡ true → has (get_or forward.parts 0 0) forward.parts ≡ true
+first-of shapes forward fine = on forward.parts refl
+  where
+    on : (which : List ℕ) → forward.parts ≡ which → has (get_or which 0 0) which ≡ true
+    on [] is = absurd (grind only (fine, ap length is))
+    on (at ∷ _) _ = grind
+
+reads-none : (shapes : List Shape) (forward : Forward) (at : ℕ) → is_fine shapes forward ≡ true → has at forward.parts ≡ true
+    → ((at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true) → eqb forward.kind 2 ≡ true
+reads-none shapes forward at fine there writes = elim (either {𝓁} (is_single shapes forward)) [
+    | inl one ↦
+        let first = writes (get_or forward.parts 0 0) (first-of shapes forward fine) in
+        absurd (grind only (one, first))
+    | inr differs ↦ elim (either {𝓁} (is_short shapes forward)) [
+        | inl one ↦
+            let first = writes (get_or forward.parts 0 0) (first-of shapes forward fine) in
+            absurd (none-plain forward.parts (get_or forward.parts 0 0) (grind only one) (first-of shapes forward fine) first)
+        | inr too ↦ grind only (fine, differs, too)
+      ]
+  ]
+  where
+    none-plain : (which : List ℕ) (at : ℕ) → all_plain shapes which ≡ true → has at which ≡ true → (get_or shapes at nothing).writes ≡ true → ⊥
+    none-plain [] _ _ never _ = absurd (grind only never)
+    none-plain (one ∷ rest) at all there writes = elim (either {𝓁} (has at rest)) [
+        | inl later ↦ none-plain rest at (grind only all) later writes
+        | inr isnt ↦ absurd (grind only (all, there, isnt, writes))
+      ]
+
+-- A pass of the end of a chunk.
+small-kind : (test : Bool) {kind : ℕ} → kind ≡ cond test 1 0 → kind ≤ 1
+small-kind true is = omega only is
+small-kind false is = omega only is
+
+-- All parts are the first one, so there is just one.
+one-there : (parts : List Part) → ((at : ℕ) (one : Part) → get_elem? parts at ≡ Some one → get_elem? parts 0 ≡ Some one)
+    → ((at at' : ℕ) (one other : Part) → get_elem? parts at ≡ Some one → get_elem? parts at' ≡ Some other → at < at' → one.slot < other.slot)
+    → 0 < length parts → (part : Part) × (parts ≡ [ part ])
+one-there [] _ _ never = absurd (omega only never)
+one-there (part ∷ []) _ _ _ = (part, refl)
+one-there (part ∷ other ∷ _) all ordered _ =
+    let again : part ≡ other = grind only (all 1 other refl) in
+    let less = ordered 0 1 part other refl refl omega in
+    absurd (omega only (less, ap (λ (part : Part). part.slot) again))
+
+-- One place, and only the first.
+just-one : (which : List ℕ) → distinct which ≡ true → ((at : ℕ) → has at which ≡ true → at < 1) → has (get_or which 0 0) which ≡ true
+    → which ≡ [ 0 ]
+just-one [] _ _ never = absurd (grind only never)
+just-one (one ∷ []) _ few _ = let first = few one (grind) in ap (λ at. [ at ]) (omega only first)
+just-one (one ∷ other ∷ rest) all few _ =
+    let first = few one (grind) in
+    let second = few other (grind) in
+    let same : one ≡ other = omega only (first, second) in
+    absurd (grind only (all, same))
+
+mod _ {pasts : Pasts} {turn : Running} {flight : Flight} {shapes : List Shape} {world : World} {forward : Forward} {stage : Stage}
+    (begins : Begins_turn pasts turn world) (flies : Flies (engine_in turn) (parts_in turn) flight shapes)
+    (rows_are : flight.parts ≡ all_widened pasts (engine_in turn) (parts_in turn))
+    (size : length (engine_in turn).jobs ≡ (engine_in turn).memory.count)
+    (found : get_elem? flight.forwards flight.at ≡ Some forward) where
+  fine : is_fine shapes forward ≡ true
+  fine = fine-at {𝓁} shapes flight.forwards flight.at {forward = forward} flies.fine found
+
+  there : (at : ℕ) → has at forward.parts ≡ true → at < length flight.parts
+  there at has_it =
+      omega only (flies.all.no_other at (in-turn flight.forwards flight.at {forward = forward} found at has_it), flies.count)
+
+  -- Beside a chunk that waits, the pass is one of kind 2.
+  writing : half_beside pasts turn ≢ none → eqb forward.kind 2 ≡ true
+  writing some_half =
+      let begun : turn.step.begun ≢ None = λ is.
+        some_half (ap (λ begun. stopped_at pasts (engine_in turn) (part_from begun (engine_in turn)) turn.layer) is) in
+      reads-none shapes forward (get_or forward.parts 0 0) fine (first-of shapes forward fine) (λ at has_it.
+        let inside = there at has_it in
+        let part = get_or (parts_in turn) at nobody in
+        let is_part : get_elem? (parts_in turn) at ≡ Some part = is-there (parts_in turn) at nobody (omega only (inside, flies.widens.0)) in
+        let writes_it = begins.right.beside begun at part is_part in
+        let its = begins.planned.each at part is_part in
+        let late : its.one.prompt ≤ part.from = grind only (writes_it, its-prompt (engine_in turn) part.slot its.is_job size) in
+        let row_is : get_or flight.parts at nobody ≡ part =
+          (is-item {all = flight.parts} {at = at} nobody (flies.writers at part its.one is_part its.is_job late)).1 in
+        (shape-at {𝓁} (engine_in turn) flight.parts shapes at flies.shaped inside).0 ∙ ap (writes (engine_in turn)) row_is ∙ writes_it)
+
+  -- The end of a chunk is a turn of one pass.
+  only-pass : length flight.parts ≡ 1 → flight.at ≡ 0
+  only-pass one = on flight.at refl flight.forwards refl
+    where
+      on : (at : ℕ) → flight.at ≡ at → (forwards : List Forward) → flight.forwards ≡ forwards → flight.at ≡ 0
+      on zero is _ _ = is
+      on (suc _) is [] none_there = absurd (grind only (found, is, none_there))
+      on (suc before) is (first ∷ rest) are =
+          let first_fine : is_fine shapes first ≡ true =
+            fine-at {𝓁} shapes flight.forwards 0 {forward = first} flies.fine (ap (λ forwards. get_elem? forwards 0) are) in
+          let mine : get_or forward.parts 0 0 ≡ 0 = omega only (there (get_or forward.parts 0 0) (first-of shapes forward fine), one) in
+          let its = in-turn flight.forwards 0 {forward = first} (ap (λ forwards. get_elem? forwards 0) are) (get_or first.parts 0 0)
+                (first-of shapes first first_fine) in
+          let other : get_or first.parts 0 0 ≡ 0 = omega only (flies.all.no_other (get_or first.parts 0 0) its, flies.count, one) in
+          let earlier : has 0 (all_places (take flight.at flight.forwards)) ≡ true =
+            ap (λ at. has 0 (all_places (take at flight.forwards))) is ∙ ap (λ forwards. has 0 (all_places (take (suc before) forwards))) are
+              ∙ has-front {𝓁} 0 first.parts (all_places (take before rest))
+                (subst (λ at. has at first.parts ≡ true) other (first-of shapes first first_fine)) in
+          let isnt = not-before {𝓁} flight.forwards flight.at {forward = forward} 0 flies.all.distinct found
+                (subst (λ at. has at forward.parts ≡ true) mine (first-of shapes forward fine)) in
+          absurd (grind only (earlier, isnt))
+
+  -- What the pass says of a chunk that it ends.
+  mod _ (part : Part) (alone : parts_in turn ≡ [ part ]) (reads : (job : Job) × (job_of part.slot (engine_in turn) ≡ Some job) × (part.from < job.prompt)) where
+    abbrev row : Part
+    row = widened (past_at part.slot pasts) (text_of part.slot (engine_in turn)) part
+
+    one_row : flight.parts ≡ [ row ]
+    one_row = rows_are ∙ ap (all_widened pasts (engine_in turn)) alone
+
+    one-place : forward.parts ≡ [ 0 ]
+    one-place = just-one forward.parts (distinct-at {𝓁} flight.forwards flight.at {forward = forward} found flies.all.distinct)
+        (λ at has_it. omega only (there at has_it, ap length one_row)) (first-of shapes forward fine)
+
+    is_job : job_of row.slot (engine_in turn) ≡ Some reads.0
+    is_job = ap (λ slot. job_of slot (engine_in turn)) (widened-slot (past_at part.slot pasts) (text_of part.slot (engine_in turn)) part) ∙ reads.1
+
+    shape : ((get_or shapes 0 nothing).writes ≡ writes (engine_in turn) row) × ((get_or shapes 0 nothing).ends ≡ ends (engine_in turn) row)
+    shape = subst (λ row. ((get_or shapes 0 nothing).writes ≡ writes (engine_in turn) row) × ((get_or shapes 0 nothing).ends ≡ ends (engine_in turn) row))
+        (ap (λ rows. get_or rows 0 nobody) one_row)
+        (shape-at {𝓁} (engine_in turn) flight.parts shapes 0 flies.shaped (omega only (ap length one_row)))
+
+    unwritten : writes (engine_in turn) row ≡ false
+    unwritten =
+        let prompt = its-prompt (engine_in turn) row.slot is_job size in
+        let (other, found_it, widens) = flies.widens.1 0 part (ap (λ parts. get_elem? parts 0) alone) in
+        let same_row : other ≡ row = grind only (found_it, ap (λ rows. get_elem? rows 0) one_row) in
+        let from_ : row.from ≤ part.from = subst (λ (one : Part). one.from ≤ part.from) same_row widens.from_ in
+        up-to-not (prompt_at (engine_in turn) row.slot) row.from (omega only (prompt, from_, reads.2))
+
+    its-kind : forward.kind ≡ cond (ends (engine_in turn) row) 1 0
+    its-kind =
+        let reads_it = shape.0 ∙ unwritten in
+        elim (either {𝓁} (is_single shapes forward)) [
+          | inl one ↦ kinds (get_or shapes 0 nothing).ends refl (grind only (one, ap (λ which. get_or which 0 0) one-place)) ∙ ap (λ test. cond test 1 0) shape.1
+          | inr differs ↦ elim (either {𝓁} (is_short shapes forward)) [
+              | inl one ↦
+                  let any : any_ends shapes forward.parts ≡ (get_or shapes 0 nothing).ends = ap (any_ends shapes) one-place ∙ grind in
+                  kinds (get_or shapes 0 nothing).ends refl (grind only (one, any)) ∙ ap (λ test. cond test 1 0) shape.1
+              | inr too ↦
+                  let all : all_write shapes [ 0 ] ≡ true = sym (ap (all_write shapes) one-place) ∙ grind only (fine, differs, too) in
+                  absurd (grind only (all, reads_it))
+            ]
+        ]
+      where
+        kinds : (ends_so : Bool) → (get_or shapes 0 nothing).ends ≡ ends_so → eqb forward.kind (cond (get_or shapes 0 nothing).ends 1 0) ≡ true
+            → forward.kind ≡ cond (get_or shapes 0 nothing).ends 1 0
+        kinds true is kind = grind only (is, kind)
+        kinds false is kind = grind only (is, kind)
+
+  pub turn-takes : (lines : List Line) (copies : List Copied) (span : Span) (asked : List Asked) → span.kind ≡ forward.kind
+      → span.from ≡ from_for turn.kind → Asks (engine_in turn) lines span.kind flight.parts forward.parts asked
+      → stage.half ≡ half_before pasts turn flight.at
+      → half_takes stage.half asked (work_of copies (engine_in turn) span (picked flight.parts forward.parts)) ≡ true
+  turn-takes lines copies span asked kind_is from_is asks has = first turn.kind refl
+    where
+      work : Work
+      work = work_of copies (engine_in turn) span (picked flight.parts forward.parts)
+
+      waits : span.from ≡ 0 → stage.half ≡ half_beside pasts turn → half_takes stage.half asked work ≡ true
+      waits begins_at so = ap (λ half. half_takes half asked work) so
+          ∙ lets-wait (half_beside pasts turn) asked work begins_at (beside {𝓁} {pasts = pasts} {turn = turn} {flight = flight} {shapes = shapes} {world = world} {forward = forward} {stage = stage} {last = stage} begins flies found)
+            (λ some_half. ap (λ kind. eqb kind 2) kind_is ∙ writing some_half)
+
+      before : (at : ℕ) → turn.kind ≡ Kind.Others ⊎ turn.kind ≡ Kind.All → half_before pasts turn at ≡ half_beside pasts turn
+      before zero (inl kind) = ap (half_first pasts turn) kind
+      before zero (inr kind) = ap (half_first pasts turn) kind
+      before (suc _) _ = refl
+
+      first : (kind : Kind) → turn.kind ≡ kind → half_takes stage.half asked work ≡ true
+      first Kind.Others kind = waits (from_is ∙ ap from_for kind) (has ∙ before flight.at (inl kind))
+      first Kind.All kind = waits (from_is ∙ ap from_for kind) (has ∙ before flight.at (inr kind))
+      first (Kind.End chunk from_) kind =
+          let alone = (begins.right.alone chunk from_ kind).1 in
+          let (part, only) = one-there (parts_in turn) alone begins.planned.ordered
+                (omega only (there (get_or forward.parts 0 0) (first-of shapes forward fine), flies.widens.0)) in
+          let (_, reads) = begins.right.ends chunk from_ kind 0 part (ap (λ parts. get_elem? parts 0) only) in
+          let one = one_row part only reads in
+          let place = one-place part only reads in
+          let at : flight.at ≡ 0 = only-pass (ap length one) in
+          let asks_so = subst (λ rows. Asks (engine_in turn) lines span.kind rows [ 0 ] asked) one
+                (subst (λ which. Asks (engine_in turn) lines span.kind flight.parts which asked) place asks) in
+          let its_kind = its-kind part only reads in
+          ap (λ half. half_takes half asked work) (has ∙ ap (half_before pasts turn) at ∙ ap (half_first pasts turn) kind
+              ∙ ap (λ parts. stopped_at pasts (engine_in turn) (get_elem? parts 0) from_) only)
+            ∙ takes-up {pasts = pasts} {engine = engine_in turn} {part = part} from_ (row part only reads) asked work refl
+              (ap (λ rows. all_rows (engine_in turn) (picked rows forward.parts)) one
+                ∙ ap (λ which. all_rows (engine_in turn) (picked [ row part only reads ] which)) place)
+              (from_is ∙ ap from_for kind) (kind_is ∙ its_kind)
+              (says-prompt {𝓁} (engine_in turn) lines span.kind (row part only reads) asked (is_job part only reads) size
+                (small-kind (ends (engine_in turn) (row part only reads)) (kind_is ∙ its_kind)) asks_so)

@@ -217,7 +217,7 @@ place-in (first ∷ rest) (suc place) {forward} at found there =
     has-back at first.parts (all_places rest) (place-in rest place {forward = forward} at found there)
 
 -- What a pass has was in none before it.
-not-before : (forwards : List Forward) (place : ℕ) {forward : Forward} (at : ℕ) → distinct (all_places forwards) ≡ true
+pub not-before : (forwards : List Forward) (place : ℕ) {forward : Forward} (at : ℕ) → distinct (all_places forwards) ≡ true
     → get_elem? forwards place ≡ Some forward → has at forward.parts ≡ true → has at (all_places (take place forwards)) ≡ false
 not-before _ zero _ _ _ _ = refl
 not-before [] (suc _) _ _ never _ = absurd (grind only never)

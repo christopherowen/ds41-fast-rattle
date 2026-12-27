@@ -11,7 +11,7 @@ from Rattle.begin.specs.Told use Told
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Choosing use
     ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says, turn-fits
-from Rattle.drive.crate.proofs.Chunk use Next_narrow, ends-read, next-narrow
+from Rattle.drive.crate.proofs.Chunk use Next_narrow, ends-read, next-narrow, only-writers
 from Rattle.drive.crate.proofs.Counting use pass-few
 from Rattle.drive.crate.proofs.Halfway use halves-at, keeps-half, piece-from, then-alone, then-before, turn-from
 from Rattle.drive.crate.proofs.Halves use then-more
@@ -301,7 +301,8 @@ begin-depart-requires-clause-steps it =
         (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Pass.is it.next.ensures.begun)
         (subst (Next_narrow now.pasts) it.in-Pass.is narrow) small ends
         (turn-from {self = old} {wants = wants} {order = it.borrow-guess.new.settings.rule} {after = after} {drafts = slice} {times = times}
-          now.pasts what done (subst (Keeps_begun old.inner.begun) it.in-Pass.is it.next.ensures.begun)).1 matches in
+          now.pasts what done (subst (Keeps_begun old.inner.begun) it.in-Pass.is it.next.ensures.begun)).1
+        (only-writers {self = old} {asked_ = asks} {wants = wants} {after = after} {drafts = slice} {times = times} {run = run} what done) matches in
     (world, agrees, subst (λ pasts. Turn_fits pasts run world) (sym it.guess.ensures.pasts) fits,
       it.guess.ensures.orders ∙ none_left)
 
