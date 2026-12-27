@@ -270,6 +270,7 @@ pub record Granted (start : Start) (end slot : ℕ) (copies : List Copied) (befo
   pub gets : Gets start slot copies before after
   pub has_pages : HasPages end slot after.slots.pool.tables
   pub have_memory : Backed copies after.slots.pool.backing
+  pub few : length copies ≤ 4
   pub runs : after.active
       ≡ before.active ++ [ record { slot = slot; end = end; donor = donor_number start before.parked; shared = donor_tokens start; } ]
   -- Nobody else notices.

@@ -201,6 +201,19 @@ got [] _ none = absurd (grind only none)
 got (_ ∷ _) zero is = grind only is
 got (_ ∷ rest) (suc i) is = got rest i is
 
+one-at-most : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (source : ℕ) → length (lent_copy loan free tables source) ≤ 1
+one-at-most loan _ _ source = on (eqb (entries_of loan.tokens source % 64) 0)
+  where
+    on : {one : Copied} (test : Bool) → length (cond test [] [ one ]) ≤ 1
+    on true = omega
+    on false = omega
+
+few-copies : (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (count : ℕ) → length (lent_copies loan free tables count) ≤ count
+few-copies _ _ _ zero = omega
+few-copies loan free tables (suc source) =
+    omega only (length-append (lent_copies loan free tables source) (lent_copy loan free tables source), few-copies loan free tables source,
+      one-at-most loan free tables source)
+
 mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spare free tables)
     (there : (source : ℕ) → source < 4 → entries_of loan.tokens source ≤ 64 * length (table_of loan.from source tables))
     (enough : loan.taken + fork_takes loan.tokens loan.room ≤ length free) where
@@ -271,6 +284,7 @@ mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spa
       λ source few.
         omega only (ap length (is-table loan free tables source few), length-lent loan free tables source (fits source few)));
     clean = clean;
+    few = few-copies loan free tables 4;
     targets = λ copy listed.
         let (source, few, some, is) = which-copy loan free tables copy 4 listed in
         (first_of loan source, omega,

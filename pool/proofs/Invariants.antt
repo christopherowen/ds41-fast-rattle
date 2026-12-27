@@ -231,7 +231,7 @@ slots-impl-Slots-fork = record {
       × (length now.self.old.pool.free + sum now.source (fork_takes_of now.tokens now.room) ≡ length before.pool.free)
       × (length now.self.old.pool.holders ≡ length now.args.self.old.pool.holders)
       × (now.self.old.pool.backing ≡ now.args.self.old.pool.backing)
-      × SoFar before.pool.tables now.self.old.pool.tables now.copies;
+      × SoFar before.pool.tables now.self.old.pool.tables now.copies × (length now.copies ≤ now.source);
   loop-source-measure = λ now. 4 - now.source;
 }
 
