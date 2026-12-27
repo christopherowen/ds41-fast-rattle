@@ -30,7 +30,7 @@ from native.Bool use eqb
 from native.List use get_elem?, length
 from std.Bool use Bool, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
-from std.Logic use ◌≢◌, ◌⊎◌
+from std.Logic use ◌⊎◌
 from std.Option use some
 from std.Path use ◌≡◌
 
