@@ -16,7 +16,7 @@ from Rattle.seat.specs use Moment
 from Rattle.talks.specs use are_distinct, is_running
 from Rattle.talks.types use Talks
 from RattleGenerated.Prelude use Option
-from std.Bool use true
+from std.Bool use Bool, true
 from std.List use List
 from std.Path use ap, subst, sym, ◌≡◌
 
@@ -64,11 +64,12 @@ pub tick-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) → view_desk de
 tick-kept desk desk2 talks now is =
     moved-kept desk desk2 talks (tick now (view_desk desk)) is (tick_on-stays now (view_desk desk))
 
-pub come-kept : (desk desk2 : Desk) (talks : Talks) (now : ℕ) (number : Option ℕ)
-    → (view_desk desk2, number) ≡ come now (view_desk desk) → IsKept (view_desk desk) talks
+pub come-kept : (desk desk2 : Desk) (talks : Talks) (bare : Bool) (now : ℕ) (number : Option ℕ)
+    → (view_desk desk2, number) ≡ come bare now (view_desk desk) → IsKept (view_desk desk) talks
     → IsKept (view_desk desk2) talks
-come-kept desk desk2 talks now number is =
-    moved-kept desk desk2 talks (come now (view_desk desk)).0 (ap (λ it. it.0) is) (come-stays now (view_desk desk))
+come-kept desk desk2 talks bare now number is =
+    moved-kept desk desk2 talks (come bare now (view_desk desk)).0 (ap (λ it. it.0) is)
+      (come-stays bare now (view_desk desk))
 
 pub unread-kept : (desk desk2 : Desk) (talks : Talks) (request : Option (ℕ × Request))
     → (view_desk desk2, request) ≡ unread (view_desk desk) → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks

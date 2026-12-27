@@ -31,14 +31,15 @@ impl Read for Pieces<'_> {
     }
 }
 
-fn original(pieces: &[&[u8]], most: usize) -> (Result<String, HttpReadError>, usize) {
+fn original(pieces: &[&[u8]], most: usize) -> (Result<String, HttpReadError>, usize, bool) {
     let mut from = Pieces { left: pieces.iter().copied().filter(|it| !it.is_empty()).collect(), told: 0 };
     let tell = |from: &mut Pieces| {
         from.told += 1;
         Ok(())
     };
-    let found = read_full_http_request_inner(&mut from, tell, |_, _| {}, Duration::from_secs(30), most);
-    (found, from.told)
+    let mut head = false;
+    let found = read_full_http_request_inner(&mut from, tell, |_, _| {}, Duration::from_secs(30), most, &mut head);
+    (found, from.told, head)
 }
 
 fn cased(r: &mut Random, name: &str) -> String {
@@ -88,7 +89,7 @@ fn chunked(r: &mut Random, body: &[u8]) -> Vec<u8> {
 fn request(r: &mut Random) -> Vec<u8> {
     let mut lines = vec![format!(
         "{} {} HTTP/1.{}",
-        r.pick(&["POST", "GET", "DELETE"]),
+        r.pick(&["POST", "GET", "DELETE", "HEAD"]),
         r.pick(&["/v1/chat/completions", "/v1/messages", "/", "/a?b=c", "/é"]),
         if r.below(8) == 0 { 0 } else { 1 }
     )];
@@ -217,13 +218,17 @@ fn main() {
         }
     }
     let mut answers = Answers::to(&program, input);
-    let (mut same, mut both_refuse, mut stricter) = (0, 0, [0; 13]);
+    let (mut same, mut both_refuse, mut stricter, mut heads) = (0, 0, [0; 13], 0);
     for (most, pieces) in &all {
         let bytes = pieces.concat();
         let shown = String::from_utf8_lossy(&bytes).into_owned();
         let cut: Vec<&[u8]> = pieces.iter().map(|it| &it[..]).collect();
-        let (found, told) = original(&cut, *most);
+        let (found, told, head) = original(&cut, *most);
         let ours = answers.number();
+        let is_head = answers.number() == 1;
+        // `http` keeps no more of a head than it may have.
+        assert!(is_head == head || *most < 5, "HEAD {is_head} and not {head}: {shown:?}");
+        heads += usize::from(head);
         if answers.number() == 0 {
             let used = answers.number();
             let request = [answers.frame(), answers.frame()].concat();
@@ -241,7 +246,7 @@ fn main() {
         }
     }
     answers.end();
-    println!("{count} requests: {same} the same, {both_refuse} refused by both");
+    println!("{count} requests: {same} the same, {both_refuse} refused by both, {heads} with the method HEAD");
     let more: Vec<String> = WHYS.iter().zip(stricter).filter(|it| it.1 > 0).map(|it| format!("{} {}", it.0, it.1)).collect();
     println!("refused on purpose: {}", more.join(", "));
 }

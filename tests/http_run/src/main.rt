@@ -2,7 +2,8 @@
 //!
 //! The input has for each request the most bytes that it may have, the number of its pieces, and each piece as a frame.
 //! The answer is a 0, the bytes that belong to the request, and frames with its head and its body, or a 1 and the
-//! number of the error. In front of it is how often the sender would have to be told to go on.
+//! number of the error. In front of it is how often the sender would have to be told to go on, and whether the method
+//! is HEAD.
 
 #![targets("x86_64-linux")]
 
@@ -51,6 +52,7 @@ fn main() -> u8 {
             }
         }
         put_number(&mut output, told);
+        put_number(&mut output, if reader.is_head() { 1 } else { 0 });
         let head = reader.head.clone();
         match reader.finish() {
             Ok(request) => {

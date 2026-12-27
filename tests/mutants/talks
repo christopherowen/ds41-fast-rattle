@@ -53,18 +53,18 @@
         self.replies.close(open);
         Some((before, space))
 ----
-            self.replies.insert(talk, id, body, items, now);
+            self.replies.insert(talk, id, body, items, little, now);
 =>
-            self.replies.insert(talk, id, body, items, 0);
+            self.replies.insert(talk, id, body, items, little, 0);
 ----
-            self.replies.insert(talk, id, body, items, now);
+            self.replies.insert(talk, id, body, items, little, now);
 =>
-            self.replies.insert(talk, id, body, Vec::new(), now);
+            self.replies.insert(talk, id, body, Vec::new(), little, now);
 ----
-            self.replies.insert(talk, id, body, items, now);
+            self.replies.insert(talk, id, body, items, little, now);
 =>
             if items.len() > 0 {
-                self.replies.insert(talk, id, body, items, now);
+                self.replies.insert(talk, id, body, items, little, now);
             } else {
                 self.replies.close(talk);
             }
@@ -96,3 +96,7 @@
         self.replies.is_on()
 =>
         true
+----
+self.replies.insert(talk, id, body, items, little, now);
+=>
+self.replies.insert(talk, id, body, items, false, now);

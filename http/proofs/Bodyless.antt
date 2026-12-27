@@ -77,7 +77,8 @@ pub all-but-body : (status : Status) (kind : Kind) (body : List ℕ)
     → without_body (answer status kind body) ++ body ≡ answer status kind body
 all-but-body status kind body =
     let size = of_natural (length body) in
-    ap (◌++ body) (ap without_body (flat status kind body) ∙ all-pass status kind size body (is_numeral (length body)).1)
+    ap (◌++ body)
+        (ap without_body (flat status kind body) ∙ all-pass status kind size body (is_numeral (length body)).1)
       ∙ simp (append_assoc)
       ∙ sym (flat status kind body)
 

@@ -14,8 +14,8 @@ from Rattle.replies.crate.proofs.Turns use
     store-counted, store-none, store-size, store-within, stored-is
 from Rattle.replies.specs use
     bare, bodies, bytes_of, chain, count, end_with, ends, ends_below, evicted, find, free, fresh, has, is_counted,
-    is_empty, is_some, kept, others_than, reached, Right, room_in, seen, store, stored_size, texts, told, touched, turn_size,
-    turns_with, whole_size, without, without_one
+    is_empty, is_some, kept, others_than, reached, Right, room_in, seen, store, stored_size, texts, told, touched,
+    turn_size, turns_with, whole_size, without, without_one
 from Rattle.replies.types use shelf-Entry as Entry, turns-Turn as Turn
 from RattleGenerated.Prelude use None, Option, Some, cond
 from RattleOwnership.References use RefValue
@@ -565,7 +565,8 @@ impl-Replies-insert-invariant_of-self it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     let helds : ends_below (next + 1) it.given_back-held.result ≡ true =
@@ -597,7 +598,8 @@ impl-Replies-insert-returns-clause-entries it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     let two = it.without-shelf.result.0 in
@@ -641,7 +643,8 @@ impl-Replies-insert-returns-clause-stays it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     grind only (stays, it.end-self, it.kept-shelf.ensures.value)
@@ -667,7 +670,8 @@ impl-Replies-insert-returns-clause-found it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     let last : Entry = record {
@@ -679,8 +683,9 @@ impl-Replies-insert-returns-clause-found it =
     let all : it.evicted-shelf.result.entries ≡ evicted limits.most it.room_in-room.result it.with.result.turns
           (it.without-shelf.result.0.entries ++ [ last ]) =
             grind only (it.evicted-shelf.ensures.entries, it.with.ensures.entries, it.grown-shelf.ensures.shelf) in
-    let found = last-found limits.most it.room_in-room.result it.with.result.turns it.without-shelf.result.0.entries last absent
-          (subst (λ it. has last.id it ≡ true) all stays) in
+    let found =
+          last-found limits.most it.room_in-room.result it.with.result.turns it.without-shelf.result.0.entries last
+            absent (subst (λ it. has last.id it ≡ true) all stays) in
     grind only (found, all, it.end-self, it.kept-shelf.ensures.value)
 
 pub impl-Replies-insert-returns-clause-whole : goal.impl-Replies-insert-returns-clause-whole-goal
@@ -704,7 +709,8 @@ impl-Replies-insert-returns-clause-whole it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     let shelf = it.evicted-shelf.result in
@@ -736,7 +742,8 @@ impl-Replies-insert-returns-clause-histories it =
     let (sound, entries, stays, known-new, turns) =
           insert-all old it.room_in-room.result it.args.talk.end it.grown-shelf.result.1 it.args.id it.args.body
             it.args.items it.args.now it.in-Some.field-0 it.without-shelf.result.0 it.grown-shelf.result.0
-            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
+            it.with.result it.evicted-shelf.result enough limit less was.below.1.1 grind grind absent grind
+            it.grown-shelf.ensures.shelf it.grown-shelf.ensures.end
             it.with.ensures.entries it.with.ensures.turns it.evicted-shelf.ensures.entries
             it.evicted-shelf.ensures.turns it.evicted-shelf.ensures.within in
     λ end known other.

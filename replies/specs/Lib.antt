@@ -302,9 +302,9 @@ turns_with replies end items = with_turn replies.next end items (turn_size items
 abbrev pub larger : (one other : ℕ) → ℕ
 larger one other = cond (ltb one other) other one
 
--- How many bytes all responses may have with a new one, whose conversation and body have `whole` bytes. `before` is what
--- the others have. If the computer has little memory left, they don't get more, but a quarter of the limit is always
--- there, and the new one stays in any case.
+-- How many bytes all responses may have with a new one, whose conversation and body have `whole` bytes. `before` is
+-- what the others have. If the computer has little memory left, they don't get more, but a quarter of the limit is
+-- always there, and the new one stays in any case.
 abbrev pub room_in : Limits → (little : Bool) → (before whole : ℕ) → ℕ
 room_in limits little before whole = cond little (larger (larger before (limits.bytes / 4)) whole) limits.bytes
 

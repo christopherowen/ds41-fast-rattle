@@ -22,8 +22,9 @@ ghost { from std.Bool use false };
 ghost { from std.List use List };
 ghost {
     from Rattle.replies.specs use
-        are_below, are_distinct, are_fresh, body_of, bytes_of, chain_size, end_of, end_with, ends, ends_below, find, fresh, has,
-        history, inserted, is_fresh, is_known, kept, limits_for, opened, or_nothing, touched, without, without_one, End
+        are_below, are_distinct, are_fresh, body_of, bytes_of, chain_size, end_of, end_with, ends, ends_below, find,
+        fresh, has, history, inserted, is_fresh, is_known, kept, limits_for, opened, or_nothing, touched, without,
+        without_one, End
 };
 
 use shelf::Shelf;
