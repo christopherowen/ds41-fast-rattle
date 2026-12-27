@@ -21,6 +21,7 @@ ghost {
         CoversRange, Follows, KeptExact, Model, PrefixConeSafe, VerifyWhole, batch_draft_depth, ced_dead, ced_tail,
         dead_last_live, engram_four, engram_tok, graph_eligible, kv_page, next_chunk, pld_copy_cap, run, subpasses
 };
+ghost { from Rattle.tp_exec.types use LAYERS, TRIMS_LAYER, VerifyReason };
 ghost { from native.List use get_elem?, get_or, length, take };
 ghost { from std.Bool use false, true };
 ghost { from std.List use [] };
@@ -56,6 +57,8 @@ pub const DEAD_ROW_SENTINEL: u32 = 4_294_967_295;
 pub const VOCABULARY: u32 = 129_280;
 /// Engram BOS/pad token ID used before position 0.
 pub const ENGRAM_PAD: u32 = 2;
+/// The most drafts of one slot in a pass (`MAX_SPEC_K` in mover-exec).
+pub const MAX_SPEC_K: u32 = 8;
 /// Nominal DSpark speculative depth (`usual_drafts = 5`).
 pub const USUAL_DRAFT_DEPTH: u32 = 5;
 /// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= 2` after 2 full accepts.
@@ -763,7 +766,7 @@ pub fn chunked_token_align(
     local_row: u32,
     paired: bool,
 ) -> TokenAlign
-    requires in_bounds { chunk_start + local_row < length tokens.now }
+    requires in_bounds { (chunk_start + local_row < length tokens.now) × (chunk_start + local_row < 2 ^ 32) }
     ensures pos_exact { result.global_pos ≡ chunk_start + local_row }
     ensures kv_exact {
         (global_pos : ℕ) → chunk_start + local_row ≡ global_pos
@@ -798,7 +801,7 @@ pub fn prefix_resume_valid(
     chunk: u32,
     first_chunk: u32,
 ) -> bool
-    requires no_overflow { s + first_chunk < 2 ^ 32 }
+    requires no_overflow { (s + first_chunk < 2 ^ 32) × (s + 2540 < 2 ^ 32) }
     ensures sound { result ≡ true → PrefixConeSafe s w lcp donor_len prompt_len chunk first_chunk }
 {
     if chunk < TRAP_ROWS + PREFIX_GRANULE || chunk % PREFIX_GRANULE != 0 {

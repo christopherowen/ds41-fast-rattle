@@ -1,0 +1,322 @@
+-- One round of the loops in `dead_rows_last_live`, `verify_greedy`, `slot_cut_isolated` and `subpass_slices`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loops ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.tp_exec.specs use
+    CoversRange, VerifyWhole, accepted_count, all_valid_confs, dead_loop, ends, faulted, last_tok, stop_reason,
+    subpasses, subpasses_go, walked
+from Rattle.tp_exec.types use ChunkSpan, End, Fault, Length, VerifyReason
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, eqb, false, leb, length, min, not, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.Nat use mul-le-mul_left
+from native.List use drop, get_elem?, get_or, take
+from std.List use append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub drop-there : {A : Type 0} (list : List A) (at : ℕ) {x : A} → get_elem? list at ≡ Some x → drop at list ≡ x ∷ drop (suc at) list
+drop-there [] _ there = absurd (grind only there)
+drop-there (_ ∷ _) zero there = grind only there
+drop-there (_ ∷ rest) (suc at) there = drop-there rest at there
+
+pub drop-end : {A : Type 0} (list : List A) (at : ℕ) → length list ≤ at → drop at list ≡ []
+drop-end [] zero _ = refl
+drop-end [] (suc _) _ = refl
+drop-end (_ ∷ _) zero never = absurd (omega only never)
+drop-end (_ ∷ rest) (suc at) few = drop-end rest at (omega only few)
+
+pub take-at : {A : Type 0} (n i : ℕ) (list : List A) → i < n → get_elem? (take n list) i ≡ get_elem? list i
+take-at zero _ _ never = absurd (omega only never)
+take-at (suc _) _ [] _ = refl
+take-at (suc _) zero (_ ∷ _) _ = refl
+take-at (suc n) (suc i) (_ ∷ rest) less = take-at n i rest (omega only less)
+
+pub take-few : {A : Type 0} (n : ℕ) (list : List A) → length (take n list) ≤ n
+take-few zero _ = omega
+take-few (suc _) [] = omega
+take-few (suc n) (_ ∷ rest) = omega only (take-few n rest)
+
+-- ## The rows of a slot, from the first that is still to come
+
+abbrev pub Along : (eos : Option ℕ) (left : ℕ) (live : List ℕ) (given : List (Option ℕ)) (row accepted : ℕ) (tokens : List ℕ) → Type 0
+Along eos left live given row accepted tokens =
+    (tokens ++ walked eos (left - row) (drop row live) (drop row given) ≡ walked eos left live given)
+      × (accepted + accepted_count eos (left - row) (drop row live) (drop row given) ≡ accepted_count eos left live given)
+      × (faulted eos (left - row) (drop row live) (drop row given) ≡ faulted eos left live given)
+
+-- A row that isn't there, or is bad.
+pub is-bad : (eos : Option ℕ) (m : ℕ) (ds : List ℕ) (gs : List (Option ℕ))
+    → ((tok : ℕ) → get_elem? gs 0 ≡ Some (Some tok) → 129280 ≤ tok) → faulted eos (suc m) ds gs ≡ true
+is-bad _ _ _ [] _ = refl
+is-bad _ _ _ (None ∷ _) _ = refl
+is-bad _ _ [] (Some tok ∷ _) bad =
+    let large = bad tok refl in
+    grind only large
+is-bad _ _ (_ ∷ _) (Some tok ∷ _) bad =
+    let large = bad tok refl in
+    grind only large
+
+pub first-left : {A : Type 0} (list : List A) (at : ℕ) → get_elem? (drop at list) 0 ≡ get_elem? list at
+first-left [] zero = refl
+first-left [] (suc _) = refl
+first-left (_ ∷ _) zero = refl
+first-left (_ ∷ rest) (suc at) = first-left rest at
+
+pub bad-whole : (drafts : List ℕ) (given : List (Option ℕ)) (last_live : ℕ) (eos : Option ℕ) (left row accepted : ℕ)
+    (tokens new : List ℕ)
+    → Along eos left (take last_live drafts) given row accepted tokens → row < left
+    → ((tok : ℕ) → get_elem? given row ≡ Some (Some tok) → 129280 ≤ tok) → new ≡ []
+    → VerifyWhole drafts given last_live eos left
+        (record { tokens = new; kept_rows = 0; accepted_drafts = 0; reason = Some Fault; })
+bad-whole drafts given last_live eos left row accepted tokens new along less bad none =
+    let live = take last_live drafts in
+    let room : left - row ≡ suc (left - suc row) = omega only less in
+    let here : faulted eos (left - row) (drop row live) (drop row given) ≡ true =
+      rw room (is-bad eos (left - suc row) (drop row live) (drop row given)
+        (λ tok there. bad tok (sym (first-left given row) ∙ there))) in
+    let is : faulted eos left live given ≡ true = sym along.2 ∙ here in
+    subst (λ bad. cond bad
+        ((new ≡ []) × (zero ≡ zero) × (zero ≡ zero) × (Some Fault ≡ Some Fault))
+        ((new ≡ walked eos left live given) × (zero ≡ length (walked eos left live given))
+          × (zero ≡ accepted_count eos left live given)
+          × (Some Fault ≡ stop_reason false eos left (walked eos left live given)))) (sym is) (none, refl, refl, refl)
+
+-- The row whose token is the last.
+pub is-last : (eos : Option ℕ) (m tok : ℕ) (ds : List ℕ) (gs : List (Option ℕ)) → tok < 129280
+    → (ends eos tok ≡ true) ⊎ ((m ≡ 0) ⊎ ((d : ℕ) → get_elem? ds 0 ≡ Some d → ¬ (tok ≡ d)))
+    → (walked eos (suc m) ds (Some tok ∷ gs) ≡ [ tok ])
+      × (accepted_count eos (suc m) ds (Some tok ∷ gs) ≡ 0)
+      × (faulted eos (suc m) ds (Some tok ∷ gs) ≡ false)
+is-last eos m tok [] gs good _ = (grind only good, refl, grind only good)
+is-last eos zero tok (d ∷ ds) gs good why = (grind only good, grind only good, grind only good)
+is-last eos (suc m) tok (d ∷ ds) gs good why =
+    let stops : (ends eos tok || not (eqb d tok)) ≡ true =
+      elim why [
+        | inl over ↦ grind only over
+        | inr why ↦ elim why [
+          | inl none ↦ absurd (omega only none)
+          | inr other ↦
+              let differs = other d refl in
+              grind only differs
+        ]
+      ] in
+    (grind only (good, stops), grind only (good, stops), grind only (good, stops))
+
+pub one-longer : (tokens : List ℕ) {new : List ℕ} {tok : ℕ} → new ≡ tokens ++ [ tok ] → length new ≡ suc (length tokens)
+one-longer tokens {tok = tok} is = ap length is ∙ longer tokens
+  where
+    longer : (tokens : List ℕ) → length (tokens ++ [ tok ]) ≡ suc (length tokens)
+    longer [] = refl
+    longer (_ ∷ rest) = ap suc (longer rest)
+
+pub last-tok : (tokens : List ℕ) (tok : ℕ) → last_tok (tokens ++ [ tok ]) ≡ tok
+last-tok [] _ = refl
+last-tok (_ ∷ []) _ = refl
+last-tok (_ ∷ one ∷ rest) tok = last-tok (one ∷ rest) tok
+
+pub ends-whole : (drafts : List ℕ) (given : List (Option ℕ)) (last_live : ℕ) (eos : Option ℕ) (left row accepted tok kept : ℕ)
+    (tokens new : List ℕ) (reason : Option VerifyReason)
+    → Along eos left (take last_live drafts) given row accepted tokens → row < left
+    → get_elem? given row ≡ Some (Some tok) → tok < 129280
+    → (ends eos tok ≡ true)
+      ⊎ ((left - suc row ≡ 0) ⊎ ((row ≡ last_live) ⊎ ((d : ℕ) → get_elem? drafts row ≡ Some d → ¬ (tok ≡ d))))
+    → row ≤ last_live → new ≡ tokens ++ [ tok ] → kept ≡ length new
+    → reason ≡ cond (ends eos tok) (Some End) (cond (leb left (length new)) (Some Length) None)
+    → VerifyWhole drafts given last_live eos left
+        (record { tokens = new; kept_rows = kept; accepted_drafts = accepted; reason = reason; })
+ends-whole drafts given last_live eos left row accepted tok kept tokens new reason along less there good why within is-new is-kept is-why =
+    let live = take last_live drafts in
+    let m = left - suc row in
+    let room : left - row ≡ suc m = omega only less in
+    let first : drop row given ≡ Some tok ∷ drop (suc row) given = drop-there given row there in
+    let why' : (ends eos tok ≡ true) ⊎ ((m ≡ 0) ⊎ ((d : ℕ) → get_elem? (drop row live) 0 ≡ Some d → ¬ (tok ≡ d))) = elim why [
+        | inl over ↦ inl over
+        | inr (inl full) ↦ inr (inl full)
+        | inr (inr (inl last)) ↦ inr (inr (λ d there. absurd (nothing d last (sym (first-left live row) ∙ there))))
+        | inr (inr (inr other)) ↦ inr (inr (λ d there. differs d other (sym (first-left live row) ∙ there)))
+      ] in
+    let (one, none, fine) = is-last eos m tok (drop row live) (drop (suc row) given) good why' in
+    let one' : walked eos (left - row) (drop row live) (drop row given) ≡ [ tok ] = rw room (rw first one) in
+    let none' : accepted_count eos (left - row) (drop row live) (drop row given) ≡ 0 = rw room (rw first none) in
+    let fine' : faulted eos (left - row) (drop row live) (drop row given) ≡ false = rw room (rw first fine) in
+    let all : new ≡ walked eos left live given = is-new ∙ ap (λ more. tokens ++ more) (sym one') ∙ along.0 in
+    let count : accepted ≡ accepted_count eos left live given = omega only (along.1, none') in
+    let last : last_tok new ≡ tok = ap last_tok is-new ∙ last-tok tokens tok in
+    let said : reason ≡ stop_reason false eos left new =
+      is-why ∙ ap (λ tok. cond (ends eos tok) (Some End) (cond (leb left (length new)) (Some Length) None)) (sym last) in
+    subst (λ bad. cond bad
+        ((new ≡ []) × (kept ≡ 0) × (accepted ≡ 0) × (reason ≡ Some Fault))
+        ((new ≡ walked eos left live given) × (kept ≡ length (walked eos left live given))
+          × (accepted ≡ accepted_count eos left live given)
+          × (reason ≡ stop_reason false eos left (walked eos left live given)))) (sym (sym along.2 ∙ fine'))
+      (all, is-kept ∙ ap length all, count, said ∙ ap (stop_reason false eos left) all)
+  where
+    past : {A : Type 0} (n i : ℕ) (list : List A) {one : A} → n ≤ i → get_elem? (take n list) i ≡ Some one → ⊥
+    past zero _ _ _ there = absurd (grind only there)
+    past (suc _) _ [] _ there = absurd (grind only there)
+    past (suc _) zero (_ ∷ _) few _ = absurd (omega only few)
+    past (suc n) (suc i) (_ ∷ rest) few there = past n i rest (omega only few) there
+    nothing : (d : ℕ) → row ≡ last_live → get_elem? (take last_live drafts) row ≡ Some d → ⊥
+    nothing _ last there = past last_live row drafts (omega only last) there
+    less-or-same : (a b : ℕ) → a ≤ b → (a < b) ⊎ (a ≡ b)
+    less-or-same a b most = grind only most
+    differs : (d : ℕ) → ((d : ℕ) → get_elem? drafts row ≡ Some d → ¬ (tok ≡ d)) → get_elem? (take last_live drafts) row ≡ Some d
+        → ¬ (tok ≡ d)
+    differs d other there = elim (less-or-same row last_live within) [
+        | inl less ↦ other d (sym (take-at last_live row drafts less) ∙ there)
+        | inr last ↦ absurd (nothing d last there)
+      ]
+
+-- A row whose token is the draft.
+pub goes-on : (eos : Option ℕ) (m tok : ℕ) (ds : List ℕ) (gs : List (Option ℕ)) → tok < 129280 → ends eos tok ≡ false → 0 < m
+    → (walked eos (suc m) (tok ∷ ds) (Some tok ∷ gs) ≡ tok ∷ walked eos m ds gs)
+      × (accepted_count eos (suc m) (tok ∷ ds) (Some tok ∷ gs) ≡ suc (accepted_count eos m ds gs))
+      × (faulted eos (suc m) (tok ∷ ds) (Some tok ∷ gs) ≡ faulted eos m ds gs)
+goes-on eos m tok ds gs good stays more =
+    (grind only (good, stays), grind only (good, stays, more), grind only (good, stays))
+
+pub along-next : (eos : Option ℕ) (left : ℕ) (live : List ℕ) (given : List (Option ℕ)) (row accepted tok next count : ℕ)
+    (tokens new : List ℕ)
+    → Along eos left live given row accepted tokens → suc row < left
+    → get_elem? given row ≡ Some (Some tok) → get_elem? live row ≡ Some tok → tok < 129280 → ends eos tok ≡ false
+    → new ≡ tokens ++ [ tok ] → next ≡ suc row → count ≡ suc accepted
+    → Along eos left live given next count new
+along-next eos left live given row accepted tok next count tokens new along less there drafted good stays is-new is-next is-count =
+    let m = left - suc row in
+    let room : left - row ≡ suc m = omega only less in
+    let first : drop row given ≡ Some tok ∷ drop (suc row) given = drop-there given row there in
+    let draft : drop row live ≡ tok ∷ drop (suc row) live = drop-there live row drafted in
+    let (one, more, same) = goes-on eos m tok (drop (suc row) live) (drop (suc row) given) good stays (omega only less) in
+    let one' : walked eos (left - row) (drop row live) (drop row given)
+        ≡ tok ∷ walked eos m (drop (suc row) live) (drop (suc row) given) = rw room (rw first (rw draft one)) in
+    let more' : accepted_count eos (left - row) (drop row live) (drop row given)
+        ≡ suc (accepted_count eos m (drop (suc row) live) (drop (suc row) given)) = rw room (rw first (rw draft more)) in
+    let same' : faulted eos (left - row) (drop row live) (drop row given)
+        ≡ faulted eos m (drop (suc row) live) (drop (suc row) given) = rw room (rw first (rw draft same)) in
+    rw is-next (
+      ap (λ all. all ++ walked eos m (drop (suc row) live) (drop (suc row) given)) is-new
+        ∙ append_assoc tokens [ tok ] (walked eos m (drop (suc row) live) (drop (suc row) given))
+        ∙ ap (λ more. tokens ++ more) (sym one') ∙ along.0,
+      omega only (is-count, along.1, more'),
+      sym same' ∙ along.2)
+
+-- ## The confidences
+
+pub one-bad : (confs : List ℕ) (at : ℕ) {one : ℕ} → get_elem? confs at ≡ Some one → 65536 < one → all_valid_confs confs ≡ false
+one-bad [] _ there _ = absurd (grind only there)
+one-bad (_ ∷ _) zero there large = grind only (there, large)
+one-bad (_ ∷ rest) (suc at) there large =
+    let later = one-bad rest at there large in
+    grind only later
+
+pub take-long : {A : Type 0} (n : ℕ) (all : List A) → length all ≤ n → take n all ≡ all
+take-long zero [] _ = refl
+take-long zero (_ ∷ _) few = absurd (omega only few)
+take-long (suc _) [] _ = refl
+take-long (suc n) (one ∷ rest) few = ap (λ rest. one ∷ rest) (take-long n rest (omega only few))
+
+pub good-one : (confs : List ℕ) (at : ℕ) {one : ℕ} → all_valid_confs confs ≡ true → get_elem? confs at ≡ Some one → one ≤ 65536
+good-one [] _ _ there = absurd (grind only there)
+good-one (_ ∷ _) zero good there = grind only (good, there)
+good-one (_ ∷ rest) (suc at) good there = good-one rest at (grind only good) there
+
+pub shrinks : (surv p : ℕ) → surv ≤ 65536 → p ≤ 65536 → (surv * p) / 65536 ≤ 65536
+shrinks surv p few small =
+    let least : surv * p ≤ surv * 65536 = mul-le-mul_left surv small in
+    omega only (few, least)
+
+one-less : (at : ℕ) → suc at - 1 ≡ at
+one-less at = omega
+
+pub loop-goes : (confs : List ℕ) (tau min_keep r surv last_live next : ℕ) {p : ℕ} → 1 ≤ r → get_elem? confs (r - 1) ≡ Some p
+    → next ≡ (surv * p) / 65536 → (r ≤ min_keep) ⊎ (tau ≤ next)
+    → dead_loop (drop (suc r - 1) confs) tau min_keep (suc r) next r ≡ dead_loop (drop (r - 1) confs) tau min_keep r surv last_live
+loop-goes _ _ _ zero _ _ _ never _ _ _ = absurd (omega only never)
+loop-goes confs tau min_keep (suc at) surv last_live next {p = p} _ there is why =
+    let goes : (leb (suc at) min_keep || leb tau ((surv * p) / 65536)) ≡ true =
+      elim why [ | inl first ↦ grind only first | inr large ↦ grind only (large, is) ] in
+    let there' : get_elem? confs at ≡ Some p = subst (λ at. get_elem? confs at ≡ Some p) (one-less at) there in
+    rw (one-less at) (rw (one-less (suc at)) (rw is (rw (drop-there confs at there') (rw goes refl))))
+
+pub loop-stops : (confs : List ℕ) (tau min_keep r surv last_live next : ℕ) {p : ℕ} → 1 ≤ r → get_elem? confs (r - 1) ≡ Some p
+    → next ≡ (surv * p) / 65536 → min_keep < r → next < tau
+    → last_live ≡ dead_loop (drop (r - 1) confs) tau min_keep r surv last_live
+loop-stops _ _ _ zero _ _ _ never _ _ _ _ = absurd (omega only never)
+loop-stops confs tau min_keep (suc at) surv last_live next {p = p} _ there is past small =
+    let stops : (leb (suc at) min_keep || leb tau ((surv * p) / 65536)) ≡ false = grind only (past, small, is) in
+    let there' : get_elem? confs at ≡ Some p = subst (λ at. get_elem? confs at ≡ Some p) (one-less at) there in
+    rw (one-less at) (rw (drop-there confs at there') (rw stops refl))
+
+-- ## The next positions of the slots
+
+pub got : {A : Type 0} (list : List A) (at : ℕ) (other : A) {one : A} → get_elem? list at ≡ Some one → get_or list at other ≡ one
+got [] _ _ there = absurd (grind only there)
+got (_ ∷ _) zero _ there = grind only there
+got (_ ∷ rest) (suc at) other there = got rest at other there
+
+pub pushed-before : (list : List ℕ) (one at : ℕ) → at < length list → get_or (list ++ [ one ]) at 0 ≡ get_or list at 0
+pushed-before [] _ _ never = absurd (omega only never)
+pushed-before (_ ∷ _) _ zero _ = refl
+pushed-before (_ ∷ rest) one (suc at) less = pushed-before rest one at (omega only less)
+
+pub pushed-last : (list : List ℕ) (one at : ℕ) → length list ≡ at → get_or (list ++ [ one ]) at 0 ≡ one
+pushed-last [] _ zero _ = refl
+pushed-last [] _ (suc _) never = absurd (omega only never)
+pushed-last (_ ∷ _) _ zero never = absurd (omega only never)
+pushed-last (_ ∷ rest) one (suc at) same = pushed-last rest one at (omega only same)
+
+-- ## The parts of the slots
+
+at-end : (start end max_per : ℕ) → end ≤ start → (leb end start || eqb max_per 0) ≡ true
+at-end start end max_per over = grind only over
+
+before-end : (start end max_per : ℕ) → start < end → 0 < max_per → (leb end start || eqb max_per 0) ≡ false
+before-end start end max_per less some = grind only (less, some)
+
+-- More fuel changes nothing.
+fuel-enough : (fuel more start end max_per : ℕ) → 0 < max_per → end - start ≤ fuel → end - start ≤ more
+    → subpasses_go fuel start end max_per ≡ subpasses_go more start end max_per
+fuel-enough zero zero _ _ _ _ _ _ = refl
+fuel-enough zero (suc _) start end max_per some none _ = rw (at-end start end max_per (omega only none)) refl
+fuel-enough (suc _) zero start end max_per some _ none = rw (at-end start end max_per (omega only none)) refl
+fuel-enough (suc fuel) (suc more) start end max_per some enough enough' =
+    elim (or-more start end) [
+      | inl less ↦
+          let len = min (end - start) max_per in
+          rw (before-end start end max_per less some)
+            (ap (λ rest. record { start = start; len = len; } ∷ rest)
+              (fuel-enough fuel more (start + len) end max_per some (grind only (less, some, enough)) (grind only (less, some, enough'))))
+      | inr over ↦ rw (at-end start end max_per over) refl
+    ]
+  where
+    or-more : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    or-more a b = grind
+
+pub one-part : (start end max_per : ℕ) → start < end → 0 < max_per
+    → subpasses start end max_per
+      ≡ record { start = start; len = min (end - start) max_per; } ∷ subpasses (start + min (end - start) max_per) end max_per
+one-part start end max_per less some =
+    let len = min (end - start) max_per in
+    let room : end - start ≡ suc (end - start - 1) = omega only less in
+    let one : 0 < len = omega only (less, some) in
+    ap (λ fuel. subpasses_go fuel start end max_per) room
+      ∙ rw (before-end start end max_per less some)
+        (ap (λ rest. record { start = start; len = len; } ∷ rest)
+          (fuel-enough (end - start - 1) (end - (start + len)) (start + len) end max_per some (omega only (less, one)) omega))
+
+pub no-part : (start end max_per : ℕ) → end ≤ start → subpasses start end max_per ≡ []
+no-part start end max_per over =
+    ap (λ fuel. subpasses_go fuel start end max_per) none
+  where
+    none : end - start ≡ 0
+    none = omega only over
+
+-- ## The spans of a pass
+
+pub covers-more : (start mid len max_per : ℕ) (spans : List ChunkSpan) → 0 < len → len ≤ max_per
+    → CoversRange start mid max_per spans
+    → CoversRange start (mid + len) max_per (spans ++ [ record { start = mid; len = len; } ])
+covers-more start mid len max_per [] some most same = (sym same, some, most, omega only same, ap (λ at. at + len) same)
+covers-more start mid len max_per (span ∷ rest) some most (at, more, few, within, others) =
+    (at, more, few, omega only within, covers-more (start + span.len) mid len max_per rest some most others)
