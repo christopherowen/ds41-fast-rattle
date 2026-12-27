@@ -610,7 +610,7 @@ cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} 
       size = second.size; forked = second.forked; distinct = second.distinct; points = second.points; clear = second.clear;
       slots = λ slot below. let its = second.slots slot below in record {
         closed = its.closed; place = its.place; ready = its.ready;
-        opened = its.opened; drafts = its.drafts; stopped = its.stopped;
+        opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
       };
     }
 

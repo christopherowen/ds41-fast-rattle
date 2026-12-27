@@ -29,6 +29,7 @@ pub mod Owed
 pub mod Preparing
 pub mod Queue
 pub mod Sent
+pub mod Shortening
 pub mod Slabs
 pub mod Spare
 pub mod Split

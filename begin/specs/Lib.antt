@@ -578,6 +578,12 @@ All_widened engine parts rows =
     × ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
       → (row : Part) × (get_elem? rows at ≡ Some row) × Widens (text_of part.slot engine) part row)
 
+-- Only prompts begin further back. The row of a slot that writes is its part.
+abbrev pub Writers_same : Engine → (parts rows : List Part) → Type 0
+Writers_same engine parts rows =
+    (at : ℕ) (part : Part) (job : Job) → get_elem? parts at ≡ Some part → job_of part.slot engine ≡ Some job
+    → job.prompt ≤ part.from → get_elem? rows at ≡ Some part
+
 abbrev pub is_same : (one other : Bool) → Bool
 is_same true other = other
 is_same false other = not other

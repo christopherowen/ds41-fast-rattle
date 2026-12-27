@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.accept.specs use Model
-from Rattle.forwards.specs use nobody, nothing
+from Rattle.forwards.specs use all_reading, nobody, nothing, those, writing
 from Rattle.forwards.types use Forward, Shape
 from Rattle.pool.specs.Cells use Cells, Rows
 from Rattle.serve.specs.Right use Ran
@@ -52,6 +52,11 @@ pub record Once (count : ℕ) (all : List ℕ) : Type 0 where
   pub all_there : (at : ℕ) → at < count → has at all ≡ true
   pub no_other : (at : ℕ) → has at all ≡ true → at < count
   pub distinct : distinct all ≡ true
+
+-- All that write run in the last pass, and nobody else does.
+abbrev pub Writers_last : List Shape → List Forward → Type 0
+Writers_last shapes forwards =
+    (first : List Forward) × (forwards ≡ first ++ writing (those true 0 shapes)) × (all_reading shapes first ≡ true)
 
 -- A pass without tokens has only chunks that go on: none of their prompts ends in it, and none of them writes.
 abbrev pub Goes_on : List Shape → Forward → Type 0

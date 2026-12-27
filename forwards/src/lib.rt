@@ -14,6 +14,7 @@ ghost {
     from Rattle.forwards.specs use
         all_fine, all_parts, old_for, place, rows_for, those
 };
+ghost { from Rattle.forwards.specs.Turn use Writers_last };
 ghost { from native.List use length };
 ghost { from std.List use ◌++◌ };
 
@@ -54,6 +55,7 @@ pub struct Forward {
 pub fn split(shapes: &[Shape]) -> Vec<Forward>
     ensures once { all_parts result ≡ those false 0 shapes.now ++ those true 0 shapes.now }
     ensures fine { all_fine shapes.now result ≡ true }
+    ensures last { Writers_last shapes.now result }
 {
     let (mut found, mut writers) = (Vec::new(), Vec::new());
     let (mut open, mut rows, mut ends) = (Vec::new(), 0, false);

@@ -5,15 +5,16 @@ mod Once {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.forwards.crate.needs {𝓁} as goal
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.forwards.crate.proofs.Joining use all_reading-last
 from Rattle.forwards.crate.proofs.Turn use either, has-back, has-front, has-joined, has-or
 from Rattle.forwards.specs use
-    all_fine, all_parts, all_plain, any_ends, is_fine, is_short, is_single, nothing, those
+    all_fine, all_parts, all_plain, all_reading, any_ends, is_fine, is_short, is_single, nothing, those, writing
 from Rattle.forwards.specs.Turn use Goes_on, Once, distinct, has, joined, passes_of
 from Rattle.forwards.types use Forward, Shape
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?, get_or, length
+from native.List use drop, drop_of_length-le, get_elem?, get_or, length
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -172,3 +173,38 @@ flight-impl-Flight-new-returns-clause-all it =
 pub flight-impl-Flight-new-returns-clause-go_on : goal.flight-impl-Flight-new-returns-clause-go_on-goal
 flight-impl-Flight-new-returns-clause-go_on it =
     all-go-on it.args.shapes.now it.split.result it.split.ensures.fine
+
+some-write : (parts : List ℕ) → 0 < length parts → [ record { kind = 2; as_many = false; parts = parts; } ] ≡ writing parts
+some-write [] never = absurd (omega only never)
+some-write (_ ∷ _) _ = refl
+
+none-writes : (parts : List ℕ) → length parts ≡ 0 → [] ≡ writing parts
+none-writes [] _ = refl
+none-writes (_ ∷ _) never = absurd (omega only never)
+
+pub split-returns-clause-last : goal.split-returns-clause-last-goal
+split-returns-clause-last it =
+    let shapes = it.args.shapes.now in
+    let first = it.if-len-gt0-2.found in
+    let so = it.loop-at.invariant in
+    let read : all_reading shapes first ≡ true = elim it.if-len-gt0-2.branch [
+      | inl some ↦
+          let one : Forward = record { kind = some.kind_of-then-len-gt0.result; as_many = false; parts = it.loop-at.open } in
+          let is : first ≡ it.loop-at.found ++ [ one ] = grind only (some.found-is, some.push-then-len-gt0.ensures.value) in
+          let short : is_short shapes one ≡ true =
+            grind only (some.kind_of-then-len-gt0.ensures.value, some.if-len-gt0-2.is, it.len-2.ensures.value, so.5, so.6, so.7, so.8) in
+          ap (all_reading shapes) is ∙ all_reading-last shapes it.loop-at.found one ∙ grind only (so.4, short)
+      | inr none ↦ ap (all_reading shapes) none.found-is ∙ so.4
+    ] in
+    let all : it.loop-at.writers ≡ those true 0 shapes =
+      let done : drop it.loop-at.at shapes ≡ [] = drop_of_length-le shapes {i = it.loop-at.at} (grind only (it.loop-at-test.is, it.len.ensures.value)) in
+      sym (append-nil it.loop-at.writers) ∙ ap (λ left. it.loop-at.writers ++ those true it.loop-at.at left) (sym done) ∙ so.2 in
+    let is : it.if-len-gt0-3.found ≡ first ++ writing it.loop-at.writers = elim it.if-len-gt0-3.branch [
+      | inl some ↦
+          let count : 0 < length it.loop-at.writers = omega only (some.if-len-gt0-3.is, it.len-3.ensures.value) in
+          some.found-is ∙ grind only (some.push-then-len-gt0-2.ensures.value) ∙ ap (first ++◌) (some-write it.loop-at.writers count)
+      | inr none ↦
+          let count : length it.loop-at.writers ≡ 0 = omega only (none.if-len-gt0-3.is, it.len-3.ensures.value) in
+          none.found-is ∙ sym (append-nil first) ∙ ap (first ++◌) (none-writes it.loop-at.writers count)
+    ] in
+    (first, is ∙ ap (λ writers. first ++ writing writers) all, read)

@@ -5,7 +5,7 @@ mod Taking ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Lemmas.Settled use settled-out
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Settled use Gets_out, Settled
+from Rattle.begin.specs.Settled use Settled, Taken
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Waits use taken-memory
 from Rattle.drive.specs.Memory use Waits_so
@@ -19,7 +19,6 @@ from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
 from std.Bool use Bool
 from std.List use List, ◌∷◌
-from std.Logic use inr
 from std.Option use Option, none
 from std.Path use refl, subst, sym, ◌≡◌
 
@@ -77,9 +76,9 @@ maps-between (Doing.Tries _ _ _) _ = tt
 
 -- The first of those that wait.
 pub first-taken : {Good : World → Type 0} {stage : Stage} {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order)
-    → Waits_so mapping has stage.mapped (order ∷ rest) → Settled Good stage (order ∷ rest) → Gets_out order stage
-first-taken {stage = stage} (Order.Map slabs) rest waits _ = inr (taken-memory (Order.Map slabs) rest stage waits (λ never. never))
-first-taken {stage = stage} (Order.Unmap slabs) rest waits _ = inr (taken-memory (Order.Unmap slabs) rest stage waits (λ never. never))
+    → Waits_so mapping has stage.mapped (order ∷ rest) → Settled Good stage (order ∷ rest) → Taken order stage
+first-taken {stage = stage} (Order.Map slabs) rest waits _ = taken-memory (Order.Map slabs) rest stage waits (λ never. never)
+first-taken {stage = stage} (Order.Unmap slabs) rest waits _ = taken-memory (Order.Unmap slabs) rest stage waits (λ never. never)
 first-taken {Good} (Order.Load a b c d e f) rest _ settled = settled-out {Good = Good} (Order.Load a b c d e f) rest settled tt
 first-taken {Good} (Order.Run a b c) rest _ settled = settled-out {Good = Good} (Order.Run a b c) rest settled tt
 first-taken {Good} (Order.RunScored a b c) rest _ settled = settled-out {Good = Good} (Order.RunScored a b c) rest settled tt

@@ -1,0 +1,242 @@
+-- After a turn `stage` takes each cut: a slot that the mover has to hear of ran in the last pass, with just the rows of its
+-- part. Start at `cuts-fit`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shortening {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Writers_same
+from Rattle.begin.specs.Lemmas.Cutting use cuts-taken, run-bare, run-leaves
+from Rattle.begin.specs.Runs use Just_ran, Run_of, Takes_runs, prompt_in
+from Rattle.begin.specs.Settled use Taken
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Cuts use cuts-apart, cuts-of, told
+from Rattle.drive.crate.proofs.Sent use part-at, shape-at
+from Rattle.drive.specs use has_drafts
+from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cut_for, cuts_after, is_writer, rows_kept, word
+from Rattle.drive.specs.Sent use Flies, Runs_of, prompt_at, writes
+from Rattle.drive.specs.Split use Small
+from Rattle.forwards.specs use all_parts as all_places, all_reading, nothing, those, writing
+from Rattle.forwards.specs.Lemmas.Writers use reads-only, those-write
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of
+from Rattle.orders.types use Cut, Order
+from Rattle.serve.specs use Planned, held_by, job_of
+from Rattle.serve.types use Engine, Part
+from Rattle.stage.specs use known_of, may_cut, used
+from Rattle.stage.types use Known, Stage
+from RattleGenerated.Prelude use Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+-- ## The last pass
+
+has-either : (at : ℕ) (one other : List ℕ) → has at (one ++ other) ≡ true → (has at one ≡ true) ⊎ (has at other ≡ true)
+has-either _ [] _ there = inr there
+has-either at (first ∷ rest) other there = elim (same_or_not first at) [
+      | inl same ↦ inl (grind only same)
+      | inr differs ↦ elim (has-either at rest other (grind only (there, differs))) [
+          | inl here ↦ inl (grind only here)
+          | inr after ↦ inr after
+        ]
+    ]
+
+mod _ (engine : Engine) (rows : List Part) where
+  abbrev row_at : ℕ → Part
+  row_at at = get_or rows at nobody
+
+  -- The row of this place is among those of its pass.
+  row-there : (which : List ℕ) (at : ℕ) → has at which ≡ true
+      → (place : ℕ) × (get_elem? (all_rows engine (picked rows which)) place ≡ Some (rows_of engine (row_at at)))
+  row-there [] _ never = absurd (grind only never)
+  row-there (first ∷ rest) at there = elim (same_or_not first at) [
+        | inl same ↦ (0, ap (λ at. Some (rows_of engine (row_at at))) same)
+        | inr differs ↦ let (place, found) = row-there rest at (grind only (there, differs)) in (suc place, found)
+      ]
+
+  -- Whoever writes or has drafts runs in the last pass, and there everyone writes.
+  ran-last : (shapes : List Shape) (first : List Forward) (runs : List Run_of) {start last : Stage} → all_reading shapes first ≡ true
+      → Runs_of engine rows (first ++ writing (those true 0 shapes)) runs → Takes_runs runs start last → last.forked ≡ none
+      → (at : ℕ) → has at (all_places (first ++ writing (those true 0 shapes))) ≡ true
+      → ((get_or shapes at nothing).writes ≡ true) ⊎ (0 < length (row_at at).drafts)
+      → ((get_or shapes at nothing).writes ≡ true) × Just_ran (known_of last (row_at at).slot) (rows_of engine (row_at at))
+  ran-last shapes [] runs {start} {last} _ sent taken unforked at there _ =
+      let (there, left) = on (those true 0 shapes) runs sent taken there in (those-write shapes at there, left)
+    where
+      on : (parts : List ℕ) (runs : List Run_of) → Runs_of engine rows (writing parts) runs → Takes_runs runs start last
+          → has at (all_places (writing parts)) ≡ true
+          → (has at parts ≡ true) × Just_ran (known_of last (row_at at).slot) (rows_of engine (row_at at))
+      on [] _ _ _ never = absurd (grind only never)
+      on (_ ∷ _) [] never _ _ = absurd never
+      on (_ ∷ _) (_ ∷ _ ∷ _) (_, never) _ _ = absurd never
+      on (part ∷ rest) ((asked, work) ∷ []) ((_, _, _, _, is), _) (ready, _, _, runs, same) there =
+          let inside : has at (part ∷ rest) ≡ true = ap (has at) (sym (append-nil (part ∷ rest))) ∙ there in
+          let (place, found) = row-there (part ∷ rest) at inside in
+          (inside, run-leaves asked work {ready = ready} {last = last} (runs ∙ ap some (sym same)) (ap (λ work. work.kind) is) unforked place
+            (rows_of engine (row_at at)) (ap (λ work. get_elem? work.parts place) is ∙ found))
+  ran-last _ (_ ∷ _) [] _ never _ _ _ _ _ = absurd never
+  ran-last shapes (one ∷ rest) ((asked, work) ∷ more) {last = last} reading ((_, _, _, _, is), others) (ready, next, _, runs, later) unforked at
+      there tells = elim (has-either at one.parts (all_places (rest ++ writing (those true 0 shapes))) there) [
+        | inl here ↦
+            let (kind, reads) = reads-only shapes (one ∷ rest) reading 0 one refl in
+            absurd (elim tells [
+              | inl writes ↦ let never : true ≡ false = sym writes ∙ reads at here in grind only never
+              | inr drafts ↦
+                  let (place, found) = row-there one.parts at here in
+                  let bare = run-bare asked work {ready = ready} {last = next} runs (λ never. kind (ap (λ work. work.kind) (sym is) ∙ never)) place
+                    (rows_of engine (row_at at)) (ap (λ work. get_elem? work.parts place) is ∙ found) in
+                  omega only (drafts, bare)
+            ])
+        | inr after ↦ ran-last shapes rest more (grind only reading) others later unforked at after tells
+      ]
+
+-- ## The cuts
+
+wrote-at : (engine : Engine) (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → get_or (all_wrote engine parts) at false ≡ ltb part.slot engine.memory.count && is_writer (job_of part.slot engine) part.from
+wrote-at _ [] _ _ never = absurd (grind only never)
+wrote-at engine (first ∷ rest) zero part found =
+    let same : first ≡ part = grind only found in
+    ap (λ (part : Part). ltb part.slot engine.memory.count && is_writer (job_of part.slot engine) part.from) same
+wrote-at engine (_ ∷ rest) (suc at) part found = wrote-at engine rest at part found
+
+-- So many rows stay that there are no more than ran, and all tokens of the part stay.
+rows-between : (held : ℕ) (part : Part) → part.from + length part.tokens + length part.drafts < 2 ^ 32
+    → (length part.tokens ≤ rows_kept held part) × (rows_kept held part ≤ length part.tokens + length part.drafts)
+rows-between held part small =
+    let known = min (length part.tokens) word in
+    let most = min (length part.tokens + length part.drafts) word in
+    let ran = held - part.from in
+    let known_is : known ≡ length part.tokens = omega only small in
+    let most_is : most ≡ length part.tokens + length part.drafts = omega only small in
+    elim (either (leb held part.from || leb ran known)) [
+      | inl few ↦
+          let is : rows_kept held part ≡ known = ap (λ test. cond test known (cond (leb ran most) ran most)) few in
+          (omega only (is, known_is), omega only (is, known_is))
+      | inr more ↦
+          let past : known < ran = grind only more in
+          let is : rows_kept held part ≡ cond (leb ran most) ran most =
+            ap (λ test. cond test known (cond (leb ran most) ran most)) more in
+          elim (either (leb ran most)) [
+            | inl within ↦
+                let so = is ∙ ap (λ test. cond test ran most) within in
+                let few : ran ≤ most = grind only within in
+                (omega only (so, past, known_is), omega only (so, few, most_is))
+            | inr beyond ↦
+                let so = is ∙ ap (λ test. cond test ran most) beyond in
+                (omega only (so, known_is, most_is), omega only (so, most_is))
+          ]
+    ]
+
+-- `stage` lets the cut through if the slot has just run what the part says.
+cut-may : (engine : Engine) (held : ℕ) (part : Part) (known : Known) → Just_ran known (rows_of engine part) → 0 < length part.tokens
+    → part.from + length part.tokens + length part.drafts < 2 ^ 32 → may_cut (cut_for held part) known ≡ true
+cut-may engine held part known ran some_tokens small =
+    let rows = rows_kept held part in
+    let (least, most) = rows-between held part small in
+    let fits : leb part.from (word - rows) ≡ true =
+      let room : part.from ≤ word - rows = omega only (most, small) in grind only room in
+    let long : (cut_for held part).length ≡ part.from + rows = ap (λ test. cond test (part.from + rows) word) fits in
+    let some_length : ltb 0 (cut_for held part).length ≡ true =
+      let so : 0 < (cut_for held part).length = omega only (long, least, some_tokens) in grind only so in
+    let short : leb (cut_for held part).length known.length ≡ true =
+      let so : (cut_for held part).length ≤ known.length = omega only (long, most, ran.long) in grind only so in
+    let few : leb rows known.rows ≡ true = let so : rows ≤ known.rows = omega only (most, ran.rows) in grind only so in
+    let ends : eqb (known.from + rows) (cut_for held part).length ≡ true =
+      let so : known.from + rows ≡ (cut_for held part).length = omega only (long, ran.from_) in grind only so in
+    let all_or : known.unsure || eqb rows known.rows ≡ true = elim (either (ltb 0 (length part.drafts))) [
+        | inl drafts ↦ let unsure = ran.unsure (grind only drafts) in grind only unsure
+        | inr bare ↦
+            let none_there : length part.drafts ≤ 0 = grind only bare in
+            let so : rows ≡ known.rows = omega only (least, most, ran.rows, none_there) in grind only so
+      ] in
+    grind only (some_length, short, few, ends, all_or)
+
+mod _ {engine : Engine} {parts : List Part} (planned : Planned engine parts) (small : Small engine parts) where
+  -- A row that writes is the part itself.
+  pub row-same : {rows : List Part} → Writers_same engine parts rows → (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (get_or rows at nobody).slot ≡ part.slot → (get_or rows at nobody).from ≤ part.from
+      → writes engine (get_or rows at nobody) ≡ true → get_or rows at nobody ≡ part
+  row-same {rows} same at part found slot_is from_is written =
+      let plan = planned.each at part found in
+      let row = get_or rows at nobody in
+      let there : ltb row.slot engine.memory.count ≡ true = grind only ((small at part found).0, slot_is) in
+      let prompt : prompt_at engine row.slot ≡ plan.one.prompt =
+        ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) there
+          ∙ ap (λ slot. prompt_in (job_of slot engine)) slot_is ∙ ap prompt_in plan.is_job in
+      let read : prompt_at engine row.slot ≤ row.from = grind only written in
+      (part-at {𝓁} rows at part (same at part plan.one found plan.is_job (omega only (read, prompt, from_is)))).1
+
+  -- `stage` has what the last pass left of each slot that it is to hear of.
+  abbrev pub Left : Stage → Type 0
+  Left stage =
+      (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → told {𝓁} engine (all_wrote engine parts) at part ≡ true
+      → Just_ran (known_of stage part.slot) (rows_of engine part)
+
+  pub turn-left : {flight : Flight} {shapes : List Shape} {start last : Stage} (runs : List Run_of) → Flies engine parts flight shapes
+      → Runs_of engine flight.parts flight.forwards runs → Takes_runs runs start last → last.forked ≡ none → Left last
+  turn-left {flight} {shapes} {start} {last} runs flies sent taken unforked at part found tells =
+      let (first, forwards_are, reading) = flies.last in
+      let (row, is_row, widens) = flies.widens.1 at part found in
+      let (below, _) = part-at {𝓁} parts at part found in
+      let row_is : get_or flight.parts at nobody ≡ row = (part-at {𝓁} flight.parts at row is_row).1 in
+      let mine : Part = get_or flight.parts at nobody in
+      let slot_is : mine.slot ≡ part.slot = ap (λ (row : Part). row.slot) row_is ∙ widens.slot in
+      let from_is : mine.from ≤ part.from = omega only (ap (λ (row : Part). row.from) row_is, widens.from_) in
+      let shape = shape-at {𝓁} engine flight.parts shapes at flies.shaped (omega only (below, flies.widens.0)) in
+      let tells_so : ((get_or shapes at nothing).writes ≡ true) ⊎ (0 < length mine.drafts) =
+        elim (either (get_or (all_wrote engine parts) at false)) [
+          | inl wrote ↦
+              let plan = planned.each at part found in
+              let its : ltb part.slot engine.memory.count && is_writer (job_of part.slot engine) part.from ≡ true =
+                sym (wrote-at engine parts at part found) ∙ wrote in
+              let read_so : is_writer (job_of part.slot engine) part.from ≡ true = grind only its in
+              let read : leb plan.one.prompt part.from ≡ true = ap (λ job. is_writer job part.from) (sym plan.is_job) ∙ read_so in
+              let same : mine ≡ part =
+                (part-at {𝓁} flight.parts at part (flies.writers at part plan.one found plan.is_job (grind only read))).1 in
+              let there : ltb part.slot engine.memory.count ≡ true = grind only ((small at part found).0) in
+              let prompt : prompt_at engine part.slot ≡ plan.one.prompt =
+                ap (λ test. cond test (prompt_in (job_of part.slot engine)) 0) there ∙ ap prompt_in plan.is_job in
+              inl (shape.0 ∙ ap (writes engine) same ∙ ap (λ prompt. leb prompt part.from) prompt ∙ read)
+          | inr quiet ↦
+              let drafts : 0 < length part.drafts = grind only (tells, quiet) in
+              inr (omega only (drafts, ap (λ (row : Part). length row.drafts) row_is, ap length widens.drafts))
+        ] in
+      let (written, left) = ran-last engine flight.parts shapes first runs reading
+          (subst (λ forwards. Runs_of engine flight.parts forwards runs) forwards_are sent) taken unforked at
+          (ap (λ forwards. has at (all_places forwards)) (sym forwards_are)
+            ∙ flies.all.all_there at (omega only (below, flies.widens.0, flies.count))) tells_so in
+      let same : mine ≡ part = row-same flies.writers at part found slot_is from_is (sym shape.0 ∙ written) in
+      subst (λ (row : Part). Just_ran (known_of last row.slot) (rows_of engine row)) same left
+
+  -- `stage` takes all cuts of the turn. `after` is the engine when they are made.
+  pub cuts-fit : {after : Engine} {stage : Stage} → after.memory.count ≡ engine.memory.count → engine.memory.count ≤ 64
+      → length stage.slots ≡ 64 → stage.forked ≡ none → Left stage
+      → Taken (Order.Shorten (cuts_after after (all_wrote engine parts) parts)) stage
+  cuts-fit {after} {stage} count few size unforked left = on (has_drafts parts)
+    where
+      wrote : List Bool
+      wrote = all_wrote engine parts
+      on : (test : Bool) → Taken (Order.Shorten (cond test (all_cuts after wrote 0 parts) [])) stage
+      on false = (used stage, refl)
+      on true = cuts-taken (all_cuts after wrote 0 parts) {stage = used stage} unforked (cuts-apart {𝓁} after wrote 0 parts planned.ordered)
+          (λ place one found.
+            let (at, part, is_part, cut_is, tells) = cuts-of {𝓁} after wrote 0 parts place one found in
+            let (below, fits) = small at part is_part in
+            let place_is : 0 + at ≡ at = omega only in
+            let hears : told {𝓁} engine wrote at part ≡ true =
+              ap (λ count. (get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot count) (sym count)
+                ∙ subst (λ at. told {𝓁} after wrote at part ≡ true) place_is tells in
+            let its = cut-may engine (held_by part.slot after) part (known_of stage part.slot) (left at part is_part hears)
+                (planned.each at part is_part).some fits in
+            subst (λ (one : Cut). (one.slot < length stage.slots) × (may_cut one (known_of (used stage) one.slot) ≡ true)) (sym cut_is)
+              (omega only (below, few, size), its))

@@ -11,7 +11,7 @@ from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut
 from Rattle.begin.specs.Lemmas.Slots use untouched-held, untouched-kept, untouched-used
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
 from Rattle.begin.specs.Mover use Has, Place, World, after as world_after, at
-from Rattle.begin.specs.Runs use Cuts_rows, one_cut, place_cut
+from Rattle.begin.specs.Runs use long, one_cut, place_cut
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Past, Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -162,11 +162,11 @@ cancel-lets {slot = slot} {before = before} {after = after} did beside = lets-on
 
 abbrev pub Keeps_place : Option ℕ → Place → Type 0
 Keeps_place None _ = ⊤
-Keeps_place (Some count) place = Cuts_rows count place × (place_cut count place ≡ place)
+Keeps_place (Some count) place = (count ≡ long place) × (place_cut count place ≡ place)
 
 -- `stage` knows where it ends.
 pub known-keeps : (place : Place) {known : Known} → Same_place place known → Keeps_place (Some known.length) place
-known-keeps (Place.Has tokens) is = (_, ap Place.Has (take-long tokens (omega only is)))
+known-keeps (Place.Has tokens) is = (is, ap Place.Has (take-long tokens (omega only is)))
 known-keeps (Place.Again _ _ _) is = (is.0, refl)
 
 short-take : {A : Type 0} (count : ℕ) (all : List A) → length (take count all) ≤ count
@@ -182,13 +182,16 @@ job-below jobs slot is = elim (either slot (length jobs)) [
 ]
 
 pub part-is : (want : Want) (slot from_ : ℕ) (text : List ℕ) (job : Option Job) {part : Part}
-    → part_for want slot from_ text job ≡ Some part → (part.slot ≡ slot) × (part.from ≡ from_)
+    → part_for want slot from_ text job ≡ Some part → (part.slot ≡ slot) × (part.from ≡ from_) × (from_ < length text)
 part-is _ _ _ _ None never = absurd (not-none (sym never))
-part-is want slot from_ text (Some job) {part} is = on (eqb (min want.rows (length text - from_)) 0) is
+part-is want slot from_ text (Some job) {part} is = on (eqb (min want.rows (length text - from_)) 0) refl is
   where
-    on : (test : Bool) {one : Part} → cond test None (Some one) ≡ Some part → (part.slot ≡ one.slot) × (part.from ≡ one.from)
-    on true never = absurd (not-none (sym never))
-    on false is = let same = same-some is in (sym (ap (λ (part : Part). part.slot) same), sym (ap (λ (part : Part). part.from) same))
+    on : (test : Bool) {one : Part} → eqb (min want.rows (length text - from_)) 0 ≡ test → cond test None (Some one) ≡ Some part
+        → (part.slot ≡ one.slot) × (part.from ≡ one.from) × (from_ < length text)
+    on true _ never = absurd (not-none (sym never))
+    on false some_left is =
+        let same = same-some is in
+        (sym (ap (λ (part : Part). part.slot) same), sym (ap (λ (part : Part). part.from) same), grind only some_left)
 
 from-of : (test : Bool) (one other : Part) → (cond test one other).from ≡ cond test one.from other.from
 from-of true _ _ = refl
@@ -196,28 +199,34 @@ from-of false _ _ = refl
 
 -- The row of a part begins where the slot's place ends.
 pub row-keeps : {past : Past} {held prompt : ℕ} {text : List ℕ} (place : Place) (part : Part) → Placed past held prompt text place
-    → part.from ≡ held → Keeps_place (Some (widened past text part).from) place
-row-keeps {past} {held} {text = text} (Place.Has tokens) part (none, are) from_ =
+    → part.from ≡ held → held ≤ length text → Keeps_place (Some (widened past text part).from) place
+row-keeps {past} {held} {text = text} (Place.Has tokens) part (none, are) from_ inside =
     let start : (widened past text part).from ≡ held =
       from-of (eqb past.again 0) part _ ∙ ap (λ test. cond test part.from past.again) {y = true} (grind only none) ∙ from_ in
-    (_, ap Place.Has (take-long tokens (omega only (ap length are, short-take held text, start))))
-row-keeps {past} {text = text} (Place.Again start _ _) part (again, _, _, large, _, _, _, _) _ =
+    (start ∙ sym (ap length are ∙ length-take_of_le held text inside),
+      ap Place.Has (take-long tokens (omega only (ap length are, short-take held text, start))))
+row-keeps {past} {text = text} (Place.Again start _ _) part (again, _, _, large, _, _, _, _) _ _ =
     (from-of (eqb past.again 0) part _ ∙ ap (λ test. cond test part.from past.again) {y = false} (grind only (again, large)) ∙ again, refl)
 
 -- ## The chunk that has stopped between two layers
 
 pub part-slot : {part : Part} (begun : Option Begun) {engine : Engine} → part_from begun engine ≡ Some part
     → (is_begun part.slot begun ≡ true) × (part.from ≡ held_by part.slot engine)
+      × (held_by part.slot engine < length (text_of part.slot engine))
 part-slot None never = absurd (not-none (sym never))
 part-slot {part} (Some one) {engine} is =
-    let (slot, from_) =
+    let (slot, from_, inside) =
       part-is (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine)
         {part = part} is in
-    (grind only slot, from_ ∙ ap (λ slot. held_by slot engine) (sym slot))
+    (grind only slot, from_ ∙ ap (λ slot. held_by slot engine) (sym slot),
+      subst (λ slot. held_by slot engine < length (text_of slot engine)) (sym slot) inside)
 
 pub part-held : {part : Part} (inner : Loop) (slot : ℕ) → begun_part inner ≡ Some part → part.slot ≡ slot
-    → part.from ≡ held_by slot inner.engine
-part-held {part} inner slot is same = (part-slot {part = part} inner.begun is).1 ∙ ap (λ slot. held_by slot inner.engine) same
+    → (part.from ≡ held_by slot inner.engine) × (held_by slot inner.engine < length (text_of slot inner.engine))
+part-held {part} inner slot is same =
+    let (_, from_, inside) = part-slot {part = part} inner.begun is in
+    (from_ ∙ ap (λ slot. held_by slot inner.engine) same,
+      subst (λ slot. held_by slot inner.engine < length (text_of slot inner.engine)) same inside)
 
 only-one : {slot other : ℕ} (begun : Option Begun) → is_begun slot begun ≡ true → other ≢ slot → is_begun other begun ≡ false
 only-one None never _ = absurd (grind only never)
@@ -287,11 +296,11 @@ abbrev cut_to : (slot : ℕ) → Option ℕ → World → World
 cut_to _ None world = world
 cut_to slot (Some count) world = one_cut (record { slot = slot; length = count; rows = 0 }) world
 
-cut-told : (slot : ℕ) (stopped : Option ℕ) {world : World} → Keeps_place stopped (world.places slot)
+cut-told : (slot : ℕ) (stopped : Option ℕ) {world : World} → slot < 64 → Keeps_place stopped (world.places slot)
     → Told (closing slot stopped) world (cut_to slot stopped world)
-cut-told _ None _ = Told.nothing_more
-cut-told slot (Some count) (cuts, _) =
-    Told.shortened [ record { slot = slot; length = count; rows = 0 } ] (cuts, _) Told.nothing_more
+cut-told _ None _ _ = Told.nothing_more
+cut-told slot (Some count) small (whole, _) =
+    Told.shortened [ record { slot = slot; length = count; rows = 0 } ] (small, refl, whole, _) Told.nothing_more
 
 cut-places : (slot : ℕ) (stopped : Option ℕ) (world : World) → Keeps_place stopped (world.places slot)
     → (other : ℕ) → (cut_to slot stopped world).places other ≡ world.places other
@@ -320,17 +329,18 @@ cut-rest _ None _ _ = (refl, refl, refl)
 cut-rest _ (Some _) _ _ = (refl, refl, refl)
 
 pub ended-matches : {stage : Stage} {pasts pasts' : Pasts} {before middle after : Loop} {slot : ℕ} {job : Job}
-    {stopped : Option ℕ} {later : List Order} → job_of slot before.engine ≡ Some job → Gone slot before middle
+    {stopped : Option ℕ} {later : List Order} → job_of slot before.engine ≡ Some job → slot < before.engine.memory.count
+    → Gone slot before middle
     → Stops_at stage pasts before slot stopped → Empties middle.engine after.engine → after.begun ≡ middle.begun
     → Makes_right pasts pasts' middle.engine after.engine later → (world : World) → Matches pasts before world
     → Counted stage before.engine world
     → (world' : World) × Told (closing slot stopped ++ later) world world' × Matches pasts' after world'
       × Counted stage after.engine world'
-ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {stopped} {later} is_job gone stops empties
+ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {stopped} {later} is_job below gone stops empties
     same_begun makes world matches counted =
     let (told, now, places) = tidy-matches {before = before} {middle = middle} {after = after} {later = later} matches
           gone.lets closed shuts empties makes in
-    (world_after later cut, told-both (cut-told slot stopped keeps) told, now, λ other job below is.
+    (world_after later cut, told-both (cut-told slot stopped (omega only (below, matches.fits.size.1)) keeps) told, now, λ other job below is.
       let was = still other job is in
       let differs = apart other job was in
       subst (λ place. Same_place place (known_of stage other)) (sym (places other ∙ cut-places slot stopped world keeps other))

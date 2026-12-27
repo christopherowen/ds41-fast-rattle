@@ -17,10 +17,9 @@ pub mod shown;
 ghost {
     from Rattle.begin.specs use
         All_widened, Begins, Begins_well, Best_of, Closed, Fits, Goes_by, Is_clean, Lets_go, Lists, Offers_checkpoint, Runs_enough,
-        Stops_some,
-        Sound, Swept, Unused, adopts, all_bare, all_starts, all_widened, begun, donor_of, donors_of, first_orders, firsts_of,
-        forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for, least_of,
-        left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
+        Sound, Stops_some, Swept, Unused, Writers_same, adopts, all_bare, all_starts, all_widened, begun, donor_of, donors_of,
+        first_orders, firsts_of, forget, from_checkpoint, from_pages, from_running, giver, goes_on_from, has_all, has_job, hold_for,
+        least_of, left_over, lender, limits_of, max_of, offered, orders_after, past_after, past_at, plan_of, points_of,
         saves_more, slot_in, spoiled_of, start_of, stays, still_full, way_at, way_end, whole_for, widened
 };
 ghost { from Rattle.begin.specs.Faults use Sources, Traced, Untouched, allowed, began, gets, marked, origin_at };
@@ -590,6 +589,11 @@ impl Pasts {
             (world : World) → Fits self.now engine.now world
             → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → IsPart engine.now part)
             → All_widened engine.now parts.now result
+        }
+        ensures writers {
+            (world : World) → Fits self.now engine.now world
+            → ((at : ℕ) (part : _) → get_elem? parts.now at ≡ Some part → IsPart engine.now part)
+            → Writers_same engine.now parts.now result
         }
     {
         let (mut all, mut at) = (Vec::new(), 0);

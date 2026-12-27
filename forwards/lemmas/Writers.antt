@@ -1,0 +1,106 @@
+-- What it means that all slots that write run in the last pass. Start at `reads-only` and `those-write`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.forwards.specs use all_plain, all_reading, is_reading, is_short, is_single, nothing, those, writing
+from Rattle.forwards.specs.Turn use Writers_last, has
+from Rattle.forwards.types use Forward, Shape
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+plain-reads : (shapes : List Shape) (parts : List ℕ) → all_plain shapes parts ≡ true → (at : ℕ) → has at parts ≡ true
+    → (get_or shapes at nothing).writes ≡ false
+plain-reads _ [] _ _ never = absurd (grind only never)
+plain-reads shapes (one ∷ rest) plain at there = elim (same_or_not one at) [
+      | inl same ↦ subst (λ at. (get_or shapes at nothing).writes ≡ false) same (grind only plain)
+      | inr differs ↦ plain-reads shapes rest (grind only plain) at (grind only (there, differs))
+    ]
+
+only-one : (parts : List ℕ) → length parts ≡ 1 → (at : ℕ) → has at parts ≡ true → get_or parts 0 0 ≡ at
+only-one [] never _ _ = absurd (omega only never)
+only-one (one ∷ []) _ _ there = grind only there
+only-one (_ ∷ _ ∷ _) never _ _ = absurd (omega only never)
+
+reads : (shapes : List Shape) (forward : Forward) → is_reading shapes forward ≡ true
+    → (forward.kind ≢ 2) × ((at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ false)
+reads shapes forward reading = elim (either (is_single shapes forward)) [
+      | inl single ↦
+          (λ never. grind only (single, never), λ at there.
+            let one : length forward.parts ≡ 1 = grind only single in
+            subst (λ at. (get_or shapes at nothing).writes ≡ false) (only-one forward.parts one at there) (grind only single))
+      | inr more ↦
+          let short : is_short shapes forward ≡ true = grind only (reading, more) in
+          (λ never. grind only (short, never), plain-reads shapes forward.parts (grind only short))
+    ]
+
+-- A pass before that one is of another kind, and has none of those that write.
+pub reads-only : (shapes : List Shape) (first : List Forward) → all_reading shapes first ≡ true
+    → (place : ℕ) (forward : Forward) → get_elem? first place ≡ Some forward
+    → (forward.kind ≢ 2) × ((at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ false)
+reads-only _ [] _ _ _ never = absurd (grind only never)
+reads-only shapes (one ∷ _) reading zero forward found =
+    let same : one ≡ forward = grind only found in
+    subst (λ (forward : Forward). (forward.kind ≢ 2)
+        × ((at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ false)) same
+      (reads shapes one (grind only reading))
+reads-only shapes (_ ∷ rest) reading (suc place) forward found = reads-only shapes rest (grind only reading) place forward found
+
+written : (shapes : List Shape) (first at : ℕ) → has at (those true first shapes) ≡ true
+    → (first ≤ at) × ((place : ℕ) → first + place ≡ at → (get_or shapes place nothing).writes ≡ true)
+written [] _ _ never = absurd (grind only never)
+written (shape ∷ rest) first at there = elim (same_or_not first at) [
+      | inl same ↦ (omega only same, λ place is.
+          let here : place ≡ 0 = omega only (same, is) in
+          subst (λ place. (get_or (shape ∷ rest) place nothing).writes ≡ true) (sym here) (elim (either shape.writes) [
+            | inl writes ↦ writes
+            | inr isnt ↦
+                let (after, _) = written rest (suc first) at (grind only (there, isnt)) in
+                absurd (omega only (after, same))
+          ]))
+      | inr differs ↦
+          let later : has at (those true (suc first) rest) ≡ true = elim (either shape.writes) [
+              | inl writes ↦ grind only (there, writes, differs)
+              | inr isnt ↦ grind only (there, isnt)
+            ] in
+          let (after, others) = written rest (suc first) at later in
+          (omega only after, next after others)
+    ]
+  where
+    next : suc first ≤ at → ((place : ℕ) → suc first + place ≡ at → (get_or rest place nothing).writes ≡ true)
+        → (place : ℕ) → first + place ≡ at → (get_or (shape ∷ rest) place nothing).writes ≡ true
+    next after _ zero is = absurd (omega only (after, is))
+    next _ others (suc place) is = others place (omega only is)
+
+pub those-write : (shapes : List Shape) (at : ℕ) → has at (those true 0 shapes) ≡ true → (get_or shapes at nothing).writes ≡ true
+those-write shapes at there = (written shapes 0 at there).1 at omega
+
+in-writing : (parts : List ℕ) (place : ℕ) (forward : Forward) → get_elem? (writing parts) place ≡ Some forward → forward.parts ≡ parts
+in-writing [] _ _ never = absurd (grind only never)
+in-writing (_ ∷ _) zero forward found = grind only found
+in-writing (_ ∷ _) (suc _) _ never = absurd (grind only never)
+
+in-last : (shapes : List Shape) (first : List Forward) → all_reading shapes first ≡ true
+    → (place : ℕ) (forward : Forward) → get_elem? (first ++ writing (those true 0 shapes)) place ≡ Some forward → forward.kind ≡ 2
+    → forward.parts ≡ those true 0 shapes
+in-last shapes [] _ place forward found _ = in-writing (those true 0 shapes) place forward found
+in-last shapes (one ∷ rest) reading zero forward found is =
+    absurd ((reads-only shapes (one ∷ rest) reading 0 forward (grind only found)).0 is)
+in-last shapes (one ∷ rest) reading (suc place) forward found is =
+    in-last shapes rest (grind only reading) place forward (grind only found) is
+
+-- Whatever is in the pass of kind 2 writes.
+pub last-writes : (shapes : List Shape) (forwards : List Forward) → Writers_last shapes forwards
+    → (place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward → forward.kind ≡ 2
+    → (at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true
+last-writes shapes forwards (first, all, reading) place forward found is at there =
+    let parts : forward.parts ≡ those true 0 shapes =
+      in-last shapes first reading place forward (ap (λ forwards. get_elem? forwards place) (sym all) ∙ found) is in
+    those-write shapes at (ap (has at) (sym parts) ∙ there)

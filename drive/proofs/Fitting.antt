@@ -12,6 +12,7 @@ from Rattle.begin.specs.Mover use Obeys, Passes, World, after
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use closed-now, empties-all, has-job, lets-all, lets-then
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Cuts use all_wrote, cuts_after
 from Rattle.drive.specs.Fitting use Empties, Ran_as
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.drive.types use books-Books as Books
@@ -70,17 +71,18 @@ Ran_right pasts pasts' engine parts alone orders =
     → Passes as_ran alone before engine world world'
     → Obeys orders world' × Fits pasts' engine (after orders world')
 
-abbrev Cuts_so : Engine → List Part → List Fork → Option Won → (old new : List Order) → List Cut → Type 0
-Cuts_so engine parts forks won old new cuts =
+abbrev Cuts_so : Engine → List Part → List Fork → Option Won → (old new : List Order) → (said cuts : List Cut) → Type 0
+Cuts_so engine parts forks won old new said cuts =
     (new ≡ old ++ (joins forks parts won ++ cut_by cuts)) × (won ≢ None → cuts ≡ [])
-      × (won ≡ None → Keeps_right engine parts cuts)
+      × (won ≡ None → Keeps_right engine parts cuts × (cuts ≡ said))
 
-cuts-so : {engine : Engine} {parts : List Part} {forks : List Fork} (won : Option Won) {old new : List Order}
+cuts-so : {engine : Engine} {parts : List Part} {forks : List Fork} (won : Option Won) {old new : List Order} {said : List Cut}
     → (won ≢ None → new ≡ old ++ joins forks parts won)
-    → (won ≡ None → (cuts : List Cut) × (new ≡ old ++ (joins forks parts None ++ cut_by cuts)) × Keeps_right engine parts cuts)
-    → (cuts : List Cut) × Cuts_so engine parts forks won old new cuts
-cuts-so None _ lost = let (cuts, is, keeps) = lost refl in
-    (cuts, (is, λ never. absurd (never refl), λ _. keeps))
+    → (won ≡ None → (cuts : List Cut) × (new ≡ old ++ (joins forks parts None ++ cut_by cuts)) × Keeps_right engine parts cuts
+      × (cuts ≡ said))
+    → (cuts : List Cut) × Cuts_so engine parts forks won old new said cuts
+cuts-so None _ lost = let (cuts, is, keeps, said) = lost refl in
+    (cuts, (is, λ never. absurd (never refl), λ _. (keeps, said)))
 cuts-so {parts = parts} {forks = forks} (Some one) {old = old} won _ =
     ([], (won (λ never. absurd (grind only never)) ∙ ap (old ++◌) (sym (append-nil (joins forks parts (Some one)))),
       λ _. refl, λ never. absurd (grind only never)))
@@ -131,7 +133,7 @@ books-impl-Books-land-returns-clause-lands it stepper is =
       record {
         answers = answers; middle = middle; stopped = stopped;
         won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; fit = it.requires.fit; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
-        stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = settled.1.2;
+        stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = λ none. (settled.1.2 none).0; cut_so = λ none. (settled.1.2 none).1;
         plain = it.take-stepper.ensures.nobody;
         tried = λ part own some same given.
           it.take-stepper.ensures.won part own some same (it.as_slice-3.ensures.value ∙ given);
@@ -182,18 +184,27 @@ books-impl-Books-land-returns-clause-lands it stepper is =
     six : it.as_slice-6.result.now ≡ parts
     six = it.as_slice-6.ensures.value ∙ copied
 
-    settled : (cuts : List Cut) × Cuts_so stopped parts forks won old.orders it.borrow-settle.new.orders cuts
+    wrote_are : it.as_slice-7.result.now ≡ all_wrote before parts
+    wrote_are = it.as_slice-7.ensures.value ∙ it.that_write-wrote.ensures.value
+      ∙ ap (λ engine. all_wrote engine it.as_slice-2.result.now) it.engine.ensures.value
+      ∙ ap (all_wrote before) (it.as_slice-2.ensures.value ∙ copied)
+
+    settled : (cuts : List Cut) × Cuts_so stopped parts forks won old.orders it.borrow-settle.new.orders
+        (cuts_after stopped (all_wrote before parts) parts) cuts
     settled = cuts-so won
         (λ some.
           subst (λ parts. it.borrow-settle.new.orders ≡ old.orders ++ joins forks parts won) six
             (it.settle.ensures.won some ∙ ap (λ orders. orders ++ joins forks it.as_slice-6.result.now won) told))
         (λ none.
-          let (cuts, first, keeps) = it.settle.ensures.lost none in
+          let (cuts, first, keeps, said) = it.settle.ensures.lost none in
           (cuts,
             subst (λ parts. it.borrow-settle.new.orders ≡ old.orders ++ (joins forks parts None ++ cut_by cuts)) six
               (first ∙ ap (λ orders. orders ++ (joins forks it.as_slice-6.result.now None ++ cut_by cuts)) told),
             subst (λ parts. Keeps_right stopped parts cuts) six
-              (subst (λ engine. Keeps_right engine it.as_slice-6.result.now cuts) it.engine-2.ensures.value keeps)))
+              (subst (λ engine. Keeps_right engine it.as_slice-6.result.now cuts) it.engine-2.ensures.value keeps),
+            said ∙ ap (λ engine. cuts_after engine it.as_slice-7.result.now it.as_slice-6.result.now) it.engine-2.ensures.value
+              ∙ ap (λ wrote. cuts_after stopped wrote it.as_slice-6.result.now) wrote_are
+              ∙ ap (cuts_after stopped (all_wrote before parts)) six))
 
     cuts : List Cut
     cuts = settled.0

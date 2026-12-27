@@ -8,3 +8,4 @@ pub mod Tried
 pub mod Told
 pub mod Slots
 pub mod Settled
+pub mod Cutting

@@ -182,9 +182,10 @@ A turn of `step` can need several passes, since the mover computes long and shor
 from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
-`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take the order, the engine
-ends and says so, before any rank has begun it. The same holds for orders that the mover would take although the result
-would be wrong, such as a draft from a slot whose last drafts nobody has judged. Its comments name each of them.
+`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run`, the engine ends
+and says so, before any rank has begun it. That can't happen with any other order, as said below. `stage` also refuses orders
+that the mover would take although the result would be wrong, such as a draft from a slot whose last drafts nobody has judged.
+Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
 
 These orders depend on others before them:
@@ -279,16 +280,22 @@ While a slot has a request, something can always run. A planned turn has a part 
 there, and a turn with passes left has a next one (`Has_more` in `drive/specs/More.antt`, `ghost more` in `Drive`). The driver
 once had a message for the other case, that requests were left and nothing could run. No such message is needed any more.
 
+`stage` takes every order that isn't a `Run`, and so does `shown`, which knows the pictures. So the driver needs no way out for
+the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` in `Drive`).
+
+- For memory, checkpoints, prompts that begin or go on, masks, the choice of a first token and the question for the experts, that
+  follows from what the driver remembers.
+- For drafts, branches and pictures the driver asks both first, and there is always a way on if one says no: the slot doesn't
+  draft, the drafter's plan stays as it is, the pass has no branch, or the request with the picture ends.
+- `Join` and `Shorten` end a turn. `Join` names a branch only if its rows ran, and never more of them than ran. A `Shorten` may
+  only name slots of the last `Run`, and a turn can have several. `forwards` puts all slots that write into the last one, and
+  nobody else (`Writers_last` in `forwards/specs/Turn.antt`), and only these have drafts. So each slot of a `Shorten` ran just
+  before it, with the rows that the driver counts from (`drive/proofs/Shortening.antt`).
+
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. If `stage` doesn't take an order, the engine ends, and the theorem is
-  about the orders that it takes. It always takes all but two that aren't a `Run`, and so does `shown`, which knows the pictures
-  (`ensures takes` of `tell`). For memory, checkpoints, prompts that begin or go on, masks, the choice of a first token and the
-  question for the experts, that follows from what the driver remembers. For drafts, branches and pictures the driver asks both
-  first, and there is always a way on if one says no: the slot doesn't draft, the drafter's plan stays as it is, the pass has no
-  branch, or the request with the picture ends. The two that are left are `Join` and `Shorten` (`Unsure` in
-  `begin/specs/Settled.antt`). For a `Run` it isn't proved either. If the mover's answer doesn't fit its order, the engine ends
-  as well.
+- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`. The other is that the mover's
+  answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
@@ -498,7 +505,7 @@ That is about the pool's note of which slabs have memory. `stage` has a note of 
 differ while an order for memory waits, or while a `Map` has no answer, and then only by the slabs of that one order. `Slabs_so`
 in `drive/specs/Memory.antt` says so, and it is a part of `Drive` too (`ghost memory`). At most one such order waits at a time. A
 `Map` names only slabs without memory, an `Unmap` only slabs that have some, and both name each slab once. So `stage` takes
-every order for memory (`ensures takes` of `tell`), and also gives back the slabs of a `Map` that some rank has refused.
+every order for memory, and also gives back the slabs of a `Map` that some rank has refused.
 
 `stage` still looks at each page again before a `Run` goes out. And `tests/drive_check.cpp` has a mover that refuses a copy from
 a slab that lost its memory since the last pass, also if it has some again.

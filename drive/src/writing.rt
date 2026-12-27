@@ -2,6 +2,7 @@
 
 ghost { from native.List use length };
 ghost { from Rattle.drive.specs use can_draft };
+ghost { from Rattle.drive.specs.Cuts use all_wrote };
 ghost { from Rattle.drive.specs.Drafting use All_write, Writes };
 
 use crate::flying::line_of;
@@ -64,7 +65,7 @@ pub fn is_drawn(temperature: u32) -> bool {
 /// Which of these parts are of slots that write. `engine` is what there was before the pass.
 #[total]
 pub fn that_write(engine: &Engine, parts: &[Part]) -> Vec<bool>
-    ensures { length result ≡ length parts.now }
+    ensures { result ≡ all_wrote engine.now parts.now }
 {
     let mut all = Vec::new();
     for part in parts {

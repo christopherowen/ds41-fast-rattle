@@ -5,24 +5,26 @@ mod Split {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use find, lacks, last, other, unless as if_not, walked, why
-from Rattle.accept.specs.Along use given_on
+from Rattle.accept.specs.Along use branch-adds, drafts_on, given_on
 from Rattle.accept.types use Branch, End, Fault, Length, Reason
 from Rattle.admit.specs.Memory use is_parked
 from Rattle.begin.specs use all_bare
 from Rattle.begin.specs.Runs use All_idle, Sent, Tries, is_among, slots_in
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Branching use some-there
-from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at
+from Rattle.drive.crate.proofs.Sent use asked-prompt, has-back, has-front, part-at, shape-at
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Branches use alike, join_of, said_of
-from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Sent use Flies, writes
 from Rattle.drive.specs.Split use Ends_so, Sends_tries
 from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Lemmas.Writers use last-writes
 from Rattle.forwards.specs.Turn use distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of, rows_of_fork, with_forks, work_of
 from Rattle.orders.types use Asked, Branch as Order_branch, How, Order
-from Rattle.serve.specs use Beside, Ends, IsPart, Passed, Planned, Took, held_by, job_of, keeps, on_branch, stop_of, text_of
+from Rattle.serve.specs use
+    Beside, Ends, IsPart, Passed, Planned, Took, fault_if, held_by, is_bad, job_of, keeps, on_branch, reason_of, stop_of, text_of, tokens_of
 from Rattle.serve.specs.Forks use Forked, IsFork, branches_of, chosen, first_token, unless_fault, won_of
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.share.types use Rows, Work
@@ -224,7 +226,7 @@ mod _ {engine : Engine} {part : Part} {forks : List Fork} {flight : Flight} {sha
       → give (Order.Fork part.slot part.from (said_of forks)) stage ≡ some forked
       → Sends_tries engine flight forks forked last order
       → (how : How) × (asked : List Asked) × (words : List ℕ) × (one : Asked) × (order ≡ Order.Run how asked words)
-        × Sent engine part one (rows_of engine itself) × All_idle engine (said_of forks)
+        × (writes engine itself ≡ true) × Sent engine part one (rows_of engine itself) × All_idle engine (said_of forks)
         × Tries stage last (rows_of engine itself) (fork_rows forks) (said_of forks) asked
   turn-split {stage} {forked} {last} some_forks splits (forward, how, own, words, lines, copies, found, is, asks, ran) =
       let asked : List Asked = own ++ alike own forks in
@@ -236,7 +238,7 @@ mod _ {engine : Engine} {part : Part} {forks : List Fork} {flight : Flight} {sha
       let begun = begins-fork part.slot part.from (said_of forks) stage splits in
       let takes : (eqb forward.kind 2 && branches_run (rows_at part.slot work.parts) work.parts (said_of forks)) ≡ true =
         let fork_too = ap (λ forked. fork_takes forked work) (sym begun) ∙ takes-fork asked work forked ran in grind only fork_too in
-      let writes : forward.kind ≡ 2 = grind only takes in
+      let is_last : forward.kind ≡ 2 = grind only takes in
       let which_is : which ≡ [ 0 ] =
         elim (none-or-first which
             (λ at there. let small = flies.all.no_other at (all_in at there) in omega only (small, flies.count, long))
@@ -250,14 +252,17 @@ mod _ {engine : Engine} {part : Part} {forks : List Fork} {flight : Flight} {sha
       let (row, row_there, widens) = flies.widens.1 0 part refl in
       let row_is : itself ≡ row = (part-at {𝓁} flight.parts 0 row row_there).1 in
       let its_slot : itself.slot ≡ part.slot = ap (λ (row : Part). row.slot) row_is ∙ widens.slot in
-      (how, asked, words, one, is,
+      let written : writes engine itself ≡ true =
+        sym (shape-at {𝓁} engine flight.parts shapes 0 flies.shaped (omega only long)).0
+          ∙ last-writes shapes flight.forwards flies.last flight.at forward found is_last 0 (ap (has 0) which_is ∙ refl) in
+      (how, asked, words, one, is, written,
         subst (λ row. Sent engine part one (rows_of engine row)) (sym row_is) (record {
           slot = widens.slot; from_ = widens.from_; ends = widens.ends; tokens = widens.tokens; drafts = widens.drafts;
           prompt = λ job is_job.
             let none_asked : one.prompt ≡ cond (eqb forward.kind 2) 0 job.prompt =
               asked-prompt {𝓁} engine lines forward.kind flight.parts 0 one job (omega only long) its
                 (ap (λ slot. job_of slot engine) its_slot ∙ is_job) in
-            let zero_so : one.prompt ≡ 0 = none_asked ∙ ap (λ kind. cond (eqb kind 2) 0 job.prompt) writes in
+            let zero_so : one.prompt ≡ 0 = none_asked ∙ ap (λ kind. cond (eqb kind 2) 0 job.prompt) is_last in
             omega only zero_so;
         }),
         idle-in engine forks (λ at fork found. (is-fork fit at fork found).idle),
@@ -266,7 +271,7 @@ mod _ {engine : Engine} {part : Part} {forks : List Fork} {flight : Flight} {sha
           forks = subst (λ slot. give (Order.Fork slot part.from (said_of forks)) stage ≡ some forked) (sym its_slot) splits;
           masks = inl refl; runs = ran;
           parts = ap (λ which. all_rows engine (picked flight.parts which) ++ fork_rows forks) which_is;
-          writes = writes; within = among-them forks;
+          writes = is_last; within = among-them forks;
         })
     where
       nothing-ran : (forks : List Fork) → forks ≢ [] → (parts : List Rows) {own : ℕ} → own ≡ 0
@@ -335,11 +340,42 @@ Has_fault (Some Length) = ⊥
 Has_fault None = ⊥
 
 fault-or-won : (reason : Option Reason) (won : Won)
-    → (Has_fault reason × (unless_fault reason won ≡ None)) ⊎ (unless_fault reason won ≡ Some won)
+    → (Has_fault reason × (unless_fault reason won ≡ None)) ⊎ ((reason ≢ Some Fault) × (unless_fault reason won ≡ Some won))
 fault-or-won (Some Fault) _ = inl (_, refl)
-fault-or-won (Some End) _ = inr refl
-fault-or-won (Some Length) _ = inr refl
-fault-or-won None _ = inr refl
+fault-or-won (Some End) _ = inr (λ never. absurd (grind only never), refl)
+fault-or-won (Some Length) _ = inr (λ never. absurd (grind only never), refl)
+fault-or-won None _ = inr (λ never. absurd (grind only never), refl)
+
+-- A branch that wins adds a token at least, and no more than it has rows.
+won-adds : (one : Job) (part : Part) (text : List ℕ) (given : List (Option ℕ)) (branches : List Branch) (branch : Branch)
+    {tokens : List ℕ} {reason : Option Reason} → length text ≤ part.from + length part.tokens
+    → chosen (Some one) part text given branches ≡ Some branch
+    → tokens ≡ tokens_of one (on_branch (Some branch) part) text (given_on (Some branch) given)
+    → reason ≡ reason_of one (on_branch (Some branch) part) text (given_on (Some branch) given) tokens → reason ≢ Some Fault
+    → (0 < length tokens - (branch.depth + 1)) × (length tokens - (branch.depth + 1) ≤ suc (length branch.drafts))
+won-adds one part text given branches branch {tokens} {reason} known is tokens_are why_ no_fault =
+    let goes_on : ltb (part.from + length part.tokens) (length text) ≡ false = grind only known in
+    let stop = stop_of one text in
+    let went : other (why (lacks stop.end stop.left part.drafts given) stop first) branches first ≡ Some branch =
+      ap (λ test. cond test None (other (why (lacks stop.end stop.left part.drafts given) stop first) branches first))
+        (sym goes_on) ∙ is in
+    let all : tokens ≡ walked stop.end stop.left on has = tokens_are ∙ ap (λ test. cond test [] (walked stop.end stop.left on has)) goes_on in
+    let (adds, few) = branch-adds stop part.drafts given branches branch went in
+    let size = ap length all in
+    elim (either (lacks stop.end stop.left on has)) [
+      | inl lacking ↦
+          absurd (no_fault (why_
+            ∙ ap (λ test. cond test (fault_if (is_bad has)) (why (lacks stop.end stop.left on has) stop tokens)) goes_on
+            ∙ ap (λ test. why test stop tokens) lacking))
+      | inr complete ↦ let more = adds complete in (omega only (more, size), omega only (few, size))
+    ]
+  where
+    first : List ℕ
+    first = walked one.stop (one.end - length text) part.drafts given
+    on : List ℕ
+    on = drafts_on (Some branch) part.drafts
+    has : List (Option ℕ)
+    has = given_on (Some branch) given
 
 nothing-kept : {before after : Engine} {held slot : ℕ} (reason : Option Reason) → Has_fault reason
     → (reason ≢ None → Ends (keeps true reason) held slot before after) → held_by slot after ≡ 0
@@ -408,13 +444,18 @@ mod _ {engine after : Engine} {part : Part} {forks : List Fork} (planned : Plann
         | inl (fault, nobody_won) ↦
             subst (Ends_so engine after part forks given answer (Some branch)) (sym nobody_won)
               (inr (nothing-kept answer.reason fault took.ends))
-        | inr has_won ↦
+        | inr (no_fault, has_won) ↦
+            let (some_kept, few) = won-adds took.one part (text_of part.slot engine) given (branches_of 0 forks forked) branch all_known
+                (ap (λ job. chosen job part (text_of part.slot engine) given (branches_of 0 forks forked)) (sym took.is_job) ∙ is)
+                took.tokens took.reason no_fault in
+            let token = ap length (is-fork fit at fork found).token in
+            let drafts = ap length its_drafts in
             subst (Ends_so engine after part forks given answer (Some branch)) (sym has_won)
               (branch-planned branch all_known (at, fork, found, its_slot, its_depth, its_drafts), passed, record {
                 place = at; row = rows_of_fork fork; depth = branch.depth;
                 found = row-of forks at fork found; slot = sym its_slot;
                 from_ = (is-fork fit at fork found).from ∙ ap (λ depth. part.from + length part.tokens + depth) (sym its_depth);
-                stay = refl;
+                stay = refl; some = some_kept; few = omega only (few, token, drafts);
               })
       ]
 

@@ -11,7 +11,7 @@ from Rattle.drive.crate.proofs.Taking use none-taken, taken-with
 from Rattle.drive.crate.proofs.Waits use waits-told
 from Rattle.drive.specs.Memory use Slabs_so
 from Rattle.drive.specs.Steps use Steps, awaited_by
-from Rattle.drive.specs.Taken use Can_ask, Taken_so, length_for
+from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
@@ -64,41 +64,41 @@ still-asks (Doing.Layers _ _) _ _ _ = tt
 still-asks (Doing.Turn _ _ _) _ _ _ = tt
 still-asks (Doing.Tries _ _ _) _ _ _ = tt
 
+-- Both take it, as the driver's own invariant says.
+takes : (drive : Drive) {order : Order} → drive.sent ≡ Sent.Nothing → drive.held ≡ some order
+    → Taken_so drive.doing drive.sent drive.stage drive.shown drive.held → Both_take order drive.stage drive.shown
+takes drive nothing held taken =
+    (subst (λ held. Taken_so drive.doing Sent.Nothing drive.stage drive.shown held) held (taken-with drive refl nothing taken)).0
+
+pub tell-unwrap-order-allowed : goal.tell-unwrap-order-allowed-goal
+tell-unwrap-order-allowed it never = let (_, held) = it.requires.holds in grind only (held, never)
+
+pub tell-unwrap-allowed : goal.tell-unwrap-allowed-goal
+tell-unwrap-allowed it never =
+    let ((_, given), _) = takes it.args.drive it.requires.nothing it.unwrap-order.ensures.value it.ranges.drive-invariant.taken in
+    grind only (given, it.give.ensures.value, never)
+
+pub tell-unwrap-2-allowed : goal.tell-unwrap-2-allowed-goal
+tell-unwrap-2-allowed it never =
+    let (_, (_, given)) = takes it.args.drive it.requires.nothing it.unwrap-order.ensures.value it.ranges.drive-invariant.taken in
+    let gives = it.give-2.ensures.value
+      ∙ ap (λ length. shown-specs.give it.unwrap-order.result length it.args.drive.shown) it.length_for-length.ensures.value in
+    grind only (given, gives, never)
+
 pub tell-invariant_of-result : goal.tell-invariant_of-result-goal
 tell-invariant_of-result it =
     let drive = it.args.drive in
-    let order = it.in_ok-held.field-0 in
-    let next = it.in_ok-give.field-0 in
-    let given = sym it.give.ensures.value ∙ it.in_ok-give.is in
+    let order = it.unwrap-order.result in
+    let held = it.unwrap-order.ensures.value in
+    let next = it.unwrap.result in
+    let given = sym it.give.ensures.value ∙ it.unwrap.ensures.value in
     record {
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.drive-invariant.more;
       steps = subst (λ sent. Steps drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
-          (steps-out drive.doing order (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps) given);
+          (steps-out drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given);
       memory = subst (λ sent. Slabs_so drive.doing sent next none drive.books) (sym it.awaited.ensures.value)
-          (waits-told order drive.books.orders it.args.drive.stage next (slabs-at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.memory) given);
+          (waits-told order drive.books.orders drive.stage next (slabs-at-hand drive it.requires.nothing held it.ranges.drive-invariant.memory) given);
       taken = (none-taken it.awaited.result,
-        still-asks drive.doing (at-hand drive it.requires.nothing it.in_ok-held.is it.ranges.drive-invariant.steps) given
+        still-asks drive.doing (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
           it.ranges.drive-invariant.taken.1);
     }
-
-pub tell-returns-in_err-give-clause-takes : goal.tell-returns-in_err-give-clause-takes-goal
-tell-returns-in_err-give-clause-takes it order never held =
-    let drive = it.args.drive in
-    let ((taken, _), _) = subst (λ held. Taken_so drive.doing Sent.Nothing drive.stage drive.shown held) held
-        (taken-with drive refl it.requires.nothing it.ranges.drive-invariant.taken) in
-    elim taken [
-      | inl unsure ↦ unsure
-      | inr (next, given) ↦ absurd (grind only (given, it.give.ensures.value, it.in_err-give.is, held, it.in_ok-held.is))
-    ]
-
-pub tell-returns-in_err-give-2-clause-takes : goal.tell-returns-in_err-give-2-clause-takes-goal
-tell-returns-in_err-give-2-clause-takes it order never held =
-    let drive = it.args.drive in
-    let ((_, (next, given)), _) = subst (λ held. Taken_so drive.doing Sent.Nothing drive.stage drive.shown held) held
-        (taken-with drive refl it.requires.nothing it.ranges.drive-invariant.taken) in
-    let is : it.in_ok-held.field-0 ≡ order = grind only (it.in_ok-held.is, held) in
-    let gives : it.give-2.result ≡ shown-specs.give order (length_for order drive.stage) drive.shown =
-      it.give-2.ensures.value
-        ∙ ap (λ length. shown-specs.give it.in_ok-held.field-0 length drive.shown) it.length_for-length.ensures.value
-        ∙ ap (λ order. shown-specs.give order (length_for order drive.stage) drive.shown) is in
-    absurd (grind only (given, gives, it.in_err-give-2.is))

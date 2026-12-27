@@ -1,8 +1,7 @@
--- `stage` and `shown` take the order that goes out next. For some orders that isn't proved yet (`Unsure` in
--- `begin/specs/Settled.antt`). Start at `Taken_so`.
+-- `stage` and `shown` take the order that goes out next, whatever it is. Start at `Taken_so`.
 
 from Prim.Native.Nat use ℕ, ◌<◌
-from Rattle.begin.specs.Settled use Gets_out
+from Rattle.begin.specs.Settled use Taken
 from Rattle.drive.types use Doing, Sent
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
@@ -29,7 +28,7 @@ abbrev pub Shows : Order → Stage → Shown → Type 0
 Shows order stage shown = (next : Shown) × (shown-specs.give order (length_for order stage) shown ≡ some next)
 
 abbrev pub Both_take : Order → Stage → Shown → Type 0
-Both_take order stage shown = Gets_out order stage × Shows order stage shown
+Both_take order stage shown = Taken order stage × Shows order stage shown
 
 -- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, and that to a
 -- `Look` may change `shown`, but no order waits like this then.

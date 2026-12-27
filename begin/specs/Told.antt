@@ -4,7 +4,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.admit.types use memory-Start as Start
 from Rattle.begin.specs.Mover use May, World, admitted, does
-from Rattle.begin.specs.Runs use Cut_well, shorter
+from Rattle.begin.specs.Runs use Closes, shorter
 from Rattle.orders.types use Cut, Order, Sampling
 from Rattle.stage.specs use all_below
 from RattleGenerated.Prelude use ⊤
@@ -35,7 +35,7 @@ pub data Told : List Order → (before after : World) → Type 0 where
   masked : {rest : List Order} {before after : World} (rows words : List ℕ) (slots : List Sampling)
       → May (Order.Choose slots) before → all_below (length slots) rows ≡ true → Told rest before after
       → Told (Order.Mask rows words ∷ Order.Choose slots ∷ rest) before after
-  shortened : {rest : List Order} {before after : World} (cuts : List Cut) → Cut_well cuts before
+  shortened : {rest : List Order} {before after : World} (cuts : List Cut) → Closes cuts before
       → Told rest (shorter cuts before) after → Told (Order.Shorten cuts ∷ rest) before after
   -- A request gets this slot. No order says so, but some order always comes after it.
   gets : {order : Order} {rest : List Order} {before after : World} (start : Start) (slot salt : ℕ)

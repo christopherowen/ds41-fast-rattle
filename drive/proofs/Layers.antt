@@ -43,7 +43,7 @@ chunk-job : (begun : Option Begun) {engine : Engine} {part : Part} → part_from
 chunk-job None never = absurd (grind only never)
 chunk-job (Some one) {engine} {part} is =
     let (job, has) = has-job (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine) is in
-    let (slot, _) =
+    let (slot, _, _) =
       part-is (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine) {part = part} is in
     (job, ap (λ slot. job_of slot engine) slot ∙ has)
 

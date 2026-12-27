@@ -55,7 +55,7 @@ books-impl-Books-end_one-returns-clause-says it =
       let (world', told, now, counted') =
         ended-matches {stage = stage} {pasts = old.pasts} {pasts' = it.borrow-tidy.new.pasts} {before = before}
           {middle = it.if-has_places.stepper.inner} {after = it.borrow-tidy-2.new.inner} {slot = slot} {later = later}
-          did.is_job both.0 both.1 it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 world matches counted in
+          did.is_job below both.0 both.1 it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 world matches counted in
       (world', told,
         subst (λ (books : Books). Matches books.pasts it.args.stepper.new.inner world') (sym it.end-self)
           (subst (λ (stepper : Stepper). Matches it.borrow-tidy.new.pasts stepper.inner world') (sym it.end-stepper) now),
@@ -111,12 +111,12 @@ books-impl-Books-end_one-returns-clause-says it =
                         (sym (way.stopped-is ∙ here.stopped-is ∙ some.stopped-is ∙ ap (λ (row : Part). Some row.from) row))
                         (record {
                           only_begun = λ never. absurd (not-none never);
-                          keeps = λ world matches _.
+                          keeps = λ world matches _. let ends = part-held {part = part} before slot found same in
                             row-keeps {past = past_at slot pasts} {prompt = did.one.prompt} {text = text_of slot before.engine}
                               (world.places slot) part
                               (((matches.fits.slots slot below).used
                                 (has-job {slot = slot} {engine = before.engine} did.is_job)).place did.one did.is_job).0
-                              (part-held before slot found same);
+                              ends.0 (omega only ends.1);
                         })
                   | inr none ↦ absurd (grind only (rows, none.if-len-gt0.is, here.len-then-slot-slot.ensures.value))
                 ]

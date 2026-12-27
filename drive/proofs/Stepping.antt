@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Stepping ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
-from Rattle.begin.specs use All_widened, Fits, Is_clean
+from Rattle.begin.specs use All_widened, Fits, Is_clean, Writers_same
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Agrees use used-agrees
 from Rattle.begin.specs.Lemmas.Runs use if-some
@@ -15,12 +15,12 @@ from Rattle.begin.specs.Settled use No_map, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Matches use Matches
-from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, writes
 from Rattle.drive.specs.Steps use
     All_ran, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
 from Rattle.drive.types use Doing, Sent
 from Rattle.forwards.specs use all_parts as all_places
-from Rattle.forwards.specs.Turn use Goes_on, Once
+from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
 from Rattle.orders.specs use kind
@@ -34,6 +34,7 @@ from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use Some, ⊤
 from native.Bool use ltb
 from native.List use get_elem?, get_or, length, take
+from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
@@ -239,7 +240,7 @@ tried-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : Li
 tried-too too ran = record {
   first = ran.first; start = ran.start; part = ran.part; one = ran.one; asked = ran.asked; agrees = ran.agrees;
   begins = begins-too too ran.begins; only_part = ran.only_part; flies = ran.flies; goes = ran.goes; idle = ran.idle;
-  tries = ran.tries;
+  written = ran.written; tries = ran.tries;
 }
 
 forks-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} {held : Option Order}
@@ -287,6 +288,8 @@ flies-on : {engine : Engine} {parts : List Part} {flight flight' : Flight} {shap
     → flight'.forwards ≡ flight.forwards → Flies engine parts flight shapes → Flies engine parts flight' shapes
 flies-on {engine} {parts} {shapes = shapes} same same_too flies = record {
   widens = subst (All_widened engine parts) (sym same) flies.widens;
+  writers = subst (Writers_same engine parts) (sym same) flies.writers;
+  last = subst (Writers_last shapes) (sym same_too) flies.last;
   shaped = subst (λ rows. Shaped engine rows shapes) (sym same) flies.shaped;
   count = flies.count ∙ ap length (sym same);
   all = subst (λ forwards. Once (length shapes) (all_places forwards)) (sym same_too) flies.all;
@@ -311,6 +314,7 @@ pub tried-on : {pasts : Pasts} {run : Running} {flight flight' : Flight} {forks 
 tried-on {run = run} {flight} {flight'} {forks} {stage} (_, same, same_too) ran = record {
   first = ran.first; start = ran.start; part = ran.part; one = ran.one; asked = ran.asked; agrees = ran.agrees;
   begins = ran.begins; only_part = ran.only_part; flies = (ran.flies.0, flies-on same same_too ran.flies.1); idle = ran.idle;
+  written = subst (λ rows. writes (engine_in run) (get_or rows 0 nobody) ≡ true) (sym same) ran.written;
   goes = subst (λ rows. Goes_out (engine_in run) ran.part ran.one (rows_of (engine_in run) (get_or rows 0 nobody))) (sym same) ran.goes;
   tries = subst (λ rows. Tries ran.start stage (rows_of (engine_in run) (get_or rows 0 nobody)) (fork_rows forks) (said_of forks)
       ran.asked) (sym same) ran.tries;

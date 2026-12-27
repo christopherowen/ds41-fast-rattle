@@ -1,10 +1,11 @@
 -- Which rows of a pass with drafts stay, as the mover hears it. Start at `all_cuts`.
 
 from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
+from Rattle.drive.specs use has_drafts
 from Rattle.orders.types use Cut
-from Rattle.serve.specs use held_by
-from Rattle.serve.types use Engine, Part
-from RattleGenerated.Prelude use cond, leb
+from Rattle.serve.specs use held_by, job_of
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use ltb
 from native.List use get_or, length
 from std.Bool use Bool, false, ◌&&◌, ◌||◌
@@ -28,6 +29,16 @@ cut_for held part =
     let rows = rows_kept held part in
     record { slot = part.slot; length = cond (leb part.from (word - rows)) (part.from + rows) word; rows = rows; }
 
+-- The prompt of whoever has the slot is read, and this is behind it.
+abbrev pub is_writer : Option Job → (from_ : ℕ) → Bool
+is_writer None _ = false
+is_writer (Some job) from_ = leb job.prompt from_
+
+abbrev pub all_wrote : Engine → List Part → List Bool
+all_wrote _ [] = []
+all_wrote engine (part ∷ rest) =
+    (ltb part.slot engine.memory.count && is_writer (job_of part.slot engine) part.from) ∷ all_wrote engine rest
+
 -- The mover has to hear of all that wrote before it gives the drafter their rows. `wrote` says that of each part, from this
 -- place on.
 abbrev pub all_cuts : Engine → (wrote : List Bool) → (at : ℕ) → List Part → List Cut
@@ -35,3 +46,7 @@ all_cuts _ _ _ [] = []
 all_cuts engine wrote at (part ∷ rest) =
     cond ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count)
       (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)
+
+-- All cuts after a pass in which no branch has won. There are none if there were no drafts.
+abbrev pub cuts_after : (after : Engine) → (wrote : List Bool) → List Part → List Cut
+cuts_after after wrote parts = cond (has_drafts parts) (all_cuts after wrote 0 parts) []

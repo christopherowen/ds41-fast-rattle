@@ -98,7 +98,7 @@ try_out-invariant_of-result it =
     let planned = subst (Planned (engine_in run)) tries.only_part tries.begins.planned in
     let flies_it = subst (λ parts. Flies (engine_in run) parts it.args.flight shapes) tries.only_part flies in
     let fit = subst (λ parts. Forked (engine_in run) parts it.args.forks) tries.only_part it.requires.fit in
-    let (how, asked, words, one, _, goes, idle, takes) =
+    let (how, asked, words, one, _, written, goes, idle, takes) =
       turn-split {𝓁} {part = tries.part} planned flies_it fit {stage = tries.start} tries.has_some given goes_out in
     record {
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
@@ -108,7 +108,7 @@ try_out-invariant_of-result it =
           (record {
             first = tries.first; start = tries.start; part = tries.part; one = one; asked = asked;
             agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies;
-            goes = goes; idle = idle; tries = takes;
+            written = written; goes = goes; idle = idle; tries = takes;
           })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
       taken = (tt, tt);

@@ -6,6 +6,7 @@ from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stopped, all_bare, 
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after as world_after
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use winner_of
+from Rattle.drive.specs.Cuts use all_wrote, cuts_after
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.orders.types use Cut, Order
 from Rattle.serve.specs use Passed, Planned, job_of, on_branch, text_of
@@ -72,6 +73,7 @@ pub record Lands (old new : Pasts) (before after : Engine) (parts : List Part) (
   pub no_more : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → job_of slot stopped ≡ Some job
   pub none_cut : won ≢ None → cuts ≡ []
   pub all_lost : won ≡ None → Keeps_right stopped parts cuts
+  pub cut_so : won ≡ None → cuts ≡ cuts_after stopped (all_wrote before parts) parts
   pub plain : forks ≡ [] → won ≡ None
   pub tried : (part : Part) (own : List (Option ℕ)) → forks ≢ [] → parts ≡ [ part ] → given ≡ [ own ]
       → (answer : Answer) × (answers ≡ [ answer ])

@@ -199,3 +199,14 @@ known != job.prompt as usize
         if self.at < self.forwards.len() { Some(&self.forwards[self.at]) } else { None }
 =>
         if self.at + 1 < self.forwards.len() { Some(&self.forwards[self.at]) } else { None }
+----
+    if writers.len() > 0 {
+        found.push(Forward { kind: DECODE, as_many: false, parts: writers });
+=>
+    if writers.len() > 1 {
+        let mut one = Vec::new();
+        one.push(writers.remove(0));
+        found.push(Forward { kind: DECODE, as_many: false, parts: one });
+    }
+    if writers.len() > 0 {
+        found.push(Forward { kind: DECODE, as_many: false, parts: writers });

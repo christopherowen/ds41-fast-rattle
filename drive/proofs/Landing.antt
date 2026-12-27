@@ -9,15 +9,16 @@ from Rattle.begin.specs use Stopped, all_bare
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Runs use first-step
 from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
-from Rattle.begin.specs.Lemmas.Tried use lost-turn, won-turn
-from Rattle.begin.specs.Lemmas.Turns use bare-slot, in-parts, none-stays, passed-stay, passes-stopped, stay-stopped, turn-agrees
+from Rattle.begin.specs.Lemmas.Tried use lost-joins, lost-turn, won-joins, won-turn
+from Rattle.begin.specs.Lemmas.Turns use bare-slot, in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
 from Rattle.begin.specs.Mover use Passes, World, after as world_after
-from Rattle.begin.specs.Runs use All_stay, Not_in, Settles, Shortens, Stays
-from Rattle.begin.specs.Settled use All_get_out, No_map, Settled
+from Rattle.begin.specs.Runs use All_stay, Just_ran, Not_in, Settles, Shortens, Stays, texts_of
+from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Sent use turn-sent
+from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
 from Rattle.drive.crate.proofs.Split use turn-ends
 from Rattle.drive.crate.proofs.Taking use none-held
 from Rattle.drive.crate.proofs.Waits use waits-same
@@ -29,12 +30,12 @@ from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
 from Rattle.drive.specs.Steps use All_ran, Begins_turn, Goes_so, Ran_to, Tried_out, engine_in, parts_in
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.forwards.types use flight-Flight as Flight
-from Rattle.lead.specs use nobody
+from Rattle.lead.specs use nobody, rows_of
 from Rattle.orders.types use Cut, Order
 from Rattle.serve.specs use Passed, Planned, held_by, job_of, nothing, on_branch, text_of
 from Rattle.serve.specs.Forks use Forked, branches_of, chosen, won_of
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
-from Rattle.stage.specs use each, give
+from Rattle.stage.specs use each, give, known_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
@@ -80,9 +81,9 @@ cuts-nothing : (cuts : List Cut) → No_map (cut_by cuts)
 cuts-nothing [] = _
 cuts-nothing (_ ∷ _) = _
 
-cuts-out : (cuts : List Cut) {stage : Stage} → All_get_out (cut_by cuts) stage
-cuts-out [] = tt
-cuts-out (_ ∷ _) = (inl tt, λ _ _. tt)
+cuts-out : (cuts : List Cut) {stage : Stage} → Taken (Order.Shorten cuts) stage → All_get_out (cut_by cuts) stage
+cuts-out [] _ = tt
+cuts-out (_ ∷ _) taken = (taken, λ _ _. tt)
 
 cuts-then : (cuts : List Cut) {stage next : Stage} → each give (cut_by cuts) (some stage) ≡ some next → Shortens cuts stage next
 cuts-then [] is = inl (refl, grind only is)
@@ -147,6 +148,13 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
   still-small at part found =
       let (there, few) = lands.small at part found in (omega only (there, lands.size), few)
 
+  -- `stage` takes them if it has what has run.
+  cuts-taken : {stage : Stage} {world : World} → lands.won ≡ None → (begins : Begins_turn old run world) → length stage.slots ≡ 64
+      → stage.forked ≡ none → Left {𝓁} begins.planned lands.small stage → Taken (Order.Shorten lands.cuts) stage
+  cuts-taken {stage} lost begins size unforked left =
+      subst (λ cuts. Taken (Order.Shorten cuts) stage) (sym (lands.cut_so lost))
+        (cuts-fit {𝓁} begins.planned lands.small {after = lands.stopped} {stage = stage} lands.size (begins.right.fits.size.1) size unforked left)
+
   -- ## A turn without branches
 
   plain-lands : {stage : Stage} {flight : Flight} → forks ≡ [] → Ran_to old run flight flight.forwards stage
@@ -161,12 +169,15 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
       let (sent, well) = turn-sent {𝓁} planned lands.small ran.flies.1 ran.runs ran.flown in
       let stays = stay-stopped {parts = parts} lands.stops (passed-stay planned passed) in
       let settles = lands.all_lost (lands.plain nothing_tried) engine planned (within stays) still-small in
+      let now = runs-agree {texts = texts_of engine} ran.runs {last = stage} ran.taken well ran.agrees in
+      let left : Left {𝓁} planned lands.small stage =
+        turn-left {𝓁} planned lands.small ran.runs ran.flies.1 ran.flown ran.taken now.forked in
       record {
         first = cut_by lands.cuts;
         rest = lands.later;
         are = lands.are ∙ ap (λ forks. joins forks parts lands.won ++ (cut_by lands.cuts ++ lands.later)) nothing_tried;
         no_map = cuts-nothing lands.cuts;
-        get_out = cuts-out lands.cuts;
+        get_out = cuts-out lands.cuts (cuts-taken {stage = stage} (lands.plain nothing_tried) ran.begins now.size now.forked left);
         then = λ next taken.
           let (world', passes, agrees) = turn-agrees {cuts = lands.cuts} ran.runs lands.alone ran.agrees planned passed lands.stops
               sent well settles ran.taken (cuts-then lands.cuts taken) in
@@ -232,6 +243,33 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
       its_slot : (get_or flight.parts 0 nobody).slot ≡ part.slot
       its_slot = ran.goes.slot
 
+      -- What the slot ran itself is the part.
+      row_is : get_or flight.parts 0 nobody ≡ part
+      row_is = row-same {𝓁} ran.begins.planned lands.small ran.flies.1.writers 0 part
+          (ap (λ parts. get_elem? parts 0) alone) its_slot ran.goes.from_ ran.written
+
+      -- After the `Join` it has just run that.
+      lost_so : (joined : Stage) × (give (Order.Join (get_or flight.parts 0 nobody).slot None 0) stage ≡ some joined)
+          × (joined.forked ≡ none) × (length joined.slots ≡ length ran.start.slots)
+          × Just_ran (known_of joined (get_or flight.parts 0 nobody).slot) (rows_of engine (get_or flight.parts 0 nobody))
+      lost_so = lost-joins {after = lands.stopped} {alone = lands.alone} ran.agrees planned ran.tries ran.idle its_slot ran.goes.from_ 0
+
+      joins_so : Taken (Order.Join part.slot None 0) stage
+      joins_so =
+          let (joined, given, _, _, _) = lost_so in
+          (joined, subst (λ slot. give (Order.Join slot None 0) stage ≡ some joined) its_slot given)
+
+      after-lost : lands.won ≡ None → (next : Stage) → give (Order.Join part.slot None 0) stage ≡ some next
+          → Taken (Order.Shorten lands.cuts) next
+      after-lost lost next given =
+          let (joined, joins, unforked, size, left) = lost_so in
+          let same : joined ≡ next =
+            let its = subst (λ slot. give (Order.Join slot None 0) stage ≡ some joined) its_slot joins in grind only (its, given) in
+          subst (Taken (Order.Shorten lands.cuts)) same (cuts-taken {stage = joined} lost ran.begins (size ∙ ran.agrees.size) unforked
+            (λ at one found _.
+              let is : part ≡ one = only-part at one (ap (λ parts. get_elem? parts at) (sym alone) ∙ found) in
+              subst (λ (part : Part). Just_ran (known_of joined part.slot) (rows_of engine part)) (row_is ∙ is) left))
+
       on : (won : Option Won) → lands.won ≡ won → Ends_so engine lands.middle part forks own answer went_on won
           → Settled (Matches new inner) stage orders
       on None is lost =
@@ -249,7 +287,7 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
             rest = lands.later;
             are = are None is;
             no_map = cuts-nothing lands.cuts;
-            get_out = (inl tt, λ _ _. cuts-out lands.cuts);
+            get_out = (joins_so, λ next given. cuts-out lands.cuts (after-lost is next given));
             then = λ next taken.
               let (joined, join, cut) = first-step give (Order.Join part.slot None 0) (cut_by lands.cuts) stage next taken in
               let (world', passes, agrees) = lost-turn {alone = lands.alone} ran.agrees planned ran.tries ran.idle its_slot
@@ -267,7 +305,8 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
             rest = lands.later;
             are = are (Some won) is ∙ ap (λ cuts. (join_of part.slot (Some won) ∷ cut_by cuts) ++ lands.later) no_cuts;
             no_map = _;
-            get_out = (inl tt, λ _ _. tt);
+            get_out = (subst (λ slot. Taken (Order.Join slot (Some won.slot) won.kept) stage) its_slot
+              (won-joins {after = lands.stopped} {alone = lands.alone} ran.agrees planned ran.tries ran.idle its_slot ran.goes.from_ won.slot won.kept wins), λ _ _. tt);
             then = λ next taken.
               let (joined, join, done) = first-step give (Order.Join part.slot (Some won.slot) won.kept) [] stage next taken in
               let (world', passes, agrees) = won-turn {alone = lands.alone} ran.agrees its_plan ran.tries ran.idle its_slot

@@ -12,6 +12,7 @@ ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
+ghost { from Rattle.drive.specs.Cuts use cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
 ghost {
     from Rattle.drive.specs.Memory use May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
@@ -1169,7 +1170,7 @@ impl Books {
         ensures lost {
             won ≡ None
             → (cuts : List Cut) × (self.new.orders ≡ self.old.orders ++ (joins forks.now parts.now None ++ cut_by cuts))
-                × Keeps_right engine.now parts.now cuts
+                × Keeps_right engine.now parts.now cuts × (cuts ≡ cuts_after engine.now wrote.now parts.now)
         }
     {
         if forks.len() > 0 && let [part] = parts {

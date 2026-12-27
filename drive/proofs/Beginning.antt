@@ -130,7 +130,7 @@ begin-say-in-Some-2-requires-clause-steps it =
     (it.guess.ensures.orders ∙ none_left,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage [ order ]) (sym it.guess.ensures.pasts)
         (settled-uses {now = world} order (no-map-ahead order (it.ahead.ensures.reads order it.in-Some-ahead.is))
-          (inr (_, it.ahead.ensures.value order it.in-Some-ahead.is)) (λ next given.
+          (_, it.ahead.ensures.value order it.in-Some-ahead.is) (λ next given.
           let uses = it.ahead.ensures.value order it.in-Some-ahead.is in grind only (uses, given)) agrees layers))
 
 pub begin-slice-requires-clause-steps : goal.begin-slice-requires-clause-steps-goal
@@ -175,7 +175,7 @@ impl-Drive-comes-say-in-Some-requires-clause-steps it =
         it.ranges.self-invariant.steps in
     let order = it.in-Some-follow.field-0 in
     let (no_map, same) = follows-first old.books.guesses.opened order (it.follow.ensures.is order it.in-Some-follow.is) in
-    settled-before order no_map (inr (it.follow.ensures.takes order it.in-Some-follow.is))
+    settled-before order no_map (it.follow.ensures.takes order it.in-Some-follow.is)
       same settled
 
 -- The question for the experts.
@@ -183,7 +183,7 @@ pub impl-Drive-comes-say-requires-clause-taken : goal.impl-Drive-comes-say-requi
 impl-Drive-comes-say-requires-clause-taken it =
     let old = it.args.self in
     let asks = (taken-with old it.in-Asks.is it.requires.nothing it.ranges.self-invariant.taken).1 in
-    ((inr (old.stage, grind only asks), (_, refl)), asks)
+    (((old.stage, grind only asks), (_, refl)), asks)
 
 pub impl-Drive-comes-say-in-Some-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-requires-clause-memory-goal
 impl-Drive-comes-say-in-Some-requires-clause-memory it =
@@ -231,7 +231,7 @@ impl-Drive-comes-say-in-Some-2-requires-clause-steps it =
     let Good = Matches now.pasts it.borrow-prepare.new.inner in
     let (world, agrees, matches) = settled-now (subst (Settled Good old.stage) bare right) in
     subst (λ orders. Settled Good old.stage (order ∷ orders)) (sym bare)
-      (settled-uses {Good = Good} {now = world} order no_map (inr taken) uses agrees matches)
+      (settled-uses {Good = Good} {now = world} order no_map taken uses agrees matches)
 
 pub impl-Drive-comes-say-in-Some-2-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-2-requires-clause-memory-goal
 impl-Drive-comes-say-in-Some-2-requires-clause-memory it =
@@ -247,9 +247,9 @@ impl-Drive-comes-say-in-Some-2-requires-clause-memory it =
 pub impl-Drive-comes-say-in-Some-2-requires-clause-taken : goal.impl-Drive-comes-say-in-Some-2-requires-clause-taken-goal
 impl-Drive-comes-say-in-Some-2-requires-clause-taken it =
     let (_, _, taken, shows) = it.prepare.ensures.first it.in-Some-prepare.field-0 it.in-Some-prepare.is in
-    ((inr taken, shows), tt)
+    ((taken, shows), tt)
 
 pub begin-say-in-Some-2-requires-clause-taken : goal.begin-say-in-Some-2-requires-clause-taken-goal
 begin-say-in-Some-2-requires-clause-taken it =
     let order = it.in-Some-ahead.field-0 in
-    ((inr (_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (it.ahead.ensures.reads order it.in-Some-ahead.is)), tt)
+    (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (it.ahead.ensures.reads order it.in-Some-ahead.is)), tt)

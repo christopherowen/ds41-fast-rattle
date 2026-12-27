@@ -20,6 +20,9 @@ abbrev pub Same_place : Place → Known → Type 0
 Same_place (Place.Has tokens) known = known.length ≡ length tokens
 Same_place (Place.Again from_ _ told) known = (known.length ≡ from_) × (known.last ≡ lesser 16 (length told))
 
+abbrev pub Has_some : Known → Type 0
+Has_some known = 0 < known.kept → 0 < known.length
+
 pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
   pub closed : world.opens slot ≡ false
       → ((known_of stage slot).unsure ≡ false) × (is_half stage.half slot ≡ false)
@@ -33,6 +36,8 @@ pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
   -- A chunk that has stopped has given no rows yet.
   pub stopped : is_half stage.half slot ≡ true
       → ((known_of stage slot).unsure ≡ false) × ((known_of stage slot).rows ≡ 0)
+  -- Entries of another text are only kept behind some of the slot's own tokens.
+  pub kept : Has_some (known_of stage slot)
 
 -- The state of a checkpoint is always one to choose a token from.
 abbrev pub Same_point : Option Check → Maybe Point → Type 0

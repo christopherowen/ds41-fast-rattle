@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Lemmas.Lists use conj, long-set, set-beside, set-here, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
-from Rattle.begin.specs.Agrees use Agrees, Distinct, Same_place, Same_point, Same_slot, Stage_takes, Untouched
+from Rattle.begin.specs.Agrees use Agrees, Distinct, Has_some, Same_place, Same_point, Same_slot, Stage_takes, Untouched
 from Rattle.begin.specs.Mover use
     All_ready, All_slots, All_there, Check, May, Obeys, Place, Whole_slot, World, after, at, check_of, does, forgets,
     restored, told_of
@@ -204,6 +204,9 @@ Behind known = known.unsure ≡ true → (known.window ≡ true) × (known.whole
 abbrev Unrun : Known → Type 0
 Unrun known = (known.unsure ≡ false) × (known.rows ≡ 0)
 
+pub none-kept : Has_some fresh
+none-kept never = absurd (omega only never)
+
 -- One slot has something else now, and both say so.
 pub agrees-with : {slot : ℕ} {world after : World} {stage : Stage} (known : Known) → slot < 64 → Agrees world stage
     → Others slot world after → Same_slot slot after (put slot known stage) → Agrees after (put slot known stage)
@@ -232,6 +235,7 @@ agrees-with {slot} {world} {after} {stage} known small agrees others here = reco
             ];
           drafts = subst Behind (sym is) was.drafts;
           stopped = λ half. subst Unrun (sym is) (was.stopped (was-half stage.half slot other half));
+          kept = subst Has_some (sym is) was.kept;
         }
   ];
   distinct = agrees.distinct;
@@ -244,8 +248,9 @@ agrees-with {slot} {world} {after} {stage} known small agrees others here = reco
 -- The same for a slot with nothing open.
 pub agrees-put : {slot : ℕ} {world after : World} {stage : Stage} (known : Known) → slot < 64 → Agrees world stage
     → Others slot world after → after.opens slot ≡ false → known.unsure ≡ false → Same_place (after.places slot) known
-    → (after.ready slot ≡ true → (has_all known ≡ true) × (known.end ≡ true)) → Agrees after (put slot known stage)
-agrees-put {slot} {world} {after} {stage} known small agrees others shut sure place ready =
+    → (after.ready slot ≡ true → (has_all known ≡ true) × (known.end ≡ true)) → Has_some known
+    → Agrees after (put slot known stage)
+agrees-put {slot} {world} {after} {stage} known small agrees others shut sure place ready some_there =
     agrees-with {slot = slot} {world = world} {after = after} {stage = stage} known small agrees others here
   where
     here_is : known_of (put slot known stage) slot ≡ known
@@ -260,6 +265,7 @@ agrees-put {slot} {world} {after} {stage} known small agrees others shut sure pl
       opened = λ is_open. absurd (grind only (is_open, shut));
       drafts = λ unsure. absurd (grind only (sym unsure ∙ ap (λ known. known.unsure) here_is, sure));
       stopped = λ half. absurd (grind only (sym half ∙ not-half stage.half slot));
+      kept = subst Has_some (sym here_is) some_there;
     }
 
 -- What `stage` counts of a slot with these tokens.
@@ -286,7 +292,7 @@ reset-agrees {slot} {world} {stage} small agrees =
         })
         (at-same slot false world.opens) refl
         (subst (λ place. Same_place place fresh) (sym (at-same slot (Place.Has []) world.places)) refl)
-        (λ now. absurd (grind only (sym now ∙ at-same slot false world.ready))))
+        (λ now. absurd (grind only (sym now ∙ at-same slot false world.ready))) none-kept)
 
 pub resets-agree : (slots : List ℕ) {world : World} {stage : Stage} → All_slots slots → Agrees world stage
     → Gives (each reset slots (some stage)) (does (Order.Reset slots) world)
@@ -304,7 +310,7 @@ forget-agrees number {world} {stage} some_there agrees =
       slots = λ slot below. let its = agrees.slots slot below in
         record {
           closed = its.closed; place = its.place; ready = its.ready;
-          opened = its.opened; drafts = its.drafts; stopped = its.stopped;
+          opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
         };
       distinct = distinct-removed stage.points number agrees.distinct;
       clear = agrees.clear;
@@ -391,7 +397,7 @@ mod _ {slot long number : ℕ} {world : World} {stage : Stage} (may : May (Order
           slots = λ slot below. let its = agrees.slots slot below in
             record {
               closed = its.closed; place = its.place; ready = its.ready;
-              opened = its.opened; drafts = its.drafts; stopped = its.stopped;
+              opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
             };
           distinct = distinct-added stage.points one agrees.distinct free;
           clear = agrees.clear;
@@ -460,7 +466,7 @@ mod _ {slot long number : ℕ} {world : World} {stage : Stage} (may : May (Order
             is_free.1 refl
             (subst (λ place. Same_place place (record fresh { length = long; last = point.last; end = point.end; }))
               (sym (at-same slot has_now world.places ∙ ap (λ check. restored check (world.places slot)) is)) (sym as_long))
-            (λ _. (grind, end))))
+            (λ _. (grind, end)) (λ never. absurd (omega only never))))
 
 replay-agrees : {slot from_ kept : ℕ} {world : World} {stage : Stage} → May (Order.Replay slot from_ kept) world
     → Agrees world stage → Gives (replay slot from_ kept stage) (does (Order.Replay slot from_ kept) world)
@@ -486,7 +492,7 @@ replay-agrees {slot} {from_} {kept} {world} {stage} (whole, has, some_from, more
         whole.1 refl
         (subst (λ place. Same_place place (record fresh { length = from_; kept = kept; }))
           (sym (at-same slot (Place.Again from_ kept []) world.places)) (refl, refl))
-        (λ now. absurd (grind only (sym now ∙ at-same slot false world.ready))))
+        (λ now. absurd (grind only (sym now ∙ at-same slot false world.ready))) (λ _. some_from))
 
 lesser-same : (count : ℕ) → lesser count count ≡ count
 lesser-same count = on (ltb count count)
@@ -541,7 +547,7 @@ mod _ {slot from_ : ℕ} {tokens : List ℕ} {world : World} {stage : Stage}
       (subst (λ place. Same_place place (record now_known { last = lesser 16 ran }))
         (sym (at-same slot (told_of (world.places slot) tokens) world.places
           ∙ ap (λ place. told_of place tokens) again)) (its.0, ap (lesser 16) ran_is))
-      (agrees.slots slot free_slot.0).ready)
+      (agrees.slots slot free_slot.0).ready (agrees.slots slot free_slot.0).kept)
 
   ahead-agrees : Gives (ahead slot from_ (length tokens) stage)
       (does (Order.Ahead slot from_ tokens) world)
@@ -578,7 +584,7 @@ used-agrees agrees = record {
   slots = λ slot below. let its = agrees.slots slot below in
     record {
       closed = its.closed; place = its.place; ready = its.ready;
-      opened = its.opened; drafts = its.drafts; stopped = its.stopped;
+      opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
     };
 }
 
@@ -647,6 +653,7 @@ start-agrees most pages slab slabs {world} (each_slot, no_checks) = record {
       opened = λ is_open. absurd (grind only (is_open, shut));
       drafts = λ unsure. absurd (grind only (sym unsure ∙ ap (λ known. known.unsure) is));
       stopped = λ never. absurd (grind only never);
+      kept = subst Has_some (sym is) none-kept;
     };
   points = λ number. subst (λ check. Same_point check none) (sym (no_checks number)) _;
 }

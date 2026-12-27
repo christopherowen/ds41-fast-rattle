@@ -11,7 +11,7 @@ from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
-from Rattle.drive.specs.Sent use Flies, Runs_of
+from Rattle.drive.specs.Sent use Flies, Runs_of, writes
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
@@ -25,7 +25,7 @@ from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use Some, ⊤
 from native.List use get_or, take
-from std.Bool use false
+from std.Bool use false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use Option, none, some
@@ -70,6 +70,7 @@ pub record Tried_out (pasts : Pasts) (run : Running) (flight : Flight) (forks : 
   pub begins : Begins_turn pasts run first
   pub only_part : parts_in run ≡ [ part ]
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub written : writes (engine_in run) (get_or flight.parts 0 nobody) ≡ true
   pub goes : Goes_out (engine_in run) part one (rows_of (engine_in run) (get_or flight.parts 0 nobody))
   pub idle : All_idle (engine_in run) (said_of forks)
   pub tries : Tries start stage (rows_of (engine_in run) (get_or flight.parts 0 nobody)) (fork_rows forks) (said_of forks) asked

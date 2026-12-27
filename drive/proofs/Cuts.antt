@@ -29,7 +29,7 @@ always false = refl
 
 
 -- The slots of these parts are one larger than the other, as `serve` plans them.
-abbrev Ordered : List Part → Type 0
+abbrev pub Ordered : List Part → Type 0
 Ordered parts =
     (at at' : ℕ) (part part' : Part) → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part' → at < at'
     → part.slot < part'.slot
@@ -43,10 +43,10 @@ first-apart {first} ordered at part found same =
 
 mod _ (engine : Engine) (wrote : List Bool) where
   -- Whether the mover hears of this part.
-  abbrev told : (at : ℕ) → Part → Bool
+  abbrev pub told : (at : ℕ) → Part → Bool
   told at part = (get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count
 
-  abbrev its_cut : Part → Cut
+  abbrev pub its_cut : Part → Cut
   its_cut part = cut_for (held_by part.slot engine) part
 
   none-beside : (at : ℕ) (parts : List Part) (slot : ℕ) → Not_in slot parts → is_cut slot (all_cuts engine wrote at parts) ≡ false
@@ -62,7 +62,7 @@ mod _ (engine : Engine) (wrote : List Bool) where
           let isnt : eqb part.slot slot ≡ false = grind only differs in
           ap (λ test. test || is_cut slot (all_cuts engine wrote (at + 1) rest)) isnt ∙ others
 
-  cuts-apart : (at : ℕ) (parts : List Part) → Ordered parts → cut_once (all_cuts engine wrote at parts) ≡ true
+  pub cuts-apart : (at : ℕ) (parts : List Part) → Ordered parts → cut_once (all_cuts engine wrote at parts) ≡ true
   cuts-apart _ [] _ = refl
   cuts-apart at (part ∷ rest) ordered =
       on (told at part) (cuts-apart (at + 1) rest (later {first = part} {rest = rest} ordered))
@@ -95,26 +95,32 @@ mod _ (engine : Engine) (wrote : List Bool) where
       on false others = others
       on true others = ap (λ test. eqb first.slot part.slot || test) others ∙ always (eqb first.slot part.slot)
 
-  -- Each cut is of a part.
-  abbrev Of_part : List Part → Cut → Type 0
-  Of_part parts one = (at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (one ≡ its_cut part)
+  -- Each cut is of a part that the mover hears of. `first` is the place of the first of these parts.
+  abbrev pub Of_part : (first : ℕ) → List Part → Cut → Type 0
+  Of_part first parts one =
+      (at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (one ≡ its_cut part) × (told (first + at) part ≡ true)
 
-  cuts-of : (at : ℕ) (parts : List Part) (place : ℕ) (one : Cut) → get_elem? (all_cuts engine wrote at parts) place ≡ Some one
-      → Of_part parts one
+  pub cuts-of : (at : ℕ) (parts : List Part) (place : ℕ) (one : Cut) → get_elem? (all_cuts engine wrote at parts) place ≡ Some one
+      → Of_part at parts one
   cuts-of _ [] _ _ never = absurd (grind only never)
-  cuts-of at (part ∷ rest) place one found = on (told at part) place found (λ place found. cuts-of (at + 1) rest place one found)
+  cuts-of at (part ∷ rest) place one found =
+      on (told at part) refl place found (λ place found. cuts-of (at + 1) rest place one found)
     where
-      more : Of_part rest one → Of_part (part ∷ rest) one
-      more (at, other, is, same) = (suc at, other, is, same)
+      more : Of_part (at + 1) rest one → Of_part at (part ∷ rest) one
+      more (next, other, is, same, tells) =
+          let place : at + 1 + next ≡ at + suc next = omega only in
+          (suc next, other, is, same, subst (λ place. told place other ≡ true) place tells)
 
-      on : (test : Bool) (place : ℕ)
+      on : (test : Bool) → told at part ≡ test → (place : ℕ)
           → get_elem? (cond test (its_cut part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)) place
             ≡ Some one
-          → ((place : ℕ) → get_elem? (all_cuts engine wrote (at + 1) rest) place ≡ Some one → Of_part rest one)
-          → Of_part (part ∷ rest) one
-      on false place found others = more (others place found)
-      on true zero found _ = (0, part, refl, grind only found)
-      on true (suc place) found others = more (others place found)
+          → ((place : ℕ) → get_elem? (all_cuts engine wrote (at + 1) rest) place ≡ Some one → Of_part (at + 1) rest one)
+          → Of_part at (part ∷ rest) one
+      on false _ place found others = more (others place found)
+      on true is zero found _ =
+          let here : at ≡ at + 0 = omega only in
+          (0, part, refl, grind only found, subst (λ place. told place part ≡ true) here is)
+      on true _ (suc place) found others = more (others place found)
 
 -- A slot has one part at most.
 same-part : {parts : List Part} → Ordered parts → (at at' : ℕ) (one other : Part) → get_elem? parts at ≡ Some one
@@ -192,7 +198,7 @@ settles-so engine wrote parts planned within inside = elim (either (has_drafts p
             apart = cuts-apart engine wrote 0 parts planned.ordered;
             drafts = λ at part found drafts. drafts-told engine wrote 0 parts at part found drafts (inside at part found).0;
             right = λ at place part one found is same.
-              let (at', other, found', cut) = cuts-of engine wrote 0 parts place one is in
+              let (at', other, found', cut, _) = cuts-of engine wrote 0 parts place one is in
               let slots : other.slot ≡ part.slot = sym (ap (λ (one : Cut). one.slot) cut) ∙ same in
               let one_part : other ≡ part = same-part planned.ordered at' at other part found' found slots in
               let its : one ≡ cut_for (held_by part.slot engine) part =

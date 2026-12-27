@@ -1,13 +1,13 @@
 -- All `Run`s of a turn together send each of its parts once. Start at `Sends`, `Flies` and `Runs_of`.
 
 from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
-from Rattle.begin.specs use All_widened
+from Rattle.begin.specs use All_widened, Writers_same
 from Rattle.begin.specs.Runs use Run_of, prompt_in
 from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Cuts use word
 from Rattle.drive.types use request-Line as Line
 from Rattle.forwards.specs use all_parts, nothing
-from Rattle.forwards.specs.Turn use Goes_on, Once
+from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use picked, work_of
 from Rattle.orders.types use Asked, How, Order
@@ -69,7 +69,9 @@ Runs_of _ _ (_ ∷ _) [] = ⊥
 -- What `begin` makes of a planned pass. `parts` are what `serve` planned, and the flight has the rows that the mover runs.
 pub record Flies (engine : Engine) (parts : List Part) (flight : Flight) (shapes : List Shape) : Type 0 where
   pub widens : All_widened engine parts flight.parts
+  pub writers : Writers_same engine parts flight.parts
   pub shaped : Shaped engine flight.parts shapes
   pub count : length shapes ≡ length flight.parts
+  pub last : Writers_last shapes flight.forwards
   pub all : Once (length shapes) (all_parts flight.forwards)
   pub go_on : (at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes forward

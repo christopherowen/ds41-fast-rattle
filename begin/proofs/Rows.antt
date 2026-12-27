@@ -192,3 +192,27 @@ impl-Pasts-rows-returns-clause-widens it world fits are =
         (widened past text part, others at part found,
           widens past (held_by part.slot engine) its.one.prompt text part (world.places part.slot) (of.place its.one its.is_job).0
             its.from its.some its.fits its.tokens))
+
+pub impl-Pasts-rows-returns-clause-writers : goal.impl-Pasts-rows-returns-clause-writers-goal
+impl-Pasts-rows-returns-clause-writers it world fits are at part job found is_job read =
+    let engine = it.args.engine.now in
+    let pasts = it.args.self.now in
+    let parts = it.args.parts.now in
+    let its = are at part found in
+    let slot = fits.slots part.slot (omega only (it.requires.inside at part found, fits.size.0)) in
+    let of = slot.used (ap (λ job. has_job job || is_kept part.slot engine) its.is_job) in
+    let past = past_at part.slot pasts in
+    let text = text_of part.slot engine in
+    let same : widened past text part ≡ part =
+      stays past (held_by part.slot engine) job.prompt text part (world.places part.slot) (of.place job is_job).0 its.from read in
+    ap (λ all. get_elem? all at) (impl-Pasts-rows-returns-clause-is it) ∙ (there-too pasts engine parts).1 at part found ∙ ap Some same
+  where
+    stays : (past : Past) (held prompt : ℕ) (text : List ℕ) (part : Part) (place : Place) → Placed past held prompt text place
+        → part.from ≡ held → prompt ≤ part.from → widened past text part ≡ part
+    stays past _ _ text part (Place.Has _) placed _ _ =
+        let is : eqb past.again 0 ≡ true = grind only (placed.0) in
+        ap (λ test. cond test part (record {
+          slot = part.slot; from = past.again; tokens = take (part.from - past.again) (drop past.again text) ++ part.tokens;
+          drafts = part.drafts;
+        })) is
+    stays _ _ _ _ _ (Place.Again _ _ _) placed from_ read = absurd (omega only (placed.5, from_, read))

@@ -74,6 +74,19 @@ is_writing shapes forward =
 abbrev pub is_fine : List Shape → Forward → Bool
 is_fine shapes forward = is_single shapes forward || (is_short shapes forward || is_writing shapes forward)
 
+-- A pass of prompts.
+abbrev pub is_reading : List Shape → Forward → Bool
+is_reading shapes forward = is_single shapes forward || is_short shapes forward
+
+abbrev pub all_reading : List Shape → List Forward → Bool
+all_reading _ [] = true
+all_reading shapes (forward ∷ rest) = is_reading shapes forward && all_reading shapes rest
+
+-- All slots that write run together.
+abbrev pub writing : (parts : List ℕ) → List Forward
+writing [] = []
+writing (at ∷ rest) = [ record { kind = 2; as_many = false; parts = at ∷ rest; } ]
+
 abbrev pub all_fine : List Shape → List Forward → Bool
 all_fine _ [] = true
 all_fine shapes (forward ∷ rest) = is_fine shapes forward && all_fine shapes rest

@@ -18,6 +18,7 @@ split = record {
       × (specs.all_parts now.found ++ (now.open ++ specs.those false now.at left) ≡ specs.those false 0 now.shapes.now)
       × (now.writers ++ specs.those true now.at left ≡ specs.those true 0 now.shapes.now)
       × (specs.all_fine now.shapes.now now.found ≡ true)
+      × (specs.all_reading now.shapes.now now.found ≡ true)
       × (specs.all_plain now.shapes.now now.open ≡ true)
       × (specs.any_ends now.shapes.now now.open ≡ now.ends)
       × (specs.rows_in now.shapes.now now.open ≡ now.rows)

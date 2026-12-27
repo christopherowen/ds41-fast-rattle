@@ -1,0 +1,161 @@
+-- `stage` takes the `Shorten` after a pass with drafts. Start at `run-leaves` and `cuts-taken`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.begin.specs.Lemmas.Lists use both, conj, long-set, set-beside, set-here, which
+from Rattle.begin.specs.Lemmas.Runs use begins, first-step, have-run, if-given, if-some, may-run, taken
+from Rattle.begin.specs.Lemmas.Tried use part-made
+from Rattle.begin.specs.Runs use Just_ran, cut_once, is_cut
+from Rattle.orders.types use Asked, Cut
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use
+    count_fits, cut, cut_known, each, fresh, have_run, in_fork, is_branch, is_half, is_in, known_of, leaves_out, may_cut, may_run, once, part_known, part_one, part_takes, prompt_of, put, routed_by, rows_of, run
+from Rattle.stage.types use Forked, Known, Stage
+from RattleGenerated.Prelude use Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none, some
+from std.Option use Option as Maybe
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What a pass leaves
+
+record Leaves (rows : List Rows) (stage last : Stage) : Type 0 where
+  pub size : length last.slots ≡ length stage.slots
+  pub forked : last.forked ≡ stage.forked
+  pub beside : (slot : ℕ) → is_in slot rows ≡ false → known_of last slot ≡ known_of stage slot
+  pub ran : (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → is_branch stage.forked row.slot ≡ false
+      → Just_ran (known_of last row.slot) row
+
+mod _ (from_ to prompt whole : ℕ) (last_layer : ltb to 40 ≡ false) where
+  each-leaves : (rows : List Rows) (stage : Stage) {last : Stage}
+      → each (part_one 2 from_ to prompt whole) rows (some stage) ≡ some last → once rows ≡ true → Leaves rows stage last
+  each-leaves [] stage {last} is _ =
+      let same : stage ≡ last = grind only is in
+      subst (Leaves [] stage) same (record {
+        size = refl; forked = refl; beside = λ _ _. refl; ran = λ _ _ never _. absurd (grind only never);
+      })
+  each-leaves (part ∷ rest) stage {last} is apart =
+      let (next, first, later) = first-step (part_one 2 from_ to prompt whole) part rest stage last is in
+      let (takes, made) = part-made 2 from_ to prompt whole last_layer part stage first in
+      let (alone, once_more) = both {a = not (is_in part.slot rest)} {b = once rest} apart in
+      let known : Known = part_known 2 whole (is_branch stage.forked part.slot) part (known_of stage part.slot) in
+      let more = each-leaves rest next later once_more in
+      let same_fork : next.forked ≡ stage.forked = ap (λ (stage : Stage). stage.forked) (sym made) in
+      let itself : known_of last part.slot ≡ known =
+        more.beside part.slot (grind only alone) ∙ ap (λ stage. known_of stage part.slot) (sym made)
+          ∙ set-here stage.slots part.slot known fresh takes.small in
+      record {
+        size = more.size ∙ ap (λ (stage : Stage). length stage.slots) (sym made) ∙ long-set stage.slots part.slot known;
+        forked = more.forked ∙ same_fork;
+        beside = λ slot isnt.
+          let differs : slot ≢ part.slot = λ same. grind only (isnt, same) in
+          more.beside slot (grind only isnt) ∙ ap (λ stage. known_of stage slot) (sym made)
+            ∙ set-beside stage.slots part.slot slot known fresh differs;
+        ran = on last itself (λ place row found free.
+          more.ran place row found (ap (λ forked. is_branch forked row.slot) same_fork ∙ free));
+      }
+    where
+      on : (last : Stage)
+          → known_of last part.slot ≡ part_known 2 whole (is_branch stage.forked part.slot) part (known_of stage part.slot)
+          → ((place : ℕ) (row : Rows) → get_elem? rest place ≡ Some row → is_branch stage.forked row.slot ≡ false
+            → Just_ran (known_of last row.slot) row)
+          → (place : ℕ) (row : Rows) → get_elem? (part ∷ rest) place ≡ Some row → is_branch stage.forked row.slot ≡ false
+          → Just_ran (known_of last row.slot) row
+      on last itself _ zero row found free =
+          let same : part ≡ row = grind only found in
+          subst (λ (row : Rows). Just_ran (known_of last row.slot) row) same (subst (λ known. Just_ran known part) (sym itself) (record {
+            from_ = refl; rows = refl; long = refl;
+            unsure = λ some_drafts.
+              conj {a = ltb 0 (length part.drafts)} {b = not (is_branch stage.forked part.slot)} (grind only some_drafts)
+                (ap not (ap (λ (part : Rows). is_branch stage.forked part.slot) same ∙ free));
+          }))
+      on _ _ more (suc place) row found free = more place row found free
+
+none-forked : (forked : Maybe Forked) → have_run forked ≡ none → forked ≡ none
+none-forked none _ = refl
+none-forked (some _) never = absurd (grind only never)
+
+-- After a pass of slots that write, `stage` has the rows of each as those that ran last.
+pub run-leaves : (asked : List Asked) (work : Work) {ready last : Stage} → run asked work ready ≡ some last → work.kind ≡ 2
+    → last.forked ≡ none → (place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → Just_ran (known_of last row.slot) row
+run-leaves asked work {ready} {last} runs writes unforked place row found =
+    let whole : ℕ = leaves_out work.kind asked work.parts in
+    let first : Stage = begins (routed_by work) ready in
+    let (may, given) = if-given (may_run ready asked work) runs in
+    let its_may = may-run ready asked work may in
+    let (ran, steps, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts (some first)) given in
+    let last_layer : ltb work.to 40 ≡ false = elim (which (ltb work.to 40)) [
+        | inl early ↦ absurd ((its_may.stops (grind only early)).0 writes)
+        | inr all ↦ all
+      ] in
+    let leaves = each-leaves work.from work.to (prompt_of asked) whole last_layer work.parts first {last = ran}
+        (ap (λ kind. each (part_one kind work.from work.to (prompt_of asked) whole) work.parts (some first)) (sym writes) ∙ steps) its_may.apart in
+    let none_there : ran.forked ≡ none =
+      none-forked ran.forked (ap (λ (stage : Stage). stage.forked) ends ∙ unforked) in
+    subst (λ (known : Known). Just_ran known row) (ap (λ (stage : Stage). known_of stage row.slot) ends)
+      (leaves.ran place row found (ap (λ forked. is_branch forked row.slot) (sym leaves.forked ∙ none_there)))
+
+-- ## Who has drafts
+
+each-fits : (kind from_ to prompt whole : ℕ) (rows : List Rows) (stage : Stage) {last : Stage}
+    → each (part_one kind from_ to prompt whole) rows (some stage) ≡ some last → (place : ℕ) (row : Rows)
+    → get_elem? rows place ≡ Some row → count_fits (eqb kind 2) row ≡ true
+each-fits _ _ _ _ _ [] _ _ _ _ never = absurd (grind only never)
+each-fits kind from_ to prompt whole (part ∷ rest) stage {last} is place row found =
+    let (next, first, later) = first-step (part_one kind from_ to prompt whole) part rest stage last is in
+    let (takes, _) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) first in
+    on place found (taken stage (eqb kind 2) (eqb from_ 0) part takes).fits (each-fits kind from_ to prompt whole rest next later)
+  where
+    on : (place : ℕ) → get_elem? (part ∷ rest) place ≡ Some row → count_fits (eqb kind 2) part ≡ true
+        → ((place : ℕ) (row : Rows) → get_elem? rest place ≡ Some row → count_fits (eqb kind 2) row ≡ true)
+        → count_fits (eqb kind 2) row ≡ true
+    on zero found fits _ =
+        let same : part ≡ row = grind only found in subst (λ (row : Rows). count_fits (eqb kind 2) row ≡ true) same fits
+    on (suc place) found _ more = more place row found
+
+-- Only slots that write have drafts.
+pub run-bare : (asked : List Asked) (work : Work) {ready last : Stage} → run asked work ready ≡ some last → work.kind ≢ 2
+    → (place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → length row.drafts ≡ 0
+run-bare asked work {ready} runs reads place row found =
+    let whole : ℕ = leaves_out work.kind asked work.parts in
+    let first : Stage = begins (routed_by work) ready in
+    let (_, given) = if-given (may_run ready asked work) runs in
+    let (ran, steps, _) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts (some first)) given in
+    let fits = each-fits work.kind work.from work.to (prompt_of asked) whole work.parts first {last = ran} steps place row found in
+    let isnt : eqb work.kind 2 ≡ false = grind only reads in
+    let bare : eqb (length row.drafts) 0 ≡ true =
+      sym (ap (λ test. cond test (leb (rows_of row) 9) (eqb (length row.drafts) 0)) isnt) ∙ fits in
+    grind only bare
+
+-- ## The cuts
+
+cut-there : (cuts : List Cut) (place : ℕ) (one : Cut) → get_elem? cuts place ≡ Some one → is_cut one.slot cuts ≡ true
+cut-there [] _ _ never = absurd (grind only never)
+cut-there (first ∷ rest) zero one found =
+    let same : first ≡ one = grind only found in subst (λ (one : Cut). is_cut one.slot (first ∷ rest) ≡ true) same grind
+cut-there (first ∷ rest) (suc place) one found = grind only (cut-there rest place one found)
+
+-- `stage` takes cuts for different slots if it takes each of them.
+pub cuts-taken : (cuts : List Cut) {stage : Stage} → stage.forked ≡ none → cut_once cuts ≡ true
+    → ((place : ℕ) (one : Cut) → get_elem? cuts place ≡ Some one
+      → (one.slot < length stage.slots) × (may_cut one (known_of stage one.slot) ≡ true))
+    → (last : Stage) × (each cut cuts (some stage) ≡ some last)
+cuts-taken [] {stage} _ _ _ = (stage, refl)
+cuts-taken (one ∷ rest) {stage} unforked apart may =
+    let (small, fits) = may 0 one refl in
+    let (alone, others) = both {a = not (is_cut one.slot rest)} {b = cut_once rest} apart in
+    let now : Known = cut_known (is_half stage.half one.slot) one (known_of stage one.slot) in
+    let next : Stage = put one.slot now stage in
+    let taken_so : cut one stage ≡ some next =
+      ap (λ test. cond test (some next) none)
+        (conj (conj (grind only small) (ap (λ forked. not (in_fork forked one.slot)) unforked)) fits) in
+    let (last, all) = cuts-taken rest {stage = next} unforked others (λ place other found.
+        let (below, fits_too) = may (suc place) other found in
+        let differs : other.slot ≢ one.slot = λ same.
+          grind only (alone, ap (λ slot. is_cut slot rest) same, cut-there rest place other found) in
+        (subst (other.slot <◌) (sym (long-set stage.slots one.slot now)) below,
+          ap (may_cut other) (set-beside stage.slots one.slot other.slot now fresh differs) ∙ fits_too)) in
+    (last, ap (each cut rest) taken_so ∙ all)

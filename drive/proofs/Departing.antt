@@ -26,8 +26,9 @@ depart-say-requires-clause-steps it =
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
-        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
-        it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on in
+        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each)
+        (it.rows-rows.ensures.writers world fits_it planned.each) it.shapes_of-shapes.ensures.shaped it.shapes_of-shapes.ensures.value
+        it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let part = it.element-value.value in
     let forks = it.branches-forks.result in
     let same : it.parts-then-len-gt0.result.now ≡ [ part ] = only-one {𝓁} it.if-len-eq1.is it.element-value.is in
@@ -53,8 +54,9 @@ depart-say-in-Some-requires-clause-steps it =
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
-        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
-        it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on in
+        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each)
+        (it.rows-rows.ensures.writers world fits_it planned.each) it.shapes_of-shapes.ensures.shaped it.shapes_of-shapes.ensures.value
+        it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
@@ -71,8 +73,9 @@ depart-fly-requires-clause-steps it =
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
-        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
-        it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on in
+        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each)
+        (it.rows-rows.ensures.writers world fits_it planned.each) it.shapes_of-shapes.ensures.shaped it.shapes_of-shapes.ensures.value
+        it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
@@ -84,8 +87,9 @@ depart-say-in-Some-requires-clause-more it =
     let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
     let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
     let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
-        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each) it.shapes_of-shapes.ensures.shaped
-        it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.go_on in
+        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each)
+        (it.rows-rows.ensures.writers world fits_it planned.each) it.shapes_of-shapes.ensures.shaped it.shapes_of-shapes.ensures.value
+        it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let start = it.new-flight.ensures.start.1 in
     subst (◌< length it.new-flight.result.forwards) (sym start)
       (has-pass {𝓁} {flight = it.new-flight.result} flies it.requires.some)

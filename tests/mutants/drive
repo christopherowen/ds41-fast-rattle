@@ -391,9 +391,9 @@ Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
 =>
 
 ----
-    Some((Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, order))
+    (Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, order)
 =>
-    Some((Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, Order::Experts))
+    (Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, Order::Experts)
 ----
             (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
 =>
@@ -705,3 +705,21 @@ stage.may_follow(*before, 0),
         while self.orders.len() == 0 && tries > 0 {
 =>
         while self.orders.len() < 2 && tries > 0 {
+----
+                Some(job) => job.prompt <= part.from,
+=>
+                Some(job) => job.prompt < part.from,
+----
+        let wrote = that_write(run.engine(), parts.as_slice());
+=>
+        let wrote = that_write(run.engine(), &[]);
+----
+    } else if held - part.from <= most {
+        held - part.from
+=>
+    } else if held - part.from <= most {
+        most
+----
+    let (stage, shown) = (stage.give(&order).unwrap(), shown.give(&order, length).unwrap());
+=>
+    let shown = shown.give(&order, length).unwrap();

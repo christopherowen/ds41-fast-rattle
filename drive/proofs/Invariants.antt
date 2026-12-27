@@ -5,7 +5,7 @@ from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
-from Rattle.drive.specs.Cuts use all_cuts
+from Rattle.drive.specs.Cuts use all_cuts, all_wrote
 from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use limited_from
 from Rattle.drive.specs.Pictures use
@@ -353,7 +353,7 @@ writing-writers = record {
 }
 
 abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
-writing-that_write = record { loop-part = λ now. length now.all + length now.part-iterator ≡ length now.parts.now; }
+writing-that_write = record { loop-part = λ now. now.all ++ all_wrote now.engine.now now.part-iterator ≡ all_wrote now.engine.now now.parts.now; }
 
 abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}
 books-impl-Books-land = record {

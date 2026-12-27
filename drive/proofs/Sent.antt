@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Sent {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs use All_widened, Widens
+from Rattle.begin.specs use All_widened, Widens, Writers_same
 from Rattle.begin.specs.Runs use
     All_sent, Asks_well, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -16,7 +16,7 @@ from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.specs use all_parts as all_places
-from Rattle.forwards.specs.Turn use Goes_on, Once, distinct, has
+from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last, distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use all_rows, nobody, picked, rows_of
 from Rattle.orders.types use Asked, Order
@@ -152,7 +152,7 @@ is-part [] _ never = absurd (omega only never)
 is-part (_ ∷ _) zero _ = refl
 is-part (_ ∷ rest) (suc at) below = is-part rest at (omega only below)
 
-shape-at : (engine : Engine) (rows : List Part) (shapes : List Shape) (at : ℕ) → Shaped engine rows shapes → at < length rows
+pub shape-at : (engine : Engine) (rows : List Part) (shapes : List Shape) (at : ℕ) → Shaped engine rows shapes → at < length rows
     → ((get_or shapes at nothing).writes ≡ writes engine (get_or rows at nobody))
       × ((get_or shapes at nothing).ends ≡ ends engine (get_or rows at nobody))
 shape-at _ [] _ _ _ never = absurd (omega only never)
@@ -299,15 +299,18 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
 -- All that the driver called says the same of the same things.
 pub flies-so : {engine engine' engine_too : Engine} {parts parts' rows rows' : List Part} {shapes shapes' : List Shape} {flight : Flight}
     → engine' ≡ engine → engine_too ≡ engine → parts' ≡ parts → rows' ≡ rows → shapes' ≡ shapes → flight.parts ≡ rows
-    → All_widened engine' parts' rows → Shaped engine_too rows' shapes → length shapes ≡ length rows'
-    → Once (length shapes') (all_places flight.forwards)
+    → All_widened engine' parts' rows → Writers_same engine' parts' rows → Shaped engine_too rows' shapes
+    → length shapes ≡ length rows' → Writers_last shapes' flight.forwards → Once (length shapes') (all_places flight.forwards)
     → ((at : ℕ) (forward : Forward) → get_elem? flight.forwards at ≡ Some forward → Goes_on shapes' forward)
     → Flies engine parts flight shapes
 flies-so {engine} {parts = parts} {rows = rows} {shapes = shapes} {flight = flight} one other same_parts same_rows same_shapes begins
-    widens shaped count all go_on =
+    widens writers shaped count last all go_on =
     record {
       widens = subst (All_widened engine parts) (sym begins)
           (subst (λ parts. All_widened engine parts rows) same_parts (subst (λ engine. All_widened engine _ rows) one widens));
+      writers = subst (Writers_same engine parts) (sym begins)
+          (subst (λ parts. Writers_same engine parts rows) same_parts (subst (λ engine. Writers_same engine _ rows) one writers));
+      last = subst (λ shapes. Writers_last shapes flight.forwards) same_shapes last;
       shaped = subst (λ rows. Shaped engine rows shapes) (same_rows ∙ sym begins)
           (subst (λ engine. Shaped engine _ shapes) other shaped);
       count = count ∙ ap length (same_rows ∙ sym begins);
