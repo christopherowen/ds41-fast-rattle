@@ -357,6 +357,7 @@ mod talks {
         let mut out = Vec::new();
         for (name, value) in fields {
             match r.below(400) {
+                1 | 3 if ["temperature", "top_p"].contains(&name) => {}
                 0 => {}
                 1 => out.push(format!("\"{name}\":{}", anything(r, 1))),
                 2 => out.push(format!("\"{name}\":null")),

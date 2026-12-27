@@ -446,8 +446,12 @@ fn main() {
             let merges: Vec<_> = (0..answers.number()).map(|_| (texts(&mut answers), texts(&mut answers))).collect();
             assert_eq!(merges, made.lists.merges, "{file}");
             if made.lists.texts.iter().chain(&made.lists.specials).any(|text| text.1 as usize >= MODEL) {
-                let error = original.err().unwrap();
-                assert!(made.trapped || error.starts_with("tokenizer.json has token ID "), "{error}\n{file}");
+                // A trap can hide such a token from the original.
+                let is_right = match &original {
+                    Ok(original) => made.trapped && !has(original, &made.lists),
+                    Err(error) => made.trapped || error.starts_with("tokenizer.json has token ID "),
+                };
+                assert!(is_right, "{:?}\n{file}", original.err());
                 large += 1;
                 continue;
             }
