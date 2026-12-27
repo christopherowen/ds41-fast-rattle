@@ -486,3 +486,11 @@ one.time > other.time || one.time
         left[slot as usize] = false;
 =>
         left[slot as usize] = true;
+----
+        while at < choices.len() && !self.usable(choices[at], end) {
+=>
+        while at < choices.len() && !self.usable(choices[at], 0) {
+----
+        while at < choices.len() && !self.usable(choices[at], end) {
+=>
+        while at < choices.len() && self.usable(choices[at], end) {

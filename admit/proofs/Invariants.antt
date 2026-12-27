@@ -5,7 +5,7 @@ from Rattle.admit.crate.given use
     crowd-too_many-given, crowd-trues-given, crowd-without_all-given,
     memory-active_of-given, memory-impl-Memory-admit-given, memory-impl-Memory-keep-given,
     memory-impl-Memory-next_slot-given, memory-impl-Memory-promised-given, memory-impl-Memory-wanted-given,
-    memory-slabs-impl-Memory-lacks-given, memory-is_parked-given,
+    memory-slabs-impl-Memory-first-given, memory-is_parked-given,
     memory-number_of-given, memory-touched-given, memory-without-given, memory-without_active-given,
     parked-donor_of-given, parked-groups-given, parked-total-given, parked-victim-given
 from Rattle.admit.crate.proofs.Crowd use Leads, Line_to
@@ -96,8 +96,8 @@ memory-impl-Memory-wanted = record {
   loop-at-measure = λ now. length now.self.active - now.at;
 }
 
-abbrev pub memory-slabs-impl-Memory-lacks {𝓁} : memory-slabs-impl-Memory-lacks-given {𝓁, _}
-memory-slabs-impl-Memory-lacks = record {
+abbrev pub memory-slabs-impl-Memory-first {𝓁} : memory-slabs-impl-Memory-first-given {𝓁, _}
+memory-slabs-impl-Memory-first = record {
   loop-at = λ now.
       (now.at ≤ length now.choices.now)
       × ((other : ℕ) → other < now.at → Usable (start_at now.choices.now other) now.end now.self.now → ⊥);
