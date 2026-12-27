@@ -1,32 +1,38 @@
 -- Each row of a pass begins where its slot is, and the mover has what it needs for that. Start at `row-begins`.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use None, Option, ThisTarget
 mod Places {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ℕ
-from Rattle.begin.specs use has_job, is_kept, is_used
-from Rattle.begin.specs.Agrees use Recent, Same_place
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use has_job, is_kept, past_at, widened
+from Rattle.begin.specs.Agrees use Agrees, Recent, Same_place
 from Rattle.begin.specs.Lemmas.Lists use is-there
-from Rattle.begin.specs.Lemmas.Widened use row-takes
-from Rattle.begin.specs.Mover use Goes_with, Place
+from Rattle.begin.specs.Lemmas.Widened use row-takes, widens
+from Rattle.begin.specs.Mover use Goes_with, Place, World
 from Rattle.begin.specs.Runs use With_masks
 from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Midway use masks-slots, midway, reads-again, untouched
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Midway use masks-slots, midway, reads-again, reads-one, untouched
 from Rattle.drive.crate.proofs.Sent use for-part, is-row
+from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Sent use Reads_place
 from Rattle.drive.specs.Steps use Ran_to, engine_in, parts_in
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, flight-Flight as Flight
 from Rattle.lead.specs use nobody, rows_of
-from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.specs use IsPart, Sane, held_by, text_of
+from Rattle.serve.specs.Lemmas.Parts use good-part
 from Rattle.serve.types use Engine, Part
 from Rattle.share.types use Rows
 from Rattle.stage.specs use known_of, lesser, rows_of as count_of
 from Rattle.stage.types use Known, Stage
 from Rattle.step.types use Running
+from Rattle.weave.specs use begun_part, chunk, part_from
+from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, get_or, length, take
 from std.Bool use false, true, ◌||◌
-from std.List use List
+from std.List use List, [], ◌∷◌
 from std.Logic use inl
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -54,6 +60,50 @@ goes-there engine known row _ text (Place.Again start kept told) sure window sam
   sure = sure; window = window; from_ = omega only (same.0, goes.0); some = some; short = omega only short;
   last = grind only (same.1, three);
 }
+
+-- The chunk that is under way is a part, too.
+pub chunk-is : {part : Part} (begun : Option Begun) {engine : Engine} → Sane engine.memory engine.texts engine.jobs
+    → part_from begun engine ≡ Some part → IsPart engine part
+chunk-is None _ never = absurd (grind only never)
+chunk-is {part} (Some one) {engine} sane is =
+    (good-part {want = chunk one.rows} {slot = one.slot} {engine = engine} {part = part} sane is).0
+
+-- Before some of its layers run, for its only row.
+pub chunk-begins : {pasts : Pasts} {inner : Loop} {world : World} {stage : Stage} (part : Part)
+    → Sane inner.engine.memory inner.engine.texts inner.engine.jobs → Matches pasts inner world → Agrees world stage
+    → begun_part inner ≡ Some part
+    → (row : Part) → row ≡ widened (past_at part.slot pasts) (text_of part.slot inner.engine) part
+    → Goes_on_there (known_of stage row.slot) (rows_of inner.engine row)
+chunk-begins {pasts} {inner} {world} {stage} part sane matches agrees is row row_is =
+    let engine = inner.engine in
+    let plan = chunk-is {part = part} inner.begun {engine = engine} sane is in
+    let past = past_at part.slot pasts in
+    let text = text_of part.slot engine in
+    let inside : part.slot < engine.memory.count = omega only (job-below engine.jobs part.slot plan.is_job, sane.size.1) in
+    let of = (matches.fits.slots part.slot inside).used (ap (λ job. has_job job || is_kept part.slot engine) plan.is_job) in
+    let same : row.slot ≡ part.slot = ap (λ (row : Part). row.slot) row_is ∙ widened-slot past text part in
+    let its = agrees.slots row.slot (omega only (inside, matches.fits.size.1, same)) in
+    let takes = row-takes pasts engine [ part ] world matches.fits
+      (λ at one found. subst (IsPart engine) (only-first {one = part} {other = one} at found) plan)
+      (λ at one found. subst (λ (one : Part). one.slot < engine.memory.count) (only-first {one = part} {other = one} at found) inside)
+      0 row (ap Some (sym row_is)) in
+    let widens = widens past (held_by part.slot engine) plan.one.prompt text part (world.places part.slot) (of.place plan.one plan.is_job).0
+      plan.from plan.some plan.fits plan.tokens in
+    let ends : row.from + length row.tokens ≡ part.from + length part.tokens =
+      ap (λ (row : Part). row.from + length row.tokens) row_is ∙ widens.ends in
+    let early : row.from ≤ part.from = omega only (ap (λ (row : Part). row.from) row_is, widens.from_) in
+    let drafts : length row.drafts ≡ length part.drafts = ap (λ (row : Part). length row.drafts) row_is ∙ ap length widens.drafts in
+    goes-there engine (known_of stage row.slot) row part (text_of row.slot engine) (world.places row.slot)
+      (its.sure (matches.sure row.slot)) (its.upper (ap world.upper same ∙ of.upper plan.one plan.is_job))
+      its.place its.recent takes.place
+      (subst (λ slot. Reads_place engine (world.places slot) part) (sym same)
+        (reads-one {𝓁} {pasts = pasts} {engine = engine} {world = world} {part = part} matches.fits plan inside))
+      (omega only (ends, early, plan.some))
+      (omega only (ends, drafts, plan.room, (matches.short part.slot plan.one plan.is_job).1))
+  where
+    only-first : {one other : Part} (at : ℕ) → get_elem? [ one ] at ≡ Some other → one ≡ other
+    only-first zero is = grind only is
+    only-first (suc _) never = absurd (grind only never)
 
 -- Before a pass of a turn, for each of its rows.
 pub row-begins : {pasts : Pasts} {run : Running} {flight : Flight} {ran_out stage : Stage}

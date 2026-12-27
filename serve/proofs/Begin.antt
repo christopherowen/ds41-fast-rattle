@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Begin {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Exact use clear, partly-right
-from Rattle.serve.crate.proofs.Plan {𝓁} use good-part
+from Rattle.serve.specs.Lemmas.Parts use good-part
 from std.Path use sym, ◌∙◌
 
 pub impl-Engine-begin-returns-clause-alone : goal.impl-Engine-begin-returns-clause-alone-goal

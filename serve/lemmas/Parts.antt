@@ -1,0 +1,93 @@
+-- What a slot runs of its text is a part of a pass. Start at `good-part`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Parts ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, ℕ, ◌-◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.serve.specs use IsPart, Runs, Sane, held_by, job_of, part_for, part_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use drop, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+same-part : {one other : Part} → Some one ≡ Some other → one ≡ other
+same-part is = grind only is
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+pub part-is : (want : Want) (slot from : ℕ) (text : List ℕ) (one : Job) {rows : ℕ} {drafts : List ℕ}
+    → rows ≡ min want.rows (length text - from) → rows ≢ 0
+    → drafts ≡ cond (eqb rows (length text - from)) (take (one.end - length text - 1) want.drafts) []
+    → part_for want slot from text (Some one)
+      ≡ Some (record { slot = slot; from = from; tokens = take rows (drop from text); drafts = drafts; })
+part-is want slot from text one {rows} {drafts} is_rows some is_drafts =
+    let none : eqb (min want.rows (length text - from)) 0 ≡ false = grind only (is_rows, some) in
+    ap (λ test. cond test None (Some (record {
+          slot = slot; from = from; tokens = take (min want.rows (length text - from)) (drop from text);
+          drafts = cond (eqb (min want.rows (length text - from)) (length text - from)) (take (one.end - length text - 1) want.drafts) [];
+        }))) none
+      ∙ ap (λ n. Some (record {
+          slot = slot; from = from; tokens = take n (drop from text);
+          drafts = cond (eqb n (length text - from)) (take (one.end - length text - 1) want.drafts) [];
+        })) (sym is_rows)
+      ∙ ap (λ those. Some (record { slot = slot; from = from; tokens = take rows (drop from text); drafts = those; })) (sym is_drafts)
+
+pub no-part : (want : Want) (slot from : ℕ) (text : List ℕ) (one : Job) → min want.rows (length text - from) ≡ 0
+    → part_for want slot from text (Some one) ≡ None
+no-part want slot from text one none =
+    let is : eqb (min want.rows (length text - from)) 0 ≡ true = grind only none in
+    ap (λ test. cond test None (Some (record {
+          slot = slot; from = from; tokens = take (min want.rows (length text - from)) (drop from text);
+          drafts = cond (eqb (min want.rows (length text - from)) (length text - from)) (take (one.end - length text - 1) want.drafts) [];
+        }))) is
+
+-- What a slot does is a part.
+pub good-part : {want : Want} {slot : ℕ} {engine : Engine} {part : Part} → Sane engine.memory engine.texts engine.jobs
+    → part_of want slot engine ≡ Some part → IsPart engine part × (part.slot ≡ slot)
+good-part {want} {slot} {engine} {part} sane is = on (job_of slot engine) refl is
+  where
+    from : ℕ
+    from = held_by slot engine
+    text : List ℕ
+    text = text_of slot engine
+    rows : ℕ
+    rows = min want.rows (length text - from)
+    on : (job : Option Job) → job_of slot engine ≡ job → part_for want slot from text job ≡ Some part
+        → IsPart engine part × (part.slot ≡ slot)
+    on None _ never = absurd (grind only never)
+    on (Some one) has found = elim (same_or_not rows 0) [
+      | inl none ↦ absurd (grind only (sym found ∙ no-part want slot from text one none))
+      | inr some ↦
+          let runs : Runs one slot engine.memory text = sane.runs slot one has in
+          let drafts : List ℕ = cond (eqb rows (length text - from)) (take (one.end - length text - 1) want.drafts) [] in
+          let size : length (take rows (drop from text)) ≡ rows =
+            length-take_of_le rows (drop from text) (omega only (length-drop from text)) in
+          let good : IsPart engine (record { slot = slot; from = from; tokens = take rows (drop from text); drafts = drafts; }) =
+            record {
+              one = one;
+              is_job = has;
+              from = refl;
+              some = omega only (size, some);
+              fits = omega only (size, runs.waits);
+              tokens = ap (λ n. take n (drop from text)) (sym size);
+              drafts = λ there. elim (either (eqb rows (length text - from))) [
+                | inl all ↦ let same : rows ≡ length text - from = grind only all in omega only (size, same, runs.waits)
+                | inr less ↦ absurd (omega only (there, ap (λ test. length (cond test (take (one.end - length text - 1) want.drafts) [])) less))
+              ];
+              room = elim (either (eqb rows (length text - from))) [
+                | inl all ↦ let same : rows ≡ length text - from = grind only all in omega only (size, same, runs.more, runs.waits,
+                    ap (λ test. length (cond test (take (one.end - length text - 1) want.drafts) [])) all,
+                    native.List.length-take (one.end - length text - 1) want.drafts)
+                | inr less ↦ omega only (size, runs.more, runs.waits,
+                    ap (λ test. length (cond test (take (one.end - length text - 1) want.drafts) [])) less)
+              ];
+            } in
+          let same = same-part (sym (part-is want slot from text one {rows = rows} {drafts = drafts} refl some refl) ∙ found) in
+          (subst (IsPart engine) same good, sym (ap (λ (it : Part). it.slot) same))
+    ]

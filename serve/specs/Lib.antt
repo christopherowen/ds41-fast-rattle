@@ -2,6 +2,7 @@
 -- `Right` has what follows for the tokens.
 
 pub mod Forks
+pub mod Lemmas
 pub mod Right
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use lacks, walked, why
