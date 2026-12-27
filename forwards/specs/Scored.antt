@@ -25,7 +25,7 @@ locate_kind kind ps (i ∷ later) at start rows found =
     let n = rows_for kind p in
     let old = old_for kind p in
     cond (ltb i (length ps) && (not (eqb kind 1) || eqb (length p.drafts) 0) &&
-          ltb 0 n && leb n 9 && leb n (rows - start) && apart ps later p.slot)
+          ltb 0 n && leb n 16 && leb n (rows - start) && apart ps later p.slot)
         (locate_kind kind ps later at (start + n) rows (cond (eqb i at) (some (start + old , n - old)) found)) none
 
 abbrev pub located : List Part → List ℕ → ℕ → ℕ → ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)

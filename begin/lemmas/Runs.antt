@@ -161,16 +161,16 @@ lesser-one one other = on (ltb other one) refl
 
 -- The mover knows three tokens before the rows, and all rows. After a cut there are still three before the next one.
 pub last-grows : (from_ rows last count : ℕ) → lesser 3 from_ ≤ last → from_ ≤ count → count ≤ from_ + rows
-    → (rows ≤ 13) ⊎ (count ≡ from_ + rows) → lesser 3 count + (from_ + rows - count) ≤ lesser 16 (lesser 16 last + rows)
+    → (rows ≤ 29) ⊎ (count ≡ from_ + rows) → lesser 3 count + (from_ + rows - count) ≤ lesser 32 (lesser 32 last + rows)
 last-grows from_ rows last count enough behind inside few =
     elim few [ | inl less ↦ on (inl less) | inr all ↦ on (inr all) ]
   where
-    on : (rows ≤ 13) ⊎ (count ≡ from_ + rows) → lesser 3 count + (from_ + rows - count) ≤ lesser 16 (lesser 16 last + rows)
+    on : (rows ≤ 29) ⊎ (count ≡ from_ + rows) → lesser 3 count + (from_ + rows - count) ≤ lesser 32 (lesser 32 last + rows)
     on some_few =
         let before = lesser-one 3 from_ in
         let after = lesser-one 3 count in
-        let had = lesser-one 16 last in
-        let has = lesser-one 16 (lesser 16 last + rows) in
+        let had = lesser-one 32 last in
+        let has = lesser-one 32 (lesser 32 last + rows) in
         omega only (before, after, had, has, some_few, enough, behind, inside)
 
 mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows} {world : World} {stage : Stage}
@@ -205,7 +205,7 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows
         | inl writes ↦ grind only writes
         | inr isnt ↦
             let bare : eqb (length part.drafts) 0 ≡ true =
-              sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) isnt) ∙ fits in
+              sym (ap (λ test. cond test (leb (rows_of part) 16) (eqb (length part.drafts) 0)) isnt) ∙ fits in
             absurd (grind only (bare, some_drafts))
       ]
 
@@ -265,10 +265,10 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows
   knew (Place.Again _ kept told) (_, last) is_kept (reads, far, some_told) =
       let isnt : eqb kind 2 ≡ false = grind only reads in
       let none_there : eqb (length part.drafts) 0 ≡ true =
-        sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) isnt) ∙ its.fits in
+        sym (ap (λ test. cond test (leb (rows_of part) 16) (eqb (length part.drafts) 0)) isnt) ∙ its.fits in
       let bare : length part.drafts ≡ 0 = grind only none_there in
       let three = lesser-one 3 part.from in
-      let most = lesser-one 16 (length told) in
+      let most = lesser-one 32 (length told) in
       (omega only (three, most, last, some_told), inr (bare, omega only (is_kept, far)))
 
   after_recent : Recent (place_after (texts part.slot) part) after
@@ -277,12 +277,12 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows
       let (last, kept) = knew (world.places part.slot) was.place was.recent follows in
       let some_drafts : after.unsure ≡ true → 0 < length part.drafts = λ unsure. grind only unsure in
       let behind : part.from ≤ count = elim which [ | inl all ↦ omega only all | inr (_, more) ↦ more ] in
-      let few_rows : (rows_of part ≤ 13) ⊎ (count ≡ part.from + rows_of part) = elim which [
+      let few_rows : (rows_of part ≤ 29) ⊎ (count ≡ part.from + rows_of part) = elim which [
           | inl all ↦ inr all
           | inr (unsure, _) ↦
               let writes : eqb kind 2 ≡ true = grind only (few (some_drafts unsure)) in
-              let fits : leb (rows_of part) 9 ≡ true =
-                sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) writes) ∙ its.fits in
+              let fits : leb (rows_of part) 16 ≡ true =
+                sym (ap (λ test. cond test (leb (rows_of part) 16) (eqb (length part.drafts) 0)) writes) ∙ its.fits in
               inl (grind only fits)
         ] in
       let kept_there : before.kept ≤ count = elim kept [

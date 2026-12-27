@@ -1,5 +1,5 @@
--- A turn has 192 rows that make tokens at most. Each slot that writes has one token left to run and up to eight drafts, and
--- `guesses` leaves a row free for each of them. Start at `few-parts`.
+-- A turn has 192 rows that make tokens at most. Each slot that writes has one token left to run and up to fifteen
+-- drafts, and `guesses` leaves a row free for each of them. Start at `few-parts`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Counting ⦃this_target : ThisTarget⦄ where
@@ -45,7 +45,7 @@ drafts-most _ zero = omega
 drafts-most [] (suc count) = omega only (none-in (suc count))
 drafts-most (first ∷ rest) (suc count) = omega only (drafts-later first rest count, drafts-most rest count)
 
-short-at : (drafts : List (List ℕ)) (slot : ℕ) → Each_short drafts → length (get_or drafts slot []) ≤ 8
+short-at : (drafts : List (List ℕ)) (slot : ℕ) → Each_short drafts → length (get_or drafts slot []) ≤ 15
 short-at [] _ _ = grind
 short-at (_ ∷ _) zero (here, _) = here
 short-at (_ ∷ rest) (suc slot) (_, later) = short-at rest slot later

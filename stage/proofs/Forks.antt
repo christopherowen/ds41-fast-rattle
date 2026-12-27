@@ -58,7 +58,7 @@ forks : (slot base : ℕ) (branches : List Branch) (stage : Stage) → may_fork 
 forks slot base branches stage may =
     let (free, more) = both (nobody stage.forked) may in
     let (begins, all) = both (may_begin slot base (length branches) stage) more in
-    let last = lesser 16 (known_of stage slot).last in
+    let last = lesser 32 (known_of stage slot).last in
     let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
     let (next, goes) = splits slot base last 3 branches stage all in
     (record next { forked = some forked },

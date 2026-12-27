@@ -205,7 +205,7 @@ mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : C
       let sure : known.unsure ≡ false = ap (λ (known : Known). known.unsure) there.known in
       let window : known.window ≡ true = ap (λ (known : Known). known.window) there.known in
       let kept : known.kept ≡ 0 = ap (λ (known : Known). known.kept) there.known in
-      let its_last : known.last ≡ lesser 16 own.last + (fork.depth + 1) = ap (λ (known : Known). known.last) there.known in
+      let its_last : known.last ≡ lesser 32 own.last + (fork.depth + 1) = ap (λ (known : Known). known.last) there.known in
       let deep : lesser 3 fork.part.from ≤ known.last =
         subst (lesser 3 fork.part.from ≤◌) (sym its_last) (goes-deeper part.from own.last fork.depth fork.part.from part_from last) in
       let count : count_of row ≤ 9 = omega only (token, few) in
@@ -227,7 +227,7 @@ mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : C
       nothing-kept from_ end = grind
 
       goes-deeper : (base last depth from_ : ℕ) → from_ ≡ base + (depth + 1) → lesser 3 base ≤ last
-          → lesser 3 from_ ≤ lesser 16 last + (depth + 1)
+          → lesser 3 from_ ≤ lesser 32 last + (depth + 1)
       goes-deeper base last depth from_ is fits = grind only (is, fits)
 
 -- ## The copies

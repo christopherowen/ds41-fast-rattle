@@ -225,12 +225,11 @@ fn is_there(there: &[bool], at: usize) -> bool {
 impl Door {
     /// `listener` is what `listen` gave.
     #[total]
-    pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
+    pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Arc<Vocabulary>, hall: Hall, rule: Rule) -> Door
         requires { hall.limits.request ≤ endless }
     {
         let hall = Hall { sees: eyes.is_some(), ..hall };
         let rules = Rules { room: hall.room, sees: hall.sees, keeps: hall.replies.is_on(), remote: hall.remote };
-        let vocabulary = Arc::new(vocabulary);
         let errands = Errands::new(vocabulary.clone(), rules);
         Door {
             listener: Some(listener),

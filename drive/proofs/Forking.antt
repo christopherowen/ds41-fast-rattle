@@ -183,11 +183,11 @@ mod _ {engine : Engine} {stage : Stage} {places : List Place} {kind : ℕ} {rows
   apart-row at fork found same = apart-from at fork found (same ∙ splits.slot)
 
   mod _ (fits : Rows_fit (eqb kind 2) rows which) where
-    row-fits : (length row.tokens ≡ 1) × (length row.drafts ≤ 8)
+    row-fits : (length row.tokens ≡ 1) × (length row.drafts ≤ 15)
     row-fits = (subst (λ writes. Rows_fit writes rows [ 0 ]) (ap (λ kind. eqb kind 2) splits.writes)
         (subst (Rows_fit (eqb kind 2) rows) splits.first fits)).0
 
-    all-few : (rows_in 0 (part_rows engine row ∷ fork_rows forks) ≤ 21) × (0 < rows_in 0 (part_rows engine row ∷ fork_rows forks))
+    all-few : (rows_in 0 (part_rows engine row ∷ fork_rows forks) ≤ 28) × (0 < rows_in 0 (part_rows engine row ∷ fork_rows forks))
     all-few =
         let (one, some_) = row-fits in
         let more = forks-total forks few in

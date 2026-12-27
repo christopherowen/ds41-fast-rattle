@@ -9,8 +9,8 @@
 
 ghost {
     from Rattle.alone.specs use
-        Right, all_known, between, copy, copied_one, depth, drafted, eighth_pays, expected, extra_of, go_on, keep,
-        lesser, next_depth, price, tail_of
+        Best, Fair, Right, all_known, between, brings, copied_one, copy, depth, drafted, eighth_pays, expected,
+        extra_of, front_scale, go_on, keep, lesser, next_depth, price, promised, tail_of, tail_scale
 };
 ghost { from Rattle.copies.specs use Stands };
 ghost { from Rattle.copies.specs use Right as Text_right };
@@ -28,6 +28,8 @@ const USUAL: u32 = 5;
 const OUTCOMES: usize = 16;
 /// `TreeCostV2Config`: what a pass takes with 0 to 8 drafts, in microseconds.
 const PRICES: &[u32; 9] = &[21_000, 23_420, 25_890, 27_780, 29_850, 31_770, 33_590, 34_870, 38_500];
+/// `TreeCostV2Config::primary_ms`: what each further one takes.
+const FURTHER: u32 = 3_630;
 /// 0.8: how likely the drafter's tokens are right before there are any.
 const DRAFTED: u32 = 858_993_459;
 /// `DualConfCutoffConfig`: the drafts end where all of them are right with a chance below 0.2 and the model gives the
@@ -38,6 +40,10 @@ const WARM: u32 = 0x3f33_3343;
 /// `DS41_SAM_CHAIN_MAX` and `copy_draft_min_len`: so many tokens of the text follow the drafter's.
 const MOST_AFTER: u32 = 4;
 const LEAST_AFTER: u32 = 2;
+/// `kFrontMargin`: a copy with changes has to promise 0.2 tokens more than the drafter, so it starts from 0.8 of one.
+const IN_FRONT: u64 = 858_993_459;
+/// `kMinCopyK`: it has so many tokens at least.
+const LEAST_EDITED: u32 = 2;
 /// How much of the text is compared: 64 tokens before the last one.
 const BEFORE: usize = 65;
 
@@ -118,11 +124,50 @@ fn between(part: u32, whole: u32, low: u32, high: u32) -> u32
 /// adds.
 #[total]
 fn price(drafts: u32, extra: u32) -> u32
-    requires { drafts ≤ 8 × extra ≤ 1000000 }
+    requires { drafts ≤ 15 × extra ≤ 1000000 }
     ensures is { result ≡ price drafts extra }
-    ensures few { 21000 ≤ result × result ≤ 1038500 }
+    ensures few { 21000 ≤ result × result ≤ 1063910 × (drafts ≤ 8 → result ≤ 1038500) }
 {
-    PRICES[drafts as usize] + extra
+    if drafts <= 8 { PRICES[drafts as usize] + extra } else { 38_500 + FURTHER * (drafts - 8) + extra }
+}
+
+/// What the tokens of a copy with changes are weighed by. The tokens in front of them are all right with the chance
+/// `holds`, and `tokens` is what the copy promises without any of its own, in parts of 2^30. The drafter brings `rate`
+/// tokens in `per` microseconds. With `own` drafts in front, a pass without the copy takes `base`.
+#[derive(Drop)]
+struct Scale {
+    holds: u32,
+    tokens: u64,
+    rate: u64,
+    per: u64,
+    own: u32,
+    base: u32,
+    extra: u32,
+}
+
+/// `best_length`: how many tokens of a copy with changes are taken: as many as bring the most beyond what the drafter
+/// brings in the same time. `chances` says how likely each is right after those before it. One alone isn't worth it.
+#[total]
+fn best_length(scale: &Scale, chances: &[u32]) -> u32
+    requires { Fair scale.now (length chances.now) }
+    ensures few { result ≤ length chances.now }
+    ensures best { Best scale.now chances.now result }
+{
+    let (mut holds, mut tokens) = (scale.holds, scale.tokens);
+    let (mut most, mut length, mut at) = (0, 0, 0);
+    while at < chances.len() {
+        holds = (holds as u64 * lesser(chances[at], ONE as u32) as u64 / ONE) as u32;
+        tokens += holds as u64;
+        at += 1;
+        let time = price(scale.own + at as u32, scale.extra) - scale.base;
+        let (brings, takes) = (tokens * scale.per, scale.rate * time as u64);
+        let more = if takes < brings { brings - takes } else { 0 };
+        if most < more {
+            most = more;
+            length = at as u32;
+        }
+    }
+    if length < LEAST_EDITED { 0 } else { length }
 }
 
 /// `expected_emit`: how many tokens a pass brings, in parts of 2^30, if the next draft is right with the chance `prior`
@@ -240,28 +285,64 @@ impl Alone {
         let prior = (84 + lesser(matched - 4, 10)) as u64 * ONE / 100;
         let tokens = expected(&self.copies, prior as u32, count);
         let time = (price(count, extra) - (2100 + 250 * most)) as u64;
-        let (drafted, needs) = if self.rate == 0 {
-            (expected(&self.drafts, DRAFTED, most), price(most, extra) as u64)
-        } else {
-            (self.rate, 1000)
-        };
+        let (drafted, needs) = self.brings(most, extra);
         let more = if whole { 20 } else { 21 };
         if drafted * time * more <= tokens * needs * 20 { count } else { 0 }
     }
 
-    /// `observe_neural_step`: a pass with `count` drafts of the drafter is over. `accepted` of them were right, and it
-    /// brought `tokens`.
+    /// `neural_rate`: how many tokens the drafter brings in how many microseconds.
     #[total]
-    pub fn drafted(&mut self, count: u32, accepted: u32, tokens: u32, extra: u32)
-        requires { Right self.old × count ≤ 8 × extra ≤ 1000000 }
+    fn brings(&self, most: u32, extra: u32) -> (u64, u64)
+        requires { Right self.now × most ≤ 8 × extra ≤ 1000000 }
+        ensures is { result ≡ brings self.now most extra }
+        ensures few { result.0 ≤ 9663676416 × 1000 ≤ result.1 × result.1 ≤ 1063910 }
+    {
+        if self.rate == 0 {
+            (expected(&self.drafts, DRAFTED, most), price(most, extra) as u64)
+        } else {
+            (self.rate, 1000)
+        }
+    }
+
+    /// How many tokens of a copy with changes are taken in place of `most` drafts. The drafter doesn't run then, which
+    /// saves 2.1 ms and 0.25 ms for each draft. 0 means that the copy isn't worth it.
+    #[total]
+    pub fn edited(&self, chances: &[u32], most: u32, extra: u32) -> u32
+        requires { Right self.now × most ≤ 8 × length chances.now ≤ 15 × extra ≤ 1000000 }
+        ensures few { result ≤ length chances.now }
+        ensures best { Best (front_scale self.now most extra) chances.now result }
+    {
+        let (rate, per) = self.brings(most, extra);
+        let base = 2100 + 250 * most;
+        best_length(&Scale { holds: ONE as u32, tokens: IN_FRONT, rate, per, own: 0, base, extra }, chances)
+    }
+
+    /// The same behind `own` tokens of the drafter, which are all right with the chance `holds`.
+    #[total]
+    pub fn edited_after(&self, chances: &[u32], own: u32, holds: u32, extra: u32) -> u32
+        requires {
+            Right self.now × own ≤ 8 × holds ≤ 1073741824 × own + length chances.now ≤ 15 × extra ≤ 1000000
+        }
+        ensures few { result ≤ length chances.now }
+        ensures best { Best (tail_scale self.now own holds extra) chances.now result }
+    {
+        let (rate, per) = self.brings(own, extra);
+        best_length(&Scale { holds, tokens: 0, rate, per, own, base: price(own, extra), extra }, chances)
+    }
+
+    /// `observe_neural_step`: a pass with `count` drafts of the drafter is over. `accepted` of them were right, and it
+    /// brought `tokens`. With those of the text behind them, there were `all` drafts.
+    #[total]
+    pub fn drafted(&mut self, count: u32, accepted: u32, tokens: u32, all: u32, extra: u32)
+        requires { Right self.old × count ≤ 8 × all ≤ 15 × extra ≤ 1000000 }
         ensures right { Right self.new }
-        ensures is { self.new ≡ drafted self.old count accepted tokens extra }
+        ensures is { self.new ≡ drafted self.old count accepted tokens all extra }
     {
         self.drafts.add(count, accepted);
         self.tested = self.tested || count == 8;
         self.copy_wait = if self.copy_wait == 0 { 0 } else { self.copy_wait - 1 };
         if 0 < tokens {
-            let now = lesser(tokens, 64) as u64 * 1000 * ONE / price(count, extra) as u64;
+            let now = lesser(tokens, 64) as u64 * 1000 * ONE / price(all, extra) as u64;
             self.rate = if self.rate == 0 { now } else { (4 * self.rate + now) / 5 };
         }
         self.fives = if 5 <= accepted { lesser(self.fives + 1, 2) } else { 0 };

@@ -54,11 +54,17 @@ books-impl-Books-guess-returns-clause-takes it order is =
     let old = it.args.self.old in
     let writers = it.writers-writers.result in
     let same : it.as_slice-3.result.now ≡ writers = it.as_slice-3.ensures.value in
+    let held = it.held.result in
+    let free = it.has_room-free.result in
+    let plans : Plans it.as_slice-3.result.now held free old.guesses it.borrow-plan.new it.plan.result =
+        elim it.plan.ensures.is [
+          inl way ↦ way
+        | inr way ↦ grind only (way.1, is)
+      ] in
     plan-taken it.args.engine.now it.args.stage.now it.args.shown.now writers it.held.result it.has_room-free.result
       old.guesses it.borrow-plan.new it.writers-writers.ensures.write
       (subst (λ writers. Plans writers it.held.result it.has_room-free.result old.guesses it.borrow-plan.new (Some order)) same
-        (subst (Plans it.as_slice-3.result.now it.held.result it.has_room-free.result old.guesses it.borrow-plan.new) is
-          it.plan.ensures.is))
+        (subst (Plans it.as_slice-3.result.now held free old.guesses it.borrow-plan.new) is plans))
       (subst (λ writers. slots_fit writers old.guesses.limits ≡ true
           → All_able writers writers (sources_of it.borrow-plan.new writers it.held.result)) same it.plan.ensures.able)
 
@@ -68,7 +74,7 @@ all-push : (all : List (List ℕ)) (one : List ℕ) → all_of (all ++ [ one ]) 
 all-push [] _ = omega
 all-push (_ ∷ rest) one = omega only (all-push rest one)
 
-short-push : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 8 → Each_short (all ++ [ one ])
+short-push : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 15 → Each_short (all ++ [ one ])
 short-push [] _ _ few = (few, _)
 short-push (_ ∷ rest) one (here, later) few = (here, short-push rest one later few)
 

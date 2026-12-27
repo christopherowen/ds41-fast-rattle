@@ -84,8 +84,10 @@ use shown::Shown;
 use slabs::Slabs;
 use stage::Stage;
 use std::mem;
+use std::sync::Arc;
 use std::vec::Vec;
 use step::{Running, Stepper};
+use tokens::vocabulary::Vocabulary;
 use turn::Hold;
 use crate::writing::{is_drawn, that_write, writers};
 
@@ -196,8 +198,9 @@ pub struct Books {
 }
 
 impl Books {
+    /// The tokens of `vocabulary` are those of the texts.
     #[total]
-    pub fn new(settings: Settings, rules: Rules, forms: Forms) -> Books
+    pub fn new(settings: Settings, rules: Rules, forms: Forms, vocabulary: Arc<Vocabulary>) -> Books
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires whole { all_slabs settings ≤ 2 ^ 20 }
@@ -229,7 +232,7 @@ impl Books {
             ran: false,
             others: Others::new(count),
             pasts: Pasts::new(rules, count),
-            guesses: Guesses::new(room),
+            guesses: Guesses::new(room, vocabulary),
             guessed: false,
             lines: Vec::new(),
             limits,

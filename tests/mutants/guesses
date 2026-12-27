@@ -6,9 +6,9 @@ const ROWS: u32 = 192;
 =>
 const ROWS: u32 = 193;
 ----
-const DRAFTS: u32 = 8;
+const DRAFTS: u32 = 15;
 =>
-const DRAFTS: u32 = 9;
+const DRAFTS: u32 = 16;
 ----
 const ROWS_OF_TWO: u32 = 12;
 =>
@@ -42,9 +42,9 @@ request.at() as usize + 1 <= writer.text.len()
 =>
 (sample.top_p == 0x3f80_0000 || sample.top_k == 0)
 ----
-less(lesser(ROWS, limits.rows), 1)
+lesser(DEEPEST, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)))
 =>
-less(lesser(ROWS, limits.rows), 0)
+lesser(DEEPEST, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 0)))
 ----
                 position: at_most(writer.text.len() - 1, 4_294_967_295),
 =>
@@ -134,7 +134,7 @@ const BRANCH_ROW: u32 = 1200;
 =>
 const BRANCH_ROW: u32 = 1700;
 ----
-+ BRANCH_ROW * lesser(pass.beside, DRAFTS);
++ BRANCH_ROW * lesser(pass.beside, DEEPEST);
 =>
 + BRANCH_ROW * lesser(pass.beside, 1);
 ----
@@ -195,9 +195,9 @@ extra: extra_of(at), lonely: free, tested:
 =>
 && count <= sure && seen <= count
 ----
-0 < count && count <= DRAFTS as usize
+0 < count && count <= DEEPEST as usize
 =>
-count <= DRAFTS as usize
+count <= DEEPEST as usize
 ----
 || others.len() < 2 * count {
 =>
@@ -265,9 +265,9 @@ free: free && sided }
 =>
 free: free || sided }
 ----
-{ 1 + at_most(side.after.len(), DRAFTS) }
+{ 1 + at_most(side.after.len(), DEEPEST) }
 =>
-{ at_most(side.after.len(), DRAFTS) }
+{ at_most(side.after.len(), DEEPEST) }
 ----
     all == plan.own && plan.drafts.len()
 =>
@@ -305,9 +305,9 @@ if pass.won { less(at_most(pass.tokens.len(), 64), right) }
 =>
         if is_copy(plan.source) || 0 < own {
 ----
-alone.drafted(own, accepted, at_most(tokens, 64), extra_of(at));
+alone.drafted(lesser(own, DEEPEST), accepted, at_most(tokens, 64), all, extra_of(at));
 =>
-alone.drafted(own, accepted, at_most(tokens, 64), extra_of(own));
+alone.drafted(lesser(own, DEEPEST), accepted, at_most(tokens, 64), all, extra_of(own));
 ----
 miss.learn(at, known(chosen).as_slice(), right);
 =>
@@ -441,10 +441,67 @@ beside.learnt + if left < AT_ONCE { left } else { AT_ONCE };
 =>
 beside.learnt + if left < AT_ONCE { left } else { 8191 };
 ----
-tables.drafts(text, DRAFTS as usize) } else { Vec::new() };
+tables.drafts(text, DEEPEST as usize) } else { Vec::new() };
 =>
-tables.drafts(text, DRAFTS as usize) } else { tables.drafts(part(text, 0, end), DRAFTS as usize) };
+tables.drafts(text, DEEPEST as usize) } else { tables.drafts(part(text, 0, end), DEEPEST as usize) };
 ----
     request.tell(certain);
 =>
     request.tell(Vec::new());
+----
+const DEEPEST: u32 = 8;
+=>
+const DEEPEST: u32 = 9;
+----
+at_most(tokens, 64), all, extra_of(at));
+=>
+at_most(tokens, 64), own, extra_of(at));
+----
+        if held != 1 || !fit || !writer.can {
+=>
+        if !fit || !writer.can {
+----
+source: Source::Table(own), lonely: true, drafts, own,
+=>
+source: Source::Table(own + 1), lonely: true, drafts, own,
+----
+source: Source::Table(own), lonely: true, drafts, own,
+=>
+source: Source::Table(own), lonely: false, drafts, own,
+----
+        if drafts.len() == 0 {
+            return order;
+        }
+=>
+----
+        self.asked = None;
+        None
+    }
+=>
+        self.asked = None;
+        order
+    }
+----
+        if !plan.lonely || !is_drafted || is_forked || slot >= SLOTS as usize {
+=>
+        if !plan.lonely || is_forked || slot >= SLOTS as usize {
+----
+        if !plan.lonely || !is_drafted || is_forked || slot >= SLOTS as usize {
+=>
+        if !plan.lonely || !is_drafted || slot >= SLOTS as usize {
+----
+        if !plan.lonely || !is_drafted || is_forked || slot >= SLOTS as usize {
+=>
+        if !is_drafted || is_forked || slot >= SLOTS as usize {
+----
+        let mut drafts = copied(part(plan.drafts.as_slice(), 0, plan.own as usize));
+=>
+        let mut drafts = copied(plan.drafts.as_slice());
+----
+    let most = less(lesser(DRAFTS, room), plan.own);
+=>
+    let most = lesser(DRAFTS, room);
+----
+        if tokens.len() >= count as usize {
+=>
+        if tokens.len() > count as usize {

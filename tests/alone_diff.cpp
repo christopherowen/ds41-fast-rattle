@@ -8,10 +8,12 @@
 // than a millionth.
 //
 // `keep` is compared with `dual_conf_prefix_limit`, with numbers of all kinds, and `extra_of` with `floor_us` at each
-// place up to 140000. `go_on` is compared with `propose_for_tail` for a tail that has the drafts, with the room and the
+// place up to 140000. The lengths of copies with changes are compared with `best_length`, called as in
+// `step_locked_tp4`. `go_on` is compared with `propose_for_tail` for a tail that has the drafts, with the room and the
 // least length that `step_locked_tp4` gives it.
 #include "ds41_c1_adaptive_depth.hpp"
 #include "ds41_c1_routing_tree.hpp"
+#include "ds41_edit_copy.hpp"
 #include "ds41_prompt_lookup.hpp"
 #include "ds41_request_spec_state.hpp"
 
@@ -55,7 +57,8 @@ int main(int argc, char** argv) {
         in.insert(in.end(), {uint32_t(command), uint32_t(one), uint32_t(two), uint32_t(three), uint32_t(extra)});
     };
     ds41::c1::C1AdaptiveDepthState state;
-    size_t requests = 0, deep = 0, copies = 0;
+    size_t requests = 0, deep = 0, copies = 0, fronts = 0, tails = 0;
+    int most_edited = 0;
     int right = 80, copied = 80, position = 0;
     for (size_t i = 0; i < count; ++i) {
         if (i == 0 || below(500) == 0) {
@@ -85,6 +88,37 @@ int main(int argc, char** argv) {
             asked.push_back({2, taken, is.neural_rate > 0
                 ? is.pld_rate / is.neural_rate / (copy.count < depth ? 1.05 : 1.0) - 1 : 1});
         }
+        // Copies with changes, which `state` doesn't learn from: how many tokens are taken in place of the drafter's,
+        // and how many behind them.
+        if (below(3) == 0) {
+            const bool front = below(2);
+            const int own = 1 + below(8), given = below(16 - (front ? 0 : own));
+            ds41::edit_copy::Draft copy{};
+            std::vector<uint32_t> chances;
+            for (copy.n = 0; copy.n < given; ++copy.n) {
+                const uint32_t one = below(20) == 0 ? (below(2) ? 1u << 30 : 0) : below(8) ? (1u << 30) - below(1 << 26)
+                                                                                           : below(1 << 30);
+                chances.push_back(one & ~63u), copy.p[copy.n] = float((one & ~63u) / 1073741824.0); // no rounding
+            }
+            const uint32_t all = below(9) ? (1u << 30) - below(1 << 29) : below(1 << 30);
+            const double kv = extra * 0.001, rate = state.neural_rate(own, prices, kv), holds = all / 1073741824.0;
+            const double other = kv - ds41::edit_copy::drafter_ms(4, own);
+            const double chain = front ? 1.0 : holds, tokens = front ? 1.0 - ds41::edit_copy::kFrontMargin : 0.0;
+            const double before = front ? 0.0 : prices.primary_ms(own);
+            const auto time = [&](int n) { return front ? prices.primary_ms(n) + other : prices.primary_ms(own + n); };
+            const int length = ds41::edit_copy::best_length(copy, rate, chain, tokens, before, time);
+            // The gains of the two best lengths, which may be as good as each other.
+            double reach = chain, brings = tokens, best = 0, second = -1e9;
+            for (int n = 1; n <= copy.n; ++n) {
+                brings += reach *= copy.p[n - 1];
+                const double gain = brings - rate * (time(n) - before);
+                if (gain > best) second = best, best = gain; else second = std::max(second, gain);
+            }
+            say(front ? 8 : 9, copy.n, own, front ? 0 : int(all), extra);
+            in.insert(in.end(), chances.begin(), chances.end());
+            asked.push_back({front ? 8 : 9, length, best - second});
+            fronts += front && length, tails += !front && length, most_edited = std::max(most_edited, length);
+        }
         const int drafted = taken ? taken : depth;
         int accepted = 0;
         while (accepted < drafted && below(100) < (taken ? copied : right)) ++accepted;
@@ -94,8 +128,10 @@ int main(int argc, char** argv) {
             ++copies;
         } else {
             const int tokens = below(100) ? accepted + 1 : below(accepted + 2);
-            state.observe_neural_step(depth, accepted, tokens, time(depth), 5, config);
+            const int all = below(4) ? depth : depth + below(16 - depth);
+            state.observe_neural_step(depth, accepted, tokens, time(all), 5, config);
             say(3, depth, accepted, tokens, extra);
+            in.push_back(uint32_t(all));
         }
         position += accepted + 1;
     }
@@ -170,7 +206,8 @@ int main(int argc, char** argv) {
                         asked[i].value, int(got[i]), asked[i].margin);
     }
     std::printf("%zu requests, %zu passes, %zu with eight drafts, %zu with a copy; %zu cuts, %zu copies after drafts; "
+                "%zu copies with changes in place of the drafter and %zu behind it, with %d tokens at most; "
                 "%zu questions, %zu with another answer; exit %d: %zu wrong\n", requests, count, deep, copies, cuts,
-                chains, asked.size(), others, status, wrong);
+                chains, fronts, tails, most_edited, asked.size(), others, status, wrong);
     return wrong != 0;
 }
