@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
             const bool matters = below(4) != 0;
             const int32_t step = below(40) ? chunk : 0;
             const pi::ReuseCap cap = pi::reuse_cap(donor, prompt, common, step, matters);
-            ask({6});
+            ask({1});
             ask(donor);
             ask(prompt);
             ask({uint32_t(common), uint32_t(step), matters});
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
             const int32_t a = row(prompt, chunk, length), b = below(2) ? row(prompt, chunk, length) : a + below(2100);
             const bool reused = below(3) != 0;
             const bool is = pi::chunk_vision_class(prompt, std::min(a, b), std::max(a, b), chunk, reused);
-            ask({7});
+            ask({2});
             ask(prompt);
             ask({uint32_t(chunk), uint32_t(std::min(a, b)), uint32_t(std::max(a, b)), reused});
             want.push_back(is);
@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
             pr::Provenance known;
             known.relaxed_end = below(8) ? hit : hit - 1 + below(3);
             if (hit == 0) continue;
-            ask({8, uint32_t(chunk), uint32_t(th.sp_min_m), uint32_t(th.pp_min_m), uint32_t(th.kernel_min_m)});
+            ask({3, uint32_t(chunk), uint32_t(th.sp_min_m), uint32_t(th.pp_min_m), uint32_t(th.kernel_min_m)});
             ask(prompt);
             ask({uint32_t(all), uint32_t(hit), uint32_t(known.relaxed_end)});
             const pr::CkptGateResult gate = pi::checkpoint_gate(0, hit, all, chunk, known, th, prompt, below(2));

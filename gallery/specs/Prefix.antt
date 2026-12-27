@@ -1,7 +1,7 @@
 -- How far a prompt may use the rows of an earlier one if images lie in them.
 
 from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.gallery.specs.Cache use same
+from Rattle.gallery.specs.Key use same
 from Rattle.gallery.types use Image, Kind, Nothing, prefix_image-Limit as Limit, prefix_image-Mark as Mark
 from Rattle.resume.specs use Full
 from Rattle.resume.specs.Checkpoint use IsLong, cold, last_rows, warm
