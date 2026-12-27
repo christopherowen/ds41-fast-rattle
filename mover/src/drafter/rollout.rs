@@ -105,8 +105,8 @@ pub struct Rollout {
     small_scales: Buffer<f32>,
     /// The head with eight bits, for more than `FEW` guesses. The first such batch makes it.
     head: Option<Buffer<Quad>>,
-    /// Top-K shortlisted token IDs per draft row for `DraftHead::SharedG16` (`ROWS * 128`, 64 KiB).
-    shortlist: Buffer<i32>,
+    /// Top-K shortlisted token IDs per draft row for `DraftHead::SharedG16` (`ROWS * 128`), which four ranks don't have.
+    shortlist: Option<Buffer<i32>>,
     /// 1-AllGather multi-shard shortlist scratch (Some for TP1/TP2/TP4 where `head_rows % 32_320 == 0`).
     gather_once: Option<GatherOnce>,
     /// `d_logits_local`.
@@ -179,7 +179,11 @@ impl Rollout {
             small,
             small_scales,
             head: None,
-            shortlist: device.zeros("d_dspark_g16_ids", ROWS * 128)?,
+            shortlist: if world_size == RANKS {
+                None
+            } else {
+                Some(device.zeros("d_dspark_g16_ids", ROWS * 128)?)
+            },
             gather_once,
             logits: device.zeros("d_logits_local", ROWS * head_rows)?,
             found: device.zeros("d_dspark_part_top2", 4096)?,
@@ -490,12 +494,13 @@ impl Rollout {
             }
             drop(codes);
             let most = SharedG16Policy::refine_cap(count);
+            let shortlist = self.shortlist.as_mut().ok_or_else(|| Error::new("four ranks have no shortlist"))?;
             let select = &kernels.head.choose_likely;
             select.choose_likely(
                 stream,
                 &*kernels.one(count, 512, |shape| select.prepare_choose_likely(shape))?,
                 &*stream.read(&self.logits, logits)?,
-                &mut *stream.write(&mut self.shortlist, ..count * most)?,
+                &mut *stream.write(shortlist, ..count * most)?,
                 most as u32,
                 count as u32,
             )?;
@@ -510,7 +515,7 @@ impl Rollout {
                     })?,
                     &*x_u128,
                     &*stream.read(&weights.head, ..)?.of::<u128>()?,
-                    &*stream.read(&self.shortlist, ..count * most)?,
+                    &*stream.read(shortlist, ..count * most)?,
                     &mut *stream.write(&mut self.logits, logits)?,
                     most as u32,
                     count as u32,
@@ -524,7 +529,7 @@ impl Rollout {
                 &*kernels.two([most.div_ceil(4), count], [32, 4], |shape| refine.prepare_refine_bf16_few(shape))?,
                 &*x_u128,
                 &*stream.read(&weights.head, ..)?.of::<u128>()?,
-                &*stream.read(&self.shortlist, ..count * most)?,
+                &*stream.read(shortlist, ..count * most)?,
                 &mut *stream.write(&mut self.logits, logits)?,
                 most as u32,
                 count as u32,

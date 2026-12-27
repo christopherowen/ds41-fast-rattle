@@ -9,7 +9,7 @@ use crate::device::Stream;
 use crate::error::Result;
 use crate::layers::EPSILON;
 use crate::memory::Write;
-use crate::model::HIDDEN;
+use crate::model::{HIDDEN, RANKS};
 use crate::ring::{DraftMixing, Meanwhile, Mixing, Ring, Sent, Then};
 use ds41_common::Quad;
 use ds41_draft_body::parts::Word;
@@ -255,7 +255,9 @@ impl Cluster {
             Sent::Waves { halves } => (FOUR_WAVES, halves),
             Sent::TwoWaves => (TWO_WAVES, true),
         };
-        let way_world = way | (self.topology.world.as_u32() << 8);
+        // The kernels take no number of ranks for four, as in ds41-fast.
+        let world = self.topology.world.as_u32();
+        let way_world = if world as usize == RANKS { way } else { way | (world << 8) };
         let (streams, norm, codes) = (it.streams.of::<u128>()?, it.norm.of::<u128>()?, it.codes.of::<u64>()?);
         let (mut next, mut input, mut codes) = (it.next.of::<u128>()?, it.input.of::<u128>()?, codes);
         let (mut scale, mut scales) = (it.scale, it.scales);

@@ -17,12 +17,14 @@ draft_head | dspark_svd_rescore_bf16_union_kernel | join_lists: contract listed.
 draft_head | dspark_svd_rescore_int8_union_kernel | rescore_int8_once: round
 draft_head | dspark_svd_rescore_split_nibble_union_kernel | rescore_split_once: round
 draft_head | dspark_svd_union_init_kernel | forget_lists: round
+draft_head | pack_rows | best_of_tiles: contract out.len() <= 64 * grid.x
 draft_head | rt_fused_qkv_shard_mxfp4_p20a_kernel | shared_rows16, shared_rows32, shared_rows8: round
 draft_head | rt_hfd_add_logits_batched_kernel | recall16, recall32: round
 draft_head | rt_hfd_prime_count_kernel | lift_prompt: other: one block does it all; count_prompt: round
 draft_head | rt_hfd_reset_slot_kernel | forget: contract weights.len() <= 256 * grid.x, biases.len() <= 256 * grid.x
 draft_head | rt_hfd_update_from_bv_device_kernel | learn16, learn32: round
 draft_head | rt_linear_mxfp4_tc_decode_p20a_kernel | grouped16: contract columns * groups <= 32 * grid.x, rows <= 16 * grid.y; grouped32: contract columns * groups <= 32 * grid.x, rows <= 32 * grid.y; grouped8: contract columns * groups <= 32 * grid.x, rows <= 8 * grid.y; dense16: contract columns <= 16 * grid.x, rows <= 16 * grid.y; dense32: contract columns <= 16 * grid.x, rows <= 32 * grid.y; dense64: contract columns <= 16 * grid.x, rows <= 64 * grid.y; dense8: contract columns <= 16 * grid.x, rows <= 8 * grid.y; turned16: contract columns <= 32 * grid.x, rows <= 16 * grid.y; turned32: contract columns <= 32 * grid.x, rows <= 32 * grid.y; turned8: contract columns <= 32 * grid.x, rows <= 8 * grid.y; dense_sums16, dense_sums32, dense_sums64, dense_sums8, narrow_sums16, narrow_sums32, narrow_sums64, narrow_sums8: round
+draft_head | select_tiles | best_of_tile: contract 16 <= grid.x, vocabulary <= 2048 * grid.x, logits.len() <= vocabulary * grid.y
 head | g16_exact_kernel | score_list_16, score_list_32, score_list_48, score_list_64: round
 head | g16_stage1_kernel | scan_16_16w, scan_16_24w, scan_16_8w, scan_32, scan_48, scan_64, scan_8_16w, scan_8_24w, scan_8_8w: round
 head | g16_stage2_kernel | scan_rests_16, scan_rests_32, scan_rests_48, scan_rests_64, scan_rests_8: round
