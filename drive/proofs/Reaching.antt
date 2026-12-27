@@ -108,7 +108,7 @@ mod _ {books : Books} {run : Running} {flight : Flight} {shapes : List Shape} {p
             ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) inside ∙ ap prompt_in is_job in
           let read : leb job.prompt row.from ≡ true = ap (λ prompt. leb prompt row.from) (sym prompt) ∙ writes_it in
           (grind only read, one.0);
-        alone = λ _ shown. alone place forward at found there shown;
+        alone = λ kind shown. alone place forward at found there kind shown;
       }
 
   pub near : (at : ℕ) → has at forward.parts ≡ true → (at < length flight.parts)

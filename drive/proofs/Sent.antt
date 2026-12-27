@@ -9,9 +9,11 @@ from Rattle.begin.specs.Mover use Place
 from Rattle.begin.specs.Runs use
     All_sent, Asks_well, Follows, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Seen use none-of, of-both, one-or-later
 from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Cuts use word
 from Rattle.drive.specs.Few use Few, prompt_at, writes
+from Rattle.drive.specs.Pictured use One_of
 from Rattle.drive.specs.Sent use Flies, Reads_again, Reads_place, Runs_of, Sends, Sends_next, Shaped, ends
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use request-Line as Line
@@ -28,9 +30,9 @@ from Rattle.share.types use Work
 from Rattle.stage.specs use is_in, once
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length, take
+from native.List use get_elem?, get_or, length, length-append, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -41,6 +43,49 @@ flying-shapes_of-returns-clause-shaped it =
     let done : it.loop-part-2.part-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
     let none_left : Shaped engine it.loop-part-2.part-iterator [] = subst (λ rest. Shaped engine rest []) (sym done) _ in
     subst (Shaped engine rows) (append-nil it.loop-part-2.all) (it.loop-part-2.invariant.1 [] none_left)
+
+-- Each shape is as the code says: a prompt's is alone once any slot has a picture.
+pub flying-shapes_of-loop-part-2-preserved : goal.flying-shapes_of-loop-part-2-preserved-goal
+flying-shapes_of-loop-part-2-preserved it =
+    let engine = it.args.engine.now in
+    let rows = it.args.rows.now in
+    let part = it.in-Some-next.field-0.now in
+    let one : Shape = record {
+      rows = it.fewer-count.result; writes = it.writes.result; ends = it.after-if-not-writes.value; alone = it.after-if-as_full.alone;
+    } in
+    let rest : it.loop-part-2.part-iterator ≡ part ∷ it.borrow-next-2.new = grind only (it.next-2.ensures.value, it.in-Some-next.is) in
+    let pushed : it.borrow-push.new ≡ it.loop-part-2.all ++ [ one ] = it.push.ensures.value in
+    let count : one.rows ≡ min (length part.tokens + length part.drafts) word =
+      it.fewer-count.ensures.value ∙ ap (λ n. min n word) (grind only (it.len.ensures.value, it.len-2.ensures.value)) in
+    let writes_so : one.writes ≡ writes engine part =
+      it.writes.is ∙ ap (λ prompt. leb prompt part.from) it.prompt_of-prompt.ensures.value in
+    let ends_so : one.ends ≡ ends engine part = elim it.after-if-not-writes.branch [
+      | inl way ↦ grind only (way.value-is, way.if-not-writes-2.is, way.if-prompt-count.is, writes_so, count, it.prompt_of-prompt.ensures.value)
+      | inr way ↦ elim way.not-then-not-writes.branch [
+          | inl does ↦ grind only (way.value-is, does.if-not-writes-2.is, writes_so)
+          | inr long ↦ grind only (way.value-is, long.if-prompt-count.is, writes_so, count, it.prompt_of-prompt.ensures.value)
+        ]
+    ] in
+    (omega only (it.loop-part-2.invariant.0, ap length rest, ap length pushed, length-append),
+      λ later shaped.
+        subst (Shaped engine rows)
+          (sym (append_assoc it.loop-part-2.all [ one ] later) ∙ ap (◌++ later) (sym pushed))
+          (it.loop-part-2.invariant.1 (one ∷ later)
+            (subst (λ rest. Shaped engine rest (one ∷ later)) (sym rest) (writes_so, ends_so, count, shaped))),
+      λ has shape among reads.
+        elim (of-both it.loop-part-2.all [ one ] (subst (One_of shape) pushed among)) [
+          | inl early ↦ it.loop-part-2.invariant.2 has shape early reads
+          | inr late ↦ elim (one-or-later {rest = []} late) [
+              | inr never ↦ absurd (none-of never)
+              | inl is ↦ elim it.after-if-as_full.branch [
+                  | inl way ↦ ap (λ (shape : Shape). shape.alone) is ∙ way.alone-is
+                  | inr way ↦ elim way.not-then-has_pictures-2.branch [
+                      | inl none ↦ absurd (grind only (has, none.if-has_pictures-else-as_full.is))
+                      | inr writes ↦ absurd (grind only (reads, ap (λ (shape : Shape). shape.writes) is, writes.if-not-writes.is))
+                    ]
+                ]
+            ]
+        ])
 
 -- ## One list for all of them
 

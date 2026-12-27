@@ -5,6 +5,7 @@ ghost { from Rattle.drive.specs.Cuts use cut_for, cuts_after };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_lines };
 ghost { from Rattle.drive.specs.Few use prompt_at, writes };
 ghost { from Rattle.drive.specs.Sent use Shaped, ends };
+ghost { from Rattle.drive.specs.Shown use Alone_with };
 ghost { from Rattle.drive.specs.Split use Keeps_right };
 ghost { from Rattle.serve.specs use held_by };
 ghost { from native.List use get_elem?, get_or, length };
@@ -44,6 +45,7 @@ fn prompt_of(engine: &Engine, slot: u32) -> u32
 pub fn shapes_of(engine: &Engine, pasts: &Pasts, shown: &Shown, rows: &[Part]) -> Vec<Shape>
     ensures { length result ≡ length rows.now }
     ensures shaped { Shaped engine.now rows.now result }
+    ensures alone { Alone_with shown.now.places rows.now result }
 {
     let mut has_pictures = false;
     for part in rows {

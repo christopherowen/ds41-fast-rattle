@@ -1,6 +1,6 @@
 -- The pictures at every moment while the engine runs, whatever it is doing. Start at `Shows_so`.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Halves use gone_by
@@ -9,19 +9,21 @@ from Rattle.drive.specs.Sent use Flies
 from Rattle.drive.specs.Steps use Begins_turn, engine_in, parts_in
 from Rattle.drive.specs.Taken use length_for
 from Rattle.drive.types use Doing, Sent, books-Books as Books
+from Rattle.forwards.specs use nothing
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use nobody, picked, rows_of
 from Rattle.orders.types use Order
 from Rattle.serve.types use Engine, Part
-from Rattle.shown.specs use give, shows
+from Rattle.shown.specs use give, no_places, shows
 from Rattle.shown.types use Place, Shown
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running, Stepper
 from Rattle.turn.specs use hold_of
 from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
 from native.List use get_elem?, get_or, length, take
-from std.Bool use true
+from std.Bool use false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -33,11 +35,16 @@ abbrev pub rows_run : (rows : List Part) → List Forward → List Part
 rows_run _ [] = []
 rows_run rows (forward ∷ rest) = picked rows forward.parts ++ rows_run rows rest
 
+-- Whoever reads a prompt with a picture to come is alone.
+abbrev pub Alone_with : List Place → (rows : List Part) → List Shape → Type 0
+Alone_with places rows shapes = (at : ℕ) → at < length rows → no_places (get_or rows at nobody).slot places ≡ false
+    → (get_or shapes at nothing).writes ≡ false → (get_or shapes at nothing).alone ≡ true
+
 -- A row with a picture runs alone.
 abbrev pub Shown_alone : Engine → (rows : List Part) → List Forward → List Place → Type 0
 Shown_alone engine rows forwards places =
     (place : ℕ) (forward : Forward) (at : ℕ) → get_elem? forwards place ≡ Some forward → has at forward.parts ≡ true
-    → shows (rows_of engine (get_or rows at nobody)) places ≡ true → length forward.parts ≡ 1
+    → eqb forward.kind 2 ≡ false → shows (rows_of engine (get_or rows at nobody)) places ≡ true → length forward.parts ≡ 1
 
 -- A turn that has begun, with the passes that its rows run in.
 pub record Took_off (pasts : Pasts) (run : Running) (flight : Flight) : Type 0 where
