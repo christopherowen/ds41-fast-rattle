@@ -783,7 +783,8 @@ What is missing, or not known:
   `_to_ring`, `last_layers_16_1152`, `take_from_first_world`, `norm_projections_tp2`, `sent_8_wide`, `score_and_gate_1152`,
   `up_tiles_16_masked`, `wait_and_add_residual_rmsnorm_tp2` and `wait_and_add_residual_rmsnorm_tp2_rows`. They have been compared
   like all the others: the 59 kernels that are only for fewer Sparks, or only launched there, now have the bytes of ds41-fast's
-  too. It has none like the last two, so these were compared with four of its kernels in a row. And where an expert has to come from
+  too. It has none like the last two, so these were compared with four of its kernels in a row. They add the squares in another
+  order, so a row could differ in its last bit, but none did in the tests. And where an expert has to come from
   the disk, the GPU asks our CPU side for it in another layout, so for the three kernels that do so, the test says what has to be there.
 - **`paging`, `tp_exec` and `tp_collective` are models.** Their proofs check, and say what the rules in `mover-paging`, `mover-exec` and
   `mover-ring` have to do. No test compares the models with that Rust, and no planted bugs show what the contracts would miss.

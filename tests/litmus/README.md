@@ -70,8 +70,8 @@ writes what it needn't have seen yet. It also knows which bytes the card and the
 the kernel itself, with real arguments, and the tests here are all orders of a small part of it. So each covers what the other
 can't, and a new kind of hand-over needs a test here too.
 
-`34-fault-word-weak-scope` is what cuda-oxide makes of `SystemAtomicU32::fetch_or`: it drops the scope. Until our fork mends
-that, a kernel that changes a word together with the CPU has `atom.global.sys` in `ptx_asm!`.
+`34-fault-word-weak-scope` is what cuda-oxide made of `SystemAtomicU32::fetch_or`: it dropped the scope. Our fork states it, and
+`doorbell_*` in `moe` rely on that.
 
 `kernels.txt` lists which instructions of each kernel order or share memory, by its PTX. After a build of the kernels,
 `tests/litmus/kernels.py kernels/*/ds41_*.ptx` compares, and fails if a kernel has a new kind. Most have `ld.global.nc` for
