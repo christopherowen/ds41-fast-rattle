@@ -22,6 +22,7 @@ from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun, sized-added
 from Rattle.drive.crate.proofs.Carried use blank-shows
 from Rattle.drive.crate.proofs.Formed use no-drafts, widest-few
+from Rattle.drive.crate.proofs.Going {𝓁} use none-of
 from Rattle.drive.crate.proofs.Halfway use not-begun, then-starts
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
@@ -29,10 +30,12 @@ from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-mos
 from Rattle.drive.crate.proofs.Saying use can-say, pass-light
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
+from Rattle.drive.crate.proofs.Trying {𝓁} use has-some, shown-beside, work-beside
 from Rattle.drive.crate.proofs.Weighing use alike-fits, run-goes, run-well
 from Rattle.drive.specs.Branches use capped
 from Rattle.drive.specs.Goes use Short_jobs
 from Rattle.drive.specs.Pictured use Blank, Right_in
+from Rattle.drive.specs.Pictures use as_shown
 from Rattle.drive.specs.Sizes use Each_fits, Takes_all, all_pages, all_slabs, widest
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.drive.specs.Follows use Follows, Of_size
@@ -51,12 +54,14 @@ from Rattle.serve.specs.Forks use Forked
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.share.specs use parts_fit
 from Rattle.share.types use Work
+from Rattle.shown.specs use fits_parts, run as run_shown
 from Rattle.stage.specs use Within, asked_well, many, run
 from Rattle.stage.specs.Lemmas.Within use start-within
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use part_from
 from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb
 from native.List use length, set
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -267,35 +272,59 @@ impl-Drive-new-invariant_of-result it =
     }
 
 pub books-impl-Books-pass-returns-clause-given : goal.books-impl-Books-pass-returns-clause-given-goal
-books-impl-Books-pass-returns-clause-given it sent is =
+books-impl-Books-pass-returns-clause-given it =
     let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
     let words = it.message-words.result in
     elim it.if-len-eq0.branch [
       | inl way ↦ inr (how, it.asked_for-asked.result, words, it.work-work.result, grind_qf, grind_qf, grind_qf)
-      | inr way ↦ inr (how, way.borrow-ask_alike.new, words, way.borrow-add_branches.new, grind_qf, grind_qf, grind_qf)
+      | inr way ↦
+          let some_forks = has-some it.args.forks.now way.if-len-eq0.is it.len.ensures.value in
+          let splits = it.requires.splits some_forks in
+          let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is way.add_branches.ensures.value in
+          let right = subst (λ as_shown. fits_parts as_shown (eqb it.args.span.now.kind 2) (eqb (length it.args.which.now) 1) it.args.shown.places
+              (all_rows it.args.engine.now (picked it.args.parts.now it.args.which.now)) ≡ true) (sym it.as_shown-as_shown.ensures.value) it.requires.pictured.1 in
+          let shows = shown-beside it.as_shown-as_shown.result way.borrow-add_branches.new splits right work_is way.run_held-else-len-eq0-2.ensures.value in
+          let runs = way.run_held-else-len-eq0.ensures.value in
+          inr (how, way.borrow-ask_alike.new, words, way.borrow-add_branches.new, grind_qf,
+            subst (λ asked. run asked way.borrow-add_branches.new it.args.stage ≡ Some it.if-len-eq0.value-field-0) way.as_slice-else-len-eq0.ensures.value
+              (runs ∙ ap Some (sym way.value-field-0-is)), shows ∙ ap Some (sym way.value-field-1-is))
+    ]
+
+pub books-impl-Books-pass-returns-clause-beside : goal.books-impl-Books-pass-returns-clause-beside-goal
+books-impl-Books-pass-returns-clause-beside it some_forks =
+    let splits = it.requires.splits some_forks in
+    elim it.if-len-eq0.branch [
+      | inl way ↦ absurd (some_forks (none-of it.args.forks.now (omega only (way.if-len-eq0.is, it.len.ensures.value))))
+      | inr way ↦
+          let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is way.add_branches.ensures.value in
+          let shows = shown-beside (as_shown it.args.self.pasts.rules.chunk it.args.self.album it.args.parts.now it.args.which.now) way.borrow-add_branches.new
+              splits it.requires.pictured.1 work_is way.run_held-else-len-eq0-2.ensures.value in
+          let whole = way.add_branches.ensures.value ∙ ap (λ work. with_forks work it.args.forks.now) it.work-work.ensures.is in
+          subst (λ work. run_shown (as_shown it.args.self.pasts.rules.chunk it.args.self.album it.args.parts.now it.args.which.now) work it.args.shown
+              ≡ Some it.if-len-eq0.value-field-1) whole (shows ∙ ap Some (sym way.value-field-1-is))
     ]
 
 -- A pass gives and takes no memory.
 pub books-impl-Books-pass-returns-clause-slabs : goal.books-impl-Books-pass-returns-clause-slabs-goal
-books-impl-Books-pass-returns-clause-slabs it sent is =
-    (grind only is, elim it.if-len-eq0.branch [
-      | inl way ↦ run-keeps it.asked_for-asked.result it.work-work.result it.args.stage sent.1 grind_qf
-      | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+books-impl-Books-pass-returns-clause-slabs it =
+    (grind_qf, elim it.if-len-eq0.branch [
+      | inl way ↦ run-keeps it.asked_for-asked.result it.work-work.result it.args.stage it.if-len-eq0.value-field-0 grind_qf
+      | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage it.if-len-eq0.value-field-0 grind_qf
     ])
 
 pub books-impl-Books-pass-returns-clause-sized : goal.books-impl-Books-pass-returns-clause-sized-goal
-books-impl-Books-pass-returns-clause-sized it sent is =
+books-impl-Books-pass-returns-clause-sized it =
     elim it.if-len-eq0.branch [
-      | inl way ↦ run-sizes it.asked_for-asked.result it.work-work.result it.args.stage sent.1 grind_qf
-      | inr way ↦ run-sizes way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+      | inl way ↦ run-sizes it.asked_for-asked.result it.work-work.result it.args.stage it.if-len-eq0.value-field-0 grind_qf
+      | inr way ↦ run-sizes way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage it.if-len-eq0.value-field-0 grind_qf
     ]
 
 -- It uses up the masks.
 pub books-impl-Books-pass-returns-clause-masked : goal.books-impl-Books-pass-returns-clause-masked-goal
-books-impl-Books-pass-returns-clause-masked it sent is =
+books-impl-Books-pass-returns-clause-masked it =
     elim it.if-len-eq0.branch [
-      | inl way ↦ run-clears it.asked_for-asked.result it.work-work.result it.args.stage sent.1 grind_qf
-      | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+      | inl way ↦ run-clears it.asked_for-asked.result it.work-work.result it.args.stage it.if-len-eq0.value-field-0 grind_qf
+      | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage it.if-len-eq0.value-field-0 grind_qf
     ]
 
 -- ## Its message goes out
@@ -306,7 +335,7 @@ with-none work [] _ = ap (λ copies. record work { copies = copies; parts = work
 with-none _ (_ ∷ _) never = absurd (omega only never)
 
 pub books-impl-Books-pass-returns-clause-sends : goal.books-impl-Books-pass-returns-clause-sends-goal
-books-impl-Books-pass-returns-clause-sends it sent is =
+books-impl-Books-pass-returns-clause-sends it =
     let books = it.args.self in
     let forks = it.args.forks.now in
     let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
@@ -317,8 +346,8 @@ books-impl-Books-pass-returns-clause-sends it sent is =
         it.memory.range-invariant.sound) it.requires.ends
       (subst (◌≤ 64) (sym it.requires.size) it.ranges.self-invariant.bounded.0) it.ranges.self-invariant.owed it.requires.runs it.requires.beside in
     let most : it.args.stage.most ≤ 16384 = omega only (it.requires.most, it.ranges.self-invariant.takes.4) in
-    let goes : (asked : List Asked) (its : Work) → its ≡ work → run asked its it.args.stage ≡ some sent.1 → each_fits asked_fits asked ≡ true
-          → sent.3 ≡ Order.Run how asked it.message-words.result → Sendable sent.3 =
+    let goes : (asked : List Asked) (its : Work) → its ≡ work → run asked its it.args.stage ≡ some it.if-len-eq0.value-field-0 → each_fits asked_fits asked ≡ true
+          → (Order.Run how it.if-len-eq0.asked it.message-words.result) ≡ Order.Run how asked it.message-words.result → Sendable (Order.Run how it.if-len-eq0.asked it.message-words.result) =
       λ asked its same ran fits order.
         subst Sendable (sym (order ∙ ap (Order.Run how asked) it.message-words.ensures.value))
           (run-goes how asked books.others.tables.lists work it.args.stage
@@ -412,24 +441,24 @@ only-row _ few zero _ = few
 only-row _ _ (suc _) never = absurd (omega only never)
 
 -- Its requests end where the mover has no more places.
-pub fly-pass-requires-clause-ends : goal.fly-pass-requires-clause-ends-goal
-fly-pass-requires-clause-ends it =
+pub fly-pass-books-requires-clause-ends : goal.fly-pass-books-requires-clause-ends-goal
+fly-pass-books-requires-clause-ends it =
     let (_, (_, ran, _)) = it.requires.steps in
     subst Short_jobs (sym it.engine-2.ensures.value) ran.begins.right.short
 
-pub try_out-pass-requires-clause-ends : goal.try_out-pass-requires-clause-ends-goal
-try_out-pass-requires-clause-ends it =
+pub try_out-pass-books-requires-clause-ends : goal.try_out-pass-books-requires-clause-ends-goal
+try_out-pass-books-requires-clause-ends it =
     let (_, tries) = it.requires.steps in
     subst Short_jobs (sym it.engine.ensures.value) tries.begins.right.short
 
-pub slice-pass-requires-clause-ends : goal.slice-pass-requires-clause-ends-goal
-slice-pass-requires-clause-ends it =
+pub slice-pass-books-requires-clause-ends : goal.slice-pass-books-requires-clause-ends-goal
+slice-pass-books-requires-clause-ends it =
     let (_, settled) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     subst Short_jobs (sym it.engine-3.ensures.value) matches.short
 
-pub fly-pass-requires-clause-small : goal.fly-pass-requires-clause-small-goal
-fly-pass-requires-clause-small it =
+pub fly-pass-books-requires-clause-small : goal.fly-pass-books-requires-clause-small-goal
+fly-pass-books-requires-clause-small it =
     let (_, (_, ran, _)) = it.requires.steps in
     let same : it.if-len-eq0.books.pasts ≡ it.args.books.pasts = elim it.if-len-eq0.branch [
       | inl way ↦ ap (λ (books : Books). books.pasts) (way.books-is ∙ way.masks-masks.ensures.same)
@@ -438,13 +467,13 @@ fly-pass-requires-clause-small it =
     subst (λ (pasts : Pasts). Each_fits (widest pasts.rules) it.as_slice.result.now) (sym same)
       (subst (Each_fits (widest it.args.books.pasts.rules)) (sym it.as_slice.ensures.value) ran.small)
 
-pub try_out-pass-requires-clause-small : goal.try_out-pass-requires-clause-small-goal
-try_out-pass-requires-clause-small it =
+pub try_out-pass-books-requires-clause-small : goal.try_out-pass-books-requires-clause-small-goal
+try_out-pass-books-requires-clause-small it =
     let (_, tries) = it.requires.steps in
     subst (Each_fits (widest it.args.books.pasts.rules)) (sym it.as_slice.ensures.value) tries.small
 
-pub slice-pass-requires-clause-small : goal.slice-pass-requires-clause-small-goal
-slice-pass-requires-clause-small it =
+pub slice-pass-books-requires-clause-small : goal.slice-pass-books-requires-clause-small-goal
+slice-pass-books-requires-clause-small it =
     let (_, settled) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
@@ -464,7 +493,7 @@ slice-pass-requires-clause-small it =
     subst (Each_fits (widest books.pasts.rules)) (sym (it.as_slice-3.ensures.value ∙ made)) (only-row row
       (omega only (widened-most past text part, few, none_drafted, (larger-is 2048 books.pasts.rules.chunk).1)))
 
-pub try_out-pass-requires-clause-beside : goal.try_out-pass-requires-clause-beside-goal
-try_out-pass-requires-clause-beside it _ =
+pub try_out-pass-books-requires-clause-beside : goal.try_out-pass-books-requires-clause-beside-goal
+try_out-pass-books-requires-clause-beside it _ =
     (it.args.run.step.pass.parts, subst (λ engine. Forked engine it.args.run.step.pass.parts it.as_slice-3.result.now) (sym it.engine.ensures.value)
       (subst (Forked it.args.run.step.pass.engine it.args.run.step.pass.parts) (sym it.as_slice-3.ensures.value) it.requires.fit))

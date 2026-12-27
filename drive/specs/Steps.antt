@@ -26,7 +26,7 @@ from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
-from RattleGenerated.Prelude use Some, ⊤
+from RattleGenerated.Prelude use Some
 from native.List use get_or, length, take
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
@@ -163,7 +163,6 @@ abbrev pub Comes_sent : Comes → Type 0
 Comes_sent (Comes.Say after) = after.sent ≡ Sent.Nothing
 Comes_sent (Comes.Pass after _) = after.sent ≡ Sent.Run
 Comes_sent (Comes.Rest after) = after.sent ≡ Sent.Nothing
-Comes_sent (Comes.Fault _) = ⊤
 
 -- Which answer an order gets that isn't a pass.
 abbrev pub awaited_by : Order → Sent

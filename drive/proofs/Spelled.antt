@@ -6,8 +6,8 @@ mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Coming use all-covered
 from Rattle.drive.crate.proofs.Making use looks-all
-from Rattle.lead.specs use all_rows, nobody, picked, work_of
-from Rattle.serve.types use Engine, Part
+from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, work_of
+from Rattle.serve.types use Engine, Fork, Part
 from Rattle.share.types use Work
 from Rattle.stage.specs use all_spelled, tokens_fit
 from RattleChecker.Goals.EachItem {𝓁} use EachItem
@@ -119,20 +119,20 @@ books-impl-Books-tell-invariant_of it =
 
 -- ## What a pass has
 
-abbrev Spelled_part : Part → Type 0
+abbrev pub Spelled_part : Part → Type 0
 Spelled_part part = Words part.tokens × Words part.drafts
 
 nobody-spelled : Spelled_part nobody
 nobody-spelled = (no-words, no-words)
 
-part-spelled : {Holds : Part → Type 0} → ((part : Part) → Holds part → Spelled_part part) → (parts : List Part)
+pub part-spelled : {Holds : Part → Type 0} → ((part : Part) → Holds part → Spelled_part part) → (parts : List Part)
     → EachItem Part Holds parts → (at : ℕ) → Spelled_part (get_or parts at nobody)
 part-spelled _ [] _ _ = nobody-spelled
 part-spelled so (part ∷ _) each zero = so part (each 0 part refl)
 part-spelled {Holds} so (_ ∷ rest) each (suc at) =
     part-spelled {Holds = Holds} so rest (λ index item is. each (suc index) item is) at
 
-all-fit : (tokens : List ℕ) → Words tokens → tokens_fit tokens ≡ true
+pub all-fit : (tokens : List ℕ) → Words tokens → tokens_fit tokens ≡ true
 all-fit [] _ = refl
 all-fit (one ∷ rest) words =
     let first : one < 129280 = words 0 in
@@ -147,6 +147,16 @@ rows-spelled engine parts (at ∷ rest) all =
     let one : tokens_fit (get_or parts at nobody).tokens ≡ true = all-fit (get_or parts at nobody).tokens tokens in
     let two : tokens_fit (get_or parts at nobody).drafts ≡ true = all-fit (get_or parts at nobody).drafts drafts in
     let others = rows-spelled engine parts rest all in
+    grind only (one, two, others)
+
+pub forks-spelled : {Holds : Fork → Type 0} → ((fork : Fork) → Holds fork → Spelled_part fork.part) → (forks : List Fork)
+    → EachItem Fork Holds forks → all_spelled (fork_rows forks) ≡ true
+forks-spelled _ [] _ = refl
+forks-spelled {Holds} so (fork ∷ rest) each =
+    let (tokens, drafts) = so fork (each 0 fork refl) in
+    let one : tokens_fit fork.part.tokens ≡ true = all-fit fork.part.tokens tokens in
+    let two : tokens_fit fork.part.drafts ≡ true = all-fit fork.part.drafts drafts in
+    let others = forks-spelled {Holds = Holds} so rest (λ index item is. each (suc index) item is) in
     grind only (one, two, others)
 
 pub books-impl-Books-pass-run_held-requires-clause-tokens : goal.books-impl-Books-pass-run_held-requires-clause-tokens-goal

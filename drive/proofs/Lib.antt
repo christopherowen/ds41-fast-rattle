@@ -58,6 +58,7 @@ pub mod OneMessage
 pub mod Others
 pub mod Owed
 pub mod Pages
+pub mod Parting
 pub mod Passing
 pub mod Places
 pub mod Picturing
@@ -85,6 +86,7 @@ pub mod Stepping
 pub mod Stopped
 pub mod Taking
 pub mod Telling
+pub mod Trying
 pub mod Turned
 pub mod Turning
 pub mod Waits

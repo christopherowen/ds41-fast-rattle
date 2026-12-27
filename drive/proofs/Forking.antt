@@ -4,19 +4,37 @@ from RattleGenerated.Prelude use ThisTarget, leb
 mod Forking {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.drive.crate.proofs.Accepted {𝓁} use rows-total, total
+from Rattle.drive.crate.proofs.ForkPages use fork-goes
+from Rattle.drive.crate.proofs.Pages use Pages_so, no-more, row-goes
+from Rattle.drive.specs use Asks
 from Rattle.drive.specs.Branches use alike, capped, said_of
 from Rattle.drive.specs.Branches use rows_in as rows_of_branch
-from Rattle.lead.specs use fork_rows, rows_of_fork
-from Rattle.orders.types use Asked
-from Rattle.serve.types use Fork
-from Rattle.share.types use Rows
-from Rattle.stage.specs use branches_run, is_in, once, rows_at, rows_in, rows_of
-from RattleGenerated.Prelude use Some, cond
+from Rattle.drive.specs.Few use Rows_fit
+from Rattle.drive.specs.Goes use Goes_there, Splits_there
+from Rattle.drive.specs.Memory use Covers
+from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of as part_rows, rows_of_fork, with_forks, work_of
+from Rattle.drive.types use request-Line as Line
+from Rattle.lead.types use Span
+from Rattle.orders.types use Asked, Branch
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use backing_of, job_of
+from Rattle.serve.specs.Forks use IsFork, copies_of, most_after
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.share.types use Rows, Work
+from Rattle.shown.specs use fits_parts, no_places
+from Rattle.shown.types use Place
+from Rattle.stage.specs use
+    asked_well, branches_run, fork_takes, half_takes, is_half, is_in, known_of, larger, lesser, longest, once, part_goes, parts_go,
+    prompts_go_on, reach_of, rows_at, rows_in, rows_of, rows_of as count_of
+from Rattle.stage.types use Half, Known, Stage
+from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length
-from std.Bool use false, true
-from std.List use List, [], ◌∷◌
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Option use Option as Maybe
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The rows of the branches
@@ -95,3 +113,230 @@ all-run many parts (fork ∷ rest) each =
     let (deep, rows) = each 0 fork refl in
     let later = all-run many parts rest (λ at one found. each (suc at) one found) in
     grind only (deep, rows, later)
+
+-- ## The pass
+
+-- What goes out: a row of its slot, and one for each branch.
+abbrev pub Beside : (owed : List Copied) → Engine → Part → List Fork → Work
+Beside owed engine row forks = record {
+  copies = owed ++ copies_of forks; kind = 2; from = 0; to = 40; parts = part_rows engine row ∷ fork_rows forks;
+}
+
+pub goes-beside : (owed : List Copied) (engine : Engine) (span : Span) (rows : List Part) (which : List ℕ) (forks : List Fork)
+    → span.kind ≡ 2 → span.from ≡ 0 → span.to ≡ 40 → which ≡ [ 0 ]
+    → with_forks (work_of owed engine span (picked rows which)) forks ≡ Beside owed engine (get_or rows 0 nobody) forks
+goes-beside owed engine span rows which forks kind from_ to_ first =
+    let parts : List Rows = part_rows engine (get_or rows 0 nobody) ∷ fork_rows forks in
+    ap (λ which. with_forks (work_of owed engine span (picked rows which)) forks) first
+      ∙ ap (λ kind. record { copies = owed ++ copies_of forks; kind = kind; from = span.from; to = span.to; parts = parts; }) kind
+      ∙ ap (λ from_. record { copies = owed ++ copies_of forks; kind = 2; from = from_; to = span.to; parts = parts; }) from_
+      ∙ ap (λ to_. record { copies = owed ++ copies_of forks; kind = 2; from = 0; to = to_; parts = parts; }) to_
+
+-- It asks for the same as its slot for each branch.
+pub asks-beside : {engine : Engine} {lines : List Line} {kind : ℕ} {rows : List Part} {which : List ℕ} {own : List Asked} (forks : List Fork)
+    → which ≡ [ 0 ] → Asks engine lines kind rows which own → (one : Asked) × (own ++ alike own forks ≡ one ∷ alike [ one ] forks)
+asks-beside {engine} {lines} {kind} {rows} {own = own} forks first asks =
+    let (one, later, is, _, none_) = subst (λ which. Asks engine lines kind rows which own) first asks in
+    let alone : own ≡ [ one ] = is ∙ ap (one ∷◌) none_ in
+    (one, ap (λ own. own ++ alike own forks) alone)
+
+mod _ {engine : Engine} {stage : Stage} {places : List Place} {kind : ℕ} {rows : List Part} {which : List ℕ} {forks : List Fork}
+    (splits : Splits_there engine stage places kind rows which forks) where
+  abbrev row : Part
+  row = get_or rows 0 nobody
+
+  abbrev part : Part
+  part = splits.part
+
+  part_is : splits.fit.part ≡ part
+  part_is = grind only splits.fit.alone
+
+  pub is-one : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → IsFork engine part forks at fork
+  is-one at fork found = subst (λ part. IsFork engine part forks at fork) part_is (splits.fit.each at fork found)
+
+  token : length part.tokens ≡ 1
+  token = subst (λ (part : Part). length part.tokens ≡ 1) part_is splits.fit.one_token
+
+  runs : (job : Job) × (job_of part.slot engine ≡ Some job)
+  runs = subst (λ (part : Part). (job : Job) × (job_of part.slot engine ≡ Some job)) part_is splits.fit.runs
+
+  few : Few_rows forks
+  few at fork found =
+      let one = is-one at fork found in
+      (ap length one.token, omega only (one.few, not-more at))
+    where
+      not-more : (at : ℕ) → most_after at ≤ 2
+      not-more zero = omega
+      not-more (suc _) = grind
+
+  own-slots : Own_slots forks
+  own-slots at at' one other found found' less same =
+      let falls = (splits.fit.differ at at' one other found found' less).0 in omega only (falls, same)
+
+  apart-from : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → fork.part.slot ≢ part.slot
+  apart-from at fork found same =
+      let (job, is_job) = runs in
+      let never : None ≡ Some job = sym (is-one at fork found).idle.0 ∙ ap (λ slot. job_of slot engine) same ∙ is_job in
+      absurd (grind only never)
+
+  apart-row : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → fork.part.slot ≢ row.slot
+  apart-row at fork found same = apart-from at fork found (same ∙ splits.slot)
+
+  mod _ (fits : Rows_fit (eqb kind 2) rows which) where
+    row-fits : (length row.tokens ≡ 1) × (length row.drafts ≤ 8)
+    row-fits = (subst (λ writes. Rows_fit writes rows [ 0 ]) (ap (λ kind. eqb kind 2) splits.writes)
+        (subst (Rows_fit (eqb kind 2) rows) splits.first fits)).0
+
+    all-few : (rows_in 0 (part_rows engine row ∷ fork_rows forks) ≤ 21) × (0 < rows_in 0 (part_rows engine row ∷ fork_rows forks))
+    all-few =
+        let (one, some_) = row-fits in
+        let more = forks-total forks few in
+        let count : length forks ≤ 4 = splits.fit.few in
+        let sum = rows-total (part_rows engine row ∷ fork_rows forks) 0 (omega only (one, some_, more, count)) in
+        (omega only (sum, one, some_, more, count), omega only (sum, one))
+
+    pub splits-well : (owed : List Copied) (one : Asked) → asked_well stage (one ∷ alike [ one ] forks) (Beside owed engine row forks) ≡ true
+    splits-well owed one =
+        let (most, some_) = all-few in
+        let lengths : length (one ∷ alike [ one ] forks) ≡ length (part_rows engine row ∷ fork_rows forks) =
+          ap suc (alike-count one forks ∙ sym (forks-count forks)) in
+        let once_ : once (part_rows engine row ∷ fork_rows forks) ≡ true =
+          grind only (not-in row.slot forks apart-row, forks-once forks own-slots) in
+        let fewer : rows_in 0 (part_rows engine row ∷ fork_rows forks) ≤ stage.most = omega only (most, splits.enough) in
+        grind only (lengths, once_, most, some_, fewer)
+
+    pub splits-takes : (owed : List Copied) → fork_takes stage.forked (Beside owed engine row forks) ≡ true
+    splits-takes owed =
+        let parts = part_rows engine row ∷ fork_rows forks in
+        let (one, some_) = row-fits in
+        let mine : rows_at part.slot parts ≡ length part.drafts + 1 =
+          let here : rows_at row.slot parts ≡ rows_in 0 [ part_rows engine row ] = grind in
+          ap (λ slot. rows_at slot parts) (sym splits.slot) ∙ here ∙ one-row (part_rows engine row) (omega only (one, some_))
+            ∙ omega only (one, splits.drafts) in
+        let all = all-run (rows_at part.slot parts) parts forks (λ at fork found.
+            let is = is-one at fork found in
+            let there = rows-there forks few own-slots at fork found in
+            (omega only (mine, is.after.0), grind only (there, apart-row at fork found))) in
+        ap (λ forked. fork_takes forked (Beside owed engine row forks)) splits.forked ∙ grind only all
+
+    -- Each row goes on where its slot is, and has all its pages.
+    pub splits-go : (pages_so : Pages_so engine) (covers : Covers (backing_of engine) stage) (goes : Goes_there engine stage row)
+        → parts_go stage true true (part_rows engine row ∷ fork_rows forks) ≡ true
+    splits-go pages_so covers goes =
+        let (job, is_job) = runs in
+        let known = known_of stage row.slot in
+        let same_job : goes.one ≡ job = grind only (goes.is_job, is_job, ap (λ slot. job_of slot engine) splits.slot) in
+        let short : job.end ≤ 1048576 = subst (λ (job : Job). job.end ≤ 1048576) same_job goes.short in
+        let end = row.from + count_of (part_rows engine row) in
+        let inside : end ≤ job.end = subst (λ (job : Job). end ≤ job.end) same_job (omega only goes.room) in
+        let reach : reach_of stage.forked known (part_rows engine row) ≡ longest part.from (said_of forks) end =
+          ap (λ forked. reach_of forked known (part_rows engine row)) splits.forked
+            ∙ own-reach part.slot row.slot part.from (said_of forks) row.from end known.kept splits.slot (omega only goes.kept) in
+        let far : longest part.from (said_of forks) end ≤ job.end = all-inside forks end job.end inside (λ at fork found.
+            let one = is-one at fork found in
+            let (tokens, drafts) = few at fork found in
+            omega only (one.fits job is_job, one.from, token, tokens, drafts)) in
+        let last : lesser 3 part.from ≤ (known_of stage part.slot).last =
+          subst (λ from_. lesser 3 from_ ≤ (known_of stage part.slot).last) splits.from_
+            (subst (λ slot. lesser 3 row.from ≤ (known_of stage slot).last) splits.slot goes.last) in
+        let first = row-goes pages_so covers true true row row-fits goes
+            (omega only (reach, far, ap (λ (job : Job). job.end) same_job)) in
+        let others = each-goes forks (λ at fork found.
+            let (tokens, drafts) = few at fork found in
+            fork-goes pages_so covers (is-one at fork found) job is_job short (splits.each at fork found) token splits.forked
+              (apart-from at fork found) last tokens drafts) in
+        grind only (first, others)
+      where
+        own-reach : (slot slot' base : ℕ) (branches : List Branch) (from_ end kept : ℕ) → slot' ≡ slot → kept ≤ end
+            → cond (eqb slot slot') (longest base branches (cond (ltb from_ kept) (larger end kept) end)) (cond (ltb from_ kept) (larger end kept) end)
+              ≡ longest base branches end
+        own-reach slot slot' base branches from_ end kept same fewer =
+            let test : eqb slot slot' ≡ true = grind only same in
+            let whole = cond (ltb from_ kept) (larger end kept) end in
+            ap (λ test. cond test (longest base branches whole) whole) test
+              ∙ ap (longest base branches) (no-more from_ end kept fewer)
+
+        all-inside : (forks : List Fork) (end most : ℕ) → end ≤ most
+            → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → part.from + fork.depth + 1 + (length fork.part.drafts + 1) ≤ most)
+            → longest part.from (said_of forks) end ≤ most
+        all-inside [] _ _ inside _ = inside
+        all-inside (fork ∷ rest) end most inside each =
+            let one = each 0 fork refl in
+            let less : capped (rows_of_branch fork) ≤ length fork.part.drafts + 1 = capped-less (length fork.part.drafts + 1) in
+            let here : larger end (part.from + fork.depth + 1 + capped (rows_of_branch fork)) ≤ most =
+              larger-less end (part.from + fork.depth + 1 + capped (rows_of_branch fork)) inside (omega only (one, less)) in
+            all-inside rest (larger end (part.from + fork.depth + 1 + capped (rows_of_branch fork))) most here (λ at fork found. each (suc at) fork found)
+          where
+            capped-less : (count : ℕ) → capped count ≤ count
+            capped-less count = grind
+
+            larger-less : (one other : ℕ) → one ≤ most → other ≤ most → larger one other ≤ most
+            larger-less one other = grind
+
+        each-goes : (forks : List Fork)
+            → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → part_goes stage true true (rows_of_fork fork) ≡ true)
+            → parts_go stage true true (fork_rows forks) ≡ true
+        each-goes [] _ = refl
+        each-goes (fork ∷ rest) each =
+            let one = each 0 fork refl in
+            let later = each-goes rest (λ at fork found. each (suc at) fork found) in
+            grind only (one, later)
+
+  -- None has layers left to run.
+  pub splits-enough : (one : Asked)
+      → prompts_go_on stage true (one ∷ alike [ one ] forks) (part_rows engine row ∷ fork_rows forks) ≡ true
+  splits-enough one =
+      let mine : (known_of stage row.slot).whole ≤ (known_of stage row.slot).length =
+        subst (λ slot. (known_of stage slot).whole ≤ (known_of stage slot).length) (sym splits.slot) splits.whole in
+      grind only (mine, later forks (λ at fork found. ap (λ (known : Known). known.whole) (splits.each at fork found).known))
+    where
+      later : (forks : List Fork) → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → (known_of stage fork.part.slot).whole ≡ 0)
+          → prompts_go_on stage true (alike [ one ] forks) (fork_rows forks) ≡ true
+      later [] _ = refl
+      later (fork ∷ rest) each =
+          let none_left = each 0 fork refl in
+          let others = later rest (λ at fork found. each (suc at) fork found) in
+          grind only (none_left, others)
+
+  -- A chunk that has stopped is in another slot.
+  pub splits-half : (owed : List Copied) (asked : List Asked) → half_takes stage.half asked (Beside owed engine row forks) ≡ true
+  splits-half owed asked = on stage.half refl
+    where
+      none-half : (half : Half) (forks : List Fork)
+          → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → is_half (some half) fork.part.slot ≡ false)
+          → is_in half.part.slot (fork_rows forks) ≡ false
+      none-half _ [] _ = refl
+      none-half half (fork ∷ rest) each =
+          let one = each 0 fork refl in
+          let others = none-half half rest (λ at fork found. each (suc at) fork found) in
+          grind only (one, others)
+
+      on : (half : Maybe Half) → stage.half ≡ half → half_takes half asked (Beside owed engine row forks) ≡ true
+      on none _ = refl
+      on (some half) is =
+          let mine : is_half (some half) row.slot ≡ false =
+            ap (λ half. is_half half row.slot) (sym is) ∙ ap (is_half stage.half) splits.slot ∙ splits.all_layers in
+          let others = none-half half forks (λ at fork found.
+              ap (λ half. is_half half fork.part.slot) (sym is) ∙ (splits.each at fork found).whole) in
+          grind only (mine, others)
+
+  -- None of the slots has a picture to come.
+  pub splits-shown : (as_shown alone alone' : Bool)
+      → fits_parts as_shown (eqb kind 2) alone places (all_rows engine (picked rows which)) ≡ true
+      → fits_parts as_shown true alone' places (part_rows engine row ∷ fork_rows forks) ≡ true
+  splits-shown as_shown alone alone' fits =
+      let own : fits_parts as_shown true alone places [ part_rows engine row ] ≡ true =
+        subst (λ writes. fits_parts as_shown writes alone places [ part_rows engine row ] ≡ true) (ap (λ kind. eqb kind 2) splits.writes)
+          (subst (λ which. fits_parts as_shown (eqb kind 2) alone places (all_rows engine (picked rows which)) ≡ true) splits.first fits) in
+      let plain : as_shown ≡ false = grind only own in
+      let others = later forks plain (λ at fork found. (splits.each at fork found).nothing_shown) in
+      grind only (own, others)
+    where
+      later : (forks : List Fork) → as_shown ≡ false
+          → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → no_places fork.part.slot places ≡ true)
+          → fits_parts as_shown true alone' places (fork_rows forks) ≡ true
+      later [] _ _ = refl
+      later (fork ∷ rest) plain each =
+          let one = each 0 fork refl in
+          let others = later rest plain (λ at fork found. each (suc at) fork found) in
+          grind only (plain, one, others)

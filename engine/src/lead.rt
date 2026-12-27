@@ -503,7 +503,6 @@ fn fails(fault: Fault)
     always io { ⊤ }
 {
     say(&[match fault {
-        Fault::Order => b"the mover wouldn't take what comes next",
         Fault::Answer => b"the mover's answer doesn't fit its order",
     }]);
 }

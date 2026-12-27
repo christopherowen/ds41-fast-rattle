@@ -9,7 +9,7 @@ from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Answering use goes-with
 from Rattle.drive.crate.proofs.Carried use
-    Leaves, Shown_ready, flies-on, leaves-ahead, leaves-draft, leaves-fork, looked-view, more-view, none-any, ready-as, ready-same, shows-at, shows-sent, stays-shown, then-midst, then-slice, view-shows
+    Leaves, Shown_ready, flies-on, leaves-ahead, leaves-draft, leaves-fork, looked-view, more-view, none-any, ready-as, ready-same, shows-at, shows-sent, stays-clear, stays-shown, then-midst, then-slice, view-shows
 from Rattle.drive.crate.proofs.Choosing use goes-at
 from Rattle.drive.crate.proofs.Halfway use halves-at, halves-quiet
 from Rattle.drive.crate.proofs.Lined use lined-with
@@ -33,6 +33,7 @@ from Rattle.forwards.specs.Turn use Once
 from Rattle.forwards.types use Shape as Form_of, flight-Flight as Flight
 from Rattle.order.types use Order as Rule, Shape
 from Rattle.orders.specs use All_wait
+from Rattle.orders.types use Order
 from Rattle.serve.types use Engine, Part, Want
 from Rattle.shown.specs use only
 from Rattle.shown.types use Place, Shown
@@ -196,11 +197,14 @@ pub depart-say-requires-clause-shows : goal.depart-say-requires-clause-shows-goa
 depart-say-requires-clause-shows it =
     let order = it.in-Some.field-0 in
     let part = it.element-value.value in
-    stays-shown order (subst Leaves (sym (it.branch_off.ensures.is order it.in-Some.is))
-        (leaves-fork part.slot part.from (said_of it.as_slice-then-len-eq1.result.now)))
+    let forks = it.as_slice-then-len-eq1.result.now in
+    let forks_are = it.as_slice-then-len-eq1.ensures.value in
+    let is = it.branch_off.ensures.is order it.in-Some.is ∙ ap (λ forks. Order.Fork part.slot part.from (said_of forks)) forks_are in
+    stays-clear part.slot part.from _ is (stays-shown order (subst Leaves (sym (it.branch_off.ensures.is order it.in-Some.is))
+        (leaves-fork part.slot part.from (said_of forks)))
       (begins-shown {flight = it.new-flight.result} it.requires.shows it.as_slice.ensures.value it.as_slice-3.ensures.value it.new-flight.ensures.start.0
         it.new-flight.ensures.start.1 it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.fine
-        it.shapes_of-shapes.ensures.alone)
+        it.shapes_of-shapes.ensures.alone))
 
 pub depart-say-in-Some-requires-clause-shows : goal.depart-say-in-Some-requires-clause-shows-goal
 depart-say-in-Some-requires-clause-shows it =
@@ -229,7 +233,7 @@ impl-Drive-heard-end-in-Tries-requires-clause-shows it =
     let all : flight.at ≡ length flight.forwards = it.forward-in-Tries.ensures.none it.in-None-forward-2.is in
     flies-on {flight = before} {flight' = flight} {count = suc before.at} {count' = length flight.forwards} parts forwards
       (ap (λ count. take count before.forwards) {x = length flight.forwards} {y = suc before.at} (omega only (all, at)))
-      (shows-at old it.in-Tries.is it.in-Run.is none_held it.ranges.self-invariant.shows)
+      (shows-at old it.in-Tries.is it.in-Run.is none_held it.ranges.self-invariant.shows).0
 
 pub impl-Drive-heard-invariant_of-result-in-Done : goal.impl-Drive-heard-invariant_of-result-in-Done-goal
 impl-Drive-heard-invariant_of-result-in-Done it =

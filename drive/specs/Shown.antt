@@ -1,8 +1,9 @@
 -- The pictures at every moment while the engine runs, whatever it is doing. Start at `Shows_so`.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Halves use gone_by
 from Rattle.drive.specs.Pictured use All_fed, Pictured, Right_in, Shows_right, Waits_right
 from Rattle.drive.specs.Sent use Flies
@@ -14,13 +15,13 @@ from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use nobody, picked, rows_of
 from Rattle.orders.types use Order
-from Rattle.serve.types use Engine, Part
-from Rattle.shown.specs use give, no_places, shows
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.shown.specs use give, no_places, no_shares, only, shows
 from Rattle.shown.types use Place, Shown
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running, Stepper
 from Rattle.turn.specs use hold_of
-from RattleGenerated.Prelude use None, Some
+from RattleGenerated.Prelude use None, Some, ⊤
 from native.Bool use eqb
 from native.List use get_elem?, get_or, length, take
 from std.Bool use false, true
@@ -81,6 +82,11 @@ Flies_shown album pasts run flight count places =
     In_midst album pasts run (rows_run flight.parts (take count flight.forwards)) places
       × Shown_alone (engine_in run) flight.parts flight.forwards places
 
+-- Until the pass goes out, no branch has the slot of a picture.
+abbrev pub Clear_of : (gone : ℕ) → List Fork → List Place → Type 0
+Clear_of zero forks places = no_shares (only (λ one. one.slot) (said_of forks)) places ≡ true
+Clear_of (suc _) _ _ = ⊤
+
 -- A chunk runs some of its layers.
 abbrev pub Slice_shown : Album → Pasts → (orders : List Order) → Stepper → List Place → Type 0
 Slice_shown album pasts orders stepper places = Right_in album pasts orders stepper places × All_fed album stepper.inner.engine
@@ -100,7 +106,7 @@ Shows_so (Doing.Layers stepper _) _ stage shown held album pasts orders =
     Then_shown stage shown held (Slice_shown album pasts orders stepper)
 Shows_so (Doing.Turn run flight _) sent stage shown held album pasts _ =
     Then_shown stage shown held (Flies_shown album pasts run flight (gone_by sent flight.at))
-Shows_so (Doing.Tries run flight _) sent stage shown held album pasts _ =
-    Then_shown stage shown held (Flies_shown album pasts run flight (gone_by sent flight.at))
+Shows_so (Doing.Tries run flight forks) sent stage shown held album pasts _ =
+    Then_shown stage shown held (λ places. Flies_shown album pasts run flight (gone_by sent flight.at) places × Clear_of (gone_by sent 0) forks places)
 Shows_so (Doing.Asks run flight _ _ _) _ stage shown held album pasts _ =
     Then_shown stage shown held (Flies_shown album pasts run flight (length flight.forwards))

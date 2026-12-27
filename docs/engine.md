@@ -183,8 +183,8 @@ A turn of `step` can need several passes, since the mover computes long and shor
 from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
-`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run` with branches, the
-engine ends and says so, before any rank has begun it. That can't happen with any other order, as said below. Each row of a pass
+`stage` mirrors what the mover has. Each order goes through it first. No order goes out that it doesn't take. That is proved, as
+said below, so the engine has no way to say that an order was refused. Each row of a pass
 has a slot with a request, and the driver knows how that request's tokens are chosen. All slots that write have up to 192 rows
 together, and each has one token that hasn't run and up to eight drafts.
 `stage` also refuses orders that the mover would take although the result would be wrong, such as a draft from a slot whose
@@ -298,7 +298,7 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
 For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
 branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
 rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes` for a chunk that has stopped, `part_takes`
-for all others). For the passes without branches all of this is proved, so nobody looks at any of it while the
+for all others). All of this is proved, so nobody looks at any of it while the
 engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.antt`, `drive/proofs/Spelled.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
@@ -310,7 +310,8 @@ engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.
 - **Only a chunk with 640 rows or more stops between two layers, and only where the mover can.** Its rows are counted when it
   stops (`cut-long` in `drive/proofs/Chunk.antt`), and stay as they are until its last layer has run. The least number of rows
   comes from the settings, and nothing changes it later (`ghost paced` in `Drive`).
-- **No branch was ordered.** That holds before each pass of a turn, not only before the first (`drive/proofs/Midway.antt`).
+- **It has just the branches that were ordered.** For a turn without any, that holds before each pass, not only before the first
+  (`drive/proofs/Midway.antt`). For one with branches, see below.
 - **Each mask is for a row of this pass** (`drive/proofs/Below.antt`).
 - **The pages of a copy exist, are two different ones and have memory.** They have had it since the copy was owed
   (`drive/specs/Follows.antt`), and a slab with memory for the pool has it for the mover too (`drive/proofs/Covered.antt`).
@@ -333,9 +334,22 @@ engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.
   both look at it: `enter` lets no prompt in with another number, and `orders` takes no such answer from the mover. From there on
   each type that holds tokens says it of its own: a text, a request that waits, a guess, a draft, a branch, a part of a pass.
 
+A turn with branches has one pass. Its slot has a row that makes tokens, and nothing else runs. Before it, a `Fork` goes out with
+the slots of the branches, and nothing comes between the two. So what `stage` has after the `Fork` is known (`Splits_there` in
+`drive/specs/Goes.antt`, `drive/proofs/Parting.antt`), and the pass follows from it (`drive/proofs/Forking.antt`):
+
+- **The slot of a branch is empty, and each branch has its own.** After the `Fork` it is as far as the slot that it comes from,
+  plus the drafts before the branch (`fork-leaves` in `stage/lemmas/Branched.antt`). Its first row comes right after that.
+- **A branch has all its pages, and each has memory.** It has those of its slot for all rows before it, and free pages for those
+  that it writes. A free page has memory, since the pool takes a slab's memory away only together with its pages
+  (`drive/proofs/ForkPages.antt`).
+- **All rows fit.** There are up to four branches with up to three rows each, beside nine of the slot itself.
+- **No branch has the slot of a picture.** The `Fork` only goes out if that is so, and it is remembered until the pass
+  (`Clear_of` in `drive/specs/Shown.antt`).
+
 `shown` asks three things of a `Run`: that a slot that writes has no picture to come, that a row of a picture is in a pass of its
 own, and that a picture is there for all rows for pictures that its slot's places cover. The driver asks one more, since the mover
-couldn't notice (see "Pictures"): that each row for a picture shows that very picture. For the passes without branches all of this
+couldn't notice (see "Pictures"): that each row for a picture shows that very picture. All of this
 is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
 
 - **Each picture has a place before the pass that needs it.** `ghost shows` in `Drive` says at each moment of each request with a
@@ -363,8 +377,7 @@ there twice. It is proved that `message` writes every order that the driver make
 
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. One is that `stage` or `shown` doesn't take a pass with branches. The
-  other is that the mover's answer doesn't fit its order. In both cases the engine ends.
+- That the driver never stops with an error. One is left: that the mover's answer doesn't fit its order. Then the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |
@@ -577,8 +590,9 @@ in `drive/specs/Memory.antt` says so, and it is a part of `Drive` too (`ghost me
 `Map` names only slabs without memory, an `Unmap` only slabs that have some, and both name each slab once. So `stage` takes
 every order for memory, and also gives back the slabs of a `Map` that some rank has refused.
 
-`stage` still looks at each page again before a `Run` goes out. And `tests/drive_check.cpp` has a mover that refuses a copy from
-a slab that lost its memory since the last pass, also if it has some again.
+That each page of a pass has memory is proved from this, and nobody looks at the pages again before a `Run` goes out.
+`tests/drive_check.cpp` has a mover that does, and that refuses a copy from a slab that lost its memory since the last pass, also
+if it has some again.
 
 ## The HTTP side
 

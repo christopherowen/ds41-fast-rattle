@@ -1,0 +1,165 @@
+-- What is known when the pass of a slot with branches goes out: `stage` has taken its `Fork`, and nothing came between. Start at
+-- `splits-there`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Parting {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.begin.specs use All_widened, Widens
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Making {𝓁} use forks-apart
+from Rattle.drive.crate.proofs.Rows {𝓁} use fine-at
+from Rattle.drive.crate.proofs.Sent {𝓁} use either, part-at, shape-at
+from Rattle.drive.crate.proofs.Split {𝓁} use in-all, none-or-first
+from Rattle.drive.specs.Branches use capped, rows_in, said_of
+from Rattle.drive.specs.Few use has_read, is_writing, prompt_at, writes
+from Rattle.drive.specs.Goes use Splits_there
+from Rattle.drive.specs.Steps use Forks_so, engine_in, parts_in
+from Rattle.forwards.specs use is_fine, nothing
+from Rattle.forwards.specs.Lemmas.Writers use writes-last
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use nobody
+from Rattle.orders.specs use branch_slot, each_of, member
+from Rattle.orders.types use Branch, Order
+from Rattle.serve.specs use IsPart, Planned, held_by, job_of, text_of
+from Rattle.serve.specs.Forks use Forked
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.shown.specs use no_places, no_shares, only
+from Rattle.shown.types use Place
+from Rattle.stage.specs use give, is_half, known_of, lesser, used
+from Rattle.stage.specs.Lemmas.Branched use Forks, branch_known, fork-leaves
+from Rattle.stage.types use Known, Stage
+from Rattle.step.types use Running
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The slots of the branches
+
+apart-forks : (slot : ℕ) (forks : List Fork) → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → fork.part.slot ≢ slot)
+    → member slot (each_of branch_slot (said_of forks)) ≡ false
+apart-forks _ [] _ = refl
+apart-forks slot (fork ∷ rest) apart =
+    let here = apart 0 fork refl in
+    let others = apart-forks slot rest (λ at one found. apart (suc at) one found) in
+    grind only (here, others)
+
+abbrev said : Fork → Branch
+said fork = record { slot = fork.part.slot; depth = fork.depth; length = capped (rows_in fork); }
+
+said-at : (forks : List Fork) (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → get_elem? (said_of forks) at ≡ Some (said fork)
+said-at [] _ _ never = absurd (grind only never)
+said-at (_ ∷ _) zero _ found = ap said-of-some found
+  where
+    said-of-some : Option Fork → Option Branch
+    said-of-some None = None
+    said-of-some (Some fork) = Some (said fork)
+said-at (_ ∷ rest) (suc at) fork found = said-at rest at fork found
+
+none-shown : (forks : List Fork) (places : List Place) → no_shares (only (λ one. one.slot) (said_of forks)) places ≡ true
+    → (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → no_places fork.part.slot places ≡ true
+none-shown [] _ _ _ _ never = absurd (grind only never)
+none-shown (one ∷ _) places clear zero fork found =
+    let same : one ≡ fork = grind only found in
+    subst (λ (fork : Fork). no_places fork.part.slot places ≡ true) same (grind only clear)
+none-shown (_ ∷ rest) places clear (suc at) fork found = none-shown rest places (grind only clear) at fork found
+
+-- ## The slot's own row
+
+row-writes : {engine : Engine} {part row : Part} → IsPart engine part → row.slot ≡ part.slot → row.from ≡ part.from
+    → is_writing engine part.slot ≡ true → writes engine row ≡ true
+row-writes {engine} {part} {row} plan slot from_ written =
+    let read : leb plan.one.prompt (held_by part.slot engine) ≡ true = ap (has_read (held_by part.slot engine)) (sym plan.is_job) ∙ written in
+    let below : (test : Bool) → cond test (prompt_in (job_of part.slot engine)) 0 ≤ plan.one.prompt = λ test.
+      subst (λ job. cond test (prompt_in job) 0 ≤ plan.one.prompt) (sym plan.is_job) (elim (either test) [
+        | inl is ↦ grind only is
+        | inr is ↦ grind only is
+      ]) in
+    let first : prompt_at engine row.slot ≤ plan.one.prompt =
+      subst (λ slot. prompt_at engine slot ≤ plan.one.prompt) (sym slot) (below (ltb part.slot engine.memory.count)) in
+    grind only (first, read, from_, plan.from)
+
+fine-some : (shapes : List Shape) (forward : Forward) → is_fine shapes forward ≡ true → forward.parts ≢ []
+fine-some shapes forward fine none_ = grind only (fine, none_)
+
+-- ## Before the pass
+
+mod _ {stage : Stage} {pasts : Pasts} {run : Running} {flight : Flight} {forks : List Fork}
+    (tries : Forks_so stage none pasts run flight forks) (fit : Forked (engine_in run) (parts_in run) forks) where
+  its : Forked (engine_in run) [ tries.part ] forks
+  its = subst (λ parts. Forked (engine_in run) parts forks) tries.only_part fit
+
+  same-part : its.part ≡ tries.part
+  same-part = sym (grind only (its.alone))
+
+  given : give (Order.Fork tries.part.slot tries.part.from (said_of forks)) tries.start ≡ some stage
+  given = elim tries.waits [
+    | inl (never, _) ↦ absurd (grind only never)
+    | inr (_, gives) ↦ gives
+  ]
+
+  pub splits-of : Forks tries.part.slot tries.part.from (said_of forks) (used tries.start) stage
+  splits-of = fork-leaves tries.part.slot tries.part.from (said_of forks) (used tries.start) stage given
+      (forks-apart forks (λ at at' fork fork' is is' less. (its.differ at at' fork fork' is is' less).0))
+
+  -- Nobody has the slot of a branch, and somebody has this one.
+  pub own-known : known_of stage tries.part.slot ≡ known_of tries.start tries.part.slot
+  own-known = splits-of.others tries.part.slot (apart-forks tries.part.slot forks (λ at fork found same.
+      let idle = (its.each at fork found).idle.0 in
+      let runs = ap (λ (part : Part). job_of part.slot (engine_in run)) (sym same-part) ∙ its.runs.1 in
+      absurd (grind only (idle, runs, same))))
+
+  pub one-row : (length flight.parts ≡ 1) × Widens (text_of tries.part.slot (engine_in run)) tries.part (get_or flight.parts 0 nobody)
+  one-row =
+      let widens = subst (λ parts. All_widened (engine_in run) parts flight.parts) tries.only_part tries.flies.1.widens in
+      let (row, there, is) = widens.1 0 tries.part refl in
+      (widens.0, subst (Widens (text_of tries.part.slot (engine_in run)) tries.part) (sym (part-at flight.parts 0 row there).1) is)
+
+  its-plan : IsPart (engine_in run) tries.part
+  its-plan = (subst (Planned (engine_in run)) tries.only_part tries.begins.planned).each 0 tries.part refl
+
+  mod _ {forward : Forward} (found : get_elem? flight.forwards flight.at ≡ Some forward) where
+    pub which-first : forward.parts ≡ [ 0 ]
+    which-first =
+        let (shapes, flies) = tries.flies in
+        let (all_in, once_in) = in-all flight.forwards flight.at forward found in
+        elim (none-or-first forward.parts
+            (λ at there. let small = flies.all.no_other at (all_in at there) in omega only (small, flies.count, one-row.0))
+            (once_in flies.all.distinct)) [
+          | inl empty ↦ absurd (fine-some shapes forward (fine-at shapes flight.forwards flight.at {forward = forward} flies.fine found) empty)
+          | inr first ↦ first
+        ]
+
+    pub is-last : forward.kind ≡ 2
+    is-last =
+        let (shapes, flies) = tries.flies in
+        let written : (get_or shapes 0 nothing).writes ≡ true =
+          (shape-at (engine_in run) flight.parts shapes 0 flies.shaped (omega only one-row.0)).0
+            ∙ row-writes {engine = engine_in run} {part = tries.part} {row = get_or flight.parts 0 nobody} its-plan one-row.1.slot tries.plain.0 tries.written in
+        writes-last shapes flight.forwards flies.last flight.at forward found 0 (ap (has 0) which-first) written
+
+    pub splits-there : (places : List Place) → no_shares (only (λ one. one.slot) (said_of forks)) places ≡ true → stage.masked ≡ []
+        → 192 ≤ stage.most → Splits_there (engine_in run) stage places forward.kind flight.parts forward.parts forks
+    splits-there places clear bare enough =
+        let may = splits-of.may in
+        let half : stage.half ≡ tries.start.half = ap (λ (stage : Stage). stage.half) splits-of.same in
+        record {
+          writes = is-last; first = which-first; part = tries.part; fit = its;
+          slot = one-row.1.slot; from_ = tries.plain.0; drafts = ap length one-row.1.drafts;
+          forked = ap (λ (stage : Stage). stage.forked) splits-of.same; clear = bare; enough = enough;
+          whole = subst (λ (known : Known). known.whole ≤ known.length) (sym own-known) (grind only may);
+          all_layers = ap (λ half. is_half half tries.part.slot) half ∙ grind only may;
+          each = λ at fork there.
+            let leaves = splits-of.each at (said fork) (said-at forks at fork there) in
+            record {
+              there = leaves.inside; whole = leaves.whole; nothing_shown = none-shown forks places clear at fork there;
+              known = leaves.known ∙ ap (λ (known : Known).
+                branch_known (tries.part.from + (fork.depth + 1)) (lesser 16 known.last + (fork.depth + 1))) (sym own-known);
+            };
+        }

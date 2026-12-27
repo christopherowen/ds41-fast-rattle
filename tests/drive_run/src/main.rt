@@ -192,7 +192,6 @@ fn hear(drive: Drive, text: &Vec<u32>, at: &mut usize, answer: &mut Vec<u32>) ->
 
 fn number_of(fault: Fault) -> u32 {
     match fault {
-        Fault::Order => 1,
         Fault::Answer => 2,
     }
 }

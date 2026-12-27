@@ -39,30 +39,15 @@ fly-returns-clause-all it =
         | inl way ↦ ap (λ books. books.orders) way.books-is ∙ ap (λ books. books.orders) way.masks-masks.ensures.same
         | inr way ↦ ap (λ books. books.orders) way.books-is
       ] in
-    elim it.match-pass.branch [
-      | inl way ↦
-          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
-            (same_ones (sym (it.pass.ensures.orders way.in-Some.field-0 way.in-Some.is ∙ same)))
-      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
-    ]
+    same_ones (sym (it.pass-books.ensures.orders ∙ same))
 
 pub try_out-returns-clause-all : goal.try_out-returns-clause-all-goal
 try_out-returns-clause-all it =
-    elim it.match-pass.branch [
-      | inl way ↦
-          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
-            (same_ones (sym (it.pass.ensures.orders way.in-Some.field-0 way.in-Some.is)))
-      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
-    ]
+    same_ones (sym it.pass-books.ensures.orders)
 
 pub slice-returns-clause-all : goal.slice-returns-clause-all-goal
 slice-returns-clause-all it =
-    elim it.match-pass.branch [
-      | inl way ↦
-          subst (Still_wait it.args.books.orders) (sym way.value-2-is)
-            (same_ones (sym (it.pass.ensures.orders way.in-Some.field-0 way.in-Some.is)))
-      | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
-    ]
+    same_ones (sym it.pass-books.ensures.orders)
 
 pub impl-Drive-comes-returns-in-Some-clause-all : goal.impl-Drive-comes-returns-in-Some-clause-all-goal
 impl-Drive-comes-returns-in-Some-clause-all it = all_stay (waiting it.args.self.held it.args.self.books.orders)

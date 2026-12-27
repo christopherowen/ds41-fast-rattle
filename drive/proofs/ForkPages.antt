@@ -6,30 +6,31 @@ mod ForkPages ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use HasPages, active_of, tokens_in
 from Rattle.admit.types use memory-Active as Active
-from Rattle.drive.crate.proofs.Covered use there-too
+from Rattle.drive.crate.proofs.Covered use copies-fit, there-too
 from Rattle.drive.crate.proofs.Pages use Pages_so, active-has
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Goes use Goes_there, Split_there
 from Rattle.drive.specs.Memory use Covers
 from Rattle.lead.specs use rows_of_fork
 from Rattle.orders.types use Branch
+from Rattle.pool.specs use count, uses
 from Rattle.pool.specs.Cells use counted
 from Rattle.pool.specs.Lent use Loan, first_of, spare
-from Rattle.pool.specs.Slots use entries_of, fork_takes, fork_takes_of, pages, sum, table_of
+from Rattle.pool.specs.Slots use Backed, Is_there, entries_of, fork_takes, fork_takes_of, pages, sum, table_of
+from Rattle.pool.types use Copied
 from Rattle.serve.specs use Planned, backing_of, job_of
-from Rattle.serve.specs.Forks use IsFork, loan_of
+from Rattle.serve.specs.Forks use IsFork, copies_of, loan_of
 from Rattle.serve.specs.Right use all_rows
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.shown.types use Place
 from Rattle.stage.specs use
-    all_mapped, cover, has_memory, known_of, larger, lesser, longest, pages_for, part_goes, reach_of, rows_of as count_of,
-    tables_there
+    all_mapped, copies_there, cover, has_memory, known_of, larger, lesser, longest, pages_for, part_goes, reach_of, rows_of as count_of, tables_there
 from Rattle.stage.types use Known, Stage
 from RattleGenerated.Prelude use Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -228,3 +229,48 @@ mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : C
       goes-deeper : (base last depth from_ : ℕ) → from_ ≡ base + (depth + 1) → lesser 3 base ≤ last
           → lesser 3 from_ ≤ lesser 16 last + (depth + 1)
       goes-deeper base last depth from_ is fits = grind only (is, fits)
+
+-- ## The copies
+
+-- Each copy is from a page of a slot to a free one, and both have memory.
+fork-backed : {engine : Engine} {part : Part} {forks : List Fork} {at : ℕ} {fork : Fork} → Pages_so engine → IsFork engine part forks at fork
+    → Backed fork.copies (backing_of engine)
+fork-backed {engine} {fork = fork} pages_so its copy listed =
+    let held = its.lends.clean.from_held copy listed in
+    let unused = its.lends.clean.to_free copy listed in
+    let (place, _, below, same) = its.lends.targets copy listed in
+    let free = engine.memory.slots.pool.free in
+    let there : length free - (place + 1) < length free = omega only (its.lends.enough, below) in
+    let (table, some_) = used-in copy.from engine.memory.slots.pool.tables held in
+    (pages_so.there copy.from table some_,
+      subst (λ page. Is_there page (backing_of engine)) (sym same)
+        (pages_so.ready (spare free place) (counted free (length free - (place + 1)) there)),
+      λ alike. absurd (omega only (held, unused, ap (λ page. uses page engine.memory.slots.pool.tables) alike)))
+  where
+    used-in : (page : ℕ) (tables : List (List ℕ)) → 0 < uses page tables → (table : ℕ) × (0 < count page (get_or tables table []))
+    used-in _ [] never = absurd (omega only never)
+    used-in page (first ∷ rest) some_ = on (count page first) refl (used-in page rest)
+      where
+        on : (many : ℕ) → count page first ≡ many → (0 < uses page rest → (table : ℕ) × (0 < count page (get_or rest table [])))
+            → (table : ℕ) × (0 < count page (get_or (first ∷ rest) table []))
+        on zero none_ later = let (table, there) = later (omega only (some_, none_)) in (suc table, there)
+        on (suc _) here _ = (0, omega only here)
+
+copies-both : (stage : Stage) (one other : List Copied) → copies_there stage one ≡ true → copies_there stage other ≡ true
+    → copies_there stage (one ++ other) ≡ true
+copies-both _ [] _ _ others = others
+copies-both stage (copy ∷ rest) other here others =
+    let later = copies-both stage rest other (grind only here) others in
+    grind only (here, later)
+
+pub forks-copy : {engine : Engine} {stage : Stage} {part : Part} (all : List Fork) (owed : List Copied) → Pages_so engine → Covers (backing_of engine) stage
+    → Backed owed (backing_of engine) → ((at : ℕ) (fork : Fork) → get_elem? all at ≡ Some fork → IsFork engine part all at fork)
+    → copies_there stage (owed ++ copies_of all) ≡ true
+forks-copy {engine} {stage} {part} all owed pages_so covers backed each =
+    copies-both stage owed (copies_of all) (copies-fit {backing = backing_of engine} {stage = stage} owed covers backed)
+      (later all (λ at fork found. copies-fit {backing = backing_of engine} {stage = stage} fork.copies covers (fork-backed pages_so (each at fork found))))
+  where
+    later : (some_ : List Fork) → ((at : ℕ) (fork : Fork) → get_elem? some_ at ≡ Some fork → copies_there stage fork.copies ≡ true)
+        → copies_there stage (copies_of some_) ≡ true
+    later [] _ = refl
+    later (fork ∷ rest) each = copies-both stage fork.copies (copies_of rest) (each 0 fork refl) (later rest (λ at one found. each (suc at) one found))

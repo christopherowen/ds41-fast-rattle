@@ -124,7 +124,7 @@ distinct-back : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → di
 distinct-back [] _ all = all
 distinct-back (_ ∷ more) rest all = distinct-back more rest (grind only all)
 
-in-all : (forwards : List Forward) (at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward
+pub in-all : (forwards : List Forward) (at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward
     → ((part : ℕ) → has part forward.parts ≡ true → has part (all_places forwards) ≡ true)
       × (distinct (all_places forwards) ≡ true → distinct forward.parts ≡ true)
 in-all [] _ _ never = absurd (grind only never)
@@ -138,7 +138,7 @@ in-all (first ∷ rest) (suc at) forward found =
     (λ part there. has-back {𝓁} part first.parts (all_places rest) (there_too part there),
       λ all. apart (distinct-back first.parts (all_places rest) all))
 
-none-or-first : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < 1) → distinct which ≡ true
+pub none-or-first : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < 1) → distinct which ≡ true
     → (which ≡ []) ⊎ (which ≡ [ 0 ])
 none-or-first [] _ _ = inl refl
 none-or-first (first ∷ []) below _ =

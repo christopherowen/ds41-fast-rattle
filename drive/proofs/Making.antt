@@ -91,7 +91,7 @@ after-apart engine wrote parts rise = on (has_drafts parts) (cuts-apart engine w
     on true apart = apart
     on false _ = refl
 
-Slots_fall : List Fork → Type 0
+abbrev pub Slots_fall : List Fork → Type 0
 Slots_fall forks =
     (at at' : ℕ) (fork fork' : Fork) → get_elem? forks at ≡ Some fork → get_elem? forks at' ≡ Some fork' → at < at' → fork'.part.slot < fork.part.slot
 
@@ -103,8 +103,7 @@ forks-behind (fork ∷ rest) slot less =
     let here : fork.part.slot < slot = less 0 fork refl in
     grind only (here, others)
 
-forks-apart : (forks : List Fork) → Slots_fall forks → distinct (each_of branch_slot (said_of forks)) ≡ true
-unfolding Slots_fall
+pub forks-apart : (forks : List Fork) → Slots_fall forks → distinct (each_of branch_slot (said_of forks)) ≡ true
 forks-apart [] _ = refl
 forks-apart (fork ∷ rest) fall =
     let behind = forks-behind rest fork.part.slot (λ i other is. fall 0 (suc i) fork other refl is omega) in
@@ -270,7 +269,6 @@ ahead-ahead-returns-clause-made it order is =
 -- ## In the loop
 
 pub depart-say-requires-clause-made : goal.depart-say-requires-clause-made-goal
-unfolding Slots_fall
 depart-say-requires-clause-made it =
     let order = it.in-Some.field-0 in
     let forks = it.as_slice-then-len-eq1.result.now in

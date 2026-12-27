@@ -96,6 +96,26 @@ in-last shapes (one ∷ rest) reading zero forward found is =
 in-last shapes (one ∷ rest) reading (suc place) forward found is =
     in-last shapes rest (grind only reading) place forward (grind only found) is
 
+-- Whoever writes is in the pass of kind 2.
+pub writes-last : (shapes : List Shape) (forwards : List Forward) → Writers_last shapes forwards
+    → (place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward
+    → (at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true → forward.kind ≡ 2
+writes-last shapes forwards (first, all, reading) place forward found at there writes =
+    in-any first reading place (ap (λ forwards. get_elem? forwards place) (sym all) ∙ found)
+  where
+    of-writing : (parts : List ℕ) (place : ℕ) → get_elem? (writing parts) place ≡ Some forward → forward.kind ≡ 2
+    of-writing [] _ never = absurd (grind only never)
+    of-writing (_ ∷ _) zero found = grind only found
+    of-writing (_ ∷ _) (suc _) never = absurd (grind only never)
+
+    in-any : (first : List Forward) → all_reading shapes first ≡ true → (place : ℕ)
+        → get_elem? (first ++ writing (those true 0 shapes)) place ≡ Some forward → forward.kind ≡ 2
+    in-any [] _ place found = of-writing (those true 0 shapes) place found
+    in-any (one ∷ rest) reading zero found =
+        let reads = (reads-only shapes (one ∷ rest) reading 0 forward (grind only found)).1 at there in
+        absurd (grind only (reads, writes))
+    in-any (one ∷ rest) reading (suc place) found = in-any rest (grind only reading) place (grind only found)
+
 -- Whatever is in the pass of kind 2 writes.
 pub last-writes : (shapes : List Shape) (forwards : List Forward) → Writers_last shapes forwards
     → (place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward → forward.kind ≡ 2

@@ -1,0 +1,184 @@
+-- The mover takes each pass with branches. Start at `splits-so`, which says what is known before it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Trying {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use Sound
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.drive.crate.proofs.ForkPages use forks-copy
+from Rattle.drive.crate.proofs.Forking {𝓁} use
+    Beside, asks-beside, goes-beside, is-one, splits-enough, splits-go, splits-half, splits-shown, splits-takes, splits-well
+from Rattle.drive.crate.proofs.Spelled {𝓁} use all-fit, forks-spelled, part-spelled
+from Rattle.drive.crate.proofs.Pages use Pages_so
+from Rattle.drive.crate.proofs.Parting use splits-there
+from Rattle.drive.specs.Branches use alike
+from Rattle.drive.specs.Goes use Splits_there
+from Rattle.forwards.specs.Turn use has
+from Rattle.lead.specs use all_rows, nobody, picked, with_forks, work_of
+from Rattle.lead.types use Span
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use Is_there
+from Rattle.pool.types use Copied
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.share.types use Work
+from Rattle.shown.specs use fits_parts, run as run_shown
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.specs use all_spelled, asked_well, copies_there, fork_takes, half_takes, parts_go, prompts_go_on, tokens_fit
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The pass
+
+-- `shown` takes it, too.
+pub shown-beside : {engine : Engine} {stage : Stage} {shown next : Shown} {kind : ℕ} {rows : List Part} {which : List ℕ} {forks : List Fork}
+    {owed : List Copied} (as_shown : Bool) (work : Work) → Splits_there engine stage shown.places kind rows which forks
+    → fits_parts as_shown (eqb kind 2) (eqb (length which) 1) shown.places (all_rows engine (picked rows which)) ≡ true
+    → work ≡ Beside owed engine (get_or rows 0 nobody) forks
+    → ((as_shown : Bool) → fits_parts as_shown (eqb work.kind 2) (eqb (length work.parts) 1) shown.places work.parts ≡ true
+      → run_shown as_shown work shown ≡ Some next) → run_shown as_shown work shown ≡ Some next
+shown-beside {engine} {shown = shown} {rows = rows} {which} {forks} {owed} as_shown work splits fits work_is goes =
+    goes as_shown (subst (λ (work : Work). fits_parts as_shown (eqb work.kind 2) (eqb (length work.parts) 1) shown.places work.parts ≡ true) (sym work_is)
+      (splits-shown splits as_shown (eqb (length which) 1) (eqb (length (Beside owed engine (get_or rows 0 nobody) forks).parts) 1) fits))
+
+pub has-some : {A : Type 0} (all : List A) {count : ℕ} → count ≢ 0 → count ≡ length all → all ≢ []
+has-some _ some_ same none_ = some_ (same ∙ ap length none_)
+
+pub work-beside : {engine : Engine} {stage : Stage} {places : List Place} {span : Span} {rows : List Part} {which : List ℕ} {forks : List Fork}
+    {owed : List Copied} {own work : Work} → Splits_there engine stage places span.kind rows which forks → (span.from ≡ 0) × (span.to ≡ 40)
+    → own ≡ work_of owed engine span (picked rows which) → work ≡ with_forks own forks → work ≡ Beside owed engine (get_or rows 0 nobody) forks
+work-beside {engine} {span = span} {rows} {which} {forks} {owed} splits (from_, to_) own_is work_is =
+    work_is ∙ ap (λ work. with_forks work forks) own_is ∙ goes-beside owed engine span rows which forks splits.writes from_ to_ splits.first
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-well : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-well-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-well it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    let (one, same) = asks-beside {engine = it.args.engine.now} {lines = it.as_slice.result.now} {kind = it.args.span.now.kind} {rows = it.args.parts.now} forks splits.first
+        it.asked_for-asked.ensures.own in
+    let asked_is = it.as_slice-else-len-eq0.ensures.value ∙ it.ask_alike.ensures.value ∙ same in
+    subst (λ asked. asked_well it.args.stage asked it.borrow-add_branches.new ≡ true) (sym asked_is)
+      (subst (λ work. asked_well it.args.stage (one ∷ alike [ one ] forks) work ≡ true) (sym work_is)
+        (splits-well splits it.requires.fits.each owed one))
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-takes : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-takes-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-takes it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    subst (λ work. fork_takes it.args.stage.forked work ≡ true) (sym work_is) (splits-takes splits it.requires.fits.each owed)
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-goes : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-goes-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-goes it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    let pages_so : Pages_so it.args.engine.now = record {
+        sane = it.ranges.engine-invariant.sane;
+        sound = subst (λ (memory : Memory). Sound memory.slots memory.parked memory.active memory.count memory.capacity)
+          it.memory.ensures.value it.memory.range-invariant.sound;
+        there = subst (λ (memory : Memory).
+            (page table : ℕ) → 0 < count page (get_or memory.slots.pool.tables table []) → Is_there page memory.slots.pool.backing)
+          it.memory.ensures.value it.backing.ensures.there;
+        ready = subst (λ (memory : Memory). (page : ℕ) → 0 < count page memory.slots.pool.free → Is_there page memory.slots.pool.backing)
+          it.memory.ensures.value it.backing.ensures.ready;
+      } in
+    subst (λ (work : Work). parts_go it.args.stage (eqb work.kind 2) (eqb work.from 0) work.parts ≡ true) (sym work_is)
+      (splits-go splits it.requires.fits.each pages_so it.requires.covered (it.requires.goes 0 (ap (has 0) splits.first)))
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-copies : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-copies-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-copies it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    let pages_so : Pages_so it.args.engine.now = record {
+        sane = it.ranges.engine-invariant.sane;
+        sound = subst (λ (memory : Memory). Sound memory.slots memory.parked memory.active memory.count memory.capacity)
+          it.memory.ensures.value it.memory.range-invariant.sound;
+        there = subst (λ (memory : Memory).
+            (page table : ℕ) → 0 < count page (get_or memory.slots.pool.tables table []) → Is_there page memory.slots.pool.backing)
+          it.memory.ensures.value it.backing.ensures.there;
+        ready = subst (λ (memory : Memory). (page : ℕ) → 0 < count page memory.slots.pool.free → Is_there page memory.slots.pool.backing)
+          it.memory.ensures.value it.backing.ensures.ready;
+      } in
+    subst (λ (work : Work). copies_there it.args.stage work.copies ≡ true) (sym work_is)
+      (forks-copy {engine = it.args.engine.now} {stage = it.args.stage} forks owed pages_so it.requires.covered it.requires.knows.1 (is-one splits))
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-enough : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-enough-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-enough it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    let (one, same) = asks-beside {engine = it.args.engine.now} {lines = it.as_slice.result.now} {kind = it.args.span.now.kind} {rows = it.args.parts.now} forks splits.first
+        it.asked_for-asked.ensures.own in
+    let asked_is = it.as_slice-else-len-eq0.ensures.value ∙ it.ask_alike.ensures.value ∙ same in
+    subst (λ asked. prompts_go_on it.args.stage (eqb it.borrow-add_branches.new.kind 2) asked it.borrow-add_branches.new.parts ≡ true) (sym asked_is)
+      (subst (λ (work : Work). prompts_go_on it.args.stage (eqb work.kind 2) (one ∷ alike [ one ] forks) work.parts ≡ true) (sym work_is)
+        (splits-enough splits one))
+
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-half : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-half-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-half it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    subst (λ work. half_takes it.args.stage.half it.as_slice-else-len-eq0.result.now work ≡ true) (sym work_is)
+      (splits-half splits owed it.as_slice-else-len-eq0.result.now)
+
+-- What goes out are words that the model has.
+pub books-impl-Books-pass-run_held-else-len-eq0-requires-clause-tokens : goal.books-impl-Books-pass-run_held-else-len-eq0-requires-clause-tokens-goal
+books-impl-Books-pass-run_held-else-len-eq0-requires-clause-tokens it =
+    let forks = it.args.forks.now in
+    let owed = it.args.self.others.copies in
+    let row = get_or it.args.parts.now 0 nobody in
+    let some_forks = has-some forks it.if-len-eq0.is it.len.ensures.value in
+    let splits = it.requires.splits some_forks in
+    let work_is = work-beside splits (it.requires.whole some_forks) it.work-work.ensures.is it.add_branches.ensures.value in
+    let (tokens, drafts) = (part-spelled (λ _ held. held.words) it.args.parts.now it.ranges.parts-items-invariant) 0 in
+    let one : tokens_fit row.tokens ≡ true = all-fit row.tokens tokens in
+    let two : tokens_fit row.drafts ≡ true = all-fit row.drafts drafts in
+    let others = forks-spelled (λ _ held. held.words) forks it.ranges.forks-items-part-invariant in
+    subst (λ (work : Work). all_spelled work.parts ≡ true) (sym work_is) (grind only (one, two, others))
+
+splits-as : {engine engine' : Engine} (stage : Stage) (places : List Place) (kind : ℕ) {rows rows' : List Part} {which which' : List ℕ}
+    {forks forks' : List Fork} → engine' ≡ engine → rows' ≡ rows → which' ≡ which → forks' ≡ forks
+    → Splits_there engine stage places kind rows which forks → Splits_there engine' stage places kind rows' which' forks'
+splits-as {engine} {engine'} stage places kind {rows} {rows'} {which} {which'} {forks} {forks'} one two three four it =
+    subst (λ engine. Splits_there engine stage places kind rows' which' forks') (sym one)
+      (subst (λ rows. Splits_there engine stage places kind rows which' forks') (sym two)
+        (subst (λ which. Splits_there engine stage places kind rows which forks') (sym three)
+          (subst (Splits_there engine stage places kind rows which) (sym four) it)))
+
+pub try_out-pass-books-requires-clause-splits : goal.try_out-pass-books-requires-clause-splits-goal
+try_out-pass-books-requires-clause-splits it _ =
+    let (_, tries) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    let found = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    let enough : 192 ≤ it.args.stage.most = omega only (it.requires.sized.0, it.ranges.books-invariant.takes.0) in
+    splits-as it.args.stage it.args.shown.places forward.now.kind it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      it.as_slice-3.ensures.value
+      (splits-there {𝓁} tries it.requires.fit {forward = forward.now} found it.args.shown.places it.requires.shows.1 it.requires.masked.1 enough)

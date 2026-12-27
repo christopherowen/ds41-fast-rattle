@@ -127,8 +127,8 @@ finds-so chunk {album} {album'} {engine} {engine'} kind {rows} {rows'} {which} {
         (subst (λ rows. Finds chunk album engine kind rows which' places) (sym three)
           (subst (λ which. Finds chunk album engine kind rows which places) (sym four) it)))
 
-pub fly-pass-requires-clause-pictured : goal.fly-pass-requires-clause-pictured-goal
-fly-pass-requires-clause-pictured it _ =
+pub fly-pass-books-requires-clause-pictured : goal.fly-pass-books-requires-clause-pictured-goal
+fly-pass-books-requires-clause-pictured it =
     let (_, (_, ran, _)) = it.requires.steps in
     let (shapes, flies) = ran.flies in
     let (midst, alone) = it.requires.shows in
@@ -144,10 +144,18 @@ fly-pass-requires-clause-pictured it _ =
       (pass-finds {𝓁} {books = it.args.books} {run = it.args.run} {flight = it.args.flight} ran.begins.planned ran.begins.inside size flies ran.rows
         it.args.flight.at midst alone {forward = forward} found chunk)
 
-pub try_out-pass-requires-clause-pictured : goal.try_out-pass-requires-clause-pictured-goal
-try_out-pass-requires-clause-pictured it none_there =
+pub try_out-pass-books-requires-clause-pictured : goal.try_out-pass-books-requires-clause-pictured-goal
+try_out-pass-books-requires-clause-pictured it =
     let (_, tries) = it.requires.steps in
-    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+    let (shapes, flies) = tries.flies in
+    let ((midst, alone), _) = it.requires.shows in
+    let forward = it.unwrap-forward.result.now in
+    let found = it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value it.engine.range-invariant.sane.size.1 in
+    let chunk = it.args.books.pasts.rules.chunk in
+    finds-so chunk {album = it.args.books.album} forward.kind it.args.shown.places refl it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (pass-finds {𝓁} {books = it.args.books} {run = it.args.run} {flight = it.args.flight} tries.begins.planned tries.begins.inside size flies tries.rows
+        it.args.flight.at midst alone {forward = forward} found chunk)
 
 -- A chunk is alone, and its slot waits for nobody.
 chunk-finds : {album : Album} {pasts : Pasts} {stepper : Stepper} {places : List Place} {part : Part} (chunk kind : ℕ)
@@ -192,8 +200,8 @@ chunk-finds {album} {pasts} {stepper} {places} {part} chunk kind plan widens ((p
         (λ at there. (below at there, subst (Comes_next album pasts engine []) (sym (at_first at there)) comes,
           subst (Goes_well engine places kind 1) (sym (at_first at there)) well)) )
 
-pub slice-pass-requires-clause-pictured : goal.slice-pass-requires-clause-pictured-goal
-slice-pass-requires-clause-pictured it _ =
+pub slice-pass-books-requires-clause-pictured : goal.slice-pass-books-requires-clause-pictured-goal
+slice-pass-books-requires-clause-pictured it =
     let (empty, settled) = it.requires.steps in
     let (world, _, matches) = settled-now settled in
     let books = it.args.books in

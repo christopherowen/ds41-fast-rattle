@@ -2,7 +2,6 @@
 
 from Rattle.drive.types use Comes
 from Rattle.orders.types use Order
-from RattleGenerated.Prelude use ⊤
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, ◌≡◌
@@ -23,7 +22,6 @@ abbrev pub Still_wait : List Order → Comes → Type 0
 Still_wait old (Comes.Say after) = Among old (waiting after.held after.books.orders)
 Still_wait old (Comes.Pass after _) = Among old (waiting after.held after.books.orders)
 Still_wait old (Comes.Rest after) = Among old (waiting after.held after.books.orders)
-Still_wait _ (Comes.Fault _) = ⊤
 
 pub all_stay : (orders : List Order) → Among orders orders
 all_stay [] = all_there
@@ -56,13 +54,11 @@ pub still_after : {old new : List Order} (comes : Comes) → Among old new → S
 still_after (Comes.Say _) same wait = among_more same wait
 still_after (Comes.Pass _ _) same wait = among_more same wait
 still_after (Comes.Rest _) same wait = among_more same wait
-still_after (Comes.Fault _) _ _ = tt
 
 pub none_wait : (comes : Comes) → Still_wait [] comes
 none_wait (Comes.Say _) = all_there
 none_wait (Comes.Pass _ _) = all_there
 none_wait (Comes.Rest _) = all_there
-none_wait (Comes.Fault _) = tt
 
 -- With another one in front.
 pub also : (orders : List Order) (order : Order) → Among orders (order ∷ orders)

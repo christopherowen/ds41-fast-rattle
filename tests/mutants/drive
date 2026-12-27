@@ -826,9 +826,9 @@ let (stage, shown) = if forks.len() <= 1 {
 =>
         self.pages = backing.slab;
 ----
-    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
+    let (books, stage, shown, order) = books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown);
 =>
-    match books.pass(stepper.engine(), &span, shapes[0].alone, parts.as_slice(), &[0], &[], stage, shown) {
+    let (books, stage, shown, order) = books.pass(stepper.engine(), &span, shapes[0].alone, parts.as_slice(), &[0], &[], stage, shown);
 ----
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
 =>
@@ -870,13 +870,15 @@ Order::Place { slot, from: 0, number }
                 || shown.rows_of(number) < mark.count as u64
 
 ----
-            if !books.album.are_whole(&shown, parts, which) {
+row.from == part.from && row.tokens.len() == 1;
 =>
-            if forks.len() > 64 && !books.album.are_whole(&shown, parts, which) {
+row.from == part.from && row.tokens.len() < 3;
 ----
-(stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
+            // So `stage` need not look. And all pictures are in place.
+            (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
 =>
-(stage.run_held(asked.as_slice(), &work), shown)
+            // So `stage` need not look. And all pictures are in place.
+            (stage.run_held(asked.as_slice(), &work), shown)
 ----
                 books.album.looked();
 =>
@@ -934,3 +936,25 @@ const WORDS: usize = 1_048_576;
         all.push(Asked { prompt: if kind == DECODE { 0 } else { job.prompt }, sample: line.sample });
 =>
         all.push(Asked { prompt: if kind == DECODE { 0 } else { u32::MAX }, sample: line.sample });
+----
+            add_branches(&mut work, forks);
+            (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
+=>
+            add_branches(&mut work, forks);
+            (stage.run_held(asked.as_slice(), &work), shown)
+----
+which, forks.as_slice(), stage, shown);
+=>
+which, &[], stage, shown);
+----
+let is_plain = writer.slot == part.slot && row.from == part.from
+=>
+let is_plain = writer.slot <= part.slot && row.from == part.from
+----
+let is_plain = writer.slot == part.slot && row.from == part.from
+=>
+let is_plain = writer.slot == part.slot && row.from <= part.from
+----
+    if forks.len() > 0 && let [part] = run.parts()
+=>
+    if let [part] = run.parts()

@@ -77,7 +77,7 @@ pages-few few many less = on (eqb (few % 64) 0) refl
 -- ## One row
 
 -- What a slot has of another text doesn't reach further than the row.
-no-more : (from_ end kept : ℕ) → kept ≤ end → cond (ltb from_ kept) (larger end kept) end ≡ end
+pub no-more : (from_ end kept : ℕ) → kept ≤ end → cond (ltb from_ kept) (larger end kept) end ≡ end
 no-more from_ end kept inside = on (ltb from_ kept) (ltb end kept) (grind only inside)
   where
     on : (test more : Bool) → more ≡ false → cond test (cond more kept end) end ≡ end

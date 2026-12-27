@@ -8,12 +8,13 @@ from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Halfway use awaited-quiet, gone-quiet
 from Rattle.drive.crate.proofs.Seen use none-of
+from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Halves use gone_by
 from Rattle.drive.specs.Pictured use
     All_cover, All_fed, Blank, Is_for, May_pass, One_of, Owed, Pictured, Right_in, Shows_right, Stands, There, Waits_right, first_row, mark_end
 from Rattle.drive.specs.Pictures use marks_at, number_of
 from Rattle.drive.specs.Shown use
-    Flies_shown, In_midst, Lands_shown, None_waits, Shown_alone, Shows_so, Slice_shown, Then_shown, Took_off, rows_run, stepper_in
+    Clear_of, Flies_shown, In_midst, Lands_shown, None_waits, Shown_alone, Shows_so, Slice_shown, Then_shown, Took_off, rows_run, stepper_in
 from Rattle.drive.specs.Steps use All_ran, awaited_by, engine_in
 from Rattle.drive.specs.Taken use length_for
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, pictures-Album as Album, pictures-Held as Held
@@ -56,6 +57,10 @@ stays-shown {Good} {stage} {shown} order leaves good =
 same-places : {old next : Shown} → some old ≡ some next → next.places ≡ old.places
 same-places is = ap (λ (shown : Shown). shown.places) (sym (same-some is))
 
+if-may : (test : Bool) {old next : Shown} → if_so test old ≡ some next → test ≡ true
+if-may true _ = refl
+if-may false never = absurd (grind only never)
+
 if-places : (test : Bool) {old next : Shown} → if_so test old ≡ some next → next.places ≡ old.places
 if-places true is = same-places is
 if-places false never = absurd (grind only never)
@@ -65,6 +70,18 @@ leaves-draft _ slots _ old _ given = if-places (no_shares (only (λ one. one.slo
 
 pub leaves-ahead : (slot from_ : ℕ) (tokens : List ℕ) → Leaves (Order.Ahead slot from_ tokens)
 leaves-ahead _ _ _ _ _ _ given = same-places given
+
+-- The mover only takes a `Fork` if none of the branches has the slot of a picture.
+pub stays-clear : {Good : List Place → Type 0} {stage : Stage} {shown : Shown} (slot from_ : ℕ) (forks : List Fork) {order : Order}
+    → order ≡ Order.Fork slot from_ (said_of forks) → Then_shown stage shown (some order) Good
+    → Then_shown stage shown (some order) (λ places. Good places × Clear_of 0 forks places)
+stays-clear {stage = stage} {shown = shown} slot from_ forks is good = λ next given.
+    let none_there = no_shares (only (λ one. one.slot) (said_of forks)) in
+    let goes : if_so (no_places slot shown.places && none_there shown.places) shown ≡ some next =
+      subst (λ order. give order (length_for order stage) shown ≡ some next) is given in
+    let test : (no_places slot shown.places && none_there shown.places) ≡ true = if-may _ goes in
+    let same : next.places ≡ shown.places = if-places _ goes in
+    (good next given, subst (λ places. none_there places ≡ true) (sym same) (grind only test))
 
 pub leaves-fork : (slot from_ : ℕ) (branches : List Branch) → Leaves (Order.Fork slot from_ branches)
 leaves-fork slot _ branches _ old _ given =
@@ -160,7 +177,7 @@ mod _ {was now : Album} {old new : Pasts} (view : Same_view was now old new) whe
   view-shows (Doing.Turn _ _ _) {stage' = stage} {shown' = shown} held too it =
       shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
   view-shows (Doing.Tries _ _ _) {stage' = stage} {shown' = shown} held too it =
-      shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
+      shown-more stage shown held (λ _ ((midst, alone), clear). ((view-midst midst, alone), clear)) (too _ it)
   view-shows (Doing.Asks _ _ _ _ _) {stage' = stage} {shown' = shown} held too it =
       shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
 
@@ -221,8 +238,10 @@ shows-sent (Doing.Rests _) _ it = it
 shows-sent (Doing.Layers _ _) _ it = it
 shows-sent (Doing.Turn run flight _) {stage = stage} {shown = shown} {held = held} {album = album} {pasts = pasts} same it =
     subst (λ count. Then_shown stage shown held (Flies_shown album pasts run flight count)) (same flight.at) it
-shows-sent (Doing.Tries run flight _) {stage = stage} {shown = shown} {held = held} {album = album} {pasts = pasts} same it =
-    subst (λ count. Then_shown stage shown held (Flies_shown album pasts run flight count)) (same flight.at) it
+shows-sent (Doing.Tries run flight forks) {sent = sent} {sent' = sent'} {stage = stage} {shown = shown} {held = held} {album = album} {pasts = pasts} same it =
+    subst (λ gone. Then_shown stage shown held (λ places. Flies_shown album pasts run flight (gone_by sent' flight.at) places × Clear_of gone forks places))
+      (same 0) (subst (λ count. Then_shown stage shown held
+          (λ places. Flies_shown album pasts run flight count places × Clear_of (gone_by sent 0) forks places)) (same flight.at) it)
 shows-sent (Doing.Asks _ _ _ _ _) _ it = it
 
 pub shows-orders : (doing : Doing) {sent : Sent} {stage : Stage} {shown : Shown} {held : Option Order} {album : Album} {pasts : Pasts}

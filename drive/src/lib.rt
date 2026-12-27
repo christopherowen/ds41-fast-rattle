@@ -68,8 +68,6 @@ use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
 /// Why the engine can't go on.
 #[derive(Clone, Copy, Drop)]
 pub enum Fault {
-    /// The mover wouldn't take what comes next.
-    Order,
     /// The mover's answer doesn't fit the order.
     Answer,
 }
@@ -130,7 +128,6 @@ pub enum Comes {
     /// A pass, which they know of.
     Pass(Drive, Order),
     Rest(Drive),
-    Fault(Fault),
 }
 
 #[derive(Drop)]
@@ -262,7 +259,8 @@ impl Drive {
     }
 
     /// What the mover gets next. The last order has its answer. `free` is the least memory that any rank has, in MiB, and
-    /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back.
+    /// 0 if nobody knows. If the engine rests, it should be asked again within a second, to give memory back. It is a fault
+    /// only if the last order has no answer yet.
     ///
     /// Orders whose answer has nothing in it go out in a row with the one after them, so nobody waits for these answers.
     #[total]
@@ -280,6 +278,7 @@ impl Drive {
               × Among self.books.orders (waiting after.held after.books.orders) × Idle after.doing
         }
         ensures sends { (after : _) (order : _) → result ≡ Next.Order after order → message_fits order ≡ true }
+        ensures goes_on { self.sent ≡ Sent.Nothing → (fault : _) → result ≡ Next.Fault fault → ⊥ }
     {
         if let Sent::Nothing = self.sent {
         } else {
@@ -298,7 +297,6 @@ impl Drive {
                     drive = after;
                     break;
                 }
-                Comes::Fault(fault) => return Next::Fault(fault),
             };
             let count = words_of(&after);
             if row.len() > 0 && WORDS - words <= count {
@@ -727,12 +725,8 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
             return say(books, Doing::Turn(run, flight, us), stage, shown, order);
         }
     }
-    match books.pass(run.engine(), &span, forward.as_many, parts, which, &[], stage, shown) {
-        Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run, held: None }, order)
-        }
-        None => Comes::Fault(Fault::Order),
-    }
+    let (books, stage, shown, order) = books.pass(run.engine(), &span, forward.as_many, parts, which, &[], stage, shown);
+    Comes::Pass(Drive { books, doing: Doing::Turn(run, flight, us), stage, shown, sent: Sent::Run, held: None }, order)
 }
 
 /// The pass of a slot with branches.
@@ -758,12 +752,8 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
     let forward = flight.forward().unwrap();
     let span = Span { kind: forward.kind, from: 0, to: LAYERS };
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
-    match books.pass(run.engine(), &span, forward.as_many, parts, which, forks.as_slice(), stage, shown) {
-        Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Run, held: None }, order)
-        }
-        None => Comes::Fault(Fault::Order),
-    }
+    let (books, stage, shown, order) = books.pass(run.engine(), &span, forward.as_many, parts, which, forks.as_slice(), stage, shown);
+    Comes::Pass(Drive { books, doing: Doing::Tries(run, flight, forks), stage, shown, sent: Sent::Run, held: None }, order)
 }
 
 /// Some layers of a chunk.
@@ -790,12 +780,8 @@ fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Show
     let shapes = shapes_of(stepper.engine(), &books.pasts, &shown, rows.as_slice());
     let kind = if shapes[0].ends { PROMPT_END } else { PROMPT };
     let span = Span { kind, from: piece.from, to: piece.to };
-    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
-        Some((books, stage, shown, order)) => {
-            Comes::Pass(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Run, held: None }, order)
-        }
-        None => Comes::Fault(Fault::Order),
-    }
+    let (books, stage, shown, order) = books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown);
+    Comes::Pass(Drive { books, doing: Doing::Layers(stepper, piece), stage, shown, sent: Sent::Run, held: None }, order)
 }
 
 /// Whether any slot has a request.

@@ -9,7 +9,6 @@ from Rattle.shown.specs use give as show, run as show_run
 from Rattle.shown.types use Shown
 from Rattle.stage.specs use give, run
 from Rattle.stage.types use Stage
-from RattleGenerated.Prelude use ⊤
 from native.List use length
 from std.Bool use Bool, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
@@ -101,7 +100,6 @@ abbrev pub Kept : Stage → Shown → Comes → Type 0
 Kept stage shown (Comes.Say after) = (after.stage ≡ stage) × (after.shown ≡ shown)
 Kept stage shown (Comes.Pass after order) = Given order stage after.stage shown after.shown × (may_end (kind order) ≡ true)
 Kept stage shown (Comes.Rest after) = (after.stage ≡ stage) × (after.shown ≡ shown)
-Kept _ _ (Comes.Fault _) = ⊤
 
 pub moved : {order : Order} {old middle new : Stage} {before between after : Shown} → middle ≡ old → between ≡ before
     → Given order middle new between after → Given order old new before after

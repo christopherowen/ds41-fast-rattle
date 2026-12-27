@@ -1,4 +1,4 @@
--- Each pass has a form that `stage` takes, so nobody looks at it before it goes out. Start at `fly-pass-requires-clause-well`.
+-- Each pass has a form that `stage` takes, so nobody looks at it before it goes out. Start at `fly-pass-books-requires-clause-well`.
 
 from RattleGenerated.Prelude use None, Option, ThisTarget
 mod Formed {𝓁} ⦃this_target : ThisTarget⦄ where
@@ -71,8 +71,8 @@ takes-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {whic
       (subst (λ rows. Takes {𝓁} lines copies span stage engine rows which') (sym two)
         (subst (Takes {𝓁} lines copies span stage engine rows) (sym three) takes))
 
-pub fly-pass-requires-clause-well : goal.fly-pass-requires-clause-well-goal
-fly-pass-requires-clause-well it _ asked asks =
+pub fly-pass-books-requires-clause-well : goal.fly-pass-books-requires-clause-well-goal
+fly-pass-books-requires-clause-well it _ asked asks =
     let (_, (_, ran, _)) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
@@ -103,8 +103,8 @@ fly-pass-requires-clause-well it _ asked asks =
       (λ asked asks. asks-right {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place books.lines
         books.others.copies from_ asked stage refl early reads_all asks) asked asks
 
-pub try_out-pass-requires-clause-well : goal.try_out-pass-requires-clause-well-goal
-try_out-pass-requires-clause-well it none_there =
+pub try_out-pass-books-requires-clause-well : goal.try_out-pass-books-requires-clause-well-goal
+try_out-pass-books-requires-clause-well it none_there =
     let (_, tries) = it.requires.steps in
     absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
@@ -139,8 +139,8 @@ no-drafts (Some own) engine part is = on (job_of own.slot engine) is
         cut false is = ap (λ (part : Part). part.drafts) (same-some (sym is))
             ∙ none-taken (job.end - length text - 1) (eqb (min own.rows (length text - from_)) (length text - from_))
 
-pub slice-pass-requires-clause-well : goal.slice-pass-requires-clause-well-goal
-slice-pass-requires-clause-well it _ asked asks =
+pub slice-pass-books-requires-clause-well : goal.slice-pass-books-requires-clause-well-goal
+slice-pass-books-requires-clause-well it _ asked asks =
     let (_, settled) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
@@ -198,8 +198,8 @@ finds-as lines kind stage {engine} {engine'} {rows} {rows'} {which} {which'} one
       (subst (λ rows. Finds_all lines kind stage engine rows which') (sym two)
         (subst (Finds_all lines kind stage engine rows) (sym three) finds))
 
-pub fly-pass-requires-clause-enough : goal.fly-pass-requires-clause-enough-goal
-fly-pass-requires-clause-enough it _ asked asks =
+pub fly-pass-books-requires-clause-enough : goal.fly-pass-books-requires-clause-enough-goal
+fly-pass-books-requires-clause-enough it _ asked asks =
     let (_, (_, ran, (masks, _))) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
@@ -218,13 +218,13 @@ fly-pass-requires-clause-enough it _ asked asks =
     finds-as books.lines forward.now.kind stage engine_is it.as_slice.ensures.value it.as_slice-2.ensures.value
       (λ asked asks. turn-goes-on {𝓁} ran masks {forward = forward.now} place size writing books.lines asked asks) asked asks
 
-pub try_out-pass-requires-clause-enough : goal.try_out-pass-requires-clause-enough-goal
-try_out-pass-requires-clause-enough it none_there =
+pub try_out-pass-books-requires-clause-enough : goal.try_out-pass-books-requires-clause-enough-goal
+try_out-pass-books-requires-clause-enough it none_there =
     let (_, tries) = it.requires.steps in
     absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
-pub slice-pass-requires-clause-enough : goal.slice-pass-requires-clause-enough-goal
-slice-pass-requires-clause-enough it _ asked asks =
+pub slice-pass-books-requires-clause-enough : goal.slice-pass-books-requires-clause-enough-goal
+slice-pass-books-requires-clause-enough it _ asked asks =
     let (_, settled) = it.requires.steps in
     let (world, agrees, matches) = settled-now settled in
     let books = it.args.books in
@@ -281,8 +281,8 @@ half-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {which
       (subst (λ rows. Takes_half lines copies span stage engine rows which') (sym two)
         (subst (Takes_half lines copies span stage engine rows) (sym three) takes))
 
-pub fly-pass-requires-clause-half : goal.fly-pass-requires-clause-half-goal
-fly-pass-requires-clause-half it _ asked asks =
+pub fly-pass-books-requires-clause-half : goal.fly-pass-books-requires-clause-half-goal
+fly-pass-books-requires-clause-half it _ asked asks =
     let (empty, (_, ran, _)) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
@@ -305,13 +305,13 @@ fly-pass-requires-clause-half it _ asked asks =
       (λ asked asks. turn-takes {𝓁} {pasts = it.args.books.pasts} {turn = run} {flight = flight} {forward = forward.now} {stage = stage}
         ran.begins ran.flies.1 ran.rows size place books.lines books.others.copies span asked refl from_ asks has) asked asks
 
-pub try_out-pass-requires-clause-half : goal.try_out-pass-requires-clause-half-goal
-try_out-pass-requires-clause-half it none_there =
+pub try_out-pass-books-requires-clause-half : goal.try_out-pass-books-requires-clause-half-goal
+try_out-pass-books-requires-clause-half it none_there =
     let (_, tries) = it.requires.steps in
     absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
-pub slice-pass-requires-clause-half : goal.slice-pass-requires-clause-half-goal
-slice-pass-requires-clause-half it _ asked asks =
+pub slice-pass-books-requires-clause-half : goal.slice-pass-books-requires-clause-half-goal
+slice-pass-books-requires-clause-half it _ asked asks =
     let (empty, settled) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
@@ -356,19 +356,19 @@ slice-pass-requires-clause-half it _ asked asks =
 
 -- ## Branches
 
-pub fly-pass-requires-clause-alone : goal.fly-pass-requires-clause-alone-goal
-fly-pass-requires-clause-alone it _ =
+pub fly-pass-books-requires-clause-alone : goal.fly-pass-books-requires-clause-alone-goal
+fly-pass-books-requires-clause-alone it _ =
     let (_, (ran_out, ran, (masks, _))) = it.requires.steps in
     alone {𝓁} {pasts = it.args.books.pasts} {run = it.args.run} {flight = it.args.flight} it.args.flight.at {ran_out = ran_out}
       {stage = it.args.stage} ran masks
 
-pub try_out-pass-requires-clause-alone : goal.try_out-pass-requires-clause-alone-goal
-try_out-pass-requires-clause-alone it none_there =
+pub try_out-pass-books-requires-clause-alone : goal.try_out-pass-books-requires-clause-alone-goal
+try_out-pass-books-requires-clause-alone it none_there =
     let (_, tries) = it.requires.steps in
     absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
 
-pub slice-pass-requires-clause-alone : goal.slice-pass-requires-clause-alone-goal
-slice-pass-requires-clause-alone it _ =
+pub slice-pass-books-requires-clause-alone : goal.slice-pass-books-requires-clause-alone-goal
+slice-pass-books-requires-clause-alone it _ =
     let (_, settled) = it.requires.steps in
     let (_, agrees, _) = settled-now settled in
     agrees.forked
@@ -403,20 +403,20 @@ books-impl-Books-pass-run_held-requires-clause-copies it =
     subst (λ (work : Work). copies_there it.args.stage work.copies ≡ true) same
       (copies-fit {backing = backing_of it.args.engine.now} {stage = it.args.stage} owed it.requires.covered it.requires.knows.1)
 
-pub fly-pass-requires-clause-covered : goal.fly-pass-requires-clause-covered-goal
-fly-pass-requires-clause-covered it =
+pub fly-pass-books-requires-clause-covered : goal.fly-pass-books-requires-clause-covered-goal
+fly-pass-books-requires-clause-covered it =
     subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine-2.ensures.value)
       (covers {settings = it.args.books.settings} {backing = backing_of it.args.run.step.pass.engine} {stage = it.args.stage} it.requires.knows.2
         it.requires.sized (has-too it.requires.memory))
 
-pub try_out-pass-requires-clause-covered : goal.try_out-pass-requires-clause-covered-goal
-try_out-pass-requires-clause-covered it =
+pub try_out-pass-books-requires-clause-covered : goal.try_out-pass-books-requires-clause-covered-goal
+try_out-pass-books-requires-clause-covered it =
     subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine.ensures.value)
       (covers {settings = it.args.books.settings} {backing = backing_of it.args.run.step.pass.engine} {stage = it.args.stage} it.requires.knows.2
         it.requires.sized (has-too it.requires.memory))
 
-pub slice-pass-requires-clause-covered : goal.slice-pass-requires-clause-covered-goal
-slice-pass-requires-clause-covered it =
+pub slice-pass-books-requires-clause-covered : goal.slice-pass-books-requires-clause-covered-goal
+slice-pass-books-requires-clause-covered it =
     subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine-3.ensures.value)
       (covers {settings = it.args.books.settings} {backing = backing_of it.args.stepper.inner.engine} {stage = it.args.stage} it.requires.knows.2
         it.requires.sized (has-too it.requires.memory))

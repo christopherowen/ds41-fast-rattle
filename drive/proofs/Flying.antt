@@ -71,8 +71,8 @@ still-half : {stage : Stage} {orders : List Order} {half : Option Half} → orde
 still-half {stage} {half = half} empty is = subst (λ orders. Then_half stage orders half) (sym empty) (then-now {stage = stage} is)
 
 -- Each row of the pass has a request.
-pub fly-pass-requires-clause-runs : goal.fly-pass-requires-clause-runs-goal
-fly-pass-requires-clause-runs it =
+pub fly-pass-books-requires-clause-runs : goal.fly-pass-books-requires-clause-runs-goal
+fly-pass-books-requires-clause-runs it =
     let (_, (_, ran, _)) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     run-as {engine = engine_in it.args.run} it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
@@ -94,24 +94,24 @@ fly-masks-masks-requires-clause-fits it =
     fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} ran.begins.planned size ran.flies.1 it.args.flight.at
       (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
 
-pub fly-pass-requires-clause-fits : goal.fly-pass-requires-clause-fits-goal
-fly-pass-requires-clause-fits it =
+pub fly-pass-books-requires-clause-fits : goal.fly-pass-books-requires-clause-fits-goal
+fly-pass-books-requires-clause-fits it =
     let (_, (_, ran, _)) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-2.ensures.value it.engine-2.range-invariant.sane.size.1 in
     fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} ran.begins.planned size ran.flies.1 it.args.flight.at
       (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
 
-pub try_out-pass-requires-clause-fits : goal.try_out-pass-requires-clause-fits-goal
-try_out-pass-requires-clause-fits it =
+pub try_out-pass-books-requires-clause-fits : goal.try_out-pass-books-requires-clause-fits-goal
+try_out-pass-books-requires-clause-fits it =
     let (_, tries) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value it.engine.range-invariant.sane.size.1 in
     fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} tries.begins.planned size tries.flies.1 it.args.flight.at
       (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
 
-pub try_out-pass-requires-clause-runs : goal.try_out-pass-requires-clause-runs-goal
-try_out-pass-requires-clause-runs it =
+pub try_out-pass-books-requires-clause-runs : goal.try_out-pass-books-requires-clause-runs-goal
+try_out-pass-books-requires-clause-runs it =
     let (_, tries) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     run-as {engine = engine_in it.args.run} it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
@@ -120,8 +120,7 @@ try_out-pass-requires-clause-runs it =
 pub fly-invariant_of-result : goal.fly-invariant_of-result-goal
 fly-invariant_of-result it =
     let (empty, (ran_out, ran, (masks, _))) = it.requires.steps in
-    let sent = it.in-Some.field-0 in
-    let sends = it.in-Some.is in
+    let sent = it.pass-books.result in
     let books = it.if-len-eq0.books in
     let run = it.args.run in
     let flight = it.args.flight in
@@ -150,10 +149,10 @@ fly-invariant_of-result it =
     let shown_is : sent.2 ≡ ran_parts (all_rows (engine_in run) (picked flight.parts forward.parts) ++ []) it.args.shown =
       ran-as {𝓁} (as_shown books.pasts.rules.chunk books.album it.as_slice.result.now it.as_slice-2.result.now)
           (work_of books.others.copies it.engine-2.result.now (record { kind = forward.kind; from = it.match-kind.from; to = 40 })
-            (picked it.as_slice.result.now it.as_slice-2.result.now)) {shown = it.args.shown} (it.pass.ensures.shows sent sends refl)
+            (picked it.as_slice.result.now it.as_slice-2.result.now)) {shown = it.args.shown} (it.pass-books.ensures.shows refl)
         ∙ ap (λ parts. ran_parts parts it.args.shown) (rows-same {𝓁} it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
           ∙ sym (append-nil (all_rows (engine_in run) (picked flight.parts forward.parts)))) in
-    let (how, own, words, order_is, asks, runs) = it.pass.ensures.runs sent sends refl in
+    let (how, own, words, order_is, asks, runs) = it.pass-books.ensures.runs refl in
     let work = work_of books.others.copies (engine_in run) (record { kind = forward.kind; from = it.match-kind.from; to = 40 })
       (picked flight.parts forward.parts) in
     let goes : Sends_next (engine_in run) flight it.args.stage sent.1 sent.3 =
@@ -166,35 +165,34 @@ fly-invariant_of-result it =
       (record { kind = forward.kind; from = it.match-kind.from; to = 40 }) own refl has went in
     record {
       shows = flown-as {𝓁} {run = run} {flight = it.args.flight} {count = suc it.args.flight.at}
-          (it.pass.ensures.album sent sends ∙ album) (it.pass.ensures.pasts sent sends ∙ same.1) (ap (λ (shown : Shown). shown.places) shown_is)
+          (it.pass-books.ensures.album ∙ album) (it.pass-books.ensures.pasts ∙ same.1) (ap (λ (shown : Shown). shown.places) shown_is)
           (flies-next {𝓁} {run = run} {flight = it.args.flight} {forward = forward} {shown = it.args.shown} []
             (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value) (λ _ never. absurd (nothing-there never))
             it.requires.shows);
-      halves = still-half (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty)
-        (half ∙ ap (λ pasts. half_beside pasts run) (sym (it.pass.ensures.pasts sent sends ∙ same.1)));
-      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends ∙ kept));
-      knows = subst (Follows sent.0.settings sent.0.others) it.engine-2.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
-      steps = (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty, (refl,
+      halves = still-half (it.pass-books.ensures.orders ∙ same.0 ∙ empty)
+        (half ∙ ap (λ pasts. half_beside pasts run) (sym (it.pass-books.ensures.pasts ∙ same.1)));
+      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass-books.ensures.same ∙ kept));
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine-2.ensures.value it.pass-books.ensures.knows; tried = _; more = it.requires.more;
+      steps = (it.pass-books.ensures.orders ∙ same.0 ∙ empty, (refl,
         subst (λ pasts. Ran_to pasts run flight (take (flight.at + 1) flight.forwards) sent.1)
-          (sym (it.pass.ensures.pasts sent sends ∙ same.1)) (ran-more {run = run} {flight = flight} ran masks goes)));
-      memory = passes it.args.books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends ∙ same.0)
-          ((it.pass.ensures.slabs sent sends).0 ∙ mapping) it.requires.memory;
-      taken = (tt, tt); masked = it.pass.ensures.masked sent sends;
+          (sym (it.pass-books.ensures.pasts ∙ same.1)) (ran-more {run = run} {flight = flight} ran masks goes)));
+      memory = passes it.args.books sent.0 it.pass-books.ensures.slabs.1 (it.pass-books.ensures.orders ∙ same.0)
+          (it.pass-books.ensures.slabs.0 ∙ mapping) it.requires.memory;
+      taken = (tt, tt); masked = it.pass-books.ensures.masked;
       made = _; paced = it.requires.paced;
-      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends ∙ kept) (it.pass.ensures.sized sent sends) it.requires.sized;
-      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends ∙ lines)) it.requires.lined;
+      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass-books.ensures.same ∙ kept) it.pass-books.ensures.sized it.requires.sized;
+      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass-books.ensures.lines ∙ lines)) it.requires.lined;
     }
 
 pub try_out-invariant_of-result : goal.try_out-invariant_of-result-goal
 try_out-invariant_of-result it =
     let (empty, tries) = it.requires.steps in
-    let sent = it.in-Some.field-0 in
-    let sends = it.in-Some.is in
+    let sent = it.pass-books.result in
     let run = it.args.run in
     let books = it.args.books in
     let forward = it.unwrap-forward.result.now in
     let (how', own, words', order_is, asks, ran) =
-      it.pass.ensures.tries sent sends (λ none. tries.has_some (sym it.as_slice-3.ensures.value ∙ none)) in
+      it.pass-books.ensures.tries (λ none. tries.has_some (sym it.as_slice-3.ensures.value ∙ none)) in
     let goes_out : Sends_tries (engine_in run) it.args.flight it.args.forks it.args.stage sent.1 sent.3 =
       (forward, how', own, words', books.lines, books.others.copies, it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value,
         grind (order_is), grind (asks), grind (ran)) in
@@ -215,7 +213,7 @@ try_out-invariant_of-result it =
       ran-as {𝓁} (as_shown books.pasts.rules.chunk books.album it.as_slice.result.now it.as_slice-2.result.now)
           (with_forks (work_of books.others.copies it.engine.result.now span (picked it.as_slice.result.now it.as_slice-2.result.now))
             it.as_slice-3.result.now) {shown = it.args.shown}
-          (it.pass.ensures.beside sent sends (λ none. tries.has_some (sym it.as_slice-3.ensures.value ∙ none)))
+          (it.pass-books.ensures.beside (λ none. tries.has_some (sym it.as_slice-3.ensures.value ∙ none)))
         ∙ ap (λ parts. ran_parts (parts ++ fork_rows it.as_slice-3.result.now) it.args.shown)
             (rows-same {𝓁} it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value)
         ∙ ap (λ forks. ran_parts (its ++ fork_rows forks) it.args.shown) it.as_slice-3.ensures.value in
@@ -227,41 +225,40 @@ try_out-invariant_of-result it =
       tries.begins tries.flies.1 (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value) it.args.forks
       books.others.copies span (own ++ alike own it.args.forks) refl it.requires.fit has went in
     record {
-      shows = flown-as {𝓁} {run = run} {flight = it.args.flight} {count = suc it.args.flight.at}
-          (it.pass.ensures.album sent sends) (it.pass.ensures.pasts sent sends) (ap (λ (shown : Shown). shown.places) shown_is)
+      shows = (flown-as {𝓁} {run = run} {flight = it.args.flight} {count = suc it.args.flight.at}
+          it.pass-books.ensures.album it.pass-books.ensures.pasts (ap (λ (shown : Shown). shown.places) shown_is)
           (flies-next {𝓁} {run = run} {flight = it.args.flight} {forward = forward} {shown = it.args.shown} (fork_rows it.args.forks)
             (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value)
-            (idle-forks {𝓁} {engine = engine_in run} it.args.forks idle) it.requires.shows);
-      halves = still-half (it.pass.ensures.orders sent sends ∙ empty)
-        (half ∙ ap (λ pasts. half_beside pasts run) (sym (it.pass.ensures.pasts sent sends)));
-      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
-      knows = subst (Follows sent.0.settings sent.0.others) it.engine.ensures.value (it.pass.ensures.knows sent sends); tried = it.requires.fit; more = it.requires.more;
-      steps = (it.pass.ensures.orders sent sends ∙ empty, (refl, tries.has_some,
-        subst (λ pasts. Tried_out pasts run it.args.flight it.args.forks sent.1) (sym (it.pass.ensures.pasts sent sends))
+            (idle-forks {𝓁} {engine = engine_in run} it.args.forks idle) it.requires.shows.0), tt);
+      halves = still-half (it.pass-books.ensures.orders ∙ empty)
+        (half ∙ ap (λ pasts. half_beside pasts run) (sym it.pass-books.ensures.pasts));
+      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) it.pass-books.ensures.same);
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine.ensures.value it.pass-books.ensures.knows; tried = it.requires.fit; more = it.requires.more;
+      steps = (it.pass-books.ensures.orders ∙ empty, (refl, tries.has_some,
+        subst (λ pasts. Tried_out pasts run it.args.flight it.args.forks sent.1) (sym it.pass-books.ensures.pasts)
           (record {
             first = tries.first; start = tries.start; part = tries.part; one = one; asked = asked;
             agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies; small = tries.small;
             written = written; goes = goes; idle = idle; tries = takes;
           })));
-      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
-          (it.pass.ensures.slabs sent sends).0 it.requires.memory;
+      memory = passes books sent.0 it.pass-books.ensures.slabs.1 it.pass-books.ensures.orders
+          it.pass-books.ensures.slabs.0 it.requires.memory;
       taken = (tt, tt);
       made = _; paced = it.requires.paced;
-      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends) (it.pass.ensures.sized sent sends) it.requires.sized;
-      masked = (subst (λ (forms : Forms). No_form forms.all (engine_in run) (parts_in run)) (sym (it.pass.ensures.forms sent sends)) it.requires.masked.0, tt);
-      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
+      sized = sized-as {stage = it.args.stage} {next = sent.1} it.pass-books.ensures.same it.pass-books.ensures.sized it.requires.sized;
+      masked = (subst (λ (forms : Forms). No_form forms.all (engine_in run) (parts_in run)) (sym it.pass-books.ensures.forms) it.requires.masked.0, tt);
+      lined = subst (λ lines. Has_lines lines (engine_in run)) (sym it.pass-books.ensures.lines) it.requires.lined;
     }
 
 pub slice-invariant_of-result : goal.slice-invariant_of-result-goal
 slice-invariant_of-result it =
     let (empty, settled) = it.requires.steps in
-    let sent = it.in-Some.field-0 in
-    let sends = it.in-Some.is in
+    let sent = it.pass-books.result in
     let books = it.args.books in
     let inner = it.args.stepper.inner in
     let part = it.unwrap.result in
     let (world, agrees, matches) = settled-now settled in
-    let (how, own, words, _, asks, runs) = it.pass.ensures.runs sent sends refl in
+    let (how, own, words, _, asks, runs) = it.pass-books.ensures.runs refl in
     let early : it.args.piece.to < 40 = omega only it.ranges.piece-invariant.inside in
     let row = widened (past_at part.slot books.pasts) (text_of part.slot inner.engine) part in
     let rows : it.as_slice-3.result.now ≡ [ row ] =
@@ -306,24 +303,24 @@ slice-invariant_of-result it =
       (omega only it.ranges.piece-invariant.inside) (omega only it.ranges.piece-invariant.inside) it.requires.more.1 kind_is
       (says-prompt {𝓁} inner.engine books.lines it.if-ends.kind row own is_job size small_kind asks_so) runs in
     record {
-      shows = slice-as {𝓁} (it.pass.ensures.album sent sends) (it.pass.ensures.pasts sent sends) (it.pass.ensures.orders sent sends)
+      shows = slice-as {𝓁} it.pass-books.ensures.album it.pass-books.ensures.pasts it.pass-books.ensures.orders
           (ap (λ (shown : Shown). shown.places)
             (ran-as {𝓁} (as_shown books.pasts.rules.chunk books.album it.as_slice-3.result.now [ 0 ]) work {shown = it.args.shown}
-                (it.pass.ensures.shows sent sends refl)
+                (it.pass-books.ensures.shows refl)
               ∙ ap (λ test. cond test (ran_parts work.parts it.args.shown) it.args.shown) {x = eqb it.args.piece.to 40} {y = false} (grind only early)))
           it.requires.shows;
-      halves = still-half (it.pass.ensures.orders sent sends ∙ empty)
-        (half ∙ ap (λ pasts. half_in pasts it.args.stepper) (sym (it.pass.ensures.pasts sent sends)));
-      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
-      knows = subst (Follows sent.0.settings sent.0.others) it.engine-3.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
-      steps = (it.pass.ensures.orders sent sends ∙ empty,
-        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);
-      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
-          (it.pass.ensures.slabs sent sends).0 it.requires.memory;
+      halves = still-half (it.pass-books.ensures.orders ∙ empty)
+        (half ∙ ap (λ pasts. half_in pasts it.args.stepper) (sym it.pass-books.ensures.pasts));
+      size = it.requires.size ∙ sym (ap (λ settings. settings.slots) it.pass-books.ensures.same);
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine-3.ensures.value it.pass-books.ensures.knows; tried = _; more = it.requires.more;
+      steps = (it.pass-books.ensures.orders ∙ empty,
+        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym it.pass-books.ensures.pasts) last);
+      memory = passes books sent.0 it.pass-books.ensures.slabs.1 it.pass-books.ensures.orders
+          it.pass-books.ensures.slabs.0 it.requires.memory;
       taken = (tt, tt); masked = _;
       made = _; paced = it.requires.paced;
-      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends) (it.pass.ensures.sized sent sends) it.requires.sized;
-      lined = subst (λ lines. Has_lines lines inner.engine) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
+      sized = sized-as {stage = it.args.stage} {next = sent.1} it.pass-books.ensures.same it.pass-books.ensures.sized it.requires.sized;
+      lined = subst (λ lines. Has_lines lines inner.engine) (sym it.pass-books.ensures.lines) it.requires.lined;
     }
 
 -- ## The masks
@@ -339,8 +336,8 @@ fly-say-requires-clause-masked it =
       ∙ sym (wanted-is old engine flight (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
       ∙ sym (wanted-same {engine = engine} {old = old} {new = it.borrow-masks.new.forms.all} (λ _ job _. it.masks-masks.ensures.sessions job.id) flight)
 
-pub fly-pass-requires-clause-masked : goal.fly-pass-requires-clause-masked-goal
-fly-pass-requires-clause-masked it =
+pub fly-pass-books-requires-clause-masked : goal.fly-pass-books-requires-clause-masked-goal
+fly-pass-books-requires-clause-masked it =
     let flight = it.args.flight in
     let forward = it.unwrap-forward.result in
     let engine = engine_in it.args.run in
@@ -369,8 +366,8 @@ fly-pass-requires-clause-masked it =
                 it.as_slice.result.now) (sym way.books-is)
     ]
 
-pub try_out-pass-requires-clause-masked : goal.try_out-pass-requires-clause-masked-goal
-try_out-pass-requires-clause-masked it =
+pub try_out-pass-books-requires-clause-masked : goal.try_out-pass-books-requires-clause-masked-goal
+try_out-pass-books-requires-clause-masked it =
     let (_, tries) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     let forms = it.args.books.forms.all in
@@ -384,8 +381,8 @@ try_out-pass-requires-clause-masked it =
           (in-none {engine = engine} {forms = forms} {parts = parts_in it.args.run} {rows = it.args.flight.parts} tries.flies.1.widens
             it.requires.masked.0 span forward.now.parts run))
 
-pub slice-pass-requires-clause-masked : goal.slice-pass-requires-clause-masked-goal
-slice-pass-requires-clause-masked it =
+pub slice-pass-books-requires-clause-masked : goal.slice-pass-books-requires-clause-masked-goal
+slice-pass-books-requires-clause-masked it =
     let (_, settled) = it.requires.steps in
     let (_, agrees, _) = settled-now settled in
     let span : Span = record { kind = it.if-ends.kind; from = it.args.piece.from; to = it.args.piece.to } in

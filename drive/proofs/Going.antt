@@ -1,15 +1,17 @@
--- Each part of a pass goes on where its slot is, so `stage` needn't look at that. Start at `fly-pass-requires-clause-goes`.
+-- Each part of a pass goes on where its slot is, so `stage` needn't look at that. Start at `fly-pass-books-requires-clause-goes`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Going {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.admit.specs.Memory use Sound
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.drive.crate.proofs.Pages use rows-go
+from Rattle.drive.crate.proofs.Parting use one-row, own-known, splits-of, which-first
 from Rattle.drive.crate.proofs.Places use chunk-begins, row-begins
+from Rattle.drive.crate.proofs.Stepping use begins-ran
 from Rattle.drive.specs.Goes use Goes_there
 from Rattle.forwards.specs.Turn use has
 from Rattle.lead.specs use nobody, picked, work_of
@@ -18,12 +20,13 @@ from Rattle.pool.specs.Slots use Is_there
 from Rattle.serve.specs use Sane, text_of
 from Rattle.serve.types use Engine, Part
 from Rattle.share.types use Work
-from Rattle.stage.specs use parts_go
-from Rattle.stage.types use Stage
+from Rattle.stage.specs use known_of, lesser, parts_go
+from Rattle.stage.types use Known, Stage
 from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev All_go : Stage → Engine → List Part → (which : List ℕ) → Type 0
@@ -35,21 +38,47 @@ go-as stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three go 
     subst (λ engine. All_go stage engine rows' which') (sym one)
       (subst (λ rows. All_go stage engine rows which') (sym two) (subst (All_go stage engine rows) (sym three) go))
 
-pub fly-pass-requires-clause-goes : goal.fly-pass-requires-clause-goes-goal
-fly-pass-requires-clause-goes it _ =
+pub fly-pass-books-requires-clause-goes : goal.fly-pass-books-requires-clause-goes-goal
+fly-pass-books-requires-clause-goes it =
     let (_, (_, ran, (masks, _))) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
     go-as it.args.stage it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
       (row-begins {𝓁} ran masks {forward = forward.now} place)
 
-pub try_out-pass-requires-clause-goes : goal.try_out-pass-requires-clause-goes-goal
-try_out-pass-requires-clause-goes it none_there =
-    let (_, tries) = it.requires.steps in
-    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+-- What it needs is only how many slots there are, and what is known of its own.
+goes-with : {engine : Engine} {start stage : Stage} {row : Part} → length stage.slots ≡ length start.slots
+    → known_of stage row.slot ≡ known_of start row.slot → Goes_there engine start row → Goes_there engine stage row
+goes-with {row = row} size known it = record {
+  there = subst (row.slot <◌) (sym size) it.there;
+  sure = ap (λ (known : Known). known.unsure) known ∙ it.sure;
+  window = ap (λ (known : Known). known.window) known ∙ it.window;
+  from_ = it.from_ ∙ ap (λ (known : Known). known.length) (sym known);
+  some = it.some;
+  last = subst (λ (known : Known). lesser 3 row.from ≤ known.last) (sym known) it.last;
+  kept = subst (λ (known : Known). known.kept ≤ row.from + length row.tokens + length row.drafts) (sym known) it.kept;
+  one = it.one; is_job = it.is_job; room = it.room; short = it.short;
+}
 
-pub slice-pass-requires-clause-goes : goal.slice-pass-requires-clause-goes-goal
-slice-pass-requires-clause-goes it _ =
+pub try_out-pass-books-requires-clause-goes : goal.try_out-pass-books-requires-clause-goes-goal
+try_out-pass-books-requires-clause-goes it =
+    let (_, tries) = it.requires.steps in
+    let flight = it.args.flight in
+    let forward = it.unwrap-forward.result in
+    let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    let ran = begins-ran tries.at_start tries.begins.planned tries.begins.inside tries.begins.waits tries.begins.right tries.agrees tries.rows
+      tries.flies.1 in
+    go-as it.args.stage it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value (λ at there.
+      let goes = row-begins {𝓁} ran (inl refl) {forward = forward.now} place at there in
+      let at_first : has at [ 0 ] ≡ true = ap (has at) (sym (which-first {𝓁} tries it.requires.fit {forward = forward.now} place)) ∙ there in
+      let first : at ≡ 0 = grind only at_first in
+      let own : (get_or flight.parts at nobody).slot ≡ tries.part.slot =
+        ap (λ at. (get_or flight.parts at nobody).slot) first ∙ (one-row {𝓁} tries it.requires.fit).1.slot in
+      goes-with {start = tries.start} (splits-of {𝓁} tries it.requires.fit).size
+        (subst (λ slot. known_of it.args.stage slot ≡ known_of tries.start slot) (sym own) (own-known {𝓁} tries it.requires.fit)) goes)
+
+pub slice-pass-books-requires-clause-goes : goal.slice-pass-books-requires-clause-goes-goal
+slice-pass-books-requires-clause-goes it =
     let (_, settled) = it.requires.steps in
     let (world, agrees, matches) = settled-now settled in
     let books = it.args.books in
@@ -68,7 +97,7 @@ slice-pass-requires-clause-goes it _ =
       subst (λ at. Goes_there engine it.args.stage (get_or [ row ] at nobody)) first
         (chunk-begins {𝓁} {pasts = books.pasts} {inner = inner} {world = world} {stage = it.args.stage} part sane matches agrees part_is row refl))
 
-none-of : {A : Type 0} (some : List A) → length some ≡ 0 → some ≡ []
+pub none-of : {A : Type 0} (some : List A) → length some ≡ 0 → some ≡ []
 none-of [] _ = refl
 none-of (_ ∷ _) never = absurd (omega only never)
 
@@ -92,4 +121,4 @@ books-impl-Books-pass-run_held-requires-clause-goes it =
           ready = subst (λ (memory : Memory). (page : ℕ) → 0 < count page memory.slots.pool.free → Is_there page memory.slots.pool.backing)
             it.memory.ensures.value it.backing.ensures.ready;
         }) it.requires.covered (it.requires.alone nobody_else)
-        (eqb span.kind 2) (eqb span.from 0) rows which it.requires.fits.each (it.requires.goes nobody_else))
+        (eqb span.kind 2) (eqb span.from 0) rows which it.requires.fits.each it.requires.goes)

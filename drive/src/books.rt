@@ -19,7 +19,7 @@ ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
     from Rattle.drive.specs.Memory use Covers, May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
-ghost { from Rattle.drive.specs.Goes use Goes_there, Short_jobs };
+ghost { from Rattle.drive.specs.Goes use Goes_there, Short_jobs, Splits_there };
 ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
@@ -1161,14 +1161,14 @@ impl Books {
         masks
     }
 
-    /// The order for a pass with some of these parts and all of these branches, and what the mover has after it. The mover has
-    /// just the masks that it needs. If it wouldn't take the pass, no order goes out. Then nobody gets the books back, which
-    /// say what the other ranks have. With branches it is a pass through all layers: the mover takes no other.
+    /// The order for a pass with some of these parts and all of these branches, and what the mover has after it. The mover takes
+    /// it as it is, so nothing is looked at here: it has just the masks that the pass needs, all pages and all pictures, and
+    /// each row begins where its slot is. With branches it is a pass through all layers: the mover takes no other.
     #[total]
     pub fn pass(
         self, engine: &Engine, span: &Span, as_many: bool, parts: &[Part], which: &[usize], forks: &[Fork], stage: Stage,
         shown: Shown,
-    ) -> Option<(Books, Stage, Shown, Order)>
+    ) -> (Books, Stage, Shown, Order)
         requires idle { Idle engine.now forks.now }
         requires whole { forks.now ≢ [] → (span.now.from ≡ 0) × (span.now.to ≡ 40) }
         requires size { engine.now.memory.count ≡ self.settings.slots }
@@ -1193,72 +1193,70 @@ impl Books {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → prompts_go_on stage (eqb span.now.kind 2) asked (all_rows engine.now (picked parts.now which.now)) ≡ true
         }
-        requires goes {
-            forks.now ≡ [] → (at : _) → has at which.now ≡ true → Goes_there engine.now stage (get_or parts.now at no_part)
-        }
+        requires goes { (at : _) → has at which.now ≡ true → Goes_there engine.now stage (get_or parts.now at no_part) }
         requires half {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → half_takes stage.half asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true
         }
+        requires splits {
+            forks.now ≢ [] → Splits_there engine.now stage shown.places span.now.kind parts.now which.now forks.now
+        }
         requires pictured {
-            forks.now ≡ [] → (are_whole self.album shown.places parts.now which.now ≡ true)
+            (are_whole self.album shown.places parts.now which.now ≡ true)
                 × (fits_parts (as_shown self.pasts.rules.chunk self.album parts.now which.now) (eqb span.now.kind 2) (eqb (length which.now) 1)
                     shown.places (all_rows engine.now (picked parts.now which.now)) ≡ true)
         }
-        ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
-        ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
-        ensures slabs { (sent : _) → result ≡ Some sent → (sent.0.mapping ≡ self.mapping) × (sent.1.mapped ≡ stage.mapped) }
-        ensures pasts { (sent : _) → result ≡ Some sent → sent.0.pasts ≡ self.pasts }
-        ensures album { (sent : _) → result ≡ Some sent → sent.0.album ≡ self.album }
-        ensures knows { (sent : _) → result ≡ Some sent → Follows sent.0.settings sent.0.others engine.now }
+        ensures same { result.0.settings ≡ self.settings }
+        ensures orders { result.0.orders ≡ self.orders }
+        ensures slabs { (result.0.mapping ≡ self.mapping) × (result.1.mapped ≡ stage.mapped) }
+        ensures pasts { result.0.pasts ≡ self.pasts }
+        ensures album { result.0.album ≡ self.album }
+        ensures knows { Follows result.0.settings result.0.others engine.now }
         ensures told {
-            (sent : _) → result ≡ Some sent
-            → Told self.others sent.0.others
-                (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) sent.3
+            Told self.others result.0.others
+                (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) result.3
         }
-        ensures given { (sent : _) → result ≡ Some sent → Given sent.3 stage sent.1 shown sent.2 }
-        ensures forms { (sent : _) → result ≡ Some sent → sent.0.forms ≡ self.forms }
-        ensures masked { (sent : _) → result ≡ Some sent → sent.1.masked ≡ [] }
-        ensures sized { (sent : _) → result ≡ Some sent → Same_sizes sent.1 stage }
+        ensures given { Given result.3 stage result.1 shown result.2 }
+        ensures forms { result.0.forms ≡ self.forms }
+        ensures masked { result.1.masked ≡ [] }
+        ensures sized { Same_sizes result.1 stage }
         ensures pictures {
-            (sent : _) → result ≡ Some sent
-            → (are_whole self.album shown.places parts.now which.now ≡ true)
+            (are_whole self.album shown.places parts.now which.now ≡ true)
                 × (as_many' : Bool) × (asked : _) × (words : _)
-                × (sent.3
+                × (result.3
                   ≡ Order.Run (record { as_many = as_many'; as_shown = as_shown self.pasts.rules.chunk self.album parts.now which.now })
                     asked words)
         }
         ensures shows {
-            (sent : _) → result ≡ Some sent → forks.now ≡ []
+            forks.now ≡ []
             → run_shown (as_shown self.pasts.rules.chunk self.album parts.now which.now)
-                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) shown ≡ Some sent.2
+                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) shown ≡ Some result.2
         }
         ensures beside {
-            (sent : _) → result ≡ Some sent → forks.now ≢ []
+            forks.now ≢ []
             → run_shown (as_shown self.pasts.rules.chunk self.album parts.now which.now)
-                (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) shown ≡ Some sent.2
+                (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) shown ≡ Some result.2
         }
         ensures asks {
-            (sent : _) → result ≡ Some sent
-            → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how (own ++ alike own forks.now) words)
+            (how : _) × (own : _) × (words : _) × (result.3 ≡ Order.Run how (own ++ alike own forks.now) words)
                 × Asks engine.now self.lines span.now.kind parts.now which.now own
         }
         ensures runs {
-            (sent : _) → result ≡ Some sent → forks.now ≡ []
-            → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how own words)
+            forks.now ≡ []
+            → (how : _) × (own : _) × (words : _) × (result.3 ≡ Order.Run how own words)
                 × Asks engine.now self.lines span.now.kind parts.now which.now own
-                × (run own (work_of self.others.copies engine.now span.now (picked parts.now which.now)) stage ≡ Some sent.1)
+                × (run own (work_of self.others.copies engine.now span.now (picked parts.now which.now)) stage ≡ Some result.1)
         }
         ensures tries {
-            (sent : _) → result ≡ Some sent → forks.now ≢ []
-            → (how : _) × (own : _) × (words : _) × (sent.3 ≡ Order.Run how (own ++ alike own forks.now) words)
+            forks.now ≢ []
+            → (how : _) × (own : _) × (words : _) × (result.3 ≡ Order.Run how (own ++ alike own forks.now) words)
                 × Asks engine.now self.lines span.now.kind parts.now which.now own
                 × (run (own ++ alike own forks.now)
                     (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) stage
-                  ≡ Some sent.1)
+                  ≡ Some result.1)
         }
-        ensures lines { (sent : _) → result ≡ Some sent → sent.0.lines ≡ self.lines }
-        ensures sends { (sent : _) → result ≡ Some sent → Sendable sent.3 }
+        ensures lines { result.0.lines ≡ self.lines }
+        ensures sends { Sendable result.3 }
     {
         let mut books = self;
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);
@@ -1271,16 +1269,13 @@ impl Books {
             // So `stage` need not look. And all pictures are in place.
             (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
         } else {
-            if !books.album.are_whole(&shown, parts, which) {
-                return None;
-            }
-            // No slot has the pages of a branch, so here they are looked at one by one.
+            // The pages of a branch are its slot's own ones or free, so they have memory, too.
             ask_alike(&mut asked, forks);
             add_branches(&mut work, forks);
-            (stage.run(asked.as_slice(), &work)?, shown.run(as_shown, &work)?)
+            (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
         };
         books.others.sent(work);
-        Some((books, stage, shown, Order::Run { how: How { as_many, as_shown }, asked, work: words }))
+        (books, stage, shown, Order::Run { how: How { as_many, as_shown }, asked, work: words })
     }
 
     /// Some of these requests needed numbers that weren't any. Nobody gets anything any more from a slot that has entries in
