@@ -161,7 +161,7 @@ books-impl-Books-mapped-loop-slab-preserved it =
 -- What the mover has before its first order.
 nothing_yet : World
 nothing_yet = record {
-  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; checks = λ _. None; salts = λ _. 0; runs = λ _. [];
+  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; needs = λ _. 0; checks = λ _. None; salts = λ _. 0; runs = λ _. [];
 }
 
 small : (count : ℕ) → count ≤ 4294967295 → capped count ≡ count

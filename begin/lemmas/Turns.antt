@@ -10,9 +10,7 @@ from Rattle.begin.specs use Fits, Stopped, all_bare
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
 from Rattle.begin.specs.Runs use
-    All_sent, All_stay, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Stays,
-    Takes_runs, With_masks, all_asked, all_parts, all_ran, all_stopped, cut_once, ends_prompt, is_cut, long, one_cut,
-    one_ran, piece_of, place_after, place_cut, prompt_in, ran, ready_cut, rows-held, runs_with, shorter, texts_of, turned
+    All_sent, All_stay, Asks_well, Cut_well, Cuts_part, Cuts_rows, Not_in, Run_of, Runs_well, Sent, Settles, Shortens, Stays, Takes_runs, With_masks, all_asked, all_parts, all_ran, all_stopped, cut_once, ends_prompt, is_cut, long, needs_after, one_cut, one_ran, piece_of, place_after, place_cut, prompt_in, ran, ready_cut, rows-held, runs_with, shorter, texts_of, turned
 from Rattle.begin.types use Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
@@ -81,6 +79,64 @@ ran-here texts (first ∷ more) (top ∷ rest) world zero one row apart is is_ro
 ran-here texts (first ∷ more) (top ∷ rest) world (suc place) one row apart is is_row =
     let (_, others) = both {a = not (is_in top.slot rest)} {b = once rest} apart in
     ran-here texts more rest (one_ran texts first top world) place one row others is is_row
+
+pub or-true : (test : Bool) → test || true ≡ true
+or-true true = refl
+or-true false = refl
+
+pub in-rows : (rows : List Rows) (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → is_in row.slot rows ≡ true
+in-rows [] _ _ never = absurd (grind only never)
+in-rows (first ∷ rest) zero row found =
+    let same : first ≡ row = grind only found in subst (λ (row : Rows). is_in row.slot (first ∷ rest) ≡ true) same grind
+in-rows (first ∷ rest) (suc place) row found =
+    ap (λ test. eqb first.slot row.slot || test) (in-rows rest place row found) ∙ or-true (eqb first.slot row.slot)
+
+-- ### How long a slot has to be
+
+needs-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+    → (all_ran texts asked rows world).needs slot ≡ world.needs slot
+needs-beside _ [] _ _ _ _ = refl
+needs-beside _ (_ ∷ _) [] _ _ _ = refl
+needs-beside texts (one ∷ more) (row ∷ rest) world slot isnt =
+    let (differs, others) = or-false (eqb row.slot slot) (is_in slot rest) isnt in
+    let apart : slot ≢ row.slot = grind only differs in
+    needs-beside texts more rest (one_ran texts one row world) slot others
+      ∙ at-other row.slot slot (needs_after one row (world.needs row.slot)) world.needs apart
+
+needs-here : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (place : ℕ) (one : Asked) (row : Rows)
+    → once rows ≡ true → get_elem? asked place ≡ Some one → get_elem? rows place ≡ Some row
+    → (all_ran texts asked rows world).needs row.slot ≡ needs_after one row (world.needs row.slot)
+needs-here _ [] _ _ _ _ _ _ never _ = absurd (grind only never)
+needs-here _ (_ ∷ _) [] _ _ _ _ _ _ never = absurd (grind only never)
+needs-here texts (first ∷ more) (top ∷ rest) world zero one row apart is is_row =
+    let (alone, _) = both {a = not (is_in top.slot rest)} {b = once rest} apart in
+    let same : first ≡ one = grind only is in
+    let same_row : top ≡ row = grind only is_row in
+    subst (λ row. (all_ran texts (first ∷ more) (top ∷ rest) world).needs row.slot ≡ needs_after one row (world.needs row.slot))
+      same_row
+      (needs-beside texts more rest (one_ran texts first top world) top.slot (grind only alone)
+        ∙ at-same top.slot (needs_after first top (world.needs top.slot)) world.needs
+        ∙ ap (λ one. needs_after one top (world.needs top.slot)) same)
+needs-here texts (first ∷ more) (top ∷ rest) world (suc place) one row apart is is_row =
+    let (alone, others) = both {a = not (is_in top.slot rest)} {b = once rest} apart in
+    let apart : row.slot ≢ top.slot = λ same.
+      grind only (sym (ap (λ slot. is_in slot rest) same) ∙ in-rows rest place row is_row, alone) in
+    needs-here texts more rest (one_ran texts first top world) place one row others is is_row
+      ∙ ap (needs_after one row) (at-other top.slot row.slot (needs_after first top (world.needs top.slot)) world.needs apart)
+
+-- No more than the prompt that it reads, if it wasn't more before.
+pub needs-within : (asked : Asked) (part : Rows) (before most : ℕ) → before ≤ most → asked.prompt ≤ most
+    → needs_after asked part before ≤ most
+needs-within asked part before most few less = on (leb asked.prompt (part.from + length part.tokens)) (ltb before asked.prompt)
+  where
+    on : (ends other : Bool) → cond ends before (cond other asked.prompt before) ≤ most
+    on true _ = few
+    on false true = less
+    on false false = few
+
+cuts-needs : (cuts : List Cut) (world : World) → (shorter cuts world).needs ≡ world.needs
+cuts-needs [] _ = refl
+cuts-needs (one ∷ rest) world = cuts-needs rest (one_cut one world)
 
 ran-rest : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World)
     → ((all_ran texts asked rows world).checks ≡ world.checks) × ((all_ran texts asked rows world).salts ≡ world.salts)
@@ -464,6 +520,17 @@ turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned s
     let first = ran-rest (texts_of before) asked rows world in
     let last = cuts-rest cuts (all_ran (texts_of before) asked rows world) in
     (ap (λ checks. checks number) (last.0 ∙ first.0), ap (λ salts. salts number) (last.1 ∙ first.1));
+  needs = λ at part found job is few.
+    let (place, one, row, is_one, is_row, its) = sent.each_part at part found in
+    let here = needs-here (texts_of before) asked rows world place one row sent.apart is_one is_row in
+    let less : needs_after one row (world.needs row.slot) ≤ job.prompt =
+      needs-within one row (world.needs row.slot) job.prompt
+        (subst (λ slot. world.needs slot ≤ job.prompt) (sym its.slot) few) (its.prompt job is) in
+    subst (λ needs. needs part.slot ≤ job.prompt) (sym (cuts-needs cuts (all_ran (texts_of before) asked rows world)))
+      (subst (λ slot. (all_ran (texts_of before) asked rows world).needs slot ≤ job.prompt) its.slot (omega only (here, less)));
+  others = λ slot beside _.
+    ap (λ needs. needs slot) (cuts-needs cuts (all_ran (texts_of before) asked rows world))
+      ∙ needs-beside (texts_of before) asked rows world slot (sent.others slot beside);
 }
   where
     done : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
@@ -546,10 +613,6 @@ cuts-well (one ∷ rest) world state =
             (sym (at-other one.slot slot (place_cut one.length (world.places one.slot)) world.places differs))
             (state slot (ap (λ test. eqb one.slot slot || test) is ∙ or-true (eqb one.slot slot)))
       ]))
-  where
-    or-true : (test : Bool) → test || true ≡ true
-    or-true true = refl
-    or-true false = refl
 
 -- What the slot of each cut has after all runs is a state, as each is a part's.
 ran-states : {before : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} (world : World)
@@ -610,7 +673,7 @@ cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} 
       size = second.size; forked = second.forked; distinct = second.distinct; points = second.points; clear = second.clear;
       slots = λ slot below. let its = second.slots slot below in record {
         closed = its.closed; place = its.place; ready = its.ready;
-        opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
+        opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
       };
     }
 
@@ -640,7 +703,7 @@ pub passes-stopped : {before middle after : Engine} {parts : List Part} {alone :
     → ((slot : ℕ) → Stopped slot middle after) → Passes parts alone before middle world world'
     → Passes parts alone before after world world'
 passes-stopped {before} {middle} {after} {parts} {alone} {world} {world'} stopped passes = record {
-  rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same;
+  rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same; needs = passes.needs; others = passes.others;
   place = λ at part found some_held. place part (passes.place at part found) some_held;
   ready = λ at part found job is inside all. passes.ready at part found job is inside (whole part job all);
 }
@@ -696,7 +759,7 @@ stopped-one {pasts} {engine} {world} slot job is_job fits = record {
       slots = λ other below. let its = fits.slots other below in record {
         number = its.number; ended = its.ended;
         used = λ is_used. let of = its.used is_used in record {
-          salt = of.salt; knows = of.knows; known = of.known; kept = of.kept; check = of.check; place = of.place;
+          salt = of.salt; knows = of.knows; known = of.known; kept = of.kept; check = of.check; place = of.place; needs = of.needs;
           within = of.within;
         };
         closed = λ is_so. elim (same_or_not other slot) [

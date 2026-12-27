@@ -221,7 +221,8 @@ at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {give
                 (record {
                   used = λ is. sym used ∙ is; text = λ _. same.text; held = λ _. held; job = λ job is. sym same.job ∙ is;
                 })
-                (record { checks = (passes.same slot).0; salts = (passes.same slot).1; runs = runs; places = places })
+                (record { checks = (passes.same slot).0; salts = (passes.same slot).1; runs = runs; places = places;
+                  needs = passes.others slot beside (taken-if slot before is); })
                 (λ is. opens ∙ was.closed (sym kept ∙ is)) (ended slot)
           | inr isnt ↦ record {
               number = subst (Numbered (past_at slot old).kept) (sym (passes.same slot).0) was.number;
@@ -241,7 +242,7 @@ at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {give
           middle = middle; took = passed.took at part found; stopped = stops.those part.slot;
           place = passes.place at part found;
           piece = piece; runs = runs; was_piece = is_piece;
-          closed = passes.closed at part found; ready = passes.ready at part found;
+          closed = passes.closed at part found; ready = passes.ready at part found; needs = passes.needs at part found;
           salts = (passes.same part.slot).1; checks = (passes.same part.slot).0;
           ended = ended part.slot;
         });

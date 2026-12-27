@@ -137,7 +137,7 @@ pub closed-now : {pasts : Pasts} {before after : Engine} {world : World} → Fit
     → Closed after world world
 closed-now fits empties = record {
   closed = λ slot below is. (fits.slots slot (omega only (below, empties.lets_go.count))).closed (empties.kept slot is);
-  same = λ _. (refl, refl, refl, refl);
+  same = λ _. (refl, refl, refl, refl); needs = λ _. refl;
 }
 
 -- `evict` answers whether the slot was parked.
@@ -393,6 +393,11 @@ cut-rest : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
 cut-rest _ None _ _ = (refl, refl, refl)
 cut-rest _ (Some _) _ _ = (refl, refl, refl)
 
+cut-needs : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
+    → (cut_to slot stopped world).needs other ≡ world.needs other
+cut-needs _ None _ _ = refl
+cut-needs _ (Some _) _ _ = refl
+
 pub ended-matches : {stage : Stage} {pasts pasts' : Pasts} {before middle after : Loop} {slot : ℕ} {job : Job}
     {stopped : Option ℕ} {later : List Order} → job_of slot before.engine ≡ Some job → slot < before.engine.memory.count
     → Gone slot before middle
@@ -448,6 +453,7 @@ ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {s
       ];
       same = λ other. let (checks, salts, runs) = cut-rest slot stopped world other in
         (cut-places slot stopped world keeps other, checks, salts, runs);
+      needs = λ other. cut-needs slot stopped world other;
     }
 
     begun_still : (other : ℕ) → other ≢ slot → is_begun other after.begun ≡ false → is_begun other before.begun ≡ false

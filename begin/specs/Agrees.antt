@@ -36,6 +36,7 @@ pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
   -- A chunk that has stopped has given no rows yet.
   pub stopped : is_half stage.half slot ≡ true
       → ((known_of stage slot).unsure ≡ false) × ((known_of stage slot).rows ≡ 0)
+  pub needs : (known_of stage slot).whole ≤ world.needs slot
   -- Entries of another text are only kept behind some of the slot's own tokens.
   pub kept : Has_some (known_of stage slot)
 

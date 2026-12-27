@@ -10,9 +10,9 @@ from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Lemmas.Runs use
     May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, may-run, no-rows,
     nothing-more, one-agrees, plain, taken
-from Rattle.begin.specs.Lemmas.Turns use cut-agrees, long-take, or-false, runs-beside, runs-here, turn-passes
+from Rattle.begin.specs.Lemmas.Turns use cut-agrees, in-rows, long-take, or-false, or-true, runs-beside, runs-here, turn-passes
 from Rattle.begin.specs.Agrees use Agrees, Distinct, Has_some, Same_place, Same_point
-from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, resets
+from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, needs_none, resets
 from Rattle.begin.specs.Runs use
     All_idle, All_sent, Just_ran, Sent, Settles, Shortens, Stays, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of, prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -41,10 +41,6 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev among : List ℕ → ℕ → Bool
 among slots slot = is_among slot slots
-
-or-true : (test : Bool) → test || true ≡ true
-or-true true = refl
-or-true false = refl
 
 -- Only slots in `gone` are different.
 record Keeps (gone : ℕ → Bool) (before after : Stage) : Type 0 where
@@ -100,6 +96,7 @@ agrees-alike {world} {stage} {other} agrees keeps unforked = record {
       stopped = λ halved.
         subst (λ (known : Known). (known.unsure ≡ false) × (known.rows ≡ 0)) is
           (its.stopped (subst (λ half. is_half half slot ≡ true) (sym half) halved));
+      needs = subst (λ (known : Known). known.whole ≤ world.needs slot) is its.needs;
       kept = subst Has_some is its.kept;
     };
 }
@@ -334,13 +331,6 @@ branches-count own parts (one ∷ rest) slot count runs is =
       | inr later ↦ branches-count own parts rest slot count others
           (sym (ap (λ test. cond test (some one.length) (length_of slot rest)) later) ∙ is)
     ]
-
-in-rows : (rows : List Rows) (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → is_in row.slot rows ≡ true
-in-rows [] _ _ never = absurd (grind only never)
-in-rows (first ∷ rest) zero row found =
-    let same : first ≡ row = grind only found in subst (λ (row : Rows). is_in row.slot (first ∷ rest) ≡ true) same grind
-in-rows (first ∷ rest) (suc place) row found =
-    ap (λ test. eqb first.slot row.slot || test) (in-rows rest place row found) ∙ or-true (eqb first.slot row.slot)
 
 rows-here : (rows : List Rows) (place : ℕ) (row : Rows) → once rows ≡ true → get_elem? rows place ≡ Some row
     → rows_at row.slot rows ≡ rows_in 0 [ row ]
@@ -850,6 +840,9 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
       let now_long : now.length ≡ length tokens = omega only (its_long, its_count, few, count) in
       let now_whole : now.whole ≡ was.whole = ap (λ (known : Known). known.whole) has.own_is in
       let from_is : own.from ≡ was.length = has.takes.goes_on in
+      let still_needs : was.whole ≤ emptied.needs own.slot =
+        subst (λ (known : Known). known.whole ≤ emptied.needs own.slot) (empty_beside own.slot own_free_now)
+          (empty_agrees.slots own.slot (omega only (has.takes.small, agrees.size))).needs in
       let all_there : now.whole ≤ now.length = omega only (now_whole, has.whole, from_is, later, count, now_long) in
       let size_same : length last.slots ≡ length stage.slots = has.size in
       let forgot : Forgot now (put own.slot now (unforked_now last)) = record {
@@ -867,12 +860,12 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
           (record {
             places = λ other differs. at-other own.slot other (Place.Has tokens) emptied.places differs;
             opens = λ other differs. at-other own.slot other false emptied.opens differs;
-            ready = λ other differs. at-other own.slot other true emptied.ready differs;
+            ready = λ other differs. at-other own.slot other true emptied.ready differs; needs = λ _ _. refl;
             checks = refl;
           })
           (at-same own.slot false emptied.opens) refl
           (subst (λ place. Same_place place now) (sym (at-same own.slot (Place.Has tokens) emptied.places)) now_long)
-          (λ _. (grind only all_there, refl)) (λ _. omega only (now_long, count, some_kept)))
+          (λ _. (grind only all_there, refl)) (omega only (now_whole, still_needs)) (λ _. omega only (now_long, count, some_kept)))
 
 -- ## The whole turn
 
@@ -898,6 +891,12 @@ taken-not-idle {branches = branches} slot idle is_taken = elim (which (among (sl
       | inr isnt ↦ isnt
     ]
 
+needs-gone : (slots : List ℕ) (needs : ℕ → ℕ) (slot : ℕ) → among slots slot ≡ false → needs_none slots needs slot ≡ needs slot
+needs-gone [] _ _ _ = refl
+needs-gone (one ∷ rest) needs slot isnt =
+    let (differs, others) = or-false (eqb one slot) (among rest slot) isnt in
+    needs-gone rest (at one 0 needs) slot others ∙ at-other one slot 0 needs (grind only differs)
+
 -- The branches' slots were nobody's, so it doesn't matter that they are empty now.
 passes-beside : {parts : List Part} {alone : List Bool} {before after : Engine} {branches : List Branch} {world world' : World}
     → Passes parts alone before after (does (Order.Reset (slots_in branches)) world) world' → All_idle before branches
@@ -910,6 +909,12 @@ passes-beside {alone = alone} {before = before} {branches = branches} {world = w
     (places ∙ resets-beside (slots_in branches) world.places slot isnt, runs,
       opens ∙ closes-beside (slots_in branches) world.opens slot isnt);
   place = passes.place; closed = passes.closed; ready = passes.ready; same = passes.same;
+  needs = λ at part found job is few.
+    passes.needs at part found job is
+      (omega only (needs-gone (slots_in branches) world.needs part.slot (beside at part found), few));
+  others = λ slot not_in is_taken.
+    passes.others slot not_in is_taken
+      ∙ needs-gone (slots_in branches) world.needs slot (taken-not-idle {engine = before} {branches = branches} slot idle is_taken);
   ran = λ at part found.
     let (piece, runs, is) = passes.ran at part found in
     (piece, runs, λ job is_job.
@@ -926,7 +931,7 @@ runs-too _ agrees = record {
   size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
   slots = λ slot below. let its = agrees.slots slot below in record {
     closed = its.closed; place = its.place; ready = its.ready; opened = its.opened; drafts = its.drafts;
-    stopped = its.stopped; kept = its.kept;
+    stopped = its.stopped; needs = its.needs; kept = its.kept;
   };
 }
 
@@ -937,6 +942,10 @@ Place_so after world part = 0 < held_by part.slot after
 abbrev Ready_so : (before after : Engine) → World → Part → Type 0
 Ready_so before after world part = (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt
     → job.prompt ≤ held_by part.slot after → world.ready part.slot ≡ true
+
+abbrev Needs_so : (before : Engine) → (world world' : World) → Part → Type 0
+Needs_so before world world' part = (job : _) → job_of part.slot before ≡ Some job → world.needs part.slot ≤ job.prompt
+    → world'.needs part.slot ≤ job.prompt
 
 -- `Passes` doesn't say anything of drafts.
 as-branch : {part : Part} {alone : List Bool} {before after : Engine} {world world' : World} (chosen : Option Branch_ran)
@@ -949,6 +958,9 @@ as-branch {part} {alone} {before} {after} {world} {world'} chosen passes = recor
   closed = λ at one found. subst (λ (part : Part). world'.opens part.slot ≡ false) (only-part its at one found) (passes.closed 0 part refl);
   ready = λ at one found. subst (Ready_so before after world') (only-part its at one found) (passes.ready 0 part refl);
   same = passes.same;
+  needs = λ at one found. subst (Needs_so before world world') (only-part its at one found) (passes.needs 0 part refl);
+  others = λ slot beside. passes.others slot (λ at one found same.
+      beside 0 its refl (same ∙ sym (ap (λ (part : Part). part.slot) (only-part part at one found))));
 }
   where
     its : Part
@@ -1075,4 +1087,7 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
         ready = λ at one found _ _ _ _.
           subst (λ (part : Part). world'.ready part.slot ≡ true) (only-part part at one found) readies;
         same = λ _. (refl, refl);
+        needs = λ at one found job is few. omega only (needs-gone (slots_in branches) world.needs one.slot (part_beside at one found), few);
+        others = λ slot beside is_taken.
+          needs-gone (slots_in branches) world.needs slot (taken-not-idle {engine = before} {branches = branches} slot idle is_taken);
       }, runs-too {world = taken_over own.slot stays without_them} {stage = joined} runs now)

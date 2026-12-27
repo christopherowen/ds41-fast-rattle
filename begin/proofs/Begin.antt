@@ -224,16 +224,16 @@ beside-no-more {rules} {slot} {past} {before} {after} fits stays =
 pub admitted-other : {slot salt other : ℕ} (start : Start) (world : World) → other ≢ slot
     → Same_world other world (admitted start slot salt world)
 admitted-other {slot} {salt} {other} Start.Cold world differs = record {
-  checks = refl; places = refl;
+  checks = refl; places = refl; needs = refl;
   salts = at-other slot other salt world.salts differs; runs = at-other slot other [] world.runs differs;
 }
 admitted-other {slot} {salt} {other} (Start.Child donor _ _) world differs = record {
-  checks = refl; places = refl;
+  checks = refl; places = refl; needs = refl;
   salts = at-other slot other salt world.salts differs; runs =
       at-other slot other (world.runs donor) world.runs differs;
 }
 admitted-other {slot} {salt} {other} (Start.Adopt _ _) world differs =
-    record { checks = refl; places = refl; salts = at-other slot other salt world.salts differs; runs = refl }
+    record { checks = refl; places = refl; needs = refl; salts = at-other slot other salt world.salts differs; runs = refl }
 
 pub admitted-opens : {slot salt : ℕ} (start : Start) (world : World)
     → (admitted start slot salt world).opens ≡ world.opens
@@ -262,6 +262,7 @@ reset : (slot : ℕ) (world : World) → Only_here slot world (after [ Order.Res
 reset slot world = record {
   same = λ other differs. record {
     checks = refl; salts = refl; runs = refl; places = at-other slot other (Place.Has []) world.places differs;
+    needs = at-other slot other 0 world.needs differs;
   };
   opens = λ other differs. at-other slot other false world.opens differs;
   ready = λ other differs. at-other slot other false world.ready differs;
@@ -279,6 +280,7 @@ mod _ (slot tokens donor : ℕ) (world : World) where
         at-other slot other (restored (world.checks donor) ((at slot (Place.Has []) world.places) slot))
             (at slot (Place.Has []) world.places) differs
           ∙ at-other slot other (Place.Has []) world.places differs;
+      needs = at-other slot other 0 (at slot 0 world.needs) differs ∙ at-other slot other 0 world.needs differs;
     };
     opens = λ other differs. at-other slot other false world.opens differs;
     ready = λ other differs. at-other slot other true (at slot false world.ready) differs
@@ -292,7 +294,7 @@ mod _ (slot tokens donor : ℕ) (world : World) where
       let same = so_far.same other differs in
       record {
         checks = at-other slot other (check_of (both_done.places slot) (both_done.salts slot)) both_done.checks differs;
-        salts = refl; runs = refl; places = same.places;
+        salts = refl; runs = refl; places = same.places; needs = same.needs;
       };
     opens = so_far.opens; ready = so_far.ready;
   }
@@ -310,6 +312,7 @@ first-here {slot} {text} (Some (Way.Replay _ from_ kept _)) world = record {
       at-other slot other (told_of (again slot) (take 3 (drop (from_ - 3) text))) again differs
         ∙ at-other slot other (Place.Again from_ kept []) emptied differs
         ∙ at-other slot other (Place.Has []) world.places differs;
+    needs = at-other slot other 0 (at slot 0 world.needs) differs ∙ at-other slot other 0 world.needs differs;
   };
   opens = λ other differs. at-other slot other false world.opens differs;
   ready = λ other differs. at-other slot other false (at slot false world.ready) differs
@@ -321,6 +324,7 @@ first-here {slot} (Some (Way.Adopt _ _ _ _)) world = record {
   same = λ other differs. record {
     checks = refl; salts = refl; runs = refl;
     places = at-other slot other (restored (world.checks slot) (world.places slot)) world.places differs;
+    needs = at-other slot other 0 world.needs differs;
   };
   opens = λ _ _. refl;
   ready = λ other differs. at-other slot other true world.ready differs;
@@ -409,6 +413,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
             (refl, sym (take-none (text_of slot engine)) ∙ ap (λ n. take n (text_of slot engine)) (sym empty)),
           reads-more (held_by slot engine) prompt (omega only (empty, some)),
           inl refl);
+      needs = λ job _. omega only (at-same slot 0 world.needs);
       within = λ again. absurd (omega only again);
     };
     closed = λ _. at-same slot false world.opens;
@@ -420,13 +425,13 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
       → held_by slot engine ≡ kept → world.salts slot ≡ salt → world.checks slot ≡ None
       → Knows rules known (world.runs slot) → world.places slot ≡ Place.Again from_ kept told → world.opens slot ≡ false
       → told ≡ take 3 (drop (from_ - 3) (text_of slot engine)) → 128 ≤ from_ → from_ < kept → 0 < first
-      → kept + first ≤ prompt → kept + first ≤ from_ + rules.chunk
+      → kept + first ≤ prompt → kept + first ≤ from_ + rules.chunk → world.needs slot ≡ 0
       → Reuses kept prompt (record { start = from_; kept = kept; first = kept + first - from_ })
       → Fits_slot rules slot (record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         }) engine world
   replay-fits from_ kept first known told world held same_salt none knows is_there closed is_told far inside some
-      fits short exact =
+      fits short none_out exact =
       let past : Past = record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         } in
@@ -447,6 +452,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
                     exact),
               reads-more (held_by slot engine) prompt (omega only (held, some, fits)),
               inr (omega only (held, some), fits));
+          needs = λ _ _. omega only none_out;
           within = λ _. short;
         };
         closed = λ _. closed;
@@ -460,10 +466,10 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
       → Numbered kept (world.checks slot) → kept ≤ tokens
       → ((check : Check) → world.checks slot ≡ Some check
         → (check.tokens ≡ take kept (text_of slot engine)) × (check.salt ≡ salt))
-      → tokens ≤ prompt → first ≤ prompt - tokens
+      → tokens ≤ prompt → first ≤ prompt - tokens → world.needs slot ≡ 0
       → Fits_slot rules slot (goes_on_from (cold_past prompt salt false) tokens first as_full known kept) engine world
   goes-on-fits tokens first known kept as_full those world held same_salt knows is_there are closed number few check
-      inside ends =
+      inside ends none_out =
       let past = goes_on_from (cold_past prompt salt false) tokens first as_full known kept in
       let until : (cond (eqb first 0) 0 (tokens + first) ≡ 0)
             ⊎ ((held_by slot engine < cond (eqb first 0) 0 (tokens + first))
@@ -489,6 +495,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
                 (refl, are ∙ ap (λ n. take n (text_of slot engine)) (sym held)),
               ap (λ n. cond (ltb n prompt) prompt 0) (sym held),
               until);
+          needs = λ _ _. omega only none_out;
           within = λ again. absurd (omega only again);
         };
         closed = λ _. closed;

@@ -38,6 +38,9 @@ pub record World : Type 0 where
   -- Whether a slot has the state after a whole prompt, or after a token that the model wrote. After an earlier chunk of a
   -- prompt it hasn't: rows are missing that only the rest of the prompt needs, and there is nothing to choose a token from.
   pub ready : ℕ → Bool
+  -- How long a slot has to be before it has all rows that its next token needs. An earlier chunk of a prompt leaves some out,
+  -- and only the rest of that prompt brings them.
+  pub needs : ℕ → ℕ
   -- The checkpoints by their numbers.
   pub checks : ℕ → Option Check
   -- For which salt a slot's pages are.
@@ -74,6 +77,10 @@ abbrev pub closes : List ℕ → (ℕ → Bool) → ℕ → Bool
 closes [] opens = opens
 closes (slot ∷ rest) opens = closes rest (at slot false opens)
 
+abbrev pub needs_none : List ℕ → (ℕ → ℕ) → ℕ → ℕ
+needs_none [] needs = needs
+needs_none (slot ∷ rest) needs = needs_none rest (at slot 0 needs)
+
 abbrev pub does : Order → World → World
 does (Order.Keep slot _ number) world =
     record world { checks = at number (check_of (world.places slot) (world.salts slot)) world.checks; }
@@ -81,14 +88,17 @@ does (Order.Restore slot _ number) world =
     record world {
       places = at slot (restored (world.checks number) (world.places slot)) world.places;
       ready = at slot true world.ready;
+      needs = at slot 0 world.needs;
     }
 does (Order.Forget numbers) world = record world { checks = forgets numbers world.checks; }
 does (Order.Reset slots) world =
     record world {
       places = resets slots world.places; opens = closes slots world.opens; ready = closes slots world.ready;
+      needs = needs_none slots world.needs;
     }
 does (Order.Replay slot from_ kept) world =
-    record world { places = at slot (Again from_ kept []) world.places; ready = at slot false world.ready; }
+    record world { places = at slot (Again from_ kept []) world.places; ready = at slot false world.ready;
+      needs = at slot 0 world.needs; }
 does (Order.Ahead slot _ tokens) world =
     record world { places = at slot (told_of (world.places slot) tokens) world.places; }
 does _ world = world
@@ -205,3 +215,8 @@ pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine
       → (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after
       → world'.ready part.slot ≡ true
   pub same : (number : ℕ) → (world'.checks number ≡ world.checks number) × (world'.salts number ≡ world.salts number)
+  -- Rows are left out only of a prompt that goes on.
+  pub needs : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → (job : _) → job_of part.slot before ≡ Some job
+      → world.needs part.slot ≤ job.prompt → world'.needs part.slot ≤ job.prompt
+  pub others : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot) → Is_taken slot before
+      → world'.needs slot ≡ world.needs slot

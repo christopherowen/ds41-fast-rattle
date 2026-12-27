@@ -29,12 +29,13 @@ pub record Same_world (slot : ℕ) (world world' : World) : Type 0 where
   pub salts : world'.salts slot ≡ world.salts slot
   pub runs : world'.runs slot ≡ world.runs slot
   pub places : world'.places slot ≡ world.places slot
+  pub needs : world'.needs slot ≡ world.needs slot
 
 pub still : {slot : ℕ} {engine : Engine} → No_more slot engine engine
 still = record { used = λ is. is; text = λ _. refl; held = λ _. refl; job = λ _ is. is }
 
 pub same-world : {slot : ℕ} {world : World} → Same_world slot world world
-same-world = record { checks = refl; salts = refl; runs = refl; places = refl }
+same-world = record { checks = refl; salts = refl; runs = refl; places = refl; needs = refl }
 
 pub fits-kept : {rules : Rules} {slot : ℕ} {past : Past} {before after : Engine} {world world' : World}
     → Fits_slot rules slot past before world → No_more slot before after → Same_world slot world world'
@@ -62,6 +63,7 @@ fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same
             (subst (Placed past (held_by slot before) job.prompt (text_of slot before)) (sym same.places) placed)),
           subst (λ n. past.reads ≡ cond (ltb n job.prompt) job.prompt 0) (sym held) reads,
           subst (λ n. (past.until ≡ 0) ⊎ ((n < past.until) × (past.until ≤ job.prompt))) (sym held) until);
+      needs = λ job is_job. omega only (same.needs, old.needs job (less.job job is_job));
       within = old.within;
     };
   closed = closed;

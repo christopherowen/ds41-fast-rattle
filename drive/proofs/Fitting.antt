@@ -35,7 +35,7 @@ pub still-closed : {before after : Engine} {world world' : World} → Empties be
     → Closed after world world'
 still-closed gone closed = record {
   closed = λ slot below is. closed.closed slot (omega only (below, gone.lets_go.count)) (gone.kept slot is);
-  same = closed.same;
+  same = closed.same; needs = closed.needs;
 }
 
 forget-places : (numbers : List ℕ) (world : World) (slot : ℕ) → (after (forget numbers) world).places slot ≡ world.places slot

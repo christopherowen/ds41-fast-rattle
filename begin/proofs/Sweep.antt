@@ -158,7 +158,7 @@ one-swept {rules} {slots} {now} {engine} {new} {world} numbers swept slot below 
               its (still {slot = slot} {engine = engine})
               (record {
                 checks = check-stays slots engine new world numbers slot keeps; salts = refl; runs =
-                    refl; places = refl;
+                    refl; places = refl; needs = refl;
               })
               its.closed its.ended)
       | inr unused ↦
@@ -214,7 +214,7 @@ fits-left {pasts} {before} {after} {world} {world'} fits goes closed ended = rec
         job = λ job is. (goes.slots slot (runs slot job is)).3 job is;
       })
       (let (places, checks, salts, runs) = closed.same slot in
-        record { checks = checks; salts = salts; runs = runs; places = places })
+        record { checks = checks; salts = salts; runs = runs; places = places; needs = closed.needs slot })
       (closed.closed slot below) (ended slot below);
   others = λ number later. (closed.same number).1 ∙ fits.others number (omega only (later, goes.count));
 }

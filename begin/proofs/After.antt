@@ -232,6 +232,8 @@ pub record Ready (rules : Rules) (before engine : Engine) (first : World) (alone
   pub closed : world.opens part.slot ≡ false
   pub ready : (job : Job) → job_of part.slot before ≡ Some job → part.from < job.prompt
       → job.prompt ≤ held_by part.slot engine → world.ready part.slot ≡ true
+  pub needs : (job : Job) → job_of part.slot before ≡ Some job → first.needs part.slot ≤ job.prompt
+      → world.needs part.slot ≤ job.prompt
   pub salts : world.salts part.slot ≡ first.salts part.slot
   pub checks : world.checks part.slot ≡ first.checks part.slot
   pub ended : is_kept part.slot engine ≡ true → job_of part.slot engine ≡ None
@@ -254,6 +256,7 @@ ready-on {rules} {before} {engine} {first} {part} ready alone_is past_is same op
         (ready.was_piece job is);
   closed = opens ∙ ready.closed;
   ready = λ job is inside all. readies ∙ ready.ready job is inside all;
+  needs = λ job is was. omega only (same.needs, ready.needs job is was);
   salts = same.salts ∙ ready.salts;
   checks = same.checks ∙ ready.checks;
   ended = ready.ended;
@@ -278,7 +281,7 @@ starts-there past held _ _ (Place.Again start _ _) placed =
 
 nothing-here : {slot : ℕ} {world : World} → Only_here slot world world
 nothing-here = record {
-  same = λ _ _. record { checks = refl; salts = refl; runs = refl; places = refl }; opens = λ _ _. refl;
+  same = λ _ _. record { checks = refl; salts = refl; runs = refl; places = refl; needs = refl }; opens = λ _ _. refl;
   ready = λ _ _. refl;
 }
 
@@ -386,6 +389,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
       pub runs : world'.runs slot ≡ world.runs slot
       pub opens : world'.opens slot ≡ world.opens slot
       pub readies : world'.ready slot ≡ world.ready slot
+      pub needs : world'.needs slot ≡ world.needs slot
 
     live : (past' : Past) (world' : World) → Else world' → past'.salt ≡ past.salt
         → Knows rules past'.known (world.runs slot) → past'.known ≤ held → past'.kept ≤ held
@@ -408,6 +412,9 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
               × ((past'.until ≡ 0) ⊎ ((held < past'.until) × (past'.until ≤ job.prompt)))) (same_job job is)
             ( subst (Placed past' held one.prompt text) (sym (else_.places ∙ ready.place some)) (again, refl)
             , reads, until );
+        needs = λ job is.
+          subst (λ job. world'.needs slot ≤ job.prompt) (same_job job is)
+            (omega only (else_.needs, ready.needs one ready.took.is_job (its.needs one ready.took.is_job)));
         within = λ runs. absurd (omega only (runs, again));
       };
       closed = λ _. else_.opens ∙ ready.closed;
@@ -423,7 +430,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
             (omega only (its.kept, from_, ready.is_part.fits))), salt)
 
     nothing : Else world
-    nothing = record { places = refl; salts = refl; runs = refl; opens = refl; readies = refl }
+    nothing = record { places = refl; salts = refl; runs = refl; opens = refl; readies = refl; needs = refl }
 
     piece_from : ready.piece.from ≡ part.from
     piece_from = (ready.was_piece one ready.took.is_job).0
@@ -576,11 +583,11 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
             subst (λ numbers. Freed (forget numbers)) (sym (ap (λ test. cond test [] [ slot ]) some)) (record {
               obeys = ((omega, ((λ none. not-none (sym there ∙ none)), _)), _);
               none = at-same slot None world.checks;
-              else_ = record { places = refl; salts = refl; runs = refl; opens = refl; readies = refl };
+              else_ = record { places = refl; salts = refl; runs = refl; opens = refl; readies = refl; needs = refl };
               here = record {
                 same = λ other differs.
                   record { checks = at-other slot other None world.checks differs; salts = refl; runs = refl;
-                      places = refl };
+                      places = refl; needs = refl };
                 opens = λ _ _. refl; ready = λ _ _. refl;
               };
             })
@@ -628,7 +635,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
                       (live (later held) last
                         (record {
                           places = freed.else_.places; salts = freed.else_.salts; runs = freed.else_.runs;
-                          opens = freed.else_.opens; readies = freed.else_.readies;
+                          opens = freed.else_.opens; readies = freed.else_.readies; needs = freed.else_.needs;
                         })
                         refl knows_now.0 knows_now.1 omega (subst (Numbered held) (sym is_made) (some, count))
                         (λ it there.
@@ -640,7 +647,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
                       let same = freed.here.same other differs in
                       record {
                         checks = at-other slot other _ middle.checks differs ∙ same.checks;
-                        salts = same.salts; runs = same.runs; places = same.places;
+                        salts = same.salts; runs = same.runs; places = same.places; needs = same.needs;
                       };
                     opens = freed.here.opens; ready = freed.here.ready;
                   }) )

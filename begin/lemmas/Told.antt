@@ -85,7 +85,7 @@ beside-agrees mapped drafted routed agrees = record {
   slots = λ slot below. let its = agrees.slots slot below in
     record {
       closed = its.closed; place = its.place; ready = its.ready;
-      opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
+      opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
     };
 }
 
@@ -159,7 +159,7 @@ gets-agrees Start.Cold slot salt agrees = record {
   slots = λ slot below. let its = agrees.slots slot below in
     record {
       closed = its.closed; place = its.place; ready = its.ready;
-      opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
+      opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
     };
 }
 gets-agrees (Start.Child _ _ _) slot salt agrees = record {
@@ -167,7 +167,7 @@ gets-agrees (Start.Child _ _ _) slot salt agrees = record {
   slots = λ slot below. let its = agrees.slots slot below in
     record {
       closed = its.closed; place = its.place; ready = its.ready;
-      opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
+      opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
     };
 }
 gets-agrees (Start.Adopt _ _) slot salt agrees = record {
@@ -175,7 +175,7 @@ gets-agrees (Start.Adopt _ _) slot salt agrees = record {
   slots = λ slot below. let its = agrees.slots slot below in
     record {
       closed = its.closed; place = its.place; ready = its.ready;
-      opened = its.opened; drafts = its.drafts; stopped = its.stopped; kept = its.kept;
+      opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
     };
 }
 

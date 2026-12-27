@@ -11,7 +11,7 @@ from Rattle.resume.types use Piece
 from Rattle.serve.specs use Took, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.types use Rows, Work
-from Rattle.stage.specs use give, is_in, once, rows_of, run, used
+from Rattle.stage.specs use give, is_in, larger, once, rows_of, run, used
 from Rattle.stage.types use Known, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -33,12 +33,18 @@ place_after text part = Place.Has (take part.from text ++ (part.tokens ++ part.d
 abbrev pub ends_prompt : Asked → Rows → Bool
 ends_prompt asked part = eqb (length part.drafts) 0 && leb asked.prompt (part.from + length part.tokens)
 
+-- If the prompt goes on after these rows, some may be left out that only its end brings.
+abbrev pub needs_after : Asked → Rows → ℕ → ℕ
+needs_after asked part before =
+    cond (leb asked.prompt (part.from + length part.tokens)) before (larger before asked.prompt)
+
 -- `texts` has the tokens of each slot.
 abbrev pub one_ran : (texts : ℕ → List ℕ) → Asked → Rows → World → World
 one_ran texts asked part world = record world {
   places = at part.slot (place_after (texts part.slot) part) world.places;
   opens = at part.slot (ltb 0 (length part.drafts)) world.opens;
   ready = at part.slot (ends_prompt asked part) world.ready;
+  needs = at part.slot (needs_after asked part (world.needs part.slot)) world.needs;
 }
 
 abbrev pub all_ran : (texts : ℕ → List ℕ) → List Asked → List Rows → World → World

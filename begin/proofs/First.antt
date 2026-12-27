@@ -20,7 +20,7 @@ from Rattle.begin.specs use
     cold_past, first_orders, forget, goes_on_from, has_job, hold_for, is_kept, is_slot, is_used, left_over, lender,
     new_slot,
     nobody, past_at, stays, way_at
-from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, check_of, restored, told_of
+from Rattle.begin.specs.Mover use Check, Obeys, Place, World, admitted, after, at, check_of, restored, told_of
 from Rattle.begin.types use Begun, Past, Pasts, Way
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Order
@@ -206,7 +206,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
         (its.gets.2 3 omega) salts knows has check.tokens closed
         (subst (Numbered 0) (sym (none-left share_way refl)) refl) omega
         (λ it there. absurd (not-none (sym there ∙ none-left share_way refl)))
-        at_checkpoint.2 (ends-inside at_checkpoint.5))
+        at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs)))
     share false =
         let own = check_of (share_restored.places got.slot) (share_restored.salts got.slot) in
         let made : Check = record { tokens = check.it.tokens; salt = salt } in
@@ -226,7 +226,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
             (λ it there.
               let same : made ≡ it = same-some (sym is_made ∙ there) in
               (ap (λ it. it.tokens) (sym same) ∙ check.tokens, ap (λ it. it.salt) (sym same)))
-            at_checkpoint.2 (ends-inside at_checkpoint.5) )
+            at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs)) )
 
   mod _ (donor tokens first : ℕ) (as_full : Bool)
       (is : way_at ways got.choice ≡ Some (Way.Adopt donor tokens first as_full))
@@ -290,7 +290,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
               (ap (λ it. it.tokens) (sym same) ∙ check'.tokens
                   ∙ ap (λ n. take n (text_of got.slot engine)) (sym at_checkpoint'.4),
                 ap (λ it. it.salt) (sym same) ∙ check'.same_salt))
-            at_checkpoint'.2 (ends-inside at_checkpoint'.5) )
+            at_checkpoint'.2 (ends-inside at_checkpoint'.5) (at-same got.slot 0 adopt_from.needs) )
 
   first-fits : (way : Option Way) → way_at ways got.choice ≡ way
       → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one) → First_fits way
@@ -326,7 +326,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
           (at-same got.slot (told_of ((after
               [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places got.slot) told)
               (after [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places
-            ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in bound exact )
+            ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in bound
+          (at-same got.slot 0 (at got.slot 0 start.needs)) exact )
   first-fits (Some (Way.Share donor tokens first as_full)) is sound =
       share donor tokens first as_full is (sound (Way.Share donor tokens first as_full) refl)
         (ltb tokens job.prompt || ltb tokens 512)
