@@ -215,6 +215,7 @@ dspark_unpack_meta_slab_kernel launched 1
 end_kernel launched 1
 flash_attn_noncausal_d64_kernel vision
 flash_attn_noncausal_d64_sharded_kernel vision
+front_kernel launched 1
 g16_build_kernel launched 1
 g16_build_packed12_kernel unused
 g16_exact_kernel launched 4
@@ -710,7 +711,9 @@ rt_verify_clamp_dead_rows_kernel unused
 rt_vision_inject_mhc_kernel launched 1
 sb_swizzle_sfa_kernel launched 1
 sb_swizzle_sfb_blk32_kernel launched 1
+score_kernel launched 5
 score_rows launched 1
+select_kernel launched 1
 select_tiles launched 1
 stamp_kernel launched 1
 swiglu_bf16_kernel vision

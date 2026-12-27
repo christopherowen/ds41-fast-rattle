@@ -179,28 +179,33 @@ pub mod kernels {
 
     /// `rt_lm_head_local_argmax_kernel` (16_lm_head.cuh:8), both with and without the grammar's mask: each row's best
     /// token on this rank, by its logit or, with a temperature, by its logit with Gumbel noise. An empty slice
-    /// stands for a null pointer.
+    /// stands for a null pointer. A row of `hidden`, the head's input, that has only zeros is a fault, as is one with a
+    /// logit that is no number.
     ///
     /// Few tokens need the noise in f64. Fast logarithms bound each token's score, and one whose upper bound is below
     /// the greatest lower bound so far can't win. The lanes share that bound through an atomic, so which tokens are
     /// skipped depends on their timing, but the best token doesn't: each bound that a lane may read holds for the row.
-    /// The C++ reads it without an atomic. For a row with a NaN or an infinity, whose score says so, the C++ and this
-    /// kernel may give different tokens, since each lane gives the best of those that it did not skip.
+    /// The C++ reads it without an atomic. For a row with a fault, whose score says so, the C++ and this kernel may
+    /// give different tokens, since each lane gives the best of those that it did not skip.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        logits.len() == ids.len() * width, scores.len() == ids.len(), ids.len() <= grid.x,
+        logits.len() == ids.len() * width, hidden.len() == 5120 * ids.len(), scores.len() == ids.len(),
+        ids.len() <= grid.x,
     ))]
     #[verify(
-        no_oob_idx(logits, seeds, positions, temperatures, limited, allowed, scores, ids, reported, BOUND, HEAT, BEST, TOKENS),
-        no_data_race(BOUND, HEAT, BEST, TOKENS), disjoint_writes(scores, ids), uniform_barriers,
+        no_oob_idx(logits, hidden, seeds, positions, temperatures, limited, allowed, scores, ids, reported),
+        no_oob_idx(BOUND, HEAT, SEEN, BEST, TOKENS), no_data_race(BOUND, HEAT, SEEN, BEST, TOKENS),
+        disjoint_writes(scores, ids), uniform_barriers,
     )]
     pub fn choose_tokens(
-        logits: &[f32], seeds: &[u64], positions: &[u64], temperatures: &[f32], limited: &[u8], allowed: &[u32],
-        scores: &mut [f64], ids: &mut [u32], reported: &[SystemAtomicU32], width: u32, first: u32, words: u32,
+        logits: &[f32], hidden: &[u16], seeds: &[u64], positions: &[u64], temperatures: &[f32], limited: &[u8],
+        allowed: &[u32], scores: &mut [f64], ids: &mut [u32], reported: &[SystemAtomicU32], width: u32, first: u32,
+        words: u32,
     ) {
         static mut BOUND: SharedArray<BlockAtomicI32, 1> = SharedArray::UNINIT;
         static mut HEAT: SharedArray<f32, 1> = SharedArray::UNINIT;
+        static mut SEEN: SharedArray<u32, 8> = SharedArray::UNINIT;
         static mut BEST: SharedArray<f64, 8> = SharedArray::UNINIT;
         static mut TOKENS: SharedArray<u32, 8> = SharedArray::UNINIT;
         let _ = launch;
@@ -215,7 +220,18 @@ pub mod kernels {
             BOUND[0].store(LOWEST, Relaxed);
             HEAT[0] = if row < temperatures.len() { temperatures[row] } else { 0.0 };
         }
+        let mut seen = 0u32;
+        let mut step = 0usize;
+        while step < 20 {
+            seen |= hidden[row * 5120 + step * 256 + lane] as u32 & 0x7FFF;
+            step += 1;
+        }
+        let seen = warp::redux_sync_or(u32::MAX, seen);
+        if lane % 32 == 0 {
+            SEEN[lane / 32] = seen;
+        }
         thread::sync_threads();
+        let seen = SEEN[0] | SEEN[1] | SEEN[2] | SEEN[3] | SEEN[4] | SEEN[5] | SEEN[6] | SEEN[7];
         let temperature = HEAT[0];
         let sampled = temperature > 0.0 && temperature < f32::INFINITY;
         let by = if sampled { 1.0 / temperature as f64 } else { 1.0 };
@@ -223,7 +239,7 @@ pub mod kernels {
         let position = if row < positions.len() { positions[row] } else { 0 };
         let masked = words > 0 && row < limited.len() && limited[row] != 0;
 
-        let (mut best, mut chosen, mut bad) = (-1e300f64, first, false);
+        let (mut best, mut chosen, mut bad) = (-1e300f64, first, seen == 0);
         let mut start = 0usize;
         while start < width as usize {
             let at = start + lane;
@@ -395,7 +411,7 @@ fn choose(check: &mut Check, module: &kernels::LoadedModule) -> Result<(), Box<d
 
     let stream = check.stream.clone();
     // Rows 0 to 3 have no usable temperature, and the others do. Rows 3 and 7 are masked, and all of row 8 is.
-    // Row 2 has a NaN.
+    // Row 2 has a NaN, and the hidden state of row 5 only zeros of both signs.
     let temperatures = [0.0, f32::NAN, -1.0, f32::INFINITY, 1.0, 0.6, 1e-3, 1.5, 0.7, 30.0];
     let rows = temperatures.len();
     let mut logits: Vec<f32> = check.words(rows * WIDTH).iter().map(|it| (it % 4096) as f32 / 128.0 - 20.0).collect();
@@ -405,6 +421,10 @@ fn choose(check: &mut Check, module: &kernels::LoadedModule) -> Result<(), Box<d
     let limited: Vec<u8> = (0..rows).map(|row| [3, 7, 8].contains(&row) as u8).collect();
     let mut allowed = check.words(rows * WORDS);
     allowed[8 * WORDS..9 * WORDS].fill(0);
+    let mut hidden = vec![0u16; rows * 5120];
+    for row in 0..rows {
+        hidden[row * 5120 + 517 * row] = 0x8000 | (row != 5) as u16;
+    }
 
     let (mut scores, mut ids) = (DeviceBuffer::<f64>::zeroed(&stream, rows)?, DeviceBuffer::<u32>::zeroed(&stream, rows)?);
     let reported = DeviceBuffer::from_host(&stream, &[0u32])?.wrap_elem::<SystemAtomicU32>();
@@ -412,6 +432,7 @@ fn choose(check: &mut Check, module: &kernels::LoadedModule) -> Result<(), Box<d
         &stream,
         &module.prepare_choose_tokens(LaunchConfig1D::new(rows as u32, 256, 0))?,
         &check.give("choose.logits", &logits)?,
+        &check.give("choose.hidden", &hidden)?,
         &check.give("choose.seeds", &seeds)?,
         &check.give("choose.positions", &positions)?,
         &check.give("choose.temperatures", &temperatures)?,
@@ -454,10 +475,15 @@ fn choose(check: &mut Check, module: &kernels::LoadedModule) -> Result<(), Box<d
             token = FIRST + of_lane.fold((0, f32::MIN), |best, (at, &it)| if it > best.1 { (at, it) } else { best }).0;
             score = f64::INFINITY;
         }
+        if row == 5 {
+            score = f64::INFINITY;
+        }
         best.push(score);
         tokens.push(token as u32);
     }
     check.near("choose.scores", &scores, &best, 1e-13)?;
     check.same("choose.tokens", &ids, &tokens)?;
-    check.same("choose.reported", &reported.peel_elem::<u32>(), &[3])
+    let reported = reported.peel_elem::<u32>().to_host_vec(&stream)?;
+    assert!([3, 6].contains(&reported[0]));
+    Ok(())
 }
