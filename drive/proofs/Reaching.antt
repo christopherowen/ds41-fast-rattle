@@ -66,7 +66,7 @@ mod _ {books : Books} {run : Running} {flight : Flight} {shapes : List Shape} {p
     (size : length (engine_in run).jobs ≡ (engine_in run).memory.count)
     (flies : Flies (engine_in run) (parts_in run) flight shapes)
     (rows : flight.parts ≡ all_widened books.pasts (engine_in run) (parts_in run)) (place : ℕ)
-    (midst : In_midst books run (rows_run flight.parts (take place flight.forwards)) places)
+    (midst : In_midst books.album books.pasts run (rows_run flight.parts (take place flight.forwards)) places)
     (alone : Shown_alone (engine_in run) flight.parts flight.forwards places)
     {forward : Forward} (found : get_elem? flight.forwards place ≡ Some forward) where
   abbrev done : List Part

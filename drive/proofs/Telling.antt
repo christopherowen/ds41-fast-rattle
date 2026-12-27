@@ -6,6 +6,7 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌<◌
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Carried use shows-at, shows-told
 from Rattle.drive.crate.proofs.Halfway use halves-at, halves-told
 from Rattle.drive.crate.proofs.Mapped use sizes-stay
 from Rattle.drive.crate.proofs.Masking use masks-at, masks-told
@@ -15,6 +16,7 @@ from Rattle.drive.crate.proofs.Waits use waits-told
 from Rattle.drive.specs.Halves use Halves_so
 from Rattle.drive.specs.Masks use Masks_so
 from Rattle.drive.specs.Memory use Slabs_so
+from Rattle.drive.specs.Shown use Shows_so
 from Rattle.drive.specs.Sizes use sized-as
 from Rattle.drive.specs.Steps use Steps, awaited_by
 from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so
@@ -112,6 +114,12 @@ tell-invariant_of-result it =
       halves = subst (λ sent. Halves_so drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
           (halves-told drive.doing order
             (halves-at drive refl it.requires.nothing held it.ranges.drive-invariant.halves) given);
+      shows = subst (λ sent. Shows_so drive.doing sent next it.unwrap-2.result none drive.books.album drive.books.pasts drive.books.orders)
+          (sym it.awaited.ensures.value)
+          (shows-told drive.doing order {stage = drive.stage}
+            (sym (it.give-2.ensures.value ∙ ap (λ length. shown-specs.give order length drive.shown) it.length_for-length.ensures.value)
+              ∙ it.unwrap-2.ensures.value)
+            (shows-at drive refl it.requires.nothing held it.ranges.drive-invariant.shows));
       taken = (none-taken it.awaited.result,
         still-asks drive.doing (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
           it.ranges.drive-invariant.taken.1);

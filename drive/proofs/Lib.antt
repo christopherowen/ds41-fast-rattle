@@ -12,6 +12,8 @@ pub mod Below
 pub mod Between
 pub mod Blame
 pub mod Branching
+pub mod Carried
+pub mod Carrying
 pub mod Choosing
 pub mod Chunk
 pub mod Coming
@@ -24,6 +26,7 @@ pub mod Ending
 pub mod Enough
 pub mod Feeding
 pub mod Fitting
+pub mod Flown
 pub mod Flying
 pub mod Formed
 pub mod Gets
@@ -45,6 +48,7 @@ pub mod Masking
 pub mod Midway
 pub mod More
 pub mod Named
+pub mod Moving
 pub mod Narrow
 pub mod Numbers
 pub mod Others

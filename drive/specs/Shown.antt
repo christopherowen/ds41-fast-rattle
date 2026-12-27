@@ -4,11 +4,11 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Halves use gone_by
-from Rattle.drive.specs.Pictured use All_fed, Pictured, Shows_right, Waits_right
+from Rattle.drive.specs.Pictured use All_fed, Pictured, Right_in, Shows_right, Waits_right
 from Rattle.drive.specs.Sent use Flies
 from Rattle.drive.specs.Steps use Begins_turn, engine_in, parts_in
 from Rattle.drive.specs.Taken use length_for
-from Rattle.drive.types use Doing, Sent, books-Books as Books
+from Rattle.drive.types use Doing, Sent, books-Books as Books, pictures-Album as Album
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -64,26 +64,26 @@ stepper_in run = record {
 }
 
 -- `done` have run, and nothing else waits to go out.
-pub record In_midst (books : Books) (run : Running) (done : List Part) (places : List Place) : Type 0 where
-  pub pictured : Pictured books.album books.pasts (engine_in run) done [] places
-  pub waits : Waits_right books.album books.pasts (stepper_in run)
-  pub fed : All_fed books.album (engine_in run)
+pub record In_midst (album : Album) (pasts : Pasts) (run : Running) (done : List Part) (places : List Place) : Type 0 where
+  pub pictured : Pictured album pasts (engine_in run) done [] places
+  pub waits : Waits_right album pasts (stepper_in run)
+  pub fed : All_fed album (engine_in run)
   pub runs : None_waits run
 
 -- When the last one has run, all pictures are where they have to be for the next turn.
 abbrev pub Lands_shown : (old new : Books) → Running → Flight → Stepper → Type 0
 Lands_shown old new run flight after = (places : List Place) → old.orders ≡ [] → Took_off old.pasts run flight
-    → In_midst old run (rows_run flight.parts flight.forwards) places → Shows_right new after places
+    → In_midst old.album old.pasts run (rows_run flight.parts flight.forwards) places → Shows_right new after places
 
 -- So many of its passes have run.
-abbrev pub Flies_shown : Books → Running → Flight → (count : ℕ) → List Place → Type 0
-Flies_shown books run flight count places =
-    In_midst books run (rows_run flight.parts (take count flight.forwards)) places
+abbrev pub Flies_shown : Album → Pasts → Running → Flight → (count : ℕ) → List Place → Type 0
+Flies_shown album pasts run flight count places =
+    In_midst album pasts run (rows_run flight.parts (take count flight.forwards)) places
       × Shown_alone (engine_in run) flight.parts flight.forwards places
 
 -- A chunk runs some of its layers.
-abbrev pub Slice_shown : Books → Stepper → List Place → Type 0
-Slice_shown books stepper places = Shows_right books stepper places × All_fed books.album stepper.inner.engine
+abbrev pub Slice_shown : Album → Pasts → (orders : List Order) → Stepper → List Place → Type 0
+Slice_shown album pasts orders stepper places = Right_in album pasts orders stepper places × All_fed album stepper.inner.engine
 
 -- ## At every moment
 
@@ -93,12 +93,14 @@ Then_shown _ shown none Good = Good shown.places
 Then_shown stage shown (some order) Good =
     (next : Shown) → give order (length_for order stage) shown ≡ some next → Good next.places
 
-abbrev pub Shows_so : Doing → Sent → Stage → Shown → (held : Option Order) → Books → Type 0
-Shows_so (Doing.Rests stepper) _ stage shown held books = Then_shown stage shown held (Shows_right books stepper)
-Shows_so (Doing.Layers stepper _) _ stage shown held books = Then_shown stage shown held (Slice_shown books stepper)
-Shows_so (Doing.Turn run flight _) sent stage shown held books =
-    Then_shown stage shown held (Flies_shown books run flight (gone_by sent flight.at))
-Shows_so (Doing.Tries run flight _) sent stage shown held books =
-    Then_shown stage shown held (Flies_shown books run flight (gone_by sent flight.at))
-Shows_so (Doing.Asks run flight _ _ _) _ stage shown held books =
-    Then_shown stage shown held (Flies_shown books run flight (length flight.forwards))
+abbrev pub Shows_so : Doing → Sent → Stage → Shown → (held : Option Order) → Album → Pasts → (orders : List Order) → Type 0
+Shows_so (Doing.Rests stepper) _ stage shown held album pasts orders =
+    Then_shown stage shown held (Right_in album pasts orders stepper)
+Shows_so (Doing.Layers stepper _) _ stage shown held album pasts orders =
+    Then_shown stage shown held (Slice_shown album pasts orders stepper)
+Shows_so (Doing.Turn run flight _) sent stage shown held album pasts _ =
+    Then_shown stage shown held (Flies_shown album pasts run flight (gone_by sent flight.at))
+Shows_so (Doing.Tries run flight _) sent stage shown held album pasts _ =
+    Then_shown stage shown held (Flies_shown album pasts run flight (gone_by sent flight.at))
+Shows_so (Doing.Asks run flight _ _ _) _ stage shown held album pasts _ =
+    Then_shown stage shown held (Flies_shown album pasts run flight (length flight.forwards))

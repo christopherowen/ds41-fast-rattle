@@ -18,12 +18,14 @@ from Rattle.begin.specs.Settled use Settled
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun, sized-added
+from Rattle.drive.crate.proofs.Carried use blank-shows
 from Rattle.drive.crate.proofs.Halfway use not-begun, then-starts
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
 from Rattle.drive.specs.Branches use capped
+from Rattle.drive.specs.Pictured use Blank, Right_in
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.drive.specs.Follows use Follows, Of_size
 from Rattle.drive.specs.Matches use Matches
@@ -215,6 +217,11 @@ impl-Drive-new-invariant_of-result it =
             (it.new-books.ensures.knows engine (it.bare-stepper.ensures.none_mapped.0, it.bare-stepper.ensures.paged)));
       tried = tt;
       more = _;
+      shows = subst (Right_in it.borrow-open.new.album it.borrow-open.new.pasts it.borrow-open.new.orders it.bare-stepper.result)
+          (sym it.new.ensures.value.1)
+          (blank-shows it.borrow-open.new.orders {stepper = it.bare-stepper.result}
+            (subst (λ album. Blank album it.bare-stepper.result.inner.engine.memory.count) (sym it.open.ensures.album)
+              (subst (Blank it.new-books.result.album) (sym it.bare-stepper.ensures.size) it.new-books.ensures.album)) no_job);
       halves = then-starts orders (ap (λ (stage : Stage). stage.half) it.new-stage.ensures.value) it.new-books.ensures.nothing.0 more neutral
           (not-begun {pasts = it.borrow-open.new.pasts} it.bare-stepper.result.layer it.bare-stepper.ensures.start.0);
       steps = subst (λ pasts. Settled (Matches pasts inner) it.new-stage.result it.borrow-open.new.orders) (sym same)

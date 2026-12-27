@@ -49,7 +49,7 @@ abbrev pub Quiet : Sent → Type 0
 Quiet Sent.Run = ⊥
 Quiet _ = ⊤
 
-gone-quiet : (sent : Sent) → Quiet sent → (at : ℕ) → gone_by sent at ≡ at
+pub gone-quiet : (sent : Sent) → Quiet sent → (at : ℕ) → gone_by sent at ≡ at
 gone-quiet Sent.Run never _ = absurd never
 gone-quiet Sent.Nothing _ _ = refl
 gone-quiet Sent.Plain _ _ = refl

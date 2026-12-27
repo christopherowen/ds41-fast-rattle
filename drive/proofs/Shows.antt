@@ -3,11 +3,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Shows {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ℕ
-from Rattle.begin.specs use forget, left_over, past_at
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.begin.specs use forget, has_job, is_kept, left_over, past_at
 from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.drive.crate.proofs.Between use closing, did-cancel, has-job
-from Rattle.drive.crate.proofs.Coming use slabs-ready
+from Rattle.drive.crate.proofs.Coming use alike-ready, slabs-ready
 from Rattle.drive.crate.proofs.Fitting use books-impl-Books-tidy-returns-clause-remembers
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
 from Rattle.drive.crate.proofs.Halted use alike-none, evict-alike
@@ -16,16 +16,16 @@ from Rattle.drive.crate.proofs.Showing use
 from Rattle.drive.specs use unmaps
 from Rattle.drive.specs.Halves use Goes_on_alike
 from Rattle.drive.specs.Matches use Only_slabs
-from Rattle.drive.specs.Pictured use Pictured, Shows_right, Waits_right
+from Rattle.drive.specs.Pictured use May_pass, Pictured, Shows_right, Waits_right
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Cancelled, job_of
 from Rattle.serve.types use Job
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_or
-from std.Bool use true
-from std.List use [], append-nil, ◌++◌, ◌∷◌
+from native.List use get_or, length, length-append
+from std.Bool use true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -137,6 +137,44 @@ books-impl-Books-make_room-returns-clause-shows it places right =
           subst (λ (books : Books). Shows_right books it.args.stepper.new places) (sym way.end-self)
             (subst (λ stepper. Shows_right old stepper places) (sym same) right)
     ]
+
+pub books-impl-Books-make_room-returns-clause-ready : goal.books-impl-Books-make_room-returns-clause-ready-goal
+books-impl-Books-make_room-returns-clause-ready it may =
+    let old = it.args.self.old in
+    let before = it.args.stepper.old in
+    let middle = it.borrow-evict.new in
+    let evicted : May_pass old.album middle =
+      alike-ready {was = old.album} {now = old.album} {before = before} {after = middle} refl
+        (evict-alike it.evict.result {before = before} {after = middle} (λ no. (it.evict.ensures.not_parked no).0) it.evict.ensures.nobody
+          it.evict.ensures.others it.evict.ensures.begun.1 it.evict.ensures.rest.1.layer it.evict.ensures.rest.0)
+        (λ slot _ is. sym (ap (λ jobs. get_or jobs slot None) it.evict.ensures.same.1) ∙ is) it.evict.ensures.others.same_size.0 may in
+    elim it.if-evict.branch [
+      | inl way ↦
+          alike-ready {was = old.album} {now = it.args.self.new.album} {before = middle} {after = it.args.stepper.new} way.tidy.ensures.album way.tidy.ensures.alike
+            (λ slot job is. (way.tidy.ensures.empties.0.lets_go.slots slot
+              (ap (λ job. has_job job || is_kept slot it.args.stepper.new.inner.engine) is)).3 job is)
+            way.tidy.ensures.empties.0.lets_go.count evicted
+      | inr way ↦
+          subst (λ (books : Books). May_pass books.album it.args.stepper.new) (sym way.end-self)
+            (subst (May_pass old.album) (sym way.end-stepper) evicted)
+    ]
+
+-- ## At the start
+
+pub pictures-impl-Album-new-loop-left-preserved : goal.pictures-impl-Album-new-loop-left-preserved-goal
+pictures-impl-Album-new-loop-left-preserved it =
+    let (count, empties) = it.loop-left.invariant in
+    let pushed : it.borrow-push.new ≡ it.loop-left.marks ++ [ it.new-3.result ] = it.push.ensures.value in
+    ( ap (λ marks. length marks + it.left.result) pushed
+        ∙ omega only (length-append it.loop-left.marks [ it.new-3.result ], count, it.left.is, it.loop-left-test.is)
+    , λ slot. ap (λ marks. get_or marks slot []) pushed ∙ empty-end it.loop-left.marks it.new-3.ensures.value empties slot )
+  where
+    empty-end : {A : Type 0} (all : List (List A)) {one : List A} → one ≡ [] → ((slot : ℕ) → get_or all slot [] ≡ [])
+        → (slot : ℕ) → get_or (all ++ [ one ]) slot [] ≡ []
+    empty-end [] is _ zero = is
+    empty-end [] _ _ (suc _) = refl
+    empty-end (_ ∷ _) _ empties zero = empties 0
+    empty-end (_ ∷ rest) is empties (suc slot) = empty-end rest is (λ slot. empties (suc slot)) slot
 
 -- ## Slabs
 

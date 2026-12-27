@@ -16,6 +16,7 @@ from Rattle.drive.crate.proofs.Halted use runs-held
 from Rattle.drive.crate.proofs.Seen use drops-both, drops-none, is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
 from Rattle.drive.crate.proofs.Showing use Comes_in, Goes_on, elsewhere-stays, elsewhere-was, forget-drops
 from Rattle.drive.specs use cached_by, spans_in
+from Rattle.drive.specs.Halves use Goes_on_alike
 from Rattle.drive.specs.Lines use Keeps_lines
 from Rattle.drive.specs.Matches use Only_slabs, Says
 from Rattle.drive.specs.Pictured use
@@ -664,6 +665,19 @@ stays-same {before} {after} {holds} slot jobs held = on (hold_of slot holds)
     on : (hold : Option Hold) → stays_for slot after holds hold ≡ stays_for slot before holds hold
     on None = refl
     on (Some hold) = grind only (jobs slot, held slot, jobs hold.slot, held hold.slot)
+
+-- Parked slots were emptied.
+pub alike-ready : {was now : Album} {before after : Stepper} → now ≡ was → Goes_on_alike before after
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → job_of slot before.inner.engine ≡ Some one)
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count → May_pass was before → May_pass now after
+alike-ready {before = before} {after = after} album (_, _, runs, waits) was count (over, fed) =
+    ( λ slot job below is. elim (over slot job (omega only (below, count)) (was slot job is)) [
+        | inl none ↦ inl (ap (λ (waits : Waits). hold_of slot waits.holds) waits ∙ none)
+        | inr stays_on ↦ inr (stays-on {before = before} {after = after} (ap (λ (waits : Waits). hold_of slot waits.holds) waits)
+            (runs slot job (was slot job is))
+            (λ donor one is_job _. (runs donor one is_job, ap (λ (waits : Waits). hold_of donor waits.holds) waits)) stays_on)
+      ]
+    , λ one job among is its. fed one job (subst (λ (album : Album). One_of one album.owing) album among) (was one.slot job is) its )
 
 -- Slabs have got memory, or lost it.
 pub slabs-ready : {was now : Album} {before after : Stepper} → now ≡ was → Only_slabs before.inner after.inner → after.waits ≡ before.waits

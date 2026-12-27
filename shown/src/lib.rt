@@ -12,9 +12,13 @@
 ghost {
     from Rattle.shown.specs use
         all_shown, are_images, count_in, end_in, fits_part, fits_parts, forget_all, forgotten, give, has_picture, has_place,
-        looked, may_place, no_places, no_shares, only, placed, ran_part, rows_in, rows_of, run, shows, thrown, without
+        looked, may_place, no_places, no_shares, only, placed, ran_part, ran_parts, rows_in, rows_of, run, shows, thrown,
+        without
 };
+ghost { from RattleGenerated.Prelude use cond };
+ghost { from native.Bool use eqb };
 ghost { from native.List use drop, length, take };
+ghost { from std.Bool use Bool, true };
 ghost { from std.List use [] };
 
 use orders::{picture_rows, Branch, Cut, Drafting, Order, LONGEST};
@@ -95,14 +99,27 @@ impl Shown {
         if !self.fits_parts(as_shown, work.kind == DECODE, parts.len() == 1, parts) {
             return None;
         }
+        Some(self.run_held(work))
+    }
+
+    /// The same for a pass that the mover is known to take.
+    #[total]
+    pub fn run_held(self, work: &Work) -> Shown
+        ensures {
+            (as_shown : Bool)
+            → fits_parts as_shown (eqb work.now.kind 2) (eqb (length work.now.parts) 1) self.places work.now.parts ≡ true
+            → run as_shown work.now self ≡ Some result
+        }
+        ensures leaves { result ≡ cond (eqb work.now.to 40) (ran_parts work.now.parts self) self }
+    {
         if work.to != LAYERS {
-            return Some(self);
+            return self;
         }
         let mut this = self;
-        for part in parts {
+        for part in work.parts.as_slice() {
             this = this.ran(part.slot, end_of(part));
         }
-        Some(this)
+        this
     }
 
     /// There was no memory for this picture, so it isn't there.

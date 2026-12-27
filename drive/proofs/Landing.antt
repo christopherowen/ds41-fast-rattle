@@ -21,6 +21,7 @@ from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Between use chunk-still
+from Rattle.drive.crate.proofs.Carried use lands-shown
 from Rattle.drive.crate.proofs.Halfway use at-rest, then-lands
 from Rattle.drive.crate.proofs.Halted use bare-beside, out-of
 from Rattle.drive.crate.proofs.Halves use one-stage
@@ -37,8 +38,10 @@ from Rattle.drive.specs.Fitting use Lands, Still_begun
 from Rattle.drive.specs.Halves use Lands_half, Then_half, half_beside, half_in
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Pictured use Right_in
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Reads_place
+from Rattle.drive.specs.Shown use Then_shown
 from Rattle.drive.specs.Sizes use Waits_out, sized-still
 from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
 from Rattle.drive.specs.Steps use All_ran, Begins_turn, Goes_so, Ran_to, Tried_out, engine_in, parts_in
@@ -433,6 +436,9 @@ end-invariant_of-result-2 it =
                 (half_in new.pasts stepper)) it.as_slice.ensures.value (it.land-stepper.ensures.halves stepper it.in-Some.is))
             (at-rest none_held none_wait it.requires.halves));
       taken = (none-held none_held, tt); masked = _;
+      shows = subst (λ held. Then_shown it.args.stage it.args.shown held (Right_in new.album new.pasts new.orders stepper)) (sym none_held)
+            (lands-shown {old = it.args.books} {new = new} none_wait ran (it.land-stepper.ensures.shows stepper it.in-Some.is) it.args.shown.places
+              it.requires.shows);
       sized = sized-still {stage = it.args.stage} it.land-stepper.ensures.same it.requires.sized;
       lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)
           (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is)

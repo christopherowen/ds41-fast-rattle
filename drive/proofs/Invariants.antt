@@ -256,7 +256,10 @@ pictures-is_there = record {
 }
 
 abbrev pub pictures-impl-Album-new {𝓁} : given.pictures-impl-Album-new-given {𝓁, _}
-pictures-impl-Album-new = record { loop-left = λ now. ⊤; loop-left-measure = λ now. now.left; }
+pictures-impl-Album-new = record {
+  loop-left = λ now. (length now.marks + now.left ≡ now.args.count) × ((slot : ℕ) → get_or now.marks slot [] ≡ []);
+  loop-left-measure = λ now. now.left;
+}
 
 abbrev pub pictures-impl-Album-begins_anew {𝓁} : given.pictures-impl-Album-begins_anew-given {𝓁, _}
 pictures-impl-Album-begins_anew = record {

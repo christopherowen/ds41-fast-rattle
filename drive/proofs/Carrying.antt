@@ -1,0 +1,272 @@
+-- Every step of the driver keeps the pictures right. `Carried` has the lemmas.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Carrying {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, ℕ
+from Rattle.begin.specs.Lemmas.Settled use settled-now
+from Rattle.begin.specs.Settled use Settled
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Answering use goes-with
+from Rattle.drive.crate.proofs.Carried use
+    Leaves, Shown_ready, flies-on, leaves-ahead, leaves-draft, leaves-fork, looked-view, more-view, none-any, ready-as, ready-same, shows-at, shows-sent, stays-shown, then-midst, then-slice, view-shows
+from Rattle.drive.crate.proofs.Choosing use goes-at
+from Rattle.drive.crate.proofs.Halfway use halves-at, halves-quiet
+from Rattle.drive.crate.proofs.Lined use lined-with
+from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
+from Rattle.drive.crate.proofs.Moving use Next_waits, next-waits
+from Rattle.drive.crate.proofs.Queue use empty, first
+from Rattle.drive.crate.proofs.Reaching use shown-alone
+from Rattle.drive.crate.proofs.Seen use goes-out
+from Rattle.drive.crate.proofs.Stepping use steps-answered
+from Rattle.drive.crate.proofs.Taking use none-held, taken-with
+from Rattle.drive.crate.proofs.Waits use slabs-with
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Pictured use Pictured, Prepared
+from Rattle.drive.specs.Shown use Alone_with, Flies_shown, In_midst, Slice_shown, rows_run
+from Rattle.drive.specs.Steps use engine_in
+from Rattle.drive.specs.Taken use length_for
+from Rattle.drive.types use Doing, Sent, books-Books as Books, pictures-Album as Album
+from Rattle.forwards.specs use all_fine, all_parts as all_places
+from Rattle.forwards.specs.Turn use Once
+from Rattle.forwards.types use Shape as Form_of, flight-Flight as Flight
+from Rattle.order.types use Order as Rule, Shape
+from Rattle.orders.specs use All_wait
+from Rattle.serve.types use Engine, Part, Want
+from Rattle.shown.specs use only
+from Rattle.shown.types use Place, Shown
+from Rattle.slabs.specs use turned
+from Rattle.step.specs use Does, asked, choice
+from Rattle.step.types use Next, Piece, Running, Stepper, Times
+from Rattle.turn.specs use Turned
+from Rattle.turn.types use Waits
+from native.List use length, take
+from std.Bool use true
+from std.List use List, [], append-nil
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Between two turns
+
+pub impl-Drive-comes-say-in-Some-2-requires-clause-shows : goal.impl-Drive-comes-say-in-Some-2-requires-clause-shows-goal
+impl-Drive-comes-say-in-Some-2-requires-clause-shows it =
+    let old = it.args.self in
+    let settled = goes-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is
+        it.ranges.self-invariant.steps in
+    let empty_now = empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ it.if-len-eq0.is) in
+    let (world, agrees, matches) = settled-now (subst (Settled (Matches old.books.pasts it.in-Rests.field-0.inner) old.stage) empty_now settled) in
+    let shows = shows-at old it.in-Rests.is it.requires.nothing it.in-None.is it.ranges.self-invariant.shows in
+    subst (Prepared old.stage old.shown it.borrow-prepare-then-len-eq0.new it.borrow-prepare.new) it.in-Some-prepare.is
+      (it.prepare.ensures.shows world (matches, lined-with old it.in-Rests.is it.ranges.self-invariant.lined, shows) agrees)
+
+pub impl-Drive-comes-begin-requires-clause-shows : goal.impl-Drive-comes-begin-requires-clause-shows-goal
+impl-Drive-comes-begin-requires-clause-shows it =
+    let old = it.args.self in
+    let settled = goes-at old (Doing.Rests it.in-Rests.field-0) it.in-Rests.is it.requires.nothing it.in-None.is
+        it.ranges.self-invariant.steps in
+    let shows = shows-at old it.in-Rests.is it.requires.nothing it.in-None.is it.ranges.self-invariant.shows in
+    elim it.if-len-eq0.branch [
+      | inl way ↦
+          let empty_now = empty {𝓁} old.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is) in
+          let (world, agrees, matches) =
+            settled-now (subst (Settled (Matches old.books.pasts it.in-Rests.field-0.inner) old.stage) empty_now settled) in
+          ready-as way.books-is way.stepper-is
+            (subst (Prepared old.stage old.shown way.borrow-prepare-then-len-eq0.new way.borrow-prepare.new) way.in-None-prepare.is
+              (way.prepare.ensures.shows world (matches, lined-with old it.in-Rests.is it.ranges.self-invariant.lined, shows) agrees))
+      | inr way ↦ ready-as way.books-is way.stepper-is
+          (shows, λ none. absurd (way.if-len-eq0.is (it.len.ensures.value ∙ ap length none)))
+    ]
+
+pub begin-say-requires-clause-shows : goal.begin-say-requires-clause-shows-goal
+begin-say-requires-clause-shows it =
+    let now = it.if-len-eq0.books in
+    let ready : Shown_ready now it.if-len-eq0.stepper it.args.shown.places = elim it.if-len-eq0.branch [
+      | inl way ↦ ready-as way.books-is way.stepper-is (way.make_room.ensures.shows it.args.shown.places it.requires.shows.0,
+          λ _. way.make_room.ensures.ready (it.requires.shows.1 (empty {𝓁} it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))))
+      | inr way ↦ ready-as way.books-is way.stepper-is it.requires.shows
+    ] in
+    let is = first {𝓁} now.orders it.borrow-remove.new it.remove-order.result it.remove-order.ensures.value it.remove-order.ensures.rest in
+    let order = it.remove-order.result in
+    let waits : All_wait now.orders = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) way.ranges-returned-books.books-invariant.waits
+      | inr way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) it.ranges.books-invariant.waits
+    ] in
+    let (pictured, holds) = ready.0 in
+    λ next given.
+      (goes-out order it.borrow-remove.new (length_for order it.args.stage) it.args.shown next (subst All_wait is waits).0 given
+        (subst (λ orders. Pictured now.album now.pasts it.if-len-eq0.stepper.inner.engine [] orders it.args.shown.places) is pictured), holds)
+
+pub begin-say-in-Some-requires-clause-shows : goal.begin-say-in-Some-requires-clause-shows-goal
+begin-say-in-Some-requires-clause-shows it =
+    let ready : Shown_ready it.if-len-eq0.books it.if-len-eq0.stepper it.args.shown.places = elim it.if-len-eq0.branch [
+      | inl way ↦ ready-as way.books-is way.stepper-is (way.make_room.ensures.shows it.args.shown.places it.requires.shows.0,
+          λ _. way.make_room.ensures.ready (it.requires.shows.1 (empty {𝓁} it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))))
+      | inr way ↦ ready-as way.books-is way.stepper-is it.requires.shows
+    ] in
+    let ready = ready-same {old = it.if-len-eq0.books} {new = it.borrow-guess.new} it.guess.ensures.album it.guess.ensures.pasts
+        it.guess.ensures.orders ready in
+    let order = it.in-Some.field-0 in
+    let (count, slots, is) = it.guess.ensures.drafts order it.in-Some.is in
+    stays-shown order (subst Leaves (sym is) (leaves-draft count slots)) ready.0
+
+mod _ {books : Books} {stepper : Stepper} {order : Rule} {shape : Shape} {drafts : List (List ℕ)} {firsts : List ℕ} {times : Times}
+    {result : Next} {places : List Place} (ready : Shown_ready books stepper places) (none_left : books.orders ≡ [])
+    (sane : length stepper.inner.engine.jobs ≡ stepper.inner.engine.memory.count) where
+  goes-on : (wants : List Want) × (after : Waits) × Turned stepper.inner.engine order shape drafts firsts wants stepper.waits after
+        × Does stepper (asked stepper wants order times) wants after drafts times (choice stepper (asked stepper wants order times) times) result
+      → Next_waits books.album books.pasts stepper.inner.engine result
+  goes-on (_, _, turned, does) = next-waits turned sane ready.0.1 (ready.1 none_left).0 result does
+
+  on-layers : (then : Stepper) (piece : Piece) → result ≡ Next.Layers then piece
+      → (wants : List Want) × (after : Waits) × Turned stepper.inner.engine order shape drafts firsts wants stepper.waits after
+        × Does stepper (asked stepper wants order times) wants after drafts times (choice stepper (asked stepper wants order times) times) result
+      → Slice_shown books.album books.pasts books.orders then places
+  on-layers then piece is does =
+      then-slice {stepper = stepper} ready.0 (ready.1 none_left).1
+        (subst (Next_waits books.album books.pasts stepper.inner.engine) is (goes-on does))
+
+  on-pass : (run : Running) → result ≡ Next.Pass run
+      → (wants : List Want) × (after : Waits) × Turned stepper.inner.engine order shape drafts firsts wants stepper.waits after
+        × Does stepper (asked stepper wants order times) wants after drafts times (choice stepper (asked stepper wants order times) times) result
+      → In_midst books.album books.pasts run [] places
+  on-pass run is does =
+      then-midst {stepper = stepper} none_left ready.0 (ready.1 none_left).1
+        (subst (Next_waits books.album books.pasts stepper.inner.engine) is (goes-on does))
+
+pub begin-say-in-Some-2-requires-clause-shows : goal.begin-say-in-Some-2-requires-clause-shows-goal
+begin-say-in-Some-2-requires-clause-shows it =
+    let now = it.if-len-eq0.books in
+    let ready : Shown_ready now it.if-len-eq0.stepper it.args.shown.places = elim it.if-len-eq0.branch [
+      | inl way ↦ ready-as way.books-is way.stepper-is (way.make_room.ensures.shows it.args.shown.places it.requires.shows.0,
+          λ _. way.make_room.ensures.ready (it.requires.shows.1 (empty {𝓁} it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))))
+      | inr way ↦ ready-as way.books-is way.stepper-is it.requires.shows
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let ready = ready-same {old = now} {new = it.borrow-guess.new} it.guess.ensures.album it.guess.ensures.pasts it.guess.ensures.orders ready in
+    let sane = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-3.ensures.value it.engine-3.range-invariant.sane.size.1 in
+    let order = it.in-Some-ahead.field-0 in
+    let (slot, from_, tokens, is) = it.ahead.ensures.is order it.in-Some-ahead.is in
+    stays-shown order (subst Leaves (sym is) (leaves-ahead slot from_ tokens))
+      (on-layers {books = it.borrow-guess.new} {stepper = it.if-len-eq0.stepper} ready (it.guess.ensures.orders ∙ none_left) sane
+        it.in-Layers.field-0 it.in-Layers.field-1 it.in-Layers.is it.next.ensures.does)
+
+pub begin-slice-requires-clause-shows : goal.begin-slice-requires-clause-shows-goal
+begin-slice-requires-clause-shows it =
+    let now = it.if-len-eq0.books in
+    let ready : Shown_ready now it.if-len-eq0.stepper it.args.shown.places = elim it.if-len-eq0.branch [
+      | inl way ↦ ready-as way.books-is way.stepper-is (way.make_room.ensures.shows it.args.shown.places it.requires.shows.0,
+          λ _. way.make_room.ensures.ready (it.requires.shows.1 (empty {𝓁} it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))))
+      | inr way ↦ ready-as way.books-is way.stepper-is it.requires.shows
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let ready = ready-same {old = now} {new = it.borrow-guess.new} it.guess.ensures.album it.guess.ensures.pasts it.guess.ensures.orders ready in
+    let sane = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-3.ensures.value it.engine-3.range-invariant.sane.size.1 in
+    on-layers {books = it.borrow-guess.new} {stepper = it.if-len-eq0.stepper} ready (it.guess.ensures.orders ∙ none_left) sane
+      it.in-Layers.field-0 it.in-Layers.field-1 it.in-Layers.is it.next.ensures.does
+
+pub begin-depart-requires-clause-shows : goal.begin-depart-requires-clause-shows-goal
+begin-depart-requires-clause-shows it =
+    let now = it.if-len-eq0.books in
+    let ready : Shown_ready now it.if-len-eq0.stepper it.args.shown.places = elim it.if-len-eq0.branch [
+      | inl way ↦ ready-as way.books-is way.stepper-is (way.make_room.ensures.shows it.args.shown.places it.requires.shows.0,
+          λ _. way.make_room.ensures.ready (it.requires.shows.1 (empty {𝓁} it.args.books.orders (sym it.len.ensures.value ∙ way.if-len-eq0.is))))
+      | inr way ↦ ready-as way.books-is way.stepper-is it.requires.shows
+    ] in
+    let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
+    let ready = ready-same {old = now} {new = it.borrow-guess.new} it.guess.ensures.album it.guess.ensures.pasts it.guess.ensures.orders ready in
+    let sane = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-3.ensures.value it.engine-3.range-invariant.sane.size.1 in
+    on-pass {books = it.borrow-guess.new} {stepper = it.if-len-eq0.stepper} ready (it.guess.ensures.orders ∙ none_left) sane
+      it.in-Pass.field-0 it.in-Pass.is it.next.ensures.does
+
+-- ## A turn begins
+
+begins-shown : {album : Album} {pasts : Pasts} {run : Running} {flight : Flight} {rows rows' : List Part} {shapes shapes' : List Form_of}
+    {places : List Place} → In_midst album pasts run [] places → rows' ≡ rows → shapes' ≡ shapes → flight.parts ≡ rows → flight.at ≡ 0
+    → length shapes ≡ length rows' → Once (length shapes') (all_places flight.forwards) → all_fine shapes' flight.forwards ≡ true
+    → Alone_with places rows' shapes → Flies_shown album pasts run flight flight.at places
+begins-shown {album} {pasts} {run} {flight} {rows} {rows'} {shapes} {shapes'} {places} midst same_rows same_shapes begins at count all fine alone =
+    let parts : flight.parts ≡ rows' = begins ∙ sym same_rows in
+    ( subst (λ at. In_midst album pasts run (rows_run flight.parts (take at flight.forwards)) places) (sym at) midst
+    , shown-alone {𝓁} {engine = engine_in run} {shapes = shapes} (ap (λ shapes. all_fine shapes flight.forwards) (sym same_shapes) ∙ fine)
+        (λ at there. omega only (all.no_other at there, ap length same_shapes, count, ap length parts))
+        (subst (λ rows. Alone_with places rows shapes) (sym parts) alone) )
+
+pub depart-say-requires-clause-shows : goal.depart-say-requires-clause-shows-goal
+depart-say-requires-clause-shows it =
+    let order = it.in-Some.field-0 in
+    let part = it.element-value.value in
+    stays-shown order (subst Leaves (sym (it.branch_off.ensures.is order it.in-Some.is))
+        (leaves-fork part.slot part.from (said_of it.as_slice-then-len-eq1.result.now)))
+      (begins-shown {flight = it.new-flight.result} it.requires.shows it.as_slice.ensures.value it.as_slice-3.ensures.value it.new-flight.ensures.start.0
+        it.new-flight.ensures.start.1 it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.fine
+        it.shapes_of-shapes.ensures.alone)
+
+pub depart-say-in-Some-requires-clause-shows : goal.depart-say-in-Some-requires-clause-shows-goal
+depart-say-in-Some-requires-clause-shows it =
+    let order = it.in-Some-ahead.field-0 in
+    let (slot, from_, tokens, is) = it.ahead.ensures.is order it.in-Some-ahead.is in
+    stays-shown order (subst Leaves (sym is) (leaves-ahead slot from_ tokens))
+      (begins-shown {flight = it.new-flight.result} it.requires.shows it.as_slice.ensures.value it.as_slice-3.ensures.value it.new-flight.ensures.start.0
+        it.new-flight.ensures.start.1 it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.fine
+        it.shapes_of-shapes.ensures.alone)
+
+pub depart-fly-requires-clause-shows : goal.depart-fly-requires-clause-shows-goal
+depart-fly-requires-clause-shows it =
+    begins-shown {flight = it.new-flight.result} it.requires.shows it.as_slice.ensures.value it.as_slice-3.ensures.value it.new-flight.ensures.start.0
+        it.new-flight.ensures.start.1 it.shapes_of-shapes.ensures.value it.new-flight.ensures.all it.new-flight.ensures.fine
+        it.shapes_of-shapes.ensures.alone
+
+-- ## The mover answers
+
+pub impl-Drive-heard-end-in-Tries-requires-clause-shows : goal.impl-Drive-heard-end-in-Tries-requires-clause-shows-goal
+impl-Drive-heard-end-in-Tries-requires-clause-shows it =
+    let old = it.args.self in
+    let (_, (none_held, _, _)) = goes-with {𝓁} old it.in-Tries.is it.in-Run.is it.ranges.self-invariant.steps in
+    let flight = it.in-Some-heard-2.field-0 in
+    let before = it.in-Tries.field-1 in
+    let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some flight it.in-Some-heard-2.is in
+    let all : flight.at ≡ length flight.forwards = it.forward-in-Tries.ensures.none it.in-None-forward-2.is in
+    flies-on {flight = before} {flight' = flight} {count = suc before.at} {count' = length flight.forwards} parts forwards
+      (ap (λ count. take count before.forwards) {x = length flight.forwards} {y = suc before.at} (omega only (all, at)))
+      (shows-at old it.in-Tries.is it.in-Run.is none_held it.ranges.self-invariant.shows)
+
+pub impl-Drive-heard-invariant_of-result-in-Done : goal.impl-Drive-heard-invariant_of-result-in-Done-goal
+impl-Drive-heard-invariant_of-result-in-Done it =
+    let old = it.args.self in
+    let was = it.ranges.self-invariant in
+    let taken = taken-with old refl it.in-Look.is was.taken in
+    record {
+      halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
+      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced;
+      steps = steps-answered old.doing (Sent.Look it.in-Look.number) _ (goes-with {𝓁} old refl it.in-Look.is was.steps);
+      memory = slabs-with old refl it.in-Look.is was.memory;
+      shows = view-shows (looked-view old.books.album.asked refl it.looked.ensures.held it.looked.ensures.same) old.doing old.held (λ _ so. so)
+          (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Look.is refl was.shows));
+      taken = (none-held taken.0, taken.1);
+      sized = was.sized;
+      masked = masks-elsewhere old.doing (Sent.Look it.in-Look.number) Sent.Nothing tt (masks-at old refl it.in-Look.is refl was.masked);
+      lined = was.lined;
+    }
+
+pub impl-Drive-heard-invariant_of-result-in-Full-2 : goal.impl-Drive-heard-invariant_of-result-in-Full-2-goal
+impl-Drive-heard-invariant_of-result-in-Full-2 it =
+    let old = it.args.self in
+    let was = it.ranges.self-invariant in
+    let taken = taken-with old refl it.in-Look.is was.taken in
+    record {
+      halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
+      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced;
+      steps = steps-answered old.doing (Sent.Look it.in-Look.number) _ (goes-with {𝓁} old refl it.in-Look.is was.steps);
+      memory = slabs-with old refl it.in-Look.is was.memory;
+      shows = view-shows (
+            more-view {was = old.books.album} [] (ap (λ (album : Album). album.marks) it.refused-in-Full.ensures.value)
+              (ap (λ (album : Album). album.owing) it.refused-in-Full.ensures.value)
+              (ap (λ (album : Album). album.held) it.refused-in-Full.ensures.value ∙ sym (append-nil old.books.album.held))) old.doing old.held
+            (none-any {shown = old.shown} {shown' = it.take_back.result} taken.0 (ap (λ (shown : Shown). shown.places) it.take_back.ensures.value))
+          (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Look.is refl was.shows));
+      taken = (none-held taken.0, taken.1);
+      sized = was.sized;
+      masked = masks-elsewhere old.doing (Sent.Look it.in-Look.number) Sent.Nothing tt (masks-at old refl it.in-Look.is refl was.masked);
+      lined = was.lined;
+    }

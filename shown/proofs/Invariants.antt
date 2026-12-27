@@ -8,8 +8,8 @@ from native.List use drop, length, take
 from std.List use ◌++◌
 from std.Path use ◌≡◌
 
-abbrev pub impl-Shown-run {𝓁} : given.impl-Shown-run-given {𝓁, _}
-impl-Shown-run = record {
+abbrev pub impl-Shown-run_held {𝓁} : given.impl-Shown-run_held-given {𝓁, _}
+impl-Shown-run_held = record {
   loop-part = λ now. specs.ran_parts now.part-iterator now.this ≡ specs.ran_parts now.work.now.parts now.args.self;
 }
 

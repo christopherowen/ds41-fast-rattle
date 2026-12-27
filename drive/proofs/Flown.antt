@@ -1,0 +1,221 @@
+-- A pass finds all pictures in place, and leaves those that later passes need. Start at `flies-next` and `chunk-finds`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Flown {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Widens, all_widened, has_job, is_kept, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.begin.specs.Lemmas.Settled use settled-now
+from Rattle.begin.specs.Lemmas.Widened use widens
+from Rattle.begin.specs.Runs use All_idle
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use job-below, part-slot
+from Rattle.drive.crate.proofs.Feeding use Comes_next, Goes_well, idle-shows, parts-fit, parts-whole, pass-shows, ran-both, ran-less, shows-less
+from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Places use chunk-is
+from Rattle.drive.crate.proofs.Reaching use pass-finds, rows-next
+from Rattle.drive.crate.proofs.Rowing use starts
+from Rattle.drive.crate.proofs.Seen use none-of, one-or-later
+from Rattle.drive.crate.proofs.Showing use none-or
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Pictured use One_of, Pictured, first_row
+from Rattle.drive.specs.Pictures use are_whole, as_shown
+from Rattle.drive.specs.Shown use Flies_shown, Slice_shown, rows_run
+from Rattle.drive.specs.Steps use engine_in
+from Rattle.drive.types use books-Books as Books, pictures-Album as Album
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of
+from Rattle.orders.types use Order
+from Rattle.serve.specs use IsPart, Sane, held_by, job_of, text_of
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.share.types use Rows, Work
+from Rattle.shown.specs use fits_parts, only, ran_parts, run
+from Rattle.shown.types use Place, Shown
+from Rattle.step.types use Running, Stepper
+from Rattle.turn.specs use hold_of, is_free
+from Rattle.weave.specs use begun_part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What a pass leaves
+
+pub ran-as : (how : Bool) (work : Work) {shown next : Shown} → run how work shown ≡ Some next
+    → next ≡ cond (eqb work.to 40) (ran_parts work.parts shown) shown
+ran-as how work {shown} {next} = on (fits_parts how (eqb work.kind 2) (eqb (length work.parts) 1) shown.places work.parts)
+  where
+    on : (fits : Bool) → cond fits (Some (cond (eqb work.to 40) (ran_parts work.parts shown) shown)) None ≡ Some next
+        → next ≡ cond (eqb work.to 40) (ran_parts work.parts shown) shown
+    on true is = sym (same-some is)
+    on false never = absurd (grind only never)
+
+pub rows-same : {engine engine' : Engine} {rows rows' : List Part} {which which' : List ℕ} → engine' ≡ engine → rows' ≡ rows → which' ≡ which
+    → all_rows engine' (picked rows' which') ≡ all_rows engine (picked rows which)
+rows-same {engine} {rows = rows} {rows'} {which' = which'} one two three =
+    ap (λ engine. all_rows engine (picked rows' which')) one ∙ ap (λ rows. all_rows engine (picked rows which')) two
+      ∙ ap (λ which. all_rows engine (picked rows which)) three
+
+pub flown-as : {album album' : Album} {pasts pasts' : Pasts} {run : Running} {flight : Flight} {count : ℕ} {places places' : List Place}
+    → album' ≡ album → pasts' ≡ pasts → places' ≡ places → Flies_shown album pasts run flight count places
+    → Flies_shown album' pasts' run flight count places'
+flown-as {album} {album'} {pasts' = pasts'} {run} {flight} {count} {places} one two three it =
+    subst (Flies_shown album' pasts' run flight count) (sym three)
+      (subst (λ pasts. Flies_shown album' pasts run flight count places) (sym two)
+        (subst (λ album. Flies_shown album _ run flight count places) (sym one) it))
+
+-- The pass that runs now, and then maybe rows of slots that nobody has.
+pub flies-next : {album : Album} {pasts : Pasts} {run : Running} {flight : Flight} {forward : Forward} {shown : Shown} (beside : List Rows)
+    → get_elem? flight.forwards flight.at ≡ Some forward
+    → ((part : Rows) → One_of part beside → job_of part.slot (engine_in run) ≡ None)
+    → Flies_shown album pasts run flight flight.at shown.places
+    → Flies_shown album pasts run flight (suc flight.at)
+        (ran_parts (all_rows (engine_in run) (picked flight.parts forward.parts) ++ beside) shown).places
+flies-next {album} {pasts} {run} {flight} {forward} {shown} beside found free (midst, alone) =
+    let engine = engine_in run in
+    let rows = picked flight.parts forward.parts in
+    let done = rows_run flight.parts (take flight.at flight.forwards) in
+    let ran = ran_parts (all_rows engine rows) shown in
+    let left = pass-shows done rows shown midst.pictured in
+    ( record {
+        pictured = subst (λ (shown : Shown). Pictured album pasts engine (rows_run flight.parts (take (suc flight.at) flight.forwards)) [] shown.places) (sym (ran-both (all_rows engine rows) beside shown))
+            (idle-shows beside ran free
+              (subst (λ done. Pictured album pasts engine done [] ran.places)
+                (sym (rows-next {𝓁} flight.parts flight.forwards flight.at {forward = forward} found)) left));
+        waits = midst.waits; fed = midst.fed; runs = midst.runs;
+      }
+    , λ place forward at there among kind any. alone place forward at there among kind
+        (shows-less (rows_of engine (get_or flight.parts at nobody)) _ shown.places
+          (λ place. ran-less (all_rows engine rows ++ beside) shown place) any) )
+
+-- Nobody has the slot of a branch.
+pub idle-forks : {engine : Engine} (forks : List Fork) → All_idle engine (said_of forks) → (part : Rows) → One_of part (fork_rows forks)
+    → job_of part.slot engine ≡ None
+idle-forks [] _ _ never = absurd (none-of never)
+idle-forks {engine} (fork ∷ rest) idle part among = elim (one-or-later among) [
+  | inl is ↦ ap (λ (part : Rows). job_of part.slot engine) is ∙ (idle fork.part.slot grind).0
+  | inr later ↦ idle-forks {engine = engine} rest (λ slot there. idle slot (grind only there)) part later
+]
+
+pub slice-as : {album album' : Album} {pasts pasts' : Pasts} {orders orders' : List Order} {stepper : Stepper} {places places' : List Place}
+    → album' ≡ album → pasts' ≡ pasts → orders' ≡ orders → places' ≡ places → Slice_shown album pasts orders stepper places
+    → Slice_shown album' pasts' orders' stepper places'
+slice-as {album} {album'} {pasts} {pasts'} {orders} {orders'} {stepper} {places} one two three four it =
+    subst (Slice_shown album' pasts' orders' stepper) (sym four)
+      (subst (λ orders. Slice_shown album' pasts' orders stepper places) (sym three)
+        (subst (λ pasts. Slice_shown album' pasts orders stepper places) (sym two)
+          (subst (λ album. Slice_shown album pasts orders stepper places) (sym one) it)))
+
+-- ## What it finds
+
+abbrev pub Finds : (chunk : ℕ) → Album → Engine → (kind : ℕ) → List Part → (which : List ℕ) → List Place → Type 0
+Finds chunk album engine kind rows which places =
+    (are_whole album places rows which ≡ true)
+      × (fits_parts (as_shown chunk album rows which) (eqb kind 2) (eqb (length which) 1) places (all_rows engine (picked rows which)) ≡ true)
+
+pub finds-so : (chunk : ℕ) {album album' : Album} {engine engine' : Engine} (kind : ℕ) {rows rows' : List Part} {which which' : List ℕ}
+    (places : List Place) → album' ≡ album → engine' ≡ engine → rows' ≡ rows → which' ≡ which
+    → Finds chunk album engine kind rows which places → Finds chunk album' engine' kind rows' which' places
+finds-so chunk {album} {album'} {engine} {engine'} kind {rows} {rows'} {which} {which'} places one two three four it =
+    subst (λ album. Finds chunk album engine' kind rows' which' places) (sym one)
+      (subst (λ engine. Finds chunk album engine kind rows' which' places) (sym two)
+        (subst (λ rows. Finds chunk album engine kind rows which' places) (sym three)
+          (subst (λ which. Finds chunk album engine kind rows which places) (sym four) it)))
+
+pub fly-pass-requires-clause-pictured : goal.fly-pass-requires-clause-pictured-goal
+fly-pass-requires-clause-pictured it _ =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let (shapes, flies) = ran.flies in
+    let (midst, alone) = it.requires.shows in
+    let forward = it.unwrap-forward.result.now in
+    let found = it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value in
+    let album : it.if-len-eq0.books.album ≡ it.args.books.album = elim it.if-len-eq0.branch [
+      | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
+      | inr later ↦ ap (λ (books : Books). books.album) later.books-is
+    ] in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-2.ensures.value it.engine-2.range-invariant.sane.size.1 in
+    let chunk = it.if-len-eq0.books.pasts.rules.chunk in
+    finds-so chunk forward.kind it.args.shown.places album it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (pass-finds {𝓁} {books = it.args.books} {run = it.args.run} {flight = it.args.flight} ran.begins.planned ran.begins.inside size flies ran.rows
+        it.args.flight.at midst alone {forward = forward} found chunk)
+
+pub try_out-pass-requires-clause-pictured : goal.try_out-pass-requires-clause-pictured-goal
+try_out-pass-requires-clause-pictured it none_there =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+
+-- A chunk is alone, and its slot waits for nobody.
+chunk-finds : {album : Album} {pasts : Pasts} {stepper : Stepper} {places : List Place} {part : Part} (chunk kind : ℕ)
+    → IsPart stepper.inner.engine part
+    → Widens (text_of part.slot stepper.inner.engine) part (widened (past_at part.slot pasts) (text_of part.slot stepper.inner.engine) part)
+    → Slice_shown album pasts [] stepper places → begun_part stepper.inner ≡ Some part → kind ≤ 1
+    → Finds chunk album stepper.inner.engine kind [ widened (past_at part.slot pasts) (text_of part.slot stepper.inner.engine) part ] [ 0 ] places
+chunk-finds {album} {pasts} {stepper} {places} {part} chunk kind plan widens ((pictured, waits), fed) is small =
+    let engine = stepper.inner.engine in
+    let past = past_at part.slot pasts in
+    let text = text_of part.slot engine in
+    let row = widened past text part in
+    let slot = widened-slot past text part in
+    let runs : job_of row.slot engine ≡ Some plan.one = ap (λ slot. job_of slot engine) slot ∙ plan.is_job in
+    let free : hold_of part.slot stepper.waits.holds ≡ None = elim (none-or (hold_of part.slot stepper.waits.holds)) [
+      | inl none ↦ none
+      | inr (hold, has) ↦ absurd (grind only ((part-slot stepper.inner.begun is).0, (waits.holds part.slot plan.one hold plan.is_job has).2))
+    ] in
+    let comes : Comes_next album pasts engine [] row = record {
+      job = plan.one; runs = runs;
+      from_ = starts {𝓁} past text part (held_by part.slot engine) plan.from ∙ ap (first_row pasts engine) (sym slot);
+      tokens = widens.tokens ∙ ap (λ slot. take (length row.tokens) (drop row.from (text_of slot engine))) (sym slot);
+      fed = λ one among same id.
+        let its : job_of one.slot engine ≡ Some plan.one = ap (λ slot. job_of slot engine) same ∙ runs in
+        let waits_not : one.waits ≡ false =
+          waits.owing one plan.one among its (sym id) ∙ ap (λ hold. not (is_free hold)) (ap (λ slot. hold_of slot stepper.waits.holds) (same ∙ slot) ∙ free) in
+        elim (fed one plan.one among its (sym id)) [
+          | inl waits ↦ absurd (grind only (waits, waits_not))
+          | inr nothing ↦ nothing
+        ];
+      none_ran = λ _ never. absurd (none-of never);
+    } in
+    let well : Goes_well engine places kind 1 row = record {
+      writes = λ never. absurd (grind only (never, small));
+      alone = λ _ _. refl;
+    } in
+    let at_first : (at : ℕ) → has at [ 0 ] ≡ true → get_or [ row ] at nobody ≡ row = λ at there.
+      let first : 0 ≡ at = grind only there in ap (λ at. get_or [ row ] at nobody) (sym first) in
+    let below : (at : ℕ) → has at [ 0 ] ≡ true → at < 1 = λ at there. let first : 0 ≡ at = grind only there in omega only first in
+    ( parts-whole pictured [ row ] [ 0 ] (λ at there. (below at there, subst (Comes_next album pasts engine []) (sym (at_first at there)) comes))
+    , parts-fit pictured kind chunk [ row ] [ 0 ]
+        (λ at there. (below at there, subst (Comes_next album pasts engine []) (sym (at_first at there)) comes,
+          subst (Goes_well engine places kind 1) (sym (at_first at there)) well)) )
+
+pub slice-pass-requires-clause-pictured : goal.slice-pass-requires-clause-pictured-goal
+slice-pass-requires-clause-pictured it _ =
+    let (empty, settled) = it.requires.steps in
+    let (world, _, matches) = settled-now settled in
+    let books = it.args.books in
+    let inner = it.args.stepper.inner in
+    let engine = inner.engine in
+    let part = it.unwrap.result in
+    let part_is = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let made : it.rows-rows.result ≡ [ widened (past_at part.slot books.pasts) (text_of part.slot inner.engine) part ] =
+      it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+        ∙ ap (all_widened books.pasts inner.engine)
+          (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+    let small_kind : it.if-ends.kind ≤ 1 = elim it.if-ends.branch [
+        | inl way ↦ omega only way.kind-is
+        | inr way ↦ omega only way.kind-is
+      ] in
+    let sane = subst (λ (engine : Engine). Sane engine.memory engine.texts engine.jobs) it.engine-3.ensures.value it.engine-3.range-invariant.sane in
+    let plan = chunk-is {𝓁} {part = part} inner.begun {engine = engine} sane part_is in
+    let inside : part.slot < engine.memory.count = omega only (job-below engine.jobs part.slot plan.is_job, sane.size.1) in
+    let of = (matches.fits.slots part.slot inside).used (ap (λ job. has_job job || is_kept part.slot engine) plan.is_job) in
+    let widens = widens (past_at part.slot books.pasts) (held_by part.slot engine) plan.one.prompt (text_of part.slot engine) part
+        (world.places part.slot) (of.place plan.one plan.is_job).0 plan.from plan.some plan.fits plan.tokens in
+    finds-so books.pasts.rules.chunk {album = books.album} {album' = books.album} it.if-ends.kind {which = [ 0 ]} {which' = [ 0 ]} it.args.shown.places refl it.engine-3.ensures.value
+      (it.as_slice-3.ensures.value ∙ made) refl
+      (chunk-finds books.pasts.rules.chunk it.if-ends.kind plan widens
+        (subst (λ orders. Slice_shown books.album books.pasts orders it.args.stepper it.args.shown.places) empty it.requires.shows) part_is small_kind)

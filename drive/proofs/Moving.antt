@@ -1,0 +1,272 @@
+-- What the stepper does next leaves whoever waits for another request as they are, and none of them runs. Start at `next-waits`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Moving ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.begin.specs.Lemmas.Lists use not-none, same-some
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use job-below, none-begun, part-slot
+from Rattle.drive.crate.proofs.Chunk use end-part, if-true, long-reads, nothing-of, one-of, stops-asked
+from Rattle.drive.crate.proofs.Counting use each-one
+from Rattle.drive.crate.proofs.Layers use chunk-job
+from Rattle.drive.crate.proofs.Narrow use part-is, without-chunk
+from Rattle.drive.crate.proofs.Showing use none-or
+from Rattle.drive.specs.Pictured use None_over, Waits_right
+from Rattle.drive.specs.Shown use None_waits, stepper_in
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.types use pictures-Album as Album
+from Rattle.order.types use Order, Shape, Slice
+from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_of, parts_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.specs use
+    Does, asked, asked_first, asked_from, choice, first_of, has_job as runs_any, if_begun, long_one, makers_of, map
+from Rattle.step.types use Asked, Choice, Next, Stepper, Times
+from Rattle.turn.specs use Turned, after_hold, hold_of, is_free, makes, stays, stays_for, want_for
+from Rattle.turn.types use Hold, Waits
+from Rattle.weave.specs use begun_part, is_begun, part_from, wants_with
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same ones wait
+
+-- Nobody has begun that waits.
+waits-next : {album : Album} {pasts : Pasts} {before after : Stepper} → Waits_right album pasts before
+    → after.inner.engine ≡ before.inner.engine
+    → ((slot : ℕ) (job : Job) → job_of slot before.inner.engine ≡ Some job
+      → hold_of slot after.waits.holds ≡ hold_of slot before.waits.holds)
+    → ((slot : ℕ) → is_begun slot after.inner.begun ≡ true
+      → (hold_of slot before.waits.holds ≡ None) ⊎ (is_begun slot before.inner.begun ≡ true))
+    → Waits_right album pasts after
+waits-next {before = before} {after = after} it engine same begun = record {
+  holds = λ slot job hold runs has.
+    let was = was_there slot job runs in
+    let had = sym (same slot job was) ∙ has in
+    let (waits, text, before_it, owed) = it.holds slot job hold was had in
+    (waits, ap (λ (engine : Engine). length (get_or engine.texts slot [])) engine ∙ text,
+      not-begun slot had before_it (is_begun slot after.inner.begun) refl, owed);
+  owing = λ one job among runs its.
+    let was = was_there one.slot job runs in
+    it.owing one job among was its ∙ ap (λ hold. not (is_free hold)) (sym (same one.slot job was));
+  wide = it.wide ∙ sym (ap (λ (engine : Engine). engine.memory.count) engine);
+}
+  where
+    was_there : (slot : ℕ) (job : Job) → job_of slot after.inner.engine ≡ Some job → job_of slot before.inner.engine ≡ Some job
+    was_there slot _ runs = sym (ap (job_of slot) engine) ∙ runs
+
+    not-begun : (slot : ℕ) {hold : Hold} → hold_of slot before.waits.holds ≡ Some hold → is_begun slot before.inner.begun ≡ false
+        → (test : Bool) → is_begun slot after.inner.begun ≡ test → is_begun slot after.inner.begun ≡ false
+    not-begun _ _ _ false is = is
+    not-begun slot had wasnt true is = elim (begun slot is) [
+      | inl none ↦ absurd (grind only (had, none))
+      | inr was ↦ absurd (grind only (wasnt, was))
+    ]
+
+-- Who has to wait is as before.
+abbrev Over : Engine → List (Option Hold) → Type 0
+Over engine holds = (slot : ℕ) (job : Job) → slot < engine.memory.count → job_of slot engine ≡ Some job
+    → (hold_of slot holds ≡ None) ⊎ (stays slot engine holds ≡ true)
+
+let-go : (test : Bool) → after_hold test None ≡ None
+let-go true = refl
+let-go false = refl
+
+holds-next : {engine : Engine} {order : Order} {shape : Shape} {drafts : List (List ℕ)} {firsts : List ℕ} {wants : List Want}
+    {before after : Waits} → Turned engine order shape drafts firsts wants before after → Over engine before.holds
+    → length engine.jobs ≡ engine.memory.count → (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job
+    → hold_of slot after.holds ≡ hold_of slot before.holds
+holds-next {engine} {before = before} turned over size slot job is =
+    let inside : slot < engine.memory.count = omega only (job-below engine.jobs slot is, size) in
+    turned.holds slot inside ∙ elim (over slot job inside is) [
+      | inl none ↦ ap (after_hold (stays slot engine before.holds)) none ∙ let-go (stays slot engine before.holds) ∙ sym none
+      | inr does ↦ ap (λ test. after_hold test (hold_of slot before.holds)) does
+    ]
+
+-- ## None of them runs
+
+still-reads : (slot : ℕ) (engine : Engine) (holds : List (Option Hold)) (hold : Option Hold) (job : Job)
+    → stays_for slot engine holds hold ≡ true → job_of slot engine ≡ Some job → ltb (held_by slot engine) job.prompt ≡ true
+still-reads _ _ _ None _ never _ = absurd (grind only never)
+still-reads slot engine _ (Some _) job does is = grind only (does, is)
+
+-- Nothing is wanted of a slot that waits.
+wanted-free : (engine : Engine) (holds : List (Option Hold)) (slot : ℕ) {want : Want} {part : Part}
+    → (stays slot engine holds ≡ true → (job : Job) → job_of slot engine ≡ Some job → ltb (held_by slot engine) job.prompt ≡ true
+      → want.rows ≡ 0)
+    → Over engine holds → slot < engine.memory.count → part_of want slot engine ≡ Some part → hold_of slot holds ≡ None
+wanted-free engine holds slot {want} {part} nothing over inside made =
+    let (job, has, _, _, _) = part-is engine want slot part made in
+    elim (over slot job inside has) [
+      | inl none ↦ none
+      | inr does ↦ absurd (nothing-of engine want slot (nothing does job has (still-reads slot engine holds (hold_of slot holds) job does has)) made)
+    ]
+
+rows-none : (slices : List Slice) (first : ℕ) (drafts : List ℕ) (stay : Bool) (held : ℕ) (job : Option Job) (one : Job) → job ≡ Some one
+    → ltb held one.prompt ≡ true → stay ≡ true → (want_for slices first drafts stay held job).rows ≡ 0
+rows-none slices first drafts stay held job one is reads does = grind only (is, reads, does)
+
+long-some : (engine : Engine) (wants : List Want) (least count : ℕ) {one : Begun} → long_one engine wants least count ≡ Some one
+    → one.rows ≢ 0
+long-some _ _ _ zero never = absurd (grind only never)
+long-some engine wants least (suc slot) {one} is =
+    let rows = (get_or wants slot nothing_wanted).rows in
+    let test = ltb slot (length wants) && (not (makes (held_by slot engine) (job_of slot engine))
+      && (runs_any (job_of slot engine) && (ltb 0 rows && not (ltb rows least)))) in
+    elim (one-of (long_one engine wants least slot) (cond test (Some (record { slot = slot; rows = rows })) None) is) [
+      | inl before ↦ long-some engine wants least slot before
+      | inr here ↦
+          let (does, same) = if-true test here in
+          let size : one.rows ≡ rows = ap (λ (it : Begun). it.rows) (sym same) in
+          λ none. grind only (does, size, none)
+    ]
+
+-- ## What comes next
+
+abbrev pub Next_waits : Album → Pasts → Engine → Next → Type 0
+Next_waits album pasts engine (Next.Layers then _) = (then.inner.engine ≡ engine) × Waits_right album pasts then
+Next_waits album pasts engine (Next.Pass run) =
+    (engine_in run ≡ engine) × Waits_right album pasts (stepper_in run) × None_waits run
+
+mod _ {self : Stepper} {order : Order} {shape : Shape} {drafts : List (List ℕ)} {firsts : List ℕ} {wants : List Want}
+    {after : Waits} {times : Times} {album : Album} {pasts : Pasts}
+    (turned : Turned self.inner.engine order shape drafts firsts wants self.waits after)
+    (size : length self.inner.engine.jobs ≡ self.inner.engine.memory.count) (waits : Waits_right album pasts self)
+    (over : None_over self self.inner.engine.memory.count) where
+  abbrev engine : Engine
+  engine = self.inner.engine
+
+  -- As the turn says, or for a chunk that is under way as before.
+  holds-if : (begun : Option Begun) (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job
+      → hold_of slot (if_begun begun self.waits after).holds ≡ hold_of slot self.waits.holds
+  holds-if None slot job is = holds-next turned over size slot job is
+  holds-if (Some _) _ _ _ = refl
+
+  -- The slot of a chunk that has begun waits for nobody.
+  begun-free : (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → is_begun slot self.inner.begun ≡ true
+      → hold_of slot self.waits.holds ≡ None
+  begun-free slot job is begun = elim (none-or (hold_of slot self.waits.holds)) [
+    | inl none ↦ none
+    | inr (hold, has) ↦ absurd (grind only (begun, (waits.holds slot job hold is has).2))
+  ]
+
+  turn-free : (slot : ℕ) {part : Part} → slot < engine.memory.count → part_of (get_or wants slot nothing_wanted) slot engine ≡ Some part
+      → hold_of slot self.waits.holds ≡ None
+  turn-free slot inside made =
+      wanted-free engine self.waits.holds slot
+        (λ does job is reads. ap (λ (want : Want). want.rows) (turned.each slot inside)
+          ∙ rows-none turned.turn.slices (get_or firsts slot 0) (get_or drafts slot []) (stays slot engine self.waits.holds)
+              (held_by slot engine) (job_of slot engine) job is reads does)
+        over inside made
+
+  -- The chunk that stops now was under way, or its slot runs.
+  own-free : (begun : Option Begun) → self.inner.begun ≡ begun → {one : Asked} → asked_from self wants order times begun ≡ Some one
+      → (slot : ℕ) → is_begun slot (Some one.own) ≡ true
+      → (hold_of slot self.waits.holds ≡ None) ⊎ (is_begun slot self.inner.begun ≡ true)
+  own-free (Some own) is {one} found slot begun =
+      let same : own ≡ one.own = ap (λ (one : Asked). one.own) (same-some found) in
+      inr (ap (is_begun slot) (is ∙ ap Some same) ∙ begun)
+  own-free None _ {one} found slot begun = pick (first_of self wants) refl found
+    where
+      pick : (first : Option Begun) → first_of self wants ≡ first → map (asked_first self order times) first ≡ Some one
+          → (hold_of slot self.waits.holds ≡ None) ⊎ (is_begun slot self.inner.begun ≡ true)
+      pick None _ never = absurd (grind only never)
+      pick (Some own) is found =
+          let same : own ≡ one.own = ap (λ (one : Asked). one.own) (same-some found) in
+          let at : own.slot ≡ slot = ap (λ (own : Begun). own.slot) same ∙ grind only begun in
+          let (inside, rows, job, has, reads) = long-reads engine wants self.pacer.config.min_rows engine.memory.count is in
+          let some = long-some engine wants self.pacer.config.min_rows engine.memory.count is in
+          inl (subst (λ slot. hold_of slot self.waits.holds ≡ None) at (elim (over own.slot job inside has) [
+            | inl none ↦ none
+            | inr does ↦ absurd (some (rows ∙ ap (λ (want : Want). want.rows) (turned.each own.slot inside)
+                ∙ rows-none turned.turn.slices (get_or firsts own.slot 0) (get_or drafts own.slot []) (stays own.slot engine self.waits.holds)
+                    (held_by own.slot engine) (job_of own.slot engine) job has (grind only reads) does))
+          ]))
+
+  pub next-waits : (result : Next) → Does self (asked self wants order times) wants after drafts times
+        (choice self (asked self wants order times) times) result → Next_waits album pasts self.inner.engine result
+  next-waits result = on (choice self (asked self wants order times) times) refl result
+    where
+      on : (what : Choice) → choice self (asked self wants order times) times ≡ what → (result : Next)
+          → Does self (asked self wants order times) wants after drafts times what result → Next_waits album pasts engine result
+      on Choice.Others _ (Next.Layers _ _) (_, _, never, _, _) = absurd (grind only never)
+      on Choice.Go _ (Next.Layers _ _) (_, _, never, _, _) = absurd (grind only never)
+      on (Choice.Stop _ _) _ (Next.Pass _) (_, _, never, _, _) = absurd (grind only never)
+      on (Choice.Stop one to) stops (Next.Layers then _) (this, made, is, same, runs) =
+          let then_is : then ≡ made = grind only is in
+          let makers = makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count in
+          let (found, _) = stops-asked self.pacer makers times (asked self wants order times) (self.owed && ltb 0 makers) stops in
+          let engine_is : made.inner.engine ≡ engine = runs.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          let begun_is : this.inner.begun ≡ self.inner.begun = ap (λ (inner : Loop). inner.begun) same.inner in
+          let waits_are : made.waits ≡ if_begun self.inner.begun self.waits after =
+            runs.waits ∙ ap (λ begun. if_begun begun this.waits after) begun_is
+              ∙ ap (λ (waits : Waits). if_begun self.inner.begun waits after) same.waits in
+          subst (λ (then : Stepper). (then.inner.engine ≡ engine) × Waits_right album pasts then) (sym then_is)
+            (engine_is, waits-next {before = self} {after = made} waits engine_is
+              (λ slot job is. ap (λ (waits : Waits). hold_of slot waits.holds) waits_are ∙ holds-if self.inner.begun slot job is)
+              (λ slot begun. own-free self.inner.begun refl found slot (ap (is_begun slot) (sym runs.begun) ∙ begun)))
+      on Choice.Others _ (Next.Pass run) (this, made, is, same, others) =
+          let run_is : run ≡ made = grind only is in
+          let engine_is : engine_in made ≡ engine = others.passes.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          let begun_is : made.step.begun ≡ self.inner.begun = others.passes.begun ∙ ap (λ (inner : Loop). inner.begun) same.inner in
+          let waits_are : made.waits ≡ self.waits = others.waits ∙ same.waits in
+          let all = wants_with self.inner.begun false others.wants in
+          let each : (slot : ℕ) → slot < engine.memory.count
+              → get_or others.wants slot nothing_wanted ≡ want_for [] 0 (get_or drafts slot []) true (held_by slot engine) (job_of slot engine) =
+            subst (λ (inner : Loop). (slot : ℕ) → slot < inner.engine.memory.count → get_or others.wants slot nothing_wanted
+              ≡ want_for [] 0 (get_or drafts slot []) true (held_by slot inner.engine) (job_of slot inner.engine)) same.inner others.each in
+          let parts : parts_in made ≡ parts_of engine all engine.memory.count =
+            others.passes.parts ∙ ap (λ (inner : Loop). parts_of inner.engine (wants_with inner.begun false others.wants) inner.engine.memory.count)
+              same.inner in
+          subst (λ run. (engine_in run ≡ engine) × Waits_right album pasts (stepper_in run) × None_waits run) (sym run_is)
+            (engine_is, waits-next {before = self} {after = stepper_in made} waits engine_is
+                (λ slot _ _. ap (λ (waits : Waits). hold_of slot waits.holds) waits_are)
+                (λ slot begun. inr (ap (is_begun slot) (sym begun_is) ∙ begun)),
+              λ at part found.
+                let (slot, inside, there) = each-one engine all engine.memory.count omega at part
+                  (ap (λ parts. get_elem? parts at) (sym parts) ∙ found) in
+                let (_, _, slot_is, _, _) = part-is engine (get_or all slot nothing_wanted) slot part there in
+                ap (λ (waits : Waits). hold_of part.slot waits.holds) waits_are ∙ ap (λ slot. hold_of slot self.waits.holds) slot_is
+                  ∙ elim (without-chunk self.inner.begun others.wants slot) [
+                    | inl want ↦ wanted-free engine self.waits.holds slot
+                        (λ _ job is reads. ap (λ (want : Want). want.rows) (want ∙ each slot inside)
+                          ∙ rows-none [] 0 (get_or drafts slot []) true (held_by slot engine) (job_of slot engine) job is reads refl)
+                        over inside there
+                    | inr zero_rows ↦ absurd (nothing-of engine (get_or all slot nothing_wanted) slot zero_rows there)
+                  ])
+      on Choice.Go _ (Next.Pass run) (this, made, is, same, all) =
+          let run_is : run ≡ made = grind only is in
+          let engine_is : engine_in made ≡ engine = all.passes.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          let begun_is : this.inner.begun ≡ self.inner.begun = ap (λ (inner : Loop). inner.begun) same.inner in
+          let waits_are : made.waits ≡ if_begun self.inner.begun self.waits after =
+            all.waits ∙ ap (λ begun. if_begun begun this.waits after) begun_is
+              ∙ ap (λ (waits : Waits). if_begun self.inner.begun waits after) same.waits in
+          let holds : (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → hold_of slot made.waits.holds ≡ hold_of slot self.waits.holds =
+            λ slot job is. ap (λ (waits : Waits). hold_of slot waits.holds) waits_are ∙ holds-if self.inner.begun slot job is in
+          subst (λ run. (engine_in run ≡ engine) × Waits_right album pasts (stepper_in run) × None_waits run) (sym run_is)
+            (engine_is, waits-next {before = self} {after = stepper_in made} waits engine_is holds
+                (λ slot begun. absurd (grind only (none-begun slot all.passes.begun, begun))),
+              λ at part found. elim (none-or self.inner.begun) [
+                | inr (one, begun) ↦
+                    let its : begun_part this.inner ≡ Some part =
+                      end-part all (λ none. not-none (sym (sym none ∙ begun_is ∙ begun))) at part found in
+                    let its : part_from self.inner.begun engine ≡ Some part =
+                      ap (λ (inner : Loop). part_from inner.begun inner.engine) (sym same.inner) ∙ its in
+                    let (job, has) = chunk-job self.inner.begun its in
+                    holds part.slot job has ∙ begun-free part.slot job has (part-slot self.inner.begun its).0
+                | inl none ↦
+                    let parts : parts_in made ≡ parts_of engine wants engine.memory.count =
+                      all.passes.parts
+                        ∙ ap (λ (inner : Loop). parts_of inner.engine
+                            (wants_with inner.begun (if_begun inner.begun true false) (if_begun inner.begun [] wants)) inner.engine.memory.count) same.inner
+                        ∙ ap (λ begun. parts_of engine (wants_with begun (if_begun begun true false) (if_begun begun [] wants)) engine.memory.count)
+                            none in
+                    let (slot, inside, there) = each-one engine wants engine.memory.count omega at part
+                      (ap (λ parts. get_elem? parts at) (sym parts) ∙ found) in
+                    let (job, has, slot_is, _, _) = part-is engine (get_or wants slot nothing_wanted) slot part there in
+                    ap (λ slot. hold_of slot made.waits.holds) slot_is ∙ holds slot job has ∙ turn-free slot inside there
+              ])

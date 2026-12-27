@@ -5,7 +5,9 @@ mod Lining {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.begin.specs.Lemmas.Lists use not-none
+from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use cancel-lets, did-cancel
+from Rattle.drive.crate.proofs.Carried use same-view, shows-orders, view-shows
 from Rattle.drive.crate.proofs.Halfway use halves-as
 from Rattle.drive.crate.proofs.Lined use
     alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
@@ -189,6 +191,8 @@ impl-Drive-enter-invariant_of-self it =
           (subst (Steps old.doing old.sent old.stage old.held old.books.orders) (sym pasts) was.steps);
       memory = grind_qf;
       taken = was.taken;
+      shows = shows-orders old.doing orders
+          (view-shows (same-view it.enter.ensures.album (ap (λ (pasts : Pasts). pasts.slots) pasts)) old.doing old.held (λ _ so. so) was.shows);
       masked = masks-with old.doing old.sent old.stage old.held {old = old.books.forms.all} {new = it.borrow-enter.new.forms.all}
           (λ slot job is. it.enter.ensures.forms job.id
             (line-below old.books.lines job.id it.ranges.self-books-invariant.numbered.0 (was.lined slot job is))) was.masked;

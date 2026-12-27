@@ -146,8 +146,8 @@ rows-spelled engine parts (at ∷ rest) all =
     let others = rows-spelled engine parts rest all in
     grind only (one, two, others)
 
-pub books-impl-Books-pass-run_held-stage-requires-clause-tokens : goal.books-impl-Books-pass-run_held-stage-requires-clause-tokens-goal
-books-impl-Books-pass-run_held-stage-requires-clause-tokens it =
+pub books-impl-Books-pass-run_held-requires-clause-tokens : goal.books-impl-Books-pass-run_held-requires-clause-tokens-goal
+books-impl-Books-pass-run_held-requires-clause-tokens it =
     let engine = it.args.engine.now in
     let span = it.args.span.now in
     let parts = it.args.parts.now in

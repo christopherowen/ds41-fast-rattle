@@ -215,7 +215,7 @@ waits-over {album} {old} {new} {run} {stepper} waits runs each same begun count 
 pub over : {books : Books} {new : Pasts} {run : Running} {flight : Flight} {middle : Engine} {stepper : Stepper} {forks : List Fork}
     {given forked : List (List (Option ℕ))} {answers : List Answer} {alone : List Bool} {places : List Place} {later : List Order}
     (won : Option Won) (cuts : List Cut)
-    → Took_off books.pasts run flight → In_midst books run (rows_run flight.parts flight.forwards) places
+    → Took_off books.pasts run flight → In_midst books.album books.pasts run (rows_run flight.parts flight.forwards) places
     → Ran_as (engine_in run) middle (parts_in run) given forks forked answers → Stops_some (parts_in run) middle stepper.inner.engine
     → Goes_by books.pasts new stepper.inner.engine (parts_in run) alone later
     → ((slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ length (text_of slot (engine_in run)))

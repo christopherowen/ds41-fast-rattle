@@ -70,11 +70,11 @@ new-narrow {pasts} {engine} {world} fits one inside whose its reads few so_long 
 
 -- ## Which chunk begins
 
-if-true : {A : Type 0} (test : Bool) {x one : A} → cond test (Some x) None ≡ Some one → (test ≡ true) × (x ≡ one)
+pub if-true : {A : Type 0} (test : Bool) {x one : A} → cond test (Some x) None ≡ Some one → (test ≡ true) × (x ≡ one)
 if-true true is = (refl, same-some is)
 if-true false never = absurd (grind only never)
 
-one-of : (first other : Option Begun) {one : Begun} → or_else first other ≡ Some one → (first ≡ Some one) ⊎ (other ≡ Some one)
+pub one-of : (first other : Option Begun) {one : Begun} → or_else first other ≡ Some one → (first ≡ Some one) ⊎ (other ≡ Some one)
 one-of None _ is = inr is
 one-of (Some _) _ is = inl is
 
@@ -84,7 +84,7 @@ reads-on _ None _ never = absurd (grind only never)
 reads-on held (Some one) reads _ = (one, refl, grind only reads)
 
 -- It is what the turn wants of a slot that still reads its prompt.
-long-reads : (engine : Engine) (wants : List Want) (least count : ℕ) {one : Begun} → long_one engine wants least count ≡ Some one
+pub long-reads : (engine : Engine) (wants : List Want) (least count : ℕ) {one : Begun} → long_one engine wants least count ≡ Some one
     → (one.slot < count) × (one.rows ≡ (get_or wants one.slot nothing_wanted).rows)
       × (job : Job) × (job_of one.slot engine ≡ Some job) × (held_by one.slot engine < job.prompt)
 long-reads _ _ _ zero never = absurd (grind only never)
@@ -232,7 +232,7 @@ mod _ {self : Stepper} {order : Order} {shape : Shape} {drafts : List (List ℕ)
 
 -- ## The end of a chunk
 
-nothing-of : (engine : Engine) (want : Want) (slot : ℕ) {part : Part} → want.rows ≡ 0 → part_of want slot engine ≡ Some part → ⊥
+pub nothing-of : (engine : Engine) (want : Want) (slot : ℕ) {part : Part} → want.rows ≡ 0 → part_of want slot engine ≡ Some part → ⊥
 nothing-of engine want slot {part} none is = on (job_of slot engine) is
   where
     on : (job : Option Job) → part_for want slot (held_by slot engine) (text_of slot engine) job ≡ Some part → ⊥

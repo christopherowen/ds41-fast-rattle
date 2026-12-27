@@ -379,8 +379,8 @@ pub only-one : (test : Bool) {got : Option Work} {one other : Work} → got ≡ 
 only-one true is found = same-some (sym is ∙ found)
 only-one false is found = absurd (grind only (sym is ∙ found))
 
-pub books-impl-Books-pass-run_held-stage-requires-clause-masks : goal.books-impl-Books-pass-run_held-stage-requires-clause-masks-goal
-books-impl-Books-pass-run_held-stage-requires-clause-masks it =
+pub books-impl-Books-pass-run_held-requires-clause-masks : goal.books-impl-Books-pass-run_held-requires-clause-masks-goal
+books-impl-Books-pass-run_held-requires-clause-masks it =
     let copies = it.args.self.others.copies in
     let engine = it.args.engine.now in
     let span = it.args.span.now in
@@ -395,8 +395,8 @@ books-impl-Books-pass-run_held-stage-requires-clause-masks it =
 
 -- ## Copies
 
-pub books-impl-Books-pass-run_held-stage-requires-clause-copies : goal.books-impl-Books-pass-run_held-stage-requires-clause-copies-goal
-books-impl-Books-pass-run_held-stage-requires-clause-copies it =
+pub books-impl-Books-pass-run_held-requires-clause-copies : goal.books-impl-Books-pass-run_held-requires-clause-copies-goal
+books-impl-Books-pass-run_held-requires-clause-copies it =
     let owed = it.args.self.others.copies in
     let sent : Work = work_of owed it.args.engine.now it.args.span.now (picked it.args.parts.now it.args.which.now) in
     let same : sent ≡ it.unwrap-work.result =

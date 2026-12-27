@@ -13,7 +13,7 @@ ghost {
         Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
         marks_in, names, needed, number_of, owes_new, part_as_shown, prompt_fits, put_marks, those_elsewhere, those_running, unnamed
 };
-ghost { from Rattle.drive.specs.Pictured use Lengths_right, One_of, Pictured, Shows_then, Waits_right };
+ghost { from Rattle.drive.specs.Pictured use Blank, Lengths_right, One_of, Pictured, Shows_then, Waits_right };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.drive.types use pictures-Step as Then };
 ghost { from Rattle.step.types use Stepper };
@@ -171,7 +171,9 @@ fn needed(pictures: Vec<Picture>, kept: u32) -> Vec<Picture>
 impl Album {
     /// For so many slots, and before any request.
     #[total]
-    pub fn new(count: u32) -> Album {
+    pub fn new(count: u32) -> Album
+        ensures { Blank result count }
+    {
         let (mut marks, mut reused, mut left) = (Vec::new(), Vec::new(), count);
         while left > 0 {
             marks.push(Vec::new());
@@ -477,7 +479,8 @@ impl Album {
     /// The mover has the picture of the last `Look` now.
     #[total]
     pub fn looked(&mut self)
-        ensures { self.new.held ≡ elim self.old.asked [ Some one ↦ self.old.held ++ one ∷ [] | None ↦ self.old.held ] }
+        ensures held { self.new.held ≡ elim self.old.asked [ Some one ↦ self.old.held ++ one ∷ [] | None ↦ self.old.held ] }
+        ensures same { (self.new.marks ≡ self.old.marks) × (self.new.owing ≡ self.old.owing) }
     {
         if let Some(one) = self.asked {
             self.held.push(one);
@@ -487,7 +490,9 @@ impl Album {
 
     /// Some rank had no memory for it. There is another try after some other picture has gone.
     #[total]
-    pub fn refused(&mut self) {
+    pub fn refused(&mut self)
+        ensures { self.new ≡ record self.old { asked = None; is_full = true } }
+    {
         self.asked = None;
         self.is_full = true;
     }

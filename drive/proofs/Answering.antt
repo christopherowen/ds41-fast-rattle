@@ -3,13 +3,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Answering {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌≤◌
+from Prim.Native.Nat use suc, ◌≤◌
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
+from Rattle.begin.types use Pasts
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Blame use inside-of
+from Rattle.drive.crate.proofs.Carried use flies-on, lands-shown, none-any, same-view, shown-more, shows-at, shows-orders, shows-sent, view-shows
 from Rattle.drive.crate.proofs.Halfway use
     asks-then, at-rest, halves-as, halves-at, halves-heard, halves-quiet, halves-refused, halves-slots, then-lands
 from Rattle.drive.crate.proofs.Halves use leaves-held, then-more
@@ -37,6 +39,7 @@ from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from native.Bool use ltb
+from native.List use take
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -46,7 +49,7 @@ abbrev In_all : Drive → (doing : Doing) → (sent : Sent) → Type 0
 In_all drive doing sent = Steps doing sent drive.stage drive.held drive.books.orders drive.books.pasts
 
 -- What holds of the driver, by what it does and what has gone out.
-goes-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing ≡ doing → drive.sent ≡ sent → Goes_so drive
+pub goes-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing ≡ doing → drive.sent ≡ sent → Goes_so drive
     → In_all drive doing sent
 goes-with drive {doing} {sent} does out goes = subst (λ doing. In_all drive doing sent) does (subst (In_all drive drive.doing) out goes)
 
@@ -77,6 +80,8 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
           (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
       taken = (none-held (taken-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.taken).0, tt);
+      shows = shown-more old.stage old.shown old.held it.mapped.ensures.shows
+          (shows-at old it.in-Rests.is it.in-Map.is refl it.ranges.self-invariant.shows);
       masked = _;
       sized = sized-still {stage = old.stage} it.mapped.ensures.same it.ranges.self-invariant.sized;
       lined = it.mapped.ensures.lines (lined-with old it.in-Rests.is it.ranges.self-invariant.lined);
@@ -108,6 +113,10 @@ impl-Drive-heard-invariant_of-result-in-Full it =
               (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value)));
       memory = inl (it.refused.ensures.slabs.0,
         subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
+      shows = shows-orders old.doing orders
+          (view-shows (same-view it.refused.ensures.album (ap (λ (pasts : Pasts). pasts.slots) pasts)) old.doing old.held
+            (none-any (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0 refl)
+            (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Map.is refl it.ranges.self-invariant.shows)));
       taken = (none-held (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0,
         maps-between old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps));
       sized = sized-as {stage = old.stage} {next = next} it.refused.ensures.same (sizes-stay (Order.Unmap it.refused.result) old.stage next
@@ -130,6 +139,9 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
       memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
           (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
       taken = taken-with old refl it.in-First.is it.ranges.self-invariant.taken;
+      shows = shows-orders old.doing it.first.ensures.orders
+          (view-shows (same-view it.first.ensures.album it.first.ensures.past.1) old.doing old.held (λ _ so. so)
+            (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-First.is refl it.ranges.self-invariant.shows)));
       sized = sized-still {stage = old.stage} it.first.ensures.same it.ranges.self-invariant.sized;
       masked = masks-elsewhere old.doing Sent.First Sent.Nothing tt (masks-at old refl it.in-First.is refl it.ranges.self-invariant.masked);
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.first.ensures.lines) it.ranges.self-invariant.lined;
@@ -161,6 +173,9 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
           (halves-at old it.in-Asks.is it.in-Experts.is refl it.ranges.self-invariant.halves);
       taken = (asked.0, tt);
       masked = _;
+      shows = shown-more old.stage old.shown old.held
+          (lands-shown {old = old.books} {new = new} none_wait ran (it.land-stepper.ensures.shows stepper it.in-Some.is))
+          (shows-at old it.in-Asks.is it.in-Experts.is refl it.ranges.self-invariant.shows);
       sized = sized-still {stage = old.stage} it.land-stepper.ensures.same it.ranges.self-invariant.sized;
       lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks.field-0} (it.land-stepper.ensures.lands stepper it.in-Some.is)
           (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is)
@@ -202,6 +217,10 @@ impl-Drive-heard-invariant_of-result-in-Some it =
           (halves-heard {stage = old.stage} {orders = waiting old.held old.books.orders} {pasts = old.books.pasts} run it.in-Turn.field-1.at
             (halves-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.halves));
       taken = (none-held none_held, tt);
+      shows = shown-more old.stage old.shown old.held
+          (λ _. flies-on {flight = it.in-Turn.field-1} {flight' = flight} {count = suc it.in-Turn.field-1.at} {count' = flight.at} parts forwards
+            (ap (λ count. take count it.in-Turn.field-1.forwards) {x = flight.at} {y = suc it.in-Turn.field-1.at} (omega only at)))
+          (shows-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.shows);
       sized = it.ranges.self-invariant.sized;
       masked = subst (λ held. Between_so (wanted old.books.forms.all run.step.pass.engine flight) old.stage.masked held) (sym none_held)
           (inl (masks-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.masked));

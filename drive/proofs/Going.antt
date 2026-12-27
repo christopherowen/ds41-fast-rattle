@@ -73,8 +73,8 @@ none-of : {A : Type 0} (some : List A) → length some ≡ 0 → some ≡ []
 none-of [] _ = refl
 none-of (_ ∷ _) never = absurd (omega only never)
 
-pub books-impl-Books-pass-run_held-stage-requires-clause-goes : goal.books-impl-Books-pass-run_held-stage-requires-clause-goes-goal
-books-impl-Books-pass-run_held-stage-requires-clause-goes it =
+pub books-impl-Books-pass-run_held-requires-clause-goes : goal.books-impl-Books-pass-run_held-requires-clause-goes-goal
+books-impl-Books-pass-run_held-requires-clause-goes it =
     let engine = it.args.engine.now in
     let span = it.args.span.now in
     let rows = it.args.parts.now in

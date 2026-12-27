@@ -1,0 +1,335 @@
+-- The pictures stay right whatever goes out and whatever is answered. Start at `stays-shown` and `view-shows`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Carried ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.begin.specs use nobody, past_at
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Halfway use awaited-quiet, gone-quiet
+from Rattle.drive.crate.proofs.Seen use none-of
+from Rattle.drive.specs.Halves use gone_by
+from Rattle.drive.specs.Pictured use
+    All_cover, All_fed, Blank, Is_for, May_pass, One_of, Owed, Pictured, Right_in, Shows_right, Stands, There, Waits_right, first_row, mark_end
+from Rattle.drive.specs.Pictures use marks_at, number_of
+from Rattle.drive.specs.Shown use
+    Flies_shown, In_midst, Lands_shown, None_waits, Shown_alone, Shows_so, Slice_shown, Then_shown, Took_off, rows_run, stepper_in
+from Rattle.drive.specs.Steps use All_ran, awaited_by, engine_in
+from Rattle.drive.specs.Taken use length_for
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, pictures-Album as Album, pictures-Held as Held
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.gallery.specs use same
+from Rattle.gallery.types use key-Key as Key, prefix_image-Mark as Mark
+from Rattle.orders.types use Branch, Drafting, Order
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.shown.specs use give, if_so, no_places, no_shares, only
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running, Stepper
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Orders
+
+-- What holds once the next order is out.
+pub shown-more : {Good Good' : List Place → Type 0} (stage : Stage) (shown : Shown) (held : Option Order)
+    → ((places : List Place) → Good places → Good' places) → Then_shown stage shown held Good → Then_shown stage shown held Good'
+shown-more _ shown none more good = more shown.places good
+shown-more _ _ (some _) more good = λ next given. more next.places (good next given)
+
+-- Such an order leaves every picture where it is.
+abbrev pub Leaves : Order → Type 0
+Leaves order = (length : ℕ) (old next : Shown) → give order length old ≡ some next → next.places ≡ old.places
+
+pub stays-shown : {Good : List Place → Type 0} {stage : Stage} {shown : Shown} (order : Order) → Leaves order → Good shown.places
+    → Then_shown stage shown (some order) Good
+stays-shown {Good} {stage} {shown} order leaves good =
+    λ next given. subst Good (sym (leaves (length_for order stage) shown next given)) good
+
+same-places : {old next : Shown} → some old ≡ some next → next.places ≡ old.places
+same-places is = ap (λ (shown : Shown). shown.places) (sym (same-some is))
+
+if-places : (test : Bool) {old next : Shown} → if_so test old ≡ some next → next.places ≡ old.places
+if-places true is = same-places is
+if-places false never = absurd (grind only never)
+
+pub leaves-draft : (count : ℕ) (slots : List Drafting) → Leaves (Order.Draft count slots)
+leaves-draft _ slots _ old _ given = if-places (no_shares (only (λ one. one.slot) slots) old.places) given
+
+pub leaves-ahead : (slot from_ : ℕ) (tokens : List ℕ) → Leaves (Order.Ahead slot from_ tokens)
+leaves-ahead _ _ _ _ _ _ given = same-places given
+
+pub leaves-fork : (slot from_ : ℕ) (branches : List Branch) → Leaves (Order.Fork slot from_ branches)
+leaves-fork slot _ branches _ old _ given =
+    if-places (no_places slot old.places && no_shares (only (λ one. one.slot) branches) old.places) given
+
+-- The stage and the pictures may be others when no order is held.
+pub none-any : {stage stage' : Stage} {shown shown' : Shown} {held : Option Order} → held ≡ none → shown'.places ≡ shown.places
+    → (Good : List Place → Type 0) → Then_shown stage shown held Good → Then_shown stage' shown' held Good
+none-any {stage} {stage'} {shown} {shown'} is same Good it =
+    subst (λ held. Then_shown stage' shown' held Good) (sym is)
+      (subst Good (sym same) (subst (λ held. Then_shown stage shown held Good) is it))
+
+-- ## Another state with the same pictures
+
+-- Everything that decides where a picture has to be is as it was. There may be more that the mover holds.
+pub record Same_view (was now : Album) (old new : Pasts) : Type 0 where
+  pub marks : now.marks ≡ was.marks
+  pub owing : now.owing ≡ was.owing
+  pub held : (key : Key) (number : ℕ) → number_of key was.held ≡ Some number → number_of key now.held ≡ Some number
+  pub past : (slot : ℕ) → past_at slot new ≡ past_at slot old
+
+mod _ {was now : Album} {old new : Pasts} (view : Same_view was now old new) where
+  rows-as : (engine : Engine) (slot : ℕ) → first_row new engine slot ≡ first_row old engine slot
+  rows-as engine slot = ap (λ past. cond (eqb past.again 0) (held_by slot engine) past.again) (view.past slot)
+
+  marks-as : (slot : ℕ) → marks_at now slot ≡ marks_at was slot
+  marks-as slot = ap (λ marks. get_or marks slot []) view.marks
+
+  stands-as : {slot : ℕ} {mark : Mark} {place : Place} → Stands was slot mark place → Stands now slot mark place
+  stands-as {mark = mark} {place = place} it = record {
+    slot = it.slot; from_ = it.from_; end = it.end; number = view.held mark.key place.number it.number;
+  }
+
+  owed-as : {slot id : ℕ} {mark : Mark} → Owed was slot id mark → Owed now slot id mark
+  owed-as it = record {
+    one = it.one; among = subst (One_of it.one) (sym view.owing) it.among; slot = it.slot; id = it.id;
+    picture = it.picture; left = it.left; is = it.is;
+  }
+
+  is-for-as : {engine : Engine} {done : List Part} {place : Place} → Is_for was old engine done place → Is_for now new engine done place
+  is-for-as {engine} {place = place} it = record {
+    job = it.job; runs = it.runs; mark = it.mark; among = subst (One_of it.mark) (sym (marks-as place.slot)) it.among;
+    stands = stands-as it.stands; later = subst (◌< place.end) (sym (rows-as engine place.slot)) it.later; not_run = it.not_run;
+  }
+
+  there-as : {slot : ℕ} {mark : Mark} {orders : List Order} {places : List Place} → There was slot mark orders places
+      → There now slot mark orders places
+  there-as it = record { place = it.place; among = it.among; stands = stands-as it.stands; kept = it.kept; }
+
+  pub view-pictured : {engine : Engine} {done : List Part} {orders : List Order} {places : List Place}
+      → Pictured was old engine done orders places → Pictured now new engine done orders places
+  view-pictured {engine} it = record {
+    placed = λ place among. elim (it.placed place among) [
+      | inl dropped ↦ inl dropped
+      | inr (inl nobody) ↦ inr (inl nobody)
+      | inr (inr its) ↦ inr (inr (is-for-as its))
+    ];
+    whole = λ slot job mark is among more.
+      elim (it.whole slot job mark is (subst (One_of mark) (marks-as slot) among) (subst (◌< mark_end mark) (rows-as engine slot) more)) [
+        | inl owed ↦ inl (owed-as owed)
+        | inr (inl there) ↦ inr (inl (there-as there))
+        | inr (inr has_run) ↦ inr (inr has_run)
+      ];
+    owed = λ one picture job among left is its.
+      subst (One_of picture.mark) (sym (marks-as one.slot))
+        (it.owed one picture job (subst (One_of one) view.owing among) left is its);
+    covered = λ slot job is. subst (λ marks. All_cover marks job.prompt (text_of slot engine)) (sym (marks-as slot)) (it.covered slot job is);
+  }
+
+  pub view-waits : {stepper : Stepper} → Waits_right was old stepper → Waits_right now new stepper
+  view-waits it = record {
+    holds = λ slot job hold is has.
+      let (waits, text, begun, owed) = it.holds slot job hold is has in
+      (ap (λ past. past.waits) (view.past slot) ∙ waits, text, begun,
+        λ mark among. owed-as (owed mark (subst (One_of mark) (marks-as slot) among)));
+    owing = λ one job among is its. it.owing one job (subst (One_of one) view.owing among) is its;
+    wide = ap length view.marks ∙ it.wide;
+  }
+
+  pub view-fed : {engine : Engine} → All_fed was engine → All_fed now engine
+  view-fed fed one job among is its = fed one job (subst (One_of one) view.owing among) is its
+
+  view-midst : {run : Running} {done : List Part} {places : List Place} → In_midst was old run done places → In_midst now new run done places
+  view-midst {run} it = record { pictured = view-pictured it.pictured; waits = view-waits it.waits; fed = view-fed {engine = engine_in run} it.fed; runs = it.runs; }
+
+  pub view-shows : (doing : Doing) {sent : Sent} {stage stage' : Stage} {shown shown' : Shown} (held : Option Order) {orders : List Order}
+      → ((Good : List Place → Type 0) → Then_shown stage shown held Good → Then_shown stage' shown' held Good)
+      → Shows_so doing sent stage shown held was old orders → Shows_so doing sent stage' shown' held now new orders
+  view-shows (Doing.Rests _) {stage' = stage} {shown' = shown} held too it =
+      shown-more stage shown held (λ _ (pictured, waits). (view-pictured pictured, view-waits waits)) (too _ it)
+  view-shows (Doing.Layers stepper _) {stage' = stage} {shown' = shown} held too it =
+      shown-more stage shown held (λ _ ((pictured, waits), fed). ((view-pictured pictured, view-waits waits), view-fed {engine = stepper.inner.engine} fed)) (too _ it)
+  view-shows (Doing.Turn _ _ _) {stage' = stage} {shown' = shown} held too it =
+      shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
+  view-shows (Doing.Tries _ _ _) {stage' = stage} {shown' = shown} held too it =
+      shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
+  view-shows (Doing.Asks _ _ _ _ _) {stage' = stage} {shown' = shown} held too it =
+      shown-more stage shown held (λ _ (midst, alone). (view-midst midst, alone)) (too _ it)
+
+pub same-view : {was now : Album} {old new : Pasts} → now ≡ was → new.slots ≡ old.slots → Same_view was now old new
+same-view album slots = record {
+  marks = ap (λ (album : Album). album.marks) album; owing = ap (λ (album : Album). album.owing) album;
+  held = λ key _ is. ap (λ (album : Album). number_of key album.held) album ∙ is;
+  past = λ slot. ap (λ slots. get_or slots slot nobody) slots;
+}
+
+-- The mover has one picture more.
+number-more : (key : Key) (held : List Held) {number : ℕ} (more : List Held) → number_of key held ≡ Some number
+    → number_of key (held ++ more) ≡ Some number
+number-more _ [] _ never = absurd (grind only never)
+number-more key (one ∷ rest) {number} more is = on (same one.key.hash key.hash) is (number-more key rest more)
+  where
+    on : (test : Bool) → cond test (Some one.number) (number_of key rest) ≡ Some number
+        → (number_of key rest ≡ Some number → number_of key (rest ++ more) ≡ Some number)
+        → cond test (Some one.number) (number_of key (rest ++ more)) ≡ Some number
+    on true is _ = is
+    on false is later = later is
+
+pub more-view : {was now : Album} {pasts : Pasts} (more : List Held) → now.marks ≡ was.marks → now.owing ≡ was.owing
+    → now.held ≡ was.held ++ more → Same_view was now pasts pasts
+more-view {was} more marks owing held = record {
+  marks = marks; owing = owing;
+  held = λ key _ is. ap (number_of key) held ∙ number-more key was.held more is;
+  past = λ _. refl;
+}
+
+-- An answer about a picture: the mover has it now.
+pub looked-view : {was now : Album} {pasts : Pasts} (asked : Option Held) → was.asked ≡ asked
+    → now.held ≡ elim was.asked [ Some one ↦ was.held ++ one ∷ [] | None ↦ was.held ] → (now.marks ≡ was.marks) × (now.owing ≡ was.owing)
+    → Same_view was now pasts pasts
+looked-view {was} (Some one) is held (marks, owing) =
+    more-view [ one ] marks owing (held ∙ ap (λ asked. elim asked [ Some one ↦ was.held ++ one ∷ [] | None ↦ was.held ]) is)
+looked-view {was} None is held (marks, owing) =
+    more-view [] marks owing
+      (held ∙ ap (λ asked. elim asked [ Some one ↦ was.held ++ one ∷ [] | None ↦ was.held ]) is ∙ sym (append-nil was.held))
+
+-- ## In the driver
+
+pub shows-at : (drive : Drive) {doing : Doing} {sent : Sent} {held : Option Order} → drive.doing ≡ doing → drive.sent ≡ sent
+    → drive.held ≡ held
+    → Shows_so drive.doing drive.sent drive.stage drive.shown drive.held drive.books.album drive.books.pasts drive.books.orders
+    → Shows_so doing sent drive.stage drive.shown held drive.books.album drive.books.pasts drive.books.orders
+shows-at drive {doing} {sent} {held} does out holds so =
+    subst (λ doing. Shows_so doing sent drive.stage drive.shown held drive.books.album drive.books.pasts drive.books.orders) does
+      (subst (λ sent. Shows_so drive.doing sent drive.stage drive.shown held drive.books.album drive.books.pasts drive.books.orders) out
+        (subst (λ held. Shows_so drive.doing drive.sent drive.stage drive.shown held drive.books.album drive.books.pasts drive.books.orders)
+          holds so))
+
+-- An answer that isn't one to a pass changes nothing here.
+pub shows-sent : (doing : Doing) {sent sent' : Sent} {stage : Stage} {shown : Shown} {held : Option Order} {album : Album} {pasts : Pasts}
+    {orders : List Order} → ((at : ℕ) → gone_by sent at ≡ gone_by sent' at) → Shows_so doing sent stage shown held album pasts orders
+    → Shows_so doing sent' stage shown held album pasts orders
+shows-sent (Doing.Rests _) _ it = it
+shows-sent (Doing.Layers _ _) _ it = it
+shows-sent (Doing.Turn run flight _) {stage = stage} {shown = shown} {held = held} {album = album} {pasts = pasts} same it =
+    subst (λ count. Then_shown stage shown held (Flies_shown album pasts run flight count)) (same flight.at) it
+shows-sent (Doing.Tries run flight _) {stage = stage} {shown = shown} {held = held} {album = album} {pasts = pasts} same it =
+    subst (λ count. Then_shown stage shown held (Flies_shown album pasts run flight count)) (same flight.at) it
+shows-sent (Doing.Asks _ _ _ _ _) _ it = it
+
+pub shows-orders : (doing : Doing) {sent : Sent} {stage : Stage} {shown : Shown} {held : Option Order} {album : Album} {pasts : Pasts}
+    {orders orders' : List Order} → orders' ≡ orders → Shows_so doing sent stage shown held album pasts orders
+    → Shows_so doing sent stage shown held album pasts orders'
+shows-orders doing {sent} {stage} {shown} {held} {album} {pasts} same it =
+    subst (Shows_so doing sent stage shown held album pasts) (sym same) it
+
+-- ## Between two passes
+
+abbrev Flown : Album → Pasts → Running → (parts : List Part) → List Forward → (count : ℕ) → List Place → Type 0
+Flown album pasts run parts forwards count places =
+    In_midst album pasts run (rows_run parts (take count forwards)) places × Shown_alone (engine_in run) parts forwards places
+
+-- The answer to a pass has the turn go on.
+pub flies-on : {album : Album} {pasts : Pasts} {run : Running} {flight flight' : Flight} {count count' : ℕ} {places : List Place}
+    → flight'.parts ≡ flight.parts → flight'.forwards ≡ flight.forwards → take count' flight.forwards ≡ take count flight.forwards
+    → Flies_shown album pasts run flight count places → Flies_shown album pasts run flight' count' places
+flies-on {album} {pasts} {run} {flight} {flight'} {count' = count} {places = places} parts forwards same (midst, alone) =
+    subst (λ parts. Flown album pasts run parts flight'.forwards count places) (sym parts)
+      (subst (λ forwards. Flown album pasts run flight.parts forwards count places) (sym forwards)
+        (subst (λ forwards. In_midst album pasts run (rows_run flight.parts forwards) places) (sym same) midst, alone))
+
+pub take-past : {A : Type 0} (count : ℕ) (all : List A) → length all ≤ count → take count all ≡ all
+take-past zero [] _ = refl
+take-past zero (_ ∷ _) never = absurd (omega only never)
+take-past (suc _) [] _ = refl
+take-past (suc count) (one ∷ rest) few = ap (one ∷◌) (take-past count rest (omega only few))
+
+-- ## Before any request
+
+pub blank-shows : {album : Album} {pasts : Pasts} (orders : List Order) {stepper : Stepper} → Blank album stepper.inner.engine.memory.count
+    → ((slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job → ⊥) → Right_in album pasts orders stepper []
+blank-shows _ (owing, wide, marks) nobody = (record {
+  placed = λ _ never. absurd (none-of never);
+  whole = λ slot job _ is. absurd (nobody slot job is);
+  owed = λ one _ job _ _ is. absurd (nobody one.slot job is);
+  covered = λ slot job is. absurd (nobody slot job is);
+}, record {
+  holds = λ slot job _ is. absurd (nobody slot job is);
+  owing = λ one job _ is. absurd (nobody one.slot job is);
+  wide = wide;
+})
+
+-- ## An order goes out
+
+pub shows-told : (doing : Doing) (order : Order) {stage stage' : Stage} {shown next : Shown} {album : Album} {pasts : Pasts}
+    {orders : List Order} → give order (length_for order stage) shown ≡ some next
+    → Shows_so doing Sent.Nothing stage shown (some order) album pasts orders
+    → Shows_so doing (awaited_by order) stage' next none album pasts orders
+shows-told doing order {stage} {stage'} {shown} {next} {album} {pasts} {orders} given it =
+    shows-sent doing {sent = Sent.Nothing} {sent' = awaited_by order} {stage = stage'} {shown = next} {held = none} {orders = orders}
+      (λ at. sym (gone-quiet (awaited_by order) (awaited-quiet order) at)) (on doing it)
+  where
+    on : (doing : Doing) → Shows_so doing Sent.Nothing stage shown (some order) album pasts orders
+        → Shows_so doing Sent.Nothing stage' next none album pasts orders
+    on (Doing.Rests _) it = it next given
+    on (Doing.Layers _ _) it = it next given
+    on (Doing.Turn _ _ _) it = it next given
+    on (Doing.Tries _ _ _) it = it next given
+    on (Doing.Asks _ _ _ _ _) it = it next given
+
+-- ## A turn
+
+pub took-off : {pasts : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} → All_ran pasts run flight forks stage
+    → Took_off pasts run flight
+took-off (inl (_, ran)) = record { first = ran.first; begins = ran.begins; flies = ran.flies; }
+took-off (inr (_, tried)) = record { first = tried.first; begins = tried.begins; flies = tried.flies; }
+
+-- All of its passes have run, and the requests have their tokens.
+pub lands-shown : {old new : Books} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} {after : Stepper}
+    → old.orders ≡ [] → All_ran old.pasts run flight forks stage → Lands_shown old new run flight after → (places : List Place)
+    → Flies_shown old.album old.pasts run flight (length flight.forwards) places → Shows_right new after places
+lands-shown {old} {run = run} {flight = flight} empty ran lands places (midst, _) =
+    lands places empty (took-off ran)
+      (subst (λ forwards. In_midst old.album old.pasts run (rows_run flight.parts forwards) places)
+        (take-past (length flight.forwards) flight.forwards omega) midst)
+
+-- ## Before a turn
+
+abbrev pub Shown_ready : Books → Stepper → List Place → Type 0
+Shown_ready books stepper places = Shows_right books stepper places × (books.orders ≡ [] → May_pass books.album stepper)
+
+pub ready-as : {books books' : Books} {stepper stepper' : Stepper} {places : List Place} → books' ≡ books → stepper' ≡ stepper
+    → Shown_ready books stepper places → Shown_ready books' stepper' places
+ready-as {books' = books'} {stepper = stepper} {places = places} one other ready =
+    subst (λ stepper. Shown_ready books' stepper places) (sym other) (subst (λ books. Shown_ready books stepper places) (sym one) ready)
+
+pub ready-same : {old new : Books} {stepper : Stepper} {places : List Place} → new.album ≡ old.album → new.pasts ≡ old.pasts
+    → new.orders ≡ old.orders → Shown_ready old stepper places → Shown_ready new stepper places
+ready-same {old} {new} {stepper} {places} album pasts orders ready =
+    subst (λ album. Right_in album new.pasts new.orders stepper places × (new.orders ≡ [] → May_pass album stepper)) (sym album)
+      (subst (λ pasts. Right_in old.album pasts new.orders stepper places × (new.orders ≡ [] → May_pass old.album stepper)) (sym pasts)
+        (subst (λ orders. Right_in old.album old.pasts orders stepper places × (orders ≡ [] → May_pass old.album stepper)) (sym orders) ready))
+
+pub then-slice : {album : Album} {pasts : Pasts} {orders : List Order} {stepper then : Stepper} {places : List Place}
+    → Right_in album pasts orders stepper places → All_fed album stepper.inner.engine
+    → (then.inner.engine ≡ stepper.inner.engine) × Waits_right album pasts then → Slice_shown album pasts orders then places
+then-slice {album} {pasts} {orders} {places = places} (pictured, _) fed (engine, waits) =
+    ( (subst (λ engine. Pictured album pasts engine [] orders places) (sym engine) pictured, waits)
+    , subst (All_fed album) (sym engine) fed )
+
+pub then-midst : {album : Album} {pasts : Pasts} {orders : List Order} {stepper : Stepper} {run : Running} {places : List Place} → orders ≡ []
+    → Right_in album pasts orders stepper places → All_fed album stepper.inner.engine
+    → (engine_in run ≡ stepper.inner.engine) × Waits_right album pasts (stepper_in run) × None_waits run → In_midst album pasts run [] places
+then-midst {album} {pasts} {stepper = stepper} {run = run} {places = places} empty (pictured, _) fed (engine, waits, runs) = record {
+  pictured = subst (λ engine. Pictured album pasts engine [] [] places) (sym engine)
+      (subst (λ orders. Pictured album pasts stepper.inner.engine [] orders places) empty pictured);
+  waits = waits; fed = subst (All_fed album) (sym engine) fed; runs = runs;
+}

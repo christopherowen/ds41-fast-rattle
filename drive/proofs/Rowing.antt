@@ -35,7 +35,7 @@ widened-at pasts engine (first ∷ rest) zero {part} found =
     ap (λ (part : Part). Some (widened (past_at part.slot pasts) (text_of part.slot engine) part)) {x = first} {y = part} (grind only found)
 widened-at pasts engine (_ ∷ rest) (suc at) found = widened-at pasts engine rest at found
 
-starts : (past : Past) (text : List ℕ) (part : Part) (held : ℕ) → part.from ≡ held
+pub starts : (past : Past) (text : List ℕ) (part : Part) (held : ℕ) → part.from ≡ held
     → (widened past text part).from ≡ cond (eqb past.again 0) held past.again
 starts past text part held is = on (eqb past.again 0) refl
   where

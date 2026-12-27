@@ -360,6 +360,37 @@ pass-shows {album} {pasts} {engine} done (row ∷ rest) shown it =
       (pass-shows (done ++ [ row ]) rest next (one-shows row it))
 
 -- And no other place has come.
+pub ran-both : (some more : List Rows) (shown : Shown) → ran_parts (some ++ more) shown ≡ ran_parts more (ran_parts some shown)
+ran-both [] _ _ = refl
+ran-both (part ∷ rest) more shown = ran-both rest more (record shown { places = left_after part.slot (end_of part) shown.places })
+
+-- A slot that nobody has gets rows of a branch.
+idle-left : {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} {places : List Place} (slot length : ℕ)
+    → job_of slot engine ≡ None → Pictured album pasts engine done [] places → Pictured album pasts engine done [] (left_after slot length places)
+idle-left {engine = engine} {places = places} slot length nobody it = record {
+  placed = λ place there. it.placed place (left-was slot length places place there).0;
+  whole = λ its job mark is among more. elim (it.whole its job mark is among more) [
+    | inl owed ↦ inl owed
+    | inr (inr has_run) ↦ inr (inr has_run)
+    | inr (inl there) ↦ inr (inl (record {
+        place = there.place; stands = there.stands; kept = there.kept;
+        among = elim (left-has slot length places there.place there.among) [
+          | inl stays ↦ stays
+          | inr (same, _) ↦ absurd (grind only (nobody, sym (ap (λ slot. job_of slot engine) (sym there.stands.slot ∙ same)) ∙ is))
+        ];
+      }))
+  ];
+  owed = it.owed; covered = it.covered;
+}
+
+pub idle-shows : {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} (parts : List Rows) (shown : Shown)
+    → ((part : Rows) → One_of part parts → job_of part.slot engine ≡ None) → Pictured album pasts engine done [] shown.places
+    → Pictured album pasts engine done [] (ran_parts parts shown).places
+idle-shows [] _ _ it = it
+idle-shows (part ∷ rest) shown nobody it =
+    idle-shows rest (record shown { places = left_after part.slot (end_of part) shown.places })
+      (λ other among. nobody other (is-later part among)) (idle-left part.slot (end_of part) (nobody part (is-first part rest)) it)
+
 pub ran-less : (parts : List Rows) (shown : Shown) (place : Place) → One_of place (ran_parts parts shown).places → One_of place shown.places
 ran-less [] _ _ there = there
 ran-less (part ∷ rest) shown place there =

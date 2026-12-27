@@ -26,7 +26,7 @@ ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
-ghost { from Rattle.drive.specs.Pictured use Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
+ghost { from Rattle.drive.specs.Pictured use Blank, Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
 ghost { from Rattle.drive.specs.Shown use Lands_shown };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
@@ -46,6 +46,7 @@ ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.shown.specs use fits_parts, run as run_shown };
 ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.turn.specs use hold_of };
 ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word };
@@ -197,6 +198,7 @@ impl Books {
         ensures same { result.settings ≡ settings }
         ensures knows { (engine : _) → Of_size settings (backing_of engine) → Follows settings result.others engine }
         ensures unmapped { result.mapping ≡ [] }
+        ensures album { Blank result.album settings.slots }
         ensures nothing { (result.orders ≡ []) × ((slot : ℕ) → past_at slot result.pasts ≡ nobody) }
         ensures right {
             (engine : _) (world : World) → engine.memory.count ≡ settings.slots → Unused engine world → Fits result.pasts engine world
@@ -262,6 +264,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures steps { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures mapping { self.new.mapping ≡ self.old.mapping }
+        ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
         ensures forms {
             (id : ℕ) → id < self.old.next_id → session_of id self.new.forms.all ≡ session_of id self.old.forms.all
@@ -411,6 +414,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures pages { self.new.pages ≡ (backing_of stepper.now.inner.engine).pages }
         ensures others { self.new.others ≡ self.old.others }
+        ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
     {
         let backing = stepper.engine().memory().backing();
@@ -454,6 +458,7 @@ impl Books {
         ensures says { (self.new.orders ≡ self.old.orders) × (self.new.pasts ≡ self.old.pasts) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures others { self.new.others ≡ self.old.others }
+        ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
     {
         let mut slabs = Vec::new();
@@ -905,6 +910,7 @@ impl Books {
         ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
         ensures past { (self.new.pasts.rules ≡ self.old.pasts.rules) × (self.new.pasts.slots ≡ self.old.pasts.slots) }
         ensures others { self.new.others ≡ self.old.others }
+        ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
     {
         if self.waiting.len() == 0 {
@@ -946,6 +952,7 @@ impl Books {
         }
         ensures takes { (order : _) → result ≡ Some order → Taken order stage.now × Shows order stage.now shown.now }
         ensures others { self.new.others ≡ self.old.others }
+        ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
     {
         if self.guessed {
@@ -998,6 +1005,7 @@ impl Books {
     pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
         requires lined { Has_lines self.old.lines stepper.old.inner.engine }
         ensures shows { Still_shows self.old self.new stepper.old stepper.new }
+        ensures ready { May_pass self.old.album stepper.old → May_pass self.new.album stepper.new }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -1165,10 +1173,16 @@ impl Books {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → half_takes stage.half asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true
         }
+        requires pictured {
+            forks.now ≡ [] → (are_whole self.album shown.places parts.now which.now ≡ true)
+                × (fits_parts (as_shown self.pasts.rules.chunk self.album parts.now which.now) (eqb span.now.kind 2) (eqb (length which.now) 1)
+                    shown.places (all_rows engine.now (picked parts.now which.now)) ≡ true)
+        }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
         ensures slabs { (sent : _) → result ≡ Some sent → (sent.0.mapping ≡ self.mapping) × (sent.1.mapped ≡ stage.mapped) }
         ensures pasts { (sent : _) → result ≡ Some sent → sent.0.pasts ≡ self.pasts }
+        ensures album { (sent : _) → result ≡ Some sent → sent.0.album ≡ self.album }
         ensures knows { (sent : _) → result ≡ Some sent → Follows sent.0.settings sent.0.others engine.now }
         ensures told {
             (sent : _) → result ≡ Some sent
@@ -1186,6 +1200,16 @@ impl Books {
                 × (sent.3
                   ≡ Order.Run (record { as_many = as_many'; as_shown = as_shown self.pasts.rules.chunk self.album parts.now which.now })
                     asked words)
+        }
+        ensures shows {
+            (sent : _) → result ≡ Some sent → forks.now ≡ []
+            → run_shown (as_shown self.pasts.rules.chunk self.album parts.now which.now)
+                (work_of self.others.copies engine.now span.now (picked parts.now which.now)) shown ≡ Some sent.2
+        }
+        ensures beside {
+            (sent : _) → result ≡ Some sent → forks.now ≢ []
+            → run_shown (as_shown self.pasts.rules.chunk self.album parts.now which.now)
+                (with_forks (work_of self.others.copies engine.now span.now (picked parts.now which.now)) forks.now) shown ≡ Some sent.2
         }
         ensures asks {
             (sent : _) → result ≡ Some sent
@@ -1209,24 +1233,23 @@ impl Books {
         ensures lines { (sent : _) → result ≡ Some sent → sent.0.lines ≡ self.lines }
     {
         let mut books = self;
-        if !books.album.are_whole(&shown, parts, which) {
-            return None;
-        }
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);
         let mut asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which);
         let words = books.others.message(engine, span, parts, which, forks)?;
         let mut work = books.others.work(engine, span, parts, which).unwrap();
-        let stage = if forks.len() == 0 {
-            // Every page of a slot has memory, so `stage` need not look.
+        let (stage, shown) = if forks.len() == 0 {
+            // Every page of a slot has memory, so `stage` need not look. And all pictures are in place.
             let _ = engine.memory().backing();
-            stage.run_held(asked.as_slice(), &work)
+            (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
         } else {
+            if !books.album.are_whole(&shown, parts, which) {
+                return None;
+            }
             // No slot has the pages of a branch, so here they are looked at one by one.
             ask_alike(&mut asked, forks);
             add_branches(&mut work, forks);
-            stage.run(asked.as_slice(), &work)?
+            (stage.run(asked.as_slice(), &work)?, shown.run(as_shown, &work)?)
         };
-        let shown = shown.run(as_shown, &work)?;
         books.others.sent(work);
         Some((books, stage, shown, Order::Run { how: How { as_many, as_shown }, asked, work: words }))
     }

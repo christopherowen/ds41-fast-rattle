@@ -78,6 +78,10 @@ pub record Stands (album : Album) (own : ℕ) (mark : Mark) (place : Place) : Ty
   pub end : place.end ≡ mark_end mark
   pub number : number_of mark.key album.held ≡ Some place.number
 
+-- It has nothing for any of these slots.
+abbrev pub Blank : Album → (count : ℕ) → Type 0
+Blank album count = (album.owing ≡ []) × (length album.marks ≡ count) × ((slot : ℕ) → marks_at album slot ≡ [])
+
 -- What a place is for. `done` are the rows that have run since `engine` was so.
 pub record Is_for (album : Album) (pasts : Pasts) (engine : Engine) (done : List Part) (place : Place) : Type 0 where
   pub job : Job
@@ -176,9 +180,12 @@ May_pass album stepper = None_over stepper stepper.inner.engine.memory.count × 
 
 -- ## In the books
 
+abbrev pub Right_in : Album → Pasts → (orders : List Order) → Stepper → List Place → Type 0
+Right_in album pasts orders stepper places =
+    Pictured album pasts stepper.inner.engine [] orders places × Waits_right album pasts stepper
+
 abbrev pub Shows_right : Books → Stepper → List Place → Type 0
-Shows_right books stepper places =
-    Pictured books.album books.pasts stepper.inner.engine [] books.orders places × Waits_right books.album books.pasts stepper
+Shows_right books stepper places = Right_in books.album books.pasts books.orders stepper places
 
 -- What the mover has, and that all requests have lines, is known as well.
 abbrev pub Known_there : Books → Stepper → World → List Place → Type 0
