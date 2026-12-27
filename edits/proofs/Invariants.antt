@@ -1,0 +1,275 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.edits.crate.given as given
+use Rattle.edits.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ⊤
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+-- ## The text
+
+abbrev pub is_in {𝓁} : given.is_in-given {𝓁, _}
+is_in = record {
+  loop-one = λ now. specs.among now.one-iterator now.token ≡ specs.among now.list.now now.token;
+}
+
+abbrev pub bucket {𝓁} : given.bucket-given {𝓁, _}
+bucket = record {
+  loop-at = λ now. now.at ≤ length now.bytes.now;
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub same_before {𝓁} : given.same_before-given {𝓁, _}
+same_before = record {
+  loop-same = λ now. now.same ≤ now.most;
+  loop-same-measure = λ now. now.most - now.same;
+}
+
+abbrev pub after_first {𝓁} : given.after_first-given {𝓁, _}
+after_first = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.places - now.at;
+}
+
+abbrev pub impl-Edits-follow {𝓁} : given.impl-Edits-follow-given {𝓁, _}
+impl-Edits-follow = record {
+  loop-at = λ now. now.self.old.tokens ≡ now.args.self.old.tokens;
+  loop-at-measure = λ now. length now.self.page.text - now.at;
+}
+
+abbrev pub impl-Edits-fits {𝓁} : given.impl-Edits-fits-given {𝓁, _}
+impl-Edits-fits = record {
+  loop-at = λ now. now.count ≡ length now.self.now.tokens;
+  loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub impl-Edits-seek {𝓁} : given.impl-Edits-seek-given {𝓁, _}
+impl-Edits-seek = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub impl-Edits-read {𝓁} : given.impl-Edits-read-given {𝓁, _}
+impl-Edits-read = record {
+  loop-self = λ now.
+      (specs.Begins now.args.self.old.tokens now.text.now → specs.Begins now.self.old.tokens now.text.now)
+        × (length now.self.old.tokens + now.left ≤ length now.args.self.old.tokens + 16384);
+  loop-self-measure = λ now. now.left;
+}
+
+-- ## Pages
+
+abbrev pub page-number_in {𝓁} : given.page-number_in-given {𝓁, _}
+page-number_in = record { loop-byte = λ now. ⊤; }
+
+abbrev pub page-impl-Page-is_same {𝓁} : given.page-impl-Page-is_same-given {𝓁, _}
+page-impl-Page-is_same = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.count - now.at;
+}
+
+abbrev pub page-impl-Page-event_at {𝓁} : given.page-impl-Page-event_at-given {𝓁, _}
+page-impl-Page-event_at = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.self.now.events);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub page-impl-Page-has_word {𝓁} : given.page-impl-Page-has_word-given {𝓁, _}
+page-impl-Page-has_word = record { loop-byte = λ now. ⊤; }
+
+abbrev pub page-impl-Page-word_end {𝓁} : given.page-impl-Page-word_end-given {𝓁, _}
+page-impl-Page-word_end = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.to - now.at;
+}
+
+-- ## The cursor
+
+abbrev pub cursor-impl-Cursor-put {𝓁} : given.cursor-impl-Cursor-put-given {𝓁, _}
+cursor-impl-Cursor-put = record {
+  loop-back = λ now. ⊤;
+  loop-back-measure = λ now. now.same - now.back;
+}
+
+abbrev pub cursor-impl-Cursor-follow_twins {𝓁} : given.cursor-impl-Cursor-follow_twins-given {𝓁, _}
+cursor-impl-Cursor-follow_twins = record {
+  loop-twin = λ now. ⊤;
+  loop-from = λ now. ⊤;
+  loop-from-measure = λ now. length now.left - now.from;
+}
+
+abbrev pub cursor-impl-Cursor-is_unsure {𝓁} : given.cursor-impl-Cursor-is_unsure-given {𝓁, _}
+cursor-impl-Cursor-is_unsure = record { loop-twin = λ now. ⊤; }
+
+abbrev pub cursor-differ {𝓁} : given.cursor-differ-given {𝓁, _}
+cursor-differ = record {
+  loop-cursor = λ now. now.back ≤ now.end;
+  loop-cursor-measure = λ now. now.end - now.back;
+}
+
+abbrev pub cursor-line_up {𝓁} : given.cursor-line_up-given {𝓁, _}
+cursor-line_up = record {
+  loop-there = λ now. ⊤;
+  loop-there-measure = λ now. now.far - now.there;
+}
+
+abbrev pub cursor-realign {𝓁} : given.cursor-realign-given {𝓁, _}
+cursor-realign = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.last + 1 - now.at;
+}
+
+abbrev pub cursor-same_before {𝓁} : given.cursor-same_before-given {𝓁, _}
+cursor-same_before = record {
+  loop-same = λ now. ⊤;
+  loop-same-measure = λ now. now.most - now.same;
+}
+
+abbrev pub cursor-has_letter {𝓁} : given.cursor-has_letter-given {𝓁, _}
+cursor-has_letter = record { loop-byte = λ now. ⊤; }
+
+abbrev pub cursor-learn_source {𝓁} : given.cursor-learn_source-given {𝓁, _}
+cursor-learn_source = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+  loop-from = λ now. ⊤;
+}
+
+abbrev pub cursor-skipped {𝓁} : given.cursor-skipped-given {𝓁, _}
+cursor-skipped = record {
+  loop-left = λ now. ⊤;
+  loop-left-measure = λ now. now.left;
+  loop-one = λ now. ⊤;
+}
+
+-- ## Rules
+
+abbrev pub rules-first_number {𝓁} : given.rules-first_number-given {𝓁, _}
+rules-first_number = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.text - now.at;
+  loop-end = λ now. now.at ≤ now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub rules-shape {𝓁} : given.rules-shape-given {𝓁, _}
+rules-shape = record { loop-byte = λ now. ⊤; }
+
+abbrev pub rules-padded {𝓁} : given.rules-padded-given {𝓁, _}
+rules-padded = record {
+  loop-all = λ now. ⊤;
+  loop-all-measure = λ now. now.length - length now.all;
+}
+
+abbrev pub rules-fit {𝓁} : given.rules-fit-given {𝓁, _}
+rules-fit = record {
+  loop-byte = λ now. ⊤;
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.end - now.at;
+}
+
+abbrev pub rules-impl-Rules-at {𝓁} : given.rules-impl-Rules-at-given {𝓁, _}
+rules-impl-Rules-at = record {
+  loop-left = λ now. now.left ≤ length now.self.now.pieces;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub rules-impl-Rules-not_followed {𝓁} : given.rules-impl-Rules-not_followed-given {𝓁, _}
+rules-impl-Rules-not_followed = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.self.pieces - now.at;
+}
+
+abbrev pub rules-impl-Rules-kept {𝓁} : given.rules-impl-Rules-kept-given {𝓁, _}
+rules-impl-Rules-kept = record {
+  loop-stop = λ now. ⊤;
+  loop-stop-measure = λ now. now.start - now.stop;
+}
+
+abbrev pub rules-impl-Rules-learn_piece {𝓁} : given.rules-impl-Rules-learn_piece-given {𝓁, _}
+rules-impl-Rules-learn_piece = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.self.pieces - now.at;
+}
+
+abbrev pub rules-all_word {𝓁} : given.rules-all_word-given {𝓁, _}
+rules-all_word = record { loop-byte = λ now. ⊤; }
+
+abbrev pub rules-last_of {𝓁} : given.rules-last_of-given {𝓁, _}
+rules-last_of = record { loop-one = λ now. ⊤; }
+
+-- ## The sketch
+
+abbrev pub sketch-sketch {𝓁} : given.sketch-sketch-given {𝓁, _}
+sketch-sketch = record {
+  loop-token = λ now. specs.Grown now.args.page.old now.page.old;
+  loop-byte = λ now. specs.Grown now.args.page.old now.page.old;
+}
+
+abbrev pub sketch-impl-Writing-push_all {𝓁} : given.sketch-impl-Writing-push_all-given {𝓁, _}
+sketch-impl-Writing-push_all = record {
+  loop-at = λ now. specs.Grown now.args.page.old now.page.old;
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub sketch-impl-Writing-generate {𝓁} : given.sketch-impl-Writing-generate-given {𝓁, _}
+sketch-impl-Writing-generate = record {
+  loop-left = λ now. specs.Grown now.args.page.old now.page.old;
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub sketch-first_value {𝓁} : given.sketch-first_value-given {𝓁, _}
+sketch-first_value = record {
+  loop-end = λ now. now.from ≤ now.end;
+  loop-end-measure = λ now. now.far - now.end;
+  loop-high = λ now. now.found.before ≤ now.high;
+  loop-high-measure = λ now. length now.prompt - now.high;
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.high - now.at;
+}
+
+-- ## Tokens
+
+abbrev pub spelling-whole {𝓁} : given.spelling-whole-given {𝓁, _}
+spelling-whole = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub spelling-encode {𝓁} : given.spelling-encode-given {𝓁, _}
+spelling-encode = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.text - now.at;
+  loop-end = λ now. now.at ≤ now.end;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub spelling-cut_of {𝓁} : given.spelling-cut_of-given {𝓁, _}
+spelling-cut_of = record {
+  loop-left = λ now. (now.token ≤ length now.answer.tokens.now) × (now.cut ≤ now.answer.count);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub spelling-starts_with {𝓁} : given.spelling-starts_with-given {𝓁, _}
+spelling-starts_with = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.start - now.at;
+}
+
+abbrev pub spelling-tokens_of {𝓁} : given.spelling-tokens_of-given {𝓁, _}
+spelling-tokens_of = record {
+  loop-at = λ now.
+      (length now.draft ≤ now.most) × (now.head ≤ now.from)
+        × specs.Real now.vocabulary.now now.answer.specials.now now.draft
+        × (now.from ≡ now.head + now.sketch.now.given + length (specs.bytes_in now.vocabulary.now now.draft))
+        × specs.Starts (drop (now.head + now.sketch.now.given) now.text.now)
+          (specs.bytes_in now.vocabulary.now now.draft);
+  loop-at-measure = λ now. length now.tokens - now.at;
+}
+
+abbrev pub spelling-chance_of {𝓁} : given.spelling-chance_of-given {𝓁, _}
+spelling-chance_of = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. now.end - now.at;
+}

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "edits",
+    deps = [
+        "//decimal",
+        "//fields",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

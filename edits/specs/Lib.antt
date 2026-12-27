@@ -1,0 +1,68 @@
+-- What a draft is, and what making one leaves as it was.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.edits.types use Drafted, page-Page as Page
+from Rattle.tokens.specs.Prompt use bytes_for_grammar
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Option, Some, ⊤, cond
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub among : List ℕ → (token : ℕ) → Bool
+among [] _ = false
+among (one ∷ rest) token = cond (eqb one token) true (among rest token)
+
+-- ## The bytes of tokens
+
+-- A token without text is written with a byte that no text has, and its number.
+abbrev pub spelled : (bytes : Option (List ℕ)) → (token : ℕ) → List ℕ
+spelled (Some bytes) _ = bytes
+spelled None token =
+    255 ∷ (128 + (token / 16384) % 128) ∷ (128 + (token / 128) % 128) ∷ (128 + token % 128) ∷ []
+
+abbrev pub bytes_of : Vocabulary → (token : ℕ) → List ℕ
+bytes_of vocabulary token = spelled (bytes_for_grammar vocabulary token) token
+
+abbrev pub bytes_in : Vocabulary → List Drafted → List ℕ
+bytes_in _ [] = []
+bytes_in vocabulary (one ∷ rest) = bytes_of vocabulary one.token ++ bytes_in vocabulary rest
+
+-- ## A draft
+
+-- The model has each token, and the request had those without text.
+abbrev pub Real : Vocabulary → (specials : List ℕ) → List Drafted → Type 0
+Real _ _ [] = ⊤
+Real vocabulary specials (one ∷ rest) =
+    (one.token < 129280) × (bytes_for_grammar vocabulary one.token ≡ None → among specials one.token ≡ true)
+      × Real vocabulary specials rest
+
+-- A text starts with these bytes.
+abbrev pub Starts : (text bytes : List ℕ) → Type 0
+Starts text bytes = take (length bytes) text ≡ bytes
+
+-- ## What stays
+-- The proofs of these three see only their lemmas in `proofs/Pages.antt`.
+
+-- The text is the same, and at most there are more events.
+unfoldable pub Kept : Page → Page → Type 0
+Kept old new =
+    (new.text ≡ old.text) × (take (length old.events) new.events ≡ old.events) × (new.answer ≡ old.answer)
+
+-- The same, but the text may be longer.
+unfoldable pub Grown : Page → Page → Type 0
+Grown old new =
+    (take (length old.text) new.text ≡ old.text) × (take (length old.events) new.events ≡ old.events)
+      × (new.answer ≡ old.answer)
+
+-- So many bytes and so many events are the same.
+unfoldable pub Held : (count events : ℕ) → Page → Page → Type 0
+Held count events old new =
+    (take count new.text ≡ take count old.text) × (take events new.events ≡ take events old.events)
+      × (new.answer ≡ old.answer)
+
+-- The tokens that were read are the first ones of the text.
+abbrev pub Begins : (tokens text : List ℕ) → Type 0
+Begins tokens text = tokens ≡ take (length tokens) text

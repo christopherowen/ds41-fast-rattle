@@ -1,0 +1,259 @@
+    if times < 200 { times + 1 } else { times }
+=>
+    times + 1
+----
+    if product < ONE as u64 { product as u32 } else { ONE }
+=>
+    if product < ONE as u64 { product as u32 } else { ONE + 1 }
+----
+        if at >= REASONS {
+            return ONE;
+        }
+=>
+        if at > REASONS {
+            return ONE;
+        }
+----
+right.saturating_mul(268_435_456) / (all / 4);
+=>
+right.saturating_mul(268_435_456) / (seen / 4);
+----
+        if at >= REASONS {
+            return;
+        }
+=>
+----
+                low = middle + 1;
+=>
+                low = middle;
+----
+            let middle = low + (high - low) / 2;
+=>
+            let middle = low + (high - low);
+----
+            if self.at(one.saturating_add(at)) != self.at(other.saturating_add(at)) {
+                return false;
+            }
+            at += 1;
+=>
+            if self.at(one.saturating_add(at)) != self.at(other.saturating_add(at)) {
+                return false;
+            }
+            at += if self.at(at) == 0 { 0 } else { 1 };
+----
+        if anchor >= self.events.len() {
+=>
+        if anchor > self.events.len() {
+----
+    let limit = lesser(most, 32) * 7 + 8;
+=>
+    let limit = lesser(most, 33) * 7 + 8;
+----
+    sketch.given = given;
+=>
+    sketch.given = page.text.len();
+----
+            left -= 1;
+            let end = page.text.len();
+=>
+            let end = page.text.len();
+----
+        let end = greater(end, count);
+=>
+----
+        page.text.truncate(end);
+=>
+        page.text.truncate(end.saturating_sub(1));
+----
+        page.text.push(byte);
+=>
+        page.text.push(byte);
+        page.answer = at;
+----
+            Some(at) if at < page.events.len() => page.events[at],
+=>
+            Some(at) => page.events[at],
+----
+        self.page.text.truncate(text);
+=>
+----
+        self.page.events.truncate(events);
+=>
+----
+        self.page.events.truncate(events);
+=>
+        self.page.events.truncate(text);
+----
+        let most = if most < MOST { most } else { MOST };
+=>
+----
+pub const MOST: usize = 15;
+=>
+pub const MOST: usize = 16;
+----
+        if token == USER || token == ASSISTANT || token >= WORDS {
+=>
+        if token == USER || token == ASSISTANT {
+----
+        if !stands(text, from, bytes.as_slice()) {
+            return draft;
+        }
+=>
+----
+        let stays = if is_special { crate::is_in(answer.specials, token) } else { is_done(text, end, sketch.closed) };
+=>
+        let stays = is_done(text, end, sketch.closed);
+----
+    while at < tokens.len() && draft.len() < most {
+=>
+    while at < tokens.len() && draft.len() <= most {
+----
+        from = end;
+        at += 1;
+    }
+    draft
+=>
+        at += 1;
+    }
+    draft
+----
+head.saturating_add(sketch.given));
+=>
+head);
+----
+    text.push(seven(token / 16_384));
+=>
+    text.push(seven(token / 16_348));
+----
+    128 + (number % 128) as u8
+=>
+    128 + (number % 129) as u8
+----
+    text.push(ESCAPE);
+=>
+    text.push(ESCAPE - 1);
+----
+        let start = lesser(answer.starts[token - 1] as usize, cut);
+=>
+        let start = answer.starts[token - 1] as usize;
+----
+    while 0 < left && 0 < token && token <= answer.starts.len() {
+=>
+    while 0 < left && token <= answer.starts.len() {
+----
+            left = left.saturating_sub(if self.answers { ANSWERED } else { 1 });
+=>
+            left = left.saturating_sub(if self.answers { ANSWERED } else { 0 });
+----
+        self.tokens.len() == text.len()
+=>
+        self.tokens.len() <= text.len()
+----
+const AT_ONCE: usize = 16_384;
+=>
+const AT_ONCE: usize = 16_385;
+----
+        self.tokens.push(token);
+        self.starts.push(small(from));
+=>
+        self.starts.push(small(from));
+----
+        while self.tokens.len() < text.len() && 0 < left
+=>
+        while self.tokens.len() <= text.len() && 0 < left
+----
+            next = self.before[next - 1] as usize;
+            left -= 1;
+=>
+            next = self.before[next - 1] as usize;
+----
+            next = self.before[next - 1] as usize;
+=>
+            next = self.before[next] as usize;
+----
+        if text.len() < count {
+            return false;
+        }
+=>
+----
+        while back < same && !page.ends_field(end.saturating_sub(back + 1)) {
+            back += 1;
+        }
+=>
+        while back <= same && !page.ends_field(end.saturating_sub(back + 1)) {
+            back += 0;
+        }
+----
+    if at >= cursor.writes.len() || cursor.writes[at] != page.at(end) {
+=>
+    if at > cursor.writes.len() || cursor.writes[at] != page.at(end) {
+----
+    } else if writes[0] != byte {
+=>
+    } else if writes[1] != byte {
+----
+        Some(last) if last < page.events.len() => page.events[last],
+=>
+        Some(last) => page.events[last],
+----
+    page.events.push(event);
+=>
+    page.events.push(event);
+    page.text.push(0);
+----
+    let len = end - at;
+    let number
+=>
+    let len = at - end;
+    let number
+----
+        left -= 1;
+        let rule = if 2 <= left { Rule::Column } else { Rule::Key };
+=>
+        let rule = if 2 <= left { Rule::Column } else { Rule::Key };
+----
+    while at <= last {
+=>
+    while at <= last.saturating_add(REACH) {
+----
+    while end < text.len() && end - at < 12 && is_digit(text[end]) {
+=>
+    while end - at < 12 && is_digit(text[end]) {
+----
+        } else if shape.len() == 0 || shape[shape.len() - 1] != NUMBER {
+=>
+        } else if shape[shape.len() - 1] != NUMBER {
+----
+        } else if 0 < at && stands(to, at - 1, b" ") && number.len() > len {
+=>
+        } else if stands(to, at - 1, b" ") && number.len() > len {
+----
+        if piece < self.pieces.len() { self.pieces[piece].right } else { 0 }
+=>
+        if piece <= self.pieces.len() { self.pieces[piece].right } else { 0 }
+----
+        if self.pieces.len() >= PIECES {
+            self.pieces.remove(0);
+        }
+=>
+        self.pieces.remove(0);
+----
+        if from.len() != 0 && to.len() != 0 && all_word(from) && all_word(to) {
+=>
+        if to.len() != 0 && all_word(from) && all_word(to) {
+----
+    while all.len() < length.saturating_sub(value.len()) {
+        all.push(b'0');
+    }
+=>
+    while all.len() < length.saturating_sub(value.len()) {
+        all = copied(value);
+    }
+----
+        if one == token {
+            return true;
+        }
+=>
+        if one != token {
+            return true;
+        }

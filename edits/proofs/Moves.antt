@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Moves {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.edits.crate.needs {𝓁} as goal
+from Rattle.edits.crate.proofs.Pages use
+    grown-events, grown-goes, grown-held, grown-long, grown-text, held-back, held-by, held-cut, held-goes, kept-events,
+    kept-grown
+from Rattle.edits.specs use Held
+from native.List use length, take
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub cursor-close_field-returns : goal.cursor-close_field-returns-goal
+cursor-close_field-returns it =
+    grind only (kept-events _ _ _ it.push.ensures.value, it.end-page)
+
+-- ## The sketch grows only at the end
+
+pub sketch-impl-Writing-push-returns : goal.sketch-impl-Writing-push-returns-goal
+sketch-impl-Writing-push-returns it =
+    grown-goes _ _ _ (grown-text it.args.page.old it.args.byte _ it.push.ensures.value)
+      (kept-grown _ _ it.feed-lessons.ensures.value)
+
+pub sketch-sketch-returns-then-token-eq1-clause-held : goal.sketch-sketch-returns-then-token-eq1-clause-held-goal
+sketch-sketch-returns-then-token-eq1-clause-held it =
+    held-by _ _ _ _ (omega only) it.loop-token.invariant it.end-page _ (omega only)
+
+pub sketch-sketch-returns-then-not-on-clause-held : goal.sketch-sketch-returns-then-not-on-clause-held-goal
+sketch-sketch-returns-then-not-on-clause-held it =
+    held-by _ _ _ _ (omega only) (grown-goes _ _ _ it.loop-byte.invariant it.push.ensures.value) it.end-page _
+      (omega only)
+
+pub sketch-sketch-generate-requires : goal.sketch-sketch-generate-requires-goal
+sketch-sketch-generate-requires it =
+    grind only (grown-long _ _ it.loop-token.invariant, it.len.ensures.value, it.lesser.ensures.value, it.limit.is)
+
+pub sketch-sketch-returns-then-len-saturating_add-clause-held :
+    goal.sketch-sketch-returns-then-len-saturating_add-clause-held-goal
+sketch-sketch-returns-then-len-saturating_add-clause-held it =
+    let grows = it.loop-token.invariant in
+    let first = grown-held _ _ (length it.args.page.old.text) (length it.args.page.old.events) grows (omega only)
+          (omega only) in
+    let then = it.generate.ensures.value (length it.args.page.old.events) (grown-events _ _ grows) in
+    subst (Held _ _ it.args.page.old) (sym it.end-page)
+      (held-goes _ _ _ _ _ first (subst
+        (λ count. Held count (length it.args.page.old.events) it.loop-token.page it.borrow-generate-2.new)
+        it.len.ensures.value then))
+
+pub sketch-sketch-returns-clause-held : goal.sketch-sketch-returns-clause-held-goal
+sketch-sketch-returns-clause-held it =
+    let grows = it.loop-token.invariant in
+    let first = grown-held _ _ (length it.args.page.old.text) (length it.args.page.old.events) grows (omega only)
+          (omega only) in
+    let then = it.generate.ensures.value (length it.args.page.old.events) (grown-events _ _ grows) in
+    subst (Held _ _ it.args.page.old) (sym it.end-page)
+      (held-goes _ _ _ _ _ first (subst
+        (λ count. Held count (length it.args.page.old.events) it.loop-token.page it.borrow-generate-2.new)
+        it.len.ensures.value then))
+
+pub sketch-impl-Writing-generate-returns-then-at-stop : goal.sketch-impl-Writing-generate-returns-then-at-stop-goal
+sketch-impl-Writing-generate-returns-then-at-stop it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few it.loop-left.invariant it.end-page
+
+pub sketch-impl-Writing-generate-returns-then-is_some : goal.sketch-impl-Writing-generate-returns-then-is_some-goal
+sketch-impl-Writing-generate-returns-then-is_some it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few (grown-goes _ _ _ it.loop-left.invariant it.push_all.ensures.value) it.end-page
+
+pub sketch-impl-Writing-generate-returns-in-Unknown : goal.sketch-impl-Writing-generate-returns-in-Unknown-goal
+sketch-impl-Writing-generate-returns-in-Unknown it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few it.loop-left.invariant it.end-page
+
+pub sketch-impl-Writing-generate-returns-in-Over : goal.sketch-impl-Writing-generate-returns-in-Over-goal
+sketch-impl-Writing-generate-returns-in-Over it =
+    let (_, few) = it.requires in
+    λ events fewer.
+      held-goes _ _ _ _ _ (grown-held _ _ _ _ it.loop-left.invariant few fewer) (it.cut.ensures.value events)
+
+pub sketch-impl-Writing-generate-returns-then-not-put_value :
+    goal.sketch-impl-Writing-generate-returns-then-not-put_value-goal
+sketch-impl-Writing-generate-returns-then-not-put_value it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few (grown-goes _ _ _ it.loop-left.invariant it.put_value.ensures.value) it.end-page
+
+pub sketch-impl-Writing-generate-returns-else-begun : goal.sketch-impl-Writing-generate-returns-else-begun-goal
+sketch-impl-Writing-generate-returns-else-begun it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few it.loop-left.invariant it.end-page
+
+pub sketch-impl-Writing-generate-returns-then-not-push_all :
+    goal.sketch-impl-Writing-generate-returns-then-not-push_all-goal
+sketch-impl-Writing-generate-returns-then-not-push_all it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few (grown-goes _ _ _ it.loop-left.invariant it.push_all-then-open.ensures.value) it.end-page
+
+pub sketch-impl-Writing-generate-returns-then-not-copy : goal.sketch-impl-Writing-generate-returns-then-not-copy-goal
+sketch-impl-Writing-generate-returns-then-not-copy it =
+    let (_, few) = it.requires in
+    elim it.after-if-at-end-then-on.branch [
+    | inl way ↦ held-by _ _ _ _ few it.loop-left.invariant (it.end-page ∙ way.page-is)
+    | inr way ↦
+      held-by _ _ _ _ few (grown-goes _ _ _ it.loop-left.invariant way.copy.ensures.value)
+        (it.end-page ∙ way.page-is)
+    ]
+
+pub sketch-impl-Writing-generate-returns : goal.sketch-impl-Writing-generate-returns-goal
+sketch-impl-Writing-generate-returns it =
+    let (_, few) = it.requires in
+    held-by _ _ _ _ few it.loop-left.invariant it.end-page
+
+pub sketch-impl-Writing-cut-returns : goal.sketch-impl-Writing-cut-returns-goal
+sketch-impl-Writing-cut-returns it =
+    λ events.
+      subst (Held it.args.count events it.args.page.old) (sym it.end-page)
+        (held-cut _ _ _ _ it.truncate.ensures.keeps (grind only (it.greater-end.ensures.value)) events)
+
+-- The page is as it was once the sketch is cut off again.
+pub impl-Edits-draft_with-returns-clause-same : goal.impl-Edits-draft_with-returns-clause-same-goal
+impl-Edits-draft_with-returns-clause-same it =
+    let back = held-back _ _ _ _ it.sketch-sketch.ensures.held
+          (it.truncate.ensures.keeps ∙ ap (λ n. take n it.borrow-sketch.new.text) it.len.ensures.value)
+          (it.truncate-2.ensures.keeps ∙ ap (λ n. take n it.borrow-sketch.new.events) it.len-2.ensures.value) in
+    it.end-self ∙ ap (λ page. record it.args.self.old { page = page; }) back

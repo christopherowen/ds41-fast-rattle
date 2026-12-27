@@ -1,0 +1,98 @@
+//! How likely a draft is right, by the reason for it.
+
+ghost { from Prim.Native.Nat use ◌≤◌ };
+
+/// Why a byte is in a draft. The chance of each reason starts from `TABLE`, and what the request showed corrects it.
+///
+/// `COPIED` has four steps, by how far the text agreed. `SOURCE`, `COUNT`, `SAME`, `WORD` and `PIECE` have three each,
+/// by how often the rule was right, and `GUESS` is the second record's.
+pub type Reason = u8;
+pub const COPIED: Reason = 0;
+pub const SOURCE: Reason = 4;
+pub const GUESS: Reason = 7;
+pub const COUNT: Reason = 8;
+pub const SAME: Reason = 11;
+pub const WORD: Reason = 14;
+pub const PIECE: Reason = 17;
+const REASONS: usize = 20;
+/// `kInside`: the rest of a value, a word or a piece whose beginning was right.
+pub const INSIDE: Reason = 254;
+/// `kSure`: another byte has the reason.
+pub const SURE: Reason = 255;
+
+/// 1, for all chances: parts of 2^30.
+pub const ONE: u32 = 1_073_741_824;
+/// `Params::inside`: 0.985.
+pub const OF_INSIDE: u32 = 1_057_635_697;
+/// `Params::least`: a draft ends where its chance falls below 0.2.
+pub const LEAST: u32 = 214_748_365;
+/// `Params::weight`: the table counts as much as so many observations.
+const WEIGHT: u64 = 6;
+/// `Params::p`, in hundredths.
+const TABLE: [u8; 20] = [30, 60, 92, 98, 45, 90, 98, 60, 30, 90, 98, 60, 75, 90, 60, 90, 97, 50, 85, 95];
+
+/// For each reason how often it was right and how often it was asked, in parts of 2^30. Older ones count less.
+#[derive(Drop)]
+pub struct Chances {
+    hits: [u64; 20],
+    seen: [u64; 20],
+}
+
+/// `why`: the reason of a rule that was right so many times.
+#[total]
+pub fn reason(first: Reason, times: u8) -> Reason {
+    first.saturating_add(if times < 2 { times } else { 2 })
+}
+
+/// `unproven`: rules that haven't explained this difference before. In prose they are nearly always wrong, and in lists
+/// often right. So such a rule is only listened to once it would have been right in this answer.
+#[total]
+fn is_new(reason: Reason) -> bool {
+    reason == SOURCE || reason == GUESS || reason == COUNT || reason == SAME || reason == WORD || reason == PIECE
+}
+
+impl Chances {
+    #[total]
+    pub fn new() -> Chances {
+        Chances { hits: [0; 20], seen: [0; 20] }
+    }
+
+    /// `chance`. With `asks`, rules that were never right have theirs too.
+    #[total]
+    pub fn of(&self, reason: Reason, asks: bool) -> u32 {
+        let at = reason as usize;
+        if at >= REASONS {
+            return ONE;
+        }
+        let (hits, seen) = (self.hits[at], self.seen[at]);
+        if is_new(reason) && !asks && hits < 536_870_912 {
+            return 0;
+        }
+        let one = ONE as u64;
+        let right = (TABLE[at] as u64 * one * WEIGHT / 100).saturating_add(hits);
+        let all = (WEIGHT * one).saturating_add(seen);
+        let chance = right.saturating_mul(268_435_456) / (all / 4);
+        if chance < one { chance as u32 } else { ONE }
+    }
+
+    /// The first token of a draft had this reason.
+    #[total]
+    pub fn learn(&mut self, reason: Reason, right: bool) {
+        let at = reason as usize;
+        if at >= REASONS {
+            return;
+        }
+        let one = ONE as u64;
+        self.hits[at] = (self.hits[at].saturating_mul(97) / 100).saturating_add(if right { one } else { 0 });
+        self.seen[at] = (self.seen[at].saturating_mul(97) / 100).saturating_add(one);
+    }
+}
+
+/// The product of two chances.
+#[total]
+pub fn both(one: u32, other: u32) -> u32
+    ensures { result ≤ 1073741824 }
+{
+    let product = one as u64 * other as u64 / ONE as u64;
+    if product < ONE as u64 { product as u32 } else { ONE }
+}
