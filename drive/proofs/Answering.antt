@@ -112,7 +112,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
     record {
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
-          (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean)
+          (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean, it.first.ensures.past.0, it.first.ensures.past.1)
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
       memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
           (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
@@ -131,7 +131,8 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
     let new = it.borrow-land.new in
     let settled : Settled (Matches new.pasts stepper.inner) old.stage new.orders =
       lands-settled {𝓁} {old = old.books} {new = new} it.as_slice.ensures.value
-        (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
+        (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is)
+        (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
     record {
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = rests-then {Good = Matches new.pasts stepper.inner} asked.0 held settled;
@@ -141,7 +142,8 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
       masked = _;
       sized = sized-still {stage = old.stage} it.land-stepper.ensures.same it.ranges.self-invariant.sized;
       lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks.field-0} (it.land-stepper.ensures.lands stepper it.in-Some.is)
-          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is)
+          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is)
+          (it.land-stepper.ensures.lines stepper it.in-Some.is)
           (lined-with old it.in-Asks.is it.ranges.self-invariant.lined);
     }
 

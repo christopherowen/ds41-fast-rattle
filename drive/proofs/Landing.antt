@@ -8,6 +8,7 @@ from Rattle.accept.types use Branch, Reason
 from Rattle.begin.specs use Stopped, all_bare
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Runs use first-step
+from Rattle.begin.specs.Lemmas.Slots use untouched-held
 from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
 from Rattle.begin.specs.Lemmas.Tried use lost-joins, lost-turn, won-joins, won-turn
 from Rattle.begin.specs.Lemmas.Turns use bare-slot, in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
@@ -17,6 +18,7 @@ from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Between use chunk-still
 from Rattle.drive.crate.proofs.Lined use lines-same
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
@@ -24,7 +26,7 @@ from Rattle.drive.crate.proofs.Split use turn-ends
 from Rattle.drive.crate.proofs.Taking use none-held
 from Rattle.drive.crate.proofs.Waits use waits-same
 from Rattle.drive.specs.Branches use join_of, winner_of
-from Rattle.drive.specs.Fitting use Lands, Still_begun
+from Rattle.drive.specs.Fitting use Lands, Still_begun, Waits_out
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
@@ -35,14 +37,14 @@ from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.forwards.types use flight-Flight as Flight
 from Rattle.lead.specs use nobody, rows_of
 from Rattle.orders.types use Cut, Order
-from Rattle.serve.specs use Passed, Planned, held_by, job_of, nothing, on_branch, text_of
+from Rattle.serve.specs use Passed, Planned, Untouched, held_by, job_of, nothing, on_branch, text_of
 from Rattle.serve.specs.Forks use Forked, branches_of, chosen, won_of
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.stage.specs use each, give, known_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
-from Rattle.weave.types use Loop
+from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Some
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true
@@ -78,6 +80,19 @@ stopped-job job stopped is_job = elim stopped.left [
       | inr (_, never) ↦ absurd (grind only (never, is_job))
     ]
 
+stopped-held : {slot : ℕ} {before after : Engine} (job : Job) → Stopped slot before after → job_of slot after ≡ Some job
+    → held_by slot after ≡ held_by slot before
+stopped-held job stopped is_job = elim stopped.left [
+      | inl (held, _) ↦ held
+      | inr (_, never) ↦ absurd (grind only (never, is_job))
+    ]
+
+-- The chunk that is under way isn't in the pass.
+out-of : {parts : List Part} (begun : Option Begun) → Waits_out begun parts → (slot : ℕ) → is_begun slot begun ≡ true
+    → Not_in slot parts
+out-of None _ _ never = absurd (grind only never)
+out-of (Some one) waits slot own = λ at part found same. waits one refl at part found (grind only (own, same))
+
 -- ## What `stage` makes of the cuts
 
 cuts-nothing : (cuts : List Cut) → No_map (cut_by cuts)
@@ -98,10 +113,10 @@ cuts-then (cut ∷ rest) {stage} {next} is =
 mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Option ℕ))} {forks : List Fork}
     {forked : List (List (Option ℕ))} {orders : List Order}
     (lands : Lands old new (engine_in run) inner.engine (parts_in run) given forks forked orders)
-    (begun : Still_begun run.step.begun inner) where
+    (begun : Still_begun run.step.begun inner) (waits : Waits_out run.step.begun (parts_in run)) where
   was-there : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → job_of slot (engine_in run) ≡ Some job
   was-there slot job is_job =
-      passed-job slot job lands.ran.passed (stopped-job job (lands.stops slot) (lands.no_more slot job is_job))
+      passed-job slot job lands.ran.passed (stopped-job job (lands.stops slot) (lands.no_more slot job is_job).2)
 
   not-begun : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → is_begun slot inner.begun ≡ false
       → is_begun slot run.step.begun ≡ false
@@ -109,7 +124,7 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
     where
       on : (test : Bool) → is_begun slot run.step.begun ≡ test → is_begun slot run.step.begun ≡ false
       on false is = is
-      on true is = elim (begun slot is) [
+      on true is = elim (begun.0 slot is) [
         | inl still ↦ absurd (grind only (still, isnt))
         | inr never ↦ absurd (grind only (never, is_job))
       ]
@@ -134,6 +149,16 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
                   ∙ begins.right.shut slot job was (not-begun slot job is_job isnt) beside_all
           ]);
         short = λ slot job is_job. begins.right.short slot job (was-there slot job is_job);
+        narrow = chunk-still {old = old} {new = new} {before = engine_in run} {after = inner.engine} lands.remembers.0 begun.1
+          (λ slot job own is_job.
+            let beside = out-of run.step.begun waits slot own in
+            let still : Untouched slot (engine_in run) lands.middle =
+              lands.ran.passed.rest slot (bare-beside slot (parts_in run) lands.ran.as_ran (sym lands.ran.same) beside) in
+            let (text, held, there) = lands.no_more slot job is_job in
+            (text ∙ (lands.stops slot).text ∙ still.text,
+              held ∙ stopped-held job (lands.stops slot) there ∙ untouched-held still, was-there slot job is_job,
+              lands.remembers.1 slot job is_job beside))
+          begins.right.narrow;
       })
     where
       bare-beside : (slot : ℕ) (parts others : List Part) → all_bare parts ≡ all_bare others → Not_in slot parts
@@ -334,19 +359,20 @@ pub lands-settled : {old new : Books} {run : Running} {flight : Flight} {inner :
     {forked : List (List (Option ℕ))} {stage : Stage} → forks' ≡ forks
     → (orders : List Order) × (new.orders ≡ old.orders ++ orders)
       × Lands old.pasts new.pasts (engine_in run) inner.engine (parts_in run) flight.given forks' forked orders
-    → Still_begun run.step.begun inner → old.orders ≡ [] → All_ran old.pasts run flight forks stage
+    → Still_begun run.step.begun inner → Waits_out run.step.begun (parts_in run) → old.orders ≡ [] → All_ran old.pasts run flight forks stage
     → Settled (Matches new.pasts inner) stage new.orders
-lands-settled {old} {new} {run} {flight} {inner} {stage = stage} same (orders, added, lands) begun none_wait ran =
+lands-settled {old} {new} {run} {flight} {inner} {stage = stage} same (orders, added, lands) begun waits none_wait ran =
     subst (Settled (Matches new.pasts inner) stage) (sym (added ∙ ap (◌++ orders) none_wait))
-      (turn-lands lands begun (subst (λ forks. All_ran old.pasts run flight forks stage) (sym same) ran))
+      (turn-lands lands begun waits (subst (λ forks. All_ran old.pasts run flight forks stage) (sym same) ran))
 
 -- Nobody gets a slot in a turn.
 pub lands-lined : {old new : Books} {run : Running} {inner : Loop} {given : List (List (Option ℕ))} {forks : List Fork}
     {forked : List (List (Option ℕ))} → (orders : List Order) × (new.orders ≡ old.orders ++ orders)
       × Lands old.pasts new.pasts (engine_in run) inner.engine (parts_in run) given forks forked orders
-    → Still_begun run.step.begun inner → new.lines ≡ old.lines → Has_lines old.lines (engine_in run) → Has_lines new.lines inner.engine
-lands-lined {old} {new} {run} {inner} (_, _, lands) begun same =
-    lines-same old.lines new.lines {before = engine_in run} {after = inner.engine} same (was-there {run = run} lands begun)
+    → Still_begun run.step.begun inner → Waits_out run.step.begun (parts_in run) → new.lines ≡ old.lines
+    → Has_lines old.lines (engine_in run) → Has_lines new.lines inner.engine
+lands-lined {old} {new} {run} {inner} (_, _, lands) begun waits same =
+    lines-same old.lines new.lines {before = engine_in run} {after = inner.engine} same (was-there {run = run} lands begun waits)
 
 pub end-invariant_of-result-2 : goal.end-invariant_of-result-2-goal
 end-invariant_of-result-2 it =
@@ -355,7 +381,7 @@ end-invariant_of-result-2 it =
     let stepper = it.in-Some.field-0 in
     let settled : Settled (Matches new.pasts stepper.inner) it.args.stage new.orders =
       lands-settled {old = it.args.books} {new = new} it.as_slice.ensures.value (it.land-stepper.ensures.lands stepper it.in-Some.is)
-        (it.land-stepper.ensures.begun stepper it.in-Some.is) none_wait ran in
+        (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
     record {
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
@@ -363,5 +389,6 @@ end-invariant_of-result-2 it =
       taken = (none-held none_held, tt); masked = _;
       sized = sized-still {stage = it.args.stage} it.land-stepper.ensures.same it.requires.sized;
       lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)
-          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is) it.requires.lined;
+          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is)
+          (it.land-stepper.ensures.lines stepper it.in-Some.is) it.requires.lined;
     }

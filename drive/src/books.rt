@@ -20,7 +20,7 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
-ghost { from Rattle.drive.specs.Sizes use Same_sizes, Takes_all };
+ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
@@ -31,7 +31,7 @@ ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
-ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
+ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun, Waits_out };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };
@@ -645,6 +645,7 @@ impl Books {
         ensures empties {
             Empties stepper.old.inner.engine stepper.new.inner.engine × (stepper.new.inner.begun ≡ stepper.old.inner.begun)
         }
+        ensures remembers { Remembers self.old.pasts self.new.pasts stepper.new.inner.engine [] }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures same { self.new.settings ≡ self.old.settings }
@@ -819,6 +820,7 @@ impl Books {
             (engine : _) (world : World) → Fits self.old.pasts engine world → Fits self.new.pasts engine world
         }
         ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
+        ensures past { (self.new.pasts.rules ≡ self.old.pasts.rules) × (self.new.pasts.slots ≡ self.old.pasts.slots) }
         ensures others { self.new.others ≡ self.old.others }
         ensures lines { self.new.lines ≡ self.old.lines }
     {
@@ -1261,6 +1263,7 @@ impl Books {
                   forks.now forked.now orders
         }
         ensures begun { (it : _) → result ≡ Some it → Still_begun run.step.begun it.inner }
+        ensures waits { (it : _) → result ≡ Some it → Waits_out run.step.begun run.step.pass.parts }
         ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
     {
         let parts = copy_parts(run.parts());

@@ -59,7 +59,7 @@ slice-keeps {pasts} {inner} {world} {stage} {last} {part} row asked work chunk_i
         (subst (λ parts. (place : ℕ) (one : Rows) → get_elem? parts place ≡ Some one
             → (job : Job) × (job_of one.slot inner.engine ≡ Some job)) (sym parts) (only-its job its)) matches.fits agrees in
     settled-from (all_stopped work.parts world, now, all_stopped work.parts world, Told.nothing_more, record {
-      fits = fits; clean = matches.clean; short = matches.short;
+      fits = fits; clean = matches.clean; short = matches.short; narrow = matches.narrow;
       shut = λ other one is_job isnt.
         let differs : other ≢ row.slot = λ same.
           let begun = ap (λ slot. is_begun slot inner.begun) (same ∙ slot) ∙ (part-slot {part = part} inner.begun chunk_is).0 in

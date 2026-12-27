@@ -7,11 +7,14 @@ mod Anew {𝓁} ⦃this_target : ThisTarget⦄ where
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, way_at
 from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Past
-from Rattle.drive.crate.proofs.Between use nothing-said
-from Rattle.drive.crate.proofs.Gets use gets-matches, restarted-others, says-then
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use nothing-said, part-slot
+from Rattle.drive.crate.proofs.Gets use gets-matches, restarted-free, restarted-others, says-then
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Layers use chunk-job
 from Rattle.drive.specs.Lines use Keeps_lines
 from Rattle.drive.specs.Matches use Matches, Says
 from Rattle.drive.specs.Follows use Follows
@@ -92,7 +95,15 @@ books-impl-Books-restart-returns-clause-says it =
           (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) salt job
               it.begins-begun.result.orders) same_engine begins)
           (subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways salt it.begins-begun.result world) same_engine well)
-          (subst (Is_clean it.borrow-begins-2.new) same_engine it.begins-begun.ensures.clean) it.restart-got.ensures.begun.0
+          (subst (Is_clean it.borrow-begins-2.new) same_engine it.begins-begun.ensures.clean) it.restart-got.ensures.begun
+          (λ part is same. elim (same_or_not got.slot slot) [
+            | inl own ↦
+                let begun = (part-slot {part = part} before.begun is).0 in
+                absurd (grind only (begun, it.restart-got.ensures.elsewhere got it.in-Some-restart.is, same, own))
+            | inr free ↦
+                absurd (not-none (sym (chunk-job before.begun {engine = before.engine} is).1 ∙ ap (λ slot. job_of slot before.engine) same
+                  ∙ restarted-free (it.restart-got.ensures.restarted got it.in-Some-restart.is) free))
+          ])
           (restarted-others (it.restart-got.ensures.restarted got it.in-Some-restart.is)) in
         (world', told, subst (λ pasts. Matches pasts it.args.stepper.new.inner world') (sym pasts')
           (subst (λ inner. Matches it.borrow-begins-2.new inner world') (sym stepper) now)) )

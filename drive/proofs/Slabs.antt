@@ -3,10 +3,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Slabs ⦃this_target : ThisTarget⦄ where
 from Rattle.admit.specs.Memory use Unmoved, is_parked
-from Rattle.begin.specs.Lemmas.Slots use Alike, clean-alike, fits-alike
+from Rattle.begin.specs.Lemmas.Slots use Alike, clean-alike, fits-alike, untouched-held
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Between use untouched-same, untouched-then
+from Rattle.drive.crate.proofs.Between use chunk-still, untouched-same, untouched-then
 from Rattle.drive.specs.Matches use Matches, Only_slabs
 from Rattle.serve.types use Engine
 from Rattle.weave.specs use is_begun
@@ -14,6 +14,7 @@ from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None
 from native.List use get_or
 from std.List use []
+from std.Logic use inl
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub alike-all : {engine : Engine} → Alike engine engine
@@ -46,4 +47,6 @@ slabs-match {pasts} {inner} {inner'} {world} (alike, begun) matches = record {
   shut = λ slot job is others. matches.shut slot job (sym (alike.each_slot slot).job ∙ is)
       (ap (is_begun slot) (sym begun) ∙ others);
   short = λ slot job is. matches.short slot job (sym (alike.each_slot slot).job ∙ is);
+  narrow = chunk-still {old = pasts} {new = pasts} {before = inner.engine} {after = inner'.engine} refl (inl begun)
+    (λ slot job _ has. let one = alike.each_slot slot in (one.text, untouched-held one, sym one.job ∙ has, refl)) matches.narrow;
 }

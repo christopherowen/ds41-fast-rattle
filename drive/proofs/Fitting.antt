@@ -4,25 +4,29 @@ from Rattle.drive.crate.proofs.Waits use same-slabs, same-then
 from Rattle.drive.specs.Memory use Same_slabs, mapped_in
 from RattleGenerated.Prelude use ThisTarget
 mod Fitting {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
-from Rattle.begin.specs use Closed, Fits, Is_clean, Stops_some, all_bare, forget, left_over
-from Rattle.begin.specs.Lemmas.Lists use append-nil
+from Prim.Native.Nat use suc, ℕ
+from Rattle.begin.specs use
+    Closed, Fits, Is_clean, Stops_some, all_bare, forget, has_job, left_over, nobody, past_after, past_at, slots_after
+from Rattle.begin.specs.Lemmas.Lists use append-nil, set-beside
 from Rattle.begin.specs.Lemmas.Orders use after-both, obeys-both
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after
-from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Between use closed-now, empties-all, has-job, lets-all, lets-then
+from Rattle.begin.specs.Runs use Not_in
+from Rattle.begin.types use Past, Pasts
+from Rattle.drive.crate.proofs.Between use closed-now, empties-all, has-job, lets-all, lets-then, swept-same
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Cuts use all_wrote, cuts_after
 from Rattle.drive.specs.Fitting use Empties, Ran_as
+from Rattle.drive.specs.Sizes use Remembers
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Cut, Order
-from Rattle.serve.specs use Passed, Planned, job_of
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use Passed, Planned, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_elem?, length
-from std.Bool use Bool, true
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -60,7 +64,27 @@ books-impl-Books-tidy-returns-clause-orders it =
             (sym it.ended-orders.ensures.ended.2)
             (forget-places (left_over it.args.self.old.pasts.slots engine None engine.memory.count) world' slot) ) )
 
+pub books-impl-Books-tidy-returns-clause-remembers : goal.books-impl-Books-tidy-returns-clause-remembers-goal
+books-impl-Books-tidy-returns-clause-remembers it =
+    let engine = it.engine-3.result.now in
+    let same : engine ≡ it.args.stepper.new.inner.engine =
+      it.engine-3.ensures.value ∙ sym (ap (λ (stepper : Stepper). stepper.inner.engine) it.end-stepper) in
+    let pasts : it.args.self.new.pasts ≡ it.borrow-ended.new = ap (λ (books : Books). books.pasts) it.end-self in
+    let (rules, sweeps, _) = it.ended-orders.ensures.ended in
+    (ap (λ (pasts : Pasts). pasts.rules) pasts ∙ rules, λ slot job has _.
+      ap (past_at slot) pasts ∙ swept-same {engine = engine} {new = None} slot sweeps refl (ap (job_of slot) same ∙ has))
+
 -- ## The end of a turn
+
+-- A pass changes only what is remembered of the slots that have a part in it.
+slots-beside : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past) (slot : ℕ)
+    → Not_in slot parts → get_or (slots_after rules engine parts alone slots) slot nobody ≡ get_or slots slot nobody
+slots-beside _ _ [] _ _ _ _ = refl
+slots-beside rules engine (part ∷ rest) alone slots slot beside =
+    let next = past_after rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+          (get_or slots part.slot nobody) in
+    slots-beside rules engine rest (drop 1 alone) (set slots part.slot next) slot (λ at. beside (suc at))
+      ∙ set-beside slots part.slot slot next nobody (beside 0 part refl)
 
 -- What `Pasts::ran` promises.
 abbrev Ran_right : (pasts pasts' : Pasts) → Engine → List Part → List Bool → List Order → Type 0
@@ -134,7 +158,7 @@ books-impl-Books-land-returns-clause-lands it stepper is =
         answers = answers; middle = middle; stopped = stopped;
         won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; fit = it.requires.fit; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
         stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = λ none. (settled.1.2 none).0; cut_so = λ none. (settled.1.2 none).1;
-        plain = it.take-stepper.ensures.nobody;
+        plain = it.take-stepper.ensures.nobody; remembers = remembers;
         tried = λ part own some same given.
           it.take-stepper.ensures.won part own some same (it.as_slice-3.ensures.value ∙ given);
         right = λ planned world world' fits passes.
@@ -239,14 +263,20 @@ books-impl-Books-land-returns-clause-lands it stepper is =
         let (there, few) = it.parts.ensures.inside at part (ap (λ parts. get_elem? parts at) it.parts.ensures.is ∙ found) in
         (there, omega only few)
 
-    no_more : (slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job → job_of slot stopped ≡ Some job
+    no_more : (slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job
+        → (text_of slot stepper.inner.engine ≡ text_of slot stopped) × (held_by slot stepper.inner.engine ≡ held_by slot stopped)
+          × (job_of slot stopped ≡ Some job)
     no_more slot job is_job = elim it.if-len-gt0.branch [
       | inl way ↦
           let engine : stepper.inner.engine ≡ way.borrow-tidy.new.inner.engine =
             ap (λ (stepper : Stepper). stepper.inner.engine) (same_stepper ∙ way.stepper-is) in
           let now = ap (job_of slot) (sym engine) ∙ is_job in
-          (way.tidy.ensures.empties.0.lets_go.slots slot (has-job {slot = slot} {engine = way.borrow-tidy.new.inner.engine} now)).3 job now
-      | inr way ↦ ap (λ (stepper : Stepper). job_of slot stepper.inner.engine) (sym (same_stepper ∙ way.stepper-is)) ∙ is_job
+          let (_, text, held, jobs) = way.tidy.ensures.empties.0.lets_go.slots slot
+                (has-job {slot = slot} {engine = way.borrow-tidy.new.inner.engine} now) in
+          (ap (text_of slot) engine ∙ text, ap (held_by slot) engine ∙ held, jobs job now)
+      | inr way ↦
+          let engine : stepper.inner.engine ≡ stopped = ap (λ (stepper : Stepper). stepper.inner.engine) (same_stepper ∙ way.stepper-is) in
+          (ap (text_of slot) engine, ap (held_by slot) engine, ap (job_of slot) (sym engine) ∙ is_job)
     ]
 
     finish : (more : List Order) × (it.args.self.new.orders ≡ it.borrow-append-2.new ++ more)
@@ -284,6 +314,39 @@ books-impl-Books-land-returns-clause-lands it stepper is =
                     × Is_clean it.borrow-blame.new.pasts engine) (sym engine)
                   (_, it.blame.ensures.right stopped world fits, it.blame.ensures.clean stopped clean)))
     ]
+
+    -- Those that had no part in the turn are remembered as before.
+    remembers : Remembers old.pasts it.args.self.new.pasts stepper.inner.engine parts
+    remembers =
+        let goes = it.ran-orders.ensures.goes_by in
+        let first_rules : it.borrow-ran.new.rules ≡ old.pasts.rules = goes.rules ∙ ap (λ (pasts : Pasts). pasts.rules) same_pasts in
+        let ran_as : it.as_slice-10.result.now ≡ parts = it.as_slice-10.ensures.value ∙ copied in
+        let first : (slot : ℕ) (job : Job) → job_of slot stopped ≡ Some job → Not_in slot parts
+              → past_at slot it.borrow-ran.new ≡ past_at slot old.pasts =
+          λ slot job has beside.
+            swept-same {engine = it.engine-3.result.now} {new = None} slot goes.sweeps refl (ap (job_of slot) it.engine-3.ensures.value ∙ has)
+              ∙ slots-beside it.borrow-settle.new.pasts.rules it.engine-3.result.now it.as_slice-10.result.now it.as_slice-11.result.now
+                  it.borrow-settle.new.pasts.slots slot (subst (Not_in slot) (sym ran_as) beside)
+              ∙ ap (past_at slot) same_pasts in
+        elim it.if-len-gt0.branch [
+          | inl way ↦
+              let pasts : it.args.self.new.pasts ≡ way.borrow-tidy-then-len-gt0.new.pasts =
+                ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is in
+              let engine : stepper.inner.engine ≡ way.borrow-tidy.new.inner.engine =
+                ap (λ (stepper : Stepper). stepper.inner.engine) (same_stepper ∙ way.stepper-is) in
+              let (rules, tidied) = way.tidy.ensures.remembers in
+              (ap (λ (pasts : Pasts). pasts.rules) pasts ∙ rules ∙ it.blame.ensures.rules ∙ first_rules,
+                λ slot job has beside.
+                  ap (past_at slot) pasts
+                    ∙ tidied slot job (ap (job_of slot) (sym engine) ∙ has) (λ _ _ never. absurd (grind only never))
+                    ∙ ap (λ slots. get_or slots slot nobody) it.blame.ensures.slots ∙ first slot job (no_more slot job has).2 beside)
+          | inr way ↦
+              let pasts : it.args.self.new.pasts ≡ it.borrow-blame.new.pasts =
+                ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is in
+              (ap (λ (pasts : Pasts). pasts.rules) pasts ∙ it.blame.ensures.rules ∙ first_rules,
+                λ slot job has beside. ap (past_at slot) pasts ∙ ap (λ slots. get_or slots slot nobody) it.blame.ensures.slots
+                  ∙ first slot job (no_more slot job has).2 beside)
+        ]
 
     more : List Order
     more = finish.0

@@ -1,0 +1,190 @@
+-- The chunk of a long prompt that begins, or is under way, has no more rows than a whole one, with those that run again. Start
+-- at `next-narrow`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Chunk ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Fits, Placed, firsts_of, has_job, is_kept, past_at
+from Rattle.begin.specs.Lemmas.Lists use both, not-none, same-some
+from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.types use Past, Pasts
+from Rattle.cut.specs use cut, holds
+from Rattle.cut.types use Pacer
+from Rattle.drive.crate.proofs.Narrow use firsts-at, part-is, slices-most, up-most, want-few
+from Rattle.drive.specs.Sizes use Chunk_fits, rows_again
+from Rattle.order.types use Order, Shape
+from Rattle.serve.specs use held_by, job_of, nothing_wanted, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.specs use
+    Does, asked, asked_first, asked_from, choice, choice_for, first_of, has_job as runs_any, long_one, makers_of,
+    map, or_else, stop_or_go
+from Rattle.step.types use Asked, Choice, Next, Running, Stepper, Times
+from Rattle.turn.specs use Turned, makes, stays, up_to, want_for
+from Rattle.turn.types use Waits
+from Rattle.weave.specs use chunk, part_from
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The rows of one part
+
+-- As much of the prompt as is wanted, and if rows run again, only up to where the first chunk ends.
+again-narrow : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) (part : Part) {rows limit : ℕ}
+    → Placed past held prompt text place → (0 < past.again → past.until ≤ past.again + limit) → part.from ≡ held
+    → length part.tokens ≤ rows → rows ≤ up_to (past.until - held) limit → rows_again past part.from + length part.tokens ≤ limit
+again-narrow past held _ text place part {limit = limit} placed within from_ long few = on (eqb past.again 0) refl
+  where
+    again : 0 < past.again → (place : Place) {prompt : ℕ} → Placed past held prompt text place
+        → (part.from - past.again) + length part.tokens ≤ limit
+    again some (Place.Has _) (none, _) = absurd (omega only (some, none))
+    again some (Place.Again _ _ _) placed =
+        omega only (from_, long, few, (up-most (past.until - held) limit).1 (omega only placed.6), within some, placed.0, placed.4, placed.6)
+
+    on : (test : Bool) → eqb past.again 0 ≡ test → cond test 0 (part.from - past.again) + length part.tokens ≤ limit
+    on true _ = omega only (long, few, (up-most (past.until - held) limit).0)
+    on false is = again (grind only is) place placed
+
+new-narrow : {pasts : Pasts} {engine : Engine} {world : World} → Fits pasts engine world → (one : Begun)
+    → one.slot < engine.memory.count
+    → one.rows ≤ up_to ((past_at one.slot pasts).until - held_by one.slot engine) pasts.rules.chunk → Chunk_fits pasts (Some one) engine
+new-narrow {pasts} {engine} {world} fits one inside few part is =
+    let (job, has, same, from_, long) = part-is engine (chunk one.rows) one.slot part is in
+    let of = (fits.slots one.slot inside).used (ap (λ job. has_job job || is_kept one.slot engine) has) in
+    subst (λ slot. rows_again (past_at slot pasts) part.from + length part.tokens ≤ pasts.rules.chunk) (sym same)
+      (again-narrow (past_at one.slot pasts) (held_by one.slot engine) job.prompt (text_of one.slot engine) (world.places one.slot) part
+        {rows = one.rows} (of.place job has).0 of.within from_ long few)
+
+-- ## Which chunk begins
+
+if-true : {A : Type 0} (test : Bool) {x one : A} → cond test (Some x) None ≡ Some one → (test ≡ true) × (x ≡ one)
+if-true true is = (refl, same-some is)
+if-true false never = absurd (grind only never)
+
+one-of : (first other : Option Begun) {one : Begun} → or_else first other ≡ Some one → (first ≡ Some one) ⊎ (other ≡ Some one)
+one-of None _ is = inr is
+one-of (Some _) _ is = inl is
+
+reads-on : (held : ℕ) (job : Option Job) → not (makes held job) ≡ true → runs_any job ≡ true
+    → (one : Job) × (job ≡ Some one) × (held < one.prompt)
+reads-on _ None _ never = absurd (grind only never)
+reads-on held (Some one) reads _ = (one, refl, grind only reads)
+
+-- It is what the turn wants of a slot that still reads its prompt.
+long-reads : (engine : Engine) (wants : List Want) (least count : ℕ) {one : Begun} → long_one engine wants least count ≡ Some one
+    → (one.slot < count) × (one.rows ≡ (get_or wants one.slot nothing_wanted).rows)
+      × (job : Job) × (job_of one.slot engine ≡ Some job) × (held_by one.slot engine < job.prompt)
+long-reads _ _ _ zero never = absurd (grind only never)
+long-reads engine wants least (suc slot) {one} is =
+    let rows = (get_or wants slot nothing_wanted).rows in
+    let test = ltb slot (length wants) && (not (makes (held_by slot engine) (job_of slot engine))
+      && (runs_any (job_of slot engine) && (ltb 0 rows && not (ltb rows least)))) in
+    elim (one-of (long_one engine wants least slot) (cond test (Some (record { slot = slot; rows = rows })) None) is) [
+      | inl before ↦ let (inside, rows, job, has, reads) = long-reads engine wants least slot before in
+          (omega only inside, rows, job, has, reads)
+      | inr here ↦
+          let (holds, same) = if-true test here in
+          let more = (both {a = ltb slot (length wants)} holds).1 in
+          let (reads, runs) = both {a = not (makes (held_by slot engine) (job_of slot engine))} more in
+          let there = reads-on (held_by slot engine) (job_of slot engine) reads (both {a = runs_any (job_of slot engine)} runs).0 in
+          let at : one.slot ≡ slot = ap (λ (it : Begun). it.slot) (sym same) in
+          let size : one.rows ≡ rows = ap (λ (it : Begun). it.rows) (sym same) in
+          let (job, has, left) =
+            subst (λ slot. (job : Job) × (job_of slot engine ≡ Some job) × (held_by slot engine < job.prompt)) (sym at) there in
+          (omega only at, size ∙ ap (λ slot. (get_or wants slot nothing_wanted).rows) (sym at), job, has, left)
+    ]
+
+-- ## What `next` makes of it
+
+-- The chunk that is under way after what comes next.
+abbrev pub Next_narrow : Pasts → Next → Type 0
+Next_narrow pasts (Next.Layers then _) = Chunk_fits pasts then.inner.begun then.inner.engine
+Next_narrow pasts (Next.Pass run) = Chunk_fits pasts run.step.begun run.step.pass.engine
+
+stops-asked : (pacer : Pacer) (makers : ℕ) (times : Times) (this : Option Asked) (others : Bool) {one : Asked} {to : ℕ}
+    → cond others Choice.Others (choice_for pacer makers times this) ≡ Choice.Stop one to → this ≡ Some one
+stops-asked _ _ _ _ true never = absurd (grind only never)
+stops-asked _ _ _ None false never = absurd (grind only never)
+stops-asked pacer makers times (Some this) false {one} {to} is =
+    on (holds pacer this.chunk this.from makers times.slack times.paced this.early)
+      (cut pacer this.chunk this.from makers times.slack this.queued this.since) is
+  where
+    on : (test : Bool) (at : Option ℕ) → cond test Choice.Others (stop_or_go this at) ≡ Choice.Stop one to → Some this ≡ Some one
+    on true _ never = absurd (grind only never)
+    on false None never = absurd (grind only never)
+    on false (Some _) is = grind only is
+
+mod _ {self : Stepper} {order : Order} {shape : Shape} {drafts : List (List ℕ)} {firsts : List ℕ} {wants : List Want}
+    {before after : Waits} {times : Times} {pasts : Pasts} {world : World}
+    (turned : Turned self.inner.engine order shape drafts firsts wants before after) (fits : Fits pasts self.inner.engine world)
+    (firsts_are : firsts ≡ firsts_of pasts self.inner.engine self.inner.engine.memory.count) (whole : shape.chunk ≤ pasts.rules.chunk)
+    (short : shape.short ≤ pasts.rules.chunk) (old : Chunk_fits pasts self.inner.begun self.inner.engine) where
+  wanted-few : (slot : ℕ) (job : Job) → slot < self.inner.engine.memory.count → job_of slot self.inner.engine ≡ Some job
+      → held_by slot self.inner.engine < job.prompt
+      → (get_or wants slot nothing_wanted).rows
+        ≤ up_to ((past_at slot pasts).until - held_by slot self.inner.engine) pasts.rules.chunk
+  wanted-few slot job inside has left =
+      let first : get_or firsts slot 0 ≡ (past_at slot pasts).until - held_by slot self.inner.engine =
+        ap (λ firsts. get_or firsts slot 0) firsts_are ∙ firsts-at pasts self.inner.engine self.inner.engine.memory.count slot inside in
+      let one : (get_or wants slot nothing_wanted).rows ≤ up_to (get_or firsts slot 0) pasts.rules.chunk =
+        want-few {slices = turned.turn.slices} {first = get_or firsts slot 0} {most = pasts.rules.chunk} {drafts = get_or drafts slot []}
+          {stays = stays slot self.inner.engine before.holds} job
+          (turned.each slot inside
+            ∙ ap (want_for turned.turn.slices (get_or firsts slot 0) (get_or drafts slot []) (stays slot self.inner.engine before.holds)
+                (held_by slot self.inner.engine)) has)
+          left
+          (slices-most {shape = shape} {engine = self.inner.engine} {turns = before.turns} {holds = before.holds}
+            {count = self.inner.engine.memory.count} {turn = turned.turn} turned.planned whole short) in
+      omega only (one, ap (λ first. up_to first pasts.rules.chunk) first)
+
+  taken-up : (begun : Option Begun) → self.inner.begun ≡ begun → {one : Asked} → asked_from self wants order times begun ≡ Some one
+      → Chunk_fits pasts (Some one.own) self.inner.engine
+  taken-up (Some own) is {one} found =
+      let same : own ≡ one.own = ap (λ (one : Asked). one.own) (same-some found) in
+      subst (λ begun. Chunk_fits pasts begun self.inner.engine) (is ∙ ap Some same) old
+  taken-up None _ {one} found = pick (first_of self wants) refl found
+    where
+      pick : (first : Option Begun) → first_of self wants ≡ first → map (asked_first self order times) first ≡ Some one
+          → Chunk_fits pasts (Some one.own) self.inner.engine
+      pick None _ never = absurd (grind only never)
+      pick (Some own) is found =
+          let same : own ≡ one.own = ap (λ (one : Asked). one.own) (same-some found) in
+          let (inside, rows, job, has, reads) = long-reads self.inner.engine wants self.pacer.config.min_rows self.inner.engine.memory.count is in
+          subst (λ own. Chunk_fits pasts (Some own) self.inner.engine) same
+            (new-narrow {pasts = pasts} {engine = self.inner.engine} {world = world} fits own inside
+              (omega only (rows, wanted-few own.slot job inside has reads)))
+
+  pub next-narrow : (result : Next) → Does self (asked self wants order times) wants after drafts times
+        (choice self (asked self wants order times) times) result → Next_narrow pasts result
+  next-narrow result = on (choice self (asked self wants order times) times) refl result
+    where
+      on : (what : Choice) → choice self (asked self wants order times) times ≡ what → (result : Next)
+          → Does self (asked self wants order times) wants after drafts times what result → Next_narrow pasts result
+      on Choice.Others _ (Next.Layers _ _) (_, _, never, _, _) = absurd (grind only never)
+      on Choice.Others _ (Next.Pass run) (this, made, is, same, others) =
+          let run_is : run ≡ made = grind only is in
+          let begun_is : run.step.begun ≡ self.inner.begun =
+            ap (λ (run : Running). run.step.begun) run_is ∙ others.passes.begun ∙ ap (λ (inner : Loop). inner.begun) same.inner in
+          let engine_is : run.step.pass.engine ≡ self.inner.engine =
+            ap (λ (run : Running). run.step.pass.engine) run_is ∙ others.passes.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          subst (λ begun. Chunk_fits pasts begun run.step.pass.engine) (sym begun_is)
+            (subst (Chunk_fits pasts self.inner.begun) (sym engine_is) old)
+      on Choice.Go _ (Next.Layers _ _) (_, _, never, _, _) = absurd (grind only never)
+      on Choice.Go _ (Next.Pass run) (this, made, is, same, all) =
+          let run_is : run ≡ made = grind only is in
+          let none : run.step.begun ≡ None = ap (λ (run : Running). run.step.begun) run_is ∙ all.passes.begun in
+          λ part never. absurd (not-none (sym (sym (ap (λ begun. part_from begun run.step.pass.engine) none) ∙ never)))
+      on (Choice.Stop _ _) _ (Next.Pass _) (_, _, never, _, _) = absurd (grind only never)
+      on (Choice.Stop one to) stops (Next.Layers then _) (this, made, is, same, runs) =
+          let then_is : then ≡ made = grind only is in
+          let begun_is : then.inner.begun ≡ Some one.own = ap (λ (then : Stepper). then.inner.begun) then_is ∙ runs.begun in
+          let engine_is : then.inner.engine ≡ self.inner.engine =
+            ap (λ (then : Stepper). then.inner.engine) then_is ∙ runs.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          let makers = makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count in
+          let found = stops-asked self.pacer makers times (asked self wants order times) (self.owed && ltb 0 makers) stops in
+          subst (λ begun. Chunk_fits pasts begun then.inner.engine) (sym begun_is)
+            (subst (Chunk_fits pasts (Some one.own)) (sym engine_is) (taken-up self.inner.begun refl found))

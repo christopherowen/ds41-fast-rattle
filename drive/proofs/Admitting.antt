@@ -22,6 +22,7 @@ from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
 from Rattle.drive.crate.proofs.Known use begun, known-begun
+from Rattle.drive.crate.proofs.Layers use chunk-job
 from Rattle.drive.crate.proofs.Lined use line-begins
 from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
@@ -211,7 +212,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
                   it.begins-begun.result.orders) engine begins)
               (subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways one.request.salt it.begins-begun.result world)
                 engine well)
-              (subst (Is_clean it.borrow-begins-2.new) engine it.begins-begun.ensures.clean) it.submit_text-got.ensures.begun.0
+              (subst (Is_clean it.borrow-begins-2.new) engine it.begins-begun.ensures.clean) it.submit_text-got.ensures.begun
+              (λ part is same. not-none (sym (chunk-job before.begun is).1 ∙ ap (λ slot. job_of slot before.engine) same ∙ submitted.was_free))
               (submitted-before submitted) in
             let stepper : it.match-hold.stepper.inner ≡ after = elim it.match-hold.branch [
                 | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
@@ -255,7 +257,7 @@ books-impl-Books-admit-returns-in-Some-clause-says it =
                 fits = subst (λ engine. Fits was.pasts engine (world_after first world)) engine fits;
                 clean = matches.clean;
                 shut = λ slot job is others. still-shut first world slot (matches.shut slot job is others);
-                short = matches.short;
+                short = matches.short; narrow = matches.narrow;
               }) ) ))
   where
     old : Books

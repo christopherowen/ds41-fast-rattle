@@ -102,6 +102,20 @@ depart-say-in-Some-requires-clause-more it =
     subst (◌< length it.new-flight.result.forwards) (sym start)
       (has-pass {𝓁} {flight = it.new-flight.result} flies it.requires.some)
 
+pub depart-fly-requires-clause-more : goal.depart-fly-requires-clause-more-goal
+depart-fly-requires-clause-more it =
+    let (world, agrees, right, empty) = it.requires.steps in
+    let fits_it = subst (λ engine. Fits it.args.books.pasts engine world) (sym it.engine.ensures.value) right.fits in
+    let planned = subst (λ engine. Planned engine it.parts.result.now) (sym it.engine.ensures.value) it.parts.ensures.planned in
+    let flies = flies-so {𝓁} it.engine.ensures.value it.engine-2.ensures.value it.parts.ensures.is it.as_slice.ensures.value it.as_slice-3.ensures.value
+        it.new-flight.ensures.start.0 (it.rows-rows.ensures.widens world fits_it planned.each)
+        (it.rows-rows.ensures.writers world fits_it planned.each) it.shapes_of-shapes.ensures.shaped it.shapes_of-shapes.ensures.value
+        (subst (λ parts. Few it.engine.result.now parts) (sym it.parts.ensures.is) (subst (λ engine. Few engine (parts_in it.args.run)) (sym it.engine.ensures.value) it.requires.few))
+        it.new-flight.ensures.fine it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
+    let start = it.new-flight.ensures.start.1 in
+    subst (◌< length it.new-flight.result.forwards) (sym start)
+      (has-pass {𝓁} {flight = it.new-flight.result} flies it.requires.some)
+
 -- ## The masks
 
 -- The last pass used up those before it.

@@ -8,6 +8,7 @@ from Rattle.begin.specs.Lemmas.Slots use Alike
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Sizes use Chunk_fits
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
 from Rattle.serve.specs use job_of
@@ -28,6 +29,7 @@ pub record Matches (pasts : Pasts) (inner : Loop) (world : World) : Type 0 where
   pub shut : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → is_begun slot inner.begun ≡ false
       → world.opens slot ≡ false
   pub short : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → job.prompt ≤ 1048576
+  pub narrow : Chunk_fits pasts inner.begun inner.engine
 
 -- These orders lead from what matched before to what matches now.
 abbrev pub Goes_to : (pasts pasts' : Pasts) → (inner inner' : Loop) → List Order → Type 0

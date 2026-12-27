@@ -4,11 +4,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod Beginning {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.begin.specs use firsts_of
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-drafts, settled-from, settled-now, settled-uses
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
 from Rattle.drive.crate.proofs.Choosing use
     ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says, turn-fits
+from Rattle.drive.crate.proofs.Chunk use Next_narrow, next-narrow
 from Rattle.drive.crate.proofs.Counting use pass-few
 from Rattle.drive.crate.proofs.Queue use empty, first
 from Rattle.drive.crate.proofs.Stepping use no-map-ahead
@@ -18,7 +20,7 @@ from Rattle.drive.specs.Few use writing
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
-from Rattle.drive.specs.Sizes use sized-still
+from Rattle.drive.specs.Sizes use Takes_all, sized-still
 from Rattle.drive.specs.Steps use Turn_fits
 from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings
 from Rattle.guesses.specs use all_of
@@ -147,9 +149,22 @@ begin-say-in-Some-2-requires-clause-steps it =
     let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
     let (world, agrees, matches) =
       settled-now (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
+    let takes : Takes_all now.settings now.pasts.rules = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is)
+          way.ranges-returned-books.books-invariant.takes
+      | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
+    ] in
+    let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let (_, _, turned, does) = it.next.ensures.does in
+    let narrow = next-narrow {self = it.if-len-eq0.stepper} {pasts = now.pasts} {world = world} turned matches.fits
+        (it.as_slice-2.ensures.value ∙ it.firsts-firsts.ensures.value
+          ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
+          ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value)
+        takes.1 takes.2 matches.narrow it.next.result does in
     let layers = layers-match {inner' = it.in-Layers.field-0.inner}
         (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
-        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun) matches in
+        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
+        (subst (Next_narrow now.pasts) it.in-Layers.is narrow) matches in
     let order = it.in-Some-ahead.field-0 in
     (it.guess.ensures.orders ∙ none_left,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage [ order ]) (sym it.guess.ensures.pasts)
@@ -168,9 +183,22 @@ begin-slice-requires-clause-steps it =
     let none_left : now.orders ≡ [] = empty {𝓁} now.orders (sym it.len-2.ensures.value ∙ omega only it.if-len-gt0.is) in
     let (world, agrees, matches) =
       settled-now (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
+    let takes : Takes_all now.settings now.pasts.rules = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is)
+          way.ranges-returned-books.books-invariant.takes
+      | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
+    ] in
+    let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let (_, _, turned, does) = it.next.ensures.does in
+    let narrow = next-narrow {self = it.if-len-eq0.stepper} {pasts = now.pasts} {world = world} turned matches.fits
+        (it.as_slice-2.ensures.value ∙ it.firsts-firsts.ensures.value
+          ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
+          ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value)
+        takes.1 takes.2 matches.narrow it.next.result does in
     let layers = layers-match {inner' = it.in-Layers.field-0.inner}
         (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
-        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun) matches in
+        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
+        (subst (Next_narrow now.pasts) it.in-Layers.is narrow) matches in
     (it.guess.ensures.orders ∙ none_left,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage []) (sym it.guess.ensures.pasts)
         (settled-from (world, agrees, world, Told.nothing_more, layers)))
@@ -187,8 +215,21 @@ begin-depart-requires-clause-steps it =
     let (world, agrees, matches) =
       settled-now (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) none_left right) in
     let run = it.in-Pass.field-0 in
+    let takes : Takes_all now.settings now.pasts.rules = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is)
+          way.ranges-returned-books.books-invariant.takes
+      | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
+    ] in
+    let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let (_, _, turned, does) = it.next.ensures.does in
+    let narrow = next-narrow {self = it.if-len-eq0.stepper} {pasts = now.pasts} {world = world} turned matches.fits
+        (it.as_slice-2.ensures.value ∙ it.firsts-firsts.ensures.value
+          ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
+          ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value)
+        takes.1 takes.2 matches.narrow it.next.result does in
     let fits = turn-fits {run = run} (ap engine_after (sym it.in-Pass.is) ∙ it.next.ensures.engine)
-        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Pass.is it.next.ensures.begun) matches in
+        (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Pass.is it.next.ensures.begun)
+        (subst (Next_narrow now.pasts) it.in-Pass.is narrow) matches in
     (world, agrees, subst (λ pasts. Turn_fits pasts run world) (sym it.guess.ensures.pasts) fits,
       it.guess.ensures.orders ∙ none_left)
 

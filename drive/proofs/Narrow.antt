@@ -1,4 +1,4 @@
--- No part of a turn has more rows than the mover takes, with those that run again. Start at `part-narrow`.
+-- No part of a turn has more rows than the mover takes, with those that run again. Start at `turn-narrow`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Narrow ⦃this_target : ThisTarget⦄ where
@@ -103,7 +103,7 @@ slices-most {shape} {engine} {turns} {holds} {count} {most} {turn} (long, _, way
 
 -- ## The part of one slot
 
-up-most : (first chunk : ℕ) → (up_to first chunk ≤ chunk) × (0 < first → up_to first chunk ≤ first)
+pub up-most : (first chunk : ℕ) → (up_to first chunk ≤ chunk) × (0 < first → up_to first chunk ≤ first)
 up-most zero _ = (omega, λ never. absurd (omega only never))
 up-most (suc _) _ = (omega, λ _. omega)
 
@@ -164,7 +164,7 @@ rows-narrow past held _ text (Place.Again _ _ _) part {chunk} placed within from
     ]
 
 -- What a part of a slot is.
-part-is : (engine : Engine) (want : Want) (slot : ℕ) (part : Part) → part_of want slot engine ≡ Some part
+pub part-is : (engine : Engine) (want : Want) (slot : ℕ) (part : Part) → part_of want slot engine ≡ Some part
     → (job : Job) × (job_of slot engine ≡ Some job) × (part.slot ≡ slot) × (part.from ≡ held_by slot engine)
       × (length part.tokens ≤ want.rows)
 part-is engine want slot part is = on (job_of slot engine) refl is
@@ -330,7 +330,7 @@ mod _ {pasts : Pasts} {inner : Loop} {world : World} (fits : Fits pasts inner.en
 
 -- ## What `step` makes of them
 
-firsts-at : (pasts : Pasts) (engine : Engine) (count slot : ℕ) → slot < count
+pub firsts-at : (pasts : Pasts) (engine : Engine) (count slot : ℕ) → slot < count
     → get_or (firsts_of pasts engine count) slot 0 ≡ (past_at slot pasts).until - held_by slot engine
 firsts-at _ _ zero _ never = absurd (omega only never)
 firsts-at pasts engine (suc count) slot inside = elim (same_or_not slot count) [
@@ -356,7 +356,7 @@ firsts-at pasts engine (suc count) slot inside = elim (same_or_not slot count) [
     get_or-append-last (_ ∷ rest) last = get_or-append-last rest last
 
 -- What a turn wants of a slot that reads its prompt: some of its slice, or nothing if it waits for another.
-want-few : {slices : List Slice} {first held most : ℕ} {drafts : List ℕ} {stays : Bool} {want : Want} (job : Job)
+pub want-few : {slices : List Slice} {first held most : ℕ} {drafts : List ℕ} {stays : Bool} {want : Want} (job : Job)
     → want ≡ want_for slices first drafts stays held (Some job) → held < job.prompt → ((id : ℕ) → chunk_of id slices ≤ most)
     → want.rows ≤ up_to first most
 want-few {slices} {first} {held} {most} {drafts} {stays} {want} job is reads few =

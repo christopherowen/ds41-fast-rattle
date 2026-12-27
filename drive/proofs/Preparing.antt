@@ -25,6 +25,7 @@ from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs use unmaps
 from Rattle.drive.specs.Lines use Has_lines, Keeps_lines
 from Rattle.drive.specs.Matches use Counted, Matches, Only_slabs, Says, Says_agreed, Says_counted
+from Rattle.drive.specs.Sizes use Remembers
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
 from Rattle.serve.types use Engine
@@ -90,12 +91,14 @@ neutral-said a b orders {inner} {inner'} is neutral pasts only =
 
 pub tidy-said : (a b : Books) {inner inner' : Loop} → (later : List Order) × (b.orders ≡ a.orders ++ later)
       × Makes_right a.pasts b.pasts inner.engine inner'.engine later
-    → Empties inner.engine inner'.engine × (inner'.begun ≡ inner.begun) → Says a b inner inner'
-tidy-said a b {inner} {inner'} (later, is, makes) (empties, begun) =
+    → Empties inner.engine inner'.engine × (inner'.begun ≡ inner.begun) → Remembers a.pasts b.pasts inner'.engine []
+    → Says a b inner inner'
+tidy-said a b {inner} {inner'} (later, is, makes) (empties, begun) remembers =
     (later, is, λ world matches.
       let (told, now, _) = tidy-matches {before = inner} {middle = inner} {after = inner'} {later = later} {world = world}
             {shut = world} matches lets-all (closed-now matches.fits empties-all)
-            (λ slot job there others. matches.shut slot job there (ap (is_begun slot) (sym begun) ∙ others)) empties makes in
+            (λ slot job there others. matches.shut slot job there (ap (is_begun slot) (sym begun) ∙ others)) empties makes remembers
+            (inl begun) in
       (_, told, now))
 
 -- ## `prepare`
@@ -125,7 +128,8 @@ books-impl-Books-prepare-loop-self-2-init it =
     let (_, _, _, settings, says, slabs, lines) = it.loop-self.invariant in
     let one = agreed-first stage old it.loop-self.self says in
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
-          (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties) in
+          (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties
+            it.tidy.ensures.remembers) in
     let three = agreed-then stage old it.borrow-tidy.new it.borrow-go_on-2.new two it.go_on.ensures.says in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some, it.admit.ensures.size,
       it.admit.ensures.knows, it.admit.ensures.same ∙ it.go_on.ensures.same ∙ it.tidy.ensures.same ∙ settings,

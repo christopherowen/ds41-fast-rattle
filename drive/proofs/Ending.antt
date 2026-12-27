@@ -55,7 +55,7 @@ books-impl-Books-end_one-returns-clause-says it =
       let (world', told, now, counted') =
         ended-matches {stage = stage} {pasts = old.pasts} {pasts' = it.borrow-tidy.new.pasts} {before = before}
           {middle = it.if-has_places.stepper.inner} {after = it.borrow-tidy-2.new.inner} {slot = slot} {later = later}
-          did.is_job below both.0 both.1 it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 world matches counted in
+          did.is_job below both.0 both.1 it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 it.tidy.ensures.remembers world matches counted in
       (world', told,
         subst (λ (books : Books). Matches books.pasts it.args.stepper.new.inner world') (sym it.end-self)
           (subst (λ (stepper : Stepper). Matches it.borrow-tidy.new.pasts stepper.inner world') (sym it.end-stepper) now),
@@ -129,7 +129,7 @@ books-impl-Books-end_one-returns-clause-says it =
     first : Gone slot before it.borrow-cancel.new.inner
     first = record {
       lets = cancel-lets did it.cancel.ensures.others; beside = it.cancel.ensures.others; nobody = did.ends.job;
-      begun = λ others. (it.cancel.ensures.begun others).0;
+      begun = λ others. (it.cancel.ensures.begun others).0; own = it.cancel.ensures.stopped;
     }
 
     Both : Stepper → Option ℕ → Type 0
@@ -221,7 +221,8 @@ books-impl-Books-make_room-returns-clause-says it =
                 (λ slot job is others. matches.shut slot job
                   (sym (ap (λ jobs. get_or jobs slot None) it.evict.ensures.same.1) ∙ is)
                   (sym (ap (is_begun slot) (way.tidy.ensures.empties.1 ∙ it.evict.ensures.begun.0)) ∙ others))
-                way.tidy.ensures.empties.0 makes in
+                way.tidy.ensures.empties.0 makes
+                way.tidy.ensures.remembers (inl (way.tidy.ensures.empties.1 ∙ it.evict.ensures.begun.0)) in
             (world_after later world, told, now))
       | inr way ↦
           nothing-said old it.args.self.new (ap (λ (books : Books). books.orders) way.end-self)

@@ -128,7 +128,7 @@ static Settings choose(Rng &rng) {
         one.longest = rng.within(700, 5000);
         one.chunk = rng.once_in(5) ? rng.within(200, 1024) : rng.once_in(3) ? rng.within(1025, 2600)
             : 128 * rng.within(9, 40);
-        one.shorts = rng.within(0, 512);
+        one.shorts = rng.within(0, std::min(512u, one.chunk));
         one.min_rows = rng.within(640, 1024);
     } else {
         one.longest = rng.within(9000, 20000);

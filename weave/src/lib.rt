@@ -254,6 +254,7 @@ impl Loop {
         }
         ensures size { self.new.engine.memory.count ≡ self.old.engine.memory.count }
         ensures begun { (self.new.begun ≡ self.old.begun) × (begun_part self.new ≡ begun_part self.old) }
+        ensures elsewhere { (got : _) → result ≡ Some got → is_begun slot self.old.begun ≡ false }
         ensures backing { backing_of self.new.engine ≡ backing_of self.old.engine }
         ensures running {
             (other : _) (one : _) → other ≢ slot → job_of other self.old.engine ≡ Some one
@@ -340,6 +341,10 @@ impl Step {
             → (part.slot < self.now.pass.engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 31)
         }
         ensures apart { Apart self.now.pass.engine.memory.slots.pool.tables result.now }
+        ensures waits {
+            (one : _) → self.now.begun ≡ Some one
+            → (at : ℕ) (other : _) → get_elem? result.now at ≡ Some other → one.slot ≢ other.slot
+        }
     {
         self.pass.parts()
     }

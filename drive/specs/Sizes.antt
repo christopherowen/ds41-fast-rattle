@@ -2,11 +2,12 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.begin.specs use past_at, widened
+from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Past, Pasts
 from Rattle.drive.types use books-Settings as Settings
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.specs use text_of
-from Rattle.serve.types use Engine, Part
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use part_from
 from Rattle.weave.types use Begun
@@ -16,10 +17,10 @@ from native.List use get_elem?, length
 from std.List use List
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
--- Neither a chunk nor a short prompt has more rows than a pass may have, and nor have several short ones together.
+-- A turn asks for no more of a prompt than a whole chunk, and a pass may have that many rows.
 abbrev pub Takes_all : Settings → Rules → Type 0
 Takes_all settings rules =
-    (2048 ≤ settings.most) × (settings.turn.chunk ≤ settings.most) × (settings.turn.short ≤ settings.most)
+    (2048 ≤ settings.most) × (settings.turn.chunk ≤ rules.chunk) × (settings.turn.short ≤ rules.chunk)
       × (rules.chunk ≤ settings.most)
 
 abbrev pub Sizes_so : Settings → Stage → Type 0
@@ -51,3 +52,13 @@ abbrev pub Chunk_narrow : (most : ℕ) → Pasts → Option Begun → Engine →
 Chunk_narrow most pasts begun engine =
     (part : Part) → part_from begun engine ≡ Some part
     → rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ most
+
+-- With those that run again it has no more rows than a whole one.
+abbrev pub Chunk_fits : Pasts → Option Begun → Engine → Type 0
+Chunk_fits pasts begun engine = Chunk_narrow pasts.rules.chunk pasts begun engine
+
+-- What is remembered of the requests that still run is as it was, but for those that had a part in the turn.
+abbrev pub Remembers : (old new : Pasts) → Engine → (ran : List Part) → Type 0
+Remembers old new engine ran =
+    (new.rules ≡ old.rules)
+      × ((slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → Not_in slot ran → past_at slot new ≡ past_at slot old)

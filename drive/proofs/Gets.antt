@@ -1,27 +1,32 @@
 -- A request gets a slot, between two turns. Start at `gets-matches`.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, cond
 mod Gets ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.admit.specs.Memory use start_at
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory, memory-Start as Start
-from Rattle.begin.specs use Begins, Begins_well, Is_clean, all_starts, first_orders, forget, left_over, new_slot, way_at
+from Rattle.begin.specs use
+    Begins, Begins_well, Is_clean, adopts, all_starts, first_orders, forget, is_slot, left_over, new_slot, nobody, past_at, way_at
 from Rattle.begin.specs.Lemmas.Lists use not-none, same-some, set-beside
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys, told-shut
 from Rattle.begin.specs.Mover use World, admitted, after as world_after
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Begun, Pasts, Way
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use swept-same
+from Rattle.drive.crate.proofs.Layers use chunk-job
 from Rattle.drive.specs.Matches use Matches, Says
+from Rattle.drive.specs.Sizes use rows_again
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
+from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use Restarted, Submitted, job_of, text_of
-from Rattle.serve.types use Engine, Job
-from Rattle.weave.specs use is_begun
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.weave.specs use begun_part, is_begun
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use get_or
-from std.Bool use false
+from native.List use get_or, length
+from std.Bool use Bool, false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -58,15 +63,24 @@ gets-told (order ∷ before) orders {old = old} {new = new} start slot salt _ al
     subst (λ orders. Told orders old new) (sym all)
       (Told.gets start slot salt (subst (λ orders. Told orders (admitted start slot salt old) new) all told))
 
+not-new : (way : Option Way) (slot other : ℕ) → other ≢ slot → is_slot (new_slot way slot) other ≡ false
+not-new way slot other differs = on (adopts way)
+  where
+    on : (test : Bool) → is_slot (cond test None (Some slot)) other ≡ false
+    on true = refl
+    on false = grind only differs
+
 pub gets-matches : {pasts pasts' : Pasts} {before after : Loop} {got : Admitted} {ways : List Way} {salt : ℕ} {result : Begun}
     {job : Job} {world : World} → Matches pasts before world → job_of got.slot after.engine ≡ Some job → job.prompt ≤ 1048576
     → Begins pasts pasts' after.engine got.slot (way_at ways got.choice) salt job result.orders
-    → Begins_well pasts' after.engine got ways salt result world → Is_clean pasts' after.engine → after.begun ≡ before.begun
+    → Begins_well pasts' after.engine got ways salt result world → Is_clean pasts' after.engine
+    → (after.begun ≡ before.begun) × (begun_part after ≡ begun_part before)
+    → ((part : Part) → begun_part before ≡ Some part → part.slot ≢ got.slot)
     → ((other : ℕ) (job : Job) → other ≢ got.slot → job_of other after.engine ≡ Some job
       → job_of other before.engine ≡ Some job)
     → (world' : World) × Told result.orders world world' × Matches pasts' after world'
 gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job} {world} matches is_job short begins
-    (obeys, fits, _, shut) clean begun others =
+    (obeys, fits, _, shut) clean (begun, chunk) apart others =
     (world_after result.orders middle, told, record {
       fits = fits;
       clean = clean;
@@ -80,6 +94,17 @@ gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job
             (same-some (sym is_job ∙ ap (λ slot. job_of slot after.engine) (sym same) ∙ is)) short
         | inr differs ↦ matches.short slot one (others slot one differs is)
       ];
+      narrow = λ part is.
+        let was : begun_part before ≡ Some part = sym chunk ∙ is in
+        let differs = apart part was in
+        let (_, has) = chunk-job after.begun {engine = after.engine} is in
+        let same : past_at part.slot pasts' ≡ past_at part.slot pasts =
+          ap (λ slots. get_or slots part.slot nobody) begins.slots
+            ∙ set-beside begins.swept got.slot part.slot _ nobody differs
+            ∙ swept-same {engine = after.engine} {new = new_slot way got.slot} part.slot begins.sweeps (not-new way got.slot part.slot differs) has in
+        subst (λ past. rows_again past part.from + length part.tokens ≤ pasts'.rules.chunk) (sym same)
+          (subst (λ (rules : Rules). rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ rules.chunk) (sym begins.rules)
+            (matches.narrow part was));
     })
   where
     way : Option Way
@@ -113,3 +138,8 @@ pub submitted-before : {job : Job} {prompt : List ℕ} {choices : List Start} {g
     → Submitted job prompt choices got before after → (other : ℕ) (one : Job) → other ≢ got.slot → job_of other after ≡ Some one
     → job_of other before ≡ Some one
 submitted-before did other one differs is = sym (submitted-others did other differs) ∙ is
+
+-- The slot that a request begins anew in is its own, or a free one.
+pub restarted-free : {slot : ℕ} {choices : List Start} {got : Admitted} {before after : Engine}
+    → Restarted slot choices got before after → got.slot ≢ slot → job_of got.slot before ≡ None
+restarted-free {got = got} did apart = sym (did.ends.1.others got.slot apart).job ∙ did.begins.was_free

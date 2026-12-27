@@ -13,6 +13,7 @@ from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Flies, Runs_of
+from Rattle.drive.specs.Sizes use Chunk_fits
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
@@ -44,6 +45,7 @@ pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 wh
   pub shut : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → is_begun slot run.step.begun ≡ false
       → Not_in slot (parts_in run) → world.opens slot ≡ false
   pub short : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ 1048576
+  pub narrow : Chunk_fits pasts run.step.begun (engine_in run)
 
 pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
   pub planned : Planned (engine_in run) (parts_in run)

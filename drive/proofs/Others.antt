@@ -9,6 +9,7 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.begin.specs use Unused
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Agrees use start-agrees
+from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.specs.Lemmas.Settled use settled-from
 from Rattle.begin.specs.Lemmas.Told use told-neutral
 from Rattle.begin.specs.Mover use Place, World
@@ -33,6 +34,7 @@ from Rattle.share.specs use parts_fit
 from Rattle.stage.specs use many
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
+from Rattle.weave.specs use part_from
 from RattleGenerated.Prelude use None, Some
 from native.List use length, set
 from std.Bool use Bool, false, true
@@ -166,6 +168,7 @@ impl-Drive-new-invariant_of-result it =
       clean = λ slot _. it.new-books.ensures.nothing.1 slot;
       shut = λ _ _ _ _. refl;
       short = λ slot job runs. absurd (no_job slot job runs);
+      narrow = λ part is. absurd (not-none (sym (sym (ap (λ begun. part_from begun engine) it.bare-stepper.ensures.start.0) ∙ is)));
     } in
     let settled : Settled (Matches books.pasts inner) it.new-stage.result orders =
       settled-from (nothing_yet, agrees, nothing_yet, told-neutral orders neutral, matches) in
