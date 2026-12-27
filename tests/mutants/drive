@@ -820,3 +820,11 @@ from: piece.from, to: piece.to - 1 };
         self.pages = backing.pages;
 =>
         self.pages = backing.slab;
+----
+    match books.pass(stepper.engine(), &span, shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown) {
+=>
+    match books.pass(stepper.engine(), &span, shapes[0].alone, parts.as_slice(), &[0], &[], stage, shown) {
+----
+        let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
+=>
+        let longest = self.settings.longest;

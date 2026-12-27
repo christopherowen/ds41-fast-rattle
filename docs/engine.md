@@ -297,8 +297,9 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
 For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
 branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
 rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes` for a chunk that has stopped, `part_takes`
-for all others). All but `part_takes` are proved for the passes without branches, so for these nobody looks at them any more
-(`Stage::run_held`, `drive/proofs/Formed.antt`):
+for all others). For the passes without branches all of this is proved, except that the tokens of a part are numbers the model has.
+So for these passes nobody looks at anything but the tokens (`Stage::run_held`, `drive/proofs/Formed.antt`,
+`drive/proofs/Going.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -322,12 +323,17 @@ for all others). All but `part_takes` are proved for the passes without branches
   wait have gone out (`drive/specs/Halves.antt`). So the next pass takes up just those rows from that layer, or it lets them wait
   and runs only slots that write (`drive/proofs/Resumes.antt`). Only its last piece ends the chunk, or a `Reset` or `Shorten` of its
   slot when its request has gone.
+- **Each part begins where its slot is.** Between two turns no slot has drafts that nobody has decided on, and the mover knows the
+  last tokens of each slot (`Closed` in `begin/specs`). No pass of a turn has a slot that another one had, so that still holds
+  before the last one. A part goes to the end of its request at most, and no request can come past token 1,048,576
+  (`ghost short` in `drive/src/request.rt`, `drive/proofs/Places.antt`).
+- **Each part has all its pages, and each page has memory.** A request gets the pages for all its tokens when it begins. The pool
+  gives out only pages with memory, and takes none back from a slab that has some in use (`drive/proofs/Pages.antt`).
 
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because a slot isn't where
-  the pass begins, or because of a picture. The other is that the mover's answer doesn't fit its order. In both
-  cases the engine ends.
+- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because of a token, of a
+  picture, or of a pass with branches. The other is that the mover's answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |

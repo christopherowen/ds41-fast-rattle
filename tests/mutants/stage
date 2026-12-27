@@ -190,9 +190,9 @@ true
 =>
 
 ----
-            if table.len() > TABLE || !(has_all
+            if table.len() > TABLE || !self.have_memory
 =>
-            if !(has_all
+            if !self.have_memory
 ----
 let mut this = self.put(part.slot, Known { rows: 0, ..known });
 =>
@@ -303,31 +303,31 @@ rows: if kind == DECODE { rows } else { 0 },
 =>
 rows,
 ----
-            if table.len() > TABLE || !(has_all || self.have_memory(table.as_slice())) {
+            if table.len() > TABLE || !self.have_memory(table.as_slice()) {
 =>
-            if table.len() > TABLE || !(!has_all || self.have_memory(table.as_slice())) {
+            if table.len() > TABLE {
 ----
-        if backing.slab != self.slab || pages > most ||
+        if !(goes || self.part_goes(kind == DECODE, from == 0, part))
+            || !(tokens_fit
 =>
-        if pages > most ||
+        if !goes && !self.part_goes(kind == DECODE, from == 0, part)
+            || !goes && !(tokens_fit
 ----
-pages > most || backing.away.len() > most - pages {
+        if !(goes || self.part_goes(kind == DECODE, from == 0, part))
 =>
-pages > most {
+        if !(goes || self.part_goes(kind == DECODE, true, part))
 ----
-            if backing.mapped[slab] && !(slab < self.mapped.len() && self.mapped[slab]) {
+        self.run_on(asked, work, false)
 =>
-            if backing.mapped[slab] && !(slab < self.mapped.len()) {
+        self.run_on(asked, work, true)
 ----
-        while slab < backing.mapped.len() {
+        let goes_on = !known.unsure && known.window && part.from == known.length;
 =>
-        while slab < self.mapped.len() && slab < backing.mapped.len() {
+        let goes_on = !known.unsure && part.from == known.length;
 ----
-        let has_all = self.has_all(slots);
-        self.run_on(asked, work, has_all)
+            && part.from as usize + (count + drafts) <= LONGEST as usize)
 =>
-        let has_all = self.has_all(slots);
-        self.run_on(asked, work, has_all || true)
+            && part.from as usize + count <= LONGEST as usize)
 ----
 self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && count <= (LONGEST - from) as usize
 =>
