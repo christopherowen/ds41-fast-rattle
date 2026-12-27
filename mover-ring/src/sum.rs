@@ -1,5 +1,6 @@
 //! Adds up the parts of four ranks and rounds the sums to BF16: `ds41_ring_add4_f32_to_bf16_rn` and `RsagPool`.
 
+use crate::topology::{WorldSize, canonical_sum_bf16, canonical_sum_f32};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Condvar, Mutex};
@@ -30,6 +31,151 @@ fn add(parts: [f32; 4]) -> u16 {
     let bits = sum.to_bits();
     let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
     if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
+/// Canonical TP2 (`r0 + r1`) -> RNE BF16, branchless for ARM64 NEON auto-vectorization.
+#[inline(always)]
+fn add2(a: f32, b: f32) -> u16 {
+    let sum = a + b;
+    let bits = sum.to_bits();
+    let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
+    if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
+/// Canonical TP3 (`(r0 + r1) + r2`) -> RNE BF16, branchless for ARM64 NEON auto-vectorization.
+#[inline(always)]
+fn add3(a: f32, b: f32, c: f32) -> u16 {
+    let sum = (a + b) + c;
+    let bits = sum.to_bits();
+    let rounded = (bits.wrapping_add(0x7FFF).wrapping_add(bits >> 16 & 1) >> 16) as u16;
+    if sum.is_nan() { 0x7FFF } else { rounded }
+}
+
+/// Canonical rank-ordered FP32 sum across `world in {1, 2, 3, 4}`, matching `ds41_ring_add_ranks_f32_to_bf16_rn`:
+/// - `TP1`: `r0`
+/// - `TP2`: `r0 + r1`
+/// - `TP3`: `(r0 + r1) + r2`
+/// - `TP4`: `(r0 + r1) + (r2 + r3)`
+pub fn add_world_f32_slice(world: WorldSize, parts: &[&[f32]], out: &mut [f32]) {
+    let w = world.as_usize();
+    assert!(parts.len() == w, "expected {w} rank slices, got {}", parts.len());
+    let n = out.len();
+    for p in parts {
+        assert!(p.len() >= n, "rank slice too short: {} < {n}", p.len());
+    }
+    match world {
+        WorldSize::Tp1 => out.copy_from_slice(&parts[0][..n]),
+        WorldSize::Tp2 => {
+            let (r0, r1) = (parts[0], parts[1]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp2, &[r0[i], r1[i]]);
+            }
+        }
+        WorldSize::Tp3 => {
+            let (r0, r1, r2) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp3, &[r0[i], r1[i], r2[i]]);
+            }
+        }
+        WorldSize::Tp4 => {
+            let (r0, r1, r2, r3) = (parts[0], parts[1], parts[2], parts[3]);
+            for i in 0..n {
+                out[i] = canonical_sum_f32(WorldSize::Tp4, &[r0[i], r1[i], r2[i], r3[i]]);
+            }
+        }
+    }
+}
+
+/// Canonical rank-ordered FP32 sum -> single RNE BF16 pack across `world in {1, 2, 3, 4}`.
+pub fn add_world_bf16_slice(world: WorldSize, parts: &[&[f32]], out: &mut [u16]) {
+    let w = world.as_usize();
+    assert!(parts.len() == w, "expected {w} rank slices, got {}", parts.len());
+    let n = out.len();
+    for p in parts {
+        assert!(p.len() >= n, "rank slice too short: {} < {n}", p.len());
+    }
+    match world {
+        WorldSize::Tp1 => {
+            let r0 = parts[0];
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp1, &[r0[i]]);
+            }
+        }
+        WorldSize::Tp2 => {
+            let (r0, r1) = (parts[0], parts[1]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp2, &[r0[i], r1[i]]);
+            }
+        }
+        WorldSize::Tp3 => {
+            let (r0, r1, r2) = (parts[0], parts[1], parts[2]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp3, &[r0[i], r1[i], r2[i]]);
+            }
+        }
+        WorldSize::Tp4 => {
+            let (r0, r1, r2, r3) = (parts[0], parts[1], parts[2], parts[3]);
+            for i in 0..n {
+                out[i] = canonical_sum_bf16(WorldSize::Tp4, &[r0[i], r1[i], r2[i], r3[i]]);
+            }
+        }
+    }
+}
+
+/// Adds up numbers `from..to` of a sum for any `world in {1, 2, 3, 4}` in exact canonical rank order.
+///
+/// # Safety
+///
+/// The first `world` parts are valid for reads and aligned, and nobody writes to them. The place for the sums is valid
+/// for writes and aligned, and nobody else uses it. All that holds until this returns.
+unsafe fn add_range_world(world: WorldSize, sum: &Sum, from: usize, to: usize) {
+    if matches!(world, WorldSize::Tp4) {
+        // SAFETY: caller upholds `add_range` preconditions for all 4 parts.
+        return unsafe { add_range(sum, from, to) };
+    }
+    let to = to.min(sum.count);
+    if from >= to {
+        return;
+    }
+    let len = to - from;
+    // SAFETY: the range is inside the active rank lists, and the caller promises the rest.
+    let sums = unsafe { std::slice::from_raw_parts_mut(sum.to.add(from), len) };
+    match world {
+        WorldSize::Tp1 => {
+            // SAFETY: rank 0 slice is valid for `len` floats.
+            let a = unsafe { std::slice::from_raw_parts(sum.parts[0].add(from), len) };
+            for (i, dst) in sums.iter_mut().enumerate() {
+                *dst = canonical_sum_bf16(WorldSize::Tp1, &[a[i]]);
+            }
+        }
+        WorldSize::Tp2 => {
+            // SAFETY: rank 0..2 slices are valid for `len` floats.
+            let (a, b) = unsafe {
+                (
+                    std::slice::from_raw_parts(sum.parts[0].add(from), len),
+                    std::slice::from_raw_parts(sum.parts[1].add(from), len),
+                )
+            };
+            // Branchless inline RNE BF16 enables ARM64 NEON SIMD auto-vectorization on GB10.
+            for (i, dst) in sums.iter_mut().enumerate() {
+                *dst = add2(a[i], b[i]);
+            }
+        }
+        WorldSize::Tp3 => {
+            // SAFETY: rank 0..3 slices are valid for `len` floats.
+            let (a, b, c) = unsafe {
+                (
+                    std::slice::from_raw_parts(sum.parts[0].add(from), len),
+                    std::slice::from_raw_parts(sum.parts[1].add(from), len),
+                    std::slice::from_raw_parts(sum.parts[2].add(from), len),
+                )
+            };
+            for (i, dst) in sums.iter_mut().enumerate() {
+                *dst = add3(a[i], b[i], c[i]);
+            }
+        }
+        WorldSize::Tp4 => unreachable!(),
+    }
 }
 
 /// Adds up numbers `from..to` of a sum.
@@ -65,6 +211,7 @@ struct Shared {
     round: Aligned<AtomicU64>,
     done: [Aligned<AtomicU64>; HELPERS],
     parts: [AtomicUsize; 4],
+    world: AtomicU32,
     to: AtomicUsize,
     count: AtomicUsize,
     cuts: [AtomicUsize; HELPERS + 2],
@@ -112,21 +259,32 @@ impl Summer {
         if hear.iter().take(HELPERS).all(|placed| placed) { summer } else { Self::alone() }
     }
 
-    /// Adds up.
+    /// Adds up four ranks' parts (TP4).
     ///
     /// # Safety
     ///
     /// As for `add_range`.
     pub unsafe fn add(&mut self, sum: &Sum) {
+        // SAFETY: caller promises all 4 parts are valid.
+        unsafe { self.add_world(WorldSize::Tp4, sum) }
+    }
+
+    /// Adds up `world` ranks' parts in exact canonical rank order (`TP1..TP4`).
+    ///
+    /// # Safety
+    ///
+    /// As for `add_range_world`.
+    pub unsafe fn add_world(&mut self, world: WorldSize, sum: &Sum) {
         if self.helpers.is_empty() || sum.count < SHARED_OUT {
             // SAFETY: the caller promises it.
-            return unsafe { add_range(sum, 0, sum.count) };
+            return unsafe { add_range_world(world, sum, 0, sum.count) };
         }
         let shared = &*self.shared;
         let cuts = cuts(sum.to as usize / 2 % LINE, sum.count);
         for (place, part) in shared.parts.iter().zip(sum.parts) {
             place.store(part as usize, Relaxed);
         }
+        shared.world.store(world.as_u32(), Relaxed);
         shared.to.store(sum.to as usize, Relaxed);
         shared.count.store(sum.count, Relaxed);
         for (place, cut) in shared.cuts.iter().zip(cuts) {
@@ -141,7 +299,7 @@ impl Summer {
             shared.wake.notify_all();
         }
         // SAFETY: the caller promises it, and the helpers write to other parts of the sums.
-        unsafe { add_range(sum, 0, cuts[1]) };
+        unsafe { add_range_world(world, sum, 0, cuts[1]) };
         for done in &shared.done {
             // Nothing of the sum may be used by a helper once this returns, so there is no way out of here but the end.
             while done.0.load(Acquire) != round {
@@ -191,9 +349,15 @@ fn help(shared: &Shared, i: usize) {
             to: shared.to.load(Relaxed) as *mut u16,
             count: shared.count.load(Relaxed),
         };
-        // SAFETY: `add` waits until this has raised `done`, and its caller promises the rest until then. The cuts grow,
-        // so no other thread has this part of the sums.
-        unsafe { add_range(&sum, shared.cuts[i + 1].load(Relaxed), shared.cuts[i + 2].load(Relaxed)) };
+        let world = match shared.world.load(Relaxed) {
+            1 => WorldSize::Tp1,
+            2 => WorldSize::Tp2,
+            3 => WorldSize::Tp3,
+            _ => WorldSize::Tp4,
+        };
+        // SAFETY: `add_world` waits until this has raised `done`, and its caller promises the rest until then. The cuts
+        // grow, so no other thread has this part of the sums.
+        unsafe { add_range_world(world, &sum, shared.cuts[i + 1].load(Relaxed), shared.cuts[i + 2].load(Relaxed)) };
         shared.done[i].0.store(round, Release);
         (seen, busy_until) = (round, Instant::now() + SPIN);
     }
@@ -272,6 +436,30 @@ mod tests {
             if round == 4 {
                 // Long enough for the helpers to fall asleep.
                 std::thread::sleep(Duration::from_millis(120));
+            }
+        }
+    }
+
+    #[test]
+    fn helpers_change_nothing_tp2_and_tp3() {
+        let mut summer = Summer::with_helpers(None);
+        for world in [WorldSize::Tp2, WorldSize::Tp3] {
+            let w = world.as_usize();
+            for count in [17, SHARED_OUT - 1, SHARED_OUT + 128] {
+                let parts: Vec<Vec<f32>> = (0..w).map(|r| numbers((w * 10 + r) as u64, count)).collect();
+                let mut sums = vec![0u16; count + 5];
+                let sum = Sum {
+                    parts: std::array::from_fn(|r| parts[if r < w { r } else { 0 }].as_ptr()),
+                    to: sums[3..].as_mut_ptr(),
+                    count,
+                };
+                // SAFETY: all active rank slices have `count` floats and `sums[3..]` has `count` slots.
+                unsafe { summer.add_world(world, &sum) };
+                for i in 0..count {
+                    let vals: Vec<f32> = (0..w).map(|r| parts[r][i]).collect();
+                    assert_eq!(sums[3 + i], canonical_sum_bf16(world, &vals));
+                }
+                assert_eq!(sums[3 + count], 0);
             }
         }
     }

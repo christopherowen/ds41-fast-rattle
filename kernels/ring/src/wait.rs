@@ -3,9 +3,12 @@
 //! stop. The lines are those of ds41-fast's include/ds41_gpu_direct_ring.hpp and, where it says so, its
 //! include/ds41_wormhole_roce.cuh.
 
-use crate::arrive::{a_turn, arrival, fetch, first_line, stopped, wait_for_bytes, wait_for_wave};
+use crate::arrive::{a_turn, arrival_world, fetch, first_line, stopped, wait_for_bytes, wait_for_wave};
 use crate::span::Word;
-use crate::state::{Control, Hints, MOST, STRIPE, State, Wait, op, peer, prefetch, quarter_of, second_wave_bytes};
+use crate::state::{
+    Control, Hints, MOST, STRIPE, State, Wait, op, part_len_world, peer_world, prefetch, second_wave_bytes,
+    world_ranks,
+};
 use cuda_device::atomic::{AtomicOrdering::*, BlockAtomicU32};
 use cuda_device::{
     SharedArray, cuda_module, debug, grid, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
@@ -75,8 +78,9 @@ fn fetch_and_note(first: &[u8], second: &[u8], stop: &BlockAtomicU32, cursor: &C
     }
 }
 
-/// The first warp waits for the second round of a sum of `count` floats, in which each rank sends its quarter as bf16.
-/// This rank's own comes from the CPU. `ds41_ring_wait_bf16ag_1thread_kernel` (:3515).
+/// The first warp waits for the second round of a sum of `count` floats, in which each rank sends its partition as
+/// bf16 (halves for W=2, thirds for W=3, quarters for W=4). This rank's own comes from the CPU.
+/// `ds41_ring_wait_bf16ag_1thread_kernel` (:3515).
 #[inline(always)]
 fn wait_for_sum(control: &Control, state: &State, count: u64, lag: u64, it: Wait) -> bool {
     let lane = warp::lane_id();
@@ -84,13 +88,19 @@ fn wait_for_sum(control: &Control, state: &State, count: u64, lag: u64, it: Wait
         state.settle(control);
     }
     warp::sync_mask(u32::MAX);
+    let world = world_ranks(control.world.load(Relaxed));
     let seq = state.seq.get().wrapping_sub(lag);
     let slot = state.slot_of(seq);
     let rank = state.rank.get();
-    let both = |k: u32| state.both_rails(2 * quarter_of(count, peer(rank, k)), slot);
+    let both = |k: u32| state.both_rails(2 * part_len_world(count, peer_world(rank, k, world), world), slot);
+    let quad = state.quad_rails(2 * part_len_world(count, peer_world(rank, 0, world), world), slot, world);
     let it = Wait { seq, ..it };
-    state.wait(control, slot, state.has_flags(slot, count), it, |lane| {
-        if lane == 6 { Some(&control.slots[slot].aux_ready) } else { arrival(&control.slots[slot], lane, both) }
+    state.wait(control, slot, state.has_flags_world(slot, count, world), it, |lane| {
+        if lane == 6 {
+            Some(&control.slots[slot].aux_ready)
+        } else {
+            arrival_world(&control.slots[slot], lane, world, quad, both)
+        }
     })
 }
 
@@ -175,10 +185,11 @@ pub mod kernels {
         warp::sync_mask(u32::MAX);
         let seq = state.seq.get().wrapping_sub(lag);
         let slot = state.slot_of(seq);
+        let world = world_ranks(control.world.load(Relaxed));
         let rails = if state.both_rails(bytes, slot) { 2 } else { 1 };
         let flags = &control.slots[slot].arrived[which as usize];
         let it = Wait { seq, spins, decode: false, hints: Hints::none() };
-        state.wait(control, slot, state.has_flags(slot, bytes), it, |lane| {
+        state.wait(control, slot, state.has_flags_world(slot, bytes, world), it, |lane| {
             if lane < rails { Some(&flags[lane as usize]) } else { None }
         });
     }
@@ -200,11 +211,18 @@ pub mod kernels {
         let go = lane == 0 && state.band_sent[band].get() != 0 && !control.faulted();
         let mut ok = false;
         if warp::any_sync(u32::MAX, go) {
+            let world = world_ranks(control.world.load(Relaxed));
             let seq = state.band_seq[band].get();
             let slot = state.slot_of(seq);
             let both = state.both_rails(4 * count, slot);
-            ok = if state.has_flags(slot, count) {
-                control.wait_for_flags(arrival(&control.slots[slot], lane, |_| both), seq, spins, Hints::none())
+            let quad = state.quad_rails(4 * count, slot, world);
+            ok = if state.has_flags_world(slot, count, world) {
+                control.wait_for_flags(
+                    arrival_world(&control.slots[slot], lane, world, quad, |_| both),
+                    seq,
+                    spins,
+                    Hints::none(),
+                )
             } else {
                 warp::any_sync(u32::MAX, lane == 0 && control.wait_for_cpu(&control.slots[slot], seq, spins))
             };
@@ -310,11 +328,12 @@ fn wait_for_waves(control: &Control, state: &State, two: bool, lag: u64, spins: 
         state.settle(control);
     }
     warp::sync_mask(u32::MAX);
+    let world = world_ranks(control.world.load(Relaxed));
     let seq = state.seq.get().wrapping_sub(lag);
     let at = state.slot_of(seq);
     let slot = &control.slots[at];
     let rows = state.rows[at].get() as u64;
-    let ok = if !state.has_flags(at, rows * HIDDEN as u64) {
+    let ok = if !state.has_flags_world(at, rows * HIDDEN as u64, world) {
         warp::any_sync(u32::MAX, lane == 0 && control.wait_for_cpu(slot, seq, spins))
     } else if two {
         let split = state.split[at].get();
@@ -462,3 +481,160 @@ wait_for_waves_and_fetch!(
     /// `ds41_ring_wormhole_2wave_wait_1warp_kernel<true>` (include/ds41_wormhole_roce.cuh:1720), as it is launched where
     /// something else than a kernel comes before it: it starts after that, and only the next kernel starts early.
     wait_for_two_waves_then_early_and_fetch, true, false, true);
+
+/// PDL-enabled `wait_for_peers` (`lag == 0`): triggers dependent audited PDL consumer (`end_floats_in_10_early` /
+/// `end_floats_in_5_early`) on entry so its CTAs schedule on SMs and preload immutable `norm` weights while warp 0
+/// spins on RoCE peer arrival flags, waking in ~100 ns at `griddepcontrol.wait` when peer data arrives.
+#[cuda_module]
+pub mod wait_for_peers_early {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_peers_early(control: &[Control], state: &[State], bytes: u64, spins: u32) {
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
+            if thread::threadIdx_x() == 0 {
+                // SAFETY: only launched by `Cluster::wait_for_rows` (`rows <= EARLY`) immediately before an
+                // audited PDL consumer (`end_floats_in_{10,5}_early`) that executes `griddepcontrol.wait`
+                // before reading ring state, slab, streams, or scratch.
+                unsafe { grid::dependency::trigger_dependents() };
+            }
+            let wait = Wait { seq: 0, spins, decode: true, hints: Hints::none() };
+            wait_for_bytes(control, state, bytes, bytes, 0, wait);
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_quarters` (`lag == 0`) for `SCATTER_THEN_GATHER` RS+AG (`end_quarters_in_{10,5}_early`).
+#[cuda_module]
+pub mod wait_for_quarters_early {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(32)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_quarters_early(control: &[Control], state: &[State], count: u64, spins: u32) {
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        if thread::blockIdx_x() == 0 && state.failed.get() == 0 {
+            if thread::threadIdx_x() == 0 {
+                // SAFETY: only launched by `Cluster::wait_for_rows` (`rows <= EARLY`) immediately before an
+                // audited PDL consumer (`end_quarters_in_{10,5}_early`).
+                unsafe { grid::dependency::trigger_dependents() };
+            }
+            wait_for_sum(control, state, count, 0, Wait { seq: 0, spins, decode: true, hints: Hints::none() });
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_peers_and_fetch` (`lag == 0`): overlaps L2 hints prefetch AND dependent consumer launch
+/// behind the RoCE peer-arrival wait.
+#[cuda_module]
+pub mod wait_for_peers_early_and_fetch {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_peers_early_and_fetch(
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], bytes: u64, head_rows: u32,
+        head_stride: u32, head_bytes: u32, spins: u32,
+    ) {
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let me = thread::threadIdx_x();
+        let alone = bytes % 4 == 0 && compact(state, bytes / 4, 0, op::SUM_FLOATS);
+        if thread::blockIdx_x() != 0 || alone && me >= 32 {
+            return;
+        }
+        let stop = unsafe { &STOP[0] };
+        if !alone {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            if state.failed.get() == 0 {
+                if me == 0 {
+                    // SAFETY: only launched before audited PDL consumer `end_floats_in_{10,5}_early`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+                let hints = if alone { Hints::of(first, second) } else { Hints::none() };
+                wait_for_bytes(control, state, bytes, bytes, 0, Wait { seq: 0, spins, decode: true, hints });
+            }
+            if !alone && me == 0 {
+                stop.store(1, Release);
+            }
+        } else if !fetch(first, stop) && !fetch(second, stop) {
+            fetch_heads(Heads { from: heads, rows: head_rows, stride: head_stride, bytes: head_bytes }, stop);
+        }
+        if !alone {
+            thread::sync_threads();
+        }
+    }
+}
+
+/// PDL-enabled `wait_for_quarters_and_fetch` (`lag == 0`) for `SCATTER_THEN_GATHER` RS+AG.
+#[cuda_module]
+pub mod wait_for_quarters_early_and_fetch {
+    use super::*;
+
+    #[programmatic_dependent_launch]
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        control.len() == 1, state.len() == 1,
+    ))]
+    pub fn wait_for_quarters_early_and_fetch(
+        control: &[Control], state: &[State], first: &[u8], second: &[u8], heads: &[u8], count: u64, head_rows: u32,
+        head_stride: u32, head_bytes: u32, spins: u32,
+    ) {
+        static mut STOP: SharedArray<BlockAtomicU32, 1> = SharedArray::UNINIT;
+        let _ = launch;
+        let (control, state) = (&control[0], &state[0]);
+        let me = thread::threadIdx_x();
+        let alone = compact(state, count, 0, op::SCATTER_THEN_GATHER);
+        if thread::blockIdx_x() != 0 || alone && me >= 32 {
+            return;
+        }
+        let stop = unsafe { &STOP[0] };
+        if !alone {
+            if me == 0 {
+                stop.store(0, Relaxed);
+            }
+            thread::sync_threads();
+        }
+        if me < 32 {
+            if state.failed.get() == 0 {
+                if me == 0 {
+                    // SAFETY: only launched before audited PDL consumer `end_quarters_in_{10,5}_early`.
+                    unsafe { grid::dependency::trigger_dependents() };
+                }
+                let hints = if alone { Hints::of(first, second) } else { Hints::none() };
+                wait_for_sum(control, state, count, 0, Wait { seq: 0, spins, decode: true, hints });
+            }
+            if !alone && me == 0 {
+                stop.store(1, Release);
+            }
+        } else if !fetch(first, stop) && !fetch(second, stop) {
+            fetch_heads(Heads { from: heads, rows: head_rows, stride: head_stride, bytes: head_bytes }, stop);
+        }
+        if !alone {
+            thread::sync_threads();
+        }
+    }
+}

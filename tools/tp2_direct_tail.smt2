@@ -1,0 +1,42 @@
+; Address and lifetime model for a completed plane accessed directly.
+; Assumptions: host-visible publication, serial execution in one stream
+; and a successful stream drain means all earlier reads have completed.
+; These device semantics need separate hardware tests.
+(set-logic QF_LIA)
+(define-fun stride () Int 2949120)
+(declare-const base Int)
+(declare-const size Int)
+(declare-const done Int)
+(declare-const slot Int)
+(declare-const j Int)
+(define-fun at ((i Int)) Int (+ base (* stride i)))
+(assert (and (> base 0) (= (mod base 65536) 0)
+             (< (+ base size) 18446744073709551616)
+             (<= 0 slot) (< slot done) (<= done (div size stride))))
+(push)
+; Each fat pointer is vector-aligned and fits the completed allocation.
+(assert (or (< (at slot) base) (distinct (mod (at slot) 16) 0)
+            (> (+ (at slot) stride) (+ base size))))
+(check-sat)
+(pop)
+(push)
+; Direct slots do not overlap, including non-contiguous guesses.
+(assert (and (< slot j done) (> (+ (at slot) stride) (at j))))
+(check-sat)
+(pop)
+; A recycled bank can no longer be the target of a direct read.
+(declare-const drain Bool)
+(declare-const wantSeed Bool)
+(declare-const copied Bool)
+(declare-const outstanding Bool)
+(define-fun retired () Bool (or (not wantSeed) (not copied) (not drain)))
+(define-fun recycle () Bool (and drain (or (not wantSeed) copied)))
+(assert (=> drain (not outstanding)))
+(push)
+(assert (and recycle (or outstanding (and (not retired) (not (and wantSeed copied))))))
+(check-sat)
+(pop)
+(push)
+(assert (and (not drain) (or recycle (not retired))))
+(check-sat)
+(pop)

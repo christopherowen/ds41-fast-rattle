@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.paging.crate.given as given
+use Rattle.paging.specs.Budget as budget
+use Rattle.paging.specs.Loan as loan
+use Rattle.paging.specs.Residency as residency
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length
+from std.Bool use false, true
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub budget-all_bounded {𝓁} : given.budget-all_bounded-given {𝓁, _}
+budget-all_bounded = record {
+  loop-i = λ now.
+      (now.i ≤ length now.caps.now)
+      × ((at c : ℕ) → at < now.i → get_elem? now.caps.now at ≡ Some c → (now.min_cap ≤ c) × (c ≤ 384));
+  loop-i-measure = λ now. length now.caps.now - now.i;
+}
+
+abbrev pub budget-sum_caps {𝓁} : given.budget-sum_caps-given {𝓁, _}
+budget-sum_caps = record {
+  loop-i = λ now.
+      (now.i ≤ length now.caps.now)
+      × (now.total + budget.sum_caps (drop now.i now.caps.now) ≡ budget.sum_caps now.caps.now)
+      × (now.total ≤ 384 * now.i);
+  loop-i-measure = λ now. length now.caps.now - now.i;
+}
+
+abbrev pub residency-lookup_slot {𝓁} : given.residency-lookup_slot-given {𝓁, _}
+residency-lookup_slot = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now)
+      × (residency.slot_of (drop now.i now.entries.now) now.eid ≡ residency.slot_of now.entries.now now.eid);
+  loop-i-measure = λ now. length now.entries.now - now.i;
+}
+
+abbrev pub residency-slot_used {𝓁} : given.residency-slot_used-given {𝓁, _}
+residency-slot_used = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now)
+      × (residency.unused_slot (drop now.i now.entries.now) now.slot ≡ residency.unused_slot now.entries.now now.slot);
+  loop-i-measure = λ now. length now.entries.now - now.i;
+}
+
+abbrev pub residency-find_free_slot {𝓁} : given.residency-find_free_slot-given {𝓁, _}
+residency-find_free_slot = record {
+  loop-candidate = λ now.
+      (now.candidate ≤ now.room)
+      × (residency.first_free now.room now.entries.now now.candidate ≡ residency.first_free now.room now.entries.now 0)
+      × ((s : ℕ) → s < now.candidate → residency.unused_slot now.entries.now s ≡ false);
+  loop-candidate-measure = λ now. now.room - now.candidate;
+}
+
+abbrev pub residency-pick_unpinned_victim {𝓁} : given.residency-pick_unpinned_victim-given {𝓁, _}
+residency-pick_unpinned_victim = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now)
+      × (residency.evict_idx (drop now.i now.entries.now) now.protect_eid now.i
+          ≡ residency.evict_idx now.entries.now now.protect_eid 0);
+  loop-i-measure = λ now. length now.entries.now - now.i;
+}
+
+abbrev pub residency-impl-Directory-set_pin {𝓁} : given.residency-impl-Directory-set_pin-given {𝓁, _}
+residency-impl-Directory-set_pin = record {
+  loop-i = λ now. now.i ≤ length now.self.old.entries;
+  loop-i-measure = λ now. length now.self.old.entries - now.i;
+}
+
+abbrev pub loan-has_pinned_loan_slot {𝓁} : given.loan-has_pinned_loan_slot-given {𝓁, _}
+loan-has_pinned_loan_slot = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.now)
+      × ((at : ℕ) (one : _) → at < now.i → get_elem? now.entries.now at ≡ Some one
+          → now.base_cap ≤ one.slot → one.pinned ≡ false);
+  loop-i-measure = λ now. length now.entries.now - now.i;
+}
+
+abbrev pub loan-reclaim_loan_entries {𝓁} : given.loan-reclaim_loan_entries-given {𝓁, _}
+loan-reclaim_loan_entries = record {
+  loop-i = λ now.
+      (now.i ≤ length now.entries.old)
+      × (now.kept ++ loan.keep_base now.base_cap (drop now.i now.entries.old)
+          ≡ loan.keep_base now.base_cap now.entries.old)
+      × residency.Below now.base_cap now.kept;
+  loop-i-measure = λ now. length now.entries.old - now.i;
+}

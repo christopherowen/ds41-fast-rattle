@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Agreement
+pub mod Determinism
+pub mod Goals
+pub mod Monotonicity
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

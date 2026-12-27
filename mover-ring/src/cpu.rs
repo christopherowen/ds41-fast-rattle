@@ -15,6 +15,7 @@ pub fn for_helpers(step: usize, ring: usize) -> Option<[usize; 3]> {
     Some([free.next()?, free.next()?, free.next()?])
 }
 
+#[cfg(target_os = "linux")]
 fn may_use(cpu: usize) -> bool {
     // SAFETY: the set is plain bits, the call writes no more than its size, and the CPU's number is below that of its
     // bits.
@@ -26,7 +27,13 @@ fn may_use(cpu: usize) -> bool {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+fn may_use(_cpu: usize) -> bool {
+    false
+}
+
 /// Keeps this thread on one CPU.
+#[cfg(target_os = "linux")]
 pub fn stay_on(cpu: usize) -> Result<()> {
     check!(cpu < libc::CPU_SETSIZE as usize, "there is no CPU {cpu}");
     // SAFETY: the set is plain bits, and the CPU's number is below that of its bits.
@@ -39,7 +46,15 @@ pub fn stay_on(cpu: usize) -> Result<()> {
     Ok(())
 }
 
+/// Keeps this thread on one CPU (unsupported on non-Linux hosts; returns an error so callers fall back cleanly).
+#[cfg(not(target_os = "linux"))]
+pub fn stay_on(cpu: usize) -> Result<()> {
+    check!(false, "CPU affinity pinning to CPU {cpu} is only supported on Linux");
+    Ok(())
+}
+
 /// Lets this thread go before all ordinary ones, if the system allows it.
+#[cfg(target_os = "linux")]
 pub fn go_first() {
     // SAFETY: the struct lives until the call returns.
     unsafe {
@@ -48,6 +63,10 @@ pub fn go_first() {
         libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &wish);
     }
 }
+
+/// Lets this thread go before all ordinary ones (no-op on non-Linux hosts).
+#[cfg(not(target_os = "linux"))]
+pub fn go_first() {}
 
 /// Lets the other thread of a core run while this one looks again: `ring_cpu_pause`.
 pub fn pause() {

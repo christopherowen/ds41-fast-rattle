@@ -1,0 +1,80 @@
+; Z3 induction step for balance_prefill_tail after long_prefill_caps.
+; The input layout is valid. A move changes exactly two entries. Remaining
+; entries form the unchanged rest sum, with arbitrary unchanged values.
+(set-logic QF_LIA)
+(declare-const src Int)
+(declare-const dst Int)
+(declare-const lo Int)
+(declare-const hi Int)
+(declare-const donor Int)
+(declare-const receiver Int)
+(declare-const rest Int)
+(assert (and (<= 1 lo) (<= lo hi) (<= hi 384)
+             (<= lo donor) (<= donor hi)
+             (<= lo receiver) (<= receiver hi)
+             (<= (* 38 lo) rest) (<= rest (* 38 hi))))
+(define-fun kept ((layer Int)) Int (+ 1 (* 127 (- 39 layer))))
+(assert (and (< 14 src) (< src 20)
+             (< 20 dst) (< dst 40) (>= (kept dst) 512)))
+(define-fun stop () Int (ite (> lo 256) lo 256))
+(assert (and (> donor stop) (< (+ receiver 1) donor)))
+(define-fun d () Int (- donor 1))
+(define-fun r () Int (+ receiver 1))
+; No ineligible layer changes, including the two Engram layers, the
+; first decoder layer and every short CED suffix.
+(push)
+(assert (or (= src dst) (< src 15) (> src 19) (< dst 21) (> dst 34)))
+(check-sat)
+(pop)
+; For an arbitrary retained-row layer the chosen boundary is exact.
+(push)
+(declare-const j Int)
+(assert (and (< 20 j) (< j 40)))
+(assert (distinct (<= j 34) (>= (kept j) 512)))
+(check-sat)
+(pop)
+; Total unchanged. No min loss or max increase and at most 128 possible
+; cold experts in the donating layer following a transfer.
+(push)
+(assert (or (distinct (+ donor receiver rest) (+ d r rest))
+            (< d lo) (> d hi) (< r lo) (> r hi)
+            (> (- 384 d) 128)
+            (> (- 384 r) (- 384 lo)) (> (- 384 d) (- 384 lo))))
+(check-sat)
+(pop)
+; Any other layer keeps its cap. A floor witness outside the eligible set
+; (e.g. the original full profile's L39 floor) therefore pins the minimum.
+(push)
+(declare-const index Int)
+(declare-const old Int)
+(assert (and (<= 0 index) (< index 40) (= old lo)
+             (or (< index 15) (= index 20) (> index 34))))
+(assert (distinct (ite (= src index) d (ite (= dst index) r old)) lo))
+(check-sat)
+(pop)
+; Eligible aggregate capacity changes by exactly one in each direction.
+; Donor excess strictly decreases, giving termination even if every
+; next transfer selects a different least-resident receiver.
+(push)
+(declare-const other-donors Int)
+(declare-const other-receivers Int)
+(declare-const other-excess Int)
+(assert (>= other-excess 0))
+(define-fun before () Int (+ other-excess (- donor stop)))
+(define-fun after () Int (+ other-excess (- d stop)))
+(assert (or (distinct (+ d other-donors) (- (+ donor other-donors) 1))
+            (distinct (+ r other-receivers) (+ receiver other-receivers 1))
+            (< after 0) (>= after before) (> r d)))
+(check-sat)
+(pop)
+; The stop guard cannot leave a legal alternative for this donor if its
+; least resident candidate was already too large.
+(push)
+(declare-const cap Int)
+(declare-const least Int)
+(declare-const alt Int)
+(assert (and (<= lo cap) (<= cap hi) (<= lo least) (<= least alt) (<= alt hi)))
+(assert (or (<= cap stop) (>= (+ least 1) cap)))
+(assert (and (> cap stop) (< (+ alt 1) cap)))
+(check-sat)
+(pop)

@@ -2,7 +2,7 @@
 //! include/ds41_gpu_direct_ring.hpp.
 
 use crate::span::{Sink, Span, Stored, Word, first, stride};
-use crate::state::{Control, SLOTS, Send, Slab, State, aligned, peer};
+use crate::state::{Control, SLOTS, Send, Slab, State, aligned, peer, peer_index_world, peer_world, world_ranks};
 use cuda_device::atomic::AtomicOrdering::*;
 use cuda_device::{
     DisjointSlice, SharedArray, cuda_module, fence, grid, kernel, launch_bounds, launch_contract,
@@ -99,14 +99,15 @@ pub mod kernels {
         if !ok || clear == 0 {
             return;
         }
+        let w = world_ranks(control.world.load(Relaxed));
         let mut of = 0;
-        while of < 4 {
+        while of < w {
             let mine = of == rank;
             if short_ranks >> of & 1 != 0 && !(mine && own.len() == 0) {
                 let to = if mine {
                     Sink::of(&mut own).from(clear_from as usize)
                 } else {
-                    let before = ((rank ^ of) - 1) as usize * quarter as usize;
+                    let before = peer_index_world(rank, of, w) as usize * quarter as usize;
                     Slab(slab).at(send).cast::<u32>().from(before + clear_from as usize)
                 };
                 let mut i = lane;
@@ -189,6 +190,43 @@ pub mod kernels {
         } else {
             let to = to.cast::<u32>();
             deal!(i in 0, 3 * count as usize => {
+                let k = i as u32 / count;
+                to.store(i, from.get(start(k) + (i as u32 - k * count) as usize));
+            });
+        }
+    }
+
+    /// World-parameterized `stage_quarters` for `world in {2, 3, 4}`: copies `count` floats from `at` on
+    /// out of each peer's partition (`world - 1` peers) into the next slot's send buffer.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn stage_quarters_world(
+        from: &[u32], slab: &[Word<u8>], state: &[State], part: u32, at: u32, count: u32, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let peers = w - 1;
+        let slot = state.slot_of(state.seq.get().wrapping_add(1));
+        let rank = state.rank.get();
+        let (from, to) = (Span::of(from), Slab(slab).at(state.send[slot].get()));
+        let start = |k: u32| (peer_world(rank, k, w) * part + at) as usize;
+        if aligned(from, to) && (part | at | count) % 4 == 0 {
+            let (from, to, count) = (from.cast::<Quad>(), to.cast::<Quad>(), count / 4);
+            deal!(i in 0, (peers * count) as usize => {
+                let k = i as u32 / count;
+                to.store(i, from.get(start(k) / 4 + (i as u32 - k * count) as usize));
+            });
+        } else {
+            let to = to.cast::<u32>();
+            deal!(i in 0, (peers * count) as usize => {
                 let k = i as u32 / count;
                 to.store(i, from.get(start(k) + (i as u32 - k * count) as usize));
             });

@@ -15,7 +15,7 @@ use crate::memory::{Buffer, Pinned, Write};
 use crate::model::{ENGRAM_LAYERS, RANKS};
 use mover_engram::clock::Clock;
 use mover_engram::rules::HEADS;
-use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib};
+use mover_engram::store::{self as rows, Fill, Staging, TOKEN, cache_mib_for_world};
 use mover_ring::hosts::Hosts;
 use mover_ring::mesh::Mesh;
 use std::cell::RefCell;
@@ -87,9 +87,16 @@ impl Disk {
     pub fn open(
         device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, most: usize,
     ) -> Result<Self> {
-        let store = ours(rows::Store::open(hash, folder, me))?;
-        // A rank gets the rows of a prompt that isn't shared, or of a quarter of each half.
-        let own = plan::SHARED.max(most / RANKS + 2);
+        Self::open_for_world(device, links, hash, folder, me, RANKS as u32, most)
+    }
+
+    /// World-parameterized `Disk::open` across `ranks in 1..=4` (supports TP2/TP3/TP4 sharded Engram tables).
+    pub fn open_for_world(
+        device: &Device, links: Rc<dyn Links>, hash: &Path, folder: &Path, me: u32, ranks: u32, most: usize,
+    ) -> Result<Self> {
+        let store = ours(rows::Store::open_for_world(hash, folder, me, ranks))?;
+        // A rank gets all rows of a non-shared prompt (TP1/TP2 Form::Many uses all rows), or its share on TP3/TP4.
+        let own = if ranks <= 2 { most } else { plan::SHARED.max(most / (ranks as usize) + 2) };
         let place = |name: &str, rows: usize| device.pinned(name, rows * TOKEN);
         let here = [
             [place("h_engram_raw_l1", FEW)?, place("h_engram_raw_l1_prompt", own)?],
@@ -110,8 +117,11 @@ impl Disk {
 
 impl Store for Disk {
     fn keep(&self, later: u64) -> Result<()> {
-        let mib = ours(cache_mib(later))?;
-        eprintln!("mover: {mib} MiB of memory are for rows of the Engram, and {later} MiB for slabs are still free");
+        let ranks = self.inner.borrow().store.ranks();
+        let mib = ours(cache_mib_for_world(later, ranks))?;
+        eprintln!(
+            "mover: {mib} MiB of memory are for rows of the Engram (TP{ranks}), and {later} MiB for slabs are still free"
+        );
         ours(self.inner.borrow().store.keep(mib))
     }
 

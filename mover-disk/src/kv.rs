@@ -89,7 +89,11 @@ impl KvFile {
             let mut options = File::options();
             options.read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | flags).open(&path)
         };
-        let file = match open(libc::O_DIRECT) {
+        #[cfg(target_os = "linux")]
+        let direct_flag = libc::O_DIRECT;
+        #[cfg(not(target_os = "linux"))]
+        let direct_flag = 0;
+        let file = match open(direct_flag) {
             Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EOPNOTSUPP)) => open(0),
             found => found,
         };
@@ -130,12 +134,19 @@ impl KvFile {
     /// Throws everything away and takes all the room that the file needs: `format`, but for its first sector.
     pub fn empty(&self) -> Result<()> {
         self.file.set_len(0).during("can't empty the file")?;
-        let len = i64::try_from(self.len).during("the file is too long")?;
-        // SAFETY: this only uses numbers.
-        let failed = unsafe { libc::posix_fallocate(self.file.as_raw_fd(), 0, len) };
-        if failed != 0 {
-            let _ = self.file.set_len(0);
-            return Err(Error(format!("no room for the file: {}", std::io::Error::from_raw_os_error(failed))));
+        #[cfg(target_os = "linux")]
+        {
+            let len = i64::try_from(self.len).during("the file is too long")?;
+            // SAFETY: this only uses numbers.
+            let failed = unsafe { libc::posix_fallocate(self.file.as_raw_fd(), 0, len) };
+            if failed != 0 {
+                let _ = self.file.set_len(0);
+                return Err(Error(format!("no room for the file: {}", std::io::Error::from_raw_os_error(failed))));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.file.set_len(self.len).during("no room for the file")?;
         }
         self.sync()
     }
@@ -210,7 +221,7 @@ fn free_bytes(file: &File) -> std::io::Result<u64> {
     if unsafe { libc::fstatvfs(file.as_raw_fd(), &mut found) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    found.f_bavail.checked_mul(found.f_frsize).ok_or(ErrorKind::InvalidData.into())
+    u64::from(found.f_bavail).checked_mul(u64::from(found.f_frsize)).ok_or(ErrorKind::InvalidData.into())
 }
 
 /// Threads that read blocks and check them.

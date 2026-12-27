@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::kernels::On;
 use crate::layers::plan::{self, Form, Halves};
 use crate::layers::{EPSILON, Rows};
-use crate::memory::{Buffer, Pinned, Plain, Read, Write};
+use crate::memory::{Buffer, Fixed, Pinned, Plain, Read, Write};
 use crate::model::{ENGRAM_LAYERS, HIDDEN, RANKS};
 use crate::mover::Loaded;
 use crate::orders::Answer;
@@ -37,9 +37,84 @@ pub const MADE: usize = 5 * HIDDEN;
 /// The most rows of a prompt whose keys and values the ranks share. `kShardEngramWkvMaxM`.
 const SHARED: usize = 128;
 
+// A TP2 gather of M rows yields [rank, row, MADE/2]. The gate consumes
+// [row, rank, MADE/2]. Keep all permutations in one immutable allocation so
+// capture and replay never have to upload a map or reuse a mutable scratch slot.
+fn half_slots(count: usize) -> Range<usize> {
+    debug_assert!((1..=EARLY).contains(&count));
+    count * (count - 1)..count * (count + 1)
+}
+
+fn half_order() -> Vec<u32> {
+    (1..=EARLY as u32)
+        .flat_map(|m| (0..m).flat_map(move |r| [r, m + r]))
+        .collect()
+}
+
+#[test]
+fn tp2_engram_half_order_restores_the_gate_input() {
+    let slots = half_order();
+    let mut start = 0;
+    for m in 1..=EARLY {
+        let range = half_slots(m);
+        assert_eq!(range.start, start);
+        start = range.end;
+        let order = &slots[range];
+        assert_eq!(order.len(), m * 2);
+        // Check every column, including the key that crosses the rank boundary.
+        let half = MADE / 2;
+        let input: Vec<_> = (0..2)
+            .flat_map(|rank| (0..m).flat_map(move |row| {
+                let first = row * MADE + rank * half;
+                first..first + half
+            }))
+            .collect();
+        for (out, &slot) in order.iter().enumerate() {
+            let from = slot as usize * half;
+            assert!(
+                input[from..from + half]
+                    .iter()
+                    .copied()
+                    .eq(out * half..(out + 1) * half)
+            );
+        }
+    }
+    assert_eq!(start, slots.len());
+}
+
+fn tp2_sparse_blocks_match(count: usize) -> bool {
+    let first = mover_engram::rules::share_range(0..count as u32, 0, 2);
+    first.end as usize == plan::sp_stride_for_world(2, count)
+}
+
+#[test]
+fn tp2_store_covers_every_owned_token() {
+    assert!(!tp2_sparse_blocks_match(8209));
+    assert!(tp2_sparse_blocks_match(8211));
+    for count in 2049..=16_384 {
+        let sparse = tp2_sparse_blocks_match(count);
+        let pass = mover_engram::rules::Pass { tokens: count as u32, first: count as u32, whole: !sparse };
+        for rank in 0..2 {
+            let own = plan::own_for_world(2, Form::Blocks, rank, 0, count);
+            for token in [own.start, own.end - 1] {
+                assert!(pass.wants_for_world(rank as u32, token as u32, 2));
+                if sparse {
+                    assert_eq!(pass.asker_for_world(token as u32, 2), rank as u32);
+                }
+            }
+            // Existing Engram dedup and GEMM work on complete original blocks.
+            for block in fours::blocks(count) {
+                assert!(block.end <= own.start || block.start >= own.end
+                    || (block.start >= own.start && block.end <= own.end));
+            }
+        }
+    }
+}
+
 pub struct Engram {
     store: Rc<dyn Store>,
     rank: usize,
+    world_size: usize,
     /// What the rows of the decode pass that runs now look up.
     few: Vec<Four>,
     /// The prompt's pass that runs now, or that has stopped between two layers.
@@ -55,6 +130,7 @@ pub struct Engram {
     /// The same for all of the pass's blocks of this rank.
     chosen_here: Pinned<u32>,
     sources_here: Pinned<u32>,
+    batch_order: Option<Fixed<u32>>,
     pub early: Early,
 }
 
@@ -108,19 +184,34 @@ macro_rules! product {
 }
 
 /// The Engram's weights of a layer.
-fn engram_of(weights: &Weights, layer: usize) -> Result<&weights::Engram> {
+fn engram_of<E>(weights: &Weights<E>, layer: usize) -> Result<&weights::Engram> {
     weights.layers[layer].engram.as_ref().ok_or_else(|| Error(format!("layer {layer} has no Engram")))
 }
 
 impl Engram {
     /// For passes of up to `most` rows.
     pub fn new(device: &Device, most: usize, rank: usize, store: Rc<dyn Store>) -> Result<Self> {
-        check!(rank < RANKS, "there is no rank {rank}");
-        // A rank has all rows of a pass that isn't shared, or a quarter of each half.
-        let own = plan::SHARED.max(most / RANKS + 2);
+        Self::new_for_world(device, most, rank, RANKS, store)
+    }
+
+    /// Unified TP1–TP4 constructor sizing `Early` and rank checks for `world_size`.
+    pub fn new_for_world(
+        device: &Device, most: usize, rank: usize, world_size: usize, store: Rc<dyn Store>,
+    ) -> Result<Self> {
+        check!((1..=RANKS).contains(&world_size), "unsupported Engram world_size {world_size}");
+        check!(rank < world_size, "there is no rank {rank} in TP{world_size}");
+        // A rank has all rows of a pass that isn't shared (TP1/TP2 Form::Many), or its share on TP3/TP4.
+        let own = if world_size <= 2 { most } else { plan::SHARED.max(most / world_size + 2) };
+        let batch_order = if world_size == 2 && store.present() && std::env::var("DS41_TP2_ENGRAM_BATCH").as_deref() == Ok("1") {
+            eprintln!("TP2_ENGRAM_BATCH rank={rank} rows=2..={EARLY}");
+            Some(device.fixed("d_engram_tp2_half_order", &half_order())?)
+        } else {
+            None
+        };
         Ok(Self {
             store,
             rank,
+            world_size,
             few: Vec::new(),
             many: None,
             looked: device.zeros("d_engram_rows", BLOCK * LOOKED)?,
@@ -129,8 +220,23 @@ impl Engram {
             sources: device.zeros("d_engram_dedup_map", BLOCK)?,
             chosen_here: device.pinned("h_engram_dedup_src", own)?,
             sources_here: device.pinned("h_engram_dedup_map", own)?,
-            early: Early::new(device)?,
+            batch_order,
+            early: Early::new_for_world(device, world_size)?,
         })
+    }
+
+    /// Whether the underlying store has live Engram tables (false under `--no-engram`).
+    pub fn is_present(&self) -> bool {
+        self.store.present()
+    }
+
+    pub(crate) fn batch_enabled(&self) -> bool {
+        self.batch_order.is_some()
+    }
+
+    /// Prefetches upcoming Engram 4-grams without touching `Loaded`.
+    pub fn ahead_fours(&self, fours: &[Four]) -> Result<()> {
+        self.store.ahead(fours)
     }
 
     /// `Order::Warm`, which comes before the first pass.
@@ -141,6 +247,22 @@ impl Engram {
     /// A pass begins. `fours` is what its rows look up, and `first` how many of them are in the first half of a long
     /// prompt. If the pass stops between two layers, this comes before its first piece only.
     pub fn begin(&mut self, on: On<'_>, fours: Vec<Four>, form: Form, first: Option<usize>) -> Result<()> {
+        self.begin_with_store(on, fours, form, first, form != Form::Many)
+    }
+
+    /// TP2 attention rounds its stride up to even for KV pairs. The store's sparse
+    /// exchange uses ceil(m/2) instead. Fetch the whole pass when those disagree,
+    /// otherwise rank 0 would use an unwritten row (e.g. token 4105 of 8209).
+    /// The GPU still processes only each rank's exact block, without dummy tokens.
+    pub(crate) fn begin_unaligned_tp2(&mut self, on: On<'_>, fours: Vec<Four>) -> Result<()> {
+        check!(self.world_size == 2, "uneven Engram blocks require TP2");
+        let sparse = tp2_sparse_blocks_match(fours.len());
+        self.begin_with_store(on, fours, Form::Blocks, None, sparse)
+    }
+
+    fn begin_with_store(
+        &mut self, on: On<'_>, fours: Vec<Four>, form: Form, first: Option<usize>, sparse: bool,
+    ) -> Result<()> {
         if form == Form::Few {
             self.store.ahead(&fours)?;
             self.few = fours;
@@ -149,12 +271,12 @@ impl Engram {
         let rows = fours.len();
         check!(self.many.is_none(), "a prompt begins, and the last one hasn't ended");
         check!(first.is_some() == (form == Form::Two), "a prompt of {rows} rows in two halves, or in one");
-        self.store.begin(&fours, first, form != Form::Many)?;
+        self.store.begin(&fours, first, sparse)?;
         let middle = first.unwrap_or(rows);
         check!(0 < middle && middle <= rows, "{middle} of {rows} rows are in the first half");
         let (mut blocks, mut chosen, mut sources) = (Vec::new(), Vec::new(), Vec::new());
         for half in [0..middle, middle..rows].into_iter().filter(|half| !half.is_empty()) {
-            let own = plan::own(form, self.rank, half.start, half.end);
+            let own = plan::own_for_world(self.world_size, form, self.rank, half.start, half.end);
             for block in fours::blocks(half.len()) {
                 let block = half.start + block.start..half.start + block.end;
                 let from = own.start.clamp(block.start, block.end);
@@ -188,7 +310,7 @@ impl Engram {
 
     /// What the host does before the graph of a decode pass that begins with this layer. `forward_tokens` with
     /// `use_engram_split`.
-    pub fn bring(&mut self, on: On<'_>, first: usize, weights: &Weights) -> Result<()> {
+    pub fn bring<E>(&mut self, on: On<'_>, first: usize, weights: &Weights<E>) -> Result<()> {
         let (stream, rows, early) = (on.stream, self.few.len(), &mut self.early);
         if first == ENGRAM_LAYERS[0] {
             early.read_table(on, weights, self.rank)?;
@@ -216,8 +338,8 @@ impl Engram {
 
     /// Adds what a layer looks up to the streams. The marks of `images` are for the rows of the pass: those of images
     /// get nothing. `run_engram_layer`.
-    pub fn run(
-        &mut self, on: On<'_>, half: Halves, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
+    pub fn run<E>(
+        &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
     ) -> Result<()> {
         match half.form {
             Form::Few => self.add_few(on, half, weights, rows),
@@ -227,9 +349,20 @@ impl Engram {
     }
 
     /// The same for the rows `of` a prompt: all of them, or those of a half.
-    pub fn add(
-        &mut self, on: On<'_>, layer: usize, weights: &Weights, images: Option<&Buffer<u8>>, rows: &mut Rows,
+    pub fn add<E>(
+        &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
         of: Range<usize>,
+    ) -> Result<()> {
+        self.add_with_stream_delta(on, layer, weights, images, rows, of, 0)
+    }
+
+    /// Like `add`, shifting the destination row range inside `rows.streams` by `stream_delta` rows
+    /// (`0` for standard prefill, `(1 - rank) * sp_own_len - (rows0 + rank * sp_own_len)` for zero-VRAM
+    /// TP2 2×16K Layer-Major Chunk 1 living in the idle peer half of `rows.streams`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_with_stream_delta<E>(
+        &mut self, on: On<'_>, layer: usize, weights: &Weights<E>, images: Option<&Buffer<u8>>, rows: &mut Rows,
+        of: Range<usize>, stream_delta: isize,
     ) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let engram = engram_of(weights, layer)?;
@@ -255,7 +388,7 @@ impl Engram {
                 }
                 None => quantize(on, looked, &mut rows.codes, &mut rows.scales)?,
             };
-            if many.shares && unlike <= SHARED {
+            if self.world_size == RANKS && many.shares && unlike <= SHARED {
                 let own = self.rank * MADE / RANKS..(self.rank + 1) * MADE / RANKS;
                 let to = stream.write(&mut rows.quarter, ..unlike * MADE / RANKS)?;
                 multiply(on, &mut rows.large, &engram.table, own, unlike, &rows.codes, &rows.scales, to)?;
@@ -264,11 +397,15 @@ impl Engram {
                 let to = stream.write(&mut rows.shared, ..unlike * MADE * size_of::<u16>())?;
                 multiply(on, &mut rows.large, &engram.table, 0..MADE, unlike, &rows.codes, &rows.scales, to)?;
             }
+            let dst_start = own.start.checked_add_signed(stream_delta).ok_or_else(|| {
+                Error::new(format!("engram stream_delta {stream_delta} underflowed own.start {}", own.start))
+            })?;
+            let dst_end = dst_start + own.len();
             let program = &kernels.attention.add_engram;
             program.add_engram(
                 stream,
                 &*kernels.two([4, own.len()], [256, 1], |shape| program.prepare_add_engram(shape))?,
-                &mut *stream.write(&mut rows.streams, own.start * 4 * HIDDEN..own.end * 4 * HIDDEN)?.of()?,
+                &mut *stream.write(&mut rows.streams, dst_start * 4 * HIDDEN..dst_end * 4 * HIDDEN)?.of()?,
                 &*stream.read(&rows.shared, ..unlike * MADE * size_of::<u16>())?.of()?,
                 &*stream.read(&engram.query, ..)?.of()?,
                 &*stream.read(&engram.key, ..)?.of()?,
@@ -285,7 +422,7 @@ impl Engram {
     }
 
     /// The part for decode passes that goes into a graph.
-    fn add_few(&mut self, on: On<'_>, half: Halves, weights: &Weights, rows: &mut Rows) -> Result<()> {
+    fn add_few<E>(&mut self, on: On<'_>, half: Halves, weights: &Weights<E>, rows: &mut Rows) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let (layer, count) = (half.layer, half.rows());
         check!(count == self.few.len(), "{count} rows, and the Engram has those of {}", self.few.len());
@@ -294,9 +431,38 @@ impl Engram {
         if !is_early {
             let looked = if layer == ENGRAM_LAYERS[1] { &self.looked_14 } else { &self.looked };
             quantize(on, stream.read(looked, ..count * LOOKED)?, &mut rows.codes, &mut rows.scales)?;
-            let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
-            multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
-            gather(on, count, rows)?;
+            if self.world_size == RANKS {
+                let to = stream.write(&mut rows.quarter, ..count * MADE / RANKS)?;
+                multiply_few(on, &engram.table, self.rank, count, &rows.codes, &rows.scales, to)?;
+                gather(on, count, rows)?;
+            } else if self.world_size == 2 && count <= EARLY {
+                // TP2 column sharding reads only this rank's half of the FP8 projection.
+                let half = MADE / 2;
+                let cols = self.rank * half..(self.rank + 1) * half;
+                let to = stream.write(&mut rows.quarter, ..count * half)?;
+                multiply_few_cols(on, &engram.table, cols, count, &rows.codes, &rows.scales, to)?;
+                if count > 1
+                    && let Some(order) = &self.batch_order
+                {
+                    gather_tp2_batch(on, count, rows, order)?;
+                } else {
+                    // For a single row both orders coincide. This path needs no transpose.
+                    let row_bytes = MADE * size_of::<u16>();
+                    for r in 0..count {
+                        let own = stream.read(&rows.quarter, r * half..(r + 1) * half)?;
+                        on.ring.gather_rows(
+                            stream,
+                            &own,
+                            &mut stream
+                                .write(&mut rows.shared, r * row_bytes..(r + 1) * row_bytes)?
+                                .of()?,
+                        )?;
+                    }
+                }
+            } else {
+                let to = stream.write(&mut rows.shared, ..count * MADE * size_of::<u16>())?;
+                multiply_few_cols(on, &engram.table, 0..MADE, count, &rows.codes, &rows.scales, to)?;
+            }
         }
         let made = if is_early { &self.early.made } else { &rows.shared };
         let program = &kernels.streams.add_engram_rows_by_products;
@@ -362,11 +528,19 @@ fn multiply<T: Plain>(
     products::rounded(on, large, &Coded::new(codes, scales, LOOKED)?, &table, to)
 }
 
-/// The quarter of the columns that a rank makes for a decode pass. `launch_linear_fp8`.
+/// The slice of columns that a rank makes for a decode pass (`launch_linear_fp8`).
 fn multiply_few<T: Plain>(
     on: On<'_>, table: &Fp8, rank: usize, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>, to: Write<'_, T>,
 ) -> Result<()> {
     let columns = rank * MADE / RANKS..(rank + 1) * MADE / RANKS;
+    multiply_few_cols(on, table, columns, rows, codes, scales, to)
+}
+
+/// Unified TP1-TP4 variant taking an explicit 32-aligned column range (supports TP1 full, TP2 half, TP3 uneven, TP4 quarter).
+pub(super) fn multiply_few_cols<T: Plain>(
+    on: On<'_>, table: &Fp8, columns: Range<usize>, rows: usize, codes: &Buffer<u8>, scales: &Buffer<u8>,
+    to: Write<'_, T>,
+) -> Result<()> {
     match rows {
         ..=16 => product!(on, decode_16x32_bf16, prepare_decode_16x32_bf16, 128, [16, 32],
                           table, columns, rows, codes, scales, to),
@@ -379,6 +553,35 @@ fn multiply_few<T: Plain>(
         _ => product!(on, coded_128x128_bf16, prepare_coded_128x128_bf16, 256, [128, 128],
                       table, columns, rows, codes, scales, to),
     }
+}
+
+/// One TP2 wire exchange for all projected halves. The TP4 join kernel
+/// assumes four ranks. Instead, copy whole halves with the existing 16-byte
+/// slot gather, preserving every BF16 bit without any floating point work.
+fn gather_tp2_batch(on: On<'_>, count: usize, rows: &mut Rows, order: &Fixed<u32>) -> Result<()> {
+    const WIDTH: usize = MADE / 2 * size_of::<u16>() / size_of::<u128>();
+    const _: () = assert!(WIDTH * 2 * size_of::<u128>() == MADE * size_of::<u16>());
+    const _: () = assert!(EARLY * (MADE / 2) <= plan::FEW * MADE / RANKS);
+    const _: () = assert!(EARLY * (MADE / 2) * size_of::<u16>() <= mover_ring::rounds::AREA as usize);
+    let On {
+        kernels, stream, ring, ..
+    } = on;
+    let len = count * MADE;
+    ring.gather_rows(
+        stream,
+        &stream.read(&rows.quarter, ..len / 2)?,
+        &mut stream.write(&mut rows.quarters, ..len)?,
+    )?;
+    let program = &kernels.head.taps;
+    program.gather_taps(
+        stream,
+        &*kernels.two([WIDTH.div_ceil(256), 2 * count], [256, 1], |shape| program.prepare_gather_taps(shape))?,
+        &*stream.read(&rows.quarters, ..len)?.of()?,
+        &*stream.read(order, half_slots(count))?,
+        &mut *stream.write(&mut rows.shared, ..len * size_of::<u16>())?.of()?,
+        WIDTH as u32,
+    )?;
+    Ok(())
 }
 
 /// All ranks' quarters of the keys and values, from `quarter` to `shared`. `run_allgather_bf16`.

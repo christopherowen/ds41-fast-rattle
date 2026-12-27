@@ -1,0 +1,19 @@
+-- Formal specification of lockstep cross-layer resident slot rebalancing:
+-- total budget conservation, per-layer floor/ceiling preservation, and
+-- zero cross-layer physical slot aliasing.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.paging.types use residency-Entry as Entry
+from native.List use set
+from std.List use List, [], ◌∷◌
+
+-- Removes element at `idx` from a donor directory list.
+abbrev pub remove_at : List Entry → (idx : ℕ) → List Entry
+remove_at [] _ = []
+remove_at (_ ∷ rest) zero = rest
+remove_at (first ∷ rest) (suc idx) = first ∷ remove_at rest idx
+
+-- Transfers one capacity slot from donor layer `src` to receiver layer `dst`.
+abbrev pub transfer_caps : List ℕ → (src dst src_cap dst_cap : ℕ) → List ℕ
+transfer_caps caps src dst src_cap dst_cap =
+    set (set caps src (src_cap - 1)) dst (dst_cap + 1)

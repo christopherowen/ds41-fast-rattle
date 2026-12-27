@@ -1,0 +1,317 @@
+-- Proof obligations connecting `tp_exec/src/lib.rt` to `tp_exec/specs/Lib.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.tp_exec.crate.needs {𝓁} as goal
+from Rattle.tp_exec.crate.proofs.Equivalence use
+    batch-depth-fast-graph-fit, ced-dropped-unread, chunk-pos-kv-engram-equiv, dead-loop-bounds, dead-loop-keeps-min,
+    div-ge-one, dynamic-k-cap-safe, next-chunk-even, next-chunk-progress, subpasses-cover,
+    verify-accepted-le-live, verify-k0-equiv, verify-kept-exact
+from Rattle.tp_exec.specs use
+    CoversRange, PrefixConeSafe, VerifyWhole, batch_draft_depth, ced_dead, ced_tail, dead_last_live, dead_loop,
+    ends, engram_four, faulted, graph_eligible, kv_page, next_chunk, pld_copy_cap, stop_reason, subpasses, walked
+from Rattle.tp_exec.types use VerifyReason, VerifyStep, End, Fault, Length
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, length, min, true, ℕ, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop, take
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub dead_rows_last_live-returns-clause-within : goal.dead_rows_last_live-returns-clause-within-goal
+dead_rows_last_live-returns-clause-within it =
+    let (hi, _) = dead-loop-bounds it.args.confs.now it.args.tau_q16 (min it.args.min_live (length it.args.confs.now)) 1 65536 0 omega in
+    omega only (it.result-exact, hi)
+
+pub dead_rows_last_live-returns-clause-keeps_min : goal.dead_rows_last_live-returns-clause-keeps_min-goal
+dead_rows_last_live-returns-clause-keeps_min it le =
+    let kept = dead-loop-keeps-min it.args.confs.now it.args.tau_q16 (min it.args.min_live (length it.args.confs.now)) 1 65536 0
+      omega (omega only le) (λ lt. omega only lt) in
+    omega only (it.result-exact, le, kept)
+
+pub verify_greedy-returns-clause-exact_k0 : goal.verify_greedy-returns-clause-exact_k0-goal
+verify_greedy-returns-clause-exact_k0 it model history follow =
+    verify-k0-equiv (it.ensures-whole) model history follow
+
+pub verify_greedy-returns-clause-rollback_zero : goal.verify_greedy-returns-clause-rollback_zero-goal
+verify_greedy-returns-clause-rollback_zero it is_fault =
+    grind only (it.ensures-whole, is_fault)
+
+pub verify_greedy-returns-clause-kept : goal.verify_greedy-returns-clause-kept-goal
+verify_greedy-returns-clause-kept it before =
+    verify-kept-exact it.requires.live_bound it.ensures-whole before
+
+pub dynamic_k_cap-overflow_sub-cap_k : goal.dynamic_k_cap-overflow_sub-cap_k-goal
+dynamic_k_cap-overflow_sub-cap_k it =
+    let pos : 0 < it.args.active_reqs = omega only it.if-zero-or-over.is in
+    let le : it.args.active_reqs ≤ it.args.min_layer_cap / 6 = omega only it.if-zero-or-over.is in
+    div-ge-one (it.args.min_layer_cap / 6) it.args.active_reqs pos le
+
+pub dynamic_k_cap-returns-clause-bounded : goal.dynamic_k_cap-returns-clause-bounded-goal
+dynamic_k_cap-returns-clause-bounded it = omega
+
+pub dynamic_k_cap-returns-clause-cap_safe : goal.dynamic_k_cap-returns-clause-cap_safe-goal
+dynamic_k_cap-returns-clause-cap_safe it pos le =
+    let (_, safe) = dynamic-k-cap-safe it.args.active_reqs it.args.min_layer_cap it.args.ceiling_k pos le in
+    omega only (safe, it.result-is)
+
+pub dynamic_k_cap-returns-clause-over_cap_zero : goal.dynamic_k_cap-returns-clause-over_cap_zero-goal
+dynamic_k_cap-returns-clause-over_cap_zero it over = omega only over
+
+pub k0_probe_step-returns-clause-bounded : goal.k0_probe_step-returns-clause-bounded-goal
+k0_probe_step-returns-clause-bounded it = omega only it.requires.valid
+
+pub k0_probe_step-returns-clause-live : goal.k0_probe_step-returns-clause-live-goal
+k0_probe_step-returns-clause-live it max_pos period_pos reached =
+    omega only (max_pos, period_pos, reached)
+
+pub batch_gated_draft_depth-returns-clause-bounded_max : goal.batch_gated_draft_depth-returns-clause-bounded_max-goal
+batch_gated_draft_depth-returns-clause-bounded_max it = omega
+
+pub batch_gated_draft_depth-returns-clause-high_batch_capped : goal.batch_gated_draft_depth-returns-clause-high_batch_capped-goal
+batch_gated_draft_depth-returns-clause-high_batch_capped it gt = omega only gt
+
+pub batch_gated_draft_depth-returns-clause-fast_graph_tier_fit : goal.batch_gated_draft_depth-returns-clause-fast_graph_tier_fit-goal
+batch_gated_draft_depth-returns-clause-fast_graph_tier_fit it (ge1, le8, le7) =
+    let fit = batch-depth-fast-graph-fit it.args.active_reqs it.args.consecutive_full_accepts it.args.max_k ge1 le8 le7 in
+    subst (λ d. it.args.active_reqs * (d + 1) ≤ 48) (sym it.ensures-exact) fit
+
+pub pld_copy_max_drafts-returns-clause-bounded : goal.pld_copy_max_drafts-returns-clause-bounded-goal
+pld_copy_max_drafts-returns-clause-bounded it = omega
+
+pub pld_copy_max_drafts-returns-clause-tp1_bounded : goal.pld_copy_max_drafts-returns-clause-tp1_bounded-goal
+pld_copy_max_drafts-returns-clause-tp1_bounded it is_one = omega only is_one
+
+pub dead_rows_default_tau-returns-clause-bounded_tau : goal.dead_rows_default_tau-returns-clause-bounded_tau-goal
+dead_rows_default_tau-returns-clause-bounded_tau it = omega
+
+pub dead_rows_default_tau-returns-clause-tp2_exact : goal.dead_rows_default_tau-returns-clause-tp2_exact-goal
+dead_rows_default_tau-returns-clause-tp2_exact it is_two = omega only is_two
+
+pub dead_rows_default_tau-returns-clause-tp1_exact : goal.dead_rows_default_tau-returns-clause-tp1_exact-goal
+dead_rows_default_tau-returns-clause-tp1_exact it is_one = omega only is_one
+
+pub verify_batch_gated_greedy-returns-clause-high_batch_capped : goal.verify_batch_gated_greedy-returns-clause-high_batch_capped-goal
+verify_batch_gated_greedy-returns-clause-high_batch_capped it gt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let depth_le = it.batch_gated_draft_depth.ensures.high_batch_capped gt in
+    omega only (acc_le, depth_le)
+
+pub verify_batch_gated_greedy-returns-clause-exact_k0 : goal.verify_batch_gated_greedy-returns-clause-exact_k0-goal
+verify_batch_gated_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_batch_gated_greedy-returns-clause-rollback_zero : goal.verify_batch_gated_greedy-returns-clause-rollback_zero-goal
+verify_batch_gated_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
+pub sam_chain_total_k-returns-clause-bounded_total_out : goal.sam_chain_total_k-returns-clause-bounded_total_out-goal
+sam_chain_total_k-returns-clause-bounded_total_out it = omega
+
+pub sam_chain_total_k-returns-clause-high_batch_neural_only : goal.sam_chain_total_k-returns-clause-high_batch_neural_only-goal
+sam_chain_total_k-returns-clause-high_batch_neural_only it gt = omega only gt
+
+pub sam_chain_total_k-returns-clause-high_cold_neural_only : goal.sam_chain_total_k-returns-clause-high_cold_neural_only-goal
+sam_chain_total_k-returns-clause-high_cold_neural_only it gt = omega only gt
+
+pub sam_chain_total_k-returns-clause-bounded_extra : goal.sam_chain_total_k-returns-clause-bounded_extra-goal
+sam_chain_total_k-returns-clause-bounded_extra it = omega
+
+pub verify_sam_chained_greedy-returns-clause-high_batch_neural_only : goal.verify_sam_chained_greedy-returns-clause-high_batch_neural_only-goal
+verify_sam_chained_greedy-returns-clause-high_batch_neural_only it gt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let live_eq = it.sam_chain_total_k.ensures.high_batch_neural_only gt in
+    omega only (acc_le, live_eq)
+
+pub verify_sam_chained_greedy-returns-clause-exact_k0 : goal.verify_sam_chained_greedy-returns-clause-exact_k0-goal
+verify_sam_chained_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_sam_chained_greedy-returns-clause-rollback_zero : goal.verify_sam_chained_greedy-returns-clause-rollback_zero-goal
+verify_sam_chained_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
+pub corpus_sam_skip_k-returns-clause-short_match_zero : goal.corpus_sam_skip_k-returns-clause-short_match_zero-goal
+corpus_sam_skip_k-returns-clause-short_match_zero it lt = omega only lt
+
+pub corpus_sam_skip_k-returns-clause-bounded_max : goal.corpus_sam_skip_k-returns-clause-bounded_max-goal
+corpus_sam_skip_k-returns-clause-bounded_max it = omega
+
+pub corpus_sam_skip_k-returns-clause-bounded_cap : goal.corpus_sam_skip_k-returns-clause-bounded_cap-goal
+corpus_sam_skip_k-returns-clause-bounded_cap it = omega
+
+pub corpus_sam_skip_k-returns-clause-bounded_cand : goal.corpus_sam_skip_k-returns-clause-bounded_cand-goal
+corpus_sam_skip_k-returns-clause-bounded_cand it = omega
+
+pub verify_corpus_sam_greedy-returns-clause-short_match_no_skip : goal.verify_corpus_sam_greedy-returns-clause-short_match_no_skip-goal
+verify_corpus_sam_greedy-returns-clause-short_match_no_skip it lt =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let skip_zero = it.corpus_sam_skip_k.ensures.short_match_zero lt in
+    omega only (acc_le, skip_zero)
+
+pub verify_corpus_sam_greedy-returns-clause-exact_k0 : goal.verify_corpus_sam_greedy-returns-clause-exact_k0-goal
+verify_corpus_sam_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_corpus_sam_greedy-returns-clause-rollback_zero : goal.verify_corpus_sam_greedy-returns-clause-rollback_zero-goal
+verify_corpus_sam_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
+pub early_stop_clamp_k-returns-clause-bounded_max : goal.early_stop_clamp_k-returns-clause-bounded_max-goal
+early_stop_clamp_k-returns-clause-bounded_max it = omega
+
+pub early_stop_clamp_k-returns-clause-keeps_min : goal.early_stop_clamp_k-returns-clause-keeps_min-goal
+early_stop_clamp_k-returns-clause-keeps_min it le = omega only le
+
+pub multi_fork_limit-returns-clause-bounded_hw : goal.multi_fork_limit-returns-clause-bounded_hw-goal
+multi_fork_limit-returns-clause-bounded_hw it = omega
+
+pub multi_fork_limit-returns-clause-bounded_req : goal.multi_fork_limit-returns-clause-bounded_req-goal
+multi_fork_limit-returns-clause-bounded_req it = omega
+
+pub multi_fork_limit-returns-clause-hot_capped_3 : goal.multi_fork_limit-returns-clause-hot_capped_3-goal
+multi_fork_limit-returns-clause-hot_capped_3 it le = omega only le
+
+pub multi_fork_limit-returns-clause-cold_capped_1 : goal.multi_fork_limit-returns-clause-cold_capped_1-goal
+multi_fork_limit-returns-clause-cold_capped_1 it gt = omega only gt
+
+pub dag_scratch_page_id-returns-clause-disjoint_from_primary : goal.dag_scratch_page_id-returns-clause-disjoint_from_primary-goal
+dag_scratch_page_id-returns-clause-disjoint_from_primary it = omega
+
+pub dag_scratch_page_id-returns-clause-exact_slot : goal.dag_scratch_page_id-returns-clause-exact_slot-goal
+dag_scratch_page_id-returns-clause-exact_slot it = omega
+
+pub dag_scratch_page_id-returns-clause-bounded_span : goal.dag_scratch_page_id-returns-clause-bounded_span-goal
+dag_scratch_page_id-returns-clause-bounded_span it =
+    omega only (it.requires.valid_branch, it.requires.valid_src, it.requires.valid_half)
+
+pub c1_tree_alt_gate-returns-clause-low_p2_rejects : goal.c1_tree_alt_gate-returns-clause-low_p2_rejects-goal
+c1_tree_alt_gate-returns-clause-low_p2_rejects it lt = grind only lt
+
+pub c1_tree_alt_gate-returns-clause-cooldown_rejects : goal.c1_tree_alt_gate-returns-clause-cooldown_rejects-goal
+c1_tree_alt_gate-returns-clause-cooldown_rejects it gt = grind only gt
+
+pub c1_tree_alt_gate-returns-clause-low_ema_rejects : goal.c1_tree_alt_gate-returns-clause-low_ema_rejects-goal
+c1_tree_alt_gate-returns-clause-low_ema_rejects it ge lt = grind only (ge, lt)
+
+pub stream_prices_clamp_k-returns-clause-bounded_selected : goal.stream_prices_clamp_k-returns-clause-bounded_selected-goal
+stream_prices_clamp_k-returns-clause-bounded_selected it = omega
+
+pub stream_prices_clamp_k-returns-clause-bounded_avail : goal.stream_prices_clamp_k-returns-clause-bounded_avail-goal
+stream_prices_clamp_k-returns-clause-bounded_avail it = omega
+
+pub stream_prices_clamp_k-returns-clause-bounded_max : goal.stream_prices_clamp_k-returns-clause-bounded_max-goal
+stream_prices_clamp_k-returns-clause-bounded_max it = omega
+
+pub verify_stream_prices_greedy-returns-clause-accepted_le_selected : goal.verify_stream_prices_greedy-returns-clause-accepted_le_selected-goal
+verify_stream_prices_greedy-returns-clause-accepted_le_selected it =
+    let acc_le = verify-accepted-le-live it.verify_greedy.ensures.whole in
+    let sel_le = it.stream_prices_clamp_k.ensures.bounded_selected in
+    omega only (acc_le, sel_le)
+
+pub verify_stream_prices_greedy-returns-clause-exact_k0 : goal.verify_stream_prices_greedy-returns-clause-exact_k0-goal
+verify_stream_prices_greedy-returns-clause-exact_k0 it model history follow =
+    it.verify_greedy.ensures.exact_k0 model history follow
+
+pub verify_stream_prices_greedy-returns-clause-rollback_zero : goal.verify_stream_prices_greedy-returns-clause-rollback_zero-goal
+verify_stream_prices_greedy-returns-clause-rollback_zero it is_fault =
+    it.verify_greedy.ensures.rollback_zero is_fault
+
+pub ced_tail_rows-returns-clause-monotone : goal.ced_tail_rows-returns-clause-monotone-goal
+ced_tail_rows-returns-clause-monotone it next le = omega only le
+
+pub ced_dead_rows-returns-clause-keeps_one : goal.ced_dead_rows-returns-clause-keeps_one-goal
+ced_dead_rows-returns-clause-keeps_one it pos = omega only pos
+
+pub ced_dead_rows-returns-clause-keeps_live : goal.ced_dead_rows-returns-clause-keeps_live-goal
+ced_dead_rows-returns-clause-keeps_live it = omega
+
+pub ced_layer_dead_rows-returns-clause-unread_downstream : goal.ced_layer_dead_rows-returns-clause-unread_downstream-goal
+ced_layer_dead_rows-returns-clause-unread_downstream it r lt =
+    ced-dropped-unread it.args.total it.args.rows it.args.layer r
+      it.requires.decoder_layer.0 it.requires.decoder_layer.1 it.requires.decoder_layer.2
+      (subst (λ dead. r < dead) it.ensures-exact lt)
+
+pub next_long_chunk-returns-clause-progress : goal.next_long_chunk-returns-clause-progress-goal
+next_long_chunk-returns-clause-progress it =
+    let bounds = next-chunk-progress it.args.remaining it.args.chunk it.args.even_rows
+      it.requires.pos.0 it.requires.pos.1.0 in
+    subst (λ res. (0 < res) × (res ≤ it.args.remaining) × (res ≤ it.args.chunk)) (sym it.ensures-exact) bounds
+
+pub next_long_chunk-returns-clause-even_pairs : goal.next_long_chunk-returns-clause-even_pairs-goal
+next_long_chunk-returns-clause-even_pairs it gt even_c =
+    let parity = next-chunk-even it.args.remaining it.args.chunk it.args.even_rows
+      it.requires.pos.0 it.requires.pos.1.0 gt even_c in
+    subst (λ res. res % 2 ≡ 0) (sym it.ensures-exact) parity
+
+pub chunked_token_align-returns-clause-kv_exact : goal.chunked_token_align-returns-clause-kv_exact-goal
+chunked_token_align-returns-clause-kv_exact it global_pos eq =
+    let (kv_eq, _) = chunk-pos-kv-engram-equiv it.args.tokens.now it.args.chunk_start it.args.local_row global_pos it.args.paired eq in
+    it.kv_page_of.ensures.value ∙ kv_eq
+
+pub chunked_token_align-returns-clause-engram_exact : goal.chunked_token_align-returns-clause-engram_exact-goal
+chunked_token_align-returns-clause-engram_exact it global_pos eq =
+    let (_, eng_eq) = chunk-pos-kv-engram-equiv it.args.tokens.now it.args.chunk_start it.args.local_row global_pos it.args.paired eq in
+    it.engram-tuple-is ∙ eng_eq
+
+pub prefix_resume_valid-returns-clause-sound : goal.prefix_resume_valid-returns-clause-sound-goal
+prefix_resume_valid-returns-clause-sound it ok = grind only (it.requires.no_overflow, ok)
+
+pub is_graph_eligible-returns-clause-tp1_tp4_supported : goal.is_graph_eligible-returns-clause-tp1_tp4_supported-goal
+is_graph_eligible-returns-clause-tp1_tp4_supported it world_ok coll_ok page_ok =
+    grind only (world_ok, coll_ok, page_ok)
+
+pub subpass_slices-returns-clause-covers : goal.subpass_slices-returns-clause-covers-goal
+subpass_slices-returns-clause-covers it =
+    subst (CoversRange 0 it.args.active_slots it.args.max_per_pass) (sym it.ensures-exact)
+      (subpasses-cover 0 it.args.active_slots it.args.max_per_pass omega it.requires.pos)
+
+pub tp2_layer_major_eligible-returns-clause-only_tp2 : goal.tp2_layer_major_eligible-returns-clause-only_tp2-goal
+tp2_layer_major_eligible-returns-clause-only_tp2 it ok = grind only ok
+
+pub tp2_layer_major_eligible-returns-clause-same_width : goal.tp2_layer_major_eligible-returns-clause-same_width-goal
+tp2_layer_major_eligible-returns-clause-same_width it ok = grind only ok
+
+pub tp2_layer_major_eligible-returns-clause-whole_kv_pairs : goal.tp2_layer_major_eligible-returns-clause-whole_kv_pairs-goal
+tp2_layer_major_eligible-returns-clause-whole_kv_pairs it ok = grind only ok
+
+pub tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 : goal.tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20-goal
+tp2_layer_major_eligible-returns-clause-chunk0_drops_at_l20 it ok =
+    grind only (it.requires.no_overflow_tok, ok)
+
+pub tp2_layer_major_eligible-returns-clause-ram_safe : goal.tp2_layer_major_eligible-returns-clause-ram_safe-goal
+tp2_layer_major_eligible-returns-clause-ram_safe it ok =
+    grind only (it.requires.no_overflow_ram, ok)
+
+pub c1_streak_draft_depth-returns-clause-bounded_max : goal.c1_streak_draft_depth-returns-clause-bounded_max-goal
+c1_streak_draft_depth-returns-clause-bounded_max it = omega
+
+pub c1_streak_draft_depth-returns-clause-c1_unsure_fit : goal.c1_streak_draft_depth-returns-clause-c1_unsure_fit-goal
+c1_streak_draft_depth-returns-clause-c1_unsure_fit it is_one = omega only is_one
+
+pub c1_streak_draft_depth-returns-clause-c2_capped : goal.c1_streak_draft_depth-returns-clause-c2_capped-goal
+c1_streak_draft_depth-returns-clause-c2_capped it is_two = omega only is_two
+
+pub c1_streak_draft_depth-returns-clause-high_batch_capped : goal.c1_streak_draft_depth-returns-clause-high_batch_capped-goal
+c1_streak_draft_depth-returns-clause-high_batch_capped it gt = omega only gt
+
+-- Each rank packs its own rows in order. One row of a 256-column FP32 band is 1024 bytes.
+pub tp2_w2_owner_row-returns-clause-packed : goal.tp2_w2_owner_row-returns-clause-packed-goal
+tp2_w2_owner_row-returns-clause-packed it =
+    omega only (it.requires.valid_row, it.requires.fits)
+
+pub tp2_w2_owner_row-returns-clause-in_part : goal.tp2_w2_owner_row-returns-clause-in_part-goal
+tp2_w2_owner_row-returns-clause-in_part it =
+    omega only (it.requires.valid_row, it.requires.fits)
+
+pub tp2_w2_owner_row-returns-clause-rank_zero : goal.tp2_w2_owner_row-returns-clause-rank_zero-goal
+tp2_w2_owner_row-returns-clause-rank_zero it left =
+    omega only (it.requires.valid_row, it.requires.fits, left)
+
+pub tp2_w2_owner_row-returns-clause-rank_one : goal.tp2_w2_owner_row-returns-clause-rank_one-goal
+tp2_w2_owner_row-returns-clause-rank_one it right =
+    omega only (it.requires.valid_row, it.requires.fits, right)
+
+pub tp2_w2_owner_row-returns-clause-slot : goal.tp2_w2_owner_row-returns-clause-slot-goal
+tp2_w2_owner_row-returns-clause-slot it =
+    omega only (it.requires.valid_row, it.requires.fits)

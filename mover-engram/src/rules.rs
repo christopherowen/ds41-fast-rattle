@@ -106,15 +106,25 @@ pub fn laid(pieces: impl IntoIterator<Item = (u32, u64)>) -> Option<Vec<Piece>> 
     Some(found)
 }
 
+/// The rows that `ranks` ranks have in files without a header: evenly split (`div_ceil`), with
+/// the last rank holding the remainder. Matches `quarters(rows)` identically when `ranks == 4`.
+pub fn split_rows(rows: u64, ranks: u32) -> Vec<u64> {
+    assert!((1..=RANKS).contains(&ranks), "unsupported Engram ranks {ranks}");
+    let each = rows.div_ceil(u64::from(ranks));
+    let mut left = rows;
+    (0..ranks)
+        .map(|rank| {
+            let own = if rank + 1 < ranks { left.min(each) } else { left };
+            left -= own;
+            own
+        })
+        .collect()
+}
+
 /// The rows that the ranks have in files without a header: a quarter each, and the last rank has the rest.
 pub fn quarters(rows: u64) -> [u64; 4] {
-    let each = rows.div_ceil(4);
-    let mut left = rows;
-    std::array::from_fn(|rank| {
-        let own = if rank < 3 { left.min(each) } else { left };
-        left -= own;
-        own
-    })
+    let parts = split_rows(rows, RANKS);
+    std::array::from_fn(|rank| parts[rank])
 }
 
 /// Who has a row, and which of its rows it is: `map_owned_packed4k_row`. `None` if the table has no such row.
@@ -327,12 +337,18 @@ pub struct Pass {
     pub whole: bool,
 }
 
-/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
-pub fn quarter(tokens: Range<u32>, rank: u32) -> Range<u32> {
+/// The tokens of a rank's share across `ranks` (`1..=4`). Matches `quarter` when `ranks == 4`.
+pub fn share_range(tokens: Range<u32>, rank: u32, ranks: u32) -> Range<u32> {
+    assert!((1..=RANKS).contains(&ranks) && rank < ranks, "invalid rank {rank} for {ranks} ranks");
     let left = tokens.end - tokens.start;
-    let each = left.div_ceil(RANKS);
+    let each = left.div_ceil(ranks);
     let start = (rank * each).min(left);
     tokens.start + start..tokens.start + start + each.min(left - start)
+}
+
+/// The tokens of a rank's quarter, if these are shared out: `plan::own` of the mover. The first ranks have more.
+pub fn quarter(tokens: Range<u32>, rank: u32) -> Range<u32> {
+    share_range(tokens, rank, RANKS)
 }
 
 impl Pass {
@@ -342,13 +358,23 @@ impl Pass {
 
     /// Whether a rank needs a token's rows.
     pub fn wants(&self, rank: u32, token: u32) -> bool {
-        token < self.tokens && (self.whole || quarter(self.half(token), rank).contains(&token))
+        self.wants_for_world(rank, token, RANKS)
+    }
+
+    /// World-parameterized `wants` across `ranks in 1..=4`.
+    pub fn wants_for_world(&self, rank: u32, token: u32, ranks: u32) -> bool {
+        token < self.tokens && (self.whole || share_range(self.half(token), rank, ranks).contains(&token))
     }
 
     /// The rank that needs a token's rows if the pass is shared out. No other one does.
     pub fn asker(&self, token: u32) -> u32 {
+        self.asker_for_world(token, RANKS)
+    }
+
+    /// World-parameterized `asker` across `ranks in 1..=4`.
+    pub fn asker_for_world(&self, token: u32, ranks: u32) -> u32 {
         let half = self.half(token);
-        (token - half.start) / (half.end - half.start).div_ceil(RANKS)
+        (token - half.start) / (half.end - half.start).div_ceil(ranks)
     }
 }
 
@@ -448,6 +474,15 @@ pub fn drafts(streams: u32, depth: u32) -> u32 {
     }
 }
 
+/// TP1 keeps 262,144 rows per table across layers 1 and 14.
+pub const OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE: u64 = 262_144;
+/// Total MiB for `2 * OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE` rows (`2 * 262_144 * (264 + 20) / 2^20 = 142`).
+pub const OFFLOAD_ENGRAM_CACHE_MIB: u64 = 142;
+/// Combined TP2 budget for the two tables and their row indexes.
+pub const TP2_ENGRAM_CACHE_MIB: u64 = 300;
+/// Minimum free host RAM (MiB) preserved when sizing the TP1/TP2 Engram row cache.
+pub const OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB: u64 = 512;
+
 /// How large the caches of both layers may be together, in MiB: `compute_safe_engram_cache_mib`.
 ///
 /// `available` is what the system has left, and `later` is what this process still takes. 9 GiB should stay free, and
@@ -456,6 +491,23 @@ pub fn budget(available: u64, later: u64) -> u64 {
     let spare = available.saturating_sub(later).saturating_sub(8192);
     let wanted = if spare >= 1024 + 256 { spare - 1024 } else { spare.min(256) }.min(24_576);
     if wanted >= 64 { wanted / 64 * 64 } else { wanted }
+}
+
+/// Use the same target for the resident expert planner and the subsequent cache allocation.
+pub fn offload_cache_target_mib(ranks: u32, override_mib: Option<u64>) -> u64 {
+    let default = if ranks == 2 { TP2_ENGRAM_CACHE_MIB } else { OFFLOAD_ENGRAM_CACHE_MIB };
+    override_mib.unwrap_or(default).min(24_576)
+}
+
+/// TP1 and TP2 reserve free host memory after loading weights. TP3 and TP4 also account for later slabs.
+pub fn budget_for_world(available: u64, later: u64, ranks: u32, override_mib: Option<u64>) -> u64 {
+    if ranks >= 3 {
+        let base = budget(available, later);
+        return override_mib.map_or(base, |cap| base.min(cap));
+    }
+    let target = offload_cache_target_mib(ranks, override_mib);
+    let safe_spare = available.saturating_sub(OFFLOAD_ENGRAM_CACHE_MIN_FREE_MIB);
+    target.min(safe_spare)
 }
 
 #[cfg(test)]
@@ -468,6 +520,15 @@ mod tests {
         assert_eq!(quarters(4), [1; 4]);
         assert_eq!(quarters(1), [1, 0, 0, 0]);
         assert_eq!(quarters(384_006_168).iter().sum::<u64>(), 384_006_168);
+        for ranks in 1..=RANKS {
+            for total in [1u64, 7, 10, 384_006_168, 384_016_682] {
+                let parts = split_rows(total, ranks);
+                assert_eq!(parts.len(), ranks as usize);
+                assert_eq!(parts.iter().sum::<u64>(), total);
+            }
+        }
+        assert_eq!(split_rows(384_006_168, 2), [192_003_084, 192_003_084]);
+        assert_eq!(split_rows(384_016_682, 2), [192_008_341, 192_008_341]);
     }
 
     #[test]
@@ -478,6 +539,28 @@ mod tests {
                 let all: Vec<u32> = (0..RANKS).filter(|&rank| pass.wants(rank, token)).collect();
                 assert_eq!(all, [pass.asker(token)], "token {token} of {pass:?}");
             }
+        }
+    }
+
+    #[test]
+    fn engram_cache_targets_and_safety_limits() {
+        let rows = |mib: u64| (mib << 20) / 2 / (ROW + Cache::EACH as u64);
+        assert_eq!(rows(budget_for_world(5_500, 12_288, 1, None)), OFFLOAD_ENGRAM_CACHE_ROWS_PER_TABLE);
+        assert_eq!(rows(budget_for_world(5_500, 12_288, 2, None)), 553_825);
+        assert_eq!(budget_for_world(812, 12_288, 2, None), 300);
+        assert_eq!(budget_for_world(811, 12_288, 2, None), 299);
+        assert_eq!(budget_for_world(512, 0, 2, None), 0);
+        assert_eq!(budget_for_world(564, 0, 2, Some(384)), 52);
+        for ranks in [1, 2] {
+            for target in [0, 142, 384, u64::MAX] {
+                let expected = target.min(24_576);
+                assert_eq!(offload_cache_target_mib(ranks, Some(target)), expected);
+                assert_eq!(budget_for_world(40_000, 12_288, ranks, Some(target)), expected);
+            }
+        }
+        for ranks in [3, 4] {
+            assert_eq!(budget_for_world(40_000, 12_288, ranks, None), budget(40_000, 12_288));
+            assert_eq!(budget_for_world(40_000, 12_288, ranks, Some(512)), 512);
         }
     }
 

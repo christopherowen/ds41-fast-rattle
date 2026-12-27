@@ -252,172 +252,219 @@ pub mod parts {
     }
 }
 
-#[cuda_module]
-pub mod whole {
-    use super::*;
+macro_rules! down_by_expert_kernel {
+    ($mod_name:ident, $fn_name:ident, $chunks:literal) => {
+        #[cuda_module]
+        pub mod $mod_name {
+            use super::*;
 
-    /// Rows and columns of a tile, and the columns of a warp.
-    const ROWS: usize = 64;
-    const WIDE: usize = 256;
-    const PART: usize = 16;
+            const CHUNKS: usize = $chunks;
+            const ROW_CODES: usize = CHUNKS * CODES;
+            const ROW_WEIGHTS: usize = CHUNKS * WEIGHTS;
 
-    /// The block's dynamic shared memory. The outputs of 16 rows take the place of the codes.
-    #[repr(C, align(16))]
-    pub struct Room {
-        weights: [Quad; WIDE * WEIGHTS],
-        of_w: [[u32; WIDE]; 5],
-        codes: [Quad; 2 * ROWS * 8],
-        of_x: [[u32; ROWS]; 5],
-        row: [u32; ROWS],
-        slot: [u8; ROWS],
-        task: u32,
-    }
+            /// Rows and columns of a tile, and the columns of a warp.
+            const ROWS: usize = 64;
+            const WIDE: usize = 256;
+            const PART: usize = 16;
 
-    const _: () = assert!(size_of::<Room>() == 96848);
-
-    /// `resident` (ds41_prefill_w2_resw2.cuh:236): a task is an expert with all its rows and 256 of the `tiles` times
-    /// 256 columns from tile `first` on. The blocks take the tasks in the order of the experts, so a block that waits
-    /// for the turn of a row only waits for a task that another one has already. The sums are added up as in down.rs.
-    /// If `own_second` isn't 0, the chunk is two, the second from row `split[1]` on, which has the next reservation and
-    /// its own rows `own_second` times 16 bytes further on in `own`.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(512, 1)]
-    // Any grid: a block takes tasks until there are none.
-    #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 96848, requires = (
-        rows.len() == slots.len(), next.len() == 1, w.len() == w_scales.len(), tiles > 0,
-        // Without `ends`, an expert ends where the next one starts, also the last one.
-        starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
-        ends.len() * ends.len() == ends.len() * active.len(),
-    ))]
-    pub fn down_by_expert(
-        x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32], active: &[u32],
-        first_row: u32, w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]], outside: &[Quad],
-        mut band: DisjointSlice<Quad>, turns: &[DeviceAtomicU32], mut own: DisjointSlice<Quad>,
-        next: &[DeviceAtomicU32], reserved: &[Reservation], which: u32, split: [u32; 5], own_second: u64,
-        mut slab: DisjointSlice<Quad>, first: u32, tiles: u32, stride: u32, band_from: u32, in_band: bool,
-        drop_sums: bool,
-    ) {
-        let _ = launch;
-        let thread = thread::threadIdx_x() as usize;
-        let (warp, lane) = (thread / 32, thread % 32);
-        let (g, t) = (lane / 4, lane % 4);
-        let (first, tiles, stride) = (first as usize, tiles as usize, stride as usize);
-        let room = DynamicSharedArray::<Room, 128>::get();
-        let (weights, codes) = unsafe {
-            ((&raw mut (*room).weights).cast::<Quad>(), (&raw mut (*room).codes).cast::<Quad>())
-        };
-        let outputs = codes.cast::<f32>();
-        // The place of 16 bytes of outputs in a row.
-        let turned = |row: usize, quad: usize| row * (WIDE / 4) + (quad ^ row % 4 * 2);
-        loop {
-            if thread == 0 {
-                unsafe { (*room).task = next[0].fetch_add(1, Relaxed) };
-            }
-            thread::sync_threads();
-            let task = unsafe { (*room).task } as usize;
-            if task >= 384 * tiles {
-                return;
-            }
-            let (nth, tile) = (task / tiles, task % tiles);
-            let begin = starts[nth] as usize;
-            let end = if ends.len() > 0 { ends[nth] } else { starts[nth + 1] } as usize;
-            if begin >= end {
-                // Until all have read the task.
-                thread::sync_threads();
-                continue;
-            }
-            let expert = active[nth] as usize;
-            let first_column = (first + tile) * WIDE;
-            let w_from = &raw const w[expert][first_column * WEIGHTS..(first_column + WIDE) * WEIGHTS][0];
-            each!(I in [0 1 2 3 4 5 6 7 8] {
-                let at = I * 512 + thread;
-                let (column, part) = (at / WEIGHTS, at % WEIGHTS);
-                // SAFETY: the columns from `w_from` on are checked above.
-                unsafe { copy4_plain(weights.add(column * WEIGHTS + (part ^ column / 4 % 2)), &*w_from.add(at)) };
-            });
-            unsafe { cp_async_commit_group() };
-            if thread < WIDE {
-                let its = of_column(w_scales[expert], array_of(w_offsets, expert), first_column + thread);
-                each!(K in [0 1 2 3 4] {
-                    unsafe { (*room).of_w[K][thread] = its[K] };
-                });
+            /// The block's dynamic shared memory. The outputs of 16 rows take the place of the codes.
+            #[repr(C, align(16))]
+            pub struct Room {
+                weights: [Quad; WIDE * WEIGHTS],
+                of_w: [[u32; WIDE]; 5],
+                codes: [Quad; 2 * ROWS * 8],
+                of_x: [[u32; ROWS]; 5],
+                row: [u32; ROWS],
+                slot: [u8; ROWS],
+                task: u32,
             }
 
-            let mut from_pair = begin;
-            while from_pair < end {
-                let here = (end - from_pair).min(ROWS);
-                let x_from = &raw const x[from_pair * CODES..(from_pair + here) * CODES][0];
-                let (its_row, part) = (thread / 8, thread % 8);
-                let its_place = its_row * 8 + (part ^ its_row % 8);
-                if its_row < here {
-                    unsafe { copy4_plain(codes.add(its_place), &*x_from.add(its_row * CODES + part)) };
-                } else {
-                    unsafe {
-                        *codes.add(its_place) = NOTHING;
-                        *codes.add(ROWS * 8 + its_place) = NOTHING;
+            const _: () = assert!(size_of::<Room>() == 96848);
+
+            /// `resident` (ds41_prefill_w2_resw2.cuh:236), generalized over `CHUNKS` 576-wide inner chunks
+            /// (`1` = TP4 576, `2` = TP2 1152, 0-ULP accumulation in identical 96,848 B shared memory).
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(512, 1)]
+            // Any grid: a block takes tasks until there are none.
+            #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = 96848, requires = (
+                rows.len() == slots.len(), next.len() == 1, w.len() == w_scales.len(), tiles > 0,
+                // Without `ends`, an expert ends where the next one starts, also the last one.
+                starts.len() >= active.len(), starts.len() + ends.len() > active.len(),
+                ends.len() * ends.len() == ends.len() * active.len(),
+            ))]
+            pub fn $fn_name(
+                x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], ends: &[u32],
+                active: &[u32], first_row: u32, w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]],
+                outside: &[Quad], mut band: DisjointSlice<Quad>, turns: &[DeviceAtomicU32],
+                mut own: DisjointSlice<Quad>, next: &[DeviceAtomicU32], reserved: &[Reservation], which: u32,
+                split: [u32; 5], own_second: u64, mut slab: DisjointSlice<Quad>, first: u32, tiles: u32, stride: u32,
+                band_from: u32, in_band: bool, drop_sums: bool,
+            ) {
+                let _ = launch;
+                let thread = thread::threadIdx_x() as usize;
+                let (warp, lane) = (thread / 32, thread % 32);
+                let (g, t) = (lane / 4, lane % 4);
+                let (first, tiles, stride) = (first as usize, tiles as usize, stride as usize);
+                let room = DynamicSharedArray::<Room, 128>::get();
+                let (weights, codes) = unsafe {
+                    ((&raw mut (*room).weights).cast::<Quad>(), (&raw mut (*room).codes).cast::<Quad>())
+                };
+                let outputs = codes.cast::<f32>();
+                // The place of 16 bytes of outputs in a row.
+                let turned = |row: usize, quad: usize| row * (WIDE / 4) + (quad ^ row % 4 * 2);
+                loop {
+                    if thread == 0 {
+                        unsafe { (*room).task = next[0].fetch_add(1, Relaxed) };
                     }
-                }
-                unsafe { cp_async_commit_group() };
-                if thread < ROWS {
-                    let mut its = [ONES; 5];
-                    if thread < here {
-                        unsafe {
-                            (*room).row[thread] = rows[from_pair + thread].wrapping_sub(first_row);
-                            (*room).slot[thread] = slots[from_pair + thread];
-                        }
-                        its = of_row(x_scales, from_pair + thread);
+                    thread::sync_threads();
+                    let task = unsafe { (*room).task } as usize;
+                    if task >= 384 * tiles {
+                        return;
                     }
-                    each!(K in [0 1 2 3 4] {
-                        unsafe { (*room).of_x[K][thread] = its[K] };
-                    });
-                }
-
-                let mut sums = [[[0.0f32; 4]; 2]; 4];
-                unsafe { cp_async_wait_group(0) };
-                thread::sync_threads();
-                let column = warp * PART + g;
-                let mut step = 0usize;
-                while step < 5 {
-                    if step < 4 {
-                        if its_row < here && (step < 3 || part < 4) {
-                            let to = (step + 1) % 2 * (ROWS * 8) + its_place;
-                            unsafe {
-                                copy4_plain(codes.add(to), &*x_from.add(its_row * CODES + (step + 1) * 8 + part));
-                            };
-                        }
+                    let (nth, tile) = (task / tiles, task % tiles);
+                    let begin = starts[nth] as usize;
+                    let end = if ends.len() > 0 { ends[nth] } else { starts[nth + 1] } as usize;
+                    if begin >= end {
+                        // Until all have read the task.
+                        thread::sync_threads();
+                        continue;
+                    }
+                    let expert = active[nth] as usize;
+                    let first_column = (first + tile) * WIDE;
+                    let w_from = &raw const w[expert][first_column * ROW_WEIGHTS..(first_column + WIDE) * ROW_WEIGHTS][0];
+                    if CHUNKS == 1 {
+                        each!(I in [0 1 2 3 4 5 6 7 8] {
+                            let at = I * 512 + thread;
+                            let (column, part) = (at / WEIGHTS, at % WEIGHTS);
+                            // SAFETY: the columns from `w_from` on are checked above.
+                            unsafe { copy4_plain(weights.add(column * WEIGHTS + (part ^ column / 4 % 2)), &*w_from.add(at)) };
+                        });
                         unsafe { cp_async_commit_group() };
-                    }
-                    let of_w = unsafe { [(*room).of_w[step][column], (*room).of_w[step][column + 8]] };
-                    each!(K in [0 1 2 3] {
-                        if K < 2 || step < 4 {
-                            let mut b = [[0u32; 2]; 2];
-                            each!(J in [0 1] {
-                                let column = column + J * 8;
-                                let from = column * WEIGHTS + ((step * 4 + K) ^ column / 4 % 2);
-                                b[J] = unsafe { eight(weights.add(from), t) };
+                        if thread < WIDE {
+                            let its = of_column_chunk::<CHUNKS>(
+                                w_scales[expert],
+                                array_of(w_offsets, expert),
+                                first_column + thread,
+                                0,
+                            );
+                            each!(K in [0 1 2 3 4] {
+                                unsafe { (*room).of_w[K][thread] = its[K] };
                             });
-                            each!(I in [0 1 2 3] {
-                                if I * 16 < here {
-                                    let row = I * 16 + lane % 16;
-                                    let from = step % 2 * (ROWS * 8) + row * 8 + ((K * 2 + lane / 16) ^ row % 8);
-                                    let a = unsafe { wmma::ldmatrix_x4(codes.add(from).cast()) };
-                                    let of_x = unsafe { (*room).of_x[step][I * 16 + g + t % 2 * 8] };
-                                    each!(J in [0 1] {
-                                        sums[I][J] = unsafe {
-                                            mma_mixed(sums[I][J], a, b[J], [of_x, of_w[J]], K as u16)
-                                        };
+                        }
+                    }
+
+                    let mut from_pair = begin;
+                    while from_pair < end {
+                        let here = (end - from_pair).min(ROWS);
+                        let x_from = &raw const x[from_pair * ROW_CODES..(from_pair + here) * ROW_CODES][0];
+                        let (its_row, part) = (thread / 8, thread % 8);
+                        let its_place = its_row * 8 + (part ^ its_row % 8);
+                        if thread < ROWS && thread < here {
+                            unsafe {
+                                (*room).row[thread] = rows[from_pair + thread].wrapping_sub(first_row);
+                                (*room).slot[thread] = slots[from_pair + thread];
+                            }
+                        }
+
+                        let mut sums = [[[0.0f32; 4]; 2]; 4];
+                        let column = warp * PART + g;
+                        let mut chunk = 0usize;
+                        while chunk < CHUNKS {
+                            if CHUNKS > 1 {
+                                each!(I in [0 1 2 3 4 5 6 7 8] {
+                                    let at = I * 512 + thread;
+                                    let (col, b) = (at / WEIGHTS, at % WEIGHTS);
+                                    unsafe {
+                                        copy4_plain(
+                                            weights.add(col * WEIGHTS + (b ^ col / 4 % 2)),
+                                            &*w_from.add(col * ROW_WEIGHTS + chunk * WEIGHTS + b),
+                                        )
+                                    };
+                                });
+                                if thread < WIDE {
+                                    let its = of_column_chunk::<CHUNKS>(
+                                        w_scales[expert],
+                                        array_of(w_offsets, expert),
+                                        first_column + thread,
+                                        chunk,
+                                    );
+                                    each!(K in [0 1 2 3 4] {
+                                        unsafe { (*room).of_w[K][thread] = its[K] };
                                     });
                                 }
-                            });
+                            }
+                            if its_row < here {
+                                unsafe {
+                                    copy4_plain(codes.add(its_place), &*x_from.add(its_row * ROW_CODES + chunk * CODES + part))
+                                };
+                            } else {
+                                unsafe {
+                                    *codes.add(its_place) = NOTHING;
+                                    *codes.add(ROWS * 8 + its_place) = NOTHING;
+                                }
+                            }
+                            unsafe { cp_async_commit_group() };
+                            if thread < ROWS {
+                                let its = if thread < here {
+                                    of_row_chunk::<CHUNKS>(x_scales, from_pair + thread, chunk)
+                                } else {
+                                    [ONES; 5]
+                                };
+                                each!(K in [0 1 2 3 4] {
+                                    unsafe { (*room).of_x[K][thread] = its[K] };
+                                });
+                            }
+
+                            unsafe { cp_async_wait_group(0) };
+                            thread::sync_threads();
+                            let mut step = 0usize;
+                            while step < 5 {
+                                if step < 4 {
+                                    if its_row < here && (step < 3 || part < 4) {
+                                        let to = (step + 1) % 2 * (ROWS * 8) + its_place;
+                                        unsafe {
+                                            copy4_plain(
+                                                codes.add(to),
+                                                &*x_from.add(its_row * ROW_CODES + chunk * CODES + (step + 1) * 8 + part),
+                                            );
+                                        };
+                                    }
+                                    unsafe { cp_async_commit_group() };
+                                }
+                                let of_w = unsafe { [(*room).of_w[step][column], (*room).of_w[step][column + 8]] };
+                                each!(K in [0 1 2 3] {
+                                    if K < 2 || step < 4 {
+                                        let mut b = [[0u32; 2]; 2];
+                                        each!(J in [0 1] {
+                                            let column = column + J * 8;
+                                            let from = column * WEIGHTS + ((step * 4 + K) ^ column / 4 % 2);
+                                            b[J] = unsafe { eight(weights.add(from), t) };
+                                        });
+                                        each!(I in [0 1 2 3] {
+                                            if I * 16 < here {
+                                                let row = I * 16 + lane % 16;
+                                                let from =
+                                                    step % 2 * (ROWS * 8) + row * 8 + ((K * 2 + lane / 16) ^ row % 8);
+                                                let a = unsafe { wmma::ldmatrix_x4(codes.add(from).cast()) };
+                                                let of_x = unsafe { (*room).of_x[step][I * 16 + g + t % 2 * 8] };
+                                                each!(J in [0 1] {
+                                                    sums[I][J] = unsafe {
+                                                        mma_mixed(sums[I][J], a, b[J], [of_x, of_w[J]], K as u16)
+                                                    };
+                                                });
+                                            }
+                                        });
+                                    }
+                                });
+                                if step < 4 {
+                                    unsafe { cp_async_wait_group(0) };
+                                    thread::sync_threads();
+                                }
+                                step += 1;
+                            }
+                            thread::sync_threads();
+                            chunk += 1;
                         }
-                    });
-                    if step < 4 {
-                        unsafe { cp_async_wait_group(0) };
-                        thread::sync_threads();
-                    }
-                    step += 1;
-                }
-                thread::sync_threads();
 
                 // A warp gets the whole rows `warp`, `warp` + 16 and so on.
                 let mut whole = [[NOTHING; 2]; 4];
@@ -541,4 +588,8 @@ pub mod whole {
             }
         }
     }
+        }
+    };
 }
+down_by_expert_kernel!(whole, down_by_expert, 1);
+down_by_expert_kernel!(whole_1152, down_by_expert_1152, 2);

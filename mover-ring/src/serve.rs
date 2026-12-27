@@ -12,12 +12,13 @@ use crate::error::{Error, Result};
 use crate::layout::{Flag, PEERS, SLOTS, Slot, fault, reached, slot_of};
 use crate::link::{Direct, PATIENCE, Patience};
 use crate::rounds::{
-    Job, Piece, Route, Way, around, both_rails, check, gives, halves, in_pairs, part, partner, passed_on, passes_on,
-    rail_passed_on, reads, route, source, turn,
+    Job, Piece, Route, Way, WorldJob, around, both_rails, check, check_world, gives, halves, in_pairs, part, partner, passed_on,
+    passes_on, rail_passed_on, reads, route, source, turn,
 };
 use crate::slab::{Slab, is_up, raise};
 use crate::sparknet::Writer;
 use crate::sum::{SHARED_OUT, Sum, Summer};
+use crate::topology::{WorldSize, peer_index};
 use crate::{cpu, layout};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
@@ -68,6 +69,8 @@ pub struct Counts {
 pub enum Wires {
     /// Both rails to rank `me ^ 1`, `me ^ 2` and `me ^ 3`, through a switch.
     Switch(Box<[[Direct; 2]; PEERS]>),
+    /// Both rails to `world.peers()` peers (`1` for TP2, `2` for TP3, `3` for TP4).
+    World(WorldSize, Vec<[Direct; 2]>),
     /// Cables to the rank before and the one after.
     Cables(Writer),
 }
@@ -80,8 +83,34 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts the thread. Without `cpus` it runs anywhere.
+    /// Starts the thread for TP4. Without `cpus` it runs anywhere.
     pub fn start(me: u32, slab: Arc<Slab>, wires: Wires, cpus: Option<Cpus>) -> Result<Self> {
+        Self::start_world(WorldSize::Tp4, me, slab, wires, cpus)
+    }
+
+    /// Starts the thread for any ring world (`TP2`, `TP3`, or `TP4`).
+    pub fn start_world(
+        world: WorldSize,
+        me: u32,
+        slab: Arc<Slab>,
+        wires: Wires,
+        cpus: Option<Cpus>,
+    ) -> Result<Self> {
+        crate::check!(world.uses_ring() && world.valid_rank(me), "invalid ring rank {me} for {world:?}");
+        if let Wires::World(w, ref links) = wires {
+            crate::check!(w == world && links.len() == world.peers(), "world wires mismatch for {world:?}");
+        }
+        // Keep `Control.ranks` (`Control.world` in kernels/ring) and optional `DS41_RING_RSBAL_MIN_BYTES`
+        // in sync before any kernel starts so CPU proxy and GPU kernels agree 1:1 on dual-rail splits.
+        slab.control().ranks.store(world.as_u32(), Release);
+        if world != WorldSize::Tp4
+            && let Some(bytes) = std::env::var("DS41_RING_RSBAL_MIN_BYTES").ok().and_then(|s| s.parse::<u64>().ok())
+            && bytes >= 2
+        {
+            slab.control().both_rails_from.store(bytes, Release);
+        }
+        let both_rails_on = slab.control().both_rails.load(Relaxed) != 0;
+        let both_rails_from = slab.control().both_rails_from.load(Relaxed);
         // The helpers start first, so that they don't take this thread's CPU and priority over.
         let summer = match cpus {
             Some(Cpus { helpers: None, .. }) => Summer::alone(),
@@ -99,9 +128,12 @@ impl Server {
                 }
             }
             let mut worker = Worker {
+                world,
                 me,
                 slab: its_slab,
                 cables: matches!(wires, Wires::Cables(_)),
+                both_rails_on,
+                both_rails_from,
                 wires,
                 seen: its_seen,
                 summer,
@@ -205,10 +237,13 @@ impl Passing {
 }
 
 struct Worker {
+    world: WorldSize,
     me: u32,
     slab: Arc<Slab>,
     wires: Wires,
     cables: bool,
+    both_rails_on: bool,
+    both_rails_from: u64,
     seen: Arc<Seen>,
     summer: Summer,
     sends: [Sends; SLOTS],
@@ -278,10 +313,34 @@ impl Worker {
         }
     }
 
+    /// Number of active peers (`1` for TP2, `2` for TP3, `3` for TP4).
+    #[inline]
+    fn peers(&self) -> usize {
+        self.world.peers()
+    }
+
+    /// Dual-rail predicate matching `kernels/ring/src/state.rs::State::both_rails` 1:1.
+    #[inline]
+    fn uses_both_rails_world(&self, flags: u32, bytes: u64) -> bool {
+        crate::rounds::both_rails_world(flags, bytes, self.both_rails_on, self.both_rails_from)
+    }
+
     /// One operation: `dispatch_slot`.
     fn serve(&mut self, slot: &Slot, at: usize, seq: u64) -> Step {
         let request = &slot.request;
         let (op, flags) = (request.op.load(Relaxed), request.flags.load(Relaxed));
+        if self.world != WorldSize::Tp4 {
+            return self.serve_world(
+                slot,
+                at,
+                seq,
+                op,
+                flags,
+                request.items.load(Relaxed),
+                request.width.load(Relaxed),
+                request.extra.load(Relaxed),
+            );
+        }
         let job = check(op, request.items.load(Relaxed), request.width.load(Relaxed), request.extra.load(Relaxed));
         let job = job.ok_or(fault::BAD_REQUEST)?;
         let whole = job.first(0, self.me, 0);
@@ -308,6 +367,147 @@ impl Worker {
         self.reap_all()?;
         self.give_back(at);
         Ok(())
+    }
+
+    /// World-parameterized operation dispatch for TP2 (`peers = 1`) and TP3 (`peers = 2`):
+    /// handles 1-round collectives (`SUM_FLOATS`, `GATHER_BF16`, `GATHER_BYTES`, `SWAP_BYTES`,
+    /// `PREFILL_SCATTER`, `SEND_FROM_FIRST`), 2-round RS+AG (`SCATTER_THEN_GATHER`) with canonical
+    /// CPU reduction, asymmetric TP3 remote RX areas (`1 - k`), and phase-paced bulk transfers.
+    #[allow(clippy::too_many_arguments)]
+    fn serve_world(
+        &mut self,
+        slot: &Slot,
+        at: usize,
+        seq: u64,
+        op: u32,
+        flags: u32,
+        items: u64,
+        width: u32,
+        extra: u32,
+    ) -> Step {
+        let job = check_world(self.world, op, items, width, extra).ok_or(fault::BAD_REQUEST)?;
+        // On TP2 (single peer, point-to-point direct cable), incast from other slots is impossible:
+        // waiting only for `sends[at].pending == 0` preserves slot-reuse safety (with `run_world`'s
+        // `phase` barrier enforcing remote RX credit) while allowing full `lag = 1` pipelining on
+        // bulk collectives (`ALLGATHER_BYTES_1HOP`, `PREFILL_RS_F32_TO_BF16`, `ALLTOALL_FP8_1HOP`).
+        let drain_other_slots = job.in_phases && self.world != WorldSize::Tp2;
+        self.wait(|it, looks| {
+            it.reap_now_and_then(looks)?;
+            Ok(it.sends[at].pending == 0 && !(drain_other_slots && it.total > 0))
+        })?;
+        self.sends[at] = Sends { seq, pending: 0, posting: true };
+        let ended = self.run_world(slot, at, seq, &job, flags);
+        self.sends[at].posting = false;
+        ended?;
+        self.reap_all()?;
+        self.give_back(at);
+        Ok(())
+    }
+
+    fn run_world(&mut self, slot: &Slot, at: usize, seq: u64, job: &WorldJob, flags: u32) -> Step {
+        let (me, peers) = (self.me, self.peers() as u32);
+        if job.in_phases {
+            // Symmetric 1-RTT phase-ack barrier across all peers before bulk writes.
+            for local_area in 0..peers {
+                let (_, remote_area) = job.remote_area(me, local_area).ok_or(fault::BAD_REQUEST)?;
+                self.post_flag(at, seq, local_area, &slot.phase[remote_area as usize])?;
+            }
+            self.wait(|it, looks| {
+                let ready = (0..peers as usize).all(|area| is_up(&slot.phase[area].0, seq));
+                if !ready && looks % 4 == 0 {
+                    it.reap_all()?;
+                }
+                Ok(ready)
+            })?;
+        }
+
+        // Round 1: post each peer's piece into its remote RX area (`remote_area == 1 - k` for TP3, `0` for TP2).
+        if job.rank_sends(me) {
+            for local_area in 0..peers {
+                let (to, remote_area) = job.remote_area(me, local_area).ok_or(fault::BAD_REQUEST)?;
+                let piece = job.first(0, to, local_area);
+                let raised = if job.has_sum() {
+                    &slot.part_came[remote_area as usize]
+                } else {
+                    &slot.came[remote_area as usize]
+                };
+                let both = self.uses_both_rails_world(flags, piece.len);
+                self.split(at, seq, local_area, placed(layout::outgoing(at), at, remote_area, piece), raised, both)?;
+            }
+        }
+
+        if job.has_sum() {
+            // Wait for Round 1 FP32 shares from all active peers.
+            // On dual-rail medium shares (`count < SHARED_OUT`, cache-line-aligned halves), overlap Rail 0's
+            // canonical CPU reduction while Rail 1 is still in flight (matching TP4 `Worker::add`).
+            let share = job.first(0, me, 0);
+            let both = self.uses_both_rails_world(flags, share.len);
+            let count = (share.len / 4) as usize;
+            let apart = both && (share.len / 2).is_multiple_of(128) && count < SHARED_OUT;
+            let mut added = [false; 2];
+            self.wait(|it, looks| {
+                let mut moved = false;
+                let has = |rail: usize| (0..peers as usize).all(|area| is_up(&slot.part_came[area][rail].0, seq));
+                let ranges = if apart { [(0, count / 2), (count / 2, count)] } else { [(0, count), (0, 0)] };
+                for rail in 0..2 {
+                    let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
+                    if added[rail] || !is_there {
+                        continue;
+                    }
+                    let (from, to) = ranges[rail];
+                    if from < to {
+                        it.add_world_range(at, job, from, to);
+                    }
+                    added[rail] = true;
+                    moved = true;
+                }
+                if !moved {
+                    it.reap_now_and_then(looks)?;
+                }
+                Ok(added == [true; 2])
+            })?;
+            raise(&slot.summed.0, seq);
+            // Round 2: broadcast this rank's BF16 partition to all peers.
+            let piece = job.second(0, me);
+            let both_r2 = self.uses_both_rails_world(flags, piece.len);
+            for local_area in 0..peers {
+                let (_, remote_area) = job.remote_area(me, local_area).ok_or(fault::BAD_REQUEST)?;
+                self.split(
+                    at,
+                    seq,
+                    local_area,
+                    placed(layout::sums(at), at, remote_area, piece),
+                    &slot.came[remote_area as usize],
+                    both_r2,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Canonical CPU FP32 -> BF16 reduction of `[from, to)` for `world in {Tp2, Tp3}` RS+AG Round 1.
+    fn add_world_range(&mut self, at: usize, job: &WorldJob, from: usize, to: usize) {
+        let (me, w) = (self.me, self.world.as_u32());
+        let share = job.first(0, me, 0);
+        let sums = job.second(0, me).from as usize;
+        let numbers = |start: u64| start as usize + 4 * from..start as usize + 4 * to;
+        let ptr_of = |rank: u32| -> *const f32 {
+            if rank == me {
+                self.slab.outgoing(at, numbers(share.from)).cast_const().cast()
+            } else {
+                let area = peer_index(me, rank, self.world).expect("valid peer index") as usize;
+                self.slab.incoming(at, area, numbers(share.at)).cast_const().cast()
+            }
+        };
+        let p0 = ptr_of(0);
+        let sum = Sum {
+            parts: std::array::from_fn(|r| if (r as u32) < w { ptr_of(r as u32) } else { p0 }),
+            to: self.slab.sums(at, sums + 2 * from..sums + 2 * to).cast(),
+            count: to - from,
+        };
+        // SAFETY: `outgoing`, `incoming`, and `sums` checked the byte ranges; all Round-1 peer flags
+        // were acquired before calling `add_world_range`; `summed` is raised only after all ranges finish.
+        unsafe { self.summer.add_world(self.world, &sum) };
     }
 
     /// Whether the last piece of the phases before is missing. The sender of the first phase could meet it at the
@@ -793,6 +993,7 @@ impl Worker {
         let (area, flag) = (area as usize, self.slab.offset(&raised.0));
         let written = match &mut self.wires {
             Wires::Switch(links) => links[area][rail].write(piece, flag, seq, name),
+            Wires::World(_, links) => links[area][rail].write(piece, flag, seq, name),
             Wires::Cables(cables) => cables.write(partner(self.me, area as u32), rail, piece, flag, seq, name),
         };
         written.map_err(|error| self.say(&error))?;
@@ -819,6 +1020,7 @@ impl Worker {
             let mut names = [0; 16];
             let written = match &mut self.wires {
                 Wires::Switch(links) => links[area][rail].written(&mut names),
+                Wires::World(_, links) => links[area][rail].written(&mut names),
                 Wires::Cables(cables) => cables.written(partner(self.me, area as u32), rail, &mut names),
             };
             let count = written.map_err(|error| self.say(&error))?;
@@ -843,7 +1045,7 @@ impl Worker {
 
     /// Takes what has ended with all peers. A failure stops the ring.
     fn reap_all(&mut self) -> Step {
-        for area in 0..PEERS {
+        for area in 0..self.peers() {
             if let Err(why) = self.reap(area) {
                 self.slab.stop_for(why);
                 return Err(why);
@@ -854,7 +1056,8 @@ impl Worker {
 
     /// Asks one peer's queues every fourth time, so that what else is waited for is seen soon.
     fn reap_now_and_then(&mut self, looks: u32) -> Step {
-        if self.total > 0 && looks.is_multiple_of(4) { self.reap((looks / 4) as usize % PEERS) } else { Ok(()) }
+        let peers = self.peers();
+        if self.total > 0 && looks.is_multiple_of(4) { self.reap((looks / 4) as usize % peers) } else { Ok(()) }
     }
 
     /// Lets the kernels fill the slot again if all its writes have ended.

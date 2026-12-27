@@ -2,21 +2,21 @@
 //! needed next, and makes layer 14's Engram during layers 1 to 13. `src/runtime/37_early_work.cuh`, but for the rows of
 //! the drafter's window.
 
-use super::{LOOKED, MADE, engram_of, join, multiply_few, quantize};
+use super::{LOOKED, MADE, engram_of, join, multiply_few_cols, quantize};
 use crate::check;
 use crate::device::{Device, Event, Stream};
 use crate::error::Result;
 use crate::kernels::On;
 use crate::memory::{Buffer, Fixed, Pinned, Signal};
-use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HEADS, HIDDEN, RANKS};
-use crate::weights::{Fp8, Weights};
+use crate::model::{ENGRAM_LAYERS, HEAD_WIDTH, HIDDEN, QUERY, RANKS, wqb_rows};
+use crate::weights::Weights;
 use ds41_streams::early::Heads;
 use std::ops::Range;
 
 /// The most rows of a pass whose layer 14 is made early. `ew::kMaxRows`.
 pub const EARLY: usize = 16;
 /// How many numbers attention makes of a row on the way to its queries.
-const INWARD: usize = 1280;
+const INWARD: usize = QUERY;
 /// How much of layer 1's table is read into the cache before its rows are there. `kL1GapBytes`.
 const READ: usize = 12 << 20;
 
@@ -28,7 +28,21 @@ struct Span<'a> {
     head: usize,
 }
 
+/// Deterministic 32-aligned column partition matching `mover_paging::split_blocks(MADE, 32, rank, world)`.
+/// Handles uneven TP3 splits (8544 / 8544 / 8512) without truncating columns.
+fn owned_cols(rank: usize, world_size: usize) -> Range<usize> {
+    let blocks = MADE / 32;
+    let base = blocks / world_size;
+    let extra = blocks % world_size;
+    let start = (rank * base + rank.min(extra)) * 32;
+    let count = (base + usize::from(rank < extra)) * 32;
+    start..(start + count)
+}
+
 pub struct Early {
+    /// Active tensor-parallel world size (`1..=4`). Replaces hardcoded `RANKS` so TP1/TP2 use
+    /// async `Early` overlap instead of synchronous `raw.read`.
+    world_size: usize,
     /// It has the least priority. `s_early`.
     stream: Stream,
     /// Where it starts, what the host waits for, and what the main stream waits for. `ev_early_fork`, `ev_early_out`
@@ -53,8 +67,16 @@ pub struct Early {
 
 impl Early {
     pub fn new(device: &Device) -> Result<Self> {
+        Self::new_for_world(device, RANKS)
+    }
+
+    /// Creates an async Engram side-stream controller for `world_size` (`1..=4`).
+    pub fn new_for_world(device: &Device, world_size: usize) -> Result<Self> {
+        check!((1..=4).contains(&world_size), "unsupported Engram world_size {world_size}");
         let (_, least) = device.priorities()?;
+        let own_cols = MADE.div_ceil(world_size).next_multiple_of(32);
         Ok(Self {
+            world_size,
             stream: device.stream("s_early", least, false)?,
             fork: device.event("ev_early_fork")?,
             join: device.event("ev_early_join")?,
@@ -62,7 +84,7 @@ impl Early {
             codes: device.zeros("d_early_act_fp8", EARLY * LOOKED)?,
             scales: device.zeros("d_early_act_sc", EARLY * LOOKED / 32)?,
             made: device.zeros("d_engram_kv_l14", EARLY * MADE * size_of::<u16>())?,
-            own: device.pinned_for_kernels("h_early_tx", EARLY * MADE / RANKS * size_of::<u16>())?,
+            own: device.pinned_for_kernels("h_early_tx", EARLY * own_cols * size_of::<u16>())?,
             all: device.pinned_for_kernels("h_early_rx", EARLY * MADE * size_of::<u16>())?,
             stop: device.signal("h_early_stop")?,
             reads: 0,
@@ -81,28 +103,26 @@ impl Early {
 
     /// Reads the start of layer 1's table into the cache, once layer 0 is done and until `stop`: of each row as much as
     /// lets all of them fit. `start_l1_gap_prefetch`.
-    pub fn read_table(&mut self, on: On<'_>, weights: &Weights, rank: usize) -> Result<()> {
-        let own = MADE / RANKS;
+    pub fn read_table<E>(&mut self, on: On<'_>, weights: &Weights<E>, rank: usize) -> Result<()> {
+        let cols = owned_cols(rank, self.world_size);
+        let own = cols.len();
         // Whole lines of the cache.
         let head = (READ / own).min(LOOKED) / 128 * 128;
         let table = &engram_of(weights, ENGRAM_LAYERS[0])?.table.weight;
-        self.read(on, [Some(Span { of: table, rows: rank * own..(rank + 1) * own, stride: LOOKED, head }), None, None])
+        self.read(on, [Some(Span { of: table, rows: cols, stride: LOOKED, head }), None, None])
     }
 
     /// Reads what layer 0 multiplies with first, while the host prepares the next pass. The drafter calls it when its
     /// tokens are on their way to the host. `start_seam_prefetch`.
-    pub fn read_layer_0<'a>(&mut self, on: On<'_>, weights: &'a Weights, rank: usize) -> Result<()> {
+    pub fn read_layer_0<E>(&mut self, on: On<'_>, weights: &Weights<E>, rank: usize) -> Result<()> {
         let attention = &weights.layers[0].attention;
+        let [down, keys, up] = seam_rows(rank, self.world_size, attention.up.weight.len());
         let spans = [
-            (&attention.down, INWARD, HIDDEN),
-            (&attention.keys, HEAD_WIDTH, HIDDEN),
-            (&attention.up, HEADS * HEAD_WIDTH, INWARD),
+            (&attention.down.weight, down, HIDDEN),
+            (&attention.keys.weight, keys, HIDDEN),
+            (&attention.up.weight, up, INWARD),
         ];
-        let quarter = |(of, rows, stride): (&'a Fp8, usize, usize)| {
-            let own = rows / RANKS;
-            Some(Span { of: &of.weight, rows: rank * own..(rank + 1) * own, stride, head: stride })
-        };
-        self.read(on, spans.map(quarter))
+        self.read(on, spans.map(|(of, rows, stride)| Some(Span { of, rows, stride, head: stride })))
     }
 
     /// `start_early_prefetch`.
@@ -138,28 +158,95 @@ impl Early {
 
     /// Makes layer 14's keys and values of its rows, which this stream has brought. The main stream then waits for
     /// them. `run_engram_l14_early`.
-    pub fn make(
-        &mut self, on: On<'_>, weights: &Weights, looked: &Buffer<u16>, rows: usize, rank: usize,
+    pub fn make<E>(
+        &mut self, on: On<'_>, weights: &Weights<E>, looked: &Buffer<u16>, rows: usize, rank: usize,
     ) -> Result<()> {
         let (main, on) = (on.stream, On { stream: &self.stream, ..on });
         let stream = on.stream;
-        let own = rows * MADE / RANKS * size_of::<u16>();
         let table = &engram_of(weights, ENGRAM_LAYERS[1])?.table;
         quantize(on, stream.read(looked, ..rows * LOOKED)?, &mut self.codes, &mut self.scales)?;
-        let to = stream.write_here(&mut self.own, ..own)?;
-        multiply_few(on, table, rank, rows, &self.codes, &self.scales, to)?;
+        if self.world_size == 1 {
+            // TP1 local identity path: write directly into `self.made` with zero host sync or gather!
+            let total = rows * MADE * size_of::<u16>();
+            let to = stream.write(&mut self.made, ..total)?;
+            multiply_few_cols(on, table, 0..MADE, rows, &self.codes, &self.scales, to)?;
+            stream.record(&self.join)?;
+            return main.wait_for(&self.join);
+        }
+        let cols = owned_cols(rank, self.world_size);
+        let max_cols = owned_cols(0, self.world_size).len();
+        let actual_own = rows * cols.len() * size_of::<u16>();
+        let padded_own = rows * max_cols * size_of::<u16>();
+        let total_bytes = rows * MADE * size_of::<u16>();
+        let to = stream.write_here(&mut self.own, ..actual_own)?;
+        multiply_few_cols(on, table, cols, rows, &self.codes, &self.scales, to)?;
         stream.record(&self.out)?;
         stream.device().reach(&self.out)?;
-        let gathered = on.ring.gather_host(&self.own.values(..own)?)?;
-        check!(gathered.len() == RANKS * own, "the ranks gathered {} bytes, and not {}", gathered.len(), RANKS * own);
-        self.all.values_mut(..RANKS * own)?.copy_from_slice(&gathered);
-        if rows == 1 {
-            stream.put(&mut self.made, 0, &self.all, ..RANKS * own)?;
+        // `gather_host` requires equal byte lengths from every rank (on TP3 rank 2 has 8512 cols vs 8544).
+        if actual_own < padded_own {
+            self.own.values_mut(actual_own..padded_own)?.fill(0);
+        }
+        let gathered = on.ring.gather_host(&self.own.values(..padded_own)?)?;
+        check!(
+            gathered.len() == self.world_size * padded_own,
+            "the ranks gathered {} bytes, and not {}",
+            gathered.len(),
+            self.world_size * padded_own
+        );
+        if self.world_size == RANKS && rows > 1 {
+            // TP4 equal-quarter fast path using GPU `join` kernel.
+            self.all.values_mut(..total_bytes)?.copy_from_slice(&gathered);
+            let to = stream.write(&mut self.made, ..total_bytes)?;
+            join(on, rows, stream.read_here(&self.all, ..total_bytes)?, to)?;
         } else {
-            let to = stream.write(&mut self.made, ..RANKS * own)?;
-            join(on, rows, stream.read_here(&self.all, ..RANKS * own)?, to)?;
+            // Unified TP2/TP3/TP4(rows==1) exact row-major unpack handling unequal TP3 column widths
+            // (8544 / 8544 / 8512) without truncating or relying on equal-quarter GPU `join`.
+            {
+                let mut dst = self.all.values_mut(..total_bytes)?;
+                let row_stride = MADE * size_of::<u16>();
+                for r in 0..self.world_size {
+                    let r_cols = owned_cols(r, self.world_size);
+                    let r_row_bytes = r_cols.len() * size_of::<u16>();
+                    let r_dst_off = r_cols.start * size_of::<u16>();
+                    let r_src_base = r * padded_own;
+                    for row in 0..rows {
+                        let src_start = r_src_base + row * r_row_bytes;
+                        let dst_start = row * row_stride + r_dst_off;
+                        dst[dst_start..dst_start + r_row_bytes]
+                            .copy_from_slice(&gathered[src_start..src_start + r_row_bytes]);
+                    }
+                }
+            }
+            stream.put(&mut self.made, 0, &self.all, ..total_bytes)?;
         }
         stream.record(&self.join)?;
         main.wait_for(&self.join)
+    }
+}
+
+/// Mirror run_few_for_world: TP2 computes the entire Q/KV projection
+/// locally. Only WqB can be rank-local in the pack (weights::attention).
+fn seam_rows(rank: usize, world: usize, up_bytes: usize) -> [Range<usize>; 3] {
+    let shard = |count: usize| rank * count / world..(rank + 1) * count / world;
+    let project = |count| if world == RANKS { shard(count) } else { 0..count };
+    let up = wqb_rows(rank, world, up_bytes);
+    [project(INWARD), project(HEAD_WIDTH), up]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seam_matches_tp2_local_projection_and_both_wqb_pack_layouts() {
+        let rows = crate::model::HEADS * HEAD_WIDTH / 2;
+        for rank in 0..2 {
+            assert_eq!(seam_rows(rank, 2, rows * INWARD), [0..INWARD, 0..HEAD_WIDTH, 0..rows]);
+            assert_eq!(
+                seam_rows(rank, 2, 2 * rows * INWARD),
+                [0..INWARD, 0..HEAD_WIDTH, rank * rows..(rank + 1) * rows]
+            );
+        }
+        assert_eq!(seam_rows(3, 4, 2 * rows * INWARD), [960..1280, 384..512, 24576..32768]);
     }
 }

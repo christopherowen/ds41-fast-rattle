@@ -90,7 +90,7 @@ pub fn last_tile(rows: u32, cutoff: i32) -> u32 {
 /// - `$sized`: last rows that fit into a tile of 32 or 64 go to one of two lists at the end of `$items`. A list has one
 ///   place for its length and one for each expert and column.
 /// - `$group`: how many tiles an item may have.
-/// - `$mixed`: `p43a`. Waves of 16 tiles have experts of one tile and experts of several.
+/// - `$mixed`: `p43a`. A wave of 48 blocks mixes single-tile and multi-tile experts.
 macro_rules! list_work {
     (
         $sums:ident, $thread:ident, $expert:expr, $rows:expr, $items:ident, $made:ident,
@@ -126,29 +126,32 @@ macro_rules! list_work {
             }
         }
         if $mixed {
+            // One block per 192-column panel: 16 M tiles per wave at TP4, 8 at TP2.
+            let panels = if $columns == 6 { 6u32 } else { 3u32 };
+            let per = 48 / panels;
             let tiles = (rows + 95) / 96;
             let (begin, all) = before!($sums, 24, $thread, if rows > 96 { tiles } else { ((rows > 0) as u32) << 16 });
             let (long, short) = (all & 0xffff, all >> 16);
             if $thread == 0 {
-                let all = 3 * (long + short);
+                let all = panels * (long + short);
                 put!($made, 0, if all < room as u32 { all } else { room as u32 });
             }
             if rows > 0 {
-                let share = (16 * long + (long + short) / 2) / (long + short);
-                let long_run = if share == 0 && long > 0 { 1 } else if share == 16 && short > 0 { 15 } else { share };
+                let share = (per * long + (long + short) / 2) / (long + short);
+                let long_run = if share == 0 && long > 0 { 1 } else if share == per && short > 0 { per - 1 } else { share };
                 let several = rows > 96;
-                let run = if several { long_run } else { 16 - long_run };
+                let run = if several { long_run } else { per - long_run };
                 let other = if several { short } else { long };
                 let mut index = if several { begin & 0xffff } else { begin >> 16 };
                 let mut wave = index / run;
                 let mut first = 0u32;
                 while first < tiles {
-                    let skipped = (wave + !several as u32) * (16 - run);
-                    let mut at = 3 * (index + if skipped < other { skipped } else { other }) as usize;
+                    let skipped = (wave + !several as u32) * (per - run);
+                    let mut at = (panels * (index + if skipped < other { skipped } else { other })) as usize;
                     let past = first + (wave + 1) * run - index;
                     let past = if past < tiles { past } else { tiles };
                     let mut column = 0u16;
-                    while column < 3 {
+                    while column < panels as u16 {
                         let mut tile = first;
                         while tile < past && at < room {
                             put!($items, at, Work(96 * tile, expert, column));
@@ -185,6 +188,79 @@ macro_rules! list_work {
             }
         }
     }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EXPERTS, Work, last_tile};
+
+    // Exercise the actual device list builder with host prefix sums and stores.
+    // An unwritten item or two writes to the same place must fail the test.
+    fn mixed(counts: &[u32], columns: u32, room: usize) -> Vec<(u16, u32, u16)> {
+        macro_rules! before {
+            ($sums:ident, $base:expr, $thread:ident, $count:expr) => {
+                ($sums[$thread], $sums[counts.len()])
+            };
+        }
+        macro_rules! put {
+            ($dst:ident, $i:expr, $value:expr) => {
+                $dst[$i] = $value
+            };
+        }
+        let mut sums = vec![0u32];
+        for &rows in counts {
+            let contribution = if rows > 96 { rows.div_ceil(96) } else { u32::from(rows != 0) << 16 };
+            sums.push(sums.last().unwrap() + contribution);
+        }
+        let mut items = vec![Work(u32::MAX, u16::MAX, u16::MAX); room];
+        let mut made = [u32::MAX];
+        let (whole, sized, group, mixed) = (false, false, 1u32, true);
+        for (thread, &rows) in counts.iter().enumerate() {
+            list_work!(sums, thread, thread, rows, items, made, columns, whole, sized, -1, group, mixed);
+        }
+        assert!(made[0] as usize <= room);
+        items.truncate(made[0] as usize);
+        items.into_iter().map(|Work(row, expert, panel)| (expert, row, panel)).collect()
+    }
+
+    #[test]
+    fn mixed_covers_each_expert_tile_and_panel_once() {
+        let mut skew = [1u32; EXPERTS];
+        skew[7] = 97;
+        let mut wide = [256u32; EXPERTS]; // 16,384 rows, six picks per row
+        wide[0] = 1;
+        wide[1] += 255;
+        for counts in [&[0][..], &[1, 0, 96], &[97, 192, 193], &[0, 1, 95, 96, 97, 16_384], &skew, &wide] {
+            for panels in [3, 6] {
+                let mut expected = Vec::new();
+                for (expert, &rows) in counts.iter().enumerate() {
+                    for row in (0..rows).step_by(96) {
+                        for panel in 0..panels {
+                            expected.push((expert as u16, row, panel as u16));
+                        }
+                    }
+                }
+                let mut actual = mixed(counts, panels, 24_576);
+                for room in [0, 1, 47, 48, 49, expected.len().saturating_sub(1)] {
+                    assert_eq!(mixed(counts, panels, room), &actual[..room.min(actual.len())]);
+                }
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_limits_weight_panel_runs_to_one_wave() {
+        for panels in [3, 6] {
+            let per = 48 / panels;
+            let tasks = mixed(&[96 * 32], panels, 256);
+            for (i, &(expert, row, panel)) in tasks.iter().enumerate() {
+                let i = i as u32;
+                assert_eq!((expert, row, panel), (0, 96 * ((i / 48) * per + i % per), (i % 48 / per) as u16));
+            }
+        }
+    }
 }
 
 /// If the six experts at `$ids` of `$from` can be a token's.

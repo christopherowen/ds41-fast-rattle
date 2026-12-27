@@ -11,9 +11,11 @@
 
 use crate::cables::Ring;
 use crate::check;
-use crate::error::Result;
-use crate::link::{BUFFER, Exchanged, Link};
+use crate::error::{Error, Result};
+use crate::link::{BUFFER, Exchanged, Link, PATIENCE};
 use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
+use crate::topology::{WorldSize, peer_rank};
+use std::time::Duration;
 
 /// Bytes of a row of the Engram table, and the same with its number before it: `kPhysicalRowBytes` and
 /// `kSparseA2aEntryBytes`.
@@ -31,6 +33,8 @@ const THREADS: usize = 4;
 /// The CPUs of all ranks.
 pub enum Hosts<'a> {
     Pairs(Pairs<'a>),
+    Pair(HostPair<'a>),
+    Triangle(Triangle<'a>),
     Ring(Ring<'a>),
 }
 
@@ -40,11 +44,13 @@ impl Hosts<'_> {
     pub fn gather(&mut self, all: &mut [u8]) -> Result<()> {
         match self {
             Self::Pairs(pairs) => pairs.gather(all),
+            Self::Pair(pair) => pair.gather(all),
+            Self::Triangle(tri) => tri.gather(all),
             Self::Ring(ring) => ring.gather(all),
         }
     }
 
-    /// The same, but each rank gets only its own quarter of the union. The other quarters are of no use after this:
+    /// The same, but each rank gets only its own partition of the union. The other partitions are of no use after this:
     /// `hypercube_reducescatter_disjoint_bf16`.
     pub fn scatter(&mut self, all: &mut [u8]) -> Result<()> {
         if !all.len().is_multiple_of(8) {
@@ -52,6 +58,8 @@ impl Hosts<'_> {
         }
         match self {
             Self::Pairs(pairs) => pairs.scatter(all),
+            Self::Pair(pair) => pair.scatter(all),
+            Self::Triangle(tri) => tri.scatter(all),
             Self::Ring(ring) => ring.scatter(all),
         }
     }
@@ -61,6 +69,8 @@ impl Hosts<'_> {
     pub fn sparse(&mut self, out: &[Vec<u8>; 4], most: u64, take: impl FnMut(u32, &[u8]) -> Result<()>) -> Result<()> {
         match self {
             Self::Pairs(pairs) => pairs.sparse(out, most, take),
+            Self::Pair(pair) => pair.sparse(out, most, take),
+            Self::Triangle(tri) => tri.sparse(out, most, take),
             Self::Ring(ring) => ring.sparse(out, most, take),
         }
     }
@@ -70,6 +80,8 @@ impl Hosts<'_> {
     pub fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
         match self {
             Self::Pairs(pairs) => pairs.compact(mine, all),
+            Self::Pair(pair) => pair.compact(mine, all),
+            Self::Triangle(tri) => tri.compact(mine, all),
             Self::Ring(ring) => ring.compact(mine, all),
         }
     }
@@ -79,6 +91,8 @@ impl Hosts<'_> {
     pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
         match self {
             Self::Pairs(pairs) => pairs.cube()?.best(mine),
+            Self::Pair(pair) => pair.best(mine),
+            Self::Triangle(tri) => tri.best(mine),
             Self::Ring(ring) => ring.best(mine),
         }
     }
@@ -87,8 +101,135 @@ impl Hosts<'_> {
     pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
         match self {
             Self::Pairs(pairs) => pairs.cube()?.small(mine),
+            Self::Pair(pair) => pair.small(mine),
+            Self::Triangle(tri) => tri.small(mine),
             Self::Ring(ring) => ring.small(mine),
         }
+    }
+}
+
+/// A TP2 rank can reach the sparse count handshake while its peer is still
+/// reading a full prompt's Engram table. Decode uses compact exchange instead.
+const SPARSE_PREFILL_WAIT: Duration = Duration::from_secs(30);
+
+/// Borrowed single-peer host exchange for TP2 (`world_size = 2`).
+pub struct HostPair<'a> {
+    pub me: u32,
+    pub link: &'a mut Link,
+}
+
+/// Host link sequence numbers are independent of the GPU ring. Identify the
+/// count handshake or the byte offset in the padded duplex payload on failure.
+#[cold]
+fn sparse_failure(me: u32, mine: usize, part: Option<(usize, &std::ops::Range<usize>)>, error: Error) -> Error {
+    let peer = me ^ 1;
+    match part {
+        None => Error(format!(
+            "TP2 Engram sparse count rank={me} peer={peer} send_bytes={mine}: {error}"
+        )),
+        Some((theirs, range)) => {
+            let bytes = |total: usize| total.min(range.end).saturating_sub(range.start);
+            Error(format!(
+                "TP2 Engram sparse payload rank={me} peer={peer} offset={} send_bytes={}/{} recv_bytes={}/{}: {error}",
+                range.start,
+                bytes(mine),
+                mine,
+                bytes(theirs),
+                theirs
+            ))
+        }
+    }
+}
+
+impl HostPair<'_> {
+    pub fn gather(&mut self, all: &mut [u8]) -> Result<()> {
+        for part in parts(all.len(), GATHERED) {
+            let (all, both) = (&mut all[part.clone()], part.len() >= BOTH_RAILS);
+            copy(&mut self.link.outgoing()?[..part.len()], all);
+            merge(all, &self.link.exchange(part.len(), both)?);
+        }
+        Ok(())
+    }
+
+    pub fn scatter(&mut self, all: &mut [u8]) -> Result<()> {
+        if !all.len().is_multiple_of(2) {
+            return self.gather(all);
+        }
+        let (me, other, half) = (self.me as usize, (self.me ^ 1) as usize, all.len() / 2);
+        for part in parts(half, GATHERED) {
+            let both = part.len() >= BOTH_RAILS;
+            let send = other * half + part.start..other * half + part.end;
+            let recv = me * half + part.start..me * half + part.end;
+            copy(&mut self.link.outgoing()?[..part.len()], &all[send]);
+            merge_into(&mut all[recv], self.link.exchange(part.len(), both)?.got);
+        }
+        Ok(())
+    }
+
+    pub fn sparse(
+        &mut self,
+        out: &[Vec<u8>; 4],
+        most: u64,
+        mut take: impl FnMut(u32, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let rank = self.me ^ 1;
+        let mine = &out[rank as usize];
+        check!(mine.len().is_multiple_of(ENTRY), "{} bytes aren't whole entries", mine.len());
+        let theirs = Pairs::count_with_timeout(self.link, (mine.len() / ENTRY) as u64, SPARSE_PREFILL_WAIT)
+            .map_err(|e| sparse_failure(self.me, mine.len(), None, e))?;
+        check!(theirs <= most, "rank {rank} sends {theirs} entries instead of {most} at most");
+        let theirs = theirs as usize * ENTRY;
+        for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+            let to = &mut self.link.outgoing()?[..part.len()];
+            let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+            copy(&mut to[..some.len()], some);
+            to[some.len()..].fill(0);
+            let got = self
+                .link
+                .exchange_with_timeout(part.len(), part.len() >= BOTH_RAILS, SPARSE_PREFILL_WAIT)
+                .map_err(|e| sparse_failure(self.me, mine.len(), Some((theirs, &part)), e))?
+                .got;
+            let some = theirs.min(part.end).saturating_sub(part.start);
+            if some > 0 {
+                take(rank, &got[..some])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
+        let rows = all.len() / ROW;
+        check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        if rows == 0 {
+            return Ok(());
+        }
+        let mut to = Rows::new(all);
+        to.place(mine)?;
+        let theirs = Pairs::count(self.link, (mine.len() / ENTRY) as u64)?;
+        let sum = (mine.len() / ENTRY) as u64 + theirs.min(rows as u64 + 1);
+        check!(sum == rows as u64, "the ranks have {sum} rows instead of {rows}");
+        let theirs = theirs as usize * ENTRY;
+        for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+            let out = &mut self.link.outgoing()?[..part.len()];
+            let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+            copy(&mut out[..some.len()], some);
+            out[some.len()..].fill(0);
+            let got = self.link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+            let take_len = theirs.min(part.end).saturating_sub(part.start);
+            if take_len > 0 {
+                to.place(&got[..take_len])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
+        Cube::new(self.me, std::slice::from_mut(self.link))?.best(mine)
+    }
+
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        Cube::new(self.me, std::slice::from_mut(self.link))?.small(mine)
     }
 }
 
@@ -236,9 +377,13 @@ impl Pairs<'_> {
 
     /// A number for a number.
     fn count(link: &mut Link, count: u64) -> Result<u64> {
+        Self::count_with_timeout(link, count, PATIENCE)
+    }
+
+    fn count_with_timeout(link: &mut Link, count: u64, timeout: Duration) -> Result<u64> {
         link.outgoing()?[..8].copy_from_slice(&count.to_le_bytes());
         let mut got = [0; 8];
-        got.copy_from_slice(link.exchange(8, false)?.got);
+        got.copy_from_slice(link.exchange_with_timeout(8, false, timeout)?.got);
         Ok(u64::from_le_bytes(got))
     }
 
@@ -270,7 +415,7 @@ impl Pairs<'_> {
     fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
         let rows = all.len() / ROW;
         check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
-        check!(rows <= BUFFER / ENTRY && mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
         if rows == 0 {
             return Ok(());
         }
@@ -286,14 +431,20 @@ impl Pairs<'_> {
                 "the ranks have {sum} rows instead of {rows}"
             );
             let theirs = theirs as usize * ENTRY;
-            let most = held.len().max(theirs);
-            if most > 0 {
-                let out = &mut link.outgoing()?[..most];
-                out[..held.len()].copy_from_slice(&held);
-                out[held.len()..].fill(0);
-                let got = &link.exchange(most, most >= BOTH_RAILS)?.got[..theirs];
-                to.place(got)?;
-                held.extend_from_slice(got);
+            let sent_len = held.len();
+            for part in parts(sent_len.max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+                let out = &mut link.outgoing()?[..part.len()];
+                let some = &held[part.start.min(sent_len)..part.end.min(sent_len)];
+                copy(&mut out[..some.len()], some);
+                out[some.len()..].fill(0);
+                let got = link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+                let take_len = theirs.min(part.end).saturating_sub(part.start);
+                if take_len > 0 {
+                    to.place(&got[..take_len])?;
+                    if step == 0 {
+                        held.extend_from_slice(&got[..take_len]);
+                    }
+                }
             }
         }
         Ok(())
@@ -311,6 +462,164 @@ pub struct Pair {
     me: u32,
     link: Link,
     stopped: bool,
+}
+
+/// One CPU (TP1 local identity): zero RDMA links, zero barriers, zero copies.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LocalHost;
+
+impl LocalHost {
+    pub fn best(&mut self, _mine: &mut [Candidate]) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        Ok(mine.to_vec())
+    }
+}
+
+/// Three CPUs in a switchless triangle (or switched TP3): `links[0]` leads to `(me + 1) % 3`,
+/// `links[1]` leads to `(me + 2) % 3`. Each peer is 1 hop away.
+pub struct Triangle<'a> {
+    pub me: u32,
+    pub links: &'a mut [Link; 2],
+}
+
+impl Triangle<'_> {
+    pub fn gather(&mut self, all: &mut [u8]) -> Result<()> {
+        for part in parts(all.len(), GATHERED) {
+            let (all, both) = (&mut all[part.clone()], part.len() >= BOTH_RAILS);
+            let orig = all.to_vec();
+            let [first, second] = &mut *self.links;
+            copy(&mut first.outgoing()?[..part.len()], &orig);
+            let got0 = first.exchange(part.len(), both)?.got.to_vec();
+            copy(&mut second.outgoing()?[..part.len()], &orig);
+            let got1 = second.exchange(part.len(), both)?.got;
+            merge_into(all, &got0);
+            merge_into(all, got1);
+        }
+        Ok(())
+    }
+
+    pub fn scatter(&mut self, all: &mut [u8]) -> Result<()> {
+        if !all.len().is_multiple_of(3) {
+            return self.gather(all);
+        }
+        let (me, third) = (self.me, all.len() / 3);
+        for (k, link) in self.links.iter_mut().enumerate() {
+            let to = peer_rank(me, k as u32, WorldSize::Tp3).expect("valid TP3 peer") as usize;
+            for part in parts(third, GATHERED) {
+                let both = part.len() >= BOTH_RAILS;
+                let send = to * third + part.start..to * third + part.end;
+                let recv = me as usize * third + part.start..me as usize * third + part.end;
+                copy(&mut link.outgoing()?[..part.len()], &all[send]);
+                merge_into(&mut all[recv], link.exchange(part.len(), both)?.got);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sparse(
+        &mut self,
+        out: &[Vec<u8>; 4],
+        most: u64,
+        mut take: impl FnMut(u32, &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        let me = self.me;
+        for (k, link) in self.links.iter_mut().enumerate() {
+            let rank = peer_rank(me, k as u32, WorldSize::Tp3).expect("valid TP3 peer");
+            let mine = &out[rank as usize];
+            check!(mine.len().is_multiple_of(ENTRY), "{} bytes aren't whole entries", mine.len());
+            let theirs = Pairs::count(link, (mine.len() / ENTRY) as u64)?;
+            check!(theirs <= most, "rank {rank} sends {theirs} entries instead of {most} at most");
+            let theirs = theirs as usize * ENTRY;
+            for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+                let to = &mut link.outgoing()?[..part.len()];
+                let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+                copy(&mut to[..some.len()], some);
+                to[some.len()..].fill(0);
+                let got = link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+                let some = theirs.min(part.end).saturating_sub(part.start);
+                if some > 0 {
+                    take(rank, &got[..some])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn compact(&mut self, mine: &[u8], all: &mut [u8]) -> Result<()> {
+        let rows = all.len() / ROW;
+        check!(mine.len().is_multiple_of(ENTRY) && all.len().is_multiple_of(ROW), "these aren't whole rows");
+        check!(mine.len() <= rows * ENTRY, "too many rows: {rows}");
+        if rows == 0 {
+            return Ok(());
+        }
+        let mut to = Rows::new(all);
+        to.place(mine)?;
+        let mut total_rows = (mine.len() / ENTRY) as u64;
+        for link in &mut *self.links {
+            let theirs = Pairs::count(link, (mine.len() / ENTRY) as u64)?;
+            total_rows += theirs.min(rows as u64 + 1);
+            check!(total_rows <= rows as u64, "the ranks have {total_rows} rows instead of {rows}");
+            let theirs = theirs as usize * ENTRY;
+            for part in parts(mine.len().max(theirs), ROWS_AT_ONCE * ENTRY as u64) {
+                let out = &mut link.outgoing()?[..part.len()];
+                let some = &mine[part.start.min(mine.len())..part.end.min(mine.len())];
+                copy(&mut out[..some.len()], some);
+                out[some.len()..].fill(0);
+                let got = link.exchange(part.len(), part.len() >= BOTH_RAILS)?.got;
+                let take_len = theirs.min(part.end).saturating_sub(part.start);
+                if take_len > 0 {
+                    to.place(&got[..take_len])?;
+                }
+            }
+        }
+        check!(total_rows == rows as u64, "the ranks have {total_rows} rows instead of {rows}");
+        Ok(())
+    }
+
+    pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
+        check!(WorldSize::Tp3.valid_rank(self.me), "no rank {} in a triangle", self.me);
+        check!(mine.len() <= BUFFER / 16, "too many rows: {}", mine.len());
+        if mine.is_empty() {
+            return Ok(());
+        }
+        let mut own = vec![0u8; 16 * mine.len()];
+        for (to, candidate) in own.as_chunks_mut::<16>().0.iter_mut().zip(mine.iter()) {
+            candidate.put(to);
+        }
+        // Exchange with both 1-hop neighbors directly so all 3 ranks compare all 3 candidates.
+        let mut got_all = Vec::with_capacity(2 * own.len());
+        for link in &mut *self.links {
+            link.outgoing()?[..own.len()].copy_from_slice(&own);
+            got_all.extend_from_slice(link.exchange(own.len(), false)?.got);
+        }
+        for peer_bytes in got_all.chunks_exact(own.len()) {
+            for (candidate, from) in mine.iter_mut().zip(peer_bytes.as_chunks::<16>().0) {
+                candidate.or(from);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn small(&mut self, mine: &[u8]) -> Result<Vec<u8>> {
+        check!(WorldSize::Tp3.valid_rank(self.me), "no rank {} in a triangle", self.me);
+        let each = mine.len();
+        check!(each <= BUFFER, "{each} bytes are too many");
+        let mut all = vec![0u8; 3 * each];
+        if each == 0 {
+            return Ok(all);
+        }
+        all[self.me as usize * each..(self.me as usize + 1) * each].copy_from_slice(mine);
+        for (k, link) in self.links.iter_mut().enumerate() {
+            let peer = peer_rank(self.me, k as u32, WorldSize::Tp3).expect("valid TP3 peer");
+            link.outgoing()?[..each].copy_from_slice(mine);
+            let got = link.exchange(each, false)?.got;
+            all[peer as usize * each..(peer as usize + 1) * each].copy_from_slice(got);
+        }
+        Ok(all)
+    }
 }
 
 impl Pair {
@@ -412,6 +721,19 @@ impl<'a, L: Peer> Cube<'a, L> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sparse_failure_distinguishes_count_and_padded_payload() {
+        let cause = Error("seq=42".into());
+        let count = sparse_failure(1, 268, None, cause.clone());
+        assert!(count.0.contains("count rank=1 peer=0 send_bytes=268"));
+        let data = sparse_failure(0, 268, Some((804, &(536..804))), cause);
+        assert!(
+            data.0
+                .contains("payload rank=0 peer=1 offset=536 send_bytes=0/268 recv_bytes=268/804")
+        );
+        assert!(data.0.contains("seq=42"));
+    }
+
     struct Other {
         send: Vec<u8>,
         expect: Vec<u8>,
@@ -460,5 +782,26 @@ mod tests {
         mine[0] = row(7);
         Cube::new(0, &mut links).unwrap().best(&mut mine).unwrap();
         assert_eq!(mine, [row(3)]);
+    }
+
+    #[test]
+    fn compact_chunks_preserve_entry_alignment_above_buffer_limit() {
+        let chunk_bytes = ROWS_AT_ONCE * ENTRY as u64;
+        assert!(chunk_bytes as usize <= BUFFER);
+        assert_eq!(chunk_bytes as usize % ENTRY, 0);
+        // 4K prefill Engram rows = 98,304 > BUFFER / ENTRY (62,601); verify whole-entry chunking.
+        let total_rows = 98_304usize;
+        let mine_bytes = (total_rows / 2) * ENTRY;
+        let theirs_bytes = (total_rows - total_rows / 2) * ENTRY;
+        let mut covered = 0usize;
+        for part in parts(mine_bytes.max(theirs_bytes), chunk_bytes) {
+            assert!(part.len() <= BUFFER);
+            assert_eq!(part.start % ENTRY, 0);
+            assert_eq!(part.len() % ENTRY, 0);
+            let take_len = theirs_bytes.min(part.end).saturating_sub(part.start);
+            assert_eq!(take_len % ENTRY, 0);
+            covered += take_len;
+        }
+        assert_eq!(covered, theirs_bytes);
     }
 }

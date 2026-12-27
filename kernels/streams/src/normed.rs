@@ -15,26 +15,33 @@ use cuda_device::{
 };
 use ds41_common::{Grid, Quad, inverse};
 
-/// The 16 bytes of a thread, of which each rank made a quarter: 320 numbers of a row for the queries, and with
-/// `second`, after those of all rows, 128 for the key and value. They are in `gathered`, or in the buffers of the
-/// ring's last collective, or else where the results go.
+/// The 16 bytes of a thread, of which each rank made `1 / ranks` of the row: `1280 / ranks` numbers of a row for the
+/// queries (`40` Quads on TP4, `80` Quads on TP2), and with `second`, after those of all rows, `512 / ranks` for the
+/// key and value (`16` Quads on TP4, `32` Quads on TP2). They are in `gathered`, or in the buffers of the ring's last
+/// collective, or else where the results go.
 #[inline(always)]
 fn eight_of(
     gathered: &[Quad], state: &[State], slab: &[Word<u8>], own: Sink<Quad>, rows: usize, row: usize, thread: usize,
-    second: bool,
+    second: bool, ranks: usize,
 ) -> Quad {
-    let each = if second { 16 } else { 40 };
+    let q_each = 160 / ranks;
+    let kv_each = 64 / ranks;
+    let each = if second { kv_each } else { q_each };
     let rank = thread / each;
-    let at = if second { rows * 40 } else { 0 } + row * each + thread % each;
+    let at = if second { rows * q_each } else { 0 } + row * each + thread % each;
     if gathered.len() > 0 {
-        gathered[rank * rows * 56 + at]
+        gathered[rank * rows * (q_each + kv_each) + at]
     } else if state.len() > 0 {
         let state = &state[0];
         let slot = state.slot_of(state.seq.get());
-        let from = state.part(slot, rank as u32, state.send[slot].get());
+        let from = if ranks == 4 {
+            state.part(slot, rank as u32, state.send[slot].get())
+        } else {
+            state.part_world(slot, rank as u32, state.send[slot].get(), ranks as u32)
+        };
         Slab(slab).at(from).read().cast::<Quad>().fresh(at)
     } else {
-        own.get(row * 4 * each + thread)
+        own.get(row * ranks * each + thread)
     }
 }
 
@@ -123,7 +130,7 @@ fn most_of(a: u32, b: u32) -> f32 {
 ///
 /// With `registers`, a thread keeps the numbers for the queries, and otherwise they go through shared memory.
 macro_rules! norm {
-    ([$($how:tt)*] $early:literal, $name:ident, $registers:literal, $shared:tt) => {
+    ([$($how:tt)*] $early:literal, $name:ident, $registers:literal, $shared:tt, $ranks:literal) => {
         #[cuda_module]
         pub mod $name {
             use super::*;
@@ -171,7 +178,7 @@ macro_rules! norm {
                     }
                     let mut sum = 0.0;
                     if thread < 64 {
-                        let it = eight_of(gathered, state, slab, values, rows, row, thread, true);
+                        let it = eight_of(gathered, state, slab, values, rows, row, thread, true, $ranks);
                         unsafe { *x.add(thread) = it };
                         sum = squares(it) as f64;
                     }
@@ -226,7 +233,7 @@ macro_rules! norm {
                     let mut sum = 0.0;
                     let mut own = Quad(0, 0, 0, 0);
                     if thread < 160 {
-                        own = eight_of(gathered, state, slab, queries, rows, row, thread, false);
+                        own = eight_of(gathered, state, slab, queries, rows, row, thread, false, $ranks);
                         if !$registers {
                             unsafe { *x.add(thread) = own };
                         }
@@ -268,5 +275,55 @@ macro_rules! norm {
         }
     };
 }
-kernels!(norm: norm_projections / norm_projections_early, true, 64);
-kernels!(norm: norm_projections_shared / norm_projections_shared_early, false, 160);
+kernels!(norm: norm_projections / norm_projections_early, true, 64, 4);
+kernels!(norm: norm_projections_shared / norm_projections_shared_early, false, 160, 4);
+kernels!(norm: norm_projections_tp2 / norm_projections_tp2_early, true, 64, 2);
+
+#[cuda_module]
+pub mod unpack_qkv_tp2 {
+    use super::*;
+
+    /// Unpacks TP2 (`W = 2`) direct-MR QKV allgather from the ring TX/RX slab directly into row-major
+    /// `q [rows, 1280]` (`160 * rows` Quads) and `kv [rows, 512]` (`64 * rows` Quads). Strictly 0-ULP bit-exact.
+    /// Each rank's slab payload is `[q_local (rows * 80 Quads) ; kv_local (rows * 32 Quads)]`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, q.len() == 160 * rows, kv.len() == 64 * rows,
+    ))]
+    pub fn unpack_qkv_tp2(
+        state: &[State], slab: &[Word<u8>], mut q: DisjointSlice<Quad>, mut kv: DisjointSlice<Quad>, rows: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 || rows == 0 {
+            return;
+        }
+        let rows = rows as usize;
+        let slot = state.slot_of(state.seq.get());
+        let own = state.send[slot].get();
+        let r0 = Slab(slab).at(state.part_world(slot, 0, own, 2)).read().cast::<Quad>();
+        let r1 = Slab(slab).at(state.part_world(slot, 1, own, 2)).read().cast::<Quad>();
+        let (q, kv) = (Sink::of(&mut q), Sink::of(&mut kv));
+        let (q_part, kv_part) = (rows * 80, rows * 32);
+        let total_q = 2 * q_part;
+        let total = total_q + 2 * kv_part;
+        let mut i = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
+        let step = thread::gridDim_x() as usize * 256;
+        while i < total {
+            if i < total_q {
+                let (rank, rest) = (i / q_part, i % q_part);
+                let (row, col) = (rest / 80, rest % 80);
+                let src = if rank == 0 { r0 } else { r1 };
+                q.put((row * 2 + rank) * 80 + col, src.fresh(rest));
+            } else {
+                let k = i - total_q;
+                let (rank, rest) = (k / kv_part, k % kv_part);
+                let (row, col) = (rest / 32, rest % 32);
+                let src = if rank == 0 { r0 } else { r1 };
+                kv.put((row * 2 + rank) * 32 + col, src.fresh(q_part + rest));
+            }
+            i += step;
+        }
+    }
+}

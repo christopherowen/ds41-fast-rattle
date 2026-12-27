@@ -33,21 +33,26 @@ const SHARED_APART: usize = 68;
 /// Where the scales for that are in shared memory, behind its outputs.
 const SHARED_SCALES: usize = SHARED * SHARED_APART;
 
-#[cuda_module]
-pub mod down_32_by_64 {
-    use super::*;
+macro_rules! down_32_by_64_kernel {
+    ($name:ident, $chunks:literal) => {
+        #[cuda_module]
+        pub mod $name {
+            use super::*;
 
-    /// `rt_ced_w2_direct_mr_p24b_kernel` (:285). A task has the rows of an expert from one on, up to `most` of them.
-    /// Its weights stay in registers while the block goes through them. If the shared expert's rows are given, its
-    /// tiles come first (`shared_w2_prefix`, :197).
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(128)]
-    // Any grid: a block takes tasks until there are none.
-    #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
-        rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
-        w.len() == w_scales.len(), stride > 0, most > 0,
-    ))]
-    pub fn down_32_by_64(
+            const CHUNKS: usize = $chunks;
+            const ROW_CODES: usize = CHUNKS * CODES;
+            const ROW_WEIGHTS: usize = CHUNKS * WEIGHTS;
+
+            /// `rt_ced_w2_direct_mr_p24b_kernel` (:285), generalized over `CHUNKS` 576-wide inner chunks (`1` = TP4
+            /// 576, `2` = TP2 1152, exact 0-ULP accumulation in identical shared memory).
+            #[kernel(launch_context = launch)]
+            #[launch_bounds(128)]
+            // Any grid: a block takes tasks until there are none.
+            #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
+                rows.len() == slots.len(), tile_row.len() == tile_expert.len(), count.len() == 1, next.len() == 1,
+                w.len() == w_scales.len(), stride > 0, most > 0,
+            ))]
+            pub fn $name(
         x: &[Quad], x_scales: &[u16], rows: &[u32], slots: &[u8], starts: &[u32], active: &[u32], tile_expert: &[u32],
         tile_row: &[u32], count: &[u32], w: &[&[Quad]], w_scales: &[&[u8]], w_offsets: &[&[u32]], outside: &[Quad],
         in_band: bool, mut band: DisjointSlice<Quad>, turns: &[DeviceAtomicU32], mut own: DisjointSlice<Quad>,
@@ -87,7 +92,7 @@ pub mod down_32_by_64 {
         }
         thread::sync_threads();
 
-        let shared_rows = shared_x.len() / CODES;
+        let shared_rows = shared_x.len() / ROW_CODES;
         let fused = shared_rows > 0;
         let shared_tiles = (shared_rows + SHARED - 1) / SHARED;
         let tiles = stride / WIDE;
@@ -108,78 +113,88 @@ pub mod down_32_by_64 {
             if nth < shared_tiles {
                 let from = nth * SHARED;
                 let here = (shared_rows - from).min(SHARED);
-                let x_from = &raw const shared_x[from * CODES..(from + here) * CODES][0];
-                let w_from = &raw const shared_w[first_column * CODES..(first_column + WIDE) * CODES][0];
-                // The first 64 rows of a step are codes, and the others are columns of weights.
-                macro_rules! ask {
-                    ($step:expr) => {
-                        let step: usize = $step;
-                        each!(I in [0 1 2 3] {
-                            let (row, part) = (thread / 4 + I * 32, thread % 4);
-                            // SAFETY: the rows from `x_from` and from `w_from` on are checked above.
-                            unsafe {
-                                let to = cast!(P, Quad, 4, (step % 2 * 128 + row) * 4 + (part ^ row % 4));
-                                if I >= 2 {
-                                    copy4_plain(to, &*w_from.add((row - 64) * CODES + step * 4 + part));
-                                } else if row < here {
-                                    copy4_plain(to, &*x_from.add(row * CODES + step * 4 + part));
-                                } else {
-                                    *to = NOTHING;
-                                }
-                            }
-                        });
-                        unsafe { cp_async_commit_group() };
-                    };
-                }
-                ask!(0);
-                if thread < SHARED + 2 {
-                    let mut its = [ONES; 5];
-                    if thread >= SHARED {
-                        its = of_row(shared_w_scales, first_column / 32 + thread - SHARED);
-                    } else if thread < here {
-                        its = of_row(shared_x_scales, from + thread);
-                    }
-                    each!(K in [0 1 2 3 4] {
-                        unsafe { P[SHARED_SCALES + thread * 5 + K] = its[K] };
-                    });
-                }
+                let x_from = &raw const shared_x[from * ROW_CODES..(from + here) * ROW_CODES][0];
+                let w_from = &raw const shared_w[first_column * ROW_CODES..(first_column + WIDE) * ROW_CODES][0];
                 let (top, left) = (warp / 2 * 32, warp % 2 * 32);
                 let mut sums = [[[0.0f32; 4]; 4]; 2];
-                let mut step = 0usize;
-                while step < SHARED_STEPS {
-                    unsafe { cp_async_wait_group(0) };
-                    thread::sync_threads();
-                    if step + 1 < SHARED_STEPS {
-                        ask!(step + 1);
+                let mut chunk = 0usize;
+                while chunk < CHUNKS {
+                    let c_off = chunk * CODES;
+                    // The first 64 rows of a step are codes, and the others are columns of weights.
+                    macro_rules! ask {
+                        ($step:expr) => {
+                            let step: usize = $step;
+                            each!(I in [0 1 2 3] {
+                                let (row, part) = (thread / 4 + I * 32, thread % 4);
+                                // SAFETY: the rows from `x_from` and from `w_from` on are checked above.
+                                unsafe {
+                                    let to = cast!(P, Quad, 4, (step % 2 * 128 + row) * 4 + (part ^ row % 4));
+                                    if I >= 2 {
+                                        copy4_plain(to, &*w_from.add((row - 64) * ROW_CODES + c_off + step * 4 + part));
+                                    } else if row < here {
+                                        copy4_plain(to, &*x_from.add(row * ROW_CODES + c_off + step * 4 + part));
+                                    } else {
+                                        *to = NOTHING;
+                                    }
+                                }
+                            });
+                            unsafe { cp_async_commit_group() };
+                        };
                     }
-                    let panel = step % 2 * 128;
-                    each!(K in [0 1] {
-                        let shift = step % 2 * 16 + K * 8;
-                        let of_w = unsafe { P[SHARED_SCALES + (SHARED + left / 32) * 5 + step / 2] } >> shift & 255;
-                        let mut b = [[0u32; 2]; 4];
-                        each!(J in [0 1] {
-                            let row = SHARED + left + J * 16 + lane % 8 + lane / 16 * 8;
-                            let its = unsafe {
-                                let quad = (panel + row) * 4 + ((K * 2 + lane / 8 % 2) ^ row % 4);
-                                wmma::ldmatrix_x4(cast!(P, u32, 1, quad * 4))
-                            };
-                            b[J * 2] = [its[0], its[1]];
-                            b[J * 2 + 1] = [its[2], its[3]];
+                    ask!(0);
+                    if thread < SHARED + 2 {
+                        let mut its = [ONES; 5];
+                        if thread >= SHARED {
+                            its = of_row_chunk::<CHUNKS>(shared_w_scales, first_column / 32 + thread - SHARED, chunk);
+                        } else if thread < here {
+                            its = of_row_chunk::<CHUNKS>(shared_x_scales, from + thread, chunk);
+                        }
+                        each!(K in [0 1 2 3 4] {
+                            unsafe { P[SHARED_SCALES + thread * 5 + K] = its[K] };
                         });
-                        each!(I in [0 1] {
-                            let row = top + I * 16 + lane % 16;
-                            let of_x = unsafe { P[SHARED_SCALES + (top + I * 16 + g + t % 2 * 8) * 5 + step / 2] };
-                            let of_x = of_x >> shift & 255;
-                            let a = unsafe {
-                                let quad = (panel + row) * 4 + ((K * 2 + lane / 16) ^ row % 4);
-                                wmma::ldmatrix_x4(cast!(P, u32, 1, quad * 4))
-                            };
-                            each!(J in [0 1 2 3] {
-                                sums[I][J] = unsafe { mma_codes(sums[I][J], a, b[J], of_x, of_w) };
+                    }
+                    let mut step = 0usize;
+                    while step < SHARED_STEPS {
+                        unsafe { cp_async_wait_group(0) };
+                        thread::sync_threads();
+                        if step + 1 < SHARED_STEPS {
+                            ask!(step + 1);
+                        }
+                        let panel = step % 2 * 128;
+                        each!(K in [0 1] {
+                            let shift = step % 2 * 16 + K * 8;
+                            let of_w =
+                                unsafe { P[SHARED_SCALES + (SHARED + left / 32) * 5 + step / 2] } >> shift & 255;
+                            let mut b = [[0u32; 2]; 4];
+                            each!(J in [0 1] {
+                                let row = SHARED + left + J * 16 + lane % 8 + lane / 16 * 8;
+                                let its = unsafe {
+                                    let quad = (panel + row) * 4 + ((K * 2 + lane / 8 % 2) ^ row % 4);
+                                    wmma::ldmatrix_x4(cast!(P, u32, 1, quad * 4))
+                                };
+                                b[J * 2] = [its[0], its[1]];
+                                b[J * 2 + 1] = [its[2], its[3]];
+                            });
+                            each!(I in [0 1] {
+                                let row = top + I * 16 + lane % 16;
+                                let of_x =
+                                    unsafe { P[SHARED_SCALES + (top + I * 16 + g + t % 2 * 8) * 5 + step / 2] };
+                                let of_x = of_x >> shift & 255;
+                                let a = unsafe {
+                                    let quad = (panel + row) * 4 + ((K * 2 + lane / 16) ^ row % 4);
+                                    wmma::ldmatrix_x4(cast!(P, u32, 1, quad * 4))
+                                };
+                                each!(J in [0 1 2 3] {
+                                    sums[I][J] = unsafe { mma_codes(sums[I][J], a, b[J], of_x, of_w) };
+                                });
                             });
                         });
-                    });
-                    step += 1;
+                        step += 1;
+                    }
+                    chunk += 1;
+                    if chunk < CHUNKS {
+                        thread::sync_threads();
+                    }
                 }
                 thread::sync_threads();
                 each!(I in [0 1] {
@@ -216,21 +231,25 @@ pub mod down_32_by_64 {
                 continue;
             }
             let expert = active[which_expert] as usize;
-            let w_from = &raw const w[expert][first_column * WEIGHTS..(first_column + WIDE) * WEIGHTS][0];
-            if thread < WIDE {
-                let its = of_column(w_scales[expert], array_of(w_offsets, expert), first_column + thread);
+            let w_from = &raw const w[expert][first_column * ROW_WEIGHTS..(first_column + WIDE) * ROW_WEIGHTS][0];
+            if CHUNKS == 1 && thread < WIDE {
+                let its = of_column_chunk::<CHUNKS>(w_scales[expert], array_of(w_offsets, expert), first_column + thread, 0);
                 each!(K in [0 1 2 3 4] {
                     unsafe { OF_W[thread * 5 + K] = its[K] };
                 });
             }
-            // The weights of 32 columns.
+            // The weights of 32 columns for one 576-wide chunk.
             macro_rules! load {
-                ($to:ident, $part:expr) => {
+                ($to:ident, $part:expr, $chunk:expr) => {
                     each!(K in [0 1 2 3 4] {
                         let at = K * 128 + thread;
                         if at < PART * WEIGHTS {
+                            let (col, b) = (at / WEIGHTS, at % WEIGHTS);
                             // SAFETY: the columns from `w_from` on are checked above.
-                            $to[K] = load4_past_l1(unsafe { &*w_from.add($part * PART * WEIGHTS + at) }, first);
+                            $to[K] = load4_past_l1(
+                                unsafe { &*w_from.add(($part * PART + col) * ROW_WEIGHTS + $chunk * WEIGHTS + b) },
+                                first,
+                            );
                         }
                     });
                 };
@@ -246,7 +265,9 @@ pub mod down_32_by_64 {
                 };
             }
             let (mut w_first, mut w_second) = ([NOTHING; 5], [NOTHING; 5]);
-            load!(w_first, 0);
+            if CHUNKS == 1 {
+                load!(w_first, 0, 0);
+            }
 
             let end = its.min(from.saturating_add(most as usize));
             let mut begin = from;
@@ -254,64 +275,102 @@ pub mod down_32_by_64 {
                 let here = (its - begin).min(ROWS);
                 let from_pair = start + begin;
                 if thread < ROWS {
-                    let (mut row, mut slot, mut its) = (0, 0, [ONES; 5]);
+                    let (mut row, mut slot) = (0, 0);
                     if thread < here {
                         row = rows[from_pair + thread];
                         slot = slots[from_pair + thread];
-                        its = of_row(x_scales, from_pair + thread);
                     }
                     unsafe {
                         ROW[thread] = row;
                         SLOT[thread] = slot;
                     }
-                    each!(K in [0 1 2 3 4] {
-                        unsafe { OF_X[thread * 5 + K] = its[K] };
-                    });
                 }
-                // Rows that fill up the last 16 are zeros.
                 let live = (here + 15) / 16;
-                let mut at = thread;
-                while at < live * 16 * CODES {
-                    let (row, part) = (at / CODES, at % CODES);
-                    let its = if row < here { load4(&x[from_pair * CODES + at], last) } else { NOTHING };
-                    unsafe { *cast!(P, Quad, 4, row * CODES_APART + (part ^ row % 8)) = its };
-                    at += 128;
-                }
-                keep!(w_first);
-                thread::sync_threads();
-
-                let mut of_x = [[0u32; 5]; 2];
-                each!(I in [0 1] {
-                    if I < live {
-                        each!(K in [0 1 2 3 4] {
-                            of_x[I][K] = unsafe { OF_X[(I * 16 + g + t % 2 * 8) * 5 + K] };
-                        });
-                    }
-                });
                 let column = warp * 8 + g;
                 let mut part = 0usize;
                 while part < 2 {
-                    if part == 0 && begin == from {
-                        load!(w_second, 1);
+                    if CHUNKS == 1 && part == 0 && begin == from {
+                        load!(w_second, 1, 0);
                     }
-                    let mut of_w = [0u32; 5];
-                    each!(K in [0 1 2 3 4] {
-                        of_w[K] = unsafe { OF_W[(part * PART + column) * 5 + K] };
-                    });
                     let mut sums = [[0.0f32; 4]; 2];
-                    each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17] {
-                        let b = unsafe { eight(cast!(W, Quad, 4, column * WEIGHTS_APART + K), t) };
+                    let mut chunk = 0usize;
+                    while chunk < CHUNKS {
+                        if CHUNKS > 1 && thread < PART {
+                            let ws = of_column_chunk::<CHUNKS>(
+                                w_scales[expert],
+                                array_of(w_offsets, expert),
+                                first_column + part * PART + thread,
+                                chunk,
+                            );
+                            each!(K in [0 1 2 3 4] {
+                                unsafe { OF_W[(part * PART + thread) * 5 + K] = ws[K] };
+                            });
+                        }
+                        if (CHUNKS > 1 || part == 0) && thread < ROWS {
+                            let xs = if thread < here {
+                                of_row_chunk::<CHUNKS>(x_scales, from_pair + thread, chunk)
+                            } else {
+                                [ONES; 5]
+                            };
+                            each!(K in [0 1 2 3 4] {
+                                unsafe { OF_X[thread * 5 + K] = xs[K] };
+                            });
+                        }
+                        if CHUNKS > 1 || part == 0 {
+                            let mut at = thread;
+                            while at < live * 16 * CODES {
+                                let (row, p) = (at / CODES, at % CODES);
+                                let its = if row < here {
+                                    load4(&x[(from_pair + row) * ROW_CODES + chunk * CODES + p], last)
+                                } else {
+                                    NOTHING
+                                };
+                                unsafe { *cast!(P, Quad, 4, row * CODES_APART + (p ^ row % 8)) = its };
+                                at += 128;
+                            }
+                        }
+                        if CHUNKS == 1 {
+                            if part == 0 {
+                                keep!(w_first);
+                            } else {
+                                keep!(w_second);
+                            }
+                        } else {
+                            let mut w_chunk = [NOTHING; 5];
+                            load!(w_chunk, part, chunk);
+                            keep!(w_chunk);
+                        }
+                        thread::sync_threads();
+                        let mut of_x = [[0u32; 5]; 2];
                         each!(I in [0 1] {
                             if I < live {
-                                let row = I * 16 + lane % 16;
-                                unsafe {
-                                    let from = cast!(P, u32, 4, row * CODES_APART + ((K * 2 + lane / 16) ^ row % 8));
-                                    let a = wmma::ldmatrix_x4(from);
-                                    sums[I] = mma_mixed(sums[I], a, b, [of_x[I][K / 4], of_w[K / 4]], (K % 4) as u16);
-                                }
+                                each!(K in [0 1 2 3 4] {
+                                    of_x[I][K] = unsafe { OF_X[(I * 16 + g + t % 2 * 8) * 5 + K] };
+                                });
                             }
                         });
-                    });
+                        let mut of_w = [0u32; 5];
+                        each!(K in [0 1 2 3 4] {
+                            of_w[K] = unsafe { OF_W[(part * PART + column) * 5 + K] };
+                        });
+                        each!(K in [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17] {
+                            let b = unsafe { eight(cast!(W, Quad, 4, column * WEIGHTS_APART + K), t) };
+                            each!(I in [0 1] {
+                                if I < live {
+                                    let row = I * 16 + lane % 16;
+                                    unsafe {
+                                        let from = cast!(P, u32, 4, row * CODES_APART + ((K * 2 + lane / 16) ^ row % 8));
+                                        let a = wmma::ldmatrix_x4(from);
+                                        sums[I] = mma_mixed(sums[I], a, b, [of_x[I][K / 4], of_w[K / 4]], (K % 4) as u16);
+                                    }
+                                }
+                            });
+                        });
+                        chunk += 1;
+                        if chunk < CHUNKS {
+                            thread::sync_threads();
+                        }
+                    }
                     // Waits until it is the turn of each row.
                     if part == 0 && thread < here {
                         let (row, slot) = unsafe { (ROW[thread] as usize, SLOT[thread] as u32) };
@@ -380,8 +439,6 @@ pub mod down_32_by_64 {
                     });
                     if part == 0 {
                         thread::sync_threads();
-                        keep!(w_second);
-                        thread::sync_threads();
                     }
                     part += 1;
                 }
@@ -404,4 +461,8 @@ pub mod down_32_by_64 {
             }
         }
     }
+        }
+    };
 }
+down_32_by_64_kernel!(down_32_by_64, 1);
+down_32_by_64_kernel!(down_32_by_64_1152, 2);

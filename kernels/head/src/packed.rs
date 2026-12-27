@@ -14,7 +14,7 @@ use cuda_device::{
 };
 use ds41_common::put;
 
-/// This rank's tokens.
+/// This rank's default TP4 token count (quarter shard; `scan_*` derive `bounds.len()` dynamically for TP1–TP4).
 pub const TOKENS: usize = 32320;
 /// 16 bytes in a row of X.
 pub const ROW: usize = WIDTH / 8;
@@ -315,8 +315,8 @@ macro_rules! scan_all {
             #[launch_contract(
                 domain = 1, coordinates = u32, block = ($threads, 1, 1), dynamic_shared = $bytes,
                 requires = (
-                    x.len() == 640 * norms.len(), logits.len() == 32320 * norms.len(),
-                    most.len() == 32320 * norms.len(), seeds.len() == norms.len(), positions.len() == norms.len(),
+                    x.len() == 640 * norms.len(), logits.len() == bounds.len() * norms.len(),
+                    most.len() == bounds.len() * norms.len(), seeds.len() == norms.len(), positions.len() == norms.len(),
                     temperatures.len() == norms.len(),
                 )
             )]
@@ -327,10 +327,10 @@ macro_rules! scan_all {
             ) {
                 let _ = launch;
                 let thread = thread::threadIdx_x() as usize;
-                let (g, t, rows) = (thread % 32 / 4, thread % 4, norms.len());
+                let (g, t, rows, tokens) = (thread % 32 / 4, thread % 4, norms.len(), bounds.len());
                 let mut found = [0u64; $rows / 8];
                 let mut scan =
-                    Scan::<_, $tiles, $words, $parts, $depth, $threads>::start(Coarse(codes), x, rows, TOKENS / 8);
+                    Scan::<_, $tiles, $words, $parts, $depth, $threads>::start(Coarse(codes), x, rows, tokens / 8);
                 begin!(chained);
                 scan.begin();
                 while let Some((tile, sums)) = scan.step() {
@@ -342,8 +342,8 @@ macro_rules! scan_all {
                                 let token = tile * 8 + 2 * t + E;
                                 let logit = sums[H / 2 % $tiles][2 * (H % 2) + E];
                                 let (_, high, between) = row.bounds::<true>(logit, bounds[token], first + token as u32);
-                                put!(logits, m * TOKENS + token, logit);
-                                put!(most, m * TOKENS + token, high);
+                                put!(logits, m * tokens + token, logit);
+                                put!(most, m * tokens + token, high);
                                 let key = (ordered_f32(between) as u64) << 32 | token as u64;
                                 if key > found[H % ($rows / 8)] {
                                     found[H % ($rows / 8)] = key;
@@ -411,7 +411,7 @@ macro_rules! scan_rests {
             #[launch_bounds(512, 1)]
             // Any grid: the blocks go round until all is done.
             #[launch_contract(domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes, requires = (
-                x.len() == 640 * norms.len(), logits.len() == 32320 * norms.len(), best.len() == norms.len(),
+                x.len() == 640 * norms.len(), logits.len() == bounds.len() * norms.len(), best.len() == norms.len(),
                 seeds.len() == norms.len(), positions.len() == norms.len(), temperatures.len() == norms.len(),
             ))]
             pub fn $name(
@@ -423,7 +423,7 @@ macro_rules! scan_rests {
                 let _ = launch;
                 begin!(chained);
                 let lane = thread::threadIdx_x() as usize % 32;
-                let (g, t, rows, count) = (lane / 4, lane % 4, norms.len(), count[0] as usize);
+                let (g, t, rows, tokens, count) = (lane / 4, lane % 4, norms.len(), bounds.len(), count[0] as usize);
                 let rest = Rest { codes, ids, count };
                 let mut scan = Scan::<_, $tiles, $words, $parts, 2, 512>::start(rest, x, rows, (count + 7) / 8);
                 scan.begin();
@@ -438,13 +438,13 @@ macro_rules! scan_rests {
                                 let at = group * 8 + 2 * t + E;
                                 if at < count && masks[at] >> m & 1 != 0 {
                                     let token = ids[at] as usize;
-                                    let logit = logits[m * TOKENS + token] + sums[H / 2 % $tiles][2 * (H % 2) + E];
+                                    let logit = logits[m * tokens + token] + sums[H / 2 % $tiles][2 * (H % 2) + E];
                                     let (_, high, _) = row.bounds::<true>(logit, bounds[token], first + token as u32);
                                     if high >= bound {
                                         kept!($mask kept add m, E);
                                     }
                                     if finer.len() > 0 {
-                                        put!(finer, m * TOKENS + token, logit);
+                                        put!(finer, m * tokens + token, logit);
                                     }
                                 }
                             });

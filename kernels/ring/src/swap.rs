@@ -2,9 +2,9 @@
 //! buffer, one after another, and take those that the other ranks sent out of the receive buffers. The lines are those
 //! of ds41-fast's include/ds41_gpu_direct_ring.hpp.
 
-use crate::receive::{gather, order};
+use crate::receive::{gather, gather_world, order, order_world};
 use crate::span::{Sink, Span, Word, first, pick, stride};
-use crate::state::{Slab, State, aligned};
+use crate::state::{Slab, State, aligned, world_ranks};
 use cuda_device::{DisjointSlice, cuda_module, kernel, launch_bounds, launch_contract};
 use ds41_common::Quad;
 
@@ -51,6 +51,41 @@ pub mod kernels {
         }
     }
 
+    /// World-parameterized `stage_swap` for `world in {2, 3, 4}`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn stage_swap_world(
+        from: &[u8], slab: &[Word<u8>], state: &[State], count: u64, apart: u64, at: u64, peers_only: u32, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let peers_only = peers_only != 0;
+        let to = Slab(slab).at(state.send[state.slot_of(state.seq.get().wrapping_add(1))].get());
+        let ranks = order_world(state.rank.get(), peers_only, w);
+        let copies = if peers_only { w - 1 } else { w } as usize;
+        let (from, count, apart, at) = (Span::of(from), count as usize, apart as usize, at as usize);
+        if aligned(from, to) && (count | apart | at) % 16 == 0 {
+            let (from, to, count) = (from.cast::<Quad>(), to.cast::<Quad>(), count / 16);
+            deal!(i in 0, copies * count => {
+                let rank = pick(&ranks, i / count) as usize;
+                to.store(rank * count + i % count, from.get(rank * (apart / 16) + at / 16 + i % count));
+            });
+        } else {
+            deal!(i in 0, copies * count => {
+                let rank = pick(&ranks, i / count) as usize;
+                to.store(rank * count + i % count, from.get(rank * apart + at + i % count));
+            });
+        }
+    }
+
     /// `ds41_ring_unpack_alltoall_bytes_kernel` (line 5568): copies the `count` bytes that each rank sent to `out`,
     /// `apart` bytes from each other, from `at` on. This rank's own come from the send buffer or, if there is one, from
     /// `own`, where the parts are `own_apart` bytes from each other. With `peers_only`, they are there already.
@@ -80,6 +115,48 @@ pub mod kernels {
         let out = Sink::of(&mut out).from(at as usize);
         let from = [one(0), one(1), one(2), one(3)];
         gather(&from, &ranks, copies, out, count as usize, apart as usize, first(), stride());
+    }
+
+    /// World-parameterized `take_swap` for `world in {2, 3, 4}`.
+    #[kernel(launch_context = launch)]
+    #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
+    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
+        state.len() == 1, 2 <= world, world <= 4,
+    ))]
+    pub fn take_swap_world(
+        state: &[State], slab: &[Word<u8>], own: &[u8], mut out: DisjointSlice<u8>, count: u64, apart: u64, at: u64,
+        lag: u64, peers_only: u32, own_apart: u64, world: u32,
+    ) {
+        let _ = launch;
+        let state = &state[0];
+        if state.failed.get() != 0 || count == 0 {
+            return;
+        }
+        let w = world_ranks(world);
+        let peers_only = peers_only != 0;
+        let slot = state.slot_of(state.seq.get().wrapping_sub(lag));
+        let me = state.rank.get();
+        let mine = if own.len() > 0 {
+            Span::of(own).from((me as u64 * own_apart + at) as usize)
+        } else {
+            Slab(slab).at(state.send[slot].get()).from((me as u64 * count) as usize).read()
+        };
+        let ranks = order_world(me, peers_only, w);
+        let copies = if peers_only { w - 1 } else { w } as usize;
+        let p0 = if ranks[0] == me { mine } else { Slab(slab).at(state.part_world(slot, ranks[0], 0, w)).read() };
+        let one = |k: usize| {
+            if k >= copies {
+                p0
+            } else if ranks[k] == me {
+                mine
+            } else {
+                Slab(slab).at(state.part_world(slot, ranks[k], 0, w)).read()
+            }
+        };
+        let out = Sink::of(&mut out).from(at as usize);
+        let from = [p0, one(1), one(2), one(3)];
+        gather_world(&from, &ranks, copies, out, count as usize, apart as usize, first(), stride());
     }
 
     /// `ds41_ring_stage_tx_idx_q_a2a_kernel` (line 5822): each rank gets every fourth row of the queries and of their

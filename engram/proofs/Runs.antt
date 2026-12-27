@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Runs {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 use Rattle.engram.crate.needs {𝓁} as goal
 from Rattle.engram.specs.Runs use
     Apart_from, Asked, Covers, Goes, Has, Ordered, Ordered_from, goes_on, in_order, longer, run, runs, runs_after
@@ -183,3 +183,25 @@ runs-runs-returns-clause-covers it =
           grind (it.loop-page.invariant.0, it.next.ensures.value, it.in-None-next.is, it.after-match-now.branch,
             append-nil it.loop-page.found) in
     subst (Covers it.args.pages.now) (sym is) (covers it.args.pages.now (ordered 0 it.args.pages.now it.requires.order))
+
+-- A one-page run contains 15 rows of 264 bytes. The worker rounds the
+-- first start down and the last end up to whole 512-byte sectors.
+pub tp2-sector-covers : (first at last lo hi : ℕ)
+    → first ≤ at → at ≤ last → last < 15
+    → lo * 512 ≤ first * 264
+    → last * 264 + 264 ≤ hi * 512 → hi * 512 < last * 264 + 776
+    → (lo * 512 ≤ at * 264) × (at * 264 + 264 ≤ hi * 512) × (hi * 512 ≤ 4096)
+tp2-sector-covers first at last lo hi ha hb hc hd he hf =
+    (omega only (ha, hd), omega only (hb, he), omega only (hc, hf))
+
+pub tp2-sector-minimal : (first last lo hi a b : ℕ)
+    → first * 264 < lo * 512 + 512 → hi * 512 < last * 264 + 776
+    → a * 512 ≤ first * 264 → last * 264 + 264 ≤ b * 512
+    → (a ≤ lo) × (hi ≤ b)
+tp2-sector-minimal first last lo hi a b hl hh ha hb =
+    (omega only (hl, ha), omega only (hh, hb))
+
+pub tp2-sector-isolated : (at lo hi : ℕ)
+    → at * 264 < lo * 512 + 512 → hi * 512 < at * 264 + 776
+    → hi ≤ lo + 2
+tp2-sector-isolated at lo hi hl hh = omega only (hl, hh)

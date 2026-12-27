@@ -5,9 +5,9 @@
 //! goes on with the matrix as it was.
 
 use crate::device::{Device, Stream};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
-use crate::model::{EXPERTS, INNER, QUERY, SCALED};
+use crate::model::{EXPERTS, HEAD_WIDTH, HEADS, HIDDEN, INNER, QUERY, SCALED, heads_for_world, inner_for_world};
 use crate::packed::Packed;
 use crate::weights::{Fp8, Weights};
 use std::ops::Range;
@@ -39,13 +39,31 @@ const fn holds(text: &str, line: &str) -> bool {
 }
 
 as_in!("long/experts.rs": "pub const PIPED: usize = 14336;");
-as_in!("layers/attention.rs": "const JOINED: usize = 8192;");
+as_in!("tiles.rs": "pub const GROUPS: usize = 8;");
+as_in!("mover.rs": "if world_size <= 2 || has_external {");
+as_in!("layers/attention.rs":
+    "const JOINED: usize = 8192;"
+    "let own_groups = own_heads / (HEADS / GROUPS);"
+    "let part = own_groups * (JOINED / GROUPS);"
+    "let part_offset = group_offset * (JOINED / GROUPS);"
+    "let (out_columns, out_col_start) = if out_total_cols == JOINED {"
+    "(JOINED, part_offset)"
+    "(part, 0)");
 as_in!("layers/attention/few.rs":
-    "const PART: usize = JOINED / RANKS;"
-    "let which = weights.rank * PART..(weights.rank + 1) * PART;"
+    "let shard = Shard::of(weights.rank, weights.ranks, &layer.attention)?;"
+    "let raw_only = weights.ranks == 2 && tp2_raw_wob_mode() == Tp2RawWob::All;"
+    r#"Some("all" | "ALL") => Tp2RawWob::All,"#
+    "let which = shard.out_col_start..shard.out_col_start + shard.part;"
     r#"Packed::new(device, on, &format!("{name}.indexer.wq_b"), &chooser.queries, QUERY)"#
     "index::fits(queries)?;"
-    r#"let out = Packed::of_columns(device, on, &format!("{name}.wo_b"), out, JOINED, which.clone())?;"#);
+    r#"Some(Packed::of_columns(
+                    device,
+                    on,
+                    &format!("{name}.wo_b"),
+                    out,
+                    shard.out_columns,
+                    which,
+                )?)"#);
 as_in!("layers/attention/index.rs":
     "const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];"
     "check!(packed.most + 8 <= TIDE_ROOMS[3],");
@@ -62,22 +80,31 @@ as_in!("drafter/products.rs":
     "pub const GROUP: usize = OWN_HEADS / GROUPS;"
     "const TIDE_ROOMS: [usize; 4] = [264, 456, 648, 1288];"
     "const CODES_ROOMS: [usize; 3] = [648, 1288, 1608];"
-    "let up = own_rows(&attention.up, rank * OWN_HEADS..(rank + 1) * OWN_HEADS, QUERY)?;"
-    "let join = own_rows(&attention.join, rank * OWN_JOINED..(rank + 1) * OWN_JOINED, GROUP)?;"
-    "let own = rank * OWN_JOINED..(rank + 1) * OWN_JOINED;"
+    "pub const TOTAL_GROUPS: usize = 8;"
+    "pub const MADE: usize = OWN_JOINED / GROUPS;"
+    "let shard = DraftShard::of(rank, weights.ranks, attention)?;"
+    "let own_groups = own_heads / (HEADS / TOTAL_GROUPS);"
+    "let part = own_groups * MADE;"
+    "let part_offset = group_offset * MADE;"
+    "let heads_row = own_heads * HEAD_WIDTH;"
+    "let up_start = shard.up_head_start * HEAD_WIDTH;"
+    "let up = own_rows(&attention.up, up_start..up_start + shard.heads_row, QUERY)?;"
+    "let join_start = shard.join_group_start * MADE;"
+    "let join = own_rows(&attention.join, join_start..join_start + shard.part, GROUP)?;"
+    "let own = shard.out_col_start..shard.out_col_start + shard.part;"
+    "let inner = layer.forward.shared.w2.weight.len() / HIDDEN;"
     r#"up: Packed::new(device, on, &of("attn.wq_b"), &up, QUERY)?,"#
     r#"join: Packed::new(device, on, &of("attn.wo_a"), &join, GROUP)?,"#
-    r#"out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, JOINED, own)?,"#
-    r#"shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, INNER)?,"#
+    r#"out: Packed::of_columns(device, on, &of("attn.wo_b"), &attention.out, shard.out_columns, own)?,"#
+    r#"shared: Packed::new(device, on, &of("ffn.shared_experts.w2"), &layer.forward.shared.w2, inner)?,"#
     "check!(packs.up.most + 8 <= TIDE_ROOMS[3],"
     "check!(packs.join.most + 8 <= CODES_ROOMS[2],"
     "let scales = rows.start / SCALED * columns / SCALED..rows.end / SCALED * columns / SCALED;"
     "let weight = of.weight.part(of.weight.name(), rows.start * columns..rows.end * columns)?;");
 
 const JOINED: usize = 8192;
-const OWN_HEADS: usize = 8192;
-const OWN_JOINED: usize = 2048;
-const GROUP: usize = OWN_HEADS / 2;
+const GROUP: usize = HEADS / 8 * HEAD_WIDTH;
+const _: () = assert!(QUERY == 1280 && GROUP == 4096 && JOINED / 8 == 1024 && INNER == 576);
 
 /// The most words of extra exponents that eight rows may have: the largest place for them, without the eight words that
 /// the kernels leave free. Only this matrix has a limit. The other places are large enough for any matrix, since a word
@@ -140,6 +167,10 @@ impl Judge<'_> {
         &mut self, name: String, matrix: &Fp8, columns: usize, own: Range<usize>, limit: Option<usize>,
     ) -> Result<()> {
         let device = self.device;
+        crate::check!(
+            columns != 0 && matrix.weight.len().is_multiple_of(columns) && !own.is_empty() && own.end <= columns,
+            "invalid column slice {own:?} of {columns} in {name}"
+        );
         let numbers = device.get_now(&matrix.weight, ..)?;
         let numbers: Vec<u8> = numbers.chunks(columns).flat_map(|row| &row[own.clone()]).copied().collect();
         let (after, most) = count(&numbers, own.len());
@@ -167,25 +198,62 @@ fn own_rows(of: &Fp8, rows: Range<usize>, columns: usize) -> Result<Fp8> {
     Ok(Fp8 { weight, scale: of.scale.part(of.scale.name(), scales)? })
 }
 
+/// A replicated tensor uses the global span. A rank-local tensor starts
+/// at zero, independently for each projection (see Shard and DraftShard).
+fn span(actual: usize, full: usize, global: &Range<usize>) -> Result<Range<usize>> {
+    if actual == full {
+        Ok(global.clone())
+    } else if actual == global.len() {
+        Ok(0..actual)
+    } else {
+        Err(Error(format!("matrix width {actual} does not match {full} or {}", global.len())))
+    }
+}
+
+fn parts(rank: usize, ranks: usize) -> Result<(Range<usize>, Range<usize>)> {
+    let heads = heads_for_world(rank, ranks).ok_or_else(|| Error::new("bad attention rank"))?;
+    let start = (0..rank).map(|r| heads_for_world(r, ranks).unwrap()).sum::<usize>();
+    let range = |width| start * width..(start + heads) * width;
+    Ok((range(HEAD_WIDTH), range(JOINED / HEADS)))
+}
+
 /// Packs all matrices that the mover packs, for the layers and for the drafter.
 pub fn judge(device: &Device, kernels: &Kernels, weights: &Weights) -> Result<Vec<Judged>> {
-    let (mut judge, rank) = (Judge { device, kernels, all: Vec::new() }, weights.rank);
-    let own = rank * OWN_JOINED..(rank + 1) * OWN_JOINED;
+    let mut judge = Judge { device, kernels, all: Vec::new() };
+    let (heads, part) = parts(weights.rank, weights.ranks)?;
+    let raw_only = weights.ranks == 2
+        && matches!(std::env::var("DS41_TP2_RAW_WOB").as_deref().map(str::trim), Ok("all" | "ALL"));
     for (at, layer) in weights.layers.iter().enumerate() {
         if let Some(chooser) = &layer.chooser {
             judge.add(format!("layers.{at}.attn.indexer.wq_b"), &chooser.queries, QUERY, 0..QUERY, None)?;
         }
-        judge.add(format!("layers.{at}.attn.wo_b"), &layer.attention.out, JOINED, own.clone(), None)?;
-        let shared = &layer.forward.shared.w2;
-        judge.add(format!("layers.{at}.ffn.shared_experts.w2"), shared, INNER, 0..INNER, None)?;
+        let out = &layer.attention.out;
+        let columns = out.weight.len() / HIDDEN;
+        let own = span(columns, JOINED, &part)?;
+        if !raw_only {
+            judge.add(format!("layers.{at}.attn.wo_b"), out, columns, own, None)?;
+        }
+        // TP1/2 always run PagedLoaded, which uses the shared FP8 matrix directly.
+        if weights.ranks > 2 {
+            let shared = &layer.forward.shared.w2;
+            judge.add(format!("layers.{at}.ffn.shared_experts.w2"), shared, INNER, 0..INNER, None)?;
+        }
     }
     for (at, layer) in weights.draft.layers.iter().enumerate() {
-        let up = own_rows(&layer.attention.up, rank * OWN_HEADS..(rank + 1) * OWN_HEADS, QUERY)?;
+        let attn = &layer.attention;
+        let rows = span(attn.up.weight.len() / QUERY, HEADS * HEAD_WIDTH, &heads)?;
+        let up = own_rows(&attn.up, rows, QUERY)?;
         judge.add(format!("mtp.{at}.attn.wq_b"), &up, QUERY, 0..QUERY, None)?;
-        let join = own_rows(&layer.attention.join, rank * OWN_JOINED..(rank + 1) * OWN_JOINED, GROUP)?;
+        let rows = span(attn.join.weight.len() / GROUP, JOINED, &part)?;
+        let join = own_rows(&attn.join, rows, GROUP)?;
         judge.add(format!("mtp.{at}.attn.wo_a"), &join, GROUP, 0..GROUP, Some(DRAFT_JOIN))?;
-        judge.add(format!("mtp.{at}.attn.wo_b"), &layer.attention.out, JOINED, own.clone(), None)?;
-        judge.add(format!("mtp.{at}.ffn.shared_experts.w2"), &layer.forward.shared.w2, INNER, 0..INNER, None)?;
+        let columns = attn.out.weight.len() / HIDDEN;
+        let own = span(columns, JOINED, &part)?;
+        judge.add(format!("mtp.{at}.attn.wo_b"), &attn.out, columns, own, None)?;
+        let shared = &layer.forward.shared.w2;
+        let inner = shared.weight.len() / HIDDEN;
+        crate::check!(Some(inner) == inner_for_world(weights.ranks), "bad draft shared width {inner}");
+        judge.add(format!("mtp.{at}.ffn.shared_experts.w2"), shared, inner, 0..inner, None)?;
     }
     Ok(judge.all)
 }
@@ -202,6 +270,37 @@ pub fn coded(weights: &Weights) -> [usize; 2] {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn shard_spans_match_replicated_and_local_attention() {
+        for (ranks, widths) in [(1, &[8192][..]), (2, &[4096, 4096]), (3, &[3072, 3072, 2048]), (4, &[2048; 4])] {
+            let mut cursor = 0;
+            for (rank, &width) in widths.iter().enumerate() {
+                let (heads, part) = parts(rank, ranks).unwrap();
+                assert_eq!(part, cursor..cursor + width);
+                assert_eq!(heads, cursor * 4..(cursor + width) * 4);
+                assert_eq!(span(JOINED, JOINED, &part).unwrap(), part);
+                assert_eq!(span(width, JOINED, &part).unwrap(), 0..width);
+                assert_eq!(span(4 * width, HEADS * HEAD_WIDTH, &heads).unwrap(), 0..4 * width);
+                assert!(span(width - 1, JOINED, &part).is_err());
+                cursor += width;
+            }
+            assert_eq!(cursor, JOINED);
+            assert!(parts(ranks, ranks).is_err());
+        }
+    }
+
+    #[test]
+    fn launch_widths_match_kernel_sources() {
+        let norms = include_str!("../../kernels/attention/src/norms.rs");
+        assert!(norms.contains(&format!("const RANK: usize = {QUERY};")));
+        assert!(norms.contains(&format!("const HIDDEN: usize = {HIDDEN};")));
+        assert!(norms.contains(&format!("const DIM: usize = {HEAD_WIDTH};")));
+        let draft = include_str!("../../kernels/draft_body/src/attention.rs");
+        assert!(draft.contains(&format!("const HEAD: usize = {HEAD_WIDTH};")));
+        let packed = include_str!("../../kernels/moe/src/packed.rs");
+        assert!(packed.contains(&format!("apart!(apart_576, {INNER} inputs, ODD);")));
+    }
 
     /// `judge` has a line for each place where the mover packs a matrix.
     #[test]

@@ -36,3 +36,88 @@ pub const ENGRAM_LAYERS: [usize; 2] = [1, 14];
 pub const fn halves(layer: usize) -> bool {
     2 <= layer && layer < 20
 }
+
+/// MoE expert inner width per rank for `world_size in 1..=4` (`ds41_tp_layout.hpp`).
+pub const fn inner_for_world(world_size: usize) -> Option<usize> {
+    match world_size {
+        1 => Some(2304),
+        2 => Some(1152),
+        3 => Some(768),
+        4 => Some(576),
+        _ => None,
+    }
+}
+
+/// Attention heads owned by `rank` for `world_size in 1..=4` (`64`; `32`; `24,24,16`; `16`).
+pub const fn heads_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    let groups = 8;
+    let base = groups / world_size;
+    let spare = groups % world_size;
+    let owned_groups = base + if rank < spare { 1 } else { 0 };
+    Some(owned_groups * (HEADS / groups))
+}
+
+/// Vocabulary rows owned by `rank` for `world_size in 1..=4`, aligned to `SCALED = 32` (`ds41_tp_layout.hpp`).
+pub const fn head_rows_for_world(rank: usize, world_size: usize) -> Option<usize> {
+    if world_size == 0 || world_size > RANKS || rank >= world_size {
+        return None;
+    }
+    let blocks = VOCABULARY / SCALED;
+    let base = blocks / world_size;
+    let spare = blocks % world_size;
+    let owned_blocks = base + if rank < spare { 1 } else { 0 };
+    Some(owned_blocks * SCALED)
+}
+
+/// Whether `world_size` uses NVMe expert offload (`TP1` and `TP2`).
+pub const fn uses_nvme_offload(world_size: usize) -> bool {
+    world_size == 1 || world_size == 2
+}
+
+/// Minimum resident experts per layer guaranteed by the residency budget solver (`ds41_nvme_offload_spec.hpp`).
+pub const fn min_layer_cap_for_world(world_size: usize) -> Option<u32> {
+    match world_size {
+        1 => Some(72),
+        2 => Some(192),
+        3 | 4 => Some(EXPERTS as u32),
+        _ => None,
+    }
+}
+
+/// Rows read by queries_few. A packed rank-local WqB already starts at
+/// its first owned head. Only full matrices need a global head offset.
+pub(crate) fn wqb_rows(rank: usize, world: usize, bytes: usize) -> std::ops::Range<usize> {
+    let Some(heads) = heads_for_world(rank, world) else { return 0..0 };
+    let own = heads * HEAD_WIDTH;
+    if bytes == own * QUERY {
+        return 0..own;
+    }
+    if bytes != HEADS * HEAD_WIDTH * QUERY {
+        return 0..0;
+    }
+    let first = (0..rank).filter_map(|r| heads_for_world(r, world)).sum::<usize>() * HEAD_WIDTH;
+    first..first + own
+}
+
+#[cfg(test)]
+mod wqb_tests {
+    use super::*;
+
+    #[test]
+    fn wait_and_seam_see_each_local_head_once() {
+        for (world, sizes) in [(1, &[64][..]), (2, &[32, 32]), (3, &[24, 24, 16]), (4, &[16; 4])] {
+            let mut next = 0;
+            for (rank, &heads) in sizes.iter().enumerate() {
+                let own = heads * HEAD_WIDTH;
+                assert_eq!(wqb_rows(rank, world, own * QUERY), 0..own);
+                assert_eq!(wqb_rows(rank, world, HEADS * HEAD_WIDTH * QUERY), next..next + own);
+                assert!(wqb_rows(rank, world, own * QUERY - 1).is_empty());
+                next += own;
+            }
+            assert_eq!(next, HEADS * HEAD_WIDTH);
+        }
+    }
+}

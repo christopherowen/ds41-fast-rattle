@@ -20,6 +20,7 @@ pub mod coded;
 pub mod decode;
 pub mod engine;
 pub mod experts;
+pub mod forecast;
 pub mod linear;
 pub mod mapped;
 pub mod packed;
@@ -30,6 +31,7 @@ pub mod prefill;
 pub mod ring;
 pub mod router;
 pub mod shared;
+pub mod strips;
 #[allow(dead_code, unused_imports, unused_macros)]
 #[path = "../../ring/src/span.rs"]
 pub mod span;
@@ -37,8 +39,11 @@ pub mod tools;
 pub mod wire;
 
 ds41_common::programs! {
+    publish_forecast = forecast::publish_forecast,
     score_and_gate = beside::score_and_gate,
     score_and_gate_early = beside::score_and_gate_early,
+    score_and_gate_1152 = beside::score_and_gate_1152,
+    score_and_gate_1152_early = beside::score_and_gate_1152_early,
     beside = beside::beside,
     tables = beside::tables,
     first_8 = burst::first_8,
@@ -48,6 +53,14 @@ ds41_common::programs! {
     first_32 = burst::first_32,
     first_16_short = burst::first_16_short,
     first_16_short_early = burst::first_16_short_early,
+    split_experts_1152_early = strips::split_experts_1152_early,
+    split_experts_1152_staged = strips::split_experts_1152_staged,
+    split_experts_1152_unrolled = strips::split_experts_1152_unrolled,
+    split_experts_1152_reuse = strips::split_experts_1152_reuse,
+    split_experts_1152_stride = strips::split_experts_1152_stride,
+    split_experts_1152_precleared = strips::split_experts_1152_precleared,
+    split_experts_1152_group4 = strips::split_experts_1152_group4,
+    split_experts_1152_group4_precleared = strips::split_experts_1152_group4_precleared,
     burst = burst::burst,
     last_8 = burst::last_8,
     last_8_early = burst::last_8_early,
@@ -123,9 +136,14 @@ ds41_common::programs! {
     decode_64x32_two = coded::decode_64x32_two,
     decode_96x32_two = coded::decode_96x32_two,
     up_tiles_16 = decode::up_tiles_16,
+    up_tiles_16_masked = decode::up_tiles_16_masked,
     up_tiles_32 = decode::up_tiles_32,
     down_tiles_16 = decode::down_tiles_16,
     down_tiles_32 = decode::down_tiles_32,
+    down_tiles_16_1152 = decode::down_tiles_16_1152,
+    down_tiles_16_1152_masked = decode::down_tiles_16_1152_masked,
+    down_tiles_16_chunked = decode::down_tiles_16_chunked,
+    down_tiles_32_chunked = decode::down_tiles_32_chunked,
     down_some = decode::down_some,
     rows_alone = decode::rows_alone,
     up_steps_16 = decode::up_steps_16,
@@ -275,6 +293,9 @@ ds41_common::programs! {
     route_6_rows = router::route_6_rows,
     route_8_rows = router::route_8_rows,
     route_to_8_rows = router::route_to_8_rows,
+    doorbell_wait_cold = router::doorbell_wait_cold,
+    doorbell_ring_cold = router::doorbell_ring_cold,
+    doorbell_wait_done = router::doorbell_wait_done,
     gate_16_rows = shared::gate_16_rows,
     gate_32_rows = shared::gate_32_rows,
     shared = shared::shared,

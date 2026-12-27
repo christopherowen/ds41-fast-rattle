@@ -67,6 +67,12 @@ impl Shape {
         if self.drafts == 1 { (self.depth - 1).min(2) } else { 0 }
     }
 
+    /// Same as `after`, returning `0` in linear-only mode (`allow_twins == false`) so single-stream
+    /// linear drafting skips unused twin Markov scans (`best2_int8`) and halved `gather_small` payloads.
+    pub fn after_for(self, allow_twins: bool) -> usize {
+        if allow_twins { self.after() } else { 0 }
+    }
+
     /// Whether the CPU can read each token as soon as it is there. `stream_mb_publish`.
     pub fn is_mailed(self) -> bool {
         self.drafts <= MAILED
@@ -139,6 +145,16 @@ impl Batch {
             to.store(word, Ordering::Relaxed);
         }
         self.mail[STEPS].store(0, Ordering::Release);
+        Ok(())
+    }
+
+    /// Mirror tokens_once exactly, including the one shared noise token.
+    pub(super) fn embedding_ids(&self, ids: &mut [u32]) -> Result<()> {
+        let here = self.here.values(..)?;
+        check!(ids.len() <= here[0].tokens_once.len(), "missing draft embedding IDs");
+        for (out, &token) in ids.iter_mut().zip(&here[0].tokens_once) {
+            *out = token as u32;
+        }
         Ok(())
     }
 

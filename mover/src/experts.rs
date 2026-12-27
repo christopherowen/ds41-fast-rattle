@@ -23,6 +23,14 @@ impl ExpertPool {
         Ok(Self { file, cache: Cache::new(capacity)? })
     }
 
+    pub(crate) fn boot_experts(&self, layer: usize, cap: u32) -> Result<Vec<u32>> {
+        self.file.boot_experts(layer, cap)
+    }
+
+    pub(crate) fn ranked_boot(&self) -> bool {
+        self.file.ranked_boot()
+    }
+
     #[cfg(all(test, feature = "parallel-expert-reads"))]
     pub(crate) fn file_for_test(&self) -> &ExpertFile {
         &self.file
@@ -34,6 +42,42 @@ impl ExpertPool {
 
     pub fn is_empty(&self) -> bool {
         self.cache.resident.is_empty()
+    }
+
+    /// Reads one `(layer, expert)` directly from disk without inserting into the host LRU cache.
+    /// Used during boot materialization of GPU-resident slabs so unified-memory GB10 does not keep
+    /// a duplicate 3.2 GiB copy of already-GPU-resident experts in host RAM.
+    pub fn read_uncached(&mut self, layer: usize, expert: usize) -> Result<[Vec<u8>; 3]> {
+        check!(layer < LAYERS && expert < EXPERTS, "out-of-range uncached expert ({layer}, {expert})");
+        self.file.read(layer, expert)
+    }
+
+    /// Reads multiple experts directly from disk in parallel (without inserting into host LRU RAM)
+    /// so cold-miss NVMe `O_DIRECT` reads overlap cleanly and boot slab streaming runs at peak NVMe IOPS.
+    pub fn read_uncached_many(&mut self, layer: usize, experts: &[u32]) -> Result<Vec<[Vec<u8>; 3]>> {
+        check!(layer < LAYERS, "out-of-range uncached layer {layer}");
+        for &eid in experts {
+            check!((eid as usize) < EXPERTS, "out-of-range uncached expert ({layer}, {eid})");
+        }
+        self.file.read_many(layer, experts)
+    }
+
+    /// Zero-allocation parallel `O_DIRECT` read directly into 3 pre-allocated `64 KiB`-aligned
+    /// plane buffers (`planes[p][idx * w_bytes..]`) using persistent per-worker `scratch` buffers.
+    /// Used by boot materialization (`new_paged_resident`) to hit full ~6.4 GB/s NVMe bandwidth.
+    pub fn read_uncached_many_into_planes(
+        &mut self,
+        layer: usize,
+        experts: &[u32],
+        planes: &mut [&mut [u8]; 3],
+        scratch: &mut [Vec<u8>],
+        direct_dst: bool,
+    ) -> Result<()> {
+        check!(layer < LAYERS, "out-of-range uncached layer {layer}");
+        for &eid in experts {
+            check!((eid as usize) < EXPERTS, "out-of-range uncached expert ({layer}, {eid})");
+        }
+        self.file.read_many_into_planes(layer, experts, planes, scratch, direct_dst)
     }
 
     /// W1, W3 and W2 for each route, in route order. Repeated routes share the same bytes.

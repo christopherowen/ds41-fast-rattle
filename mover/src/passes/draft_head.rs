@@ -16,7 +16,8 @@ use ds41_draft_body::setup::Draft5;
 const TILE: usize = 512;
 const LANE: usize = 16;
 
-pub struct DraftHead {
+/// Standalone packed draft head (`Draft5` coarse + `SevenBits` packed int8).
+pub struct PackedDraftHead {
     /// What a code of eight bits is worth, for each token.
     pub scales: Fixed<f32>,
     /// `Draft5` for each tile.
@@ -28,20 +29,97 @@ pub struct DraftHead {
     pub patches: Fixed<u16>,
 }
 
+/// Drafter LM head backing:
+/// - `SharedG16`: zero-allocation shared path (`DS41_DSPARK_HEAD_G16=1` + `DS41_DSPARK_HEAD_BF16_REFINE=1`,
+///   default ON for TP1/TP2), reusing `weights.packed_head.coarse` + `weights.head` BF16 directly
+///   (saving ~502 MiB/rank on TP2 and ~1004 MiB on TP1, plus faster Tensor Core coarse scan + 128-token refine).
+/// - `Packed`: legacy standalone `Draft5` + `SevenBits` backing (default on TP4 / `DS41_DSPARK_HEAD_G16=0`).
+pub enum DraftHead {
+    SharedG16(SharedG16Policy),
+    Packed(PackedDraftHead),
+}
+
+/// Shared G16 draft head policy (`DS41_DSPARK_HEAD_G16` + `DS41_DSPARK_HEAD_BF16_REFINE`).
+/// Reuses the target LM head's coarse 4-bit plane on TP1/TP2 (saving 562 MiB on TP1, 281 MiB/rank on TP2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedG16Policy {
+    pub enabled: bool,
+    pub refine_from_bf16: bool,
+    /// Reconstruct the proposal head's INT8 rows from BF16 only for shortlisted IDs.
+    pub requantize_int8: bool,
+    pub max_rows: usize,
+    pub vocab_local: usize,
+}
+
+impl SharedG16Policy {
+    pub const MAX_ROWS: usize = 56;
+
+    pub const fn for_world(world_size: usize, vocab_local: usize, save_draft_logits: bool) -> Self {
+        let valid_shard = matches!(vocab_local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320);
+        let default_on = matches!(world_size, 1 | 2);
+        let enabled = default_on && valid_shard && !save_draft_logits;
+        Self { enabled, refine_from_bf16: enabled, requantize_int8: false, max_rows: Self::MAX_ROWS, vocab_local }
+    }
+
+    pub const fn can_launch(&self, rows: usize) -> bool {
+        self.enabled && rows >= 1 && rows <= self.max_rows
+    }
+
+    pub const fn refine_cap(rows: usize) -> usize {
+        if rows <= 8 {
+            128
+        } else if rows <= 16 {
+            96
+        } else {
+            64
+        }
+    }
+}
+
 impl DraftHead {
     pub fn new(device: &Device, kernels: &Kernels, head: &Fixed<u16>) -> Result<Self> {
-        let mut codes = device.unwritten::<i8>("head.int8", HEAD_ROWS * HIDDEN)?;
-        let mut scales = device.unwritten("head.int8_scale", HEAD_ROWS)?;
+        Self::with_rows(device, kernels, head, HEAD_ROWS)
+    }
+
+    /// Builds the optimal drafter head for `world_size`:
+    /// - On TP1/TP2 with `DS41_DSPARK_HEAD_G16 != 0`: returns zero-allocation `DraftHead::SharedG16`
+    ///   reusing `weights.packed_head.coarse` + `weights.head` BF16 (~502 MiB/rank saved on TP2).
+    /// - Otherwise: builds standalone `DraftHead::Packed` (`Draft5` + `SevenBits`).
+    pub fn for_world(
+        device: &Device, kernels: &Kernels, head: &Fixed<u16>, local: usize, world_size: usize,
+    ) -> Result<Self> {
+        let env_off = matches!(
+            std::env::var("DS41_DSPARK_HEAD_G16").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "FALSE" | "no" | "NO")
+        );
+        let mut policy = SharedG16Policy::for_world(world_size, local, false);
+        if !env_off && policy.enabled {
+            crate::check!(head.len() == local * HIDDEN, "wrong physical draft head width {local}");
+            policy.requantize_int8 = world_size == 2 && std::env::var("DS41_TP2_DSPARK_G16_INT8").as_deref() == Ok("1");
+            return Ok(Self::SharedG16(policy));
+        }
+        Self::with_rows(device, kernels, head, local)
+    }
+
+    /// Build the standalone packed drafter head for any TP1–TP4 local vocabulary shard
+    /// (`129_280`, `64_640`, `43_104`, `43_072`, `32_320`).
+    pub fn with_rows(device: &Device, kernels: &Kernels, head: &Fixed<u16>, local: usize) -> Result<Self> {
+        crate::check!(
+            matches!(local, 129_280 | 64_640 | 43_104 | 43_072 | 32_320) && head.len() == local * HIDDEN,
+            "wrong physical draft head width {local}"
+        );
+        let mut codes = device.unwritten::<i8>("head.int8", local * HIDDEN)?;
+        let mut scales = device.unwritten("head.int8_scale", local)?;
         // Nobody reads these two: they bound a score by the codes, and drafts need no bounds.
-        let mut norms = device.unwritten("head.int8_norm", HEAD_ROWS)?;
-        let mut bounds = device.unwritten("head.int8_bound", HEAD_ROWS)?;
-        let mut coarse = device.unwritten("head.draft", HEAD_ROWS * HIDDEN / TILE * size_of::<Draft5>() / 8)?;
+        let mut norms = device.unwritten("head.int8_norm", local)?;
+        let mut bounds = device.unwritten("head.int8_bound", local)?;
+        let mut coarse = device.unwritten("head.draft", local * HIDDEN / TILE * size_of::<Draft5>() / 8)?;
         let stream = device.default_stream();
 
         let program = &kernels.head.pack_int8;
         program.pack_int8(
             &stream,
-            &*kernels.one(HEAD_ROWS, 256, |shape| program.prepare_pack_int8(shape))?,
+            &*kernels.one(local, 256, |shape| program.prepare_pack_int8(shape))?,
             &*stream.read(head, ..)?,
             &mut *stream.write(&mut codes, ..)?,
             &mut *stream.write(&mut scales, ..)?,
@@ -52,22 +130,57 @@ impl DraftHead {
         let program = &kernels.draft_body.setup;
         program.pack_draft(
             &stream,
-            &*kernels.one((HEAD_ROWS * HIDDEN / LANE).div_ceil(128), 128, |shape| program.prepare_pack_draft(shape))?,
+            &*kernels.one((local * HIDDEN / LANE).div_ceil(128), 128, |shape| program.prepare_pack_draft(shape))?,
             &*stream.read(&codes, ..)?.of()?,
             &*stream.write(&mut coarse, ..)?.shared::<Draft5>()?,
         )?;
-        let packed = SevenBits::of(&device.get_now(&codes, ..)?);
-        let it = Self {
+        let packed = {
+            let host_codes = device.get_now(&codes, ..)?;
+            // Wait for `pack_draft` to finish reading `codes` before freeing temp GPU buffers (~331 MiB peak saving on TP2).
+            device.settle()?;
+            drop((codes, norms, bounds));
+            SevenBits::of(&host_codes)
+        };
+        let it = Self::Packed(PackedDraftHead {
             tiles: device.fixed("head.seven_tiles", &packed.tiles)?,
             low: device.fixed("head.seven_low", &packed.low)?,
             seventh: device.fixed("head.seven_seventh", &packed.seventh)?,
             patches: device.fixed("head.seven_patches", &packed.patches)?,
             scales: scales.promise_fixed(),
             coarse: coarse.promise_fixed(),
-        };
-        // The codes go now, and other streams may read the rest.
+        });
+        // Other streams may now read the finished draft head buffers.
         device.settle()?;
         Ok(it)
+    }
+
+    /// Returns true if this draft head shares the target's `packed_head.coarse` + BF16 `weights.head`.
+    pub fn is_shared_g16(&self) -> bool {
+        matches!(self, Self::SharedG16(_))
+    }
+
+    pub(crate) fn mode_name(&self) -> &'static str {
+        match self {
+            Self::SharedG16(p) if p.requantize_int8 => "shared_g16_int8_from_bf16",
+            Self::SharedG16(_) => "shared_g16_bf16",
+            Self::Packed(_) => "packed_draft5_7b",
+        }
+    }
+
+    /// Persistent extra device memory footprint (bytes) allocated exclusively by this `DraftHead`.
+    /// Returns `0` for `DraftHead::SharedG16` (~502 MiB/rank saved on TP2, ~1004 MiB on TP1).
+    pub fn memory_bytes(&self) -> usize {
+        match self {
+            Self::SharedG16(_) => 0,
+            Self::Packed(p) => {
+                p.scales.len() * size_of::<f32>()
+                    + p.coarse.len() * size_of::<u64>()
+                    + p.tiles.len() * size_of::<[u32; 2]>()
+                    + p.low.len() * size_of::<u32>()
+                    + p.seventh.len() * size_of::<u16>()
+                    + p.patches.len() * size_of::<u16>()
+            }
+        }
     }
 }
 
@@ -165,5 +278,21 @@ mod tests {
             let bytes = lane(&packed, at / 32, at % 32).into_iter().flat_map(u32::to_le_bytes);
             assert_eq!(bytes.map(|byte| byte as i8).collect::<Vec<_>>(), codes, "lane {at}");
         }
+    }
+
+    #[test]
+    fn shared_g16_policy_gates_tp1_tp2_and_save_logits() {
+        let tp1 = SharedG16Policy::for_world(1, 129_280, false);
+        let tp2 = SharedG16Policy::for_world(2, 64_640, false);
+        let tp2_logits = SharedG16Policy::for_world(2, 64_640, true);
+        let tp4 = SharedG16Policy::for_world(4, 32_320, false);
+        assert!(tp1.enabled && tp1.refine_from_bf16 && tp1.can_launch(8));
+        assert!(tp2.enabled && tp2.refine_from_bf16 && tp2.can_launch(56) && !tp2.can_launch(57));
+        assert!(!tp1.requantize_int8 && !tp2.requantize_int8);
+        assert!(!tp2_logits.enabled && !tp2_logits.can_launch(1));
+        assert!(!tp4.enabled);
+        assert_eq!(SharedG16Policy::refine_cap(8), 128);
+        assert_eq!(SharedG16Policy::refine_cap(16), 96);
+        assert_eq!(SharedG16Policy::refine_cap(32), 64);
     }
 }

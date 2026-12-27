@@ -1,0 +1,1096 @@
+-- Core equivalence & safety lemmas for unified TP1-TP4 execution:
+--   1. Non-linear arithmetic lemmas (`div-mul-le`, `mul-div-le`, `div-ge-one`, `mul-le-mono-right`,
+--      `mul-128-even`, `dynamic-k-cap-safe`, `next-chunk-progress`, `next-chunk-even`).
+--   2. `follows-take`: trimming drafts via DEAD_ROWS_TAU or DYNAMIC_K preserves target `Follows`.
+--   3. `walked-k0-exact`: speculative greedy walk equals K=0 sequential `run model history`.
+--   4. `walked-inputs-exact`: kept speculative rows match committed token inputs (zero leak).
+--   5. `verify-k0-equiv` & `verify-kept-exact`: end-to-end K=0 equivalence (including fault rollback -> []).
+--   6. `ced-dropped-unread`: every row dropped by CED_TAIL_ROWS is strictly outside downstream SWA cones.
+--   7. `chunk-pos-kv-engram-equiv`: chunked prefill preserves global position, 2:1/1:1 KV page, and
+--      Engram 4-gram window `[tok(p), tok(p-1), tok(p-2), tok(p-3)]` across chunk/prefix boundaries.
+--   8. `subpasses-cover`: sub-pass slicing covers [start, end) contiguously and disjointly.
+--   9. `dead-loop-bounds` & `dead-loop-keeps-min`: Q16 dead-row pruning bounds & minimum preservation.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Equivalence ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.tp_exec.specs use
+    CoversRange, DagBranch, Follows, FollowsAlt, FollowsDag, FollowsDagBranches, FollowsTree, KeptExact, Model,
+    VerifyWhole, accepted_count, batch_draft_depth, ced_dead, ced_tail, dag_match_branch, dag_walked, dead_loop, ends,
+    engram_four, faulted, kv_page, next_chunk, pld_copy_cap, run, shift_dag_branches, stop_reason, subpasses,
+    subpasses_go, tree_takes_alt, tree_walked, walked
+from Rattle.tp_exec.types use VerifyReason, VerifyStep, Fault
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use take
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ## 1. Non-linear arithmetic lemmas (explicitly factored out of `omega`)
+
+pub div-mul-le : (a b : ℕ) → 0 < b → (a / b) * b ≤ a
+div-mul-le a b pos = grind only pos
+
+pub mul-div-le : (a b : ℕ) → 0 < b → b * (a / b) ≤ a
+mul-div-le a b pos = grind only pos
+
+pub div-ge-one : (a b : ℕ) → 0 < b → b ≤ a → 1 ≤ a / b
+div-ge-one a b pos le = grind only (pos, le)
+
+pub mul-le-mono-right : (a b c : ℕ) → a ≤ b → a * c ≤ b * c
+mul-le-mono-right a b c le = grind only le
+
+pub mul-128-even : (q : ℕ) → (q * 128) % 2 ≡ 0
+mul-128-even q = omega only
+
+-- Single-pass capacity bound: when `0 < active_reqs` and `active_reqs * 6 <= min_layer_cap`,
+-- `active_reqs <= max_m = min_layer_cap / 6`, so `cap_k = max_m / active_reqs - 1` never underflows
+-- and `active_reqs * (min cap_k ceiling_k + 1) * 6 <= min_layer_cap`.
+pub dynamic-k-cap-safe : (active_reqs min_layer_cap ceiling_k : ℕ)
+    → 0 < active_reqs → active_reqs * 6 ≤ min_layer_cap
+    → (1 ≤ (min_layer_cap / 6) / active_reqs)
+      × (active_reqs * (min ((min_layer_cap / 6) / active_reqs - 1) ceiling_k + 1) * 6 ≤ min_layer_cap)
+dynamic-k-cap-safe active_reqs min_layer_cap ceiling_k pos le =
+    let max_m = min_layer_cap / 6 in
+    let active_le_max_m : active_reqs ≤ max_m = grind only le in
+    let ge_one : 1 ≤ max_m / active_reqs = div-ge-one max_m active_reqs pos active_le_max_m in
+    let step1 : active_reqs * (max_m / active_reqs) ≤ max_m = mul-div-le max_m active_reqs pos in
+    let step2 : max_m * 6 ≤ min_layer_cap = div-mul-le min_layer_cap 6 omega in
+    let chosen_le : min (max_m / active_reqs - 1) ceiling_k + 1 ≤ max_m / active_reqs = omega only ge_one in
+    let rows_le_max_m : active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1) ≤ max_m =
+      grind only (chosen_le, step1) in
+    let experts_le : active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1) * 6 ≤ max_m * 6 =
+      mul-le-mono-right (active_reqs * (min (max_m / active_reqs - 1) ceiling_k + 1)) max_m 6 rows_le_max_m in
+    (ge_one, omega only (experts_le, step2))
+
+-- `next_chunk` progress: always returns in `[1, min rem chunk]`.
+pub next-chunk-progress : (rem chunk even_rows : ℕ) → 0 < rem → 0 < chunk
+    → (0 < next_chunk rem chunk even_rows)
+      × (next_chunk rem chunk even_rows ≤ rem)
+      × (next_chunk rem chunk even_rows ≤ chunk)
+next-chunk-progress rem chunk even_rows pos_r pos_c =
+    elim (bool-dec (leb rem chunk)) [
+      | inl small ↦
+          let le_rc : rem ≤ chunk = grind only small in
+          rw small (omega only (pos_r, le_rc))
+      | inr big ↦
+          let gt : chunk < rem = grind only big in
+          let n = (rem - 1) / chunk + 1 in
+          let rest = rem - (n - 1) * chunk in
+          let per = rem / n in
+          let rounded = ((per + 127) / 128) * 128 in
+          let even = min rounded chunk in
+          let n_pos : 0 < n = omega in
+          let n_le_rem : n ≤ rem = grind only (pos_c, gt) in
+          let per_ge_one : 1 ≤ per = div-ge-one rem n n_pos n_le_rem in
+          let rounded_pos : 0 < rounded = omega only per_ge_one in
+          let even_pos : 0 < even = omega only (rounded_pos, pos_c) in
+          let even_le_c : even ≤ chunk = omega in
+          rw big (elim (bool-dec (eqb even_rows 0 || leb even_rows rest || ltb rest 1025 || ltb even even_rows)) [
+            | inl use_c ↦ rw use_c (omega only (pos_c, gt))
+            | inr use_e ↦ rw use_e (omega only (even_pos, even_le_c, gt))
+          ])
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+-- `next_chunk` parity: every non-final chunk (`chunk < rem`) is even when `chunk` is even,
+-- keeping 2:1 compressed KV pairs intact.
+pub next-chunk-even : (rem chunk even_rows : ℕ) → 0 < rem → 0 < chunk → chunk < rem → chunk % 2 ≡ 0
+    → next_chunk rem chunk even_rows % 2 ≡ 0
+next-chunk-even rem chunk even_rows pos_r pos_c gt even_c =
+    let not_small : leb rem chunk ≡ false = grind only gt in
+    let n = (rem - 1) / chunk + 1 in
+    let rest = rem - (n - 1) * chunk in
+    let per = rem / n in
+    let rounded = ((per + 127) / 128) * 128 in
+    let even = min rounded chunk in
+    let rounded_even : rounded % 2 ≡ 0 = mul-128-even ((per + 127) / 128) in
+    let even_is_even : even % 2 ≡ 0 = omega only (rounded_even, even_c) in
+    rw not_small (elim (bool-dec (eqb even_rows 0 || leb even_rows rest || ltb rest 1025 || ltb even even_rows)) [
+      | inl use_c ↦ rw use_c even_c
+      | inr use_e ↦ rw use_e even_is_even
+    ])
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+-- ## 2. Prefix trimming & K=0 greedy losslessness
+
+pub follows-take : (model : Model) (history drafts : List ℕ) (given : List (Option ℕ)) (n : ℕ)
+    → Follows model history drafts given
+    → Follows model history (take n drafts) given
+follows-take _ _ _ [] _ _ = tt
+follows-take _ _ _ (None ∷ _) _ _ = tt
+follows-take _ _ [] (Some _ ∷ _) zero follow = follow
+follows-take _ _ [] (Some _ ∷ _) (suc _) follow = follow
+follows-take model history (draft ∷ drafts) (Some tok ∷ given) zero follow =
+    go (ltb tok 129280) follow
+  where
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → cond b (tok ≡ model history) ⊤
+    go true (is_tok, _) = is_tok
+    go false _ = tt
+follows-take model history (draft ∷ drafts) (Some tok ∷ given) (suc n) follow =
+    go (ltb tok 129280) follow (follows-take model (history ++ [ draft ]) drafts given n)
+  where
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → (Follows model (history ++ [ draft ]) drafts given → Follows model (history ++ [ draft ]) (take n drafts) given)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) (take n drafts) given) ⊤
+    go true (is_tok, rest) ih = (is_tok, ih rest)
+    go false _ _ = tt
+
+goes-on : (eos : Option ℕ) (draft tok : ℕ)
+    → ((ends eos tok || not (eqb draft tok)) ≡ true)
+      ⊎ (((ends eos tok || not (eqb draft tok)) ≡ false) × (draft ≡ tok))
+goes-on eos draft tok = grind
+
+pub walked-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (drafts : List ℕ) (given : List (Option ℕ))
+    → Follows model history drafts given
+    → walked eos left drafts given ≡ run model history (length (walked eos left drafts given))
+walked-k0-exact _ _ _ zero _ _ _ = refl
+walked-k0-exact _ _ _ (suc _) _ [] _ = refl
+walked-k0-exact _ _ _ (suc _) _ (None ∷ _) _ = refl
+walked-k0-exact model history _ (suc _) [] (Some tok ∷ _) follow =
+    go (ltb tok 129280) follow
+  where
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
+walked-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given) follow =
+    go (ltb tok 129280) follow (walked-k0-exact model (history ++ [ draft ]) eos left drafts given)
+  where
+    step : (c : Bool) → (ends eos tok || not (eqb draft tok)) ≡ c
+        → (tok ≡ model history)
+        → (walked eos left drafts given ≡ run model (history ++ [ draft ]) (length (walked eos left drafts given)))
+        → (tok ∷ cond c [] (walked eos left drafts given))
+          ≡ run model history (length (tok ∷ cond c [] (walked eos left drafts given)))
+    step true _ is_tok _ = ap (λ one. [ one ]) is_tok
+    step false goes is_tok next =
+        let same : draft ≡ tok = grind only goes in
+        ap (λ one. one ∷ walked eos left drafts given) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left drafts given
+                        ≡ run model (history ++ [ one ]) (length (walked eos left drafts given)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given) ⊤
+        → (Follows model (history ++ [ draft ]) drafts given
+            → walked eos left drafts given ≡ run model (history ++ [ draft ]) (length (walked eos left drafts given)))
+        → cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (walked eos left drafts given)) []))
+    go false _ _ = refl
+    go true (is_tok, rest_follow) ih =
+        step (ends eos tok || not (eqb draft tok)) refl is_tok (ih rest_follow)
+
+pub walked-inputs-exact : (before : ℕ) (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → take (length (walked eos left drafts given)) (before ∷ drafts)
+      ≡ take (length (walked eos left drafts given)) (before ∷ walked eos left drafts given)
+walked-inputs-exact _ _ zero _ _ = refl
+walked-inputs-exact _ _ (suc _) _ [] = refl
+walked-inputs-exact _ _ (suc _) _ (None ∷ _) = refl
+walked-inputs-exact _ _ (suc _) [] (Some tok ∷ _) =
+    elim (ltb-dec tok 129280) [
+      | inl ok ↦ rw ok refl
+      | inr bad ↦ rw bad refl
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+walked-inputs-exact before eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    elim (ltb-dec tok 129280) [
+      | inr bad ↦ rw bad refl
+      | inl ok ↦
+          rw ok (elim (goes-on eos draft tok) [
+            | inl stops ↦ rw stops refl
+            | inr (goes, same) ↦
+                rw goes (ap (λ rest. before ∷ rest)
+                  (walked-inputs-exact draft eos left drafts given
+                    ∙ ap (λ one. take (length (walked eos left drafts given)) (one ∷ walked eos left drafts given)) same))
+          ])
+    ]
+  where
+    ltb-dec : (a b : ℕ) → (ltb a b ≡ true) ⊎ (ltb a b ≡ false)
+    ltb-dec a b = grind
+
+pub verify-k0-equiv : {drafts : List ℕ} {given : List (Option ℕ)} {last_live left : ℕ} {eos : Option ℕ} {it : VerifyStep}
+    → VerifyWhole drafts given last_live eos left it
+    → (model : Model) (history : List ℕ) → Follows model history drafts given
+    → it.tokens ≡ run model history (length it.tokens)
+verify-k0-equiv {drafts} {given} {last_live} {left} {eos} {it} whole model history follow =
+    go (faulted eos left (take last_live drafts) given) whole
+  where
+    live : List ℕ
+    live = take last_live drafts
+    toks : List ℕ
+    toks = walked eos left live given
+    acc : ℕ
+    acc = accepted_count eos left live given
+
+    go : (bad : Bool)
+        → cond bad
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+                × (it.reason ≡ stop_reason false eos left toks))
+        → it.tokens ≡ run model history (length it.tokens)
+    go true (empty, _, _, _) = rw empty refl
+    go false (toks_eq, _, _, _) =
+        rw toks_eq (walked-k0-exact model history eos left live given
+          (follows-take model history drafts given last_live follow))
+
+pub verify-kept-exact : {drafts : List ℕ} {given : List (Option ℕ)} {last_live left : ℕ} {eos : Option ℕ} {it : VerifyStep}
+    → last_live ≤ length drafts
+    → VerifyWhole drafts given last_live eos left it
+    → (before : ℕ) → KeptExact before drafts it
+verify-kept-exact {drafts} {given} {last_live} {left} {eos} {it} _ whole before =
+    go (faulted eos left live given) whole
+  where
+    live : List ℕ
+    live = take last_live drafts
+    toks : List ℕ
+    toks = walked eos left live given
+    acc : ℕ
+    acc = accepted_count eos left live given
+
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+    walked-len-bound : (e : Option ℕ) (l : ℕ) (ds : List ℕ) (gs : List (Option ℕ))
+        → length (walked e l ds gs) ≤ suc (length ds)
+    walked-len-bound _ zero _ _ = omega
+    walked-len-bound _ (suc _) _ [] = omega
+    walked-len-bound _ (suc _) _ (None ∷ _) = omega
+    walked-len-bound _ (suc _) [] (Some tok ∷ _) = grind
+    walked-len-bound e (suc l) (d ∷ ds) (Some tok ∷ gs) =
+        elim (bool-dec (ltb tok 129280)) [
+          | inr bad ↦ rw bad omega
+          | inl ok ↦
+              rw ok (elim (bool-dec (ends e tok || not (eqb d tok))) [
+                | inl stops ↦ rw stops omega
+                | inr goes ↦
+                    let ih = walked-len-bound e l ds gs in
+                    rw goes (omega only ih)
+              ])
+        ]
+
+    length-take-le : (n : ℕ) (xs : List ℕ) → length (take n xs) ≤ n
+    length-take-le zero _ = omega
+    length-take-le (suc _) [] = omega
+    length-take-le (suc n) (_ ∷ xs) = omega only (length-take-le n xs)
+
+    take-take : (xs : List ℕ) (m n : ℕ) → m ≤ n → take m (take n xs) ≡ take m xs
+    take-take _ zero _ _ = refl
+    take-take [] (suc _) zero _ = refl
+    take-take [] (suc _) (suc _) _ = refl
+    take-take (_ ∷ _) (suc _) zero le = absurd (omega only le)
+    take-take (x ∷ xs) (suc m) (suc n) le = ap (λ rest. x ∷ rest) (take-take xs m n (omega only le))
+
+    take-before-take : (b : ℕ) (ds : List ℕ) (n k : ℕ) → k ≤ suc n
+        → take k (b ∷ take n ds) ≡ take k (b ∷ ds)
+    take-before-take _ _ _ zero _ = refl
+    take-before-take b ds n (suc k) le = ap (λ rest. b ∷ rest) (take-take ds k n (omega only le))
+
+    go : (bad : Bool)
+        → cond bad
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ toks) × (it.kept_rows ≡ length toks) × (it.accepted_drafts ≡ acc)
+                × (it.reason ≡ stop_reason false eos left toks))
+        → KeptExact before drafts it
+    go true (empty, zero_kept, _, _) =
+        (zero_kept ∙ sym (ap length empty), rw zero_kept refl)
+    go false (toks_eq, kept_eq, _, _) =
+        let raw_len : length toks ≤ suc (length live) = walked-len-bound eos left live given in
+        let live_bound : length live ≤ last_live = length-take-le last_live drafts in
+        let take_len : length toks ≤ suc last_live = omega only (raw_len, live_bound) in
+        let pref_eq : take (length toks) (before ∷ live) ≡ take (length toks) (before ∷ drafts) =
+          take-before-take before drafts last_live (length toks) take_len in
+        (kept_eq ∙ sym (ap length toks_eq),
+          rw kept_eq (rw toks_eq (sym pref_eq ∙ walked-inputs-exact before eos left live given)))
+
+-- ## 3. CED_TAIL_ROWS safety & chunked/prefix KV + Engram equivalence
+
+pub ced-dropped-unread : (total rows layer r : ℕ)
+    → 20 ≤ layer → layer < 40 → rows ≤ total
+    → r < ced_dead rows (min rows (ced_tail (layer + 1)))
+    → (total - rows) + r + ced_tail (layer + 1) < total
+ced-dropped-unread total rows layer r ge20 lt40 le_tot lt_dead =
+    grind only (ge20, lt40, le_tot, lt_dead)
+
+-- Each leave_out advances the cursor by the newly discarded prefix.
+-- A batch with no prefix instead starts with io = 0. In either layout
+-- the first gathered key is at the chunk base plus the block offset.
+pub tp2-block-origin : (base old io start : ℕ)
+    → old ≤ io → io ≤ start
+    → base + old + (io - old) + (start - io) ≡ base + start
+tp2-block-origin base old io start h k = omega only (h, k)
+
+-- CED keeps the 127 predecessor keys of the first live query. A key in
+-- any retained query's 128-token window must address this gather and
+-- its absolute position must round-trip through the local key index.
+pub tp2-window-local : (base trim query key rows origin : ℕ)
+    → trim + 127 ≤ query → query < rows
+    → key ≤ query → query ≤ key + 127 → origin ≡ base + trim
+    → (origin ≤ base + key) ×
+      (((base + key) - origin < rows - trim) × (origin + ((base + key) - origin) ≡ base + key))
+tp2-window-local base trim query key rows origin hq hr hk hw ho =
+    (omega only (hq, hw, ho),
+      (omega only (hq, hr, hk, hw, ho), omega only (hq, hw, ho)))
+
+pub chunk-pos-kv-engram-equiv : (tokens : List ℕ) (chunk_start local_row global_pos : ℕ) (paired : Bool)
+    → chunk_start + local_row ≡ global_pos
+    → (kv_page (chunk_start + local_row) paired ≡ kv_page global_pos paired)
+      × (engram_four tokens (chunk_start + local_row) ≡ engram_four tokens global_pos)
+chunk-pos-kv-engram-equiv tokens _ _ _ paired eq =
+    (ap (λ p. kv_page p paired) eq, ap (engram_four tokens) eq)
+
+-- ## 4. Sub-pass coverage & dead-row loop bounds
+
+pub subpasses-go-cover : (fuel start end max_per : ℕ) → end - start ≤ fuel → start ≤ end → 0 < max_per
+    → CoversRange start end max_per (subpasses_go fuel start end max_per)
+subpasses-go-cover zero s e _ fits le_se _ = omega only (fits, le_se)
+subpasses-go-cover (suc fuel) s e m fits le_se pos_m =
+    elim (nat-lt-dec s e) [
+      | inr done_le ↦
+          let done : (leb e s || eqb m 0) ≡ true = grind only done_le in
+          rw done (omega only (done_le, le_se))
+      | inl lt_se ↦
+          let not_done : (leb e s || eqb m 0) ≡ false = grind only (lt_se, pos_m) in
+          let step = min (e - s) m in
+          rw not_done (refl, omega only (lt_se, pos_m), omega only (lt_se, pos_m), omega only (lt_se, pos_m),
+            subpasses-go-cover fuel (s + step) e m (omega only (fits, lt_se, pos_m))
+              (omega only (lt_se, pos_m)) pos_m)
+    ]
+  where
+    nat-lt-dec : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    nat-lt-dec a b = grind
+
+pub subpasses-cover : (start end max_per : ℕ) → start ≤ end → 0 < max_per
+    → CoversRange start end max_per (subpasses start end max_per)
+subpasses-cover start end max_per le pos = subpasses-go-cover (end - start) start end max_per omega le pos
+
+pub dead-loop-bounds : (confs : List ℕ) (tau min_keep r surv last_live : ℕ)
+    → last_live < r
+    → (dead_loop confs tau min_keep r surv last_live < r + length confs)
+      × (last_live ≤ dead_loop confs tau min_keep r surv last_live)
+dead-loop-bounds [] _ _ r _ last_live lt = (omega only lt, omega)
+dead-loop-bounds (p ∷ rest) tau min_keep r surv last_live lt =
+    let next_surv = (surv * p) / 65536 in
+    elim (bool-dec (leb r min_keep || leb tau next_surv)) [
+      | inl keep ↦
+          let (hi, lo) = dead-loop-bounds rest tau min_keep (suc r) next_surv r omega in
+          rw keep (omega only hi, omega only (lt, lo))
+      | inr stop ↦ rw stop (omega only lt, omega)
+    ]
+  where
+    bool-dec : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+    bool-dec true = inl refl
+    bool-dec false = inr refl
+
+pub dead-loop-keeps-min : (confs : List ℕ) (tau min_keep r surv last_live : ℕ)
+    → last_live < r → min_keep < r + length confs → (min_keep < r → min_keep ≤ last_live)
+    → min_keep ≤ dead_loop confs tau min_keep r surv last_live
+dead-loop-keeps-min [] _ min_keep r _ last_live _ bound already =
+    already (omega only bound)
+dead-loop-keeps-min (p ∷ rest) tau min_keep r surv last_live lt bound already =
+    elim (nat-le-dec r min_keep) [
+      | inl forced ↦
+          let next_surv = (surv * p) / 65536 in
+          let branch : (leb r min_keep || leb tau next_surv) ≡ true = grind only forced in
+          rw branch (dead-loop-keeps-min rest tau min_keep (suc r) next_surv r omega (omega only bound)
+            (λ gt. omega only (forced, gt)))
+      | inr past ↦
+          let (_, lo) = dead-loop-bounds (p ∷ rest) tau min_keep r surv last_live lt in
+          omega only (already (omega only past), lo)
+    ]
+  where
+    nat-le-dec : (a b : ℕ) → (a ≤ b) ⊎ (b < a)
+    nat-le-dec a b = grind
+
+-- ## 5. 2-Branch Speculative Tree: Exact K=0 Equivalence, Dominance over Linear Chain, & Unchosen-Branch Fault Isolation
+
+pub tree-walked-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a : List (Option ℕ))
+    → FollowsTree model history primary fork_at alt given_p given_a
+    → tree_walked eos left primary fork_at alt given_p given_a
+      ≡ run model history (length (tree_walked eos left primary fork_at alt given_p given_a))
+tree-walked-k0-exact _ _ _ zero _ _ _ _ _ _ = refl
+tree-walked-k0-exact _ _ _ (suc _) _ _ _ [] _ _ = refl
+tree-walked-k0-exact _ _ _ (suc _) _ _ _ (None ∷ _) _ _ = refl
+tree-walked-k0-exact model history eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a (fp, fa) =
+    go (ltb tok 129280) fp
+  where
+    step : (c : Bool) → (ends eos tok || not (eqb a0 tok)) ≡ c → (tok ≡ model history)
+        → (tok ∷ cond c [] (walked eos left alt_rest given_a))
+          ≡ run model history (length (tok ∷ cond c [] (walked eos left alt_rest given_a)))
+    step true _ is_tok = ap (λ one. [ one ]) is_tok
+    step false goes is_tok =
+        let same : a0 ≡ tok = grind only goes in
+        let next = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a fa in
+        ap (λ one. one ∷ walked eos left alt_rest given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left alt_rest given_a
+                        ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) []))
+    go false _ = refl
+    go true is_tok = step (ends eos tok || not (eqb a0 tok)) refl is_tok
+tree-walked-k0-exact model history _ (suc _) [] zero [] (Some tok ∷ _) _ (fp, _) =
+    go (ltb tok 129280) fp
+  where
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
+tree-walked-k0-exact model history _ (suc _) [] (suc _) _ (Some tok ∷ _) _ (fp, _) =
+    go (ltb tok 129280) fp
+  where
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b [ tok ] [] ≡ run model history (length (cond b [ tok ] []))
+    go true is_tok = ap (λ one. [ one ]) is_tok
+    go false _ = refl
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a (fp, fa) =
+    go (ltb tok 129280) fp
+  where
+    pick_alt : (ea : Bool) → eqb a0 tok ≡ ea → (tok ≡ model history)
+        → (tok ∷ cond ea (walked eos left alt_rest given_a) [])
+          ≡ run model history (length (tok ∷ cond ea (walked eos left alt_rest given_a) []))
+    pick_alt false _ is_tok = ap (λ one. [ one ]) is_tok
+    pick_alt true eq_a is_tok =
+        let same : a0 ≡ tok = grind only eq_a in
+        let next = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a fa in
+        ap (λ one. one ∷ walked eos left alt_rest given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left alt_rest given_a
+                        ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+                (same ∙ is_tok) next)
+
+    pick_prim : (ep : Bool) → eqb draft tok ≡ ep → (tok ≡ model history)
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (tok ∷ cond ep (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))
+          ≡ run model history (length (tok ∷ cond ep (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) [])))
+    pick_prim true eq_p is_tok rest_fp =
+        let same : draft ≡ tok = grind only eq_p in
+        let next = walked-k0-exact model (history ++ [ draft ]) eos left drafts given_p rest_fp in
+        ap (λ one. one ∷ walked eos left drafts given_p) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. walked eos left drafts given_p
+                        ≡ run model (history ++ [ one ]) (length (walked eos left drafts given_p)))
+                (same ∙ is_tok) next)
+    pick_prim false _ is_tok _ = pick_alt (eqb a0 tok) refl is_tok
+
+    pick_eos : (e : Bool) → (tok ≡ model history) → Follows model (history ++ [ draft ]) drafts given_p
+        → (tok ∷ cond e [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) [])))
+          ≡ run model history (length (tok ∷ cond e [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))))
+    pick_eos true is_tok _ = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok rest_fp = pick_prim (eqb draft tok) refl is_tok rest_fp
+
+    go : (b : Bool) → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) []))
+    go false _ = refl
+    go true (is_tok, rest_fp) = pick_eos (ends eos tok) is_tok rest_fp
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) zero [] (Some tok ∷ given_p) _ (fp, _) =
+    walked-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) fp
+tree-walked-k0-exact model history eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a (fp, fa) =
+    go (ltb tok 129280) fp (tree-walked-k0-exact model (history ++ [ draft ]) eos left drafts f alt given_p given_a)
+  where
+    fa_shift : FollowsAlt model (history ++ [ draft ]) drafts f alt given_a
+    fa_shift = shift alt fa
+      where
+        shift : (al : List ℕ) → FollowsAlt model history (draft ∷ drafts) (suc f) al given_a
+            → FollowsAlt model (history ++ [ draft ]) drafts f al given_a
+        shift [] _ = tt
+        shift (a0 ∷ al_rest) h =
+            subst (λ prefix. Follows model prefix al_rest given_a)
+              (sym (append_assoc history [ draft ] (take f drafts ++ [ a0 ]))) h
+
+    step : (c : Bool) → (ends eos tok || not (eqb draft tok)) ≡ c
+        → (tok ≡ model history)
+        → (tree_walked eos left drafts f alt given_p given_a
+            ≡ run model (history ++ [ draft ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+        → (tok ∷ cond c [] (tree_walked eos left drafts f alt given_p given_a))
+          ≡ run model history (length (tok ∷ cond c [] (tree_walked eos left drafts f alt given_p given_a)))
+    step true _ is_tok _ = ap (λ one. [ one ]) is_tok
+    step false goes is_tok next =
+        let same : draft ≡ tok = grind only goes in
+        ap (λ one. one ∷ tree_walked eos left drafts f alt given_p given_a) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. tree_walked eos left drafts f alt given_p given_a
+                        ≡ run model (history ++ [ one ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+                (same ∙ is_tok) next)
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → (FollowsTree model (history ++ [ draft ]) drafts f alt given_p given_a
+            → tree_walked eos left drafts f alt given_p given_a
+              ≡ run model (history ++ [ draft ]) (length (tree_walked eos left drafts f alt given_p given_a)))
+        → cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (tree_walked eos left drafts f alt given_p given_a)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok || not (eqb draft tok)) [] (tree_walked eos left drafts f alt given_p given_a)) []))
+    go false _ _ = refl
+    go true (is_tok, rest_fp) ih =
+        step (ends eos tok || not (eqb draft tok)) refl is_tok (ih (rest_fp, fa_shift))
+
+pub tree-walked-dominates-linear : (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a : List (Option ℕ))
+    → length (walked eos left primary given_p)
+      ≤ length (tree_walked eos left primary fork_at alt given_p given_a)
+tree-walked-dominates-linear _ zero _ _ _ _ _ = omega
+tree-walked-dominates-linear _ (suc _) _ _ _ [] _ = omega
+tree-walked-dominates-linear _ (suc _) _ _ _ (None ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a =
+    go (ltb tok 129280)
+  where
+    go : (b : Bool)
+        → length (cond b [ tok ] [])
+          ≤ length (cond b (tok ∷ cond (ends eos tok || not (eqb a0 tok)) [] (walked eos left alt_rest given_a)) [])
+    go false = omega
+    go true = omega
+tree-walked-dominates-linear _ (suc _) [] zero [] (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear _ (suc _) [] (suc _) _ (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok)
+  where
+    go : (b e eq_d : Bool)
+        → length (cond b (tok ∷ cond (e || not eq_d) [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond (eqb a0 tok) (walked eos left alt_rest given_a) []))) [])
+    go false _ _ = omega
+    go true true _ = omega
+    go true false true = omega
+    go true false false = omega
+tree-walked-dominates-linear _ (suc _) (_ ∷ _) zero [] (Some _ ∷ _) _ = omega
+tree-walked-dominates-linear eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a =
+    go (ltb tok 129280) (ends eos tok || not (eqb draft tok))
+      (tree-walked-dominates-linear eos left drafts f alt given_p given_a)
+  where
+    go : (b s : Bool)
+        → length (walked eos left drafts given_p) ≤ length (tree_walked eos left drafts f alt given_p given_a)
+        → length (cond b (tok ∷ cond s [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond s [] (tree_walked eos left drafts f alt given_p given_a)) [])
+    go false _ _ = omega
+    go true true _ = omega
+    go true false ih = omega only ih
+
+pub tree-unchosen-alt-isolated : (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (fork_at : ℕ) (alt : List ℕ) (given_p given_a1 given_a2 : List (Option ℕ))
+    → tree_takes_alt eos left primary fork_at alt given_p ≡ false
+    → tree_walked eos left primary fork_at alt given_p given_a1
+      ≡ tree_walked eos left primary fork_at alt given_p given_a2
+tree-unchosen-alt-isolated _ zero _ _ _ _ _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) _ _ _ [] _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) _ _ _ (None ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) [] zero (a0 ∷ alt_rest) (Some tok ∷ _) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb a0 tok) not_alt
+  where
+    go : (b e eq_a : Bool) → (b && not e && eq_a) ≡ false
+        → cond b (tok ∷ cond (e || not eq_a) [] (walked eos left alt_rest given_a1)) []
+          ≡ cond b (tok ∷ cond (e || not eq_a) [] (walked eos left alt_rest given_a2)) []
+    go false _ _ _ = refl
+    go true true _ _ = refl
+    go true false false _ = refl
+    go true false true bad = absurd (grind only bad)
+tree-unchosen-alt-isolated _ (suc _) [] zero [] (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated _ (suc _) [] (suc _) _ (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) zero (a0 ∷ alt_rest) (Some tok ∷ given_p) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok) (eqb a0 tok) not_alt
+  where
+    go : (b e eq_d eq_a : Bool) → (b && not e && not eq_d && eq_a) ≡ false
+        → cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond eq_a (walked eos left alt_rest given_a1) []))) []
+          ≡ cond b (tok ∷ cond e [] (cond eq_d (walked eos left drafts given_p) (cond eq_a (walked eos left alt_rest given_a2) []))) []
+    go false _ _ _ _ = refl
+    go true true _ _ _ = refl
+    go true false true _ _ = refl
+    go true false false false _ = refl
+    go true false false true bad = absurd (grind only bad)
+tree-unchosen-alt-isolated _ (suc _) (_ ∷ _) zero [] (Some _ ∷ _) _ _ _ = refl
+tree-unchosen-alt-isolated eos (suc left) (draft ∷ drafts) (suc f) alt (Some tok ∷ given_p) given_a1 given_a2 not_alt =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok) not_alt
+      (tree-unchosen-alt-isolated eos left drafts f alt given_p given_a1 given_a2)
+  where
+    go : (b e eq_d : Bool)
+        → cond (b && not e && eq_d) (tree_takes_alt eos left drafts f alt given_p) false ≡ false
+        → (tree_takes_alt eos left drafts f alt given_p ≡ false
+            → tree_walked eos left drafts f alt given_p given_a1 ≡ tree_walked eos left drafts f alt given_p given_a2)
+        → cond b (tok ∷ cond (e || not eq_d) [] (tree_walked eos left drafts f alt given_p given_a1)) []
+          ≡ cond b (tok ∷ cond (e || not eq_d) [] (tree_walked eos left drafts f alt given_p given_a2)) []
+    go false _ _ _ _ = refl
+    go true true _ _ _ = refl
+    go true false false _ _ = refl
+    go true false true h ih = ap (λ rest. tok ∷ rest) (ih h)
+
+-- ## 10. Candidate-90 batch-gated draft depth (`5 <-> 7`, `MAX_LONG_REQUESTS = 2`) & 48-row graph fit
+
+pub length-take-le : {A : Type 0} (n : ℕ) (xs : List A) → length (take n xs) ≤ n
+length-take-le zero _ = omega
+length-take-le (suc _) [] = omega
+length-take-le (suc n) (_ ∷ xs) = omega only (length-take-le n xs)
+
+pub accepted-count-le-len : (eos : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ))
+    → accepted_count eos left drafts given ≤ length drafts
+accepted-count-le-len _ zero _ _ = omega
+accepted-count-le-len _ (suc _) _ [] = omega
+accepted-count-le-len _ (suc _) _ (None ∷ _) = omega
+accepted-count-le-len _ (suc _) [] _ = omega
+accepted-count-le-len eos (suc left) (draft ∷ drafts) (Some tok ∷ given) =
+    go (ltb tok 129280) (ends eos tok || eqb left 0 || not (eqb draft tok))
+      (accepted-count-le-len eos left drafts given)
+  where
+    go : (v stop : Bool) → accepted_count eos left drafts given ≤ length drafts
+        → cond v (cond stop 0 (suc (accepted_count eos left drafts given))) 0 ≤ suc (length drafts)
+    go false _ _ = omega
+    go true true _ = omega
+    go true false ih = omega only ih
+
+pub verify-accepted-le-live : {drafts : List ℕ} {given : List (Option ℕ)} {last_live : ℕ}
+    {eos : Option ℕ} {left : ℕ} {it : VerifyStep}
+    → VerifyWhole drafts given last_live eos left it
+    → it.accepted_drafts ≤ last_live
+verify-accepted-le-live {drafts} {given} {last_live} {eos} {left} {it} whole =
+    go (faulted eos left (take last_live drafts) given) whole
+  where
+    go : (b : Bool)
+        → cond b
+            ((it.tokens ≡ []) × (it.kept_rows ≡ 0) × (it.accepted_drafts ≡ 0) × (it.reason ≡ Some Fault))
+            ((it.tokens ≡ walked eos left (take last_live drafts) given)
+                × (it.kept_rows ≡ length (walked eos left (take last_live drafts) given))
+                × (it.accepted_drafts ≡ accepted_count eos left (take last_live drafts) given)
+                × (it.reason ≡ stop_reason false eos left (walked eos left (take last_live drafts) given)))
+        → it.accepted_drafts ≤ last_live
+    go true (_, _, is_zero, _) = omega only is_zero
+    go false (_, _, is_acc, _) =
+        let le_take = accepted-count-le-len eos left (take last_live drafts) given in
+        let take_le = length-take-le last_live drafts in
+        omega only (is_acc, le_take, take_le)
+
+pub batch-depth-fast-graph-fit : (active_reqs streak max_k : ℕ)
+    → 1 ≤ active_reqs → active_reqs ≤ 8 → max_k ≤ 7
+    → active_reqs * (batch_draft_depth active_reqs streak max_k + 1) ≤ 48
+batch-depth-fast-graph-fit active_reqs streak max_k ge1 le8 le7 =
+    grind only (ge1, le8, le7)
+
+-- ## 11. Multi-fork hot-path DAG equivalence & zero KV scratch page aliasing
+
+pub dag-scratch-page-disjoint : (base b1 s1 h1 b2 s2 h2 : ℕ)
+    → b1 < 4 → s1 < 4 → h1 < 2 → b2 < 4 → s2 < 4 → h2 < 2
+    → base + b1 * 8 + s1 * 2 + h1 ≡ base + b2 * 8 + s2 * 2 + h2
+    → (b1 ≡ b2) × (s1 ≡ s2) × (h1 ≡ h2)
+dag-scratch-page-disjoint base b1 s1 h1 b2 s2 h2 hb1 hs1 hh1 hb2 hs2 hh2 eq =
+    (omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq),
+     omega only (hb1, hs1, hh1, hb2, hs2, hh2, eq))
+
+pub follows-dag-shift : (model : Model) (history : List ℕ) (draft : ℕ) (drafts : List ℕ)
+    (branches : List DagBranch)
+    → FollowsDagBranches model history (draft ∷ drafts) branches
+    → FollowsDagBranches model (history ++ [ draft ]) drafts (shift_dag_branches branches)
+follows-dag-shift _ _ _ _ [] _ = tt
+follows-dag-shift model history draft drafts ((zero, _, _) ∷ rest) (_, hr) =
+    follows-dag-shift model history draft drafts rest hr
+follows-dag-shift model history draft drafts ((suc f, alt, given_a) ∷ rest) (ha, hr) =
+    (shift alt ha, follows-dag-shift model history draft drafts rest hr)
+  where
+    shift : (al : List ℕ) → FollowsAlt model history (draft ∷ drafts) (suc f) al given_a
+        → FollowsAlt model (history ++ [ draft ]) drafts f al given_a
+    shift [] _ = tt
+    shift (a0 ∷ al_rest) h =
+        subst (λ prefix. Follows model prefix al_rest given_a)
+          (sym (append_assoc history [ draft ] (take f drafts ++ [ a0 ]))) h
+
+pub dag-match-branch-k0-exact : (model : Model) (history primary : List ℕ) (eos : Option ℕ)
+    (left tok : ℕ) (branches : List DagBranch)
+    → tok ≡ model history
+    → FollowsDagBranches model history primary branches
+    → dag_match_branch eos left tok branches
+      ≡ run model (history ++ [ model history ]) (length (dag_match_branch eos left tok branches))
+dag-match-branch-k0-exact _ _ _ _ _ _ [] _ _ = refl
+dag-match-branch-k0-exact model history primary eos left tok ((zero, [], _) ∷ rest) is_tok (_, hr) =
+    dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
+dag-match-branch-k0-exact model history primary eos left tok ((zero, a0 ∷ alt_rest, given_a) ∷ rest) is_tok (ha, hr) =
+    pick (eqb a0 tok) refl (dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr)
+  where
+    pick : (eq_a : Bool) → eqb a0 tok ≡ eq_a
+        → dag_match_branch eos left tok rest
+          ≡ run model (history ++ [ model history ]) (length (dag_match_branch eos left tok rest))
+        → cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)
+          ≡ run model (history ++ [ model history ])
+              (length (cond eq_a (walked eos left alt_rest given_a) (dag_match_branch eos left tok rest)))
+    pick true is_a _ =
+        let same : a0 ≡ tok = grind only is_a in
+        let w : walked eos left alt_rest given_a
+                ≡ run model (history ++ [ a0 ]) (length (walked eos left alt_rest given_a))
+            = walked-k0-exact model (history ++ [ a0 ]) eos left alt_rest given_a ha in
+        subst (λ one. walked eos left alt_rest given_a
+                ≡ run model (history ++ [ one ]) (length (walked eos left alt_rest given_a)))
+          (same ∙ is_tok) w
+    pick false _ ih = ih
+dag-match-branch-k0-exact model history primary eos left tok ((suc _, _, _) ∷ rest) is_tok (_, hr) =
+    dag-match-branch-k0-exact model history primary eos left tok rest is_tok hr
+
+pub dag-verify-k0-exact : (model : Model) (history : List ℕ) (eos : Option ℕ) (left : ℕ)
+    (primary : List ℕ) (given_p : List (Option ℕ)) (branches : List DagBranch)
+    → FollowsDag model history primary given_p branches
+    → dag_walked eos left primary given_p branches
+      ≡ run model history (length (dag_walked eos left primary given_p branches))
+dag-verify-k0-exact _ _ _ zero _ _ _ _ = refl
+dag-verify-k0-exact _ _ _ (suc _) _ [] _ _ = refl
+dag-verify-k0-exact _ _ _ (suc _) _ (None ∷ _) _ _ = refl
+dag-verify-k0-exact model history eos (suc left) [] (Some tok ∷ _) branches (fp, fb) =
+    go (ltb tok 129280) fp
+  where
+    pick_eos : (e : Bool) → tok ≡ model history
+        → (tok ∷ cond e [] (dag_match_branch eos left tok branches))
+          ≡ run model history (length (tok ∷ cond e [] (dag_match_branch eos left tok branches)))
+    pick_eos true is_tok = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok =
+        let rest_eq = dag-match-branch-k0-exact model history [] eos left tok branches is_tok fb in
+        ap (λ one. one ∷ dag_match_branch eos left tok branches) is_tok
+          ∙ ap (λ rest. model history ∷ rest) rest_eq
+
+    go : (b : Bool) → cond b (tok ≡ model history) ⊤
+        → cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) []))
+    go false _ = refl
+    go true is_tok = pick_eos (ends eos tok) is_tok
+dag-verify-k0-exact model history eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) branches (fp, fb) =
+    go (ltb tok 129280) fp
+      (dag-verify-k0-exact model (history ++ [ draft ]) eos left drafts given_p (shift_dag_branches branches))
+  where
+    pick_prim : (ep : Bool) → eqb draft tok ≡ ep → tok ≡ model history
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → (tok ∷ cond ep (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))
+          ≡ run model history (length (tok ∷ cond ep (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches)))
+    pick_prim true eq_p is_tok rest_fp ih =
+        let same : draft ≡ tok = grind only eq_p in
+        let next = ih (rest_fp, follows-dag-shift model history draft drafts branches fb) in
+        ap (λ one. one ∷ dag_walked eos left drafts given_p (shift_dag_branches branches)) is_tok
+          ∙ ap (λ rest. model history ∷ rest)
+              (subst (λ one. dag_walked eos left drafts given_p (shift_dag_branches branches)
+                        ≡ run model (history ++ [ one ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+                (same ∙ is_tok) next)
+    pick_prim false _ is_tok _ _ =
+        let rest_eq = dag-match-branch-k0-exact model history (draft ∷ drafts) eos left tok branches is_tok fb in
+        ap (λ one. one ∷ dag_match_branch eos left tok branches) is_tok
+          ∙ ap (λ rest. model history ∷ rest) rest_eq
+
+    pick_eos : (e : Bool) → tok ≡ model history
+        → Follows model (history ++ [ draft ]) drafts given_p
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → (tok ∷ cond e [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches)))
+          ≡ run model history (length (tok ∷ cond e [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))))
+    pick_eos true is_tok _ _ = ap (λ one. [ one ]) is_tok
+    pick_eos false is_tok rest_fp ih = pick_prim (eqb draft tok) refl is_tok rest_fp ih
+
+    go : (b : Bool)
+        → cond b ((tok ≡ model history) × Follows model (history ++ [ draft ]) drafts given_p) ⊤
+        → (FollowsDag model (history ++ [ draft ]) drafts given_p (shift_dag_branches branches)
+            → dag_walked eos left drafts given_p (shift_dag_branches branches)
+              ≡ run model (history ++ [ draft ]) (length (dag_walked eos left drafts given_p (shift_dag_branches branches))))
+        → cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) []
+          ≡ run model history (length (cond b (tok ∷ cond (ends eos tok) [] (cond (eqb draft tok) (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) []))
+    go false _ _ = refl
+    go true (is_tok, rest_fp) ih = pick_eos (ends eos tok) is_tok rest_fp ih
+
+pub dag-dominates-linear : (eos : Option ℕ) (left : ℕ) (primary : List ℕ)
+    (given_p : List (Option ℕ)) (branches : List DagBranch)
+    → length (walked eos left primary given_p)
+      ≤ length (dag_walked eos left primary given_p branches)
+dag-dominates-linear _ zero _ _ _ = omega
+dag-dominates-linear _ (suc _) _ [] _ = omega
+dag-dominates-linear _ (suc _) _ (None ∷ _) _ = omega
+dag-dominates-linear eos (suc left) [] (Some tok ∷ _) branches =
+    go (ltb tok 129280)
+  where
+    go : (b : Bool)
+        → length (cond b [ tok ] [])
+          ≤ length (cond b (tok ∷ cond (ends eos tok) [] (dag_match_branch eos left tok branches)) [])
+    go false = omega
+    go true = omega
+dag-dominates-linear eos (suc left) (draft ∷ drafts) (Some tok ∷ given_p) branches =
+    go (ltb tok 129280) (ends eos tok) (eqb draft tok)
+      (dag-dominates-linear eos left drafts given_p (shift_dag_branches branches))
+  where
+    go : (b e eq_d : Bool)
+        → length (walked eos left drafts given_p)
+          ≤ length (dag_walked eos left drafts given_p (shift_dag_branches branches))
+        → length (cond b (tok ∷ cond (e || not eq_d) [] (walked eos left drafts given_p)) [])
+          ≤ length (cond b (tok ∷ cond e [] (cond eq_d (dag_walked eos left drafts given_p (shift_dag_branches branches)) (dag_match_branch eos left tok branches))) [])
+    go false _ _ _ = omega
+    go true true _ _ = omega
+    go true false true ih = omega only ih
+    go true false false _ = omega
+
+-- Split W2, one expert group and one output row. A warp writes four
+-- pairs of adjacent columns. Equal float addresses imply equal writers,
+-- including which half of the 2-float store produced that address.
+pub w2-strip-fits : (tile warp lane : ℕ)
+    → tile < 160 → warp < 4 → lane < 4
+    → tile * 32 + warp * 8 + lane * 2 + 1 < 5120
+w2-strip-fits tile warp lane ht hw hl = omega only (ht, hw, hl)
+
+pub w2-strip-unique : (t w l i u v m j : ℕ)
+    → w < 4 → l < 4 → i < 2 → v < 4 → m < 4 → j < 2
+    → t * 32 + w * 8 + l * 2 + i ≡ u * 32 + v * 8 + m * 2 + j
+    → (t ≡ u) × (w ≡ v) × (l ≡ m) × (i ≡ j)
+w2-strip-unique t w l i u v m j hw hl hi hv hm hj eq =
+    (omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq),
+     omega only (hw, hl, hi, hv, hm, hj, eq))
+
+-- Two replay stamps can name the same mapped word only at the same
+-- phase position of the same layer, even for independently cached segments.
+pub tp2-clock-slot-unique : (a b i j : ℕ)
+    → i < 32 → j < 32 → a * 32 + i ≡ b * 32 + j
+    → (a ≡ b) × (i ≡ j)
+tp2-clock-slot-unique a b i j hi hj eq =
+    (omega only (hi, hj, eq), omega only (hi, hj, eq))
+
+-- Ordered all-hit records use 64 slots after the two 800-word mailboxes.
+pub tp2-hit-word-fits : (slot word : ℕ)
+    → slot < 64 → word < 386
+    → (1600 ≤ 1600 + slot * 386 + word) × (1600 + slot * 386 + word < 26304)
+tp2-hit-word-fits slot word hs hw = (omega, omega only (hs, hw))
+
+-- A pass issues at most 40 records. The equations use the unwrapped cursor.
+-- A 32-bit wrap contributes exactly 67108864 laps, leaving the same slot.
+pub tp2-hit-pass-unique : (start i j a b x y p q : ℕ)
+    → i < 40 → j < 40 → x < 64 → y < 64 → p < 386 → q < 386
+    → start + i ≡ a * 64 + x → start + j ≡ b * 64 + y
+    → x * 386 + p ≡ y * 386 + q
+    → (i ≡ j) × (p ≡ q)
+tp2-hit-pass-unique start i j a b x y p q hi hj hx hy hp hq ha hb eq =
+    let same : x ≡ y = omega only (hp, hq, eq) in
+    (omega only (hi, hj, hx, hy, ha, hb, same), omega only (hp, hq, eq))
+
+-- Four consecutive strip tasks share one atomic ticket. After the full
+-- waves, scalar tickets start at cut + 3 * cut.
+pub tp2-group4-ticket-unique : (a b i j : ℕ)
+    → i < 4 → j < 4 → a * 4 + i ≡ b * 4 + j
+    → (a ≡ b) × (i ≡ j)
+tp2-group4-ticket-unique a b i j hi hj eq =
+    (omega only (hi, hj, eq), omega only (hi, hj, eq))
+
+pub tp2-group4-tail-disjoint : (cut a b i : ℕ)
+    → a < cut → cut ≤ b → i < 4 → a * 4 + i < b + cut * 3
+tp2-group4-tail-disjoint cut a b i ha hb hi = omega only (ha, hb, hi)
+
+-- The persistent TP2 W1/W3 reader distributes the 96 activation row
+-- hints across six panels. Only the lower 16 lanes own a hint.
+pub tp2-pipe-hint-bounds : (lane panel : ℕ)
+    → panel < 6
+    → ((lane < 16 → lane * 6 + panel < 96) × (16 ≤ lane → 96 ≤ lane * 6 + panel))
+tp2-pipe-hint-bounds lane panel hp =
+    ((λ hl. omega only (hl, hp)), (λ hl. omega only hl))
+
+pub tp2-pipe-hint-unique : (a b p q : ℕ)
+    → p < 6 → q < 6 → a * 6 + p ≡ b * 6 + q
+    → (a ≡ b) × (p ≡ q)
+tp2-pipe-hint-unique a b p q hp hq eq =
+    (omega only (hp, hq, eq), omega only (hp, hq, eq))
+
+-- A separate scale row has ten 16-byte runs. The kernel divides the
+-- offset from the start of the activation plane by 32 before adding it
+-- to the base of the scale plane.
+pub tp2-pipe-scale-offset : (row rows part byte : ℕ)
+    → row < rows → part < 10
+    → byte * 32 ≤ row * 5120 → row * 5120 < (byte + 1) * 32
+    → (byte ≡ row * 160) × (byte + part * 16 + 15 < rows * 160)
+tp2-pipe-scale-offset row rows part byte hr hp lo hi =
+    (omega only (lo, hi), omega only (hr, hp, lo, hi))
+
+-- Every expert contributes at most 95 empty rows of padding. If the
+-- conservative work bound fits, no task pair can touch the cursor.
+pub tp2-pipe-cursor-disjoint : (pairs blocks tiles task : ℕ)
+    → pairs ≤ blocks * 96 → (blocks + 384) * 6 ≤ 24575
+    → tiles * 96 ≤ pairs + 384 * 95 → task < tiles * 6
+    → task * 2 + 1 < 49150
+tp2-pipe-cursor-disjoint pairs blocks tiles task hb hc ht hi =
+    omega only (hb, hc, ht, hi)
+
+-- W1 and W3 select a 40-word quarter of a 160-word row. W2 uses
+-- nine four-word groups per row. Both staged slices have 184320 u128s.
+pub tp2-strip-w13-load : (strip g quarter chunk lane : ℕ)
+    → strip < 144 → g < 8 → quarter < 4 → chunk < 10 → lane < 4
+    → (strip * 8 + g) * 160 + quarter * 40 + chunk * 4 + lane < 184320
+tp2-strip-w13-load strip g quarter chunk lane hs hg hq hc hl =
+    omega only (hs, hg, hq, hc, hl)
+
+pub tp2-strip-w2-load : (tile warp g chunk lane : ℕ)
+    → tile < 160 → warp < 4 → g < 8 → chunk < 9 → lane < 4
+    → (tile * 32 + warp * 8 + g) * 36 + chunk * 4 + lane < 184320
+tp2-strip-w2-load tile warp g chunk lane ht hw hg hc hl =
+    omega only (ht, hw, hg, hc, hl)
+
+-- Consecutive W1/W3 subsets use two words per task. No word from
+-- the older subset is overwritten by the continuation's DMA.
+pub tp2-wave-task-order : (base n m i j : ℕ)
+    → i < n → j < m
+    → ((base + i) * 2 + 1 < (base + n + j) * 2)
+      × ((base + n + j) * 2 + 1 < (base + n + m) * 2)
+tp2-wave-task-order base n m i j hi hj = (omega only hi, omega only hj)
+
+-- The TP2 external encoder emits only two-bit rows and wide escapes.
+-- Embedded one-bit tables are excluded by the launch guard.
+pub tp2-stride-up-uniform : (n w : ℕ)
+    → n * 42 + w * 161 ≡ (n + w) * 42 → w ≡ 0
+tp2-stride-up-uniform n w size = omega only size
+
+pub tp2-stride-down-uniform : (n w : ℕ)
+    → n * 11 + w * 37 ≡ (n + w) * 11 → w ≡ 0
+tp2-stride-down-uniform n w size = omega only size
+
+pub tp2-stride-up-byte : (row quarter chunk : ℕ)
+    → row < 1152 → quarter < 4 → chunk < 10
+    → row * 42 + 2 + quarter * 10 + chunk < 48384
+tp2-stride-up-byte row quarter chunk hr hq hc = omega only (hr, hq, hc)
+
+pub tp2-stride-down-byte : (row chunk : ℕ)
+    → row < 5120 → chunk < 9
+    → row * 11 + 2 + chunk < 56320
+tp2-stride-down-byte row chunk hr hc = omega only (hr, hc)
+
+-- A staged scale pointer cannot overwrite a staged weight pointer.
+pub tp2-stride-disjoint : (pairs i j : ℕ)
+    → pairs ≤ 48 → i < pairs → j < pairs
+    → (i < 48 + j) × (48 + j < 96)
+tp2-stride-disjoint pairs i j hp hi hj =
+    (omega only (hp, hi), omega only (hp, hj))
+
+-- The TP2 Engram gather stores every rank-zero half before any rank-one half.
+-- A slot in either rank fits the input, including the last 16-byte vector.
+pub tp2-engram-half-order : (m r s : ℕ)
+    → r < m → s < m → (r < m + s) × (m + s < 2 * m)
+tp2-engram-half-order m r s hr hs =
+    (omega only hr, omega only hs)
+
+pub tp2-engram-half-copy : (m r v : ℕ)
+    → r < m → v < 1600
+    → ((m + r) * 1600 + v < m * 3200)
+      × ((2 * r + 1) * 1600 + v ≡ r * 3200 + 1600 + v)
+tp2-engram-half-copy m r v hr hv =
+    (omega only (hr, hv), omega)
+
+-- A tree replay emits the primary prefix through the fork, then copies
+-- the winning sibling's scores and layer rows from the physical batch.
+-- Only truncation follows the overlapping move.
+pub tp2-replay-branch-source : (base fork offset kept rows i : ℕ)
+    → fork < offset → offset + kept ≤ rows → i < kept
+    → (base + fork < base + (fork + 1) + i)
+      × ((base + (fork + 1) + i ≤ base + offset + i)
+      × (base + offset + i < base + rows))
+tp2-replay-branch-source base fork offset kept rows i hf hr hi =
+    (omega, (omega only hf, omega only (hr, hi)))
+
+-- A packed TP2 row has 320 code quads, ten scale quads, then three
+-- route quads. Both the scratch prefix and the next row are disjoint.
+pub tp2-packet-bound : (rows r i : ℕ)
+    → r < rows → i < 333 → rows ≤ 16384
+    → (983040 ≤ 983040 + r * 333 + i)
+      × ((983040 + r * 333 + i < 983040 + rows * 333)
+      × (983040 + rows * 333 ≤ 6438912))
+tp2-packet-bound rows r i hr hi hn =
+    (omega, (omega only (hr, hi), omega only hn))
+
+pub tp2-packet-partition : (half a b i j : ℕ)
+    → a < half → b < half → i < 333 → j < 333
+    → (a * 333 + i < (half + b) * 333 + j)
+      × ((half + b) * 333 + j < (2 * half) * 333)
+tp2-packet-partition half a b i j ha hb hi hj =
+    (omega only (ha, hi), omega only (hb, hj))
+
+-- The hot W1/W3 path stages the original tokens once. A group selects
+-- one of six routes per input, including row zero for inactive lanes.
+pub tp2-strip-reuse-route : (tokens p n r : ℕ)
+    → tokens < 9 → p + n ≤ 6 * tokens → r < n
+    → (p + r < 6 * tokens) × (p + r < 96)
+tp2-strip-reuse-route tokens p n r ht hp hr =
+    (omega only (hp, hr), omega only (ht, hp, hr))
+
+-- Each quarter has 80 activation vectors and 10 scale words. The
+-- activation and scale lanes can select different physical token rows.
+pub tp2-strip-reuse-tile : (a s q v j : ℕ)
+    → a < 8 → s < 8 → q < 4 → v < 80 → j < 10
+    → (a * 320 + q * 80 + v < 2560) × (s * 40 + q * 10 + j < 320)
+tp2-strip-reuse-tile a s q v j ha hs hq hv hj =
+    (omega only (ha, hq, hv), omega only (hs, hq, hj))
+
+-- A TP2 FP4 plane has 184320 sixteen-byte vectors per expert. A
+-- completed bank may have unused guesses between two directly read
+-- slots. The last vector of the earlier slot still precedes the later.
+pub tp2-direct-slot-vector : (a b done v : ℕ)
+    → a < b → b < done → v < 184320
+    → (a * 184320 + v < b * 184320)
+      × (b * 184320 + v < done * 184320)
+tp2-direct-slot-vector a b done v ha hb hv =
+    (omega only (ha, hv), omega only (hb, hv))
+
+-- A deferred seed may require a repeated hit. In a count-descending
+-- list this removes a suffix of singletons, never an earlier candidate.
+pub tp2-direct-seed-prefix : (earlier later : ℕ)
+    → later ≤ earlier → 1 < later → 1 < earlier
+tp2-direct-seed-prefix earlier later h r = omega only (h, r)
+
+-- The paired input lookup stages A then B in rank-local order even when
+-- the destination streams are swapped. Both ID slices fit one fixed cache.
+pub tp2-embed-paired : (half i j : ℕ)
+    → half ≤ 8192 → i < half → j < half
+    → (i < half + j) × (half + j < 16384)
+tp2-embed-paired half i j h hi hj = (omega only hi, omega only (h, hj))
+
+-- Main attention reads BF16 words and draft reads vectors of eight.
+-- Both address the same word of a verified, remapped row.
+pub tp2-embed-word : (slot vec lane : ℕ)
+    → slot < 16384 → vec < 640 → lane < 8
+    → ((slot * 640 + vec) * 8 + lane ≡ slot * 5120 + vec * 8 + lane)
+      × (slot * 5120 + vec * 8 + lane < 16384 * 5120)
+tp2-embed-word slot vec lane hs hv hl = (omega, omega only (hs, hv, hl))
+
+-- An Engram page has 15 complete rows. A reader's 16 MiB allocation
+-- holds 4096 pages. Even the final byte of a row stays inside its page.
+pub tp2-engram-slab : (page row byte : ℕ)
+    → page < 4096 → row < 15 → byte < 264
+    → (page * 4096 + row * 264 + byte < (page + 1) * 4096)
+      × ((page + 1) * 4096 ≤ 16777216)
+tp2-engram-slab page row byte hp hr hb =
+    (omega only (hr, hb), omega only hp)
+
+-- Changing the lane's base does not change the selected row offset.
+pub tp2-engram-rebase : (base offset byte : ℕ)
+    → (base + offset + byte) - base ≡ offset + byte
+tp2-engram-rebase base offset byte = omega
+
+-- TP2 seed projection assigns 80 whole 32-channel scale groups to each
+-- rank. Each group contains four 8-word vectors. Stitching the rank
+-- bands restores the channel and preserves the scale group boundary.
+pub tp2-seed-channel : (rank group vec lane : ℕ)
+    → rank < 2 → group < 80 → vec < 4 → lane < 8
+    → ((rank * 320 + group * 4 + vec) * 8 + lane
+        ≡ (rank * 80 + group) * 32 + vec * 8 + lane)
+      × ((rank * 320 + group * 4 + vec) * 8 + lane < 5120)
+tp2-seed-channel rank group vec lane hr hg hv hl =
+    (omega, omega only (hr, hg, hv, hl))
+
+-- In the gathered buffer, a rank's last vector strictly precedes
+-- the next rank's first. Both bands fit the original output buffer.
+pub tp2-seed-bands : (rows i vec : ℕ)
+    → i < rows → vec < 320
+    → (i * 320 + vec < rows * 320)
+      × ((rows + i) * 320 + vec < rows * 640)
+tp2-seed-bands rows i vec hi hv = (omega only (hi, hv), omega only (hi, hv))

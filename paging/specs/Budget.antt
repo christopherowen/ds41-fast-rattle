@@ -1,0 +1,58 @@
+-- Formal specification of TP1-TP4 per-layer memory budget and floor safety.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from RattleGenerated.Prelude use Some, cond, leb, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub eff_floor : ℕ → ℕ
+eff_floor req = cond (ltb req 3072) 3072 req
+
+abbrev pub All_bounded : (lo hi : ℕ) → List ℕ → Type 0
+All_bounded lo hi caps =
+    (at c : ℕ) → get_elem? caps at ≡ Some c → (lo ≤ c) × (c ≤ hi)
+
+abbrev pub all_bounded_b : (lo hi : ℕ) → List ℕ → Bool
+all_bounded_b _ _ [] = true
+all_bounded_b lo hi (c ∷ rest) = (leb lo c && leb c hi) && all_bounded_b lo hi rest
+
+abbrev pub sum_caps : List ℕ → ℕ
+sum_caps [] = 0
+sum_caps (c ∷ rest) = c + sum_caps rest
+
+abbrev pub alloc_mib : (total_slots slot_bytes : ℕ) → ℕ
+alloc_mib total_slots slot_bytes = (total_slots * slot_bytes + 1048575) / 1048576
+
+abbrev pub linux_alloc : (total_slots slot_bytes carveout_mib : ℕ) → ℕ
+linux_alloc total_slots slot_bytes carveout_mib =
+    let need = alloc_mib total_slots slot_bytes in
+    cond (ltb carveout_mib need) (need - carveout_mib) 0
+
+abbrev pub budget_ok :
+    List ℕ → (min_cap max_total mem_avail : ℕ) → Bool → (floor_mib slot_bytes carveout : ℕ) → Bool
+budget_ok caps min_cap max_total mem_avail has_mem floor_mib slot_bytes carveout =
+    let total = sum_caps caps in
+    let floor = eff_floor floor_mib in
+    let from_linux = linux_alloc total slot_bytes carveout in
+    has_mem
+      && (eqb (length caps) 40
+      && (ltb 0 slot_bytes
+      && (all_bounded_b min_cap 384 caps
+      && (leb total max_total
+      && (leb total 15360
+      && (leb floor mem_avail && leb from_linux (mem_avail - floor)))))))
+
+-- Soundness predicate: every approved budget strictly satisfies slot bounds, sum bounds,
+-- the hard 3072 MiB floor, and post-allocation free RAM >= effective floor.
+abbrev pub Budget_sound :
+    List ℕ → (min_cap max_total mem_avail floor_mib slot_bytes carveout : ℕ) → Type 0
+Budget_sound caps min_cap max_total mem_avail floor_mib slot_bytes carveout =
+    (length caps ≡ 40)
+      × All_bounded min_cap 384 caps
+      × (sum_caps caps ≤ max_total)
+      × (sum_caps caps ≤ 15360)
+      × (3072 ≤ eff_floor floor_mib)
+      × (eff_floor floor_mib + linux_alloc (sum_caps caps) slot_bytes carveout ≤ mem_avail)

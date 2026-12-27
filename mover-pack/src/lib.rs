@@ -32,10 +32,35 @@ mod sha256;
 #[allow(dead_code)]
 pub mod weights;
 
+// The CPU-only pack checker keeps the complete tensor and its ordinary
+// checked binding, even when the runtime opts into staging.
+mod embed {
+    use crate::{device::Device, error::Result, memory::Fixed, pack::{ExpertFile, Pack}};
+
+    pub type Embedding = Fixed<u16>;
+
+    pub(crate) fn paged_pack(
+        device: &Device, file: ExpertFile, _ranks: usize,
+    ) -> Result<(Pack, ExpertFile, Option<Embedding>)> {
+        let (pack, file) = Pack::resident_from(device, file)?;
+        Ok((pack, file, None))
+    }
+}
+
 mod long {
     pub mod experts {
         /// From so many rows on, prompts need coded scales of the experts. `matrices` compares it with the mover's.
         pub const PIPED: usize = 14336;
+    }
+}
+
+/// Vision encoder constants referenced by `mover/src/weights.rs`.
+mod pictures {
+    pub const PATCH: usize = 588;
+    pub mod encoder {
+        pub const WIDTH: usize = 1024;
+        pub const INNER: usize = 2816;
+        pub const TILED: usize = 3 * 3 * WIDTH;
     }
 }
 

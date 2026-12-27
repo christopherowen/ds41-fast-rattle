@@ -217,7 +217,19 @@ fn readers_share_the_work() {
     let read = |page: u64| Read { from: 4096 * (page * 1237 % 4096), to: 4096 * page, len: 4096 };
     let reads: Vec<_> = (0..4096).map(read).collect();
     let parts: Vec<_> = reads.chunks(1024).collect();
-    let is_well = readers.read(&parts, &to);
+    let caller = std::thread::current().id();
+    let helpers = std::sync::Mutex::new(Vec::new());
+    let is_well = readers.read_with(&parts, &to, |i| {
+        helpers.lock().unwrap().push((i, std::thread::current().id()));
+    });
+    let mut helpers = helpers.into_inner().unwrap();
+    helpers.sort_unstable_by_key(|&(i, _)| i);
+    assert_eq!(helpers.len(), READERS - 1);
+    for (i, &(index, id)) in helpers.iter().enumerate() {
+        assert_eq!(index, i);
+        assert_ne!(id, caller);
+        assert!(helpers[..i].iter().all(|&(_, other)| other != id));
+    }
     let fails = std::env::var("DISK_FAIL").unwrap_or_default();
     println!("quick: {}, fails: {fails}, lost: {}, {is_well:?}", readers.first().is_quick(), readers.has_lost());
     if readers.has_lost() {

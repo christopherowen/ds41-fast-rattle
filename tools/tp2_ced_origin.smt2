@@ -1,0 +1,35 @@
+; In a single-slot prompt, the cursor advances by io-old. In global
+; ping-pong batches, old = io = 0 and start is the batch offset.
+(set-logic QF_LIA)
+(declare-const base Int)
+(declare-const old Int)
+(declare-const io Int)
+(declare-const start Int)
+(declare-const query Int)
+(declare-const key Int)
+(declare-const rows Int)
+(assert (and (<= 0 base) (<= 0 old) (<= old io) (<= io start)
+             (< start rows) (<= (+ base rows) 2147483647)))
+(define-fun cursor () Int (+ base old (- io old)))
+(define-fun origin () Int (+ cursor (- start io)))
+(push)
+(assert (or (not (= origin (+ base start))) (< origin 0) (> origin 2147483647)))
+(check-sat)
+(pop)
+; Retained, non-prefix keys must always be read from this layer's
+; gather, including the first full window after trimming.
+(assert (and (<= start query) (< query rows) (<= 0 key)
+             (<= key query) (<= query (+ key 127))))
+(define-fun offset () Int (- (+ base key) origin))
+(push)
+(assert (or (= start 0) (<= (+ start 127) query)))
+(assert (or (< offset 0) (>= offset (- rows start))
+            (not (= (+ origin offset) (+ base key)))))
+(check-sat)
+(pop)
+; For the start of batch two an actual predecessor can still be in
+; batch one's ring. Decode the signed in-gather index unambiguously.
+(assert (= io 0))
+(assert (< key start))
+(assert (or (>= offset 0) (< offset (- 127))))
+(check-sat)

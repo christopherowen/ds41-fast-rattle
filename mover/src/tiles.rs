@@ -172,8 +172,9 @@ pub fn queries_of(
     let On { kernels, stream, .. } = on;
     let (m, n) = (x.rows, heads.len() * HEAD_WIDTH);
     check!(x.columns == QUERY && positions.len() == m, "{} positions for {m} rows of {}", positions.len(), x.columns);
-    check!(heads.end <= HEADS, "there are no heads {heads:?}");
-    let up = Matrix::weights(on, up, HEADS * HEAD_WIDTH, QUERY)?.until(heads.end * HEAD_WIDTH);
+    let up_rows = up.weight.len() / QUERY;
+    check!(heads.end * HEAD_WIDTH <= up_rows, "there are no heads {heads:?} in {up_rows} rows");
+    let up = Matrix::weights(on, up, up_rows, QUERY)?.until(heads.end * HEAD_WIDTH);
     let program = &kernels.prefill.mapped;
     let blocks = [n / 128, high(m)];
     let shape = kernels.two_sharing(blocks, [256, 1], 50048, |shape| program.prepare_mapped_queries(shape))?;
@@ -204,8 +205,9 @@ pub fn join_of(
     let On { kernels, stream, .. } = on;
     let m = x.rows;
     check!(x.columns == groups.len() * COLUMNS, "rows of {} numbers", x.columns);
-    check!(groups.end <= GROUPS, "there are no groups {groups:?}");
-    let join = Matrix::weights(on, join, JOINED, COLUMNS)?.until(groups.end * MADE);
+    let join_rows = join.weight.len() / COLUMNS;
+    check!(groups.end * MADE <= join_rows, "there are no groups {groups:?} in {join_rows} rows");
+    let join = Matrix::weights(on, join, join_rows, COLUMNS)?.until(groups.end * MADE);
     let program = &kernels.prefill.mapped;
     let blocks = [MADE / 256, high(m) * groups.len()];
     let shape = kernels.two_sharing(blocks, [256, 1], 99456, |shape| program.prepare_mapped_codes(shape))?;
@@ -241,6 +243,35 @@ pub fn sum(on: On<'_>, x: &Matrix<'_>, out: &Fp8, to: Write<'_, u16>) -> Result<
         program.mapped_sum(
             stream, &*shape, x_tiles, out_tiles, &*x.scales, &*out.scales, &mut *to.of()?, m as u32, HIDDEN as u32,
             part as u32, scales as u32, (scales / 4) as u64, JOINED as u32, HIDDEN as u32,
+        )
+    }?;
+    Ok(())
+}
+
+/// Persistent CTA count and scratch bytes (`6.0 MiB`) required by 3-stage warp-specialized TMA `sum_kept`.
+pub const SUM_KEPT_BLOCKS: usize = 48;
+pub const SUM_KEPT_SCRATCH_BYTES: usize = SUM_KEPT_BLOCKS * 16_384 * size_of::<[f32; 2]>();
+
+/// 3-stage warp-specialized TMA `wo_b` (`rt_tma_ws_wob_128x128_k128_s3_6mb_kernel`, dedicated TMA producer
+/// warp 8, 48 persistent CTAs, `evict_last` L2 weight pinning) using caller-provided `6.0 MiB` `kept` scratch.
+pub fn sum_kept(
+    on: On<'_>, x: &Matrix<'_>, out: &Fp8, to: Write<'_, u16>, mut kept: Write<'_, [f32; 2]>,
+) -> Result<()> {
+    let On { kernels, stream, .. } = on;
+    let m = x.rows;
+    check!(x.columns == JOINED, "rows of {} numbers", x.columns);
+    check!(kept.len() >= SUM_KEPT_BLOCKS * 16_384, "sum_kept scratch too small: {}", kept.len());
+    let out = Matrix::weights(on, out, HIDDEN, JOINED)?;
+    let program = &kernels.prefill.mapped_sums;
+    let shape = kernels.one_sharing(SUM_KEPT_BLOCKS, 288, 99968, |shape| program.prepare_mapped_sum_kept(shape))?;
+    let tile = Tile { columns: 128, rows: 128, fetch: 256 };
+    let (x_tiles, out_tiles) = (x.tiles(tile)?, out.tiles(tile)?);
+    let (part, scales) = (JOINED / 4, JOINED / SCALED);
+    // SAFETY: as in `two`, of `x` and `out`.
+    unsafe {
+        program.mapped_sum_kept(
+            stream, &*shape, x_tiles, out_tiles, &*x.scales, &*out.scales, &mut *to.of()?, &mut *kept, m as u32,
+            HIDDEN as u32, part as u32, scales as u32, (scales / 4) as u64, JOINED as u32, HIDDEN as u32,
         )
     }?;
     Ok(())

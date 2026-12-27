@@ -1,0 +1,60 @@
+//! Formal specifications and verified core invariants for TP1-TP4 expert paging,
+//! per-layer memory budgeting, GPU-resident lookup/eviction/promotion, and `WS_LOAN`
+//! workspace non-aliasing.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod budget;
+pub mod loan;
+pub mod rebalance;
+pub mod residency;
+
+/// The worker may drop an unissued read only after seeing this layer's exact routes.
+#[total]
+pub fn keep_prefill_expert(known: bool, routed: bool) -> bool
+    ensures exact { result ≡ cond known routed true }
+    ensures pruned { result ≡ false → (known ≡ true) × (routed ≡ false) }
+{
+    if known { routed } else { true }
+}
+
+/// Length of the intersection of a completed read prefix and a plane in the same buffer.
+/// The subtraction is guarded so a prefix ending before the plane skips no bytes.
+#[total]
+pub fn plane_prefix_skip(completed_bytes: usize, plane_start: usize, plane_len: usize) -> usize
+    ensures exact { result ≡ min plane_len (completed_bytes - plane_start) }
+    ensures bounded { result ≤ plane_len }
+    ensures covered { 0 < result → plane_start + result ≤ completed_bytes }
+{
+    let passed = if completed_bytes > plane_start { completed_bytes - plane_start } else { 0 };
+    if passed < plane_len { passed } else { plane_len }
+}
+
+/// Offset of the retained CED suffix for next-layer router sampling.
+/// An oversized request keeps the whole current input.
+#[total]
+pub fn prefill_guess_start(rows: usize, kept: usize) -> usize
+    ensures exact { result ≡ rows - kept }
+    ensures in_input { result ≤ rows }
+    ensures covers_suffix { kept ≤ rows → result + kept ≡ rows }
+    ensures sample_in_bounds { (i : ℕ) → i < kept → i < rows → result + i < rows }
+{
+    if rows > kept { rows - kept } else { 0 }
+}
+
+/// WS_LOAN promotion and reclaim use the same address after Warm. Extra
+/// physical slots on one rank do not change the logical workspace boundary.
+#[total]
+pub fn agreed_loan_index(slot: usize, agreed: usize, physical: usize, start: usize, count: usize) -> usize
+    requires allocated { agreed ≤ physical }
+    requires loan { agreed ≤ slot }
+    requires assigned { slot < agreed + count }
+    requires fits { start + count ≤ 384 }
+    ensures in_segment { (start ≤ result) × (result < start + count) }
+    ensures same_slot { result + agreed ≡ start + slot }
+    ensures first { slot ≡ agreed → result ≡ start }
+    ensures in_workspace { result < 384 }
+{
+    start + (slot - agreed)
+}

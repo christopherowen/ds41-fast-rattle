@@ -6,7 +6,7 @@
 //! next one happens only when the worker has looked and found nothing to do. No network, GPU or scheduling delays are
 //! involved.
 
-use mover_ring::{check, error, layout, rounds, slab, sum};
+use mover_ring::{check, error, layout, rounds, slab, sum, topology};
 use serve::{Server, Wires};
 use slab::{Slab, is_up, raise};
 use std::sync::Arc;

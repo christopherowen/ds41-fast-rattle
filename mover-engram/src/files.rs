@@ -7,7 +7,7 @@
 
 use crate::check;
 use crate::error::{During, Error, Result};
-use crate::rules::{HEADS, Keys, PAGE, Piece, RANKS, are_fine, are_names, held, laid, quarters, rows, size};
+use crate::rules::{HEADS, Keys, PAGE, Piece, RANKS, are_fine, are_names, held, laid, rows, size, split_rows};
 use crate::sha256::Sha256;
 use std::fs::File;
 use std::io::Read;
@@ -127,15 +127,22 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 impl Table {
     pub fn open(folder: &Path, late: bool, me: u32, keys: &Keys) -> Result<Self> {
+        Self::open_for_world(folder, late, me, RANKS, keys)
+    }
+
+    /// Opens rank `me`'s Engram table shard for `ranks` (`1..=4`), supporting both `DS41ENG2`
+    /// balanced-shard headers (validating `world_size == ranks`) and headerless contiguous shards.
+    pub fn open_for_world(folder: &Path, late: bool, me: u32, ranks: u32, keys: &Keys) -> Result<Self> {
+        check!((1..=RANKS).contains(&ranks) && me < ranks, "invalid Engram rank {me} for {ranks} ranks");
         let path = folder.join(name(late, me));
         let mut page = [0; PAGE as usize];
         let file = File::open(&path).during(path.display())?;
         let len = file.metadata().during(path.display())?.len();
         file.read_exact_at(&mut page, 0).during(path.display())?;
         let found = if &page[..8] == b"DS41ENG2" {
-            Self::by_header(&page, late, me, keys).map(|pieces| (PAGE, pieces))
+            Self::by_header(&page, late, me, ranks, keys).map(|pieces| (PAGE, pieces))
         } else {
-            let pieces = laid((0..RANKS).zip(quarters(ROWS[usize::from(late)])));
+            let pieces = laid((0..ranks).zip(split_rows(ROWS[usize::from(late)], ranks)));
             pieces.map(|pieces| (0, pieces)).ok_or_else(|| Error("too many rows".into()))
         };
         let (start, pieces) = found.during(path.display())?;
@@ -157,14 +164,14 @@ impl Table {
 
     /// Which rank has which heads: `decode_balanced_shard_header_v2` and `validate_balanced_shard_header_v2`. The
     /// heads also have to be those of the hash, which the original doesn't look at.
-    fn by_header(page: &[u8], late: bool, me: u32, keys: &Keys) -> Result<Vec<Piece>> {
+    fn by_header(page: &[u8], late: bool, me: u32, ranks: u32, keys: &Keys) -> Result<Vec<Piece>> {
         check!(long(page, HEADER) == fnv(&page[..HEADER]), "the header's checksum is wrong");
         let has = [8, 16, 20, 24, 28].map(|at| word(page, at));
-        let needs = [2, LAYERS[usize::from(late)], me, RANKS, HEADS as u32];
+        let needs = [2, LAYERS[usize::from(late)], me, ranks, HEADS as u32];
         check!(has == needs, "version, layer, rank, ranks and heads are {has:?} instead of {needs:?}");
         check!(long(page, 48) == PAGE, "the rows start at {} instead of {PAGE}", long(page, 48));
         let owners: Vec<u32> = page[56..56 + HEADS].iter().map(|&owner| owner.into()).collect();
-        check!(owners.iter().all(|&owner| owner < RANKS), "a head belongs to none of the ranks: {owners:?}");
+        check!(owners.iter().all(|&owner| owner < ranks), "a head belongs to none of the {ranks} ranks: {owners:?}");
         let sizes = (0..HEADS).map(|head| long(page, 272 + 8 * head));
         let pieces = laid(owners.into_iter().zip(sizes)).ok_or_else(|| Error("too many rows".into()))?;
         for (head, piece) in pieces.iter().enumerate() {

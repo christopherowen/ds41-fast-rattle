@@ -199,8 +199,19 @@ impl Rows {
     /// `start` for many rows, or if the first of them don't go on. It finds the numbers for the mixes of all rows too,
     /// which `balance` then needs. The rows are those from `first` on.
     pub fn start_wide(&mut self, on: On<'_>, mix: &Mix, first: usize, rows: usize, whole: bool) -> Result<()> {
+        self.start_wide_into(on, mix, first, 0, rows, whole)
+    }
+
+    /// Sequence-parallel `start_wide` operating exclusively on `[at..at + rows]` across streams, input, codes, and scales.
+    pub fn start_wide_at(&mut self, on: On<'_>, mix: &Mix, at: usize, rows: usize, whole: bool) -> Result<()> {
+        self.start_wide_into(on, mix, at, at, rows, whole)
+    }
+
+    fn start_wide_into(
+        &mut self, on: On<'_>, mix: &Mix, first: usize, out_at: usize, rows: usize, whole: bool,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let (program, end) = (&kernels.streams.project_and_norm, first + rows);
+        let (program, end, out_end) = (&kernels.streams.project_and_norm, first + rows, out_at + rows);
         program.project_and_norm(
             stream,
             &*kernels.one(rows.div_ceil(16), 128, |shape| program.prepare_project_and_norm(shape))?,
@@ -209,9 +220,9 @@ impl Rows {
             &*stream.read(&mix.function, ..)?.of()?,
             &*stream.read(&mix.norm, ..)?.of()?,
             &mut *stream.write(&mut self.mixes, ..rows * 24)?,
-            &mut *stream.write(&mut self.input, ..rows * HIDDEN)?.of()?,
-            &mut *stream.write(&mut self.codes, ..rows * HIDDEN)?.of()?,
-            &mut *stream.write(&mut self.scales, ..rows * HIDDEN / 32)?,
+            &mut *stream.write(&mut self.input, out_at * HIDDEN..out_end * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.codes, out_at * HIDDEN..out_end * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.scales, out_at * (HIDDEN / 32)..out_end * (HIDDEN / 32))?,
             rows as u32,
             EPSILON,
             whole.into(),
@@ -226,8 +237,20 @@ impl Rows {
     pub fn go_on_wide(
         &mut self, on: On<'_>, mix: &Mix, from: usize, to: usize, rows: usize, whole: bool,
     ) -> Result<()> {
+        self.go_on_wide_into(on, mix, from, to, 0, rows, whole)
+    }
+
+    /// Sequence-parallel `go_on_wide` operating exclusively on `[at..at + rows]` while reading local `output[..rows]`.
+    pub fn go_on_wide_at(&mut self, on: On<'_>, mix: &Mix, at: usize, rows: usize, whole: bool) -> Result<()> {
+        self.go_on_wide_into(on, mix, at, at, at, rows, whole)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn go_on_wide_into(
+        &mut self, on: On<'_>, mix: &Mix, from: usize, to: usize, out_at: usize, rows: usize, whole: bool,
+    ) -> Result<()> {
         let On { kernels, stream, .. } = on;
-        let program = &kernels.streams.update_wide_and_norm_exact;
+        let (program, out_end) = (&kernels.streams.update_wide_and_norm_exact, out_at + rows);
         program.update_wide_and_norm_exact(
             stream,
             &*kernels.one(rows.div_ceil(16), 128, |shape| program.prepare_update_wide_and_norm_exact(shape))?,
@@ -240,9 +263,9 @@ impl Rows {
             &*stream.read(&mix.norm, ..)?.of()?,
             &mut *stream.write(&mut self.next, to * 4 * HIDDEN..(to + rows) * 4 * HIDDEN)?.of()?,
             &mut *stream.write(&mut self.mixes, ..rows * 24)?,
-            &mut *stream.write(&mut self.input, ..rows * HIDDEN)?.of()?,
-            &mut *stream.write(&mut self.codes, ..rows * HIDDEN)?.of()?,
-            &mut *stream.write(&mut self.scales, ..rows * HIDDEN / 32)?,
+            &mut *stream.write(&mut self.input, out_at * HIDDEN..out_end * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.codes, out_at * HIDDEN..out_end * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.scales, out_at * (HIDDEN / 32)..out_end * (HIDDEN / 32))?,
             &mut *stream.nothing_mut()?,
             rows as u32,
             EPSILON,
@@ -328,17 +351,26 @@ impl Rows {
 
     /// Puts the output of half a layer into the streams, and no more. The new ones are at the rows from `first` on.
     pub fn update(&mut self, on: On<'_>, first: usize, rows: usize) -> Result<()> {
+        self.update_into(on, 0, first, rows)
+    }
+
+    /// Sequence-parallel `update` operating exclusively on `[at..at + rows]` while reading local `output[..rows]`.
+    pub fn update_at(&mut self, on: On<'_>, at: usize, rows: usize) -> Result<()> {
+        self.update_into(on, at, at, rows)
+    }
+
+    fn update_into(&mut self, on: On<'_>, from: usize, to: usize, rows: usize) -> Result<()> {
         let On { kernels, stream, .. } = on;
         let program = &kernels.core.mhc;
         program.update_streams(
             stream,
             &*kernels.two([3, rows], [256, 1], |shape| program.prepare_update_streams(shape))?,
-            &*stream.read(&self.streams, ..rows * 4 * HIDDEN)?.of()?,
+            &*stream.read(&self.streams, from * 4 * HIDDEN..(from + rows) * 4 * HIDDEN)?.of()?,
             &*stream.nothing()?,
             &*stream.read(&self.output, ..rows * HIDDEN)?.of()?,
             &*stream.read(&self.shares, ..rows * 4)?.of()?,
             &*stream.read(&self.crossed, ..rows * 16)?.of()?,
-            &mut *stream.write(&mut self.next, first * 4 * HIDDEN..(first + rows) * 4 * HIDDEN)?.of()?,
+            &mut *stream.write(&mut self.next, to * 4 * HIDDEN..(to + rows) * 4 * HIDDEN)?.of()?,
             1,
             640,
         )?;

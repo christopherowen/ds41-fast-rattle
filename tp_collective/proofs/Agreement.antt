@@ -1,0 +1,176 @@
+-- Formal proofs of structured 20-flag startup capability agreement (all 5 dependency-closure rules,
+-- fail-closed rejection, bounds, and commutativity by elementary boolean logic — zero opaque `bit_and`),
+-- sticky first-fault latching, and atomic commit / rollback safety across all ranks.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Agreement ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, min, ℕ, ◌<◌, ◌≤◌
+from Rattle.tp_collective.specs use
+    CommitState, agree_caps, close_cap_deps, collective_step, epoch_of, is_committed,
+    join_cap_flags, latch_fault, pdl_should_trigger
+from Rattle.tp_collective.types use CapFlags
+from RattleGenerated.Prelude use None, Some
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.Path use ap, refl, subst, ◌≡◌
+
+-- ## Sticky First-Fault Latching
+
+pub first-fault-sticky : (cur code : ℕ) → 0 < cur → latch_fault cur code ≡ cur
+first-fault-sticky cur code pos = grind only pos
+
+pub fault-never-clears : (cur code : ℕ) → (ltb 0 cur || ltb 0 code) ≡ true → 0 < latch_fault cur code
+fault-never-clears cur code some = grind only some
+
+-- ## Fail-Closed Commit & Atomic Rollback Safety
+
+pub fail-closed-abort : (fault : ℕ) (arrived matched : Bool) (prev seq : ℕ)
+    → (ltb 0 fault || (not arrived || not matched)) ≡ true
+    → (is_committed (collective_step fault arrived matched prev seq) ≡ false)
+        × (epoch_of (collective_step fault arrived matched prev seq) ≡ prev)
+fail-closed-abort fault arrived matched prev seq bad = grind only bad
+
+pub commits-iff-clean : (fault : ℕ) (arrived matched : Bool) (prev seq : ℕ)
+    → is_committed (collective_step fault arrived matched prev seq) ≡ true
+    → (fault ≡ 0) × (arrived ≡ true) × (matched ≡ true) × (epoch_of (collective_step fault arrived matched prev seq) ≡ seq)
+commits-iff-clean fault arrived matched prev seq ok = grind only ok
+
+-- ## All 5 Structured Dependency-Closure Rules (`sim.rs:150-189` 1:1)
+
+pub close-rule1 : (f : CapFlags) (m : ℕ) → (not f.ring_direct || eqb m 0) ≡ true
+    → let out = close_cap_deps f m in
+      (out.1 ≡ 0)
+        × (out.0.ring_direct ≡ false)
+        × (out.0.ring_zero_copy ≡ false)
+        × (out.0.ring_prefill_rs ≡ false)
+        × (out.0.ring_decode_ag ≡ false)
+        × (out.0.dspark_ring ≡ false)
+        × (out.0.cdfp16_rs ≡ false)
+        × (out.0.wormhole_roce ≡ false)
+        × (out.0.w2_direct_mr_cdfp16 ≡ false)
+        × (out.0.lpt_wormhole_2w ≡ false)
+        × (out.0.vision_roce_bcast ≡ false)
+        × (out.0.ring4_paired_rs ≡ false)
+        × (out.0.tp2_combine_tx ≡ false)
+        × (out.0.tp3_moe_2wave ≡ false)
+close-rule1 f m off = grind only off
+
+pub close-rule2 : (f : CapFlags) (m : ℕ) → (close_cap_deps f m).0.ring_zero_copy ≡ false
+    → let out = (close_cap_deps f m).0 in
+      (out.wormhole_roce ≡ false)
+        × (out.w2_direct_mr_cdfp16 ≡ false)
+        × (out.lpt_wormhole_2w ≡ false)
+        × (out.vision_roce_bcast ≡ false)
+        × (out.ring4_paired_rs ≡ false)
+        × (out.tp2_combine_tx ≡ false)
+        × (out.tp3_moe_2wave ≡ false)
+close-rule2 f m zc_off = grind only zc_off
+
+pub close-rule3 : (f : CapFlags) (m : ℕ) → (close_cap_deps f m).0.wormhole_roce ≡ false
+    → (close_cap_deps f m).0.lpt_wormhole_2w ≡ false
+close-rule3 f m wh_off = grind only wh_off
+
+pub close-rule4 : (f : CapFlags) (m : ℕ) → (close_cap_deps f m).0.sp_prefill ≡ false
+    → let out = (close_cap_deps f m).0 in
+      (out.sp_w2_overlap ≡ false)
+        × (out.ring_prefill_rs ≡ false)
+        × (out.cdfp16_rs ≡ false)
+        × (out.w2_direct_mr_cdfp16 ≡ false)
+close-rule4 f m sp_off = grind only sp_off
+
+pub close-rule5 : (f : CapFlags) (m : ℕ) → (close_cap_deps f m).0.ring_prefill_rs ≡ false
+    → let out = (close_cap_deps f m).0 in
+      (out.cdfp16_rs ≡ false) × (out.w2_direct_mr_cdfp16 ≡ false)
+close-rule5 f m rs_off = grind only rs_off
+
+-- ## Fail-Closed Startup Agreement, Bounds & Commutativity
+
+pub agree-fail-closed : (m_ok w_ok c_ok f_ok : Bool) (a b : CapFlags) (ma mb ta tb : ℕ)
+    → (not m_ok || (not w_ok || (not c_ok || not f_ok))) ≡ true
+    → agree_caps m_ok w_ok c_ok f_ok a b ma mb ta tb ≡ None
+agree-fail-closed m_ok w_ok c_ok f_ok a b ma mb ta tb bad = grind only bad
+
+pub agree-bounds : (m_ok w_ok c_ok f_ok : Bool) (a b : CapFlags) (ma mb ta tb : ℕ) (f : CapFlags) (m t : ℕ)
+    → agree_caps m_ok w_ok c_ok f_ok a b ma mb ta tb ≡ Some (f, m, t)
+    → (m ≤ ma) × (m ≤ mb) × (ta ≤ t) × (tb ≤ t)
+agree-bounds m_ok w_ok c_ok f_ok a b ma mb ta tb f m t is = grind only is
+
+bool-and-comm : (x y : Bool) → (x && y) ≡ (y && x)
+bool-and-comm false false = refl
+bool-and-comm false true = refl
+bool-and-comm true false = refl
+bool-and-comm true true = refl
+
+ap-bool : {B : Type 0} {f g : Bool → B} {x y : Bool} → f ≡ g → x ≡ y → f x ≡ g y
+ap-bool {f = f} {x = x} {y = y} fg xy = subst (λ h. f x ≡ h y) fg (ap f xy)
+
+mk-cap : Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool
+    → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → Bool → CapFlags
+mk-cap f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 = record {
+    ring_direct = f0;
+    decode_rsag = f1;
+    bf16_ag = f2;
+    rsbal = f3;
+    rabenseifner = f4;
+    sp_prefill = f5;
+    sp_w2_overlap = f6;
+    ring_zero_copy = f7;
+    ring_prefill_rs = f8;
+    ring_decode_ag = f9;
+    dspark_ring = f10;
+    cdfp16_rs = f11;
+    wormhole_roce = f12;
+    w2_direct_mr_cdfp16 = f13;
+    rdma_ctrl = f14;
+    lpt_wormhole_2w = f15;
+    vision_roce_bcast = f16;
+    ring4_paired_rs = f17;
+    tp2_combine_tx = f18;
+    tp3_moe_2wave = f19;
+}
+
+join-comm : (a b : CapFlags) → join_cap_flags a b ≡ join_cap_flags b a
+unfolding mk-cap
+join-comm a b =
+    ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+      (ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+        (ap-bool (ap-bool (ap-bool (ap-bool (ap-bool
+          (ap-bool (ap-bool (ap-bool (ap-bool
+            (ap mk-cap (bool-and-comm a.ring_direct b.ring_direct))
+            (bool-and-comm a.decode_rsag b.decode_rsag))
+            (bool-and-comm a.bf16_ag b.bf16_ag))
+            (bool-and-comm a.rsbal b.rsbal))
+            (bool-and-comm a.rabenseifner b.rabenseifner))
+            (bool-and-comm a.sp_prefill b.sp_prefill))
+            (bool-and-comm a.sp_w2_overlap b.sp_w2_overlap))
+            (bool-and-comm a.ring_zero_copy b.ring_zero_copy))
+            (bool-and-comm a.ring_prefill_rs b.ring_prefill_rs))
+            (bool-and-comm a.ring_decode_ag b.ring_decode_ag))
+            (bool-and-comm a.dspark_ring b.dspark_ring))
+            (bool-and-comm a.cdfp16_rs b.cdfp16_rs))
+            (bool-and-comm a.wormhole_roce b.wormhole_roce))
+            (bool-and-comm a.w2_direct_mr_cdfp16 b.w2_direct_mr_cdfp16))
+            (bool-and-comm a.rdma_ctrl b.rdma_ctrl))
+            (bool-and-comm a.lpt_wormhole_2w b.lpt_wormhole_2w))
+            (bool-and-comm a.vision_roce_bcast b.vision_roce_bcast))
+            (bool-and-comm a.ring4_paired_rs b.ring4_paired_rs))
+            (bool-and-comm a.tp2_combine_tx b.tp2_combine_tx))
+            (bool-and-comm a.tp3_moe_2wave b.tp3_moe_2wave)
+
+pub agree-commutative : (m_ok w_ok c_ok f_ok : Bool) (a b : CapFlags) (ma mb ta tb : ℕ)
+    → agree_caps m_ok w_ok c_ok f_ok a b ma mb ta tb ≡ agree_caps m_ok w_ok c_ok f_ok b a mb ma tb ta
+agree-commutative m_ok w_ok c_ok f_ok a b ma mb ta tb =
+    let jf = join-comm a b in
+    let mm : min ma mb ≡ min mb ma = omega only in
+    let mt : max ta tb ≡ max tb ta = omega only in
+    grind only (jf, mm, mt)
+
+-- ## PDL Early-Launch Safety (Never Triggers on Fault or Before Peer Arrival Acquire)
+
+pub pdl-trigger-requires-clean-arrival : (fault : ℕ) (arrived : Bool)
+    → pdl_should_trigger fault arrived ≡ true → (fault ≡ 0) × (arrived ≡ true)
+pdl-trigger-requires-clean-arrival fault arrived ok = grind only ok
+
+pub pdl-never-triggers-on-fault : (fault : ℕ) (arrived : Bool)
+    → (ltb 0 fault || not arrived) ≡ true → pdl_should_trigger fault arrived ≡ false
+pdl-never-triggers-on-fault fault arrived bad = grind only bad

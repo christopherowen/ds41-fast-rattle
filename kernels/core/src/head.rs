@@ -149,25 +149,31 @@ pub mod kernels {
         }
     }
 
-    /// `rt_lm_head_reduce4_argmax_kernel` (16_lm_head.cuh:239): the best of the four ranks' candidates for each row,
+    /// `rt_lm_head_reduce4_argmax_kernel` (16_lm_head.cuh:239): the best of the ranks' candidates for each row,
     /// each a score in the low half and a token above it. The top word of the result is zero.
+    ///
+    /// Generalized over `ranks = gathered.len() / out.len()` (`W in 1..=4`) in canonical rank order `0..ranks`
+    /// so every rank produces identical bits (including NaN/Inf). Bit-identical to TP4 when `ranks == 4`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        gathered.len() == 4 * out.len(), out.len() <= 32 * grid.x,
+        out.len() <= gathered.len(), out.len() <= 32 * grid.x,
     ))]
     #[verify(no_oob_idx(gathered, out), disjoint_writes(out))]
     pub fn best_of_ranks(gathered: &[u128], out: &mut [u128]) {
         let _ = launch;
         let row = thread::blockIdx_x() as usize * 32 + thread::threadIdx_x() as usize;
-        if row >= out.len() {
+        let rows = out.len();
+        if row >= rows {
             return;
         }
         let of = gathered[row];
         let (mut score, mut token) = (f64::from_bits(of as u64), (of >> 64) as i32);
-        or_better!(score, token, gathered[out.len() + row]);
-        or_better!(score, token, gathered[2 * out.len() + row]);
-        or_better!(score, token, gathered[3 * out.len() + row]);
+        let mut at = rows + row;
+        while at < gathered.len() {
+            or_better!(score, token, gathered[at]);
+            at += rows;
+        }
         out[row] = score.to_bits() as u128 | (token as u32 as u128) << 64;
     }
 
