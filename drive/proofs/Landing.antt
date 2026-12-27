@@ -9,7 +9,7 @@ from Rattle.begin.specs use Stopped
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Runs use first-step
 from Rattle.begin.specs.Lemmas.Slots use untouched-held
-from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
+from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut, told-sure
 from Rattle.begin.specs.Lemmas.Tried use joins-half, lost-joins, lost-turn, won-joins, won-turn
 from Rattle.begin.specs.Lemmas.Turns use
     in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
@@ -152,6 +152,7 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
                 (passes.rest slot beside (inl (λ never. absurd (grind only (never, was))))).2
                   ∙ begins.right.shut slot job was (not-begun slot job is_job isnt) beside_all
           ]);
+        sure = told-sure told (passes.sure begins.right.sure);
         short = λ slot job is_job. begins.right.short slot job (was-there slot job is_job);
         narrow = chunk-still {old = old} {new = new} {before = engine_in run} {after = inner.engine} lands.remembers.0 begun.1
           (λ slot job own is_job.

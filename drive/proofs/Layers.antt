@@ -8,7 +8,7 @@ from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Orders use at-other
 from Rattle.begin.specs.Lemmas.Settled use settled-from
 from Rattle.begin.specs.Lemmas.Turns use piece-agrees
-from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Mover use World, at
 from Rattle.begin.specs.Runs use all_stopped
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
@@ -47,6 +47,11 @@ chunk-job (Some one) {engine} {part} is =
       part-is (chunk one.rows) one.slot (held_by one.slot engine) (text_of one.slot engine) (job_of one.slot engine) {part = part} is in
     (job, ap (λ slot. job_of slot engine) slot ∙ has)
 
+stopped-sure : (parts : List Rows) (world : World) → ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ)
+    → (all_stopped parts world).unsure slot ≡ false
+stopped-sure [] _ sure = sure
+stopped-sure (part ∷ rest) world sure = stopped-sure rest (record world { opens = at part.slot true world.opens; }) sure
+
 -- They change nothing that is remembered, and only the chunk's slot is open then.
 pub slice-keeps : {pasts : Pasts} {inner : Loop} {world : World} {stage last : Stage} {part : Part} (row : Part) (asked : List Asked)
     (work : Work) → begun_part inner ≡ Some part → row.slot ≡ part.slot → work.parts ≡ [ rows_of inner.engine row ] → work.to < 40
@@ -60,6 +65,7 @@ slice-keeps {pasts} {inner} {world} {stage} {last} {part} row asked work chunk_i
             → (job : Job) × (job_of one.slot inner.engine ≡ Some job)) (sym parts) (only-its job its)) matches.fits agrees in
     settled-from (all_stopped work.parts world, now, all_stopped work.parts world, Told.nothing_more, record {
       fits = fits; clean = matches.clean; short = matches.short; narrow = matches.narrow;
+      sure = stopped-sure work.parts world matches.sure;
       shut = λ other one is_job isnt.
         let differs : other ≢ row.slot = λ same.
           let begun = ap (λ slot. is_begun slot inner.begun) (same ∙ slot) ∙ (part-slot {part = part} inner.begun chunk_is).0 in

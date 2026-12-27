@@ -52,6 +52,7 @@ layers-match {pasts} {inner} {inner'} {world} same goes_on narrow matches = reco
     | inl was ↦ absurd (grind only (goes_on slot was, isnt))
     | inr wasnt ↦ wasnt
   ]);
+  sure = matches.sure;
   short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
   narrow = narrow;
 }
@@ -72,6 +73,7 @@ turn-fits {pasts} {inner} {run} {world} same goes_on narrow small ends alone bes
         ]
       | inr wasnt ↦ wasnt
     ]);
+  sure = matches.sure;
   short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
   narrow = narrow; small = small; ends = ends; alone = alone; beside = beside;
 }

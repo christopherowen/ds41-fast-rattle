@@ -162,7 +162,7 @@ books-impl-Books-mapped-loop-slab-preserved it =
 -- What the mover has before its first order.
 nothing_yet : World
 nothing_yet = record {
-  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; needs = λ _. 0; upper = λ _. true;
+  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; needs = λ _. 0; upper = λ _. true; unsure = λ _. false;
   checks = λ _. None; salts = λ _. 0; runs = λ _. [];
 }
 
@@ -190,7 +190,7 @@ impl-Drive-new-invariant_of-result it =
     let matches : Matches books.pasts inner nothing_yet = record {
       fits = it.new-books.ensures.right engine nothing_yet it.bare-stepper.ensures.size unused;
       clean = λ slot _. it.new-books.ensures.nothing.1 slot;
-      shut = λ _ _ _ _. refl;
+      shut = λ _ _ _ _. refl; sure = λ _. refl;
       short = λ slot job runs. absurd (no_job slot job runs);
       narrow = λ part is. absurd (not-none (sym (sym (ap (λ begun. part_from begun engine) it.bare-stepper.ensures.start.0) ∙ is)));
     } in

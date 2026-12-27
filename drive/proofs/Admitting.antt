@@ -12,7 +12,7 @@ from Rattle.admit.types use memory-Admitted as Admitted
 from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, way_at
 from Rattle.begin.specs.Faults use allowed
 from Rattle.begin.specs.Lemmas.Lists use drop-found, not-none
-from Rattle.begin.specs.Lemmas.Orders use still-shut
+from Rattle.begin.specs.Lemmas.Orders use still-shut, still-sure
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
 from Rattle.begin.specs.Mover use All_ready, World, after as world_after
 from Rattle.begin.specs.Told use Told
@@ -288,6 +288,7 @@ books-impl-Books-admit-returns-in-Some-clause-says it =
                 fits = subst (λ engine. Fits was.pasts engine (world_after first world)) engine fits;
                 clean = matches.clean;
                 shut = λ slot job is others. still-shut first world slot (matches.shut slot job is others);
+                sure = still-sure first world matches.sure;
                 short = matches.short; narrow = matches.narrow;
               }) ) ))
   where

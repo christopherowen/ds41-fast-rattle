@@ -562,6 +562,72 @@ runs-here before world (first ∷ rest) ordered (suc at) part found =
       ∙ runs-here before world rest
           (λ at at' one other is is' less. ordered (suc at) (suc at') one other is is' (omega only less)) at part found
 
+-- A slot is one of these parts', or it isn't.
+pub in-parts : (slot : ℕ) (parts : List Part)
+    → ((at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (slot ≡ part.slot)) ⊎ Not_in slot parts
+in-parts _ [] = inr (λ _ _ never. absurd (grind only never))
+in-parts slot (first ∷ rest) = elim (same_or_not slot first.slot) [
+      | inl same ↦ inl (0, first, refl, same)
+      | inr differs ↦ elim (in-parts slot rest) [
+          | inl (at, part, found, same) ↦ inl (suc at, part, found, same)
+          | inr beside ↦ inr (apart differs beside)
+        ]
+    ]
+  where
+    apart : slot ≢ first.slot → Not_in slot rest → Not_in slot (first ∷ rest)
+    apart differs _ zero part found =
+        let same : first ≡ part = grind only found in subst (λ (part : Part). slot ≢ part.slot) same differs
+    apart _ beside (suc at) part found = beside at part found
+
+-- ### Drafts that nobody has decided on
+
+-- What a turn does to them is what it does to the slots that are open.
+abbrev drafted_by : List Asked → List Rows → (ℕ → Bool) → ℕ → Bool
+drafted_by (_ ∷ more) (row ∷ rest) opens = drafted_by more rest (at row.slot (ltb 0 (length row.drafts)) opens)
+drafted_by [] _ opens = opens
+drafted_by (_ ∷ _) [] opens = opens
+
+ran-opens : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World)
+    → (all_ran texts asked rows world).opens ≡ drafted_by asked rows world.opens
+ran-opens _ [] _ _ = refl
+ran-opens _ (_ ∷ _) [] _ = refl
+ran-opens texts (one ∷ more) (row ∷ rest) world = ran-opens texts more rest (one_ran texts one row world)
+
+ran-unsure : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World)
+    → (all_ran texts asked rows world).unsure ≡ drafted_by asked rows world.unsure
+ran-unsure _ [] _ _ = refl
+ran-unsure _ (_ ∷ _) [] _ = refl
+ran-unsure texts (one ∷ more) (row ∷ rest) world = ran-unsure texts more rest (one_ran texts one row world)
+
+abbrev decided_by : List Cut → (ℕ → Bool) → ℕ → Bool
+decided_by [] opens = opens
+decided_by (one ∷ rest) opens = decided_by rest (at one.slot false opens)
+
+cuts-opens : (cuts : List Cut) (world : World) → (shorter cuts world).opens ≡ decided_by cuts world.opens
+cuts-opens [] _ = refl
+cuts-opens (one ∷ rest) world = cuts-opens rest (one_cut one world)
+
+cuts-unsure : (cuts : List Cut) (world : World) → (shorter cuts world).unsure ≡ decided_by cuts world.unsure
+cuts-unsure [] _ = refl
+cuts-unsure (one ∷ rest) world = cuts-unsure rest (one_cut one world)
+
+abbrev shown_unsure : World → World
+shown_unsure world = record world { opens = world.unsure }
+
+unsure-as-open : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (cuts : List Cut) (world : World)
+    → (shorter cuts (all_ran texts asked rows world)).unsure ≡ (shorter cuts (all_ran texts asked rows (shown_unsure world))).opens
+unsure-as-open texts asked rows cuts world =
+    cuts-unsure cuts (all_ran texts asked rows world) ∙ ap (decided_by cuts) (ran-unsure texts asked rows world)
+      ∙ sym (cuts-opens cuts (all_ran texts asked rows (shown_unsure world))
+        ∙ ap (decided_by cuts) (ran-opens texts asked rows (shown_unsure world)))
+
+-- Before the pass that has a slot's part, the slot has just what it had.
+pub unsure-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+    → (all_ran texts asked rows world).unsure slot ≡ world.unsure slot
+unsure-beside texts asked rows world slot isnt =
+    ap (λ unsure. unsure slot) (unsure-as-open texts asked rows [] world)
+      ∙ (ran-beside texts asked rows (shown_unsure world) slot isnt).opens_is
+
 -- What a turn leaves is what `Passes` asks for.
 pub turn-passes : {before after : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} {cuts : List Cut}
     (alone : List Bool) (world : World) → Planned before parts → All_stay before after parts → All_sent before parts asked rows
@@ -583,6 +649,15 @@ turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned s
   closed = λ at part found. (done at part found).closed;
   upper = λ at part found. (done at part found).upper;
   ready = λ at part found. (done at part found).ready;
+  sure = λ sure. λ slot. ap (λ unsure. unsure slot) (unsure-as-open (texts_of before) asked rows cuts world)
+      ∙ elim (in-parts slot parts) [
+        | inl (at, part, found, same) ↦
+            ap (shorter cuts (all_ran (texts_of before) asked rows (shown_unsure world))).opens same
+              ∙ (part-done (shown_unsure world) planned stays sent settles {at = at} {part = part} found).closed
+        | inr beside ↦
+            (cuts-beside cuts (all_ran (texts_of before) asked rows (shown_unsure world)) slot (settles.others slot beside)).opens_is
+              ∙ (ran-beside (texts_of before) asked rows (shown_unsure world) slot (sent.others slot beside)).opens_is ∙ sure slot
+      ];
   same = λ number.
     let first = ran-rest (texts_of before) asked rows world in
     let last = cuts-rest cuts (all_ran (texts_of before) asked rows world) in
@@ -734,23 +809,6 @@ bare-slot (_ ∷ _) [] never _ _ _ = absurd (grind only never)
 bare-slot (one ∷ _) (other ∷ _) same zero part found = (other, refl, grind only (same, found))
 bare-slot (_ ∷ rest) (_ ∷ others) same (suc at) part found = bare-slot rest others (grind only same) at part found
 
--- A slot is one of these parts', or it isn't.
-pub in-parts : (slot : ℕ) (parts : List Part)
-    → ((at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (slot ≡ part.slot)) ⊎ Not_in slot parts
-in-parts _ [] = inr (λ _ _ never. absurd (grind only never))
-in-parts slot (first ∷ rest) = elim (same_or_not slot first.slot) [
-      | inl same ↦ inl (0, first, refl, same)
-      | inr differs ↦ elim (in-parts slot rest) [
-          | inl (at, part, found, same) ↦ inl (suc at, part, found, same)
-          | inr beside ↦ inr (apart differs beside)
-        ]
-    ]
-  where
-    apart : slot ≢ first.slot → Not_in slot rest → Not_in slot (first ∷ rest)
-    apart differs _ zero part found =
-        let same : first ≡ part = grind only found in subst (λ (part : Part). slot ≢ part.slot) same differs
-    apart _ beside (suc at) part found = beside at part found
-
 -- `stage` takes the `Shorten` after all `Run`s of a turn.
 pub cut-agrees : {before after : Engine} {parts : List Part} {asked : List Asked} {rows : List Rows} {cuts : List Cut} (world : World)
     {middle last : Stage} → All_sent before parts asked rows → Settles after parts cuts
@@ -776,7 +834,7 @@ cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} 
       slots = λ slot below. let its = second.slots slot below in record {
         closed = its.closed; place = its.place; ready = its.ready;
         opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
-        upper = its.upper; recent = its.recent;
+        upper = its.upper; sure = its.sure; recent = its.recent;
       };
     }
 
@@ -806,7 +864,8 @@ pub passes-stopped : {before middle after : Engine} {parts : List Part} {alone :
     → ((slot : ℕ) → Stopped slot middle after) → Passes parts alone before middle world world'
     → Passes parts alone before after world world'
 passes-stopped {before} {middle} {after} {parts} {alone} {world} {world'} stopped passes = record {
-  rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same; needs = passes.needs; others = passes.others;
+  rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same; sure = passes.sure;
+  needs = passes.needs; others = passes.others;
   place = λ at part found some_held. place part (passes.place at part found) some_held;
   ready = λ at part found job is inside all. passes.ready at part found job is inside (whole part job all);
   upper = λ at part found some_held. passes.upper at part found (more part some_held);

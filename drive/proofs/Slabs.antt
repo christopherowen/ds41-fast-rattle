@@ -46,6 +46,7 @@ slabs-match {pasts} {inner} {inner'} {world} (alike, begun) matches = record {
   clean = clean-alike {pasts = pasts} {before = inner.engine} {after = inner'.engine} alike matches.clean;
   shut = λ slot job is others. matches.shut slot job (sym (alike.each_slot slot).job ∙ is)
       (ap (is_begun slot) (sym begun) ∙ others);
+  sure = matches.sure;
   short = λ slot job is. matches.short slot job (sym (alike.each_slot slot).job ∙ is);
   narrow = chunk-still {old = pasts} {new = pasts} {before = inner.engine} {after = inner'.engine} refl (inl begun)
     (λ slot job _ has. let one = alike.each_slot slot in (one.text, untouched-held one, sym one.job ∙ has, refl)) matches.narrow;

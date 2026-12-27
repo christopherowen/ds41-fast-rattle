@@ -25,7 +25,7 @@ at-other place other what before differs =
     ap (λ test. cond test what (before other)) {x = eqb other place} {y = false} (grind only differs)
 
 -- None of these orders opens anything.
-closes-more : (slots : List ℕ) (opens : ℕ → Bool) (slot : ℕ) → opens slot ≡ false → closes slots opens slot ≡ false
+pub closes-more : (slots : List ℕ) (opens : ℕ → Bool) (slot : ℕ) → opens slot ≡ false → closes slots opens slot ≡ false
 closes-more [] _ _ shut = shut
 closes-more (first ∷ rest) opens slot shut = closes-more rest (at first false opens) slot (on (eqb slot first))
   where
@@ -64,6 +64,40 @@ pub still-shut : (orders : List Order) (world : World) (slot : ℕ) → world.op
     → (after orders world).opens slot ≡ false
 still-shut [] _ _ shut = shut
 still-shut (order ∷ rest) world slot shut = still-shut rest (does order world) slot (one-shut order world slot shut)
+
+-- And none leaves drafts that nobody has decided on.
+pub one-sure : (order : Order) (world : World) → ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ)
+    → (does order world).unsure slot ≡ false
+one-sure (Order.Reset slots) world sure slot = closes-more slots world.unsure slot (sure slot)
+one-sure (Order.Keep _ _ _) _ sure slot = sure slot
+one-sure (Order.Restore _ _ _) _ sure slot = sure slot
+one-sure (Order.Forget _) _ sure slot = sure slot
+one-sure (Order.Replay _ _ _) _ sure slot = sure slot
+one-sure (Order.Ahead _ _ _) _ sure slot = sure slot
+one-sure (Order.Choose _) _ sure slot = sure slot
+one-sure (Order.Load _ _ _ _ _ _) _ sure slot = sure slot
+one-sure (Order.Map _) _ sure slot = sure slot
+one-sure (Order.Unmap _) _ sure slot = sure slot
+one-sure Order.Warm _ sure slot = sure slot
+one-sure (Order.Run _ _ _) _ sure slot = sure slot
+one-sure (Order.RunScored _ _ _) _ sure slot = sure slot
+one-sure (Order.Draft _ _) _ sure slot = sure slot
+one-sure (Order.Shorten _) _ sure slot = sure slot
+one-sure (Order.Fork _ _ _) _ sure slot = sure slot
+one-sure (Order.Join _ _ _) _ sure slot = sure slot
+one-sure Order.Stop _ sure slot = sure slot
+one-sure Order.Experts _ sure slot = sure slot
+one-sure (Order.Follow _ _ _) _ sure slot = sure slot
+one-sure (Order.Look _ _ _ _) _ sure slot = sure slot
+one-sure (Order.Place _ _ _) _ sure slot = sure slot
+one-sure (Order.Discard _) _ sure slot = sure slot
+one-sure (Order.Mask _ _) _ sure slot = sure slot
+one-sure (Order.Row _) _ sure slot = sure slot
+
+pub still-sure : (orders : List Order) (world : World) → ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ)
+    → (after orders world).unsure slot ≡ false
+still-sure [] _ sure = sure
+still-sure (order ∷ rest) world sure = still-sure rest (does order world) (one-sure order world sure)
 
 pub after-both : (first second : List Order) (world : World)
     → after (first ++ second) world ≡ after second (after first world)

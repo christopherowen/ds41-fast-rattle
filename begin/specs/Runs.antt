@@ -46,6 +46,7 @@ one_ran texts asked part world = record world {
   ready = at part.slot (ends_prompt asked part) world.ready;
   needs = at part.slot (needs_after asked part (world.needs part.slot)) world.needs;
   upper = at part.slot true world.upper;
+  unsure = at part.slot (ltb 0 (length part.drafts)) world.unsure;
 }
 
 abbrev pub all_ran : (texts : ℕ → List ℕ) → List Asked → List Rows → World → World
@@ -103,6 +104,7 @@ one_cut one world = record world {
   opens = at one.slot false world.opens;
   ready = at one.slot (ready_cut one world) world.ready;
   upper = at one.slot (upper_cut one world) world.upper;
+  unsure = at one.slot false world.unsure;
 }
 
 abbrev pub shorter : List Cut → World → World
@@ -259,7 +261,7 @@ slots_in (one ∷ rest) = one.slot ∷ slots_in rest
 abbrev pub taken_over : (slot : ℕ) → List ℕ → World → World
 taken_over slot tokens world = record world {
   places = at slot (Place.Has tokens) world.places; opens = at slot false world.opens; ready = at slot true world.ready;
-  upper = at slot true world.upper;
+  upper = at slot true world.upper; unsure = at slot false world.unsure;
 }
 
 -- Nobody has the slots of these branches. So nobody misses what they had.

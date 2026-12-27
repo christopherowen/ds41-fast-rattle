@@ -8,7 +8,7 @@ from Rattle.admit.types use memory-Admitted as Admitted, memory-Memory as Memory
 from Rattle.begin.specs use
     Begins, Begins_well, Is_clean, adopts, all_starts, first_orders, forget, is_slot, left_over, new_slot, nobody, past_at, way_at
 from Rattle.begin.specs.Lemmas.Lists use not-none, same-some, set-beside
-from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys, told-shut
+from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys, told-shut, told-sure
 from Rattle.begin.specs.Mover use World, admitted, after as world_after
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Begun, Pasts, Way
@@ -89,6 +89,7 @@ gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job
         | inr differs ↦ told-shut slot told
             (matches.shut slot one (others slot one differs is) (sym (ap (is_begun slot) begun) ∙ not_begun))
       ];
+      sure = told-sure told matches.sure;
       short = λ slot one is. elim (same_or_not slot got.slot) [
         | inl same ↦ subst (λ (job : Job). job.prompt ≤ 1048576)
             (same-some (sym is_job ∙ ap (λ slot. job_of slot after.engine) (sym same) ∙ is)) short

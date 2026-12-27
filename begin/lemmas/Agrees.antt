@@ -167,6 +167,7 @@ pub record Others (slot : ℕ) (world after : World) : Type 0 where
   pub ready : (other : ℕ) → other ≢ slot → after.ready other ≡ world.ready other
   pub needs : (other : ℕ) → other ≢ slot → after.needs other ≡ world.needs other
   pub upper : (other : ℕ) → other ≢ slot → after.upper other ≡ world.upper other
+  pub unsure : (other : ℕ) → other ≢ slot → after.unsure other ≡ world.unsure other
   pub checks : after.checks ≡ world.checks
 
 pub not-half : (half : Maybe Half) (slot : ℕ) → is_half (cond (is_half half slot) none half) slot ≡ false
@@ -245,6 +246,7 @@ agrees-with {slot} {world} {after} {stage} known small agrees others here = reco
             (subst ((known_of stage other).whole ≤◌) (sym (others.needs other differs)) was.needs);
           stopped = λ half. subst Unrun (sym is) (was.stopped (was-half stage.half slot other half));
           upper = λ now. ap (λ known. known.window) is ∙ was.upper (sym (others.upper other differs) ∙ now);
+          sure = λ now. ap (λ known. known.unsure) is ∙ was.sure (sym (others.unsure other differs) ∙ now);
           recent = subst (Recent (after.places other)) (sym is)
             (subst (λ place. Recent place (known_of stage other)) (sym (others.places other differs)) was.recent);
           kept = subst Has_some (sym is) was.kept;
@@ -281,6 +283,7 @@ agrees-put {slot} {world} {after} {stage} known small agrees others shut sure pl
       needs = subst (λ (known : Known). known.whole ≤ after.needs slot) (sym here_is) needs;
       kept = subst Has_some (sym here_is) some_there;
       upper = λ now. ap (λ known. known.window) here_is ∙ upper now;
+      sure = λ _. ap (λ known. known.unsure) here_is ∙ sure;
       recent = subst (Recent (after.places slot)) (sym here_is) recent;
     }
 
@@ -305,6 +308,7 @@ reset-agrees {slot} {world} {stage} small agrees =
           opens = λ other differs. at-other slot other false world.opens differs;
           ready = λ other differs. at-other slot other false world.ready differs; needs = λ other differs. at-other slot other 0 world.needs differs;
           upper = λ other differs. at-other slot other true world.upper differs;
+          unsure = λ other differs. at-other slot other false world.unsure differs;
           checks = refl;
         })
         (at-same slot false world.opens) refl
@@ -329,7 +333,7 @@ forget-agrees number {world} {stage} some_there agrees =
         record {
           closed = its.closed; place = its.place; ready = its.ready;
           opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
-              upper = its.upper; recent = its.recent;
+              upper = its.upper; sure = its.sure; recent = its.recent;
         };
       distinct = distinct-removed stage.points number agrees.distinct;
       clear = agrees.clear;
@@ -426,7 +430,7 @@ mod _ {slot long number : ℕ} {world : World} {stage : Stage} (may : May (Order
             record {
               closed = its.closed; place = its.place; ready = its.ready;
               opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
-              upper = its.upper; recent = its.recent;
+              upper = its.upper; sure = its.sure; recent = its.recent;
             };
           distinct = distinct-added stage.points one agrees.distinct free;
           clear = agrees.clear;
@@ -491,7 +495,7 @@ mod _ {slot long number : ℕ} {world : World} {stage : Stage} (may : May (Order
               places = λ other differs. at-other slot other has_now world.places differs;
               opens = λ _ _. refl;
               ready = λ other differs. at-other slot other true world.ready differs; needs = λ other differs. at-other slot other 0 world.needs differs;
-              upper = λ other differs. at-other slot other true world.upper differs;
+              upper = λ other differs. at-other slot other true world.upper differs; unsure = λ _ _. refl;
               checks = refl;
             })
             is_free.1 refl
@@ -527,7 +531,7 @@ replay-agrees {slot} {from_} {kept} {world} {stage} (whole, has, some_from, more
           places = λ other differs. at-other slot other (Place.Again from_ kept []) world.places differs;
           opens = λ _ _. refl;
           ready = λ other differs. at-other slot other false world.ready differs; needs = λ other differs. at-other slot other 0 world.needs differs;
-          upper = λ other differs. at-other slot other true world.upper differs;
+          upper = λ other differs. at-other slot other true world.upper differs; unsure = λ _ _. refl;
           checks = refl;
         })
         whole.1 refl
@@ -587,7 +591,7 @@ mod _ {slot from_ : ℕ} {tokens : List ℕ} {world : World} {stage : Stage}
       (record now_known { last = lesser 16 ran }) free_slot.0 agrees
       (record {
         places = λ other differs. at-other slot other (told_of (world.places slot) tokens) world.places differs;
-        opens = λ _ _. refl; ready = λ _ _. refl; needs = λ _ _. refl; upper = λ _ _. refl; checks = refl;
+        opens = λ _ _. refl; ready = λ _ _. refl; needs = λ _ _. refl; upper = λ _ _. refl; unsure = λ _ _. refl; checks = refl;
       })
       free_slot.1 ((agrees.slots slot free_slot.0).closed free_slot.1).0
       (subst (λ place. Same_place place (record now_known { last = lesser 16 ran }))
@@ -635,7 +639,7 @@ used-agrees agrees = record {
     record {
       closed = its.closed; place = its.place; ready = its.ready;
       opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
-              upper = its.upper; recent = its.recent;
+              upper = its.upper; sure = its.sure; recent = its.recent;
     };
 }
 
@@ -707,6 +711,7 @@ start-agrees most pages slab slabs {world} (each_slot, no_checks) = record {
       needs = subst (λ (known : Known). known.whole ≤ world.needs slot) (sym is) omega;
       kept = subst Has_some (sym is) none-kept;
       upper = λ _. ap (λ known. known.window) is;
+      sure = λ _. ap (λ known. known.unsure) is;
       recent = subst (Recent (world.places slot)) (sym is)
         (subst (λ place. Recent place fresh) (sym empty) fresh-recent);
     };

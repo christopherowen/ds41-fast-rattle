@@ -35,6 +35,8 @@ pub record World : Type 0 where
   pub places : ℕ → Place
   -- Whether a slot has drafts that nobody has decided on yet, or a chunk that has stopped between two layers.
   pub opens : ℕ → Bool
+  -- Whether it has such drafts.
+  pub unsure : ℕ → Bool
   -- Whether a slot has the state after a whole prompt, or after a token that the model wrote. After an earlier chunk of a
   -- prompt it hasn't: rows are missing that only the rest of the prompt needs, and there is nothing to choose a token from.
   pub ready : ℕ → Bool
@@ -100,7 +102,7 @@ does (Order.Forget numbers) world = record world { checks = forgets numbers worl
 does (Order.Reset slots) world =
     record world {
       places = resets slots world.places; opens = closes slots world.opens; ready = closes slots world.ready;
-      needs = needs_none slots world.needs; upper = fills slots world.upper;
+      needs = needs_none slots world.needs; upper = fills slots world.upper; unsure = closes slots world.unsure;
     }
 does (Order.Replay slot from_ kept) world =
     record world { places = at slot (Again from_ kept []) world.places; ready = at slot false world.ready;
@@ -218,6 +220,8 @@ pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine
   pub closed : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → world'.opens part.slot ≡ false
   -- A pass brings all layers of the rows that it runs.
   pub upper : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < held_by part.slot after → world'.upper part.slot ≡ true
+  -- All drafts are decided on.
+  pub sure : ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ) → world'.unsure slot ≡ false
   -- The part had the last rows of its prompt.
   pub ready : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
       → (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after

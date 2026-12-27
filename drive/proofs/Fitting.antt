@@ -37,7 +37,7 @@ pub still-closed : {before after : Engine} {world world' : World} → Empties be
     → Closed after world world'
 still-closed {after = after} gone closed = record {
   closed = λ slot below is. closed.closed slot (omega only (below, gone.lets_go.count)) (gone.kept slot is);
-  same = closed.same; needs = closed.needs;
+  same = closed.same; needs = closed.needs; sure = closed.sure;
   upper = λ slot job is. closed.upper slot job ((gone.lets_go.slots slot (has-job {slot = slot} {engine = after} is)).3 job is);
 }
 

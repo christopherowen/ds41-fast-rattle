@@ -72,6 +72,7 @@ begins-agree routed {world} {stage} agrees = record {
       needs = subst (λ (known : Known). known.whole ≤ world.needs slot) (sym is) its.needs;
       kept = subst Has_some (sym is) its.kept;
       upper = λ now. ap (λ known. known.window) is ∙ its.upper now;
+      sure = λ now. ap (λ known. known.unsure) is ∙ its.sure now;
       recent = subst (Recent (world.places slot)) (sym is) (recent-plain (world.places slot) (known_of stage slot) its.recent);
     };
 }
@@ -332,6 +333,9 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows
       (subst (after.whole ≤◌) (sym (at-same part.slot (needs_after asked part (world.needs part.slot)) world.needs)) its-needs);
     kept = subst Has_some (sym is) (λ _. omega only its.some);
     upper = λ _. ap (λ known. known.window) is;
+    sure = λ now.
+      let bare : ltb 0 (length part.drafts) ≡ false = sym (at-same part.slot (ltb 0 (length part.drafts)) world.unsure) ∙ now in
+      ap (λ known. known.unsure) is ∙ ap (λ test. test && true) bare;
     recent = subst (Recent (then.places part.slot)) (sym is)
       (subst (λ place. Recent place after) (sym (at-same part.slot (place_after (texts part.slot) part) world.places)) after_recent);
   }
@@ -345,6 +349,7 @@ mod _ {texts : ℕ → List ℕ} {kind whole : ℕ} {asked : Asked} {part : Rows
         ready = λ other differs. at-other part.slot other (ends_prompt asked part) world.ready differs;
         needs = λ other differs. at-other part.slot other (needs_after asked part (world.needs part.slot)) world.needs differs;
         upper = λ other differs. at-other part.slot other true world.upper differs;
+        unsure = λ other differs. at-other part.slot other (ltb 0 (length part.drafts)) world.unsure differs;
         checks = refl;
       })
       its-slot
@@ -482,6 +487,7 @@ mod _ (kind to prompt : ℕ) (part : Rows) {world : World} {stage : Stage} (agre
     needs = subst (λ (known : Known). known.whole ≤ world.needs part.slot) (sym left_is) its.needs;
     kept = subst Has_some (sym left_is) its.kept;
     upper = λ now. ap (λ known. known.window) left_is ∙ its.upper now;
+    sure = λ _. ap (λ known. known.unsure) left_is ∙ sure;
     recent = subst (Recent (world.places part.slot)) (sym left_is)
       (recent-plain (world.places part.slot) (known_of stage part.slot) its.recent);
   }
@@ -507,6 +513,7 @@ mod _ (kind to prompt : ℕ) (part : Rows) {world : World} {stage : Stage} (agre
         needs = subst (λ (known : Known). known.whole ≤ world.needs slot) (sym same) its.needs;
         kept = subst Has_some (sym same) its.kept;
         upper = λ now. ap (λ known. known.window) same ∙ its.upper now;
+        sure = λ now. ap (λ known. known.unsure) same ∙ its.sure now;
         recent = subst (Recent (world.places slot)) (sym same) its.recent;
       }
 
@@ -868,6 +875,7 @@ mod _ {one : Cut} {world : World} {stage : Stage} (agrees : Agrees world stage) 
         opens = λ other differs. at-other one.slot other false world.opens differs;
         ready = λ other differs. at-other one.slot other (ready_cut one world) world.ready differs; needs = λ _ _. refl;
         upper = λ other differs. at-other one.slot other (upper_cut one world) world.upper differs;
+        unsure = λ other differs. at-other one.slot other false world.unsure differs;
         checks = refl;
       })
       (record {
@@ -884,6 +892,7 @@ mod _ {one : Cut} {world : World} {stage : Stage} (agrees : Agrees world stage) 
         stopped = λ stops. absurd (grind only (sym stops ∙ not-half stage.half one.slot));
         needs = subst (λ (known : Known). known.whole ≤ world.needs one.slot) (sym now_is) was.needs;
         kept = subst Has_some (sym now_is) can.some;
+        sure = λ _. ap (λ known. known.unsure) now_is;
         upper = λ now. ap (λ known. known.window) now_is ∙ upper_so (sym (at-same one.slot (upper_cut one world) world.upper) ∙ now);
         recent = subst (Recent (cut_world.places one.slot)) (sym now_is)
           (subst (λ place. Recent place has_now)

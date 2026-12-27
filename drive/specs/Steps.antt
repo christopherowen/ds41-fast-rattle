@@ -45,6 +45,7 @@ pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 wh
   pub fits : Fits pasts (engine_in run) world
   pub shut : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → is_begun slot run.step.begun ≡ false
       → Not_in slot (parts_in run) → world.opens slot ≡ false
+  pub sure : (slot : ℕ) → world.unsure slot ≡ false
   pub short : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ 1048576
   pub narrow : Chunk_fits pasts run.step.begun (engine_in run)
   pub small : Narrow (widest pasts.rules) pasts (engine_in run) (parts_in run)

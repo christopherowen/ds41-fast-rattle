@@ -245,7 +245,8 @@ each-too {rows = rows} (_, _, rules, _) small = subst (λ (rules : Rules). Each_
 matches-too : {pasts pasts' : Pasts} {inner : Loop} → Fit_too pasts pasts' → (world : World) → Matches pasts inner world
     → Matches pasts' inner world
 matches-too {pasts} {pasts'} {inner} (fits, clean, rules, slots) world matches = record {
-  fits = fits inner.engine world matches.fits; clean = clean inner.engine matches.clean; shut = matches.shut; short = matches.short;
+  fits = fits inner.engine world matches.fits; clean = clean inner.engine matches.clean; shut = matches.shut;
+  sure = matches.sure; short = matches.short;
   narrow = narrow-too {pasts = pasts} {pasts' = pasts'} {begun = inner.begun} {engine = inner.engine} rules slots matches.narrow;
 }
 
@@ -262,7 +263,8 @@ begins-too : {pasts pasts' : Pasts} {run : Running} {world : World} → Fit_too 
 begins-too {pasts} {pasts'} {run} {world} (fits, _, rules, slots) begins = record {
   planned = begins.planned; inside = begins.inside; waits = begins.waits;
   right = record {
-    fits = fits (engine_in run) world begins.right.fits; shut = begins.right.shut; short = begins.right.short;
+    fits = fits (engine_in run) world begins.right.fits; shut = begins.right.shut;
+    sure = begins.right.sure; short = begins.right.short;
     narrow = narrow-too {pasts = pasts} {pasts' = pasts'} {begun = run.step.begun} {engine = engine_in run} rules slots begins.right.narrow;
     small = small-too {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} {parts = parts_in run} rules slots begins.right.small;
     ends = begins.right.ends; alone = begins.right.alone; beside = begins.right.beside;

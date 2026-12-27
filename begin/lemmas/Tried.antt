@@ -6,7 +6,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Branch as Branch_ran
 from Rattle.begin.specs.Lemmas.Agrees use Others, agrees-put, resets-agree, used-agrees
 from Rattle.begin.specs.Lemmas.Lists use beyond, both, conj, either, long-set, set-beside, set-here, which
-from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, closes-more
 from Rattle.begin.specs.Lemmas.Runs use
     May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, last-grows, may-run, no-rows, nothing-more, one-agrees, plain, taken, told-three
 from Rattle.begin.specs.Lemmas.Turns use cut-agrees, in-rows, long-take, or-false, or-true, runs-beside, runs-here, turn-passes
@@ -95,6 +95,7 @@ agrees-alike {world} {stage} {other} agrees keeps unforked = record {
       needs = subst (λ (known : Known). known.whole ≤ world.needs slot) is its.needs;
       kept = subst Has_some is its.kept;
       upper = λ now. subst (λ known. known.window ≡ true) is (its.upper now);
+      sure = λ now. subst (λ known. known.unsure ≡ false) is (its.sure now);
       recent = subst (Recent (world.places slot)) is its.recent;
     };
 }
@@ -902,6 +903,7 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
             opens = λ other differs. at-other own.slot other false emptied.opens differs;
             ready = λ other differs. at-other own.slot other true emptied.ready differs; needs = λ _ _. refl;
             upper = λ other differs. at-other own.slot other true emptied.upper differs;
+            unsure = λ other differs. at-other own.slot other false emptied.unsure differs;
             checks = refl;
           })
           (at-same own.slot false emptied.opens) refl
@@ -965,6 +967,7 @@ passes-beside {alone = alone} {before = before} {branches = branches} {world = w
     (places ∙ resets-beside (slots_in branches) world.places slot isnt, runs,
       opens ∙ closes-beside (slots_in branches) world.opens slot isnt,
       upper ∙ fills-beside (slots_in branches) world.upper slot isnt);
+  sure = λ sure. passes.sure (λ slot. closes-more (slots_in branches) world.unsure slot (sure slot));
   upper = passes.upper; place = passes.place; closed = passes.closed; ready = passes.ready; same = passes.same;
   needs = λ at part found job is few.
     passes.needs at part found job is
@@ -988,7 +991,7 @@ runs-too _ agrees = record {
   size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
   slots = λ slot below. let its = agrees.slots slot below in record {
     closed = its.closed; place = its.place; ready = its.ready; opened = its.opened; drafts = its.drafts;
-    stopped = its.stopped; needs = its.needs; kept = its.kept; upper = its.upper; recent = its.recent;
+    stopped = its.stopped; needs = its.needs; kept = its.kept; upper = its.upper; sure = its.sure; recent = its.recent;
   };
 }
 
@@ -1016,7 +1019,7 @@ as-branch {part} {alone} {before} {after} {world} {world'} chosen passes = recor
   ready = λ at one found. subst (Ready_so before after world') (only-part its at one found) (passes.ready 0 part refl);
   upper = λ at one found. subst (λ (part : Part). 0 < held_by part.slot after → world'.upper part.slot ≡ true)
     (only-part its at one found) (passes.upper 0 part refl);
-  same = passes.same;
+  same = passes.same; sure = passes.sure;
   needs = λ at one found. subst (Needs_so before world world') (only-part its at one found) (passes.needs 0 part refl);
   others = λ slot beside. passes.others slot (λ at one found same.
       beside 0 its refl (same ∙ sym (ap (λ (part : Part). part.slot) (only-part part at one found))));
@@ -1229,6 +1232,11 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
         upper = λ at one found _.
           subst (λ (part : Part). world'.upper part.slot ≡ true) (only-part part at one found) uppers;
         same = λ _. (refl, refl);
+        sure = λ sure. λ slot. elim (same_or_not slot own.slot) [
+          | inl same ↦ subst (λ slot. world'.unsure slot ≡ false) (sym same) (at-same own.slot false without_them.unsure)
+          | inr differs ↦ at-other own.slot slot false without_them.unsure differs
+              ∙ closes-more (slots_in branches) world.unsure slot (sure slot)
+        ];
         needs = λ at one found job is few. omega only (needs-gone (slots_in branches) world.needs one.slot (part_beside at one found), few);
         others = λ slot beside is_taken.
           needs-gone (slots_in branches) world.needs slot (taken-not-idle {engine = before} {branches = branches} slot idle is_taken);

@@ -7,7 +7,7 @@ from Rattle.admit.specs.Memory use Evicted
 from Rattle.begin.specs use Closed, Fits, Lets_go, Placed, Swept, has_job, is_kept, is_slot, is_used, nobody, past_at, widened
 from Rattle.begin.specs.Agrees use Same_place
 from Rattle.begin.specs.Lemmas.Lists use beyond, either, not-none, same-some, take-long, which
-from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut
+from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut, still-sure
 from Rattle.begin.specs.Lemmas.Slots use untouched-held, untouched-kept, untouched-used
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
 from Rattle.begin.specs.Mover use Has, Place, World, after as world_after, at
@@ -137,7 +137,7 @@ pub closed-now : {pasts : Pasts} {before after : Engine} {world : World} → Fit
     → Closed after world world
 closed-now fits empties = record {
   closed = λ slot below is. (fits.slots slot (omega only (below, empties.lets_go.count))).closed (empties.kept slot is);
-  same = λ _. (refl, refl, refl, refl); needs = λ _. refl; upper = λ _ _ _. refl;
+  same = λ _. (refl, refl, refl, refl); needs = λ _. refl; upper = λ _ _ _. refl; sure = λ sure. sure;
 }
 
 -- `evict` answers whether the slot was parked.
@@ -313,6 +313,7 @@ tidy-matches {pasts} {pasts'} {before} {middle} {after} {later} {world} {shut} m
       fits = fits;
       clean = clean;
       shut = λ slot job is not_begun. still-shut later shut slot (shuts slot job (still slot job is) not_begun);
+      sure = still-sure later shut (closed.sure matches.sure);
       short = λ slot job is. matches.short slot job
         ((lets.slots slot (has-job {slot = slot} {engine = middle.engine} (still slot job is))).3 job (still slot job is));
       narrow = chunk-still {old = pasts} {new = pasts'} {before = before.engine} {after = after.engine} remembers.0 begun
@@ -399,6 +400,15 @@ cut-upper _ None _ _ _ = refl
 cut-upper slot (Some count) world other differs =
     at-other slot other (upper_cut (record { slot = slot; length = count; rows = 0 }) world) world.upper differs
 
+cut-sure : (slot : ℕ) (stopped : Option ℕ) (world : World) → ((other : ℕ) → world.unsure other ≡ false) → (other : ℕ)
+    → (cut_to slot stopped world).unsure other ≡ false
+cut-sure _ None _ sure = sure
+cut-sure slot (Some _) world sure = λ other. on other (eqb other slot)
+  where
+    on : (other : ℕ) (test : Bool) → cond test false (world.unsure other) ≡ false
+    on _ true = refl
+    on other false = sure other
+
 cut-needs : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
     → (cut_to slot stopped world).needs other ≡ world.needs other
 cut-needs _ None _ _ = refl
@@ -461,6 +471,7 @@ ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {s
         (cut-places slot stopped world keeps other, checks, salts, runs);
       needs = λ other. cut-needs slot stopped world other;
       upper = λ other job is. cut-upper slot stopped world other (apart other job is);
+      sure = cut-sure slot stopped world;
     }
 
     begun_still : (other : ℕ) → other ≢ slot → is_begun other after.begun ≡ false → is_begun other before.begun ≡ false

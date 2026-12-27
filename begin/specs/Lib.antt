@@ -514,6 +514,7 @@ pub record Closed (after : Engine) (world world' : World) : Type 0 where
       × (world'.salts slot ≡ world.salts slot) × (world'.runs slot ≡ world.runs slot)
   pub needs : (slot : ℕ) → world'.needs slot ≡ world.needs slot
   pub upper : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → world'.upper slot ≡ world.upper slot
+  pub sure : ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ) → world'.unsure slot ≡ false
 
 -- The whole prompt is there: nothing has to run.
 abbrev pub whole_for : List Origin → (prompt : ℕ) → Option Offer → Option Whole
