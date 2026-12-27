@@ -256,7 +256,7 @@ abbrev pub in_a_row {𝓁} : given.in_a_row-given {𝓁, _}
 in_a_row = record {
   loop-order = λ now.
       (now.all ++ specs.all_told now.order-iterator ≡ specs.all_told now.orders.now)
-      × (specs.each_fits specs.plain_fits now.order-iterator ≡ specs.each_fits specs.plain_fits now.orders.now);
+      × (specs.each_fits specs.plain_fits now.order-iterator ≡ true);
 }
 
 abbrev pub each_rest {𝓁} : given.each_rest-given {𝓁, _}

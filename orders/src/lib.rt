@@ -15,7 +15,7 @@ ghost {
         Sized, above, all_told, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
         drafting_words, drafts_are, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, how_word,
-        in_a_row, in_vocabulary, is_finite, is_quiet, kind, last_of, may_end, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
+        in_vocabulary, is_finite, is_quiet, kind, last_of, may_end, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
         order_fits, others_of, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
         read_each, read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text, row_size, sample_fits,
         sample_words, sampling_fits, plain_fits, row_fits, sampling_slot, sampling_words, short, short_twice, sizes, slot_fits, suits, text_words,
@@ -291,21 +291,22 @@ fn row_size(order: &Order) -> Option<usize>
     }
 }
 
-/// These orders in a row, or nothing if the mover wouldn't take one of them. What goes out are their own messages, one
-/// behind the other.
+/// These orders in a row. What goes out are their own messages, one behind the other.
 #[total]
-pub fn in_a_row(orders: &[Order]) -> Option<Order>
-    ensures { result ≡ in_a_row orders.now }
-    ensures own { body (Order.Row (all_told orders.now)) ≡ length orders.now ∷ each_words message_words orders.now }
+pub fn in_a_row(orders: &[Order]) -> Order
+    requires { each_fits plain_fits orders.now ≡ true }
+    ensures { result ≡ Order.Row (all_told orders.now) }
+    ensures own { body result ≡ length orders.now ∷ each_words message_words orders.now }
+    ensures fits {
+        row_fits (all_told orders.now) ≡ true → 2 ≤ length orders.now
+        → length (each_words message_words orders.now) < 16777216 → message_fits result ≡ true
+    }
 {
     let mut all = Vec::new();
     for order in orders {
-        if !plain_fits(order) {
-            return None;
-        }
         all.push(Message { kind: kind(order), words: body(order) });
     }
-    Some(Order::Row { orders: all })
+    Order::Row { orders: all }
 }
 
 /// The order that a message has, as the mover reads it. Only tests read orders on this side.

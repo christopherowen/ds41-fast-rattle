@@ -22,9 +22,9 @@ ghost { from Rattle.drive.specs.Sizes use Sizes_so, Takes_all, all_slabs };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Held_made, Taken_so, length_for };
-ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
+ghost { from Rattle.drive.specs.Turns use Fit_row, Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
-ghost { from Rattle.orders.specs use Made, Sendable, in_vocabulary, kind, may_end };
+ghost { from Rattle.orders.specs use Made, Sendable, in_vocabulary, kind, may_end, message_fits };
 ghost { from Rattle.drive.specs.Few use Few };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use Has_lines };
@@ -279,6 +279,7 @@ impl Drive {
             → (after.stage ≡ self.stage) × (after.shown ≡ self.shown) × (self.held ≡ None)
               × Among self.books.orders (waiting after.held after.books.orders) × Idle after.doing
         }
+        ensures sends { (after : _) (order : _) → result ≡ Next.Order after order → message_fits order ≡ true }
     {
         if let Sent::Nothing = self.sent {
         } else {
@@ -665,6 +666,7 @@ fn unanswered(drive: Drive) -> Drive
 #[total]
 fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
     requires { May_go row }
+    requires fits { Fit_row row }
     requires steps { Steps drive.doing sent drive.stage drive.held drive.books.orders drive.books.pasts }
     requires memory { Slabs_so drive.doing sent drive.stage drive.held drive.books }
     requires halves { Halves_so drive.doing sent drive.stage drive.held drive.books.orders drive.books.pasts }
@@ -682,14 +684,13 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
         → (after.held ≡ drive.held) × (after.books.orders ≡ drive.books.orders) × (after.doing ≡ drive.doing)
     }
     ensures never { (after : _) → result ≡ Next.Rest after → ⊥ }
+    ensures sends { (after : _) (order : _) → result ≡ Next.Order after order → message_fits order ≡ true }
+    ensures always { (fault : _) → result ≡ Next.Fault fault → ⊥ }
 {
     let (mut drive, mut row) = (drive, row);
     drive.sent = sent;
-    let order = if row.len() == 1 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
-    match order {
-        Some(order) => Next::Order(drive, order),
-        None => Next::Fault(Fault::Order),
-    }
+    let order = if row.len() == 1 { row.remove(0) } else { in_a_row(row.as_slice()) };
+    Next::Order(drive, order)
 }
 
 /// The next pass of a turn, or the masks for it, if some of its tokens have to follow a grammar.

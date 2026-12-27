@@ -1,8 +1,8 @@
 -- What the mover gets with one message, and that `stage` and `shown` follow just that.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.drive.types use Comes
-from Rattle.orders.specs use all_told, each_fits, in_a_row, is_quiet, kind, may_end, row_fits
+from Rattle.orders.specs use all_told, each_fits, each_words, is_quiet, kind, may_end, message_words, plain_fits, row_fits
 from Rattle.orders.types use Asked, How, Order
 from Rattle.share.types use Work
 from Rattle.shown.specs use give as show, run as show_run
@@ -32,7 +32,16 @@ In_turn (order ∷ rest) old new before after =
 
 -- What goes out for some orders: the only one, or all of them in a row, and then all but the last are quiet.
 abbrev pub Goes : List Order → Order → Type 0
-Goes orders order = (orders ≡ [ order ]) ⊎ ((in_a_row orders ≡ some order) × (row_fits (all_told orders) ≡ true))
+Goes orders order = (orders ≡ [ order ]) ⊎ ((order ≡ Order.Row (all_told orders)) × (row_fits (all_told orders) ≡ true))
+
+-- One message can say all of them.
+abbrev pub Fit_row : List Order → Type 0
+Fit_row orders = (each_fits plain_fits orders ≡ true) × (length (each_words message_words orders) < 16777216)
+
+-- They are so many words together, beside the two before each.
+abbrev pub Light_row : (words : ℕ) → List Order → Type 0
+Light_row words orders =
+    (each_fits plain_fits orders ≡ true) × (length (each_words message_words orders) ≤ words + 2 * length orders) × (length orders ≤ 64)
 
 abbrev pub are_quiet : List Order → Bool
 are_quiet orders = each_fits (λ order. is_quiet (kind order)) orders

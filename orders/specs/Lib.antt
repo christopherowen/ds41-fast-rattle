@@ -435,9 +435,6 @@ order_fits order = plain_fits order
 abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
 
-abbrev pub in_a_row : List Order → Option Order
-in_a_row orders = cond (each_fits plain_fits orders) (some (Order.Row (all_told orders))) none
-
 -- ## Answers
 
 abbrev pub token_fits : Option ℕ → Bool

@@ -52,6 +52,7 @@ pub mod Named
 pub mod Moving
 pub mod Narrow
 pub mod Numbers
+pub mod OneMessage
 pub mod Others
 pub mod Owed
 pub mod Pages

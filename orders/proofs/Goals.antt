@@ -1,6 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 use Rattle.orders.crate.needs {𝓁} as goal
 from Rattle.orders.specs.Lemmas.Sizes use size_right
@@ -8,13 +8,13 @@ from Rattle.orders.crate.proofs.Again use
     answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
     row_words, size_of, told_length, too_short, whole
 from Rattle.orders.specs use
-    Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_words, kind, message_fits, message_words,
-    order_fits, read_answer, row_size, read_order, told_words
+    Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_fits, each_words, kind, message_fits, message_words, order_fits, plain_fits, read_answer, read_order, row_fits, row_size, short, told, told_fits, told_words
 from Rattle.orders.types use Answer, Order, Taken
 from Rattle.wire.specs use AreWords, bytes, starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond
-from native.List use drop, get_elem?-eq-get_or, get_or, get_or-eq_default, length, take
-from std.Bool use false, true
+from native.Bool use eqb
+from native.List use drop, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-append, take
+from std.Bool use false, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use some
@@ -61,11 +61,43 @@ own_messages : (orders : List Order) → body (Order.Row (all_told orders)) ≡ 
 own_messages orders =
     ap (◌∷ each_words told_words (all_told orders)) (told_length orders) ∙ ap (length orders ∷◌) (row_words orders)
 
-pub in_a_row-returns-then-not-plain_fits-clause-own : goal.in_a_row-returns-then-not-plain_fits-clause-own-goal
-in_a_row-returns-then-not-plain_fits-clause-own it = own_messages it.args.orders.now
+plain-order : (order : Order) → plain_fits order ≡ true → order_fits order ≡ true
+plain-order (Order.Row _) never = absurd (grind only never)
+plain-order order fits = fits
+
+-- What an order writes is read as that order again.
+told-one : (order : Order) → plain_fits order ≡ true → length (body order) < 16777216 → told_fits (told order) ≡ true
+told-one order fits few =
+    let again = order_again order (plain-order order fits) in
+    subst (λ read. (short (length (body order)) && (plain_fits read && (eqb (length (body read)) (length (body order)) && starts_with (body order) (body read)))) ≡ true)
+      (sym again) (grind (fits, few, begins (body order)))
+
+all-told : (orders : List Order) → each_fits plain_fits orders ≡ true → length (each_words message_words orders) < 16777216
+    → (each_fits told_fits (all_told orders) ≡ true) × (length orders ≤ length (each_words message_words orders))
+all-told [] _ _ = (refl, omega)
+all-told (order ∷ rest) fits few =
+    let long = length-append (body order) (each_words message_words rest) in
+    let (later, less) = all-told rest (grind only fits) (omega only (few, long)) in
+    let first = told-one order (grind only fits) (omega only (few, long)) in
+    (grind only (first, later), omega only (long, less))
 
 pub in_a_row-returns-clause-own : goal.in_a_row-returns-clause-own-goal
-in_a_row-returns-clause-own it = own_messages it.args.orders.now
+in_a_row-returns-clause-own it =
+    let orders = it.args.orders.now in
+    let all : it.loop-order.all ≡ all_told orders = grind (it.loop-order.invariant.0, it.next.ensures.value, it.in-None.is, append-nil) in
+    subst (λ all. body (Order.Row all) ≡ length orders ∷ each_words message_words orders) (sym all) (own_messages orders)
+
+pub in_a_row-returns-clause-fits : goal.in_a_row-returns-clause-fits-goal
+in_a_row-returns-clause-fits it may two few =
+    let orders = it.args.orders.now in
+    let (all, less) = all-told orders it.requires few in
+    let counted = told_length orders in
+    let same : it.loop-order.all ≡ all_told orders = grind (it.loop-order.invariant.0, it.next.ensures.value, it.in-None.is, append-nil) in
+    let words : length (body (Order.Row (all_told orders))) ≡ 1 + length (each_words message_words orders) = omega only (ap length (own_messages orders)) in
+    let short_too : length (all_told orders) < 4294967296 = omega only (counted, less, few) in
+    let there : 2 ≤ length (all_told orders) = omega only (counted, two) in
+    let goes : length (body (Order.Row (all_told orders))) ≤ 16777216 = omega only (words, few) in
+    subst (λ all. message_fits (Order.Row all) ≡ true) (sym same) (grind (all, may, short_too, there, goes))
 
 pub size-returns-clause-words : goal.size-returns-clause-words-goal
 size-returns-clause-words it count is =

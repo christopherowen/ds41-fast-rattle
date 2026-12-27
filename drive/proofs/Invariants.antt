@@ -17,7 +17,7 @@ from Rattle.drive.specs.Pictures use
     those_elsewhere, those_running, unnamed
 from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Sent use Shaped
-from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
+from Rattle.drive.specs.Turns use Begun, In_turn, Light_row, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Each_short, Right, all_of
 from Rattle.begin.specs use Fits, Is_clean
@@ -327,7 +327,7 @@ impl-Drive-next = record {
       × Begun now.args.self.held now.drive.held now.row
       × Among (waiting now.args.self.held now.args.self.books.orders)
           (now.row ++ waiting now.drive.held now.drive.books.orders)
-      × (now.drive.sent ≡ Sent.Nothing);
+      × (now.drive.sent ≡ Sent.Nothing) × Light_row now.words now.row;
   loop-row-measure = λ now. 64 - length now.row;
 }
 

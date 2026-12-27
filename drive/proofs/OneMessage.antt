@@ -1,0 +1,68 @@
+-- One message can say all orders of a row: the loop counts their words, and only the last may have many.
+
+from RattleGenerated.Prelude use ThisTarget
+mod OneMessage ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs.Stops use words_in, words_or_all
+from Rattle.drive.specs.Turns use Fit_row, Light_row
+from Rattle.orders.specs use Sendable, body, each_fits, each_words, message_fits, message_words, order_fits, plain_fits, row_size
+from Rattle.orders.specs.Lemmas.Sizes use size_right
+from Rattle.orders.types use Order
+from RattleGenerated.Prelude use cond
+from native.List use length, length-append
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- An order that adds few words to a row has just these.
+pub few-words : (order : Order) → words_in order < 65536 → length (body order) ≡ words_in order
+few-words order few = on (order_fits order) (row_size order) refl few
+  where
+    on : (fits : Bool) (size : Option ℕ) → row_size order ≡ size → words_or_all (cond fits size none) < 65536
+        → length (body order) ≡ words_or_all (cond fits size none)
+    on true (some count) is _ = sym (size_right order count is).0
+    on true none _ never = absurd (omega only never)
+    on false _ _ never = absurd (omega only never)
+
+long-row : (row : List Order) (order : Order)
+    → length (each_words message_words (row ++ [ order ])) ≡ length (each_words message_words row) + (2 + length (body order))
+long-row [] order = omega only (length-append (body order) [])
+long-row (one ∷ row) order =
+    omega only (length-append (body one) (each_words message_words row), length-append (body one) (each_words message_words (row ++ [ order ])),
+      long-row row order)
+
+fits-more : (row : List Order) (order : Order) → each_fits plain_fits row ≡ true → plain_fits order ≡ true
+    → each_fits plain_fits (row ++ [ order ]) ≡ true
+fits-more [] _ _ fits = grind only fits
+fits-more (one ∷ row) order all fits = let later = fits-more row order (grind only all) fits in grind only (all, later)
+
+pub light-none : Light_row 0 []
+light-none = (refl, omega, omega)
+
+pub light-more : {words more : ℕ} {row longer : List Order} {order : Order} → longer ≡ row ++ [ order ] → Light_row words row
+    → length row < 64 → Sendable order → words + length (body order) ≤ more → Light_row more longer
+light-more {row = row} {order = order} is (fits, few, _) short goes less =
+    let counted = length-append row [ order ] in
+    subst (Light_row _) (sym is) (fits-more row order fits goes.fits, omega only (long-row row order, few, less, counted), omega only (counted, short))
+
+pub light-fits : {words : ℕ} {row : List Order} → Light_row words row → words ≤ 16100000 → Fit_row row
+light-fits (fits, few, short) less = (fits, omega only (few, short, less))
+
+-- The last order of a row may have as many words as any.
+pub last-fits : {words : ℕ} {row longer : List Order} {order : Order} → longer ≡ row ++ [ order ] → Light_row words row
+    → length row < 64 → words < 65536 → Sendable order → Fit_row longer
+last-fits {words} {order = order} is light short few goes =
+    light-fits {words = words + length (body order)} (light-more is light short goes omega) (omega only (goes.short, few))
+
+plain-order : (order : Order) → plain_fits order ≡ true → order_fits order ≡ true
+plain-order (Order.Row _) never = absurd (grind only never)
+plain-order order fits = fits
+
+-- If it is the only one, it goes out by itself.
+pub alone-fits : {row : List Order} {order : Order} → row ≡ [ order ] → Fit_row row → message_fits order ≡ true
+alone-fits {order = order} is fit =
+    let (fits, few) = subst Fit_row is fit in
+    let whole = plain-order order (grind only fits) in
+    let less : length (body order) ≤ 16777216 = omega only (length-append (body order) [], few) in
+    grind only (whole, less)
