@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.share.crate.needs {𝓁} as goal
-from Rattle.share.crate.proofs.Again use work_again
+from Rattle.share.specs.Lemmas.Again use work_again
 from Rattle.share.specs use after, fits, part_fits, parts_fit, read_work, same_front, set_tables, work_words
 from Rattle.share.types use Rows, Work
 from Rattle.wire.specs use starts_with
@@ -151,7 +151,7 @@ impl-Tables-set-loop-source-preserved it =
 ours : (tables : List (List ℕ)) (words : List ℕ) (work found : Work)
     → fits tables work ≡ true → words ≡ work_words tables work → found ≡ read_work tables words → found ≡ work
 ours tables words work found is_true same is_found =
-    is_found ∙ ap (read_work tables) same ∙ work_again tables work is_true
+    is_found ∙ ap (read_work tables) same ∙ work_again tables work (grind only is_true)
 
 pub impl-Tables-follow-returns-then-not-fits-clause-all_of_these : goal.impl-Tables-follow-returns-then-not-fits-clause-all_of_these-goal
 impl-Tables-follow-returns-then-not-fits-clause-all_of_these it =

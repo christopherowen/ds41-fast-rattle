@@ -12,7 +12,8 @@ ghost { from Rattle.begin.specs.Told use All_neutral };
 ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
-ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
+ghost { from Rattle.drive.specs.Answers use Answers_to, Is_tokens };
+ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, rows_all, winner_of };
 ghost { from Rattle.drive.specs.Cuts use Slots_rise, cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
 ghost { from Rattle.drive.specs.Masks use No_form };
@@ -35,6 +36,7 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.specs use All_made, All_wait, Made, No_memory, Not_memory, Sendable };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use asked_well, half_takes, prompts_go_on, run };
+ghost { from Rattle.forwards.specs use asked_for as tokens_for };
 ghost { from Rattle.forwards.specs.Turn use has };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
@@ -51,9 +53,9 @@ ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.turn.specs use hold_of };
 ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word };
 ghost { from Rattle.weave.specs use begun_part };
-ghost { from native.Bool use eqb };
+ghost { from native.Bool use eqb, ltb };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use Bool, false, true };
+ghost { from std.Bool use Bool, false, true, ◌&&◌ };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌≢◌ };
 ghost { from std.Option use none };
@@ -1257,6 +1259,11 @@ impl Books {
         }
         ensures lines { result.0.lines ≡ self.lines }
         ensures sends { Sendable result.3 }
+        ensures gives {
+            (answer : _) → Answers_to result.3 answer
+            → Is_tokens (cond (eqb span.now.kind 1 && ltb span.now.to 40) 0 (tokens_for span.now.kind parts.now which.now) + rows_all forks.now)
+                answer
+        }
     {
         let mut books = self;
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);

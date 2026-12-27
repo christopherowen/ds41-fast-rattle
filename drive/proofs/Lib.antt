@@ -25,6 +25,7 @@ pub mod Departing
 pub mod Drafting
 pub mod Ending
 pub mod Enough
+pub mod Expecting
 pub mod Feeding
 pub mod Fitting
 pub mod Flown

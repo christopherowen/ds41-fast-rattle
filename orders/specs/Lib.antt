@@ -698,7 +698,7 @@ Made (Order.Fork _ _ branches) = distinct (each_of branch_slot branches) ≡ tru
 Made (Order.Forget numbers) = length numbers ≤ 1048576
 Made (Order.Reset slots) = once slots ≡ true
 Made (Order.Choose slots) =
-    (0 < length slots) × (distinct (each_of sampling_slot slots) ≡ true) × (each_fits right_sample slots ≡ true)
+    (length slots ≡ 1) × (distinct (each_of sampling_slot slots) ≡ true) × (each_fits right_sample slots ≡ true)
 Made (Order.Ahead _ _ tokens) = tokens_fit tokens ≡ true
 Made (Order.Follow before token wanted) = plain_fits (Order.Follow before token wanted) ≡ true
 Made (Order.Look number high wide patches) = plain_fits (Order.Look number high wide patches) ≡ true

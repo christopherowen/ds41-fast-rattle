@@ -1,18 +1,16 @@
 -- What is written and then read is the same again.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌
 from Rattle.pool.types use Copied
 from Rattle.share.specs use
     copies_rest, copies_words, fits, list_rest, list_words, part_fits, part_rest, part_words, parts_fit, parts_words,
     read_copies, read_list, read_part, read_parts, read_table, read_tables, read_work, same_front, table_words,
-    tables_from, tables_rest, tables_words, work_words
+    tables_rest, tables_words, work_words
 from Rattle.share.types use Rows, Work
-from RattleGenerated.Prelude use cond
-from native.Bool use eqb
 from native.List use drop, drop_left, get_or, length, take, take_left
-from std.Bool use Bool, false, true
+from std.Bool use true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 -- ## Lists
 
@@ -79,9 +77,9 @@ copies_again [] rest = (refl, refl)
 copies_again (copied ∷ copies) rest = grind only (copies_again copies rest)
 
 pub work_again : (tables : List (List ℕ)) (work : Work)
-    → fits tables work ≡ true → read_work tables (work_words tables work) ≡ work
+    → parts_fit tables work.parts ≡ true → read_work tables (work_words tables work) ≡ work
 work_again tables work is_true =
-    let parts = parts_again tables work.parts [] (grind only is_true) in
+    let parts = parts_again tables work.parts [] is_true in
     let same = append-nil (parts_words tables work.parts) in
     let copies = copies_again work.copies (parts_words tables work.parts) in
     grind only (parts, same, copies)

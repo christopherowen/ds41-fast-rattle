@@ -7,7 +7,7 @@ from Rattle.begin.specs use Fits, Is_clean
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-more, settled-now
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Settled use No_map, Settled
+from Rattle.begin.specs.Settled use No_ask, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Matches use Matches, Says, Says_agreed
 from Rattle.drive.specs.Sizes use Beside_writes, Chunk_fits, Ends_alone, Ends_read, Narrow, widest
@@ -97,12 +97,12 @@ follows-plain (Some open_) order is = subst Not_memory (with-it (message_fits (f
 
 -- The question about other tokens than the first draft may go before all that waits.
 pub follows-first : {stage : Stage} (opened : Option Open) (order : Order) → follow_of opened ≡ Some order
-    → No_map [ order ] × ((next : Stage) → give order stage ≡ some next → next ≡ stage)
+    → No_ask [ order ] × ((next : Stage) → give order stage ≡ some next → next ≡ stage)
 follows-first None _ never = absurd (grind only never)
 follows-first {stage} (Some open_) order is =
     let asks = open_.question in
     let same : follow_with asks ≡ order = with-it (message_fits (follow_with asks)) is in
-    (subst (λ order. No_map [ order ]) same _, λ next given.
+    (subst (λ order. No_ask [ order ]) same _, λ next given.
       sym (if-some (may_follow stage asks.before asks.wanted) (ap (λ order. give order stage) same ∙ given)).1)
 
 -- What holds of the driver, by what it does.
@@ -115,7 +115,7 @@ goes-at drive doing does nothing none_held goes =
 
 -- An order about pictures only has `stage` forget its drafts.
 pub pictures-only : (order : Order) {stage : Stage} → About_pictures order
-    → No_map [ order ] × Not_memory order × ((next : Stage) → give order stage ≡ some next → next ≡ used stage)
+    → No_ask [ order ] × Not_memory order × ((next : Stage) → give order stage ≡ some next → next ≡ used stage)
 pictures-only (Order.Look _ _ _ _) _ = (tt, tt, λ _ given. grind only given)
 pictures-only (Order.Discard _) _ = (tt, tt, λ _ given. grind only given)
 pictures-only (Order.Place slot _ _) {stage} _ = (tt, tt, λ _ given. sym (if-some (is_whole stage slot) given).1)

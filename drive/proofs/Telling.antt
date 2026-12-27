@@ -7,19 +7,21 @@ from Prim.Native.Nat use ◌<◌
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Carried use shows-at, shows-told
+from Rattle.drive.crate.proofs.Expecting {𝓁} use awaits
 from Rattle.drive.crate.proofs.Halfway use halves-at, halves-told
 from Rattle.drive.crate.proofs.Mapped use sizes-stay
 from Rattle.drive.crate.proofs.Masking use masks-at, masks-told
-from Rattle.drive.crate.proofs.Stepping use steps-map, steps-sent, steps-tell
+from Rattle.drive.crate.proofs.Stepping use steps-asked, steps-map, steps-sent, steps-tell
 from Rattle.drive.crate.proofs.Taking use none-taken, taken-with
 from Rattle.drive.crate.proofs.Waits use waits-told
+from Rattle.drive.specs.Answers use Right_answer
 from Rattle.drive.specs.Halves use Halves_so
 from Rattle.drive.specs.Masks use Masks_so
 from Rattle.drive.specs.Memory use Slabs_so
 from Rattle.drive.specs.Shown use Shows_so
 from Rattle.drive.specs.Sizes use sized-as
 from Rattle.drive.specs.Steps use Steps, awaited_by
-from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so
+from Rattle.drive.specs.Taken use Both_take, Can_ask, Held_made, Taken_so
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
@@ -52,7 +54,7 @@ steps-out doing (Order.Map slabs) steps given = steps-map doing {slabs = slabs} 
 steps-out doing (Order.Choose asked) steps given = steps-sent doing Sent.First _ (steps-tell doing steps given)
 steps-out doing (Order.Draft count slots) steps given = steps-sent doing Sent.Drafts _ (steps-tell doing steps given)
 steps-out doing (Order.Follow before token wanted) steps given = steps-sent doing Sent.Follow _ (steps-tell doing steps given)
-steps-out doing Order.Experts steps given = steps-sent doing Sent.Experts _ (steps-tell doing steps given)
+steps-out doing Order.Experts steps given = steps-asked doing (steps-tell doing steps given)
 steps-out doing (Order.Look number high wide patches) steps given =
     steps-sent doing (Sent.Look number) _ (steps-tell doing steps given)
 steps-out doing order steps given = steps-sent doing Sent.Plain _ (steps-tell doing steps given)
@@ -124,3 +126,14 @@ tell-invariant_of-result it =
         still-asks drive.doing (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
           it.ranges.drive-invariant.taken.1);
     }
+
+-- The mover's answer to it is one that the driver takes.
+pub tell-returns-clause-expects : goal.tell-returns-clause-expects-goal
+tell-returns-clause-expects it answer says =
+    let drive = it.args.drive in
+    let order = it.unwrap-order.result in
+    let held = it.unwrap-order.ensures.value in
+    let given = sym it.give.ensures.value ∙ it.unwrap.ensures.value in
+    subst (λ sent. Right_answer sent drive.doing answer) (sym it.awaited.ensures.value)
+      (awaits drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
+        (subst Held_made held it.ranges.drive-invariant.made) answer says)

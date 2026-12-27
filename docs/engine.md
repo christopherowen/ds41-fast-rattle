@@ -191,6 +191,12 @@ together, and each has one token that hasn't run and up to eight drafts.
 last drafts nobody has judged. Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
 
+It is the same the other way round: no right answer is refused. `Answers_to` in `drive/specs/Answers.antt` says what the mover
+may answer to each order. For a pass that is one token for each row that writes, or one for each part at the end of its
+prompt, and the words of the order say how many that are (`gives`). After `next` has given some orders, `heard` takes every
+such answer to the last of them (`expects` and `takes`). So if the engine ever says "the mover's answer doesn't fit its
+order", the mover has done something else than it was told. That the mover's Rust gives that many tokens is tested, and not proved.
+
 These orders depend on others before them:
 
 | Order | When |

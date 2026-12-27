@@ -1033,3 +1033,36 @@ let is_plain = writer.slot == part.slot && row.from <= part.from
                 let order = Order::Map { slabs: Vec::new() };
                 return say(books, Doing::Layers(stepper, piece), stage, shown, order);
             }
+----
+    let span = Span { kind: forward.kind, from, to: LAYERS };
+=>
+    let span = Span { kind: forward.kind, from, to: LAYERS - 1 };
+----
+            Doing::Turn(run, flight, us) => return fly(books, run, flight, us, stage, shown),
+=>
+            Doing::Turn(run, flight, us) => return say(books, Doing::Turn(run, flight, us), stage, shown, Order::Experts),
+----
+    drive.sent = sent;
+=>
+    drive.sent = Sent::Plain;
+----
+                    return out(after, row, Sent::Run);
+=>
+                    return out(after, row, Sent::First);
+----
+if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Plain) }
+=>
+if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Drafts) }
+----
+                    slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+=>
+                    slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+                    slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+----
+        Order::Choose { .. } => Sent::First,
+=>
+        Order::Choose { .. } => Sent::Plain,
+----
+                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Experts);
+=>
+                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Warm);

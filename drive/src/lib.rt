@@ -11,7 +11,7 @@
 
 ghost { from Rattle.begin.specs.Agrees use Agrees };
 ghost { from Rattle.drive.specs use Tried, engine_of, least_of, slots_of };
-ghost { from Rattle.drive.specs.Answers use Right_answer };
+ghost { from Rattle.drive.specs.Answers use Answers_to, Expects, Right_answer };
 ghost { from Rattle.drive.specs.Masks use Masks_so };
 ghost { from Rattle.drive.specs.Halves use Halves_so, Then_half, half_beside, half_first };
 ghost { from Rattle.drive.specs.Memory use Slabs_so, Waits_so, mapped_in };
@@ -271,7 +271,7 @@ impl Drive {
             → (orders : _) × Goes orders order × In_turn orders self.stage after.stage self.shown after.shown
               × Starts self.held orders
               × Among (waiting self.held self.books.orders) (orders ++ waiting after.held after.books.orders)
-              × Stops orders after
+              × Stops orders after × Expects orders after
         }
         ensures rests {
             (after : _) → result ≡ Next.Rest after
@@ -645,6 +645,7 @@ fn tell(drive: Drive) -> (Drive, Order)
     ensures rest { (result.0.held ≡ None) × (result.0.books.orders ≡ drive.books.orders) }
     ensures goes { result.0.sent ≡ awaited_by result.1 }
     ensures sends { Sendable result.1 }
+    ensures expects { (answer : _) → Answers_to result.1 answer → Right_answer result.0.sent result.0.doing answer }
 {
     let Drive { books, doing, stage, shown, sent: _, held } = drive;
     let order = held.unwrap();
@@ -684,6 +685,7 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
         (after : _) (order : _) → result ≡ Next.Order after order
         → (after.held ≡ drive.held) × (after.books.orders ≡ drive.books.orders) × (after.doing ≡ drive.doing)
     }
+    ensures says { (after : _) (order : _) → result ≡ Next.Order after order → after.sent ≡ sent }
     ensures never { (after : _) → result ≡ Next.Rest after → ⊥ }
     ensures sends { (after : _) (order : _) → result ≡ Next.Order after order → message_fits order ≡ true }
     ensures always { (fault : _) → result ≡ Next.Fault fault → ⊥ }

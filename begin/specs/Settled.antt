@@ -12,11 +12,12 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
--- Slabs don't get memory by any of these.
-abbrev pub No_map : List Order → Type 0
-No_map [] = ⊤
-No_map (Order.Map _ ∷ _) = ⊥
-No_map (_ ∷ rest) = No_map rest
+-- None of these asks for memory, or for the experts of the last turn.
+abbrev pub No_ask : List Order → Type 0
+No_ask [] = ⊤
+No_ask (Order.Map _ ∷ _) = ⊥
+No_ask (Order.Experts ∷ _) = ⊥
+No_ask (_ ∷ rest) = No_ask rest
 
 -- The mover can take this order now. `stage` says that.
 abbrev pub Taken : Order → Stage → Type 0
@@ -42,6 +43,6 @@ pub record Settled (Good : World → Type 0) (stage : Stage) (orders : List Orde
   pub first : List Order
   pub rest : List Order
   pub are : orders ≡ first ++ rest
-  pub no_map : No_map first
+  pub no_map : No_ask first
   pub get_out : All_get_out first stage
   pub then : (next : Stage) → each give first (some stage) ≡ some next → Plain Good next rest
