@@ -154,14 +154,14 @@ Blamed count parts answers slots = (at : ℕ) (part : Part) (answer : Answer) �
     → get_elem? parts at ≡ Some part → get_elem? answers at ≡ Some answer → answer.reason ≡ Some Reason.Fault
     → part.slot < length slots → (origin_at part.slot slots).bad ≡ true
 
--- The pictures come one after the other in the prompt, each on the tokens for it, and there are at most 32 with 16,384 rows.
+-- The pictures come one after the other in the prompt, each on the tokens for it, and there are at most 128 with 26,214 rows.
 abbrev pub spans_in : List Picture → List Span
 spans_in [] = []
 spans_in (one ∷ rest) = record { start = one.mark.start; count = one.mark.count } ∷ spans_in rest
 
 abbrev pub pictures_fit : List ℕ → List Picture → Bool
 pictures_fit prompt pictures =
-    (leb (length (spans_in pictures)) 32 && leb (rows_in (spans_in pictures)) 16384 && fits 0 prompt (spans_in pictures))
+    (leb (length (spans_in pictures)) 128 && leb (rows_in (spans_in pictures)) 26214 && fits 0 prompt (spans_in pictures))
       && are_pictures pictures
 
 -- What a request needs so that it can run at all, if nobody else runs. The mover takes no other samples.

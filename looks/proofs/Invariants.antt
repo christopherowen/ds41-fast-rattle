@@ -19,7 +19,7 @@ ask-impl-Hearing-hears = record {
 
 abbrev pub plan-files {𝓁} : given.plan-files-given {𝓁, _}
 plan-files = record {
-  loop-one = λ now. (now.rows ≤ 16384) × (map (λ it. it.bytes) now.all ++ now.one-iterator ≡ now.args.those.now);
+  loop-one = λ now. (now.rows ≤ 26214) × (map (λ it. it.bytes) now.all ++ now.one-iterator ≡ now.args.those.now);
 }
 
 abbrev pub place-next_row {𝓁} : given.place-next_row-given {𝓁, _}

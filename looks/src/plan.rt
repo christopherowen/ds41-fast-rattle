@@ -112,7 +112,7 @@ pub fn files(those: &[Vec<u8>], held: u64) -> Result<Vec<File>, Wrong>
         if rows > MOST_ROWS as u64 {
             let mut out = text(b"total image tokens (");
             push_number(&mut out, rows);
-            out.extend_from_copies(b") exceeds per-request limit (16384)");
+            out.extend_from_copies(b") exceeds per-request limit (26214)");
             return Err(Wrong { at: all.len(), is_full: false, why: out });
         }
         all.push(File { bytes: text(one.as_slice()), size, grid });

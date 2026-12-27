@@ -29,8 +29,8 @@ use std::vec::Vec;
 /// What each row of a picture has for a token.
 pub const IMAGE: u32 = 129_264;
 /// The most places of a slot, and their most rows: `MOST_PLACES` and `MOST_PLACED` of the mover.
-const MOST_PLACES: u64 = 32;
-const MOST_PLACED: u64 = 16384;
+const MOST_PLACES: u64 = 128;
+const MOST_PLACED: u64 = 26_214;
 
 /// A picture that all ranks have.
 #[derive(Clone, Copy, Drop)]
