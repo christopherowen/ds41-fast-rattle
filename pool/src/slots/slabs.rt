@@ -4,7 +4,7 @@ ghost {
     from Rattle.pool.specs use
         AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, has_memory, slabs_of
 };
-ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty };
+ghost { from Rattle.pool.specs.Slots use Holds, IsEmpty, Is_there };
 ghost { from native.List use get_or, length };
 
 use super::{no_entries, Slots};
@@ -33,17 +33,9 @@ impl Slots {
     #[total]
     pub fn backing(&self) -> &Backing
         ensures is { result.now ≡ self.now.pool.backing }
-        ensures have_memory {
-            (page table : _) → 0 < count page (get_or self.now.pool.tables table [])
-            → has_memory page self.now.pool.backing ≡ true
+        ensures there {
+            (page table : _) → 0 < count page (get_or self.now.pool.tables table []) → Is_there page self.now.pool.backing
         }
-        ensures free_have_memory {
-            (page : _) → 0 < count page self.now.pool.free → has_memory page self.now.pool.backing ≡ true
-        }
-        ensures inside {
-            (page table : _) → 0 < count page (get_or self.now.pool.tables table []) → page < length self.now.pool.holders
-        }
-        ensures free_inside { (page : _) → 0 < count page self.now.pool.free → page < length self.now.pool.holders }
     {
         self.pool.backing()
     }

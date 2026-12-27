@@ -375,7 +375,7 @@ slice-pass-requires-clause-alone it _ =
 
 -- ## Masks
 
-only-one : (test : Bool) {got : Option Work} {one other : Work} → got ≡ cond test (Some one) None → got ≡ Some other → one ≡ other
+pub only-one : (test : Bool) {got : Option Work} {one other : Work} → got ≡ cond test (Some one) None → got ≡ Some other → one ≡ other
 only-one true is found = same-some (sym is ∙ found)
 only-one false is found = absurd (grind only (sym is ∙ found))
 

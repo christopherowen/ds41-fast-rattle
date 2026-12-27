@@ -13,7 +13,7 @@ from Rattle.pool.specs use count
 from Rattle.serve.specs use job_of
 from Rattle.serve.specs.Forks use copies_of
 from Rattle.serve.types use Engine, Fork, Job, Part
-from Rattle.share.specs use HaveTables, after, empties, four_of, head_words, is_other, part_fits, parts_fit, parts_words, work_words
+from Rattle.share.specs use after, empties, four_of, head_words, is_other, part_fits, parts_fit, parts_words, work_words
 from Rattle.share.types use Rows
 from RattleGenerated.Prelude use None, Some
 from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, length, length-append, length-set, set
@@ -215,37 +215,6 @@ impl-Others-work-loop-at-preserved it =
     let next = more-lent lent now.lent in
     (grind (rows, now.is, append_assoc, get_elem?-eq-get_or), grind (there), subst (λ rows. Lent rows it.args.self.old it.borrow-rows_of.new) (sym it.push.ensures.value) next,
       now.knows, (now.lent.size.0 ∙ sized.0, now.lent.size.1 ∙ sized.1))
-
--- Each page of a table that this is a copy of is in that table.
-rows-held : (engine : Engine) (free : List ℕ) (parts : List Part)
-    → HaveTables engine.memory.slots.pool.tables free (all_rows engine parts)
-rows-held _ _ [] at _ _ _ _ never _ _ = absurd (no-part at never)
-rows-held engine free (part ∷ rest) (suc at) place page rows table is that there =
-    rows-held engine free rest at place page rows table is that there
-rows-held engine _ (part ∷ _) zero place page rows table is that there =
-    let tables = engine.memory.slots.pool.tables in
-    let found : get_elem? (four_of tables part.slot) place ≡ Some table = grind only (is, that) in
-    inl (4 * part.slot + place, subst (λ those. 0 < count page those) (one-of tables part.slot place table found) there) where
-  one-of : (tables : List (List ℕ)) (slot place : ℕ) (table : List ℕ) → get_elem? (four_of tables slot) place ≡ Some table
-      → table ≡ get_or tables (4 * slot + place) []
-  one-of _ _ zero _ is = grind only is
-  one-of _ _ (suc zero) _ is = grind only is
-  one-of _ _ (suc (suc zero)) _ is = grind only is
-  one-of _ _ (suc (suc (suc zero))) _ is = grind only is
-  one-of _ _ (suc (suc (suc (suc _)))) _ never = absurd (grind only never)
-
-pub impl-Others-work-returns-clause-held : goal.impl-Others-work-returns-clause-held-goal
-impl-Others-work-returns-clause-held it =
-    λ work is.
-      let engine = it.args.engine.now in
-      let free = engine.memory.slots.pool.free in
-      let parts = picked it.args.parts.now it.args.which.now in
-      let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
-      let rows = it.loop-at.rows in
-      let all : rows ≡ all_rows engine parts =
-        sym (append-nil rows) ∙ ap (λ rest. rows ++ all_rows engine (picked it.args.parts.now rest)) (sym done) ∙ it.loop-at.invariant.0 in
-      let same : all_rows engine parts ≡ work.parts = sym all ∙ (grind only is) in
-      subst (HaveTables engine.memory.slots.pool.tables free) same (rows-held engine free parts)
 
 pub impl-Others-work-returns-clause-fits : goal.impl-Others-work-returns-clause-fits-goal
 impl-Others-work-returns-clause-fits it =

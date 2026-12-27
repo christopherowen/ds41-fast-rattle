@@ -2,6 +2,7 @@
 
 ghost { from Rattle.admit.specs.Memory use IsFirst, MustStay, Unmoved, lacking, must, start_at };
 ghost { from Rattle.pool.specs use AddsSlab, CannotAdd, TakesSlab, UsedSlab, count, has_memory };
+ghost { from Rattle.pool.specs.Slots use Is_there };
 ghost { from native.List use get_or };
 
 use super::{Memory, Start};
@@ -12,9 +13,9 @@ impl Memory {
     #[total]
     pub fn backing(&self) -> &Backing
         ensures is { result.now ≡ self.now.slots.pool.backing }
-        ensures have_memory {
+        ensures there {
             (page table : _) → 0 < count page (get_or self.now.slots.pool.tables table [])
-            → has_memory page self.now.slots.pool.backing ≡ true
+            → Is_there page self.now.slots.pool.backing
         }
     {
         self.slots.backing()

@@ -1,0 +1,27 @@
+-- Where a row of a pass begins. Start at `Goes_there`.
+
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.stage.specs use known_of, lesser
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use Some
+from native.List use length
+from std.Bool use false, true
+from std.Path use ◌≡◌
+
+-- There is such a slot, and nothing of it is open or missing. The row is the slot's next one, and the mover knows the last
+-- tokens before it. The slot's request can come to the end of the row, and to no more than the mover has places for.
+pub record Goes_there (engine : Engine) (stage : Stage) (row : Part) : Type 0 where
+  pub there : row.slot < length stage.slots
+  pub sure : (known_of stage row.slot).unsure ≡ false
+  pub window : (known_of stage row.slot).window ≡ true
+  pub from_ : row.from ≡ (known_of stage row.slot).length
+  pub some : 0 < length row.tokens
+  pub last : lesser 3 row.from ≤ (known_of stage row.slot).last
+  -- What the slot has of another text beside this doesn't reach further.
+  pub kept : (known_of stage row.slot).kept ≤ row.from + length row.tokens + length row.drafts
+  pub one : Job
+  pub is_job : job_of row.slot engine ≡ Some one
+  pub room : row.from + length row.tokens + length row.drafts ≤ one.end
+  pub short : one.end ≤ 1048576

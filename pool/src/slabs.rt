@@ -8,6 +8,7 @@ ghost {
         AddsSlab, CannotAdd, CannotTake, TakesSlab, UsedSlab, all_away, count, empties, has_memory, in_slab,
         other_slabs, pages_in, slabs_of
 };
+ghost { from Rattle.pool.specs.Slots use Is_there };
 ghost { from native.List use get_or, length };
 
 use crate::{Backing, Pool};
@@ -40,21 +41,11 @@ impl Pool {
         pool
     }
 
-    /// How many pages a slab has, and which slabs have memory. Every page that is free or in a table has some.
+    /// How many pages a slab has, and which slabs have memory. Every page of a table has some.
     #[total]
     pub fn backing(&self) -> &Backing
         ensures is { result.now ≡ self.now.backing }
-        ensures have_memory {
-            (page table : _) → 0 < count page (get_or self.now.tables table [])
-            → has_memory page self.now.backing ≡ true
-        }
-        ensures free_have_memory {
-            (page : _) → 0 < count page self.now.free → has_memory page self.now.backing ≡ true
-        }
-        ensures inside {
-            (page table : _) → 0 < count page (get_or self.now.tables table []) → page < length self.now.holders
-        }
-        ensures free_inside { (page : _) → 0 < count page self.now.free → page < length self.now.holders }
+        ensures there { (page table : _) → 0 < count page (get_or self.now.tables table []) → Is_there page self.now.backing }
     {
         &self.backing
     }

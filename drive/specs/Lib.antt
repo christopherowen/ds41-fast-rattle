@@ -7,6 +7,7 @@ pub mod Drafting
 pub mod Few
 pub mod Fitting
 pub mod Follows
+pub mod Goes
 pub mod Halves
 pub mod Limits
 pub mod Lines

@@ -12,7 +12,11 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    all_below, asked_well, branches_ran, copies_there, count_fits, cover, cut, cut_known, each, end_of, fork_takes, fresh, goes_on, goes_well, half_takes, has_all, have_run, heads_of, in_fork, is_branch, is_half, is_in, is_long, known_of, larger, leaves_out, lesser, may_cut, may_run, once, part_known, part_one, part_takes, prompt_of, prompts_go_on, prompts_well, put, reach_of, routed_by, rows_in, rows_of, run, same_part, same_tables, same_words, stops_well, tables_there, tokens_fit, without_rows
+    all_below, asked_well, branches_ran, copies_there, count_fits, cover, cut, cut_known, each, end_of, fork_takes,
+    fresh, goes_on, goes_well, half_takes, has_all, have_run, heads_of, in_fork, is_branch, is_half, is_in, is_long,
+    known_of, larger, leaves_out, lesser, may_cut, may_run, once, part_goes, part_known, part_one, part_takes,
+    prompt_of, prompts_go_on, prompts_well, put, reach_of, routed_by, rows_in, rows_of, run, same_part, same_tables,
+    same_words, stops_well, tables_there, tokens_fit, without_rows
 from Rattle.stage.types use Half, Known, Stage
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -104,16 +108,16 @@ pub taken : (stage : Stage) (decodes first : Bool) (part : Rows) → part_takes 
     → Taken stage decodes part
 taken stage decodes first part takes =
     let known = known_of stage part.slot in
+    let (goes, _) = both {a = part_goes stage decodes first part} {b = tokens_fit part.tokens && tokens_fit part.drafts} takes in
     let last : Bool = (not first || leb (lesser 3 part.from) known.last)
-      && (tokens_fit part.tokens && (tokens_fit part.drafts && (tables_there stage part.tables
-        && cover part.tables (reach_of stage.forked known part)))) in
+      && (tables_there stage part.tables && cover part.tables (reach_of stage.forked known part)) in
     let ends : Bool = leb (part.from + rows_of part) 1048576 && last in
     let after_some : Bool = count_fits decodes part && ends in
     let after_from : Bool = ltb 0 (length part.tokens) && after_some in
     let after_window : Bool = eqb part.from known.length && after_from in
     let after_sure : Bool = known.window && after_window in
     let after_slot : Bool = not known.unsure && after_sure in
-    let (small, one) = both {a = ltb part.slot (length stage.slots)} {b = after_slot} takes in
+    let (small, one) = both {a = ltb part.slot (length stage.slots)} {b = after_slot} goes in
     let (sure, two) = both {a = not known.unsure} {b = after_sure} one in
     let (window, three) = both {a = known.window} {b = after_window} two in
     let (goes_on, four) = both {a = eqb part.from known.length} {b = after_from} three in
@@ -128,7 +132,9 @@ taken stage decodes first part takes =
 -- It has also checked that the mover knows the last tokens before a chunk that begins.
 pub told-three : (stage : Stage) (decodes : Bool) (part : Rows) → part_takes stage decodes true part ≡ true
     → lesser 3 part.from ≤ (known_of stage part.slot).last
-told-three stage decodes part takes = grind only takes
+told-three stage decodes part takes =
+    let (goes, _) = both {a = part_goes stage decodes true part} {b = tokens_fit part.tokens && tokens_fit part.drafts} takes in
+    grind only goes
 
 either-less : (one other : ℕ) → (one ≤ larger one other) × (other ≤ larger one other)
 either-less one other = on (ltb one other) refl

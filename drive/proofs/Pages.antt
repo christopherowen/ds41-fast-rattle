@@ -1,0 +1,132 @@
+-- A row that goes on where its slot is has all pages it needs, and the mover has memory for each. Start at `rows-go`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Pages ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use All, HasPages, Sound, active_of, tokens_in
+from Rattle.admit.types use memory-Active as Active
+from Rattle.drive.crate.proofs.Covered use there-too
+from Rattle.drive.specs.Few use Row_fits, Rows_fit
+from Rattle.drive.specs.Goes use Goes_there
+from Rattle.drive.specs.Memory use Covers
+from Rattle.forwards.specs.Turn use has
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use Is_there, entries_of, pages
+from Rattle.serve.specs use Sane, backing_of
+from Rattle.serve.types use Engine, Part
+from Rattle.stage.specs use
+    all_mapped, count_fits, cover, known_of, larger, pages_for, part_goes, parts_go, reach_of, rows_of as count_of,
+    tables_there
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Memory
+
+-- What the engine has of its pages.
+pub record Pages_so (engine : Engine) : Type 0 where
+  pub sane : Sane engine.memory engine.texts engine.jobs
+  pub sound : Sound engine.memory.slots engine.memory.parked engine.memory.active engine.memory.count engine.memory.capacity
+  pub there : (page table : ℕ) → 0 < count page (get_or engine.memory.slots.pool.tables table []) → Is_there page (backing_of engine)
+
+mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : Covers (backing_of engine) stage) where
+  abbrev tables : List (List ℕ)
+  tables = engine.memory.slots.pool.tables
+
+  all-there : (table : ℕ) (some : List ℕ) → ((page : ℕ) → 0 < count page some → 0 < count page (get_or tables table []))
+      → all_mapped stage some ≡ true
+  all-there _ [] _ = refl
+  all-there table (page ∷ rest) within =
+      let first = there-too {backing = backing_of engine} {stage = stage} page covers
+        (pages_so.there page table (within page grind)) in
+      let later = all-there table rest (λ page some. within page (grind only some)) in
+      grind only (first, later)
+
+  table-there : (table : ℕ) → all_mapped stage (get_or tables table []) ≡ true
+  table-there table = all-there table (get_or tables table []) (λ _ some. some)
+
+-- ## Enough of them
+
+active-has : (P : Active → Type 0) (slot : ℕ) (active : List Active) {one : Active} → active_of slot active ≡ Some one → All P active
+    → P one × (one.slot ≡ slot)
+active-has _ _ [] never _ = absurd (grind only never)
+active-has P slot (first ∷ rest) {one} is (here, later) = on (eqb first.slot slot) refl is (λ found. active-has P slot rest found later)
+  where
+    on : (test : Bool) → eqb first.slot slot ≡ test → cond test (Some first) (active_of slot rest) ≡ Some one
+        → (active_of slot rest ≡ Some one → P one × (one.slot ≡ slot)) → P one × (one.slot ≡ slot)
+    on true same found _ =
+        let is : first ≡ one = grind only found in
+        (subst P is here, grind only (same, is))
+    on false _ found others = others found
+
+pages-few : (few many : ℕ) → few ≤ many → pages_for few ≤ pages many
+pages-few few many less = on (eqb (few % 64) 0) refl
+  where
+    on : (test : Bool) → eqb (few % 64) 0 ≡ test → few / 64 + cond test 0 1 ≤ pages many
+    on true _ = omega only less
+    on false some = let rest : few % 64 ≢ 0 = grind only some in omega only (less, rest)
+
+-- ## One row
+
+-- What a slot has of another text doesn't reach further than the row.
+no-more : (from_ end kept : ℕ) → kept ≤ end → cond (ltb from_ kept) (larger end kept) end ≡ end
+no-more from_ end kept inside = on (ltb from_ kept) (ltb end kept) (grind only inside)
+  where
+    on : (test more : Bool) → more ≡ false → cond test (cond more kept end) end ≡ end
+    on true _ below = ap (λ more. cond more kept end) below
+    on false _ _ = refl
+
+row-counts : (engine : Engine) (decodes : Bool) (row : Part) → Row_fits decodes row → count_fits decodes (rows_of engine row) ≡ true
+row-counts _ true row (one, few) = grind only (one, few)
+row-counts _ false row nothing = grind only nothing
+
+mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : Covers (backing_of engine) stage)
+    (alone : stage.forked ≡ none) where
+
+  row-goes : (decodes begins : Bool) (row : Part) → Row_fits decodes row → Goes_there engine stage row
+      → part_goes stage decodes begins (rows_of engine row) ≡ true
+  row-goes decodes begins row fits goes =
+      let known = known_of stage row.slot in
+      let part = rows_of engine row in
+      let tables = engine.memory.slots.pool.tables in
+      let runs = pages_so.sane.runs row.slot goes.one goes.is_job in
+      let (has_pages, slot) = active-has
+        (λ one. (tokens_in one.slot engine.memory.slots.entries ≤ one.end) × HasPages one.end one.slot tables) row.slot engine.memory.active
+        runs.active pages_so.sound.active_have in
+      let end = row.from + length row.tokens + length row.drafts in
+      let have : (source : ℕ) → source < 4 → length (get_or tables (4 * row.slot + source) []) ≡ pages (entries_of goes.one.end source) =
+        λ source inside. subst (λ slot. length (get_or tables (4 * slot + source) []) ≡ pages (entries_of goes.one.end source)) slot
+          (has_pages.1 source inside ∙ ap (λ end. pages (entries_of end source)) runs.same_end) in
+      let first : length (get_or tables (4 * row.slot + 0) []) ≡ pages (goes.one.end / 2) = have 0 omega in
+      let second : length (get_or tables (4 * row.slot + 1) []) ≡ pages (goes.one.end / 2) = have 1 omega in
+      let third : length (get_or tables (4 * row.slot + 2) []) ≡ pages (goes.one.end / 2) = have 2 omega in
+      let last : length (get_or tables (4 * row.slot + 3) []) ≡ pages goes.one.end = have 3 omega in
+      let there : tables_there stage part.tables ≡ true = grind only (
+        table-there pages_so covers (4 * row.slot + 0), table-there pages_so covers (4 * row.slot + 1),
+        table-there pages_so covers (4 * row.slot + 2), table-there pages_so covers (4 * row.slot + 3),
+        first, second, third, last, goes.short) in
+      let reach : reach_of stage.forked known part ≡ row.from + count_of part =
+        ap (λ forked. reach_of forked known part) alone ∙ no-more row.from (row.from + count_of part) known.kept (omega only goes.kept) in
+      let half = pages-few (end / 2) (goes.one.end / 2) (omega only goes.room) in
+      let all = pages-few end goes.one.end goes.room in
+      let covered : cover part.tables end ≡ true = grind only (first, second, third, last, half, all) in
+      let reached : cover part.tables (reach_of stage.forked known part) ≡ true =
+        subst (λ reach. cover part.tables reach ≡ true) {x = end} (omega ∙ sym reach) covered in
+      let ends : row.from + count_of part ≤ 1048576 = omega only (goes.room, goes.short) in
+      grind only (goes.there, goes.sure, goes.window, goes.from_, goes.some, row-counts engine decodes row fits, ends, goes.last, there, reached)
+
+  pub rows-go : (decodes begins : Bool) (rows : List Part) (which : List ℕ) → Rows_fit decodes rows which
+      → ((at : ℕ) → has at which ≡ true → Goes_there engine stage (get_or rows at nobody))
+      → parts_go stage decodes begins (all_rows engine (picked rows which)) ≡ true
+  rows-go _ _ _ [] _ _ = refl
+  rows-go decodes begins rows (at ∷ rest) (here, later) each =
+      let first = row-goes decodes begins (get_or rows at nobody) here (each at grind) in
+      let others = rows-go decodes begins rows rest later (λ at there. each at (grind only there)) in
+      grind only (first, others)

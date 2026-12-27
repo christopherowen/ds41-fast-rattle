@@ -9,7 +9,7 @@ ghost {
 ghost { from Rattle.lead.specs.Owed use Owes, Separate, is_owed };
 ghost { from Rattle.pool.specs.Cells use Cells, Made };
 ghost { from Rattle.serve.specs.Forks use copies_of };
-ghost { from Rattle.share.specs use HaveTables, after, empties, four_of, part_fits, part_words, parts_fit };
+ghost { from Rattle.share.specs use after, empties, four_of, part_fits, part_words, parts_fit };
 ghost { from native.List use get_or, length, set };
 
 use pool::Copied;
@@ -172,10 +172,6 @@ impl Others {
         ensures lent { (work : _) → result ≡ Some work → Lent work.parts self.old self.new }
         ensures fits {
             (work : _) (parts : _) → result ≡ Some work → parts_fit self.new.tables.lists parts ≡ parts_fit self.old.tables.lists parts
-        }
-        ensures held {
-            (work : _) → result ≡ Some work
-            → HaveTables engine.now.memory.slots.pool.tables engine.now.memory.slots.pool.free work.parts
         }
     {
         if !are_there(engine.memory().count(), parts, which) {

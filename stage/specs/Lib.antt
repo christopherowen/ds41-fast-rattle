@@ -69,14 +69,6 @@ abbrev pub all_mapped : Stage → (pages : List ℕ) → Bool
 all_mapped _ [] = true
 all_mapped stage (page ∷ rest) = has_memory stage page && all_mapped stage rest
 
-abbrev pub tables_mapped : Stage → List (List ℕ) → Bool
-tables_mapped _ [] = true
-tables_mapped stage (table ∷ rest) = all_mapped stage table && tables_mapped stage rest
-
-abbrev pub pages_mapped : Stage → List Rows → Bool
-pages_mapped _ [] = true
-pages_mapped stage (part ∷ rest) = tables_mapped stage part.tables && pages_mapped stage rest
-
 abbrev pub copies_there : Stage → List Copied → Bool
 copies_there _ [] = true
 copies_there stage (copied ∷ rest) =
@@ -471,14 +463,22 @@ reach_of forked known part =
     let end = part.from + rows_of part in
     with_branches forked part.slot (cond (ltb part.from known.kept) (larger end known.kept) end)
 
-abbrev pub part_takes : Stage → (decodes begins : Bool) → Rows → Bool
-part_takes stage decodes begins part =
+-- What a part needs beside tokens of the vocabulary.
+abbrev pub part_goes : Stage → (decodes begins : Bool) → Rows → Bool
+part_goes stage decodes begins part =
     let known = known_of stage part.slot in
     ltb part.slot (length stage.slots) && (not known.unsure && (known.window && (eqb part.from known.length
       && (ltb 0 (length part.tokens) && (count_fits decodes part && (leb (part.from + rows_of part) 1048576
         && ((not begins || leb (lesser 3 part.from) known.last)
-          && (tokens_fit part.tokens && (tokens_fit part.drafts && (tables_there stage part.tables
-            && cover part.tables (reach_of stage.forked known part)))))))))))
+          && (tables_there stage part.tables && cover part.tables (reach_of stage.forked known part)))))))))
+
+abbrev pub parts_go : Stage → (decodes begins : Bool) → List Rows → Bool
+parts_go _ _ _ [] = true
+parts_go stage decodes begins (part ∷ rest) = part_goes stage decodes begins part && parts_go stage decodes begins rest
+
+abbrev pub part_takes : Stage → (decodes begins : Bool) → Rows → Bool
+part_takes stage decodes begins part =
+    part_goes stage decodes begins part && (tokens_fit part.tokens && tokens_fit part.drafts)
 
 -- What is known of the slot after all layers. `whole` is the prompt's length if rows were left out, or 0.
 abbrev pub part_known : (kind whole : ℕ) → (branch : Bool) → Rows → Known → Known

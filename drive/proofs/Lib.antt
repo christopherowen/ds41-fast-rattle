@@ -25,6 +25,7 @@ pub mod Flying
 pub mod Formed
 pub mod Gets
 pub mod Goals
+pub mod Going
 pub mod Halfway
 pub mod Halted
 pub mod Halves
@@ -44,6 +45,7 @@ pub mod Narrow
 pub mod Numbers
 pub mod Others
 pub mod Owed
+pub mod Pages
 pub mod Passing
 pub mod Places
 pub mod Preparing

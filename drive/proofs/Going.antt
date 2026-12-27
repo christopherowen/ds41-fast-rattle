@@ -1,0 +1,95 @@
+-- Each part of a pass goes on where its slot is, so `stage` looks at nothing but its tokens. Start at `fly-pass-requires-clause-goes`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Going {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.admit.specs.Memory use Sound
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.specs.Lemmas.Settled use settled-now
+from Rattle.drive.crate.proofs.Formed use only-one
+from Rattle.drive.crate.proofs.Pages use rows-go
+from Rattle.drive.crate.proofs.Places use chunk-begins, row-begins
+from Rattle.drive.specs.Goes use Goes_there
+from Rattle.forwards.specs.Turn use has
+from Rattle.lead.specs use are_there, nobody, picked, work_of
+from Rattle.pool.specs use count
+from Rattle.pool.specs.Slots use Is_there
+from Rattle.serve.specs use Sane, text_of
+from Rattle.serve.types use Engine, Part
+from Rattle.share.types use Work
+from Rattle.stage.specs use parts_go
+from Rattle.stage.types use Stage
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev All_go : Stage → Engine → List Part → (which : List ℕ) → Type 0
+All_go stage engine rows which = (at : ℕ) → has at which ≡ true → Goes_there engine stage (get_or rows at nobody)
+
+go-as : (stage : Stage) {engine engine' : Engine} {rows rows' : List Part} {which which' : List ℕ} → engine' ≡ engine → rows' ≡ rows
+    → which' ≡ which → All_go stage engine rows which → All_go stage engine' rows' which'
+go-as stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three go =
+    subst (λ engine. All_go stage engine rows' which') (sym one)
+      (subst (λ rows. All_go stage engine rows which') (sym two) (subst (All_go stage engine rows) (sym three) go))
+
+pub fly-pass-requires-clause-goes : goal.fly-pass-requires-clause-goes-goal
+fly-pass-requires-clause-goes it _ =
+    let (_, (_, ran, (masks, _))) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    go-as it.args.stage it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (row-begins {𝓁} ran masks {forward = forward.now} place)
+
+pub try_out-pass-requires-clause-goes : goal.try_out-pass-requires-clause-goes-goal
+try_out-pass-requires-clause-goes it none_there =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+
+pub slice-pass-requires-clause-goes : goal.slice-pass-requires-clause-goes-goal
+slice-pass-requires-clause-goes it _ =
+    let (_, settled) = it.requires.steps in
+    let (world, agrees, matches) = settled-now settled in
+    let books = it.args.books in
+    let inner = it.args.stepper.inner in
+    let engine = inner.engine in
+    let part = it.unwrap.result in
+    let part_is = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let row = widened (past_at part.slot books.pasts) (text_of part.slot engine) part in
+    let made : it.rows-rows.result ≡ [ row ] =
+      it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+        ∙ ap (all_widened books.pasts engine)
+          (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+    let sane = subst (λ (engine : Engine). Sane engine.memory engine.texts engine.jobs) it.engine-3.ensures.value it.engine-3.range-invariant.sane in
+    go-as it.args.stage {which = [ 0 ]} {which' = [ 0 ]} it.engine-3.ensures.value (it.as_slice-3.ensures.value ∙ made) refl (λ at there.
+      let first : 0 ≡ at = grind only there in
+      subst (λ at. Goes_there engine it.args.stage (get_or [ row ] at nobody)) first
+        (chunk-begins {𝓁} {pasts = books.pasts} {inner = inner} {world = world} {stage = it.args.stage} part sane matches agrees part_is row refl))
+
+none-of : {A : Type 0} (some : List A) → length some ≡ 0 → some ≡ []
+none-of [] _ = refl
+none-of (_ ∷ _) never = absurd (omega only never)
+
+pub books-impl-Books-pass-run_held-stage-requires-clause-goes : goal.books-impl-Books-pass-run_held-stage-requires-clause-goes-goal
+books-impl-Books-pass-run_held-stage-requires-clause-goes it =
+    let engine = it.args.engine.now in
+    let span = it.args.span.now in
+    let rows = it.args.parts.now in
+    let which = it.args.which.now in
+    let sent : Work = work_of it.args.self.others.copies engine span (picked rows which) in
+    let same : sent ≡ it.unwrap-work.result =
+      only-one {𝓁} (are_there engine.memory.count rows which) it.work.ensures.is it.unwrap-work.ensures.value in
+    let nobody_else : it.args.forks.now ≡ [] = none-of it.args.forks.now (omega only (it.if-len-eq0.is, it.len.ensures.value)) in
+    subst (λ (work : Work). parts_go it.args.stage (eqb work.kind 2) (eqb work.from 0) work.parts ≡ true) same
+      (rows-go {engine = engine} {stage = it.args.stage} (record {
+          sane = it.ranges.engine-invariant.sane;
+          sound = subst (λ (memory : Memory). Sound memory.slots memory.parked memory.active memory.count memory.capacity)
+            it.memory.ensures.value it.memory.range-invariant.sound;
+          there = subst (λ (memory : Memory).
+              (page table : ℕ) → 0 < count page (get_or memory.slots.pool.tables table []) → Is_there page memory.slots.pool.backing)
+            it.memory.ensures.value it.backing.ensures.there;
+        }) it.requires.covered (it.requires.alone nobody_else)
+        (eqb span.kind 2) (eqb span.from 0) rows which it.requires.fits.each (it.requires.goes nobody_else))

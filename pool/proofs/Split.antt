@@ -278,14 +278,6 @@ mod _ {backing : Backing} {free holders : List ℕ} {tables : List (List ℕ)}
             | inr differs ↦ grind only (count-in backing.slab slab page free, differs)
           ]
 
-  -- What is free is memory.
-  pub free-has : (page : ℕ) → 0 < count page free → has_memory page backing ≡ true
-  free-has page some = on (has_memory page backing) refl
-    where
-      on : (test : Bool) → has_memory page backing ≡ test → test ≡ true
-      on true _ = refl
-      on false none = absurd (grind only (free-are page, none, some))
-
   -- No more pages are away than there are.
   pub away-few : length backing.away ≤ length holders
   away-few =

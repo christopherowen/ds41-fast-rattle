@@ -4,13 +4,12 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use count
 from Rattle.pool.types use Copied
 from Rattle.share.types use Rows, Work
-from RattleGenerated.Prelude use Some, cond, leb
+from RattleGenerated.Prelude use cond, leb
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, length, set, take
+from native.List use drop, get_or, length, set, take
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
-from std.Path use ◌≡◌
 
 abbrev pub empties : (count : ℕ) → List (List ℕ)
 empties zero = []
@@ -87,12 +86,6 @@ four_of tables slot =
 -- This table isn't the slot's.
 abbrev pub is_other : (slot at : ℕ) → Type 0
 is_other slot at = (at < 4 * slot) ⊎ (4 * slot + 4 ≤ at)
-
--- Each page of these parts is in one of `tables`, or free.
-abbrev pub HaveTables : (tables : List (List ℕ)) → (free : List ℕ) → List Rows → Type 0
-HaveTables tables free parts =
-    (at place page : ℕ) (part : Rows) (table : List ℕ) → get_elem? parts at ≡ Some part → get_elem? part.tables place ≡ Some table
-    → 0 < count page table → ((which : ℕ) × (0 < count page (get_or tables which []))) ⊎ (0 < count page free)
 
 -- ## The tables after it
 

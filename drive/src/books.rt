@@ -18,6 +18,7 @@ ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
     from Rattle.drive.specs.Memory use Covers, May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
+ghost { from Rattle.drive.specs.Goes use Goes_there };
 ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
@@ -31,12 +32,13 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use asked_well, half_takes, prompts_go_on, run };
+ghost { from Rattle.forwards.specs.Turn use has };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows, Of_size };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };
-ghost { from Rattle.lead.specs use Idle, Sized, all_rows, picked, with_forks, work_of };
+ghost { from Rattle.lead.specs use Idle, Sized, all_rows, nobody as no_part, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
@@ -44,7 +46,7 @@ ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
 ghost { from Rattle.weave.specs use begun_part };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use Bool, false };
+ghost { from std.Bool use Bool, false, true };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌≢◌ };
 ghost { from std.Option use none };
@@ -1096,6 +1098,9 @@ impl Books {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → prompts_go_on stage (eqb span.now.kind 2) asked (all_rows engine.now (picked parts.now which.now)) ≡ true
         }
+        requires goes {
+            forks.now ≡ [] → (at : _) → has at which.now ≡ true → Goes_there engine.now stage (get_or parts.now at no_part)
+        }
         requires half {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → half_takes stage.half asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true
@@ -1152,7 +1157,9 @@ impl Books {
         let words = books.others.message(engine, span, parts, which, forks)?;
         let mut work = books.others.work(engine, span, parts, which).unwrap();
         let stage = if forks.len() == 0 {
-            stage.run_held(asked.as_slice(), &work, engine.memory().slots())?
+            // Every page of a slot has memory, so `stage` need not look.
+            let _ = engine.memory().backing();
+            stage.run_held(asked.as_slice(), &work)?
         } else {
             // No slot has the pages of a branch, so here they are looked at one by one.
             ask_alike(&mut asked, forks);

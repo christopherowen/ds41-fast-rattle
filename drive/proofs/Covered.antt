@@ -49,7 +49,7 @@ pub covers : {settings : Settings} {backing : Backing} {stage : Stage} → Of_si
     → ((slab : ℕ) → get_or backing.mapped slab false ≡ true → get_or stage.mapped slab false ≡ true) → Covers backing stage
 covers (slab, pages) (_, slabs, all) has = (slabs ∙ sym slab, all ∙ sym pages, has)
 
-there-too : {backing : Backing} {stage : Stage} (page : ℕ) → Covers backing stage → Is_there page backing → has_memory stage page ≡ true
+pub there-too : {backing : Backing} {stage : Stage} (page : ℕ) → Covers backing stage → Is_there page backing → has_memory stage page ≡ true
 there-too {backing} {stage} page (slab, pages, has) (there, inside) =
     let few : page < stage.pages = subst (page <◌) (sym pages) inside in
     let mapped : get_or stage.mapped (page / stage.slab) false ≡ true =
