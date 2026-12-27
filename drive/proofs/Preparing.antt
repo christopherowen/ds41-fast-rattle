@@ -10,7 +10,7 @@ from Rattle.serve.specs use backing_of
 from Rattle.slabs.specs use Each_turns
 from RattleGenerated.Prelude use ThisTarget
 mod Preparing {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Told use told-both, told-neutral, told-none
 from Rattle.begin.specs.Mover use World
@@ -36,6 +36,7 @@ from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
+from native.List use length
 from std.Bool use Bool, false
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -170,29 +171,29 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     let (_, _, _, size, knows, settings, says, slabs, lines, limit, halves) = it.loop-self-2.invariant in
     let looked = it.pictures.ensures.same in
     let none : it.borrow-pictures.new.orders ≡ [] =
-      ap (λ (books : Books). books.orders) looked ∙ grind (it.len-3.ensures.value, it.if-len-eq0.is) in
+      ap (λ (books : Books). books.orders) looked ∙ grind (it.len.ensures.value, it.loop-self-2-test.is) in
     let shown : Says_agreed stage old it.borrow-pictures.new it.args.stepper.old.inner it.loop-self-2.stepper.inner =
       agreed-then stage old before it.borrow-pictures.new says
         (nothing-said before it.borrow-pictures.new (ap (λ (books : Books). books.orders) looked)
           (ap (λ (books : Books). books.pasts) looked) refl) in
-    let ended = it.borrow-end_one-in-Refuse.new in
-    let kept = it.end_one-in-Refuse.ensures.same ∙ ap (λ (books : Books). books.settings) looked ∙ settings in
+    let ended = it.borrow-end_in.new in
+    let kept = it.end_in.ensures.same ∙ ap (λ (books : Books). books.settings) looked ∙ settings in
     let end_none : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
-        → None_waits ended.mapping (mapped_in it.borrow-end_one-in-Refuse-2.new.inner.engine) mapped ended.orders =
-      λ mapped none. none-same it.borrow-pictures.new ended mapped it.end_one-in-Refuse.ensures.slabs
+        → None_waits ended.mapping (mapped_in it.borrow-end_in-in-Refuse.new.inner.engine) mapped ended.orders =
+      λ mapped none. none-same it.borrow-pictures.new ended mapped it.end_in.ensures.slabs
         (none-same before it.borrow-pictures.new mapped same_books (nothing_waits mapped none)) in
-    let end_lines : Keeps_lines old.lines ended.lines it.args.stepper.old.inner.engine it.borrow-end_one-in-Refuse-2.new.inner.engine =
-      λ has. it.end_one-in-Refuse.ensures.lines
+    let end_lines : Keeps_lines old.lines ended.lines it.args.stepper.old.inner.engine it.borrow-end_in-in-Refuse.new.inner.engine =
+      λ has. it.end_in.ensures.lines
         (subst (λ lines. Has_lines lines it.loop-self-2.stepper.inner.engine) (sym (ap (λ (books : Books). books.lines) looked)) (lines has)) in
-    let end_limit = it.end_one-in-Refuse.ensures.paced ∙ limit in
+    let end_limit = it.end_in.ensures.paced ∙ limit in
     let end_half = leaves-both halves (leaves-both (looked-halves before it.borrow-pictures.new {stepper = it.loop-self-2.stepper}
-          (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.pasts) looked)) it.end_one-in-Refuse.ensures.halves) in
-    let ends = agreed-again stage old it.borrow-pictures.new ended shown none it.end_one-in-Refuse.ensures.says in
-    let now : Now it.if-len-eq0-in-Refuse.self it.if-len-eq0-in-Refuse.stepper = elim it.if-len-eq0-in-Refuse.branch [
+          (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.pasts) looked)) it.end_in.ensures.halves) in
+    let ends = agreed-again stage old it.borrow-pictures.new ended shown none it.end_in.ensures.says in
+    let now : Now it.if-len-eq0.self it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
       | inl then ↦
           let gone_on = then.borrow-go_on-then-len-eq0-2.new in
           let admitted = then.borrow-admit-then-len-eq0-2.new in
-          subst (λ books. Now books it.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
+          subst (λ books. Now books it.if-len-eq0.stepper) (sym then.self-is)
             (subst (Now admitted) (sym then.stepper-is)
               ( then.admit-then-len-eq0.ensures.size
               , then.admit-then-len-eq0.ensures.knows
@@ -207,12 +208,12 @@ books-impl-Books-prepare-loop-self-2-preserved it =
               , then.admit-then-len-eq0.ensures.paced ∙ then.go_on-then-len-eq0.ensures.paced ∙ end_limit
               , leaves-both (leaves-both end_half then.go_on-then-len-eq0.ensures.halves) then.admit-then-len-eq0.ensures.halves ))
       | inr then ↦
-          subst (λ books. Now books it.if-len-eq0-in-Refuse.stepper) (sym then.self-is)
+          subst (λ books. Now books it.if-len-eq0.stepper) (sym then.self-is)
             (subst (Now ended) (sym then.stepper-is)
-              (it.end_one-in-Refuse.ensures.size, it.end_one-in-Refuse.ensures.knows, kept, ends,
+              (it.end_in.ensures.size, it.end_in.ensures.knows, kept, ends,
                 (λ mapped none. inl (end_none mapped none)), end_lines, end_limit, end_half))
     ] in
-    let whole = it.ranges-if-len-eq0-in-Refuse.self-invariant in
+    let whole = it.ranges-if-len-eq0.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some,
       now.0, now.1, now.2, now.3, now.4, now.5, now.6, now.7)
   where
@@ -237,7 +238,7 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     nothing_waits : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
         → None_waits before.mapping (mapped_in it.loop-self-2.stepper.inner.engine) mapped before.orders
     nothing_waits mapped none =
-        waits-none before.orders (grind (it.len-3.ensures.value, it.if-len-eq0.is)) (it.loop-self-2.invariant.7 mapped none)
+        waits-none before.orders (grind (it.len.ensures.value, it.loop-self-2-test.is)) (it.loop-self-2.invariant.7 mapped none)
 
     same_books : Same_slabs before it.borrow-pictures.new (mapped_in it.loop-self-2.stepper.inner.engine)
         (mapped_in it.loop-self-2.stepper.inner.engine)
@@ -248,10 +249,27 @@ pub books-impl-Books-prepare-returns-in-Nothing-clause-slabs : goal.books-impl-B
 books-impl-Books-prepare-returns-in-Nothing-clause-slabs it mapped none =
     let before = it.loop-self-2.self in
     let looked = it.pictures.ensures.same in
-    let still = waits-none before.orders (grind (it.len-3.ensures.value, it.if-len-eq0.is)) (it.loop-self-2.invariant.7 mapped none) in
+    let still = waits-none before.orders (grind (it.len.ensures.value, it.loop-self-2-test.is)) (it.loop-self-2.invariant.7 mapped none) in
     unmap-waits it.borrow-pictures.new it.args.self.new mapped it.shrink.ensures.slabs
       (none-same before it.borrow-pictures.new mapped (same-slabs before it.borrow-pictures.new
         (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.mapping) looked) refl) still)
+
+-- Whoever is refused isn't owed anything any more, and nobody else comes.
+pub books-impl-Books-prepare-loop-self-2-smaller : goal.books-impl-Books-prepare-loop-self-2-smaller-goal
+books-impl-Books-prepare-loop-self-2-smaller it =
+    let (one, there, its, _) = it.pictures.ensures.refuses it.in-Refuse.field-0 it.in-Refuse.is in
+    let less = it.end_in.ensures.fewer one there its in
+    let same = ap (λ (books : Books). length books.waiting) it.pictures.ensures.same in
+    let fewer = it.pictures.ensures.fewer in
+    let waiting = ap length it.end_in.ensures.left.1 in
+    elim it.if-len-eq0.branch [
+      | inl then ↦
+          let (still, owing) = then.go_on-then-len-eq0.ensures.owes in
+          omega only (less, fewer, same, waiting, ap length still, owing, then.admit-then-len-eq0.ensures.owes,
+            ap (λ (books : Books). length books.waiting + length books.album.owing) then.self-is)
+      | inr then ↦
+          omega only (less, fewer, same, waiting, ap (λ (books : Books). length books.waiting + length books.album.owing) then.self-is)
+    ]
 
 -- ## `open` and `shrink`
 

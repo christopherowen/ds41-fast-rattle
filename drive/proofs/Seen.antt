@@ -1,0 +1,273 @@
+-- What stays so of the pictures when orders go out, passes run and requests come and go. Start at `goes-out`, `pictured-on` and
+-- `pass-shows`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Seen ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Pictured use
+    Covers, Is_for, One_of, Pictured, Stands, There, drops, drops_any, first_row, is_among, is_cut
+from Rattle.drive.specs.Pictures use marks_at
+from Rattle.drive.types use pictures-Album as Album
+from Rattle.orders.specs use Can_wait
+from Rattle.orders.types use Cut, Order
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.shown.specs use forget_all, forgotten, give, left_after, only, without_slot
+from Rattle.shown.types use Place, Shown
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+pub none-of : {A : Type 0} {one : A} → One_of one [] → ⊥
+none-of (at, there) = grind only (there)
+
+pub is-first : {A : Type 0} (one : A) (rest : List A) → One_of one (one ∷ rest)
+is-first one rest = (0, refl)
+
+pub is-later : {A : Type 0} {one : A} (first : A) {rest : List A} → One_of one rest → One_of one (first ∷ rest)
+is-later first (at, there) = (suc at, there)
+
+pub one-or-later : {A : Type 0} {one first : A} {rest : List A} → One_of one (first ∷ rest) → (one ≡ first) ⊎ One_of one rest
+one-or-later (zero, there) = inl (grind only (there))
+one-or-later (suc at, there) = inr (at, there)
+
+pub of-left : {A : Type 0} {one : A} (left right : List A) → One_of one left → One_of one (left ++ right)
+of-left [] right there = absurd (none-of there)
+of-left (first ∷ left) right there = elim (one-or-later there) [
+  | inl same ↦ (0, ap Some (sym same))
+  | inr later ↦ is-later first (of-left left right later)
+]
+
+pub of-right : {A : Type 0} {one : A} (left right : List A) → One_of one right → One_of one (left ++ right)
+of-right [] right there = there
+of-right (first ∷ left) right there = is-later first (of-right left right there)
+
+pub of-both : {A : Type 0} {one : A} (left right : List A) → One_of one (left ++ right) → One_of one left ⊎ One_of one right
+of-both [] right there = inr there
+of-both (first ∷ left) right there = elim (one-or-later there) [
+  | inl same ↦ inl (0, ap Some (sym same))
+  | inr later ↦ elim (of-both left right later) [
+      | inl before ↦ inl (is-later first before)
+      | inr after ↦ inr after
+    ]
+]
+
+-- ## What orders take away
+
+or-left : (one other : Bool) → (one || other) ≡ false → one ≡ false
+or-left true _ is = is
+or-left false _ _ = refl
+
+or-right : (one other : Bool) → (one || other) ≡ false → other ≡ false
+or-right true _ is = absurd (grind only is)
+or-right false _ is = is
+
+or-more : (one other more : Bool) → (one || (other || more)) ≡ ((one || other) || more)
+or-more true _ _ = refl
+or-more false _ _ = refl
+
+or-first : (one other : Bool) → one ≡ true → (one || other) ≡ true
+or-first true _ _ = refl
+or-first false _ is = absurd (grind only is)
+
+pub drops-both : (slot : ℕ) (orders later : List Order) → drops_any slot (orders ++ later) ≡ (drops_any slot orders || drops_any slot later)
+drops-both slot [] later = refl
+drops-both slot (order ∷ rest) later =
+    ap (drops slot order ||◌) (drops-both slot rest later) ∙ or-more (drops slot order) (drops_any slot rest) (drops_any slot later)
+
+pub drops-still : (slot : ℕ) (orders later : List Order) → drops_any slot orders ≡ true → drops_any slot (orders ++ later) ≡ true
+drops-still slot orders later is = drops-both slot orders later ∙ or-first (drops_any slot orders) (drops_any slot later) is
+
+pub drops-none : (slot : ℕ) (orders later : List Order) → drops_any slot orders ≡ false → drops_any slot later ≡ false
+    → drops_any slot (orders ++ later) ≡ false
+drops-none slot orders later one other = drops-both slot orders later ∙ ap (◌|| drops_any slot later) {x = drops_any slot orders} {y = false} one ∙ other
+
+-- What is there after an order, and what was there before it.
+pub record Goes_from (dropped : ℕ → Bool) (before after : List Place) : Type 0 where
+  pub was : (place : Place) → One_of place after → One_of place before × (dropped place.slot ≡ false)
+  pub stays : (place : Place) → One_of place before → dropped place.slot ≡ false → One_of place after
+
+all-stay : (places : List Place) → Goes_from (λ _. false) places places
+all-stay places = record { was = λ _ there. (there, refl); stays = λ _ there _. there; }
+
+one-more : (slot : ℕ) (one : Place) (rest : List Place) (its : Bool) → eqb one.slot slot ≡ its
+    → Goes_from (λ other. eqb slot other) rest (without_slot slot rest)
+    → Goes_from (λ other. eqb slot other) (one ∷ rest) (without_slot slot (one ∷ rest))
+one-more slot one rest true its later = record {
+      was = λ place there.
+        let (before, not_its) = later.was place (subst (One_of place) (ap (λ its. cond its (without_slot slot rest) (one ∷ without_slot slot rest)) its) there) in
+        (is-later one before, not_its);
+      stays = λ place there not_its. elim (one-or-later there) [
+        | inl same ↦ absurd (grind only (same, not_its, its))
+        | inr after ↦ subst (One_of place) (sym (ap (λ its. cond its (without_slot slot rest) (one ∷ without_slot slot rest)) its))
+            (later.stays place after not_its)
+      ];
+    }
+one-more slot one rest false its later = record {
+      was = λ place there. elim (one-or-later (subst (One_of place)
+          (ap (λ its. cond its (without_slot slot rest) (one ∷ without_slot slot rest)) its) there)) [
+        | inl same ↦ (subst (λ first. One_of first (one ∷ rest)) (sym same) (is-first one rest), grind only (same, its))
+        | inr after ↦ let (before, not_its) = later.was place after in (is-later one before, not_its)
+      ];
+      stays = λ place there not_its.
+        subst (One_of place) (sym (ap (λ its. cond its (without_slot slot rest) (one ∷ without_slot slot rest)) its)) (elim (one-or-later there) [
+          | inl same ↦ (0, ap Some (sym same))
+          | inr after ↦ is-later one (later.stays place after not_its)
+        ]);
+    }
+
+one-gone : (slot : ℕ) (places : List Place) → Goes_from (λ other. eqb slot other) places (without_slot slot places)
+one-gone slot [] = record { was = λ _ there. absurd (none-of there); stays = λ _ there _. absurd (none-of there); }
+one-gone slot (one ∷ rest) = one-more slot one rest (eqb one.slot slot) refl (one-gone slot rest)
+
+all-gone : (slots : List ℕ) (shown : Shown) → Goes_from (λ slot. is_among slot slots) shown.places (forget_all slots shown).places
+all-gone [] shown = all-stay shown.places
+all-gone (slot ∷ rest) shown =
+    let first = one-gone slot shown.places in
+    let then = all-gone rest (forgotten slot shown) in
+    record {
+      was = λ place there.
+        let (middle, not_rest) = then.was place there in
+        let (before, not_one) = first.was place middle in
+        (before, ap (◌|| is_among place.slot rest) {x = eqb slot place.slot} {y = false} not_one ∙ not_rest);
+      stays = λ place there not_any.
+        then.stays place (first.stays place there (or-left (eqb slot place.slot) (is_among place.slot rest) not_any))
+          (or-right (eqb slot place.slot) (is_among place.slot rest) not_any);
+    }
+
+cuts-are : (slot : ℕ) (cuts : List Cut) → is_among slot (only (λ (cut : Cut). cut.slot) cuts) ≡ is_cut slot cuts
+cuts-are slot [] = refl
+cuts-are slot (cut ∷ rest) = ap (eqb cut.slot slot ||◌) (cuts-are slot rest)
+
+same-places : {shown next : Shown} → some shown ≡ some next → Goes_from (λ _. false) shown.places next.places
+same-places {shown = shown} {next = next} is =
+    subst (Goes_from (λ _. false) shown.places) (ap (λ (shown : Shown). shown.places) {x = shown} {y = next} (grind only is)) (all-stay shown.places)
+
+-- Any order that waits in the books.
+pub goes-from : (order : Order) (length : ℕ) (shown next : Shown) → Can_wait order → give order length shown ≡ some next
+    → Goes_from (λ slot. drops slot order) shown.places next.places
+goes-from (Order.Reset slots) _ shown next _ is =
+    let same : (forget_all slots shown).places ≡ next.places =
+      ap (λ (shown : Shown). shown.places) {x = forget_all slots shown} {y = next} (grind only is) in
+    subst (Goes_from (λ slot. is_among slot slots) shown.places) same (all-gone slots shown)
+goes-from (Order.Restore slot _ _) _ shown next _ is =
+    let same : (forgotten slot shown).places ≡ next.places =
+      ap (λ (shown : Shown). shown.places) {x = forgotten slot shown} {y = next} (grind only is) in
+    subst (Goes_from (λ other. eqb slot other) shown.places) same (one-gone slot shown.places)
+goes-from (Order.Shorten cuts) _ shown next _ is =
+    let slots = only (λ (cut : Cut). cut.slot) cuts in
+    let same : (forget_all slots shown).places ≡ next.places =
+      ap (λ (shown : Shown). shown.places) {x = forget_all slots shown} {y = next} (grind only is) in
+    let it = all-gone slots shown in
+    subst (Goes_from (λ slot. is_cut slot cuts) shown.places) same (record {
+      was = λ place there. let (before, not_cut) = it.was place there in (before, sym (cuts-are place.slot cuts) ∙ not_cut);
+      stays = λ place there not_cut. it.stays place there (cuts-are place.slot cuts ∙ not_cut);
+    })
+goes-from (Order.Map _) _ _ _ _ is = same-places is
+goes-from (Order.Unmap _) _ _ _ _ is = same-places is
+goes-from Order.Warm _ _ _ _ is = same-places is
+goes-from (Order.Join _ _ _) _ _ _ _ is = same-places is
+goes-from (Order.Keep _ _ _) _ _ _ _ is = same-places is
+goes-from (Order.Forget _) _ _ _ _ is = same-places is
+goes-from (Order.Replay _ _ _) _ _ _ _ is = same-places is
+goes-from (Order.Choose _) _ _ _ _ is = same-places is
+goes-from (Order.Ahead _ _ _) _ _ _ _ is = same-places is
+goes-from Order.Stop _ _ _ _ is = same-places is
+goes-from (Order.Mask _ _) _ _ _ _ is = same-places is
+goes-from (Order.Load _ _ _ _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Run _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.RunScored _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Draft _ _) _ _ _ never _ = absurd never
+goes-from (Order.Fork _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Follow _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Look _ _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Place _ _ _) _ _ _ never _ = absurd never
+goes-from (Order.Discard _) _ _ _ never _ = absurd never
+goes-from Order.Experts _ _ _ never _ = absurd never
+goes-from (Order.Row _) _ _ _ never _ = absurd never
+
+-- ## Whoever runs goes on
+
+-- The first of the orders that wait goes out.
+pub goes-out : {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} (order : Order) (rest : List Order)
+    (length : ℕ) (shown next : Shown) → Can_wait order → give order length shown ≡ some next
+    → Pictured album pasts engine done (order ∷ rest) shown.places → Pictured album pasts engine done rest next.places
+goes-out {album} {pasts} {engine} {done} order rest length shown next may is it =
+    let goes = goes-from order length shown next may is in
+    record {
+      placed = λ place there.
+        let (before, not_gone) = goes.was place there in
+        elim (it.placed place before) [
+          | inl dropped ↦ inl (sym (ap (◌|| drops_any place.slot rest) {x = drops place.slot order} {y = false} not_gone) ∙ dropped)
+          | inr other ↦ inr other
+        ];
+      whole = λ slot job mark is_job among more. elim (it.whole slot job mark is_job among more) [
+          | inl owed ↦ inl owed
+          | inr (inl there) ↦
+              let place = there.place in
+              let its : drops place.slot order ≡ false =
+                ap (λ slot. drops slot order) there.stands.slot ∙ or-left (drops slot order) (drops_any slot rest) there.kept in
+              inr (inl (record {
+                place = place; among = goes.stays place there.among its; stands = there.stands;
+                kept = or-right (drops slot order) (drops_any slot rest) there.kept;
+              }))
+          | inr (inr has_run) ↦ inr (inr has_run)
+        ];
+      owed = it.owed;
+      covered = it.covered;
+    }
+
+-- No slot has got a request, and those that still run are as they were. Later orders don't take their pictures.
+pub record Same_rows (old new : Pasts) (before after : Engine) (later : List Order) : Type 0 where
+  pub jobs : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job
+  pub rows : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → first_row new after slot ≡ first_row old before slot
+  pub texts : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → text_of slot after ≡ text_of slot before
+  pub kept : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → drops_any slot later ≡ false
+
+none-or : (job : Option Job) → (job ≡ None) ⊎ ((one : Job) × (job ≡ Some one))
+none-or None = inl refl
+none-or (Some one) = inr (one, refl)
+
+one-job : {one other : Job} {job : Option Job} → job ≡ Some one → job ≡ Some other → one ≡ other
+one-job is is_too = grind only (is, is_too)
+
+pub pictured-on : {album : Album} {old new : Pasts} {before after : Engine} {done : List Part} {places : List Place}
+    (orders later : List Order) → Same_rows old new before after later
+    → Pictured album old before done orders places → Pictured album new after done (orders ++ later) places
+pictured-on {album} {old} {new} {before} {after} {done} {places} orders later same it = record {
+      placed = λ place among. elim (it.placed place among) [
+          | inl dropped ↦ inl (drops-still place.slot orders later dropped)
+          | inr (inl free) ↦ elim (none-or (job_of place.slot after)) [
+              | inl gone ↦ inr (inl gone)
+              | inr (job, runs) ↦ absurd (grind only (free, same.jobs place.slot job runs))
+            ]
+          | inr (inr its) ↦ elim (none-or (job_of place.slot after)) [
+              | inl gone ↦ inr (inl gone)
+              | inr (job, runs) ↦ inr (inr (record {
+                  job = job; runs = runs; mark = its.mark; among = its.among; stands = its.stands;
+                  later = subst (◌< place.end) (sym (same.rows place.slot job runs)) its.later;
+                  not_run = its.not_run;
+                }))
+            ]
+        ];
+      whole = λ slot job mark is_job among more.
+        elim (it.whole slot job mark (same.jobs slot job is_job) among (subst (◌< mark.start + mark.count) (same.rows slot job is_job) more)) [
+          | inl owed ↦ inl owed
+          | inr (inl there) ↦ inr (inl (record {
+              place = there.place; among = there.among; stands = there.stands;
+              kept = drops-none slot orders later there.kept (same.kept slot job is_job);
+            }))
+          | inr (inr has_run) ↦ inr (inr has_run)
+        ];
+      owed = λ one picture job among left is_job its. it.owed one picture job among left (same.jobs one.slot job is_job) its;
+      covered = λ slot job is_job mark among.
+        subst (λ text. Covers mark job.prompt text) (sym (same.texts slot job is_job)) (it.covered slot job (same.jobs slot job is_job) mark among);
+    }

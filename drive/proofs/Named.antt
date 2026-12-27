@@ -5,7 +5,7 @@ mod Named {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌<◌
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Pictures use Remembers, Waited, is_named, names, unnamed
-from Rattle.drive.types use pictures-Held as Held, pictures-Picture as Picture
+from Rattle.drive.types use pictures-Album as Album, pictures-Held as Held, pictures-Picture as Picture
 from Rattle.orders.types use Order
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, set
@@ -51,11 +51,11 @@ pictures-impl-Album-touch-loop-at-preserved it =
                   (grind only (way.deref_mut.ensures.before, way.element-value-2.is)) refl refl in
           let is : it.if-number-number.self-held ≡ set it.loop-at.self-held it.loop-at.at new =
                 grind only (way.self-held-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
-          (had.0, ap names is ∙ same ∙ had.1)
-      | inr way ↦ (had.0, ap names way.self-held-is ∙ had.1)
+          (had.0, had.1, ap names is ∙ same ∙ had.2)
+      | inr way ↦ (had.0, had.1, ap names way.self-held-is ∙ had.2)
     ]
 
-headed : (left : List Picture) (one : Picture) → get_elem? left 0 ≡ Some one → left ≡ one ∷ drop 1 left
+pub headed : (left : List Picture) (one : Picture) → get_elem? left 0 ≡ Some one → left ≡ one ∷ drop 1 left
 headed [] one is = grind only (is)
 headed (first ∷ rest) one is = grind (is)
 
@@ -66,7 +66,7 @@ pictures-impl-Album-next-returns-clause-own it = λ order result.
     let number = it.loop-shown.number in
     let owing = it.element-value-2.value in
     let one = it.element-value-3.value in
-    let held : names left.held ≡ names old.held = ap names it.tidy.ensures.same in
+    let held : names left.held ≡ names old.held = ap (λ (album : Album). names album.held) it.tidy.ensures.same in
     let free : number < 4294967295 → is_named number (names left.held) ≡ false = λ few.
           elim it.not-then-holds.branch [
             | inl way ↦ sym way.holds.ensures.value ∙ way.if-holds.is

@@ -19,6 +19,7 @@ from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts, Way
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.cut.types use Pacer
+from Rattle.drive.crate.proofs.Albums use new-length
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
@@ -33,6 +34,7 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Follows use Of_size
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
+from Rattle.drive.specs.Pictures use left_by, owes_new
 from Rattle.drive.specs.Sizes use Takes_all
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
 from Rattle.forms.specs use Limits, all_masks, session_of
@@ -47,7 +49,7 @@ from Rattle.step.types use Stepper
 from Rattle.weave.specs use begun_part
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length, length-append
 from std.Bool use true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -60,7 +62,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -109,7 +111,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         (ap (λ (inner : Loop). inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size)
         (λ other one _ has. (λ here. absurd (not-none (sym has ∙ ap (λ slot. job_of slot before) here ∙ submitted.was_free)),
           subst (λ (inner : Loop). Runs_on other before inner.engine) (sym same)
-            (it.submit_text-got.ensures.running other one has)))))
+            (it.submit_text-got.ensures.running other one has)))), fewer owes)
   where
     old : Books
     old = it.args.self.old
@@ -154,6 +156,16 @@ books-impl-Books-admit-loop-self-preserved-2 it =
 
     waiting : it.loop-self.self-waiting ≡ one ∷ drop 1 it.loop-self.self-waiting
     waiting = drop-found it.loop-self.self-waiting 0 it.remove-one-2.ensures.value
+
+    -- Its pictures are owed now, and it waits no more.
+    fewer : length it.loop-self.self-waiting + length it.loop-self.self-album.owing ≤ length old.waiting + length old.album.owing
+        → length it.borrow-remove-2.new + length it.borrow-begins-3.new.owing ≤ length old.waiting + length old.album.owing
+    fewer owes =
+        let left = left_by it.match-hold.waits it.cached-kept.result one.request.pictures in
+        let new = new-length got.slot one.id it.match-hold.waits left in
+        let all : length it.borrow-begins-3.new.owing ≡ length it.loop-self.self-album.owing + length (owes_new got.slot one.id it.match-hold.waits left) =
+          ap length it.begins-2.ensures.owing ∙ length-append it.loop-self.self-album.owing (owes_new got.slot one.id it.match-hold.waits left) in
+        omega only (owes, new, all, ap length waiting, ap length it.remove-one-2.ensures.rest)
 
     lines_below : Lines_below old.next_id it.loop-self.self-lines → Waiting_below old.next_id it.loop-self.self-waiting
         → Lines_below old.next_id it.borrow-push-2.new
@@ -257,7 +269,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =

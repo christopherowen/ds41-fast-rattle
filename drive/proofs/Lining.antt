@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use Some, ThisTarget
 mod Lining {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.drive.crate.proofs.Between use cancel-lets
+from Rattle.begin.specs.Lemmas.Lists use not-none
+from Rattle.drive.crate.proofs.Between use cancel-lets, did-cancel
 from Rattle.drive.crate.proofs.Halfway use halves-as
 from Rattle.drive.crate.proofs.Lined use
     alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
@@ -104,37 +105,20 @@ books-impl-Books-make_room-returns-clause-lines it =
             (subst (λ (stepper : Stepper). No_more it.args.stepper.old.inner.engine stepper.inner.engine) (sym way.end-stepper) evicted)
     ]
 
-pub books-impl-Books-end_one-returns-clause-lines : goal.books-impl-Books-end_one-returns-clause-lines-goal
-books-impl-Books-end_one-returns-clause-lines it =
+pub books-impl-Books-end_in-returns-clause-lines : goal.books-impl-Books-end_in-returns-clause-lines-goal
+books-impl-Books-end_in-returns-clause-lines it =
+    let before = it.args.stepper.old.inner.engine in
+    let Fewer : Stepper → Type 0 = λ stepper. No_more before stepper.inner.engine in
+    let is_job : job_of it.args.slot before ≡ Some it.in-Some.field-0 =
+      ap (job_of it.args.slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is in
+    let did = did-cancel it.cancel.result λ no. not-none (sym is_job ∙ (it.cancel.ensures.nobody no).1) in
+    let cancelled : Fewer it.borrow-cancel.new =
+      lets-no-more (cancel-lets (it.cancel.ensures.cancelled did) it.cancel.ensures.others) in
     lines-same it.args.self.old.lines it.args.self.new.lines {before = before} {after = it.args.stepper.new.inner.engine}
       (ap (λ (books : Books). books.lines) it.end-self ∙ it.tidy.ensures.lines)
-      (subst Fewer (sym it.end-stepper) (no-more-then {a = before} {b = it.if-has_places.stepper.inner.engine}
-        {c = it.borrow-tidy-2.new.inner.engine} evicted
+      (subst Fewer (sym it.end-stepper) (no-more-then {a = before} {b = it.borrow-cancel.new.inner.engine}
+        {c = it.borrow-tidy-2.new.inner.engine} cancelled
         (lets-no-more it.tidy.ensures.empties.0.lets_go)))
-  where
-    before : Engine
-    before = it.args.stepper.old.inner.engine
-
-    Fewer : Stepper → Type 0
-    Fewer stepper = No_more before stepper.inner.engine
-
-    cancelled : Fewer it.borrow-cancel.new
-    cancelled = lets-no-more (cancel-lets (it.cancel.ensures.cancelled it.if-not-cancel.is) it.cancel.ensures.others)
-
-    evicted : Fewer it.if-has_places.stepper
-    evicted = elim it.if-has_places.branch [
-      | inl way ↦ elim way.after-match-stopped.branch [
-          | inl open_one ↦ elim open_one.if-length-gt0.branch [
-              | inl long ↦ subst Fewer (sym (way.stepper-is ∙ open_one.stepper-is ∙ long.stepper-is)) cancelled
-              | inr empty ↦ subst Fewer (sym (way.stepper-is ∙ open_one.stepper-is ∙ empty.stepper-is))
-                  (no-more-then {a = before} {b = it.borrow-cancel.new.inner.engine} {c = empty.borrow-evict.new.inner.engine} cancelled
-                    (jobs-no-more {before = it.borrow-cancel.new.inner.engine} {after = empty.borrow-evict.new.inner.engine}
-                      empty.evict.ensures.same.1))
-            ]
-          | inr cut_one ↦ subst Fewer (sym (way.stepper-is ∙ cut_one.stepper-is)) cancelled
-        ]
-      | inr way ↦ subst Fewer (sym way.stepper-is) cancelled
-    ]
 
 pub books-impl-Books-restart-returns-clause-lines : goal.books-impl-Books-restart-returns-clause-lines-goal
 books-impl-Books-restart-returns-clause-lines it =

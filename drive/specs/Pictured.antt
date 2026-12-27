@@ -1,0 +1,184 @@
+-- The pictures of the requests that have slots, at every moment: each one is where the mover has to have it, or it still comes.
+-- So no pass has to look for them. Start at `Pictured`, and then `Shows_right`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use past_at
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Pictures use marks_at, marks_in, number_of
+from Rattle.drive.specs.Taken use length_for
+from Rattle.drive.types use
+    books-Books as Books, pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture, pictures-Step as Step,
+    request-Waiting as Waiting
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.orders.types use Cut, Order
+from Rattle.serve.specs use held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.shown.specs use give
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.specs use known_of
+from Rattle.stage.types use Stage
+from Rattle.step.types use Stepper
+from Rattle.turn.specs use hold_of, stays
+from Rattle.turn.types use Hold
+from Rattle.weave.specs use is_begun
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub One_of : {A : Type 0} → A → List A → Type 0
+One_of one all = (at : ℕ) × (get_elem? all at ≡ Some one)
+
+-- ## What orders take away
+
+abbrev pub is_cut : (slot : ℕ) → List Cut → Bool
+is_cut _ [] = false
+is_cut slot (one ∷ rest) = eqb one.slot slot || is_cut slot rest
+
+abbrev pub is_among : (slot : ℕ) → List ℕ → Bool
+is_among _ [] = false
+is_among slot (one ∷ rest) = eqb one slot || is_among slot rest
+
+-- The mover forgets where pictures are in this slot.
+abbrev pub drops : (slot : ℕ) → Order → Bool
+drops slot (Order.Reset slots) = is_among slot slots
+drops slot (Order.Restore other _ _) = eqb other slot
+drops slot (Order.Shorten cuts) = is_cut slot cuts
+drops _ _ = false
+
+abbrev pub drops_any : (slot : ℕ) → List Order → Bool
+drops_any _ [] = false
+drops_any slot (order ∷ rest) = drops slot order || drops_any slot rest
+
+-- ## One picture
+
+-- The row that the slot's next pass begins with. After a prompt began with rows of another one it may be before the last page.
+abbrev pub first_row : Pasts → Engine → (slot : ℕ) → ℕ
+first_row pasts engine slot =
+    cond (eqb (past_at slot pasts).again 0) (held_by slot engine) (past_at slot pasts).again
+
+abbrev pub mark_end : Mark → ℕ
+mark_end mark = mark.start + mark.count
+
+abbrev pub row_end : Part → ℕ
+row_end row = row.from + length row.tokens
+
+-- The mover has it there, under the number that the album knows it by.
+pub record Stands (album : Album) (own : ℕ) (mark : Mark) (place : Place) : Type 0 where
+  pub slot : place.slot ≡ own
+  pub from_ : place.from ≡ mark.start
+  pub end : place.end ≡ mark_end mark
+  pub number : number_of mark.key album.held ≡ Some place.number
+
+-- What a place is for. `done` are the rows that have run since `engine` was so.
+pub record Is_for (album : Album) (pasts : Pasts) (engine : Engine) (done : List Part) (place : Place) : Type 0 where
+  pub job : Job
+  pub runs : job_of place.slot engine ≡ Some job
+  pub mark : Mark
+  pub among : One_of mark (marks_at album place.slot)
+  pub stands : Stands album place.slot mark place
+  pub later : first_row pasts engine place.slot < place.end
+  pub not_run : (row : Part) → One_of row done → row.slot ≡ place.slot → row_end row < place.end
+
+-- The request in the slot still gets it.
+pub record Owed (album : Album) (own number : ℕ) (mark : Mark) : Type 0 where
+  pub one : Owing
+  pub among : One_of one album.owing
+  pub slot : one.slot ≡ own
+  pub id : one.id ≡ number
+  pub picture : Picture
+  pub left : One_of picture one.left
+  pub is : picture.mark ≡ mark
+
+pub record There (album : Album) (slot : ℕ) (mark : Mark) (orders : List Order) (places : List Place) : Type 0 where
+  pub place : Place
+  pub among : One_of place places
+  pub stands : Stands album slot mark place
+  pub kept : drops_any slot orders ≡ false
+
+pub record Has_run (own : ℕ) (mark : Mark) (done : List Part) : Type 0 where
+  pub row : Part
+  pub among : One_of row done
+  pub slot : row.slot ≡ own
+  pub end : mark_end mark ≤ row_end row
+
+-- The rows of a picture have the token for that, and are in the prompt.
+pub record Covers (mark : Mark) (prompt : ℕ) (text : List ℕ) : Type 0 where
+  pub inside : mark_end mark ≤ prompt
+  pub images : (row : ℕ) → mark.start ≤ row → row < mark_end mark → get_elem? text row ≡ Some 129264
+
+abbrev pub All_cover : List Mark → (prompt : ℕ) → (text : List ℕ) → Type 0
+All_cover marks prompt text = (mark : Mark) → One_of mark marks → Covers mark prompt text
+
+-- ## All of them
+
+-- `orders` still wait, and `places` are those before them. A slot whose request has ended may have places. Whoever gets it next
+-- has them dropped.
+pub record Pictured (album : Album) (pasts : Pasts) (engine : Engine) (done : List Part) (orders : List Order) (places : List Place)
+    : Type 0 where
+  pub placed : (place : Place) → One_of place places
+      → (drops_any place.slot orders ≡ true) ⊎ ((job_of place.slot engine ≡ None) ⊎ Is_for album pasts engine done place)
+  pub whole : (slot : ℕ) (job : Job) (mark : Mark) → job_of slot engine ≡ Some job → One_of mark (marks_at album slot)
+      → first_row pasts engine slot < mark_end mark
+      → Owed album slot job.id mark ⊎ (There album slot mark orders places ⊎ Has_run slot mark done)
+  pub owed : (one : Owing) (picture : Picture) (job : Job) → One_of one album.owing → One_of picture one.left
+      → job_of one.slot engine ≡ Some job → job.id ≡ one.id → One_of picture.mark (marks_at album one.slot)
+  pub covered : (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job
+      → All_cover (marks_at album slot) job.prompt (text_of slot engine)
+
+-- The mover has as many rows of each slot as `stage` says.
+abbrev pub Lengths_right : Pasts → Engine → Stage → Type 0
+Lengths_right pasts engine stage =
+    (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → (known_of stage slot).length ≡ first_row pasts engine slot
+
+-- All requests that don't wait have all of their pictures.
+abbrev pub All_fed : Album → Engine → Type 0
+All_fed album engine = (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot engine ≡ Some job → job.id ≡ one.id
+    → (one.waits ≡ true) ⊎ (one.left ≡ [])
+
+-- The same with what goes out next, when no other order waits.
+abbrev pub Shows_then : Album → Pasts → Engine → Stage → Shown → Step → Type 0
+Shows_then album pasts engine _ shown Step.Nothing = Pictured album pasts engine [] [] shown.places × All_fed album engine
+Shows_then album pasts engine stage shown (Step.Order order) =
+    (next : Shown) → give order (length_for order stage) shown ≡ some next → Pictured album pasts engine [] [] next.places
+Shows_then album pasts engine _ shown (Step.Refuse _) = Pictured album pasts engine [] [] shown.places
+
+-- ## Who waits
+
+-- Only a request that has run nothing waits for another one, and its pictures come after that.
+pub record Waits_right (album : Album) (pasts : Pasts) (stepper : Stepper) : Type 0 where
+  pub holds : (slot : ℕ) (job : Job) (hold : Hold) → job_of slot stepper.inner.engine ≡ Some job
+      → hold_of slot stepper.waits.holds ≡ Some hold
+      → ((past_at slot pasts).waits ≡ true) × (length (text_of slot stepper.inner.engine) ≡ job.prompt)
+        × (is_begun slot stepper.inner.begun ≡ false)
+  pub owing : (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot stepper.inner.engine ≡ Some job
+      → job.id ≡ one.id → one.waits ≡ true → hold_of one.slot stepper.waits.holds ≢ None
+
+-- Whoever could go on has begun anew.
+abbrev pub None_over : Stepper → (count : ℕ) → Type 0
+None_over stepper count = (slot : ℕ) (job : Job) → slot < count → job_of slot stepper.inner.engine ≡ Some job
+    → (hold_of slot stepper.waits.holds ≡ None) ⊎ (stays slot stepper.inner.engine stepper.waits.holds ≡ true)
+
+abbrev pub Ready : Album → Stepper → Type 0
+Ready album stepper = None_over stepper stepper.inner.engine.memory.count × All_fed album stepper.inner.engine
+
+-- ## In the books
+
+abbrev pub Shows_right : Books → Stepper → List Place → Type 0
+Shows_right books stepper places =
+    Pictured books.album books.pasts stepper.inner.engine [] books.orders places × Waits_right books.album books.pasts stepper
+
+abbrev pub Still_shows : (old new : Books) → (before after : Stepper) → Type 0
+Still_shows old new before after = (places : List Place) → Shows_right old before places → Shows_right new after places
+
+-- The pictures of a request that has no slot yet are in its prompt.
+abbrev pub marks_of_waiting : Waiting → List Mark
+marks_of_waiting one = marks_in one.request.pictures
+
+abbrev pub All_may_show : List Waiting → Type 0
+All_may_show waiting = (one : Waiting) → One_of one waiting
+    → All_cover (marks_of_waiting one) (length one.request.prompt) one.request.prompt

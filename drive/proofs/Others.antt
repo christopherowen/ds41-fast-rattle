@@ -271,9 +271,9 @@ books-impl-Books-open-returns-clause-pages it =
       | inr way ↦ ap (λ (books : Books). books.pages) way.self-is ∙ there
     ]
 
-pub books-impl-Books-end_one-tidy-requires-clause-knows : goal.books-impl-Books-end_one-tidy-requires-clause-knows-goal
-books-impl-Books-end_one-tidy-requires-clause-knows it =
-    let same : backing_of it.if-has_places.stepper.inner.engine ≡ backing_of it.args.stepper.old.inner.engine = grind (auto) in
+pub books-impl-Books-end_in-tidy-requires-clause-knows : goal.books-impl-Books-end_in-tidy-requires-clause-knows-goal
+books-impl-Books-end_in-tidy-requires-clause-knows it =
+    let same : backing_of it.borrow-cancel.new.inner.engine ≡ backing_of it.args.stepper.old.inner.engine = grind (auto) in
     (grind (auto), grind (auto), subst (Of_size it.args.self.old.settings) (sym same) it.requires.knows.2)
 
 pub books-impl-Books-tell-tell-requires-clause-knows : goal.books-impl-Books-tell-tell-requires-clause-knows-goal

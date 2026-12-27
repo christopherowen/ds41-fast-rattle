@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Accepted
 pub mod Admitting
+pub mod Albums
 pub mod Anew
 pub mod Answering
 pub mod Asking
@@ -48,10 +49,12 @@ pub mod Owed
 pub mod Pages
 pub mod Passing
 pub mod Places
+pub mod Picturing
 pub mod Preparing
 pub mod Queue
 pub mod Resumes
 pub mod Rows
+pub mod Seen
 pub mod Sent
 pub mod Shortening
 pub mod Slabs

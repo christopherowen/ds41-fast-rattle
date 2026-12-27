@@ -6,11 +6,12 @@ from Rattle.gallery.specs use overlapped, runs_as, same
 from Rattle.gallery.types use key-Key as Key, prefix_image-Mark as Mark
 from Rattle.orders.specs use picture_fits, picture_rows
 from Rattle.orders.types use Order
-from Rattle.serve.types use Part
+from Rattle.serve.specs use is_its, job_of
+from Rattle.serve.types use Engine, Part
 from Rattle.shown.types use Place
 from RattleGenerated.Prelude use None, Some, cond, leb
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length
+from native.List use get_elem?, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use Option
@@ -40,6 +41,44 @@ are_pictures [] = true
 are_pictures (one ∷ rest) =
     (picture_fits one.mark.rows one.mark.columns one.patches && eqb (picture_rows one.mark.rows one.mark.columns) one.mark.count)
       && are_pictures rest
+
+-- ## Requests come and go
+
+-- Those with a row after the first `kept`.
+abbrev pub needed : (kept : ℕ) → List Picture → List Picture
+needed _ [] = []
+needed kept (one ∷ rest) = cond (ltb kept (one.mark.start + one.mark.count)) (one ∷ needed kept rest) (needed kept rest)
+
+-- Nobody knows yet how many rows a request gets that waits for another one.
+abbrev pub left_by : (waits : Bool) (kept : ℕ) → List Picture → List Picture
+left_by waits kept pictures = cond waits pictures (needed kept pictures)
+
+abbrev pub owes_new : (slot id : ℕ) (waits : Bool) → List Picture → List Owing
+owes_new _ _ _ [] = []
+owes_new slot id waits (one ∷ rest) = [ record { slot = slot; id = id; waits = waits; left = one ∷ rest } ]
+
+-- The request `id` has gone from the slot `before` to another one.
+abbrev pub moved : (before slot id : ℕ) (waits : Bool) (kept : ℕ) → Owing → Owing
+moved before slot id waits kept one = cond (eqb one.slot before && eqb one.id id)
+    (record { slot = slot; id = id; waits = waits; left = left_by waits kept one.left }) one
+
+abbrev pub all_moved : (before slot id : ℕ) (waits : Bool) (kept : ℕ) → List Owing → List Owing
+all_moved _ _ _ _ _ [] = []
+all_moved before slot id waits kept (one ∷ rest) = moved before slot id waits kept one ∷ all_moved before slot id waits kept rest
+
+abbrev pub still_runs : Engine → Owing → Bool
+still_runs engine one = ltb one.slot engine.memory.count && is_its one.id (job_of one.slot engine)
+
+abbrev pub those_running : Engine → List Owing → List Owing
+those_running _ [] = []
+those_running engine (one ∷ rest) = cond (still_runs engine one) (one ∷ those_running engine rest) (those_running engine rest)
+
+abbrev pub those_elsewhere : (slot : ℕ) → List Owing → List Owing
+those_elsewhere _ [] = []
+those_elsewhere slot (one ∷ rest) = cond (eqb one.slot slot) (those_elsewhere slot rest) (one ∷ those_elsewhere slot rest)
+
+abbrev pub put_marks : List (List Mark) → (slot : ℕ) → List Mark → List (List Mark)
+put_marks all slot marks = cond (ltb slot (length all)) (set all slot marks) all
 
 -- ## What a pass shows
 

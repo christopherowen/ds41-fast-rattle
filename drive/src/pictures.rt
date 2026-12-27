@@ -10,9 +10,10 @@
 
 ghost {
     from Rattle.drive.specs.Pictures use
-        Remembers, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, marks_at, marks_in, names, number_of,
-        part_as_shown, prompt_fits, unnamed
+        Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
+        marks_in, names, needed, number_of, owes_new, part_as_shown, prompt_fits, put_marks, those_elsewhere, those_running, unnamed
 };
+ghost { from Rattle.drive.specs.Pictured use Lengths_right, One_of, Pictured, Shows_then };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.drive.types use pictures-Step as Then };
 ghost { from Rattle.drive.specs.Taken use Shows };
@@ -30,6 +31,7 @@ use orders::{picture_fits, picture_rows, Order, VOCABULARY};
 use serve::{Engine, Part};
 use shown::{Place, Shown, IMAGE};
 use stage::Stage;
+use std::mem;
 use std::vec::Vec;
 
 /// A chunk with more rows runs with other kernels than one with fewer.
@@ -94,8 +96,8 @@ pub struct Album {
 pub enum Step {
     Nothing,
     Order(Order),
-    /// There is no memory for a picture of this request, and nothing can go for it.
-    Refuse(u64),
+    /// There is no memory for a picture of the request in this slot, and nothing can go for it.
+    Refuse(u32),
 }
 
 /// Whether these can be the tokens of a prompt with these pictures.
@@ -153,7 +155,9 @@ pub fn marks_in(pictures: &[Picture]) -> Vec<Mark>
 
 /// Those of a prompt that end after its first `kept` rows.
 #[total]
-fn needed(pictures: Vec<Picture>, kept: u32) -> Vec<Picture> {
+fn needed(pictures: Vec<Picture>, kept: u32) -> Vec<Picture>
+    ensures { result ≡ needed kept pictures }
+{
     let mut left = Vec::new();
     for one in pictures {
         if one.mark.start as u64 + one.mark.count as u64 > kept as u64 {
@@ -201,7 +205,10 @@ impl Album {
     // ## Requests come and go
 
     #[total]
-    fn put(&mut self, slot: u32, marks: Vec<Mark>, reused: bool) {
+    fn put(&mut self, slot: u32, marks: Vec<Mark>, reused: bool)
+        ensures marks { self.new.marks ≡ put_marks self.old.marks slot marks }
+        ensures same { self.new ≡ record self.old { marks = self.new.marks; reused = self.new.reused } }
+    {
         if (slot as usize) < self.marks.len() {
             self.marks[slot as usize] = marks;
         }
@@ -212,7 +219,11 @@ impl Album {
 
     /// A request has got a slot. It has `kept` rows from others, or waits for them.
     #[total]
-    pub fn begins(&mut self, slot: u32, id: u64, waits: bool, kept: u32, pictures: Vec<Picture>) {
+    pub fn begins(&mut self, slot: u32, id: u64, waits: bool, kept: u32, pictures: Vec<Picture>)
+        ensures marks { self.new.marks ≡ put_marks self.old.marks slot (marks_in pictures) }
+        ensures owing { self.new.owing ≡ self.old.owing ++ owes_new slot id waits (left_by waits kept pictures) }
+        ensures held { self.new.held ≡ self.old.held }
+    {
         self.put(slot, marks_in(pictures.as_slice()), !waits && kept > 0);
         let left = if waits { pictures } else { needed(pictures, kept) };
         if left.len() > 0 {
@@ -222,7 +233,14 @@ impl Album {
 
     /// A request that has waited in the slot `before` begins anew in `slot`, or waits for another one.
     #[total]
-    pub fn begins_anew(&mut self, before: u32, slot: u32, id: u64, waits: bool, kept: u32) {
+    pub fn begins_anew(&mut self, before: u32, slot: u32, id: u64, waits: bool, kept: u32)
+        ensures marks {
+            self.new.marks
+            ≡ put_marks (cond (eqb before slot) self.old.marks (put_marks self.old.marks before [])) slot (marks_at self.old before)
+        }
+        ensures owing { self.new.owing ≡ all_moved before slot id waits kept self.old.owing }
+        ensures held { self.new.held ≡ self.old.held }
+    {
         let mut marks = Vec::new();
         for &mark in self.marks(before) {
             marks.push(mark);
@@ -231,39 +249,51 @@ impl Album {
             self.put(before, Vec::new(), false);
         }
         self.put(slot, marks, !waits && kept > 0);
-        let mut at = 0;
-        while at < self.owing.len() {
-            if self.owing[at].id == id {
-                let Owing { left, .. } = self.owing.remove(at);
-                let left = if waits { left } else { needed(left, kept) };
-                if left.len() > 0 {
-                    self.owing.push(Owing { slot, id, waits, left });
-                }
-                return;
+        let mut all = Vec::new();
+        for one in mem::replace(&mut self.owing, Vec::new()) {
+            if one.slot == before && one.id == id {
+                let Owing { left, .. } = one;
+                all.push(Owing { slot, id, waits, left: if waits { left } else { needed(left, kept) } });
+            } else {
+                all.push(one);
             }
-            at += 1;
         }
+        self.owing = all;
+    }
+
+    /// The request in this slot has ended.
+    #[total]
+    pub fn forget(&mut self, slot: u32)
+        ensures owing { self.new.owing ≡ those_elsewhere slot self.old.owing }
+        ensures same { self.new ≡ record self.old { owing = self.new.owing } }
+        ensures fewer { (one : _) → One_of one self.old.owing → one.slot ≡ slot → length self.new.owing < length self.old.owing }
+    {
+        let mut kept = Vec::new();
+        for one in mem::replace(&mut self.owing, Vec::new()) {
+            if one.slot != slot {
+                kept.push(one);
+            }
+        }
+        self.owing = kept;
     }
 
     /// Forgets what requests need that have no slot any more.
     #[total]
     fn tidy(&mut self, engine: &Engine)
-        ensures { length self.new.owing ≤ length self.old.owing }
-        ensures same { self.new.held ≡ self.old.held }
+        ensures owing { self.new.owing ≡ those_running engine.now self.old.owing }
+        ensures same { self.new ≡ record self.old { owing = self.new.owing } }
     {
-        let mut at = 0;
-        while at < self.owing.len() {
-            let Owing { slot, id, .. } = &self.owing[at];
-            let is_there = *slot < engine.memory().count() && match engine.job(*slot) {
-                Some(job) => job.id == *id,
+        let mut kept = Vec::new();
+        for one in mem::replace(&mut self.owing, Vec::new()) {
+            let is_there = one.slot < engine.memory().count() && match engine.job(one.slot) {
+                Some(job) => job.id == one.id,
                 None => false,
             };
             if is_there {
-                at += 1;
-            } else {
-                self.owing.remove(at);
+                kept.push(one);
             }
         }
+        self.owing = kept;
     }
 
     // ## Before a pass
@@ -329,7 +359,7 @@ impl Album {
 
     #[total]
     fn drop(&mut self, number: u32)
-        ensures { self.new.owing ≡ self.old.owing }
+        ensures rest { (self.new.owing ≡ self.old.owing) × (self.new.marks ≡ self.old.marks) }
         ensures names { names self.new.held ≡ unnamed number (names self.old.held) }
     {
         let mut kept = Vec::new();
@@ -344,7 +374,7 @@ impl Album {
     /// A request gets this one now.
     #[total]
     fn touch(&mut self, number: u32)
-        ensures { self.new.owing ≡ self.old.owing }
+        ensures rest { (self.new.owing ≡ self.old.owing) × (self.new.marks ≡ self.old.marks) }
         ensures names { names self.new.held ≡ names self.old.held }
     {
         self.clock = self.clock.saturating_add(1);
@@ -360,10 +390,12 @@ impl Album {
     /// The first request that lacks a picture and waits for nobody.
     #[total]
     fn first(&self) -> Option<usize>
-        ensures {
+        ensures some {
             (at : ℕ) → result ≡ Some at
-            → (at < length self.now.owing) × ((one : _) → get_elem? self.now.owing at ≡ Some one → 0 < length one.left)
+            → (at < length self.now.owing)
+                × ((one : _) → get_elem? self.now.owing at ≡ Some one → (0 < length one.left) × (one.waits ≡ false))
         }
+        ensures none { result ≡ None → (one : _) → One_of one self.now.owing → (one.waits ≡ true) ⊎ (one.left ≡ []) }
     {
         let mut at = 0;
         while at < self.owing.len() {
@@ -375,22 +407,23 @@ impl Album {
         None
     }
 
-    /// The request at this place of `owing` can't have its pictures.
-    #[total]
-    fn give_up(&mut self, at: usize) -> Step
-        requires { at < length self.old.owing }
-        ensures refuses { (id : ℕ) × (result ≡ Then.Refuse id) }
-        ensures fewer { length self.new.owing < length self.old.owing }
-    {
-        let Owing { id, .. } = self.owing.remove(at);
-        Step::Refuse(id)
-    }
-
     /// What the mover gets before the next pass, so that the requests in the slots have their pictures. It is only given
     /// what `stage` and `shown` allow. A request for which they don't ends, and the others go on.
     #[total]
     pub fn next(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Step
-        ensures fewer { (id : ℕ) → result ≡ Then.Refuse id → length self.new.owing < length self.old.owing }
+        ensures fewer { length self.new.owing ≤ length self.old.owing }
+        ensures refuses {
+            (slot : ℕ) → result ≡ Then.Refuse slot
+            → (one : _) × One_of one self.new.owing × (one.slot ≡ slot) × (slot < engine.now.memory.count)
+        }
+        ensures owing {
+            (one : _) → One_of one self.new.owing
+            → (old : _) × One_of old self.old.owing × (old.slot ≡ one.slot) × (old.id ≡ one.id) × (old.waits ≡ one.waits)
+        }
+        ensures shows {
+            (pasts : _) → Pictured self.old pasts engine.now [] [] shown.now.places → Lengths_right pasts engine.now stage.now
+            → Shows_then self.new pasts engine.now stage.now shown.now result
+        }
         ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
     {
@@ -400,20 +433,19 @@ impl Album {
         };
         let (slot, mark) = (self.owing[at].slot, self.owing[at].left[0].mark);
         if let Some(number) = self.number_of(&mark.key) {
-            if !stage.is_whole(slot) || !shown.may_place(slot, mark.start, number, stage.known(slot).length) {
-                return self.give_up(at);
+            if !stage.is_whole(slot) || !shown.may_place(slot, mark.start, number, stage.known(slot).length)
+                || shown.rows_of(number) != mark.count as u64
+            {
+                return Step::Refuse(slot);
             }
             self.touch(number);
             self.owing[at].left.remove(0);
-            if self.owing[at].left.len() == 0 {
-                self.owing.remove(at);
-            }
             return Step::Order(Order::Place { slot, from: mark.start, number });
         }
         if self.is_full || self.bytes().saturating_add(feature_bytes(mark.count)) > MOST_HELD {
             self.is_full = false;
             let Some(number) = self.oldest(shown) else {
-                return self.give_up(at);
+                return Step::Refuse(slot);
             };
             self.drop(number);
             let mut numbers = Vec::new();
@@ -425,7 +457,7 @@ impl Album {
             number += 1;
         }
         if shown.has(number) {
-            return self.give_up(at);
+            return Step::Refuse(slot);
         }
         self.asked = Some(Held { number, key: mark.key, rows: mark.count, used: self.clock });
         let mut patches = Vec::new();

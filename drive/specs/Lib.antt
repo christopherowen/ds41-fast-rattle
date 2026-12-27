@@ -15,6 +15,7 @@ pub mod Masks
 pub mod Matches
 pub mod Memory
 pub mod More
+pub mod Pictured
 pub mod Pictures
 pub mod Queue
 pub mod Sent

@@ -1,5 +1,5 @@
 -- What is done between two turns leaves a chunk that has stopped, or the orders give it up. Start at
--- `books-impl-Books-end_one-returns-clause-halves` and `books-impl-Books-restart-returns-clause-halves`.
+-- `books-impl-Books-end_in-returns-clause-halves` and `books-impl-Books-restart-returns-clause-halves`.
 
 from RattleGenerated.Prelude use Option, Some, ThisTarget, cond
 mod Halving {𝓁} ⦃this_target : ThisTarget⦄ where
@@ -9,7 +9,7 @@ from Rattle.begin.specs use Begins, forget, left_over, past_at, way_at, whole_fo
 from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.types use Whole, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.drive.crate.proofs.Between use closing
+from Rattle.drive.crate.proofs.Between use closing, did-cancel
 from Rattle.drive.crate.proofs.Fitting use
     books-impl-Books-land-returns-clause-lands, books-impl-Books-tidy-returns-clause-remembers
 from Rattle.drive.crate.proofs.Gets use restarted-free
@@ -198,14 +198,14 @@ books-impl-Books-admit-returns-in-Some-clause-halves it =
     tail : List Order
     tail = last.0
 
-pub books-impl-Books-end_one-returns-clause-halves : goal.books-impl-Books-end_one-returns-clause-halves-goal
-books-impl-Books-end_one-returns-clause-halves it =
+pub books-impl-Books-end_in-returns-clause-halves : goal.books-impl-Books-end_in-returns-clause-halves-goal
+books-impl-Books-end_in-returns-clause-halves it =
     subst (λ (books : Books). Leaves_half old.orders books.orders was (half_in books.pasts it.args.stepper.new)) (sym it.end-self)
       (subst (λ stepper. Leaves_half old.orders it.borrow-tidy.new.orders was (half_in it.borrow-tidy.new.pasts stepper))
         (sym it.end-stepper) (leaves-both first it.tidy.ensures.halves))
   where
     slot : ℕ
-    slot = it.in-Some.field-0
+    slot = it.args.slot
 
     old : Books
     old = it.args.self.old
@@ -214,13 +214,16 @@ books-impl-Books-end_one-returns-clause-halves it =
     before = it.args.stepper.old
 
     middle : Stepper
-    middle = it.if-has_places.stepper
+    middle = it.borrow-cancel.new
 
     stopped : Option ℕ
     stopped = it.if-has_places.stopped
 
+    is_job : job_of slot before.inner.engine ≡ Some it.in-Some.field-0
+    is_job = ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is
+
     did : Cancelled true slot before.inner.engine it.borrow-cancel.new.inner.engine
-    did = it.cancel.ensures.cancelled it.if-not-cancel.is
+    did = it.cancel.ensures.cancelled (did-cancel it.cancel.result λ no. not-none (sym is_job ∙ (it.cancel.ensures.nobody no).1))
 
     cut : it.after-match-stopped-2.self-orders ≡ old.orders ++ closing slot stopped
     cut = elim it.after-match-stopped-2.branch [
@@ -242,10 +245,10 @@ books-impl-Books-end_one-returns-clause-halves it =
                 let rows : here.rows-rows.result ≡ [ widened (past_at way.in-Some-part.field-0.slot old.pasts)
                     (text_of way.in-Some-part.field-0.slot before.inner.engine) way.in-Some-part.field-0 ] =
                   grind only (here.rows-rows.ensures.is, here.engine-then-slot-slot.ensures.value, here.as_slice.ensures.value,
-                    here.push-then-slot-slot.ensures.value, here.new-parts.ensures.value) in
+                    here.push.ensures.value, here.new-parts.ensures.value) in
                 elim here.if-len-gt0.branch [
                   | inl some ↦ absurd (not-none (sym (way.stopped-is ∙ here.stopped-is ∙ some.stopped-is) ∙ none))
-                  | inr empty ↦ absurd (grind only (rows, empty.if-len-gt0.is, here.len-then-slot-slot.ensures.value))
+                  | inr empty ↦ absurd (grind only (rows, empty.if-len-gt0.is, here.len.ensures.value))
                 ]
             | inr other ↦ λ own. other.if-slot-slot.is (ap (λ (part : Part). part.slot) same ∙ own)
           ]
@@ -261,32 +264,13 @@ books-impl-Books-end_one-returns-clause-halves it =
       | inr way ↦ sym way.stopped-is ∙ none
     ]
 
-    Then : Stepper → Type 0
-    Then stepper = Goes_on_alike it.borrow-cancel.new stepper
-        × (stepper.inner.engine.memory.count ≡ it.borrow-cancel.new.inner.engine.memory.count)
-
-    then : Then middle
-    then = elim it.if-has_places.branch [
-      | inl way ↦ elim way.after-match-stopped.branch [
-          | inl open_one ↦ elim open_one.if-length-gt0.branch [
-              | inl long ↦ subst Then (sym (way.stepper-is ∙ open_one.stepper-is ∙ long.stepper-is)) (alike-none {stepper = it.borrow-cancel.new}, refl)
-              | inr empty ↦ subst Then (sym (way.stepper-is ∙ open_one.stepper-is ∙ empty.stepper-is))
-                  (evict-alike empty.evict.result {before = it.borrow-cancel.new} {after = empty.borrow-evict.new}
-                    (λ no. (empty.evict.ensures.not_parked no).0) empty.evict.ensures.nobody empty.evict.ensures.others
-                    empty.evict.ensures.begun.1 empty.evict.ensures.rest.1.layer, empty.evict.ensures.others.same_size.0)
-            ]
-          | inr cut_one ↦ subst Then (sym (way.stepper-is ∙ cut_one.stepper-is)) (alike-none {stepper = it.borrow-cancel.new}, refl)
-        ]
-      | inr way ↦ subst Then (sym way.stepper-is) (alike-none {stepper = it.borrow-cancel.new}, refl)
-    ]
-
     was : Maybe Half
     was = half_in old.pasts before
 
     leaves : (own : Bool) → is_begun slot before.inner.begun ≡ own → half_after (closing slot stopped) was ≡ half_in old.pasts middle
     leaves true own =
         let none : begun_part middle.inner ≡ None =
-          then.0.0 ∙ ap (λ begun. part_from begun it.borrow-cancel.new.inner.engine) (it.cancel.ensures.stopped own) in
+          ap (λ begun. part_from begun it.borrow-cancel.new.inner.engine) (it.cancel.ensures.stopped own) in
         closes-half old.pasts before slot stopped (λ gone. part_cuts (was_none gone)) own
           ∙ sym (ap (λ part. stopped_at old.pasts middle.inner.engine part middle.layer) none)
     leaves false other =
@@ -294,13 +278,10 @@ books-impl-Books-end_one-returns-clause-halves it =
         let layer = it.cancel.ensures.rest.1.layer ∙ ap (λ own. cond own 0 before.layer) other in
         closing-keeps slot stopped (not-half old.pasts before.inner.engine before.inner.begun before.layer slot
             (λ _ its _. absurd (grind only (its, other))))
-          ∙ sym (half-stays {old = old.pasts} {new = old.pasts} {before = before} {after = middle} (then.0.0 ∙ part.1) (then.0.1 ∙ layer)
-            (then.1 ∙ it.cancel.ensures.others.same_size.0)
+          ∙ sym (half-stays {old = old.pasts} {new = old.pasts} {before = before} {after = middle} part.1 layer it.cancel.ensures.others.same_size.0
             (λ one job its has.
               let differs : one ≢ slot = λ here. absurd (grind only (sym (ap (λ slot. is_begun slot before.inner.begun) here ∙ other) ∙ its)) in
-              let first = untouched-runs (it.cancel.ensures.others.others one differs) in
-              (refl, runs-both {slot = one} {a = before.inner.engine} {b = it.borrow-cancel.new.inner.engine} {c = middle.inner.engine} first
-                (then.0.2 one job (first.job ∙ has)))))
+              (refl, untouched-runs (it.cancel.ensures.others.others one differs))))
 
     first : Leaves_half old.orders it.after-match-stopped-2.self-orders was (half_in old.pasts middle)
     first = (closing slot stopped, cut, closing-plain slot stopped, leaves (is_begun slot before.inner.begun) refl)

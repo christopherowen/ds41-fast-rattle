@@ -1,0 +1,285 @@
+-- The goals of `drive/src/pictures.rt` about who gets which picture next. The lemmas are in `Albums.antt`.
+
+from RattleGenerated.Prelude use Some, ThisTarget
+mod Picturing {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.types use Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Albums use
+    Moves_on, Places, below-length, drop-moves, elsewhere-fewer, looked-places, moves-on, place-moves, placed-places, running-less, running-was, same-moves, set-beside, set-here, thrown-places, tidy-moves, who-runs
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Named use headed
+from Rattle.drive.specs.Pictured use All_fed, One_of, Pictured
+from Rattle.drive.specs.Pictures use names, those_elsewhere, those_running
+from Rattle.drive.types use pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job
+from Rattle.shown.specs use rows_of
+from Rattle.shown.types use Place
+from Rattle.stage.specs use known_of
+from native.List use drop, get_elem?, length, set
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub pictures-impl-Album-forget-returns-clause-fewer : goal.pictures-impl-Album-forget-returns-clause-fewer-goal
+pictures-impl-Album-forget-returns-clause-fewer it one there its =
+    let all = it.args.self.old.owing in
+    let last : it.loop-one.kept ≡ those_elsewhere it.args.slot all =
+      sym (append-nil it.loop-one.kept) ∙ grind (it.loop-one.invariant, it.next.ensures.value, it.in-None.is) in
+    subst (λ (album : Album). length album.owing < length all) (sym it.end-self)
+      (subst (λ owing. length owing < length all) (sym last) (elsewhere-fewer it.args.slot all one there its))
+
+pub pictures-impl-Album-first-returns-clause-none : goal.pictures-impl-Album-first-returns-clause-none-goal
+pictures-impl-Album-first-returns-clause-none it _ one (at, there) =
+    let below = below-length it.args.self.now.owing at there in
+    it.loop-at.invariant at one (omega only (below, it.loop-at-test.is, it.len.ensures.value)) there
+
+-- ## Before a pass
+
+below : (engine : Engine) → length engine.jobs ≡ engine.memory.count → (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job
+    → slot < engine.memory.count
+below engine sizes slot job is = omega only (job-below engine.jobs slot is, sizes)
+
+tidied : {old new : Album} (engine : Engine) {pasts : Pasts} {places : List Place}
+    → ((slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → slot < engine.memory.count)
+    → new ≡ record old { owing = new.owing } → new.owing ≡ those_running engine old.owing → Moves_on old new pasts engine places places
+tidied engine inside same owing =
+    tidy-moves inside (ap (λ (album : Album). album.marks) same) (ap (λ (album : Album). album.held) same) owing
+
+-- What `tidy` left, and maybe a mark for the next step.
+still : {old left new : Album} (engine : Engine) {pasts : Pasts} {places : List Place} → length engine.jobs ≡ engine.memory.count
+    → left ≡ record old { owing = left.owing } → left.owing ≡ those_running engine old.owing → new.marks ≡ left.marks
+    → names new.held ≡ names left.held → new.owing ≡ left.owing → Pictured old pasts engine [] [] places
+    → Pictured new pasts engine [] [] places
+still engine sizes same owing marks held owes was =
+    moves-on (same-moves marks held owes) (moves-on (tidied engine (below engine sizes) same owing) was)
+
+pub pictures-impl-Album-next-returns-else-first-clause-shows : goal.pictures-impl-Album-next-returns-else-first-clause-shows-goal
+pictures-impl-Album-next-returns-else-first-clause-shows it pasts was _ =
+    let end : it.args.self.new ≡ it.borrow-tidy.new = it.end-self in
+    (still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was,
+    λ one _ there _ _. it.first-at.ensures.none it.in-None.is one (subst (λ (album : Album). One_of one album.owing) end there))
+
+pub pictures-impl-Album-next-returns-else-oldest-clause-shows : goal.pictures-impl-Album-next-returns-else-oldest-clause-shows-goal
+pictures-impl-Album-next-returns-else-oldest-clause-shows it pasts was _ =
+    let end = it.end-self in
+    still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was
+
+pub pictures-impl-Album-next-returns-then-has-clause-shows : goal.pictures-impl-Album-next-returns-then-has-clause-shows-goal
+pictures-impl-Album-next-returns-then-has-clause-shows it pasts was _ =
+    let end = it.end-self in
+    still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was
+
+pub pictures-impl-Album-next-returns-then-rows_of-count-clause-shows : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-shows-goal
+pictures-impl-Album-next-returns-then-rows_of-count-clause-shows it pasts was _ =
+    let end = it.end-self in
+    still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was
+
+-- `Look`: nothing has its place yet.
+pub pictures-impl-Album-next-returns-clause-shows : goal.pictures-impl-Album-next-returns-clause-shows-goal
+pictures-impl-Album-next-returns-clause-shows it pasts was _ next gives =
+    let end = it.end-self in
+    let engine = it.args.engine.now in
+    let now = still engine {pasts = pasts} {places = it.args.shown.now.places} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+          (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was in
+    subst (Pictured it.args.self.new pasts engine [] []) (sym (looked-places _ _ {shown = it.args.shown.now} {next = next} gives)) now
+
+-- `Discard`
+pub pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-shows : goal.pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-shows-goal
+pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-shows it pasts was _ next gives =
+    let engine = it.args.engine.now in
+    let places = it.args.shown.now.places in
+    let number = it.in-Some-oldest.field-0 in
+    let free = (it.oldest-number.ensures.value number it.in-Some-oldest.is).1 in
+    let now = moves-on (tidied engine {pasts = pasts} {places = places} (below engine it.ranges.engine-invariant.sane.size.1) it.tidy.ensures.same it.tidy.ensures.owing) was in
+    let then = moves-on (drop-moves {old = it.borrow-tidy.new} {new = it.args.self.new} {pasts = pasts} {engine = engine} number
+          it.drop.ensures.rest.1 it.drop.ensures.names it.drop.ensures.rest.0 free) now in
+    subst (Pictured it.args.self.new pasts engine [] []) (sym (thrown-places _ {shown = it.args.shown.now} {next = next} gives)) then
+
+-- `Place`
+one-less : {all touched before after new : List Owing} {at : ℕ} {one same : Owing} {left : List Picture} → touched ≡ all
+    → before ≡ touched → after ≡ set before at (record same { left = left; }) → new ≡ after → get_elem? all at ≡ Some one
+    → get_elem? before at ≡ Some same → left ≡ drop 1 same.left → new ≡ set all at (record one { left = drop 1 one.left; })
+one-less {all} {before = before} {at = at} {one} {same} touches lends sets ends there its left =
+    let was = lends ∙ touches in
+    let the_same : same ≡ one = grind only (ap (λ owing. get_elem? owing at) was, there, its) in
+    ends ∙ sets ∙ ap (λ owing. set owing at (record same { left = _; })) was
+      ∙ ap (λ left. set all at (record same { left = left; })) left ∙ ap (λ (one : Owing). set all at (record one { left = drop 1 one.left; })) the_same
+
+pub pictures-impl-Album-next-returns-in-Some-clause-shows : goal.pictures-impl-Album-next-returns-in-Some-clause-shows-goal
+pictures-impl-Album-next-returns-in-Some-clause-shows it pasts was lengths next gives =
+    let engine = it.args.engine.now in
+    let shown = it.args.shown.now in
+    let tidy = it.borrow-tidy.new in
+    let at = it.in-Some.field-0 in
+    let one = it.element-value-2.value in
+    let picture = it.element-value-3.value in
+    let number = it.in-Some-number_of.field-0 in
+    let now = moves-on (tidied engine {pasts = pasts} {places = shown.places} (below engine it.ranges.engine-invariant.sane.size.1) it.tidy.ensures.same it.tidy.ensures.owing) was in
+    let there : get_elem? tidy.owing at ≡ Some one = grind only (it.deref-2.ensures.value, it.element-value-2.is) in
+    let (_, runs) = running-was engine it.args.self.old.owing one (at, ap (λ owing. get_elem? owing at) (sym it.tidy.ensures.owing) ∙ there) in
+    let (job, is_job, _) = who-runs engine one runs in
+    let slot : it.element-value.value.slot ≡ one.slot =
+      ap (λ (one : Owing). one.slot) {x = it.element-value.value} {y = one}
+        (grind only (there, it.deref.ensures.value, it.element-value.is)) in
+    let (more, places) = placed-places _ _ _ _ {shown = shown} {next = next} gives in
+    let rows : rows_of number shown.pictures ≡ picture.mark.count = grind only (it.rows_of.ensures.value, it.if-rows_of-count.is) in
+    let step : Places tidy it.args.self.new pasts engine shown.places next.places = record {
+          at = at; one = one; there = there; runs = runs; picture = picture; left = drop 1 one.left;
+          needs = headed {𝓁} one.left picture (grind only (it.deref-3.ensures.value, it.element-value-3.is));
+          place = record {
+            slot = one.slot; from = picture.mark.start; end = picture.mark.start + rows_of number shown.pictures; number = number;
+          };
+          places = places ∙ ap (λ slot. shown.places ++ [ record {
+            slot = slot; from = picture.mark.start; end = picture.mark.start + rows_of number shown.pictures; number = number;
+          } ]) slot;
+          stands = record {
+            slot = refl; from_ = refl; end = ap (picture.mark.start +◌) rows; number = sym it.number_of.ensures.value ∙ it.in-Some-number_of.is;
+          };
+          later = subst (◌< picture.mark.start + rows_of number shown.pictures) (ap (λ slot. (known_of it.args.stage.now slot).length) slot ∙ lengths one.slot job is_job) more;
+          marks = ap (λ (album : Album). album.marks) it.end-self ∙ it.touch.ensures.rest.1;
+          held = ap (λ (album : Album). names album.held) it.end-self ∙ it.touch.ensures.names;
+          owing = one-less {one = it.element-value-2.value} it.touch.ensures.rest.0 it.deref_mut.ensures.before it.end-value
+              (ap (λ (album : Album). album.owing) it.end-self ∙ sym it.deref_mut.ensures.after)
+              (grind only (it.deref-2.ensures.value, it.element-value-2.is)) it.element-value-4.is it.remove.ensures.rest;
+        } in
+    moves-on {old = tidy} {new = it.args.self.new} {pasts = pasts} {engine = engine} {before = shown.places} {after = next.places}
+      (place-moves step now) now
+
+-- ## Who is owed what
+
+-- Each one was there before, for the same request.
+abbrev All_were : (old new : Album) → Type 0
+All_were old new = (one : Owing) → One_of one new.owing
+    → (was : Owing) × One_of was old.owing × (was.slot ≡ one.slot) × (was.id ≡ one.id) × (was.waits ≡ one.waits)
+
+still-were : {old left new : Album} (engine : Engine) → left.owing ≡ those_running engine old.owing → new.owing ≡ left.owing → All_were old new
+still-were {old} engine is owing one there =
+    (one, (running-was engine old.owing one (subst (One_of one) (owing ∙ is) there)).0, refl, refl, refl)
+
+still-fewer : {old left new : Album} (engine : Engine) → left.owing ≡ those_running engine old.owing → new.owing ≡ left.owing
+    → length new.owing ≤ length old.owing
+still-fewer {old} engine is owing = omega only (ap length owing, ap length is, running-less engine old.owing)
+
+pub pictures-impl-Album-next-returns-else-first-clause-owing : goal.pictures-impl-Album-next-returns-else-first-clause-owing-goal
+pictures-impl-Album-next-returns-else-first-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-else-first-clause-fewer : goal.pictures-impl-Album-next-returns-else-first-clause-fewer-goal
+pictures-impl-Album-next-returns-else-first-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-else-oldest-clause-owing : goal.pictures-impl-Album-next-returns-else-oldest-clause-owing-goal
+pictures-impl-Album-next-returns-else-oldest-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-else-oldest-clause-fewer : goal.pictures-impl-Album-next-returns-else-oldest-clause-fewer-goal
+pictures-impl-Album-next-returns-else-oldest-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-has-clause-owing : goal.pictures-impl-Album-next-returns-then-has-clause-owing-goal
+pictures-impl-Album-next-returns-then-has-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-has-clause-fewer : goal.pictures-impl-Album-next-returns-then-has-clause-fewer-goal
+pictures-impl-Album-next-returns-then-has-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-rows_of-count-clause-owing : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-owing-goal
+pictures-impl-Album-next-returns-then-rows_of-count-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer-goal
+pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-owing : goal.pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-owing-goal
+pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing it.drop.ensures.rest.0
+
+pub pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-fewer : goal.pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-fewer-goal
+pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing it.drop.ensures.rest.0
+
+pub pictures-impl-Album-next-returns-clause-owing : goal.pictures-impl-Album-next-returns-clause-owing-goal
+pictures-impl-Album-next-returns-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-clause-fewer : goal.pictures-impl-Album-next-returns-clause-fewer-goal
+pictures-impl-Album-next-returns-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+length-set : {A : Type 0} (all : List A) (at : ℕ) (one : A) → length (set all at one) ≡ length all
+length-set [] _ _ = refl
+length-set (_ ∷ _) zero _ = refl
+length-set (_ ∷ rest) (suc at) one = ap suc (length-set rest at one)
+
+pub pictures-impl-Album-next-returns-in-Some-clause-fewer : goal.pictures-impl-Album-next-returns-in-Some-clause-fewer-goal
+pictures-impl-Album-next-returns-in-Some-clause-fewer it =
+    let one = it.element-value-2.value in
+    let owing : it.args.self.new.owing ≡ set it.borrow-tidy.new.owing it.in-Some.field-0 (record one { left = drop 1 one.left; }) =
+          one-less {one = it.element-value-2.value} it.touch.ensures.rest.0 it.deref_mut.ensures.before it.end-value
+              (ap (λ (album : Album). album.owing) it.end-self ∙ sym it.deref_mut.ensures.after)
+              (grind only (it.deref-2.ensures.value, it.element-value-2.is)) it.element-value-4.is it.remove.ensures.rest in
+    omega only (ap length owing, length-set it.borrow-tidy.new.owing it.in-Some.field-0 (record one { left = drop 1 one.left; }),
+      ap length it.tidy.ensures.owing, running-less it.args.engine.now it.args.self.old.owing)
+
+pub pictures-impl-Album-next-returns-in-Some-clause-owing : goal.pictures-impl-Album-next-returns-in-Some-clause-owing-goal
+pictures-impl-Album-next-returns-in-Some-clause-owing it one (at, there) =
+    let was = it.element-value-2.value in
+    let old = it.args.self.old.owing in
+    let tidy = it.borrow-tidy.new.owing in
+    let engine = it.args.engine.now in
+    let place = it.in-Some.field-0 in
+    let here : get_elem? tidy place ≡ Some was = grind only (it.deref-2.ensures.value, it.element-value-2.is) in
+    let owing : it.args.self.new.owing ≡ set tidy place (record was { left = drop 1 was.left; }) =
+          one-less {one = it.element-value-2.value} it.touch.ensures.rest.0 it.deref_mut.ensures.before it.end-value
+              (ap (λ (album : Album). album.owing) it.end-self ∙ sym it.deref_mut.ensures.after)
+              (grind only (it.deref-2.ensures.value, it.element-value-2.is)) it.element-value-4.is it.remove.ensures.rest in
+    let now = sym (ap (λ owing. get_elem? owing at) owing) ∙ there in
+    elim (same_or_not at place) [
+      | inl same ↦
+          let is : record was { left = drop 1 was.left; } ≡ one =
+                grind only (set-here tidy place (record was { left = drop 1 was.left; }) here, ap (get_elem? (set tidy place _)) same, now) in
+          (was, (running-was engine old was (place, sym (ap (λ owing. get_elem? owing place) it.tidy.ensures.owing) ∙ here)).0,
+            ap (λ (one : Owing). one.slot) is, ap (λ (one : Owing). one.id) is, ap (λ (one : Owing). one.waits) is)
+      | inr apart ↦
+          (one, (running-was engine old one (at, sym (ap (λ owing. get_elem? owing at) it.tidy.ensures.owing)
+              ∙ sym (set-beside tidy place at (record was { left = drop 1 was.left; }) apart) ∙ now)).0, refl, refl, refl)
+    ]
+
+-- ## Who is refused
+
+-- Whoever is refused is still owed a picture, and is in a slot that there is.
+refused-one : {old left new : Album} {engine : Engine} {at slot : ℕ} {one : Owing} → length engine.jobs ≡ engine.memory.count
+    → left.owing ≡ those_running engine old.owing → new.owing ≡ left.owing → get_elem? left.owing at ≡ Some one → one.slot ≡ slot
+    → (one : Owing) × One_of one new.owing × (one.slot ≡ slot) × (slot < engine.memory.count)
+refused-one {old} {left} {new} {engine} {at} {slot} {one} sizes is owing there its =
+    let (_, runs) = running-was engine old.owing one (at, ap (λ owing. get_elem? owing at) (sym is) ∙ there) in
+    let (job, is_job, _) = who-runs engine one runs in
+    (one, (at, ap (λ owing. get_elem? owing at) owing ∙ there), its,
+      subst (◌< engine.memory.count) its (below engine sizes one.slot job is_job))
+
+pub pictures-impl-Album-next-returns-else-oldest-clause-refuses : goal.pictures-impl-Album-next-returns-else-oldest-clause-refuses-goal
+pictures-impl-Album-next-returns-else-oldest-clause-refuses it slot is =
+    refused-one {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} {engine = it.args.engine.now} {at = it.in-Some.field-0}
+      {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
+      (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)
+
+pub pictures-impl-Album-next-returns-then-has-clause-refuses : goal.pictures-impl-Album-next-returns-then-has-clause-refuses-goal
+pictures-impl-Album-next-returns-then-has-clause-refuses it slot is =
+    refused-one {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} {engine = it.args.engine.now} {at = it.in-Some.field-0}
+      {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
+      (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)
+
+pub pictures-impl-Album-next-returns-then-rows_of-count-clause-refuses : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-refuses-goal
+pictures-impl-Album-next-returns-then-rows_of-count-clause-refuses it slot is =
+    refused-one {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} {engine = it.args.engine.now} {at = it.in-Some.field-0}
+      {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
+      (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)

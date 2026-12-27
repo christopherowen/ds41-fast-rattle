@@ -76,6 +76,10 @@ beside-then one other = record {
 pub has-job : {slot : ℕ} {engine : Engine} {job : Job} → job_of slot engine ≡ Some job → is_used slot engine ≡ true
 has-job {slot} {engine} is = ap (λ job. has_job job || is_kept slot engine) is
 
+pub did-cancel : (did : Bool) → (did ≡ false → ⊥) → did ≡ true
+did-cancel true _ = refl
+did-cancel false never = absurd (never refl)
+
 -- One slot's part of `Lets_go`.
 abbrev Goes_on : (slot : ℕ) → (before after : Engine) → Type 0
 Goes_on slot before after =

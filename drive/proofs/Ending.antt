@@ -9,7 +9,7 @@ from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Between use
-    Gone, Stops_at, cancel-lets, closed-now, closing, ended-matches, evict-empties, evict-gone, has-job, job-below, known-keeps, none-begun,
+    Gone, Stops_at, cancel-lets, closed-now, closing, did-cancel, ended-matches, evict-empties, evict-gone, has-job, job-below, known-keeps, none-begun,
      not-begun, nothing-counted, nothing-said, part-held, row-keeps, tidy-matches
 from Rattle.begin.specs.Mover use after as world_after
 from Rattle.drive.specs.Fitting use Empties, Makes_right
@@ -38,32 +38,34 @@ books-impl-Books-end_one-returns-then-id-id-clause-says it =
       (ap (λ (books : Books). books.orders) it.end-self) (ap (λ (books : Books). books.pasts) it.end-self)
       (ap (λ (stepper : Stepper). stepper.inner) it.end-stepper)
 
-pub books-impl-Books-end_one-returns-else-slot_of-clause-says : goal.books-impl-Books-end_one-returns-else-slot_of-clause-says-goal
-books-impl-Books-end_one-returns-else-slot_of-clause-says it =
+pub books-impl-Books-end_one-returns-clause-says : goal.books-impl-Books-end_one-returns-clause-says-goal
+books-impl-Books-end_one-returns-clause-says it = elim it.after-match-slot_of.branch [
+      | inl way ↦ way.end_in.ensures.says
+      | inr way ↦ nothing-counted it.args.stage.now it.args.self.old it.args.self.new
+          (ap (λ (books : Books). books.orders) way.end-self) (ap (λ (books : Books). books.pasts) way.end-self)
+          (ap (λ (stepper : Stepper). stepper.inner) way.end-stepper)
+    ]
+
+pub books-impl-Books-end_in-returns-else-job-clause-says : goal.books-impl-Books-end_in-returns-else-job-clause-says-goal
+books-impl-Books-end_in-returns-else-job-clause-says it =
     nothing-counted it.args.stage.now it.args.self.old it.args.self.new
       (ap (λ (books : Books). books.orders) it.end-self) (ap (λ (books : Books). books.pasts) it.end-self)
       (ap (λ (stepper : Stepper). stepper.inner) it.end-stepper)
 
-pub books-impl-Books-end_one-returns-then-not-cancel-clause-says : goal.books-impl-Books-end_one-returns-then-not-cancel-clause-says-goal
-books-impl-Books-end_one-returns-then-not-cancel-clause-says it =
-    nothing-counted it.args.stage.now it.args.self.old it.args.self.new
-      (ap (λ (books : Books). books.orders) it.end-self) (ap (λ (books : Books). books.pasts) it.end-self)
-      (ap (λ (stepper : Stepper). stepper.inner) (it.end-stepper ∙ (it.cancel.ensures.nobody it.if-not-cancel.is).0))
-
-pub books-impl-Books-end_one-returns-clause-says : goal.books-impl-Books-end_one-returns-clause-says-goal
-books-impl-Books-end_one-returns-clause-says it =
+pub books-impl-Books-end_in-returns-clause-says : goal.books-impl-Books-end_in-returns-clause-says-goal
+books-impl-Books-end_in-returns-clause-says it =
     (closing slot it.if-has_places.stopped ++ later, orders, λ world matches counted.
       let (world', told, now, counted') =
         ended-matches {stage = stage} {pasts = old.pasts} {pasts' = it.borrow-tidy.new.pasts} {before = before}
-          {middle = it.if-has_places.stepper.inner} {after = it.borrow-tidy-2.new.inner} {slot = slot} {later = later}
-          did.is_job below both.0 both.1 it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 it.tidy.ensures.remembers world matches counted in
+          {middle = it.borrow-cancel.new.inner} {after = it.borrow-tidy-2.new.inner} {slot = slot} {later = later}
+          did.is_job below first stops it.tidy.ensures.empties.0 it.tidy.ensures.empties.1 tidied.2 it.tidy.ensures.remembers world matches counted in
       (world', told,
         subst (λ (books : Books). Matches books.pasts it.args.stepper.new.inner world') (sym it.end-self)
           (subst (λ (stepper : Stepper). Matches it.borrow-tidy.new.pasts stepper.inner world') (sym it.end-stepper) now),
         subst (λ (stepper : Stepper). Counted stage stepper.inner.engine world') (sym it.end-stepper) counted'))
   where
     slot : ℕ
-    slot = it.in-Some.field-0
+    slot = it.args.slot
 
     stage : Stage
     stage = it.args.stage.now
@@ -74,8 +76,11 @@ books-impl-Books-end_one-returns-clause-says it =
     before : Loop
     before = it.args.stepper.old.inner
 
+    is_job : job_of slot before.engine ≡ Some it.in-Some.field-0
+    is_job = ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is
+
     did : Cancelled true slot before.engine it.borrow-cancel.new.inner.engine
-    did = it.cancel.ensures.cancelled it.if-not-cancel.is
+    did = it.cancel.ensures.cancelled (did-cancel it.cancel.result λ no. not-none (sym is_job ∙ (it.cancel.ensures.nobody no).1))
 
     pasts : Pasts
     pasts = old.pasts
@@ -103,11 +108,11 @@ books-impl-Books-end_one-returns-clause-says it =
                 let same : part.slot ≡ slot = here.if-slot-slot.is in
                 let rows : here.rows-rows.result ≡ [ widened (past_at part.slot pasts) (text_of part.slot before.engine) part ] =
                   grind only (here.rows-rows.ensures.is, here.engine-then-slot-slot.ensures.value, here.as_slice.ensures.value,
-                    here.push-then-slot-slot.ensures.value, here.new-parts.ensures.value) in
+                    here.push.ensures.value, here.new-parts.ensures.value) in
                 elim here.if-len-gt0.branch [
                   | inl some ↦
                       let row : some.element-value.value ≡ widened (past_at slot pasts) (text_of slot before.engine) part =
-                        grind only (rows, some.deref-then-len-gt0.ensures.value, some.element-value.is, same) in
+                        grind only (rows, some.deref.ensures.value, some.element-value.is, same) in
                       subst (Stops_at stage pasts before slot)
                         (sym (way.stopped-is ∙ here.stopped-is ∙ some.stopped-is ∙ ap (λ (row : Part). Some row.from) row))
                         (record {
@@ -119,7 +124,7 @@ books-impl-Books-end_one-returns-clause-says it =
                                 (has-job {slot = slot} {engine = before.engine} did.is_job)).place did.one did.is_job).0
                               ends.0 (omega only ends.1);
                         })
-                  | inr none ↦ absurd (grind only (rows, none.if-len-gt0.is, here.len-then-slot-slot.ensures.value))
+                  | inr none ↦ absurd (grind only (rows, none.if-len-gt0.is, here.len.ensures.value))
                 ]
             | inr other ↦ nothing (way.stopped-is ∙ other.stopped-is) (not-begun before slot found other.if-slot-slot.is)
           ]
@@ -133,43 +138,23 @@ books-impl-Books-end_one-returns-clause-says it =
       begun = λ others. (it.cancel.ensures.begun others).0; own = it.cancel.ensures.stopped;
     }
 
-    Both : Stepper → Option ℕ → Type 0
-    Both stepper stopped = Gone slot before stepper.inner × Stops_at stage old.pasts before slot stopped
-
-    carry : {stepper stepper' : Stepper} {stopped stopped' : Option ℕ} → stepper ≡ stepper' → stopped ≡ stopped'
-        → Both stepper' stopped' → Both stepper stopped
-    carry {stepper' = stepper'} {stopped = stopped} same same' is =
-        subst (λ stepper. Both stepper stopped) (sym same) (subst (Both stepper') (sym same') is)
-
-    part_only : Both it.borrow-cancel.new it.after-match-part.stopped
-    part_only = (first, part_stops)
-
-    both : Both it.if-has_places.stepper it.if-has_places.stopped
-    both = elim it.if-has_places.branch [
+    -- If something was to come, the slot is cut where `stage` says that it ends.
+    stops : Stops_at stage pasts before slot it.if-has_places.stopped
+    stops = elim it.if-has_places.branch [
       | inl way ↦ elim way.after-match-stopped.branch [
-          | inl open_one ↦ elim open_one.if-length-gt0.branch [
-              | inl long ↦ carry (way.stepper-is ∙ open_one.stepper-is ∙ long.stepper-is)
-                  (way.stopped-is ∙ open_one.stopped-is ∙ long.stopped-is)
-                  (first, record {
-                    only_begun = λ never. absurd (not-none never);
-                    keeps = λ world matches counted. known-keeps (world.places slot)
-                      (subst (Same_place (world.places slot)) (sym open_one.known-known.ensures.value)
-                        (counted slot did.one (omega only (below, matches.fits.size.1)) did.is_job));
-                  })
-              | inr empty ↦ carry (way.stepper-is ∙ open_one.stepper-is ∙ empty.stepper-is)
-                  (way.stopped-is ∙ open_one.stopped-is ∙ empty.stopped-is)
-                  (evict-gone first (evict-empties {before = it.borrow-cancel.new} {after = empty.borrow-evict.new}
-                    (λ no. (empty.evict.ensures.not_parked no).0) (λ is. (empty.evict.ensures.evicted is).1)
-                    empty.evict.ensures.nobody empty.evict.ensures.same.1 empty.evict.ensures.others)
-                    empty.evict.ensures.others empty.evict.ensures.same.1 empty.evict.ensures.begun.0, part_stops)
-            ]
-          | inr cut_one ↦ carry (way.stepper-is ∙ cut_one.stepper-is) (way.stopped-is ∙ cut_one.stopped-is) part_only
+          | inl open_one ↦ subst (Stops_at stage pasts before slot) (sym (way.stopped-is ∙ open_one.stopped-is)) (record {
+              only_begun = λ never. absurd (not-none never);
+              keeps = λ world matches counted. known-keeps (world.places slot)
+                (subst (Same_place (world.places slot)) (sym open_one.known.ensures.value)
+                  (counted slot did.one (omega only (below, matches.fits.size.1)) did.is_job));
+            })
+          | inr cut_one ↦ subst (Stops_at stage pasts before slot) (sym (way.stopped-is ∙ cut_one.stopped-is)) part_stops
         ]
-      | inr way ↦ carry way.stepper-is way.stopped-is part_only
+      | inr way ↦ subst (Stops_at stage pasts before slot) (sym way.stopped-is) part_stops
     ]
 
     tidied : (later : List Order) × (it.borrow-tidy.new.orders ≡ it.after-match-stopped-2.self-orders ++ later)
-        × Makes_right old.pasts it.borrow-tidy.new.pasts it.if-has_places.stepper.inner.engine it.borrow-tidy-2.new.inner.engine later
+        × Makes_right old.pasts it.borrow-tidy.new.pasts it.borrow-cancel.new.inner.engine it.borrow-tidy-2.new.inner.engine later
         × Calm later
     tidied = it.tidy.ensures.orders
 

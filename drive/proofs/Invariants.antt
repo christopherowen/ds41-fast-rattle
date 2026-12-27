@@ -5,14 +5,15 @@ from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.specs.Few use writing
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, half_in
 from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines, Lines_below, Waiting_below
-from Rattle.drive.types use Sent, pictures-Held as Held
+from Rattle.drive.types use Sent, pictures-Held as Held, pictures-Owing as Owing
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote
 from Rattle.drive.specs.Branches use Rows_of, alike, said_of
 from Rattle.drive.specs.Limits use heads_all, limited_from
 from Rattle.drive.specs.Pictures use
-    all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
+    all_moved, all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_at, marks_in, names, needed, number_of, prompt_fits,
+    those_elsewhere, those_running, unnamed
 from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
@@ -34,7 +35,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.vocabulary.specs use All_tell, All_words, Tells
 from RattleGenerated.Prelude use cond, false, true, ⊤
 from native.Bool use eqb
-from native.List use get_or, length
+from native.List use get_elem?, get_or, length
 from std.Bool use false
 from std.List use List, [], ◌++◌
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -94,7 +95,7 @@ books-impl-Books-prepare = record {
       × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
         (half_in now.self.old.pasts now.stepper.old);
-  loop-self-2-measure = λ now. now.tries;
+  loop-self-2-measure = λ now. length now.self.waiting + length now.self.album.owing;
 }
 
 abbrev pub books-impl-Books-go_on {𝓁} : given.books-impl-Books-go_on-given {𝓁, _}
@@ -109,7 +110,9 @@ books-impl-Books-go_on = record {
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
       × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
-        (half_in now.self.old.pasts now.stepper.old);
+        (half_in now.self.old.pasts now.stepper.old)
+      × (now.self.old.waiting ≡ now.args.self.old.waiting)
+      × (length now.self.old.album.owing ≡ length now.args.self.old.album.owing);
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -215,7 +218,9 @@ books-impl-Books-admit = record {
       × Lines_below now.self.old.next_id now.self.old.lines × Waiting_below now.self.old.next_id now.self.old.waiting
       × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
-        (half_in now.self.old.pasts now.stepper.old);
+        (half_in now.self.old.pasts now.stepper.old)
+      × (length now.self.old.waiting + length now.self.old.album.owing
+        ≤ length now.args.self.old.waiting + length now.args.self.old.album.owing);
   loop-self-measure = λ now. length now.self.waiting;
 }
 
@@ -238,7 +243,7 @@ abbrev pub pictures-marks_in {𝓁} : given.pictures-marks_in-given {𝓁, _}
 pictures-marks_in = record { loop-one = λ now. now.marks ++ marks_in now.one-iterator ≡ marks_in now.pictures.now; }
 
 abbrev pub pictures-needed {𝓁} : given.pictures-needed-given {𝓁, _}
-pictures-needed = record { loop-one = λ now. ⊤; }
+pictures-needed = record { loop-one = λ now. now.left ++ needed now.kept now.one-iterator ≡ needed now.kept now.args.pictures; }
 
 abbrev pub pictures-is_there {𝓁} : given.pictures-is_there-given {𝓁, _}
 pictures-is_there = record {
@@ -250,15 +255,20 @@ pictures-impl-Album-new = record { loop-left = λ now. ⊤; loop-left-measure = 
 
 abbrev pub pictures-impl-Album-begins_anew {𝓁} : given.pictures-impl-Album-begins_anew-given {𝓁, _}
 pictures-impl-Album-begins_anew = record {
-  loop-mark = λ now. ⊤;
-  loop-at = λ now. ⊤;
-  loop-at-measure = λ now. length now.self.owing - now.at;
+  loop-mark = λ now. now.marks ++ now.mark-iterator ≡ marks_at now.args.self.old now.before;
+  loop-one = λ now.
+      now.all ++ all_moved now.before now.slot now.id now.waits now.kept now.one-iterator
+        ≡ all_moved now.before now.slot now.id now.waits now.kept now.args.self.old.owing;
+}
+
+abbrev pub pictures-impl-Album-forget {𝓁} : given.pictures-impl-Album-forget-given {𝓁, _}
+pictures-impl-Album-forget = record {
+  loop-one = λ now. now.kept ++ those_elsewhere now.slot now.one-iterator ≡ those_elsewhere now.slot now.args.self.old.owing;
 }
 
 abbrev pub pictures-impl-Album-tidy {𝓁} : given.pictures-impl-Album-tidy-given {𝓁, _}
 pictures-impl-Album-tidy = record {
-  loop-at = λ now. (length now.self.old.owing ≤ length now.args.self.old.owing) × (now.self.old.held ≡ now.args.self.old.held);
-  loop-at-measure = λ now. length now.self.owing - now.at;
+  loop-one = λ now. now.kept ++ those_running now.engine.now now.one-iterator ≡ those_running now.engine.now now.args.self.old.owing;
 }
 
 abbrev pub pictures-impl-Album-number_of {𝓁} : given.pictures-impl-Album-number_of-given {𝓁, _}
@@ -287,12 +297,16 @@ pictures-impl-Album-drop = record {
 
 abbrev pub pictures-impl-Album-touch {𝓁} : given.pictures-impl-Album-touch-given {𝓁, _}
 pictures-impl-Album-touch = record {
-  loop-at = λ now. (now.self.old.owing ≡ now.args.self.old.owing) × (names now.self.old.held ≡ names now.args.self.old.held);
+  loop-at = λ now. (now.self.old.owing ≡ now.args.self.old.owing) × (now.self.old.marks ≡ now.args.self.old.marks)
+      × (names now.self.old.held ≡ names now.args.self.old.held);
   loop-at-measure = λ now. length now.self.held - now.at;
 }
 
 abbrev pub pictures-impl-Album-first {𝓁} : given.pictures-impl-Album-first-given {𝓁, _}
-pictures-impl-Album-first = record { loop-at = λ now. ⊤; loop-at-measure = λ now. length now.self.owing - now.at; }
+pictures-impl-Album-first = record {
+  loop-at = λ now. (at : ℕ) (one : Owing) → at < now.at → get_elem? now.self.now.owing at ≡ Some one → (one.waits ≡ true) ⊎ (one.left ≡ []);
+  loop-at-measure = λ now. length now.self.owing - now.at;
+}
 
 -- Between two orders, `stage` and `shown` have followed those that are in the row, and nothing else.
 abbrev pub impl-Drive-next {𝓁} : given.impl-Drive-next-given {𝓁, _}

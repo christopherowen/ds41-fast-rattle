@@ -25,7 +25,8 @@ ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
-ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
+ghost { from Rattle.drive.specs.Pictured use One_of };
+ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
 ghost { from Rattle.gallery.specs use Ordered };
@@ -305,18 +306,16 @@ impl Books {
         self.tidy(stepper, &[]);
         self.go_on(stepper);
         self.admit(stepper);
-        // Whoever can't have its pictures makes room for the next one, so each request may be looked at once.
-        let mut tries = self.waiting.len().saturating_add(self.album.owing.len()).saturating_add(1);
-        while self.orders.len() == 0 && tries > 0 {
-            tries -= 1;
+        // Whoever can't have its pictures makes room for the next one.
+        while self.orders.len() == 0 {
             match self.pictures(stepper.engine(), stage, shown) {
                 Step::Nothing => {
                     self.shrink(stepper);
                     return None;
                 }
                 Step::Order(order) => return Some(order),
-                Step::Refuse(id) => {
-                    self.end_one(stepper, stage, shown, id, End::Refused);
+                Step::Refuse(slot) => {
+                    self.end_in(stepper, stage, shown, slot, End::Refused);
                     if self.orders.len() == 0 {
                         // Whoever waited for this one begins again before the next pass, which would forget the wait.
                         self.go_on(stepper);
@@ -331,6 +330,7 @@ impl Books {
     /// Those that have waited for another request begin again, now that it has got far enough or is gone.
     #[total]
     fn go_on(&mut self, stepper: &mut Stepper)
+        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≡ length self.old.album.owing) }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -355,8 +355,10 @@ impl Books {
     #[total]
     fn pictures(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Step
         ensures same { self.new ≡ record self.old { album = self.new.album } }
-        ensures fewer {
-            (id : ℕ) → result ≡ Then.Refuse id → length self.new.album.owing < length self.old.album.owing
+        ensures fewer { length self.new.album.owing ≤ length self.old.album.owing }
+        ensures refuses {
+            (slot : ℕ) → result ≡ Then.Refuse slot
+            → (one : _) × One_of one self.new.album.owing × (one.slot ≡ slot) × (slot < engine.now.memory.count)
         }
         ensures about { (order : _) → result ≡ Then.Order order → About_pictures order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
@@ -369,6 +371,7 @@ impl Books {
     fn map(&mut self, slabs: Vec<u32>)
         ensures slabs { self.new.mapping ≡ slabs }
         ensures says { (self.new.orders ≡ self.old.orders ++ [ Order.Map slabs ]) × (self.new.pasts ≡ self.old.pasts) }
+        ensures who { (self.new.waiting ≡ self.old.waiting) × (self.new.album ≡ self.old.album) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures pages { self.new.pages ≡ self.old.pages }
         ensures others { self.new.others ≡ self.old.others }
@@ -578,16 +581,13 @@ impl Books {
         Wants { slabs: self.slabs.fewer(backing, self.pages, must, self.now.free, now), ways: Some(ways) }
     }
 
-    /// Ends a request that nobody wants any more, or that can't have its pictures.
-    ///
-    /// A slot that had a picture to come forgets that, or it would keep the memory of a picture that nobody shows.
+    /// Ends a request that nobody wants any more.
     #[total]
     fn end_one(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown, id: u64, end: End)
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says_counted stage.now self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
         ensures left { self.new.unwanted ≡ self.old.unwanted }
-        ensures album { self.new.album ≡ self.old.album }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
@@ -606,7 +606,39 @@ impl Books {
             }
             at += 1;
         }
-        let Some(slot) = slot_of(stepper.engine(), id) else {
+        if let Some(slot) = slot_of(stepper.engine(), id) {
+            self.end_in(stepper, stage, shown, slot, end);
+        }
+    }
+
+    /// Ends the request in this slot, if it has one.
+    ///
+    /// A slot that had a picture to come forgets that, or it would keep the memory of a picture that nobody shows.
+    #[total]
+    fn end_in(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown, slot: u32, end: End)
+        requires there { slot < self.old.settings.slots }
+        ensures gone { job_of slot stepper.new.inner.engine ≡ None }
+        ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
+        ensures says { Says_counted stage.now self.old self.new stepper.old.inner stepper.new.inner }
+        ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
+        ensures left { (self.new.unwanted ≡ self.old.unwanted) × (self.new.waiting ≡ self.old.waiting) }
+        ensures album {
+            self.new.album ≡ record self.old.album { owing = those_elsewhere slot self.old.album.owing }
+        }
+        ensures fewer {
+            (one : _) → One_of one self.old.album.owing → one.slot ≡ slot
+            → length self.new.album.owing < length self.old.album.owing
+        }
+        requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
+        ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
+        ensures same { self.new.settings ≡ self.old.settings }
+        requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
+        ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
+        ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+    {
+        self.album.forget(slot);
+        let Some(job) = stepper.engine().job(slot) else {
             return;
         };
         let mut stopped = None;
@@ -620,17 +652,10 @@ impl Books {
                 }
             }
         }
-        if !stepper.cancel(slot, true) {
-            return;
-        }
+        let _ = stepper.cancel(slot, true);
         if shown.has_places(slot) {
             if let None = stopped {
-                let known = stage.known(slot);
-                if known.length > 0 {
-                    stopped = Some(known.length);
-                } else {
-                    stepper.evict(slot);
-                }
+                stopped = Some(stage.known(slot).length);
             }
         }
         if let Some(length) = stopped {
@@ -645,8 +670,8 @@ impl Books {
             let kept = self.pasts.past(slot).kept;
             self.counts.park(0 < kept);
         }
-        self.forms.ends(id);
-        self.news.push(News { id, tokens: Vec::new(), end: Some(end), cached: 0 });
+        self.forms.ends(job.id);
+        self.news.push(News { id: job.id, tokens: Vec::new(), end: Some(end), cached: 0 });
     }
 
     /// The requests in these slots have ended, in this order. Parked slots that nobody may use after a fault are emptied,
@@ -654,7 +679,7 @@ impl Books {
     #[total]
     fn tidy(&mut self, stepper: &mut Stepper, ended: &[u32])
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
-        ensures left { self.new.unwanted ≡ self.old.unwanted }
+        ensures left { (self.new.unwanted ≡ self.old.unwanted) × (self.new.waiting ≡ self.old.waiting) }
         ensures album { self.new.album ≡ self.old.album }
         ensures orders {
             (later : List Order) × (self.new.orders ≡ self.old.orders ++ later)
@@ -693,6 +718,7 @@ impl Books {
     /// and others don't wait.
     #[total]
     fn restart(&mut self, stepper: &mut Stepper, slot: u32)
+        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≡ length self.old.album.owing) }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -742,6 +768,9 @@ impl Books {
     /// refused. Later there may be memory, so it says if that was all that it lacked.
     #[total]
     fn admit(&mut self, stepper: &mut Stepper)
+        ensures owes {
+            length self.new.waiting + length self.new.album.owing ≤ length self.old.waiting + length self.old.album.owing
+        }
         ensures slabs { May_map self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -825,7 +854,8 @@ impl Books {
             self.lines = lines;
             self.others.begins(got.slot, got.copies.as_slice());
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), salt);
-            let (mut orders, hold) = (begun.orders, begun.hold);
+            // With its first token it can't begin anew, so it waits for nobody.
+            let (mut orders, hold) = (begun.orders, if let None = first { begun.hold } else { None });
             self.orders.append(&mut orders);
             let waits = match hold {
                 Some(hold) => stepper.wait(got.slot, hold),
@@ -1487,6 +1517,7 @@ fn is_end(end: Option<End>) -> bool {
 /// The slot that has this request.
 #[total]
 fn slot_of(engine: &Engine, id: u64) -> Option<u32>
+    ensures there { (slot : ℕ) → result ≡ Some slot → slot < engine.now.memory.count }
     ensures none { result ≡ None → (slot : ℕ) (job : _) → slot < engine.now.memory.count → job_of slot engine.now ≡ Some job → job.id ≢ id }
 {
     let mut slot = 0;
