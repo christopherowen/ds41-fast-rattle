@@ -321,6 +321,8 @@ dependencies = [
  "ds41-mover-common",
  "ds41-mover-disk",
  "ds41-mover-engram",
+ "ds41-mover-exec",
+ "ds41-mover-paging",
  "ds41-mover-ring",
  "ds41-prefill",
  "ds41-ring",
@@ -347,6 +349,20 @@ dependencies = [
  "ds41-mover-common",
  "ds41-mover-disk",
  "ds41-mover-ring",
+]
+
+[[package]]
+name = "ds41-mover-exec"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
+]
+
+[[package]]
+name = "ds41-mover-paging"
+version = "0.1.0"
+dependencies = [
+ "ds41-mover-common",
 ]
 
 [[package]]
