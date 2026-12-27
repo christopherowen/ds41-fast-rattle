@@ -28,7 +28,7 @@ reader_for Kind.Text _ _ = None
 reader_for _ thinks tools = Some (record { reader = record { state = state_for thinks; held = [] }; tools = tools })
 
 abbrev pub voice_for : Kind → Head → (usage : Bool) → Voice
-voice_for Kind.Chat head _ = Voice.Chat (record { head = head; begun = false })
+voice_for Kind.Chat head usage = Voice.Chat (record { head = head; wanted = usage; begun = false })
 voice_for Kind.Message _ _ = Voice.Message (record { next = 0; kind = KindOf.Nothing })
 voice_for Kind.Text _ usage = Voice.Text usage
 

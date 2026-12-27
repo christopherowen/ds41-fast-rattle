@@ -111,10 +111,9 @@ chat_stream-impl-Chat-push-returns-clause-apart it =
 
 pub chat_stream-impl-Chat-finish-returns-clause-apart : goal.chat_stream-impl-Chat-finish-returns-clause-apart-goal
 chat_stream-impl-Chat-finish-returns-clause-apart it =
-    apart (chat_end it.args.self.head it.args.self.begun it.args.end.now it.args.broken it.args.calls
-      it.args.counts.now)
-      (plain-chat-end it.args.self.head it.args.self.begun it.args.end.now it.args.broken it.args.calls
-        it.args.counts.now)
+    let self = it.args.self in
+    apart (chat_end self.head self.begun self.wanted it.args.end.now it.args.broken it.args.calls it.args.counts.now)
+      (plain-chat-end self.head self.begun self.wanted it.args.end.now it.args.broken it.args.calls it.args.counts.now)
 
 pub frames-push_openai_error-returns-clause-apart : goal.frames-push_openai_error-returns-clause-apart-goal
 frames-push_openai_error-returns-clause-apart it =

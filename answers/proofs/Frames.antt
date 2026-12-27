@@ -133,12 +133,14 @@ plain-chat head begun (Delta.Called at name) = plain-chunk head begun _ (plain-c
 plain-chat head begun (Delta.Args at json) = plain-chunk head begun _ (plain-change head.id (Delta.Args at json))
 plain-chat _ _ (Delta.Ended _ _) = refl
 
-pub plain-chat-end : (head : Head) (begun : Bool) (end : End) (broken calls : Bool) (counts : Counts)
-    → all_plain (chat_end head begun end broken calls counts) ≡ true
-plain-chat-end head true end broken calls counts =
+pub plain-chat-end : (head : Head) (begun wanted : Bool) (end : End) (broken calls : Bool) (counts : Counts)
+    → all_plain (chat_end head begun wanted end broken calls counts) ≡ true
+plain-chat-end head true true end broken calls counts =
     simp (plain-append, plain-escapes, plain-number, plain-openai-usage counts)
-plain-chat-end head false end broken calls counts =
+plain-chat-end head true false end broken calls counts = simp (plain-append, plain-escapes, plain-number)
+plain-chat-end head false true end broken calls counts =
     simp (plain-append, plain-escapes, plain-number, plain-openai-usage counts)
+plain-chat-end head false false end broken calls counts = simp (plain-append, plain-escapes, plain-number)
 
 pub plain-text-chunk : (head : Head) (text : List ℕ) → all_plain (text_frames head text) ≡ true
 plain-text-chunk _ [] = refl

@@ -44,6 +44,7 @@ use dsml_parser::{MarkedText, StreamEvent, StreamingDsmlSseState};
 //@ main.rs | fn format_openai_tool_calls_json
 //@ main.rs | fn openai_usage_json
 //@ main.rs | fn anthropic_input_usage_fields
+//@ main.rs | fn chat_stream_end
 //@ main.rs | fn format_openai_chat_response_with_stop
 //@ main.rs | fn format_anthropic_message_response_with_stop
 //@ main.rs | fn http_json_error
@@ -128,7 +129,7 @@ struct Case {
 fn chat_stream(case: &Case, steps: &[Vec<StreamEvent>], sse_state: &StreamingDsmlSseState) -> Vec<u8> {
     let (mut wire, stream) = (Vec::new(), Stream);
     let tcp = &mut wire;
-    let Case { req_id, created, prompt_len, cached_tokens, completion_tokens, .. } = *case;
+    let Case { req_id, created, prompt_len, cached_tokens, completion_tokens, include_usage, .. } = *case;
     let (stop_filter, reasoning) = (Filter(case.stop.clone()), Reasoning { count: case.reasoning });
     let (mut sent_role, mut sse_buf, finish_reason_code) = (false, String::new(), case.code);
     let (cid, model_esc) = (format!("chatcmpl-ds41-{req_id}"), DEFAULT_MODEL_ID);
@@ -298,7 +299,10 @@ mod responses {
             reasoning: case.reasoning,
         };
         if stream {
-            //@ responses.rs | fn create | let initial = | if crate::write_sse_frame
+            out.frames.push_str(SSE_HEADER);
+            for name in ["response.created", "response.in_progress"] {
+                //@ responses.rs | fn create | out.event(name | // Counted
+            }
         }
         // What the original's parser says. The last step has what only the end shows.
         struct Parser {
@@ -723,7 +727,7 @@ fn main() {
         errors.extend(OPENAI_SSE_KEEPALIVE.bytes().chain(ANTHROPIC_SSE_PING.bytes()));
         let theirs: [Vec<u8>; 10] = [
             format_openai_chat_response_with_stop(
-                case.req_id, case.created, DEFAULT_MODEL_ID, false, case.prompt_len, case.cached_tokens,
+                case.req_id, case.created, DEFAULT_MODEL_ID, false, case.include_usage, case.prompt_len, case.cached_tokens,
                 case.completion_tokens, case.reasoning, case.code, &whole, stop,
             ).into(),
             format_anthropic_message_response_with_stop(

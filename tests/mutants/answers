@@ -264,3 +264,15 @@ name_of(b"ctc", seed, names + 1)
     out.append(&mut to_json(&meant(text), false));
 =>
     out.append(&mut to_json(&meant(text), true));
+----
+(usage_frames (chat_head head) wanted counts.now) }
+{
+    if wanted {
+=>
+(usage_frames (chat_head head) wanted counts.now) }
+{
+    if !wanted {
+----
+        Chat { head, wanted, begun: false }
+=>
+        Chat { head, wanted: true, begun: false }

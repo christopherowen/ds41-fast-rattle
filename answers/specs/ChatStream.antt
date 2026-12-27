@@ -70,15 +70,16 @@ chat_frames head begun delta = cond (sends delta)
 abbrev pub role_frames : Head → (begun : Bool) → List Frame
 role_frames head begun = cond begun [] [ Data (chat_chunk head [ field "role" (word "assistant") ] (ascii "null")) ]
 
-abbrev pub chat_usage : Head → Counts → List ℕ
-chat_usage head counts = object (chat_head head ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])
+-- What the answer used, if the client wants to know it. `head` are the fields that all chunks begin with.
+abbrev pub usage_frames : (head : List (List ℕ)) (wanted : Bool) → Counts → List Frame
+usage_frames head wanted counts =
+    cond wanted [ Data (object (head ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])) ] []
 
-abbrev pub chat_end : Head → (begun : Bool) → End → (broken calls : Bool) → Counts → List Frame
-chat_end head begun end broken calls counts = role_frames head begun ++ [
-  Data (chat_chunk head [] (word (chat_reason end broken calls))),
-  Data (chat_usage head counts),
-  Data (ascii "[DONE]")
-]
+abbrev pub chat_end : Head → (begun wanted : Bool) → End → (broken calls : Bool) → Counts → List Frame
+chat_end head begun wanted end broken calls counts =
+    role_frames head begun
+      ++ (Data (chat_chunk head [] (word (chat_reason end broken calls)))
+        ∷ (usage_frames (chat_head head) wanted counts ++ [ Data (ascii "[DONE]") ]))
 
 -- ## Completions
 
@@ -103,11 +104,7 @@ abbrev pub text_frames : Head → (text : List ℕ) → List Frame
 text_frames _ [] = []
 text_frames head (c ∷ text) = [ Data (text_chunk head (encode_all (c ∷ text)) (ascii "null")) ]
 
-abbrev pub usage_frames : Head → (wanted : Bool) → Counts → List Frame
-usage_frames head wanted counts =
-    cond wanted [ Data (object (text_head head
-        ++ [ field "choices" (array []), field "usage" (openai_usage counts) ])) ] []
-
 abbrev pub text_end : Head → End → (wanted : Bool) → Counts → List Frame
 text_end head end wanted counts =
-    Data (text_chunk head [] (word (text_reason end))) ∷ (usage_frames head wanted counts ++ [ Data (ascii "[DONE]") ])
+    Data (text_chunk head [] (word (text_reason end)))
+      ∷ (usage_frames (text_head head) wanted counts ++ [ Data (ascii "[DONE]") ])

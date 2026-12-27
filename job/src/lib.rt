@@ -60,7 +60,7 @@ pub struct Wish {
     /// Whether the model may call tools.
     pub tools: bool,
     pub stops: Vec<Vec<char>>,
-    /// Whether a stream of `/v1/completions` ends with what the answer used.
+    /// Whether a stream of the two OpenAI interfaces ends with what the answer used.
     pub usage: bool,
     /// A text that stands before the answer of `/v1/completions`. `decoder` has read it.
     pub echo: Vec<char>,
@@ -153,7 +153,7 @@ impl Job {
             _ => Some(Ear { reader: Reader::new(thinks), tools }),
         };
         let voice = match kind {
-            Kind::Chat => Voice::Chat(Chat::new(head)),
+            Kind::Chat => Voice::Chat(Chat::new(head, usage)),
             Kind::Message => Voice::Message(Blocks::new()),
             Kind::Text => Voice::Text(usage),
         };

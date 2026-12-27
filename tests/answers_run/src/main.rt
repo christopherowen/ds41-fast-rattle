@@ -149,7 +149,7 @@ fn answer(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
     }
     let mut out = Vec::new();
     frames::push_head(&mut out);
-    let mut chat = Chat::new(head);
+    let mut chat = Chat::new(head, wanted);
     for step in deltas.as_slice() {
         for delta in step.as_slice() {
             chat.push(&mut out, delta);
