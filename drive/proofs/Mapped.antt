@@ -38,9 +38,12 @@ unmaps (slab ∷ rest) stage (inside, is, later) =
     let step : unmap_one slab stage ≡ some next = grind only (inside, is) in
     ap (each unmap_one rest) step ∙ unmaps rest next later
 
--- Which slabs have memory, and the rows with a mask.
-abbrev seen : Stage → List Bool × List ℕ
-seen stage = (stage.mapped, stage.masked)
+-- Which slabs have memory, the rows with a mask, and how much the mover takes and has: rows, pages, and pages in a slab.
+abbrev Seen : Type 0
+Seen = List Bool × List ℕ × ℕ × ℕ × ℕ
+
+abbrev seen : Stage → Seen
+seen stage = (stage.mapped, stage.masked, stage.most, stage.pages, stage.slab)
 
 abbrev Keeps : {A : Type 0} → (A → Stage → Option Stage) → Type 0
 Keeps {A} step = (one : A) (stage next : Stage) → step one stage ≡ some next → seen next ≡ seen stage
@@ -86,7 +89,7 @@ if-then : (test : Bool) (then : Option Stage) {next : Stage} → cond test then 
 if-then true _ is = is
 if-then false _ never = absurd (grind only never)
 
-begun-keeps : (forked : Forked) (middle : Option Stage) (all : List Bool × List ℕ) (next : Stage)
+begun-keeps : (forked : Forked) (middle : Option Stage) (all : Seen) (next : Stage)
     → ((stage : Stage) → middle ≡ some stage → seen stage ≡ all) → begin_fork forked middle ≡ some next → seen next ≡ all
 begun-keeps _ none _ _ _ never = absurd (grind only never)
 begun-keeps _ (some stage) _ next keeps is =
@@ -117,7 +120,7 @@ chosen-keeps _ none _ _ _ _ is = grind only is
 chosen-keeps slot (some winner) kept forked stage next is =
     win-keeps slot winner kept forked.ran (length_of winner forked.branches) stage next is
 
-ended-keeps : (branches : List Branch) (middle : Option Stage) (all : List Bool × List ℕ) (next : Stage)
+ended-keeps : (branches : List Branch) (middle : Option Stage) (all : Seen) (next : Stage)
     → ((stage : Stage) → middle ≡ some stage → seen stage ≡ all) → each end_one branches middle ≡ some next → seen next ≡ all
 ended-keeps _ none _ _ _ never = absurd (grind only never)
 ended-keeps branches (some stage) _ next keeps is = each-keeps end_one end-keeps branches stage next is ∙ keeps stage refl
@@ -141,10 +144,31 @@ restore-keeps _ _ _ _ none never = absurd (grind only never)
 restore-keeps slot count stage next (some point) is = grind
 
 slabs-too : (next stage : Stage) → seen next ≡ seen stage → next.mapped ≡ stage.mapped
-slabs-too _ _ same = ap (λ (all : List Bool × List ℕ). all.0) same
+slabs-too _ _ same = ap (λ (all : Seen). all.0) same
 
 masks-too : (next stage : Stage) → seen next ≡ seen stage → next.masked ≡ stage.masked
-masks-too _ _ same = ap (λ (all : List Bool × List ℕ). all.1) same
+masks-too _ _ same = ap (λ (all : Seen). all.1) same
+
+-- It never changes how much the mover takes, nor how many pages there are.
+abbrev pub Same_sizes : (next stage : Stage) → Type 0
+Same_sizes next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab)
+
+sizes-too : (next stage : Stage) → seen next ≡ seen stage → Same_sizes next stage
+sizes-too _ _ same = (ap (λ (all : Seen). all.2) same, ap (λ (all : Seen). all.3) same, ap (λ (all : Seen). all.4) same)
+
+-- An order only changes the state of some slots, what is known of checkpoints, the masks and the like.
+abbrev sizes : Stage → ℕ × ℕ × ℕ
+sizes stage = (stage.most, stage.pages, stage.slab)
+
+each-sizes : {A : Type 0} (step : A → Stage → Option Stage) → ((one : A) (stage next : Stage) → step one stage ≡ some next → sizes next ≡ sizes stage)
+    → (list : List A) (stage last : Stage) → each step list (some stage) ≡ some last → sizes last ≡ sizes stage
+each-sizes _ _ [] _ _ is = grind only is
+each-sizes step keeps (one ∷ rest) stage last is =
+    let (next, stepped, later) = first-step step one rest stage last is in
+    each-sizes step keeps rest next last later ∙ keeps one stage next stepped
+
+same-sizes : (next stage : Stage) → sizes next ≡ sizes stage → Same_sizes next stage
+same-sizes _ _ same = (ap (λ (all : ℕ × ℕ × ℕ). all.0) same, ap (λ (all : ℕ × ℕ × ℕ). all.1) same, ap (λ (all : ℕ × ℕ × ℕ). all.2) same)
 
 pub others-keep : (order : Order) (stage next : Stage) → Not_memory order → give order stage ≡ some next → next.mapped ≡ stage.mapped
 others-keep (Order.Load _ _ _ _ _ _) _ _ _ is = absurd (grind only is)
@@ -174,6 +198,34 @@ others-keep (Order.Discard _) _ _ _ is = grind only is
 others-keep (Order.Mask _ _) _ _ _ is = grind only is
 others-keep (Order.Row _) _ _ _ is = absurd (grind only is)
 
+pub sizes-stay : (order : Order) (stage next : Stage) → give order stage ≡ some next → Same_sizes next stage
+sizes-stay (Order.Load _ _ _ _ _ _) _ _ is = absurd (grind only is)
+sizes-stay (Order.Map slabs) stage next is = same-sizes next stage (each-sizes map_one (λ slab stage next is. grind) slabs _ next is)
+sizes-stay (Order.Unmap slabs) stage next is = same-sizes next stage (each-sizes unmap_one (λ slab stage next is. grind) slabs _ next is)
+sizes-stay Order.Warm _ _ is = grind only is
+sizes-stay (Order.Run _ _ _) _ _ is = absurd (grind only is)
+sizes-stay (Order.RunScored _ _ _) _ _ is = absurd (grind only is)
+sizes-stay (Order.Draft count slots) stage next is = grind
+sizes-stay (Order.Shorten slots) stage next is = sizes-too next (used stage) (each-keeps cut cut-keeps slots _ next is)
+sizes-stay (Order.Fork slot base branches) stage next is = sizes-too next (used stage) (fork-keeps slot base branches _ next is)
+sizes-stay (Order.Join slot winner kept) stage next is = sizes-too next (used stage) (join-keeps slot winner kept _ next is)
+sizes-stay (Order.Keep slot length_ number) stage next is = grind
+sizes-stay (Order.Restore slot length_ number) stage next is =
+    sizes-too next (used stage) (restore-keeps slot length_ _ next (point_of number stage.points) is)
+sizes-stay (Order.Forget numbers) stage next is = sizes-too next (used stage) (each-keeps forget forget-keeps numbers _ next is)
+sizes-stay (Order.Reset slots) stage next is = sizes-too next (used stage) (each-keeps reset reset-keeps slots _ next is)
+sizes-stay (Order.Replay slot from_ kept) stage next is = grind
+sizes-stay (Order.Choose slots) stage next is = grind
+sizes-stay (Order.Ahead slot from_ tokens) stage next is = grind
+sizes-stay Order.Stop _ _ is = grind only is
+sizes-stay Order.Experts stage next is = grind
+sizes-stay (Order.Follow before token wanted) stage next is = grind
+sizes-stay (Order.Look _ _ _ _) _ _ is = grind only is
+sizes-stay (Order.Place slot from_ number) stage next is = grind
+sizes-stay (Order.Discard _) _ _ is = grind only is
+sizes-stay (Order.Mask _ _) stage next is = grind
+sizes-stay (Order.Row _) _ _ is = absurd (grind only is)
+
 put-keeps : (stops : Bool) (part : Rows) (one other : Known) (half : Option Half) (stage next : Stage)
     → cond stops (record (put part.slot one stage) { half = half }) (put part.slot other stage) ≡ next → seen next ≡ seen stage
 put-keeps true _ _ _ _ _ _ is = grind only is
@@ -186,7 +238,7 @@ parts-keep kind from_ to prompt whole part stage next is =
     put-keeps (ltb to 40) part (record known { rows = 0 }) (part_known kind whole (is_branch stage.forked part.slot) part known)
       (some (record { part = part; kind = kind; prompt = prompt; layer = to; })) stage next made
 
-ran-keeps : (middle : Option Stage) (all : List Bool × List ℕ) (next : Stage) → ((stage : Stage) → middle ≡ some stage → seen stage ≡ all)
+ran-keeps : (middle : Option Stage) (all : Seen) (next : Stage) → ((stage : Stage) → middle ≡ some stage → seen stage ≡ all)
     → branches_ran middle ≡ some next → seen next ≡ all
 ran-keeps none _ _ _ never = absurd (grind only never)
 ran-keeps (some stage) _ next keeps is =
@@ -194,7 +246,7 @@ ran-keeps (some stage) _ next keeps is =
     same ∙ keeps stage refl
 
 -- A pass uses up all masks.
-run-leaves : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → seen next ≡ (stage.mapped, [])
+run-leaves : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → seen next ≡ (stage.mapped, [], stage.most, stage.pages, stage.slab)
 run-leaves asked work stage next is =
     let step = part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) in
     let first = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; } in
@@ -208,6 +260,9 @@ run-keeps asked work stage next is = slabs-too next (record stage { masked = [] 
 
 pub run-clears : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → next.masked ≡ []
 run-clears asked work stage next is = masks-too next (record stage { masked = [] }) (run-leaves asked work stage next is)
+
+pub run-sizes : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → Same_sizes next stage
+run-sizes asked work stage next is = sizes-too next (record stage { masked = [] }) (run-leaves asked work stage next is)
 
 -- The orders between two passes, but for the one with the masks, leave none.
 pub fork-clears : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → give (Order.Fork slot base branches) stage ≡ some next

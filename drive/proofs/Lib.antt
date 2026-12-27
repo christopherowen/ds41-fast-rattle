@@ -1,5 +1,6 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Accepted
 pub mod Admitting
 pub mod Anew
 pub mod Answering

@@ -49,7 +49,7 @@ all-reading shapes (one ∷ rest) all at there =
     let later = all-reading shapes rest (grind only all) at in
     grind only (all, there, later)
 
-fine-at : (shapes : List Shape) (forwards : List Forward) (place : ℕ) {forward : Forward} → all_fine shapes forwards ≡ true
+pub fine-at : (shapes : List Shape) (forwards : List Forward) (place : ℕ) {forward : Forward} → all_fine shapes forwards ≡ true
     → get_elem? forwards place ≡ Some forward → is_fine shapes forward ≡ true
 fine-at _ [] _ _ never = absurd (grind only never)
 fine-at _ (_ ∷ _) zero all found = grind only (all, found)
@@ -72,24 +72,24 @@ some-each _ [] _ = omega
 some-each shapes (one ∷ rest) each =
     omega only (each one (grind), some-each shapes rest (λ at there. each at (grind only there)))
 
-single-kind : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → eqb forward.kind 2 ≡ false
+pub single-kind : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → eqb forward.kind 2 ≡ false
 single-kind shapes forward one = on (get_or shapes (get_or forward.parts 0 0) nothing).ends (grind only one)
   where
     on : (ends : Bool) → eqb forward.kind (kind_of ends) ≡ true → eqb forward.kind 2 ≡ false
     on true is = grind only is
     on false is = grind only is
 
-short-kind : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → eqb forward.kind 2 ≡ false
+pub short-kind : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → eqb forward.kind 2 ≡ false
 short-kind shapes forward one = on (any_ends shapes forward.parts) (grind only one)
   where
     on : (ends : Bool) → eqb forward.kind (kind_of ends) ≡ true → eqb forward.kind 2 ≡ false
     on true is = grind only is
     on false is = grind only is
 
-short-rows : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → rows_in shapes forward.parts ≤ 2048
+pub short-rows : (shapes : List Shape) (forward : Forward) → is_short shapes forward ≡ true → rows_in shapes forward.parts ≤ 2048
 short-rows shapes forward one = grind only one
 
-only-one : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → length forward.parts ≡ 1
+pub only-one : (shapes : List Shape) (forward : Forward) → is_single shapes forward ≡ true → length forward.parts ≡ 1
 only-one shapes forward one = grind only one
 
 only-reads : (shapes : List Shape) (which : List ℕ) → length which ≡ 1 → (get_or shapes (get_or which 0 0) nothing).writes ≡ false
@@ -99,7 +99,7 @@ only-reads _ (_ ∷ _ ∷ _) never _ _ _ = absurd (omega only never)
 only-reads shapes (one ∷ []) _ is at there = grind only (is, there)
 
 -- Only those that write have kind 2.
-writes-all : (shapes : List Shape) (forward : Forward) → eqb forward.kind 2 ≡ true → is_fine shapes forward ≡ true
+pub writes-all : (shapes : List Shape) (forward : Forward) → eqb forward.kind 2 ≡ true → is_fine shapes forward ≡ true
     → all_write shapes forward.parts ≡ true
 writes-all shapes forward kind fine = elim (either {𝓁} (is_single shapes forward)) [
     | inl one ↦ absurd (grind only (kind, single-kind shapes forward one))
@@ -160,14 +160,14 @@ same-sum engine (row ∷ rows) (part ∷ parts) size alike =
 -- ## The passes of a turn
 
 -- What is so of a row, since it is so of its part.
-record Row (engine : Engine) (row part : Part) : Type 0 where
+pub record Row (engine : Engine) (row part : Part) : Type 0 where
   pub alike : Alike engine row part
   pub fits : Row_fits (writes engine row) row
   pub some : 0 < length row.tokens
 
 mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
     (size : length engine.jobs ≡ engine.memory.count) (flies : Flies engine parts flight shapes) where
-  row-is : (at : ℕ) → at < length flight.parts → Row engine (get_or flight.parts at nobody) (get_or parts at nobody)
+  pub row-is : (at : ℕ) → at < length flight.parts → Row engine (get_or flight.parts at nobody) (get_or parts at nobody)
   row-is at inside =
       let part = get_or parts at nobody in
       let there : get_elem? parts at ≡ Some part = is-there parts at nobody (omega only (inside, flies.widens.0)) in
@@ -205,10 +205,10 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
             some = some;
           }
 
-  shape-is : (at : ℕ) → at < length flight.parts → (get_or shapes at nothing).writes ≡ writes engine (get_or flight.parts at nobody)
+  pub shape-is : (at : ℕ) → at < length flight.parts → (get_or shapes at nothing).writes ≡ writes engine (get_or flight.parts at nobody)
   shape-is at inside = (shape-at {𝓁} engine flight.parts shapes at flies.shaped inside).0
 
-  among : (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
+  pub among : (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
       → at < length flight.parts
   among place {forward} found at there =
       omega only (flies.all.no_other at (in-turn flight.forwards place {forward = forward} found at there), flies.count)

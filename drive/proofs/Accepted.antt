@@ -1,0 +1,282 @@
+-- `stage` takes each pass of a turn. Start at `asks-right`.
+
+from RattleGenerated.Prelude use ThisTarget, leb
+mod Accepted {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Lemmas.Lists use is-item
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Passing use flies-run
+from Rattle.drive.crate.proofs.Rows use among, fine-at, fits-in, only-one, row-is, shape-is, short-kind, short-rows, single-kind
+from Rattle.drive.crate.proofs.Sent use asked-prompt, count-at, either, has-back, has-front, sent-once, shape-at, slots-differ
+from Rattle.drive.specs use Asks, asked_at, line_of
+from Rattle.drive.specs.Few use Fits_in, prompt_at, writes
+from Rattle.drive.specs.Limits use heads_all
+from Rattle.drive.specs.Lines use All_run
+from Rattle.drive.specs.Sent use Flies, ends
+from Rattle.drive.specs.Split use Small
+from Rattle.drive.types use request-Line as Line
+from Rattle.forwards.specs use any_ends, is_fine, is_short, is_single, kind_of, nothing, rows_in as rows_together
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use distinct, has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked, work_of
+from Rattle.orders.types use Asked
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use Planned, job_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Rows
+from Rattle.stage.specs use asked_well, end_of, once, prompt_of, prompts_well, rows_in, rows_of
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Small ones
+
+both : {one other : Bool} → one ≡ true → other ≡ true → (one && other) ≡ true
+both {one = true} _ is = is
+both {one = false} never _ = absurd (grind only never)
+
+below : {one other : ℕ} → one < other → ltb one other ≡ true
+below less = grind only less
+
+is-same : {one other : ℕ} → one ≡ other → eqb one other ≡ true
+is-same same = grind only same
+
+up-to : {one other : ℕ} → one ≤ other → leb one other ≡ true
+up-to less = grind only less
+
+-- ## How many rows
+
+abbrev pub total : List Rows → ℕ
+total [] = 0
+total (part ∷ rest) = rows_of part + total rest
+
+-- Nothing is so long that it is only called long.
+rows-total : (parts : List Rows) (before : ℕ) → before + total parts < 4294967296 → rows_in before parts ≡ before + total parts
+rows-total [] before _ = omega
+rows-total (part ∷ rest) before few =
+    let one : ltb 4294967295 (length part.tokens) ≡ false = grind only few in
+    let two : ltb 4294967295 (length part.drafts) ≡ false = grind only few in
+    let three : ltb 4294967295 before ≡ false = grind only few in
+    let later = rows-total rest (before + rows_of part) (omega only few) in
+    grind only (one, two, three, later)
+
+total-all : (engine : Engine) (rows : List Part) (which : List ℕ) → total (all_rows engine (picked rows which)) ≡ heads_all true rows which
+total-all _ _ [] = refl
+total-all engine rows (at ∷ rest) =
+    let part = get_or rows at nobody in
+    ap (λ count. length part.tokens + length part.drafts + count) (total-all engine rows rest)
+
+count-all : (engine : Engine) (rows : List Part) (which : List ℕ) → length (all_rows engine (picked rows which)) ≡ length which
+count-all _ _ [] = refl
+count-all engine rows (_ ∷ rest) = ap suc (count-all engine rows rest)
+
+asks-each : {engine : Engine} {lines : List Line} {kind : ℕ} {rows : List Part} (which : List ℕ) (asked : List Asked)
+    → Asks engine lines kind rows which asked → length asked ≡ length which
+asks-each [] _ none = ap length none
+asks-each {engine} {lines} {kind} {rows} (at ∷ rest) asked (first, later, is, _, others) =
+    ap length is ∙ ap suc (asks-each {engine = engine} {lines = lines} {kind = kind} {rows = rows} rest later others)
+
+-- ## Each once
+
+distinct-back : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct rest ≡ true
+distinct-back [] _ all = all
+distinct-back (_ ∷ one) rest all = distinct-back one rest (grind only all)
+
+distinct-front : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct one ≡ true
+distinct-front [] _ _ = refl
+distinct-front (first ∷ one) rest all =
+    let later = distinct-front one rest (grind only all) in
+    let alone : has first (one ++ rest) ≡ false = grind only all in
+    let here : has first one ≡ false = elim (either {𝓁} (has first one)) [
+        | inl there ↦ absurd (grind only (alone, has-front {𝓁} first one rest there))
+        | inr not_there ↦ not_there
+      ] in
+    grind only (here, later)
+
+pub distinct-at : (forwards : List Forward) (place : ℕ) {forward : Forward} → get_elem? forwards place ≡ Some forward
+    → distinct (all_places forwards) ≡ true → distinct forward.parts ≡ true
+distinct-at [] _ never _ = absurd (grind only never)
+distinct-at (first ∷ rest) zero {forward} found all =
+    subst (λ (forward : Forward). distinct forward.parts ≡ true) {x = first} {y = forward} (grind only found) (distinct-front first.parts (all_places rest) all)
+distinct-at (first ∷ rest) (suc place) {forward} found all =
+    distinct-at rest place {forward = forward} found (distinct-back first.parts (all_places rest) all)
+
+-- ## Where a prompt ends
+
+first-one : (which : List ℕ) → length which ≡ 1 → which ≡ [ get_or which 0 0 ]
+first-one [] never = absurd (omega only never)
+first-one (_ ∷ []) _ = refl
+first-one (_ ∷ _ ∷ _) never = absurd (omega only never)
+
+-- What a pass of kind 1 says of its only part: the prompt ends in it.
+ends-alone : (shapes : List Shape) (forward : Forward) → (is_single shapes forward ≡ true) ⊎ (is_short shapes forward ≡ true)
+    → length forward.parts ≡ 1 → eqb forward.kind 0 ≡ false → (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ true
+ends-alone shapes forward (inl one) alone kind = on (get_or shapes (get_or forward.parts 0 0) nothing).ends refl
+  where
+    on : (test : Bool) → (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ test
+        → (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ true
+    on true is = is
+    on false is = absurd (grind only (one, is, kind))
+ends-alone shapes forward (inr short) alone kind = on (get_or shapes (get_or forward.parts 0 0) nothing).ends refl
+  where
+    any : any_ends shapes forward.parts ≡ (get_or shapes (get_or forward.parts 0 0) nothing).ends
+    any = ap (any_ends shapes) (first-one forward.parts alone) ∙ grind
+    on : (test : Bool) → (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ test
+        → (get_or shapes (get_or forward.parts 0 0) nothing).ends ≡ true
+    on true is = is
+    on false is = absurd (grind only (short, is, any, kind))
+
+-- ## A pass
+
+-- What all passes of a turn have, if none of its rows is longer than the mover takes.
+mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
+    (small : Small engine parts) (size : length engine.jobs ≡ engine.memory.count) (flies : Flies engine parts flight shapes)
+    (most : ℕ) (enough : 2048 ≤ most) (word : most < 4294967296)
+    (each : (at : ℕ) → at < length flight.parts
+      → length (get_or flight.parts at nobody).tokens + length (get_or flight.parts at nobody).drafts ≤ most) where
+  abbrev rows : List Part
+  rows = flight.parts
+
+  mod _ (place : ℕ) {forward : Forward} (found : get_elem? flight.forwards place ≡ Some forward) where
+    abbrev which : List ℕ
+    which = forward.parts
+
+    abbrev count : ℕ
+    count = heads_all true rows which
+
+    inside : (at : ℕ) → has at which ≡ true → at < length rows
+    inside = among {𝓁} planned size flies place {forward = forward} found
+
+    fine : is_fine shapes forward ≡ true
+    fine = fine-at {𝓁} shapes flight.forwards place {forward = forward} flies.fine found
+
+    fits : Fits_in forward.kind rows which
+    fits = fits-in {𝓁} planned size flies place {forward = forward} found
+
+    -- It has some rows, and no more than the mover takes.
+    counted : (0 < count) × (count ≤ most) × (eqb forward.kind 2 ≡ true → count ≤ 192) × (length which ≢ 1 → eqb forward.kind 2 ≡ false → count ≤ 2048)
+    counted = elim (either {𝓁} (is_single shapes forward)) [
+        | inl one ↦
+            let is : which ≡ [ get_or which 0 0 ] = first-one which (only-one {𝓁} shapes forward one) in
+            let there : has (get_or which 0 0) which ≡ true = subst (λ which. has (get_or which 0 0) which ≡ true) (sym is) grind in
+            let at = get_or which 0 0 in
+            let below_it = inside at there in
+            let same : count ≡ length (get_or rows at nobody).tokens + length (get_or rows at nobody).drafts =
+              ap (heads_all true rows) is ∙ omega in
+            (omega only (same, (row-is {𝓁} planned size flies at below_it).some), omega only (same, each at below_it),
+              λ writes. absurd (grind only (writes, single-kind {𝓁} shapes forward one)),
+              λ many. absurd (many (only-one {𝓁} shapes forward one)))
+        | inr more ↦ elim (either {𝓁} (is_short shapes forward)) [
+            | inl short ↦
+                let few = short-rows {𝓁} shapes forward short in
+                let same = few-rows which inside (omega only few) in
+                (some-rows which inside (grind only short), omega only (few, same, enough),
+                  λ writes. absurd (grind only (writes, short-kind {𝓁} shapes forward short)), λ _ _. omega only (few, same))
+            | inr neither ↦
+                let kind : eqb forward.kind 2 ≡ true = grind only (fine, more, neither) in
+                let few : count ≤ 192 = subst (λ test. heads_all test rows which ≤ cond test 192 2048) kind fits.few in
+                (some-rows which inside (grind only (fine, more, neither)), omega only (few, enough), λ _. few,
+                  λ _ other. absurd (grind only (kind, other)))
+          ]
+      ]
+      where
+        -- The rows of short pieces are as many as their shapes say.
+        few-rows : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < length rows) → rows_together shapes which < 4294967295
+            → heads_all true rows which ≡ rows_together shapes which
+        few-rows [] _ _ = refl
+        few-rows (at ∷ rest) inside few =
+            let one = count-at {𝓁} engine rows shapes at flies.shaped (inside at grind) in
+            let later = few-rows rest (λ at there. inside at (grind only there)) (omega only few) in
+            omega only (one, later, few)
+
+        some-rows : (which : List ℕ) → ((at : ℕ) → has at which ≡ true → at < length rows) → ltb 0 (length which) ≡ true
+            → 0 < heads_all true rows which
+        some-rows [] _ never = absurd (grind only never)
+        some-rows (at ∷ rest) inside _ = omega only (row-is {𝓁} planned size flies at (inside at grind)).some
+
+    -- Each slot is there once.
+    apart : once (all_rows engine (picked rows which)) ≡ true
+    apart = sent-once {𝓁} engine rows which (distinct-at flight.forwards place {forward = forward} found flies.all.distinct)
+      (λ at at' there there'. slots-differ {𝓁} planned small flies at at' (inside at there) (inside at' there'))
+
+    reading-kind : eqb forward.kind 2 ≡ false → (is_single shapes forward ≡ true) ⊎ (is_short shapes forward ≡ true)
+    reading-kind is = elim (either {𝓁} (is_single shapes forward)) [
+        | inl one ↦ inl one
+        | inr other ↦ inr (grind only (fine, is, other))
+      ]
+
+    -- The rows of a pass with one part reach the end of its prompt, if the part says so.
+    last-fits : {lines : List Line} (which : List ℕ) (asked : List Asked) → Asks engine lines forward.kind rows which asked
+        → All_run engine rows which → length which ≡ 1 → eqb forward.kind 2 ≡ false
+        → (get_or shapes (get_or which 0 0) nothing).ends ≡ true
+        → rows_in 0 (all_rows engine (picked rows which)) ≡ heads_all true rows which
+        → prompt_of asked ≤ end_of (all_rows engine (picked rows which))
+    last-fits [] _ _ _ never _ _ _ = absurd (omega only never)
+    last-fits (_ ∷ _ ∷ _) _ _ _ never _ _ _ = absurd (omega only never)
+    last-fits {lines = lines} (at ∷ []) asked (first, later, is, its, _) ((part, job, there, is_job), _) _ kind last sum =
+        let row = get_or rows at nobody in
+        let found_it = is-item {all = rows} {at = at} nobody there in
+        let below_it : at < length rows = found_it.0 in
+        let its_job : job_of row.slot engine ≡ Some job = subst (λ (row : Part). job_of row.slot engine ≡ Some job) (sym found_it.1) is_job in
+        let prompt : first.prompt ≡ job.prompt =
+          asked-prompt {𝓁} engine lines forward.kind rows at first job below_it its its_job ∙ ap (λ test. cond test 0 job.prompt) kind in
+        let slot_there : ltb row.slot engine.memory.count ≡ true = grind only (job-below engine.jobs row.slot its_job, size) in
+        let at_slot : prompt_at engine row.slot ≡ job.prompt =
+          ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) slot_there ∙ ap prompt_in its_job in
+        let said : ends engine row ≡ true = sym (shape-at {𝓁} engine rows shapes at flies.shaped below_it).1 ∙ last in
+        let near : prompt_at engine row.slot ≤ row.from + (length row.tokens + length row.drafts) = grind only said in
+        let whole : prompt_of asked ≡ first.prompt = ap prompt_of is in
+        omega only (whole, prompt, at_slot, near, sum)
+
+    -- `stage` finds nothing wrong with the pass itself. It begins at the first layer, or it ends a chunk that has stopped.
+    pub asks-right : (lines : List Line) (copies : List Copied) (from_ : ℕ) (asked : List Asked) (stage : Stage) → stage.most ≡ most
+        → from_ < 40 → (eqb forward.kind 2 ≡ true → from_ ≡ 0) → Asks engine lines forward.kind rows which asked
+        → asked_well stage asked (work_of copies engine (record { kind = forward.kind; from = from_; to = 40 }) (picked rows which)) ≡ true
+    asks-right lines copies from_ asked stage is_most early writes_all asks =
+        let row_list = all_rows engine (picked rows which) in
+        let (some, few, writing, together) = counted in
+        let sum : rows_in 0 row_list ≡ count =
+          omega only (rows-total row_list 0 (omega only (total-all engine rows which, few, word)), total-all engine rows which) in
+        let lengths : length asked ≡ length row_list =
+          asks-each {engine = engine} {lines = lines} {kind = forward.kind} {rows = rows} which asked asks ∙ sym (count-all engine rows which) in
+        both kind-few (both (below early) (both refl (both (is-same lengths) (both apart
+          (both (below (subst (0 <◌) (sym sum) some)) (both (up-to (omega only (sum, few, is_most)))
+            (on (eqb forward.kind 2) refl sum lengths)))))))
+      where
+        kind-few : leb forward.kind 2 ≡ true
+        kind-few = elim (either {𝓁} (eqb forward.kind 2)) [
+            | inl writes ↦ grind only writes
+            | inr reads ↦ grind only (fine, reads)
+          ]
+
+        on : (test : Bool) → eqb forward.kind 2 ≡ test → rows_in 0 (all_rows engine (picked rows which)) ≡ count
+            → length asked ≡ length (all_rows engine (picked rows which))
+            → cond test (leb (rows_in 0 (all_rows engine (picked rows which))) 192 && (eqb from_ 0 && eqb 40 40))
+                (prompts_well asked (work_of copies engine (record { kind = forward.kind; from = from_; to = 40 }) (picked rows which))) ≡ true
+        on true is sum _ =
+            both (up-to {one = rows_in 0 (all_rows engine (picked rows which))} {other = 192} (omega only (sum, counted.2 is))) (both (is-same (writes_all is)) refl)
+        on false is sum lengths =
+          let ends_or_goes_on = eqb forward.kind 0 || leb (prompt_of asked) (end_of (all_rows engine (picked rows which))) in
+          let few_enough = leb (rows_in 0 (all_rows engine (picked rows which))) 2048 in
+          both (elim (either {𝓁} (eqb (length (all_rows engine (picked rows which))) 1)) [
+              | inl alone ↦ ap (λ test. cond test ends_or_goes_on few_enough) alone ∙ ends-it (grind only (alone, count-all engine rows which))
+              | inr many ↦ ap (λ test. cond test ends_or_goes_on few_enough) many
+                  ∙ up-to {one = rows_in 0 (all_rows engine (picked rows which))} {other = 2048} (omega only (sum, counted.3 (λ one. grind only (many, one, count-all engine rows which)) is))
+            ]) refl
+          where
+            ends-it : length which ≡ 1 → (eqb forward.kind 0 || leb (prompt_of asked) (end_of (all_rows engine (picked rows which)))) ≡ true
+            ends-it one = elim (either {𝓁} (eqb forward.kind 0)) [
+                | inl nobody_ends ↦ ap (λ test. test || leb (prompt_of asked) (end_of (all_rows engine (picked rows which)))) nobody_ends
+                | inr some_ends ↦
+                    let reads = reading-kind is in
+                    let last = ends-alone shapes forward reads one some_ends in
+                    let reached = last-fits which asked asks (flies-run planned flies place {forward = forward} found) one is last sum in
+                    ap (λ test. test || leb (prompt_of asked) (end_of (all_rows engine (picked rows which)))) some_ends ∙ up-to reached
+              ]

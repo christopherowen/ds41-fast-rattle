@@ -128,7 +128,7 @@ mod _ (engine : Engine) (rows : List Part) where
       let others = not-sent rest slot (λ at there. differ at (grind only there)) in
       grind only (here, others)
 
-  sent-once : (which : List ℕ) → distinct which ≡ true
+  pub sent-once : (which : List ℕ) → distinct which ≡ true
       → ((at at' : ℕ) → has at which ≡ true → has at' which ≡ true → at ≢ at' → (at_place at).slot ≢ (at_place at').slot)
       → once (all_rows engine (picked rows which)) ≡ true
   sent-once [] _ _ = refl
@@ -196,7 +196,7 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
       let (row, is, widens) = flies.widens.1 at part found in
       (part, found, subst (Widens (text_of part.slot engine) part) (sym (part-at the_rows at row is).1) widens)
 
-  slots-differ : (at at' : ℕ) → at < length the_rows → at' < length the_rows → at ≢ at'
+  pub slots-differ : (at at' : ℕ) → at < length the_rows → at' < length the_rows → at ≢ at'
       → (get_or the_rows at nobody).slot ≢ (get_or the_rows at' nobody).slot
   slots-differ at at' below below' differs same =
       let (one, found, widens) = for-part at below in
