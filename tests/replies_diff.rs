@@ -45,16 +45,34 @@ impl Instant {
     }
 }
 
+// What it says about memory. A play can make it say that there is little left.
+thread_local!(static LITTLE: Cell<bool> = Cell::new(false));
+mod vision_cache {
+    pub fn mem_available() -> Option<u64> {
+        Some(if super::LITTLE.get() { 0 } else { 2 })
+    }
+    pub fn min_free_bytes() -> u64 {
+        1
+    }
+}
+
+// What waiting requests hold: the port counts that elsewhere.
+struct VisionHostReservation;
+fn count_kept(_: usize) -> VisionHostReservation {
+    VisionHostReservation
+}
+
 // ## The original
 
 #[derive(Clone, Copy, Debug)]
 //@ response_store.rs | pub struct StoreLimits
 //@ response_store.rs | struct Segment
+//@ response_store.rs | impl Segment
 //@ response_store.rs | impl Drop for Segment
 #[derive(Clone, Default)]
 //@ response_store.rs | pub struct History
 //@ response_store.rs | impl History
-//@ response_store.rs | fn heap_bytes
+//@ response_store.rs | pub fn heap_bytes
 //@ response_store.rs | struct Entry
 #[derive(Default)]
 //@ response_store.rs | struct Inner
@@ -138,7 +156,8 @@ fn play(random: &mut Random, input: &mut Vec<u32>) -> Vec<Vec<u32>> {
                 let text = |random: &mut Random| Text(random.below(longest) as u32, random.below(1000) as u32);
                 let body = text(random);
                 let items: Vec<Text> = (0..random.below(4)).map(|_| text(random)).collect();
-                input.extend([body.0, body.1, items.len() as u32]);
+                LITTLE.set(random.below(3) == 0);
+                input.extend([LITTLE.get() as u32, body.0, body.1, items.len() as u32]);
                 input.extend(items.iter().flat_map(|item| [item.0, item.1]));
                 match request.take() {
                     None => out.push(2),
