@@ -348,9 +348,10 @@ public:
     // The rows of all pictures, how many pictures there are, and how many of these are in no text now.
     u64 rows_shown() const { u64 all = 0; for (const auto &[number, one] : pictures_) all += one.rows; return all; }
     u32 pictures() const { return pictures_.size(); }
-    u32 idle_pictures() const {
+    // Those in `claimed` aren't idle either.
+    u32 idle_pictures(const std::set<u32> &claimed) const {
         u32 all = 0;
-        for (const auto &[number, one] : pictures_) all += !placed(number);
+        for (const auto &[number, one] : pictures_) all += !placed(number) && !claimed.count(number);
         return all;
     }
     bool has(u32 slab) const { return (u64)slab * slab_ < count_ && pages_[slab * slab_] != nullptr; }

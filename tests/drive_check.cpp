@@ -528,6 +528,7 @@ private:
     std::vector<Shot> shots_;
     Letters letters_;
     bool no_look_ = false;  // whether the movers had no memory for the last picture
+    std::set<u32> claimed_; // the pictures that get a place with the orders that come with the news
     std::vector<Request> all_;
     std::map<u64, u32> ids_;
     std::array<u32, kSlots> in_slots_{};
@@ -725,7 +726,7 @@ private:
     // Whether some picture of this request can have no memory, even if all others go that no text has.
     bool no_album(const Request &one) const {
         const Mover &first = ring_.ranks[0];
-        if (one.pictures.empty() || first.idle_pictures() > 0) return false;
+        if (one.pictures.empty() || first.idle_pictures(claimed_) > 0) return false;
         for (const Placed &each : one.pictures) {
             if (no_look_ || (first.rows_shown() + shots_[each.shot].rows) * kRowBytes > kMostHeld) return true;
         }
@@ -923,8 +924,17 @@ private:
         engine_.send({2, (u32)now_, (u32)(now_ >> 32), slack, rng_.below(2), (u32)free, (u32)(free >> 32)});
         const List heard = engine_.receive();
         if (heard.at(0) == 2) throw Failure{text("the engine gives up because of its fault %u", heard.at(1))};
+        // The engine has decided on these orders before it says what became of the requests.
+        if (heard[0] != 0) for (const List &one : row_of(List(heard.begin() + 2, heard.begin() + 2 + heard.at(1)))) {
+            if (one[0] == kPlace) claimed_.insert(one.at(4));
+        }
         news(heard, heard[0] == 0 ? 1 : 2 + heard.at(1));
+        claimed_.clear();
         return heard;
+    }
+
+    static std::vector<List> row_of(const List &given) {
+        try { return in_a_row(given); } catch (const Refused &refused) { throw Failure{"the movers refuse a row: " + refused.why}; }
     }
 
     // The processes get what the engine gave, also if that is a row.
@@ -1085,8 +1095,7 @@ private:
 
     // Carries out what the engine gave, and tells it the answer.
     void obey(const List &given) {
-        std::vector<List> alone;
-        try { alone = in_a_row(given); } catch (const Refused &refused) { throw Failure{"the movers refuse a row: " + refused.why}; }
+        const std::vector<List> alone = row_of(given);
         if (alone.size() > 1) {
             ++counts_.joined;
             counts_.in_rows += alone.size();
