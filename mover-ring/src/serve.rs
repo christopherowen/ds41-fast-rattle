@@ -406,8 +406,8 @@ impl Worker {
 
     fn run_world(&mut self, slot: &Slot, at: usize, seq: u64, job: &WorldJob, flags: u32) -> Step {
         let (me, peers) = (self.me, self.peers() as u32);
-        if job.in_phases {
-            // Symmetric 1-RTT phase-ack barrier across all peers before bulk writes.
+        if job.in_phases || job.needs_rx_credit {
+            // All say that they have begun, and so are done with what was in this slot: `ring_uses_rx_credit_for_op`.
             for local_area in 0..peers {
                 let (_, remote_area) = job.remote_area(me, local_area).ok_or(fault::BAD_REQUEST)?;
                 self.post_flag(at, seq, local_area, &slot.phase[remote_area as usize])?;

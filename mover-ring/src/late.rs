@@ -95,13 +95,13 @@ impl Waits<'_> {
         parts.into_iter()
     }
 
-    /// Match Worker::run_world. A large transfer's phase barrier involves all active peers,
+    /// Match Worker::run_world. The phase barrier involves all active peers,
     /// but only the root sends data for a broadcast. TP3 swaps the two RX areas at the sender.
     fn all_world(&self, job: &WorldJob, enabled: bool, threshold: u64) -> Vec<Part> {
         let (mut ready, mut shares, mut data) = (Vec::new(), Vec::new(), Vec::new());
         for area in 0..job.world.peers() {
             let Some((peer, remote)) = job.remote_area(self.me, area as u32) else { continue };
-            if job.in_phases {
+            if job.in_phases || job.needs_rx_credit {
                 ready.push(self.part(peer, peer, &self.slot.phase[area]));
             }
             if !job.rank_sends(peer) {
