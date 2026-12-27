@@ -27,6 +27,7 @@ struct ActiveReq {
 };
 
 #include "check.inc"
+#include "fault.inc"
 
 struct Parked {
     bool occupied;
