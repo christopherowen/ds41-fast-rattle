@@ -529,6 +529,8 @@ void read_ptx(const char* text, size_t length) {
             }
             at = end;
         }
+        const size_t code_end = std::min(all.find("\n}", at), all.size());
+        k.waits = all.substr(at, code_end - at).find("griddepcontrol.wait") != std::string_view::npos;
         state().kernels[symbol] = k;
     }
     if (read_code) read_code(text, length);
