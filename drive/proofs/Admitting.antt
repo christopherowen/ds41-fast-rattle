@@ -5,23 +5,25 @@ from Rattle.drive.specs.Memory use mapped_in
 from Rattle.orders.specs use All_wait, No_memory
 from Rattle.orders.specs.Lemmas.Memory use none-in-both
 from Rattle.pool.types use Backing
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, cond
 mod Admitting {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.admit.types use memory-Admitted as Admitted
-from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, way_at
+from Rattle.begin.specs use Begins, Begins_well, Fits, Is_clean, Sound, all_starts, hold_for, way_at
 from Rattle.begin.specs.Faults use allowed
-from Rattle.begin.specs.Lemmas.Lists use drop-found, not-none
+from Rattle.begin.specs.Lemmas.Lists use drop-found, long-set, not-none, set-here, which
 from Rattle.begin.specs.Lemmas.Orders use still-shut, still-sure
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
 from Rattle.begin.specs.Mover use All_ready, World, after as world_after
 from Rattle.begin.specs.Told use Told
-from Rattle.begin.types use Pasts, Way
+from Rattle.begin.types use Pasts, Way, Whole
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Albums use elsewhere-less, new-length
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
+from Rattle.drive.crate.proofs.Coming use Gets_slot, Waits_so, gets-over, goes-then, longer-covered, one-restore, takes-in
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
 from Rattle.drive.crate.proofs.Halted use begins-halves
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
@@ -31,28 +33,34 @@ from Rattle.drive.crate.proofs.Lined use line-begins
 from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Showing use comes-in, more-shows
+from Rattle.drive.specs use cached_by
 from Rattle.drive.specs.Follows use Of_size
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
-from Rattle.drive.specs.Pictures use left_by, owes_new, those_elsewhere
+from Rattle.drive.specs.Pictured use All_cover, Goes_over, None_over, Pictured, Shows_right, Waits_right, drops_any
+from Rattle.drive.specs.Pictures use left_by, marks_in, owes_new, those_elsewhere
 from Rattle.drive.specs.Sizes use Takes_all
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
 from Rattle.forms.specs use Limits, all_masks, session_of
 from Rattle.masks.types use session-Session as Session
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order, Sampling
-from Rattle.serve.specs use Runs_on, Submitted, backing_of, job_of
-from Rattle.serve.types use Job
+from Rattle.serve.specs use Runs_on, Submitted, backing_of, held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job
 from Rattle.share.types use Tables
 from Rattle.stage.specs use all_below
 from Rattle.step.types use Stepper
-from Rattle.weave.specs use begun_part
+from Rattle.turn.specs use hold_of, stays
+from Rattle.turn.types use Hold
+from Rattle.weave.specs use begun_part, is_begun
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Option, Some
-from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length, length-append
-from std.Bool use true
+from native.Bool use eqb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length, length-append
+from std.Bool use false, true, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub books-impl-Books-admit-loop-self-preserved-2 : goal.books-impl-Books-admit-loop-self-preserved-2-goal
@@ -62,7 +70,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes, over) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -111,16 +119,21 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         (ap (λ (inner : Loop). inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size)
         (λ other one _ has. (λ here. absurd (not-none (sym has ∙ ap (λ slot. job_of slot before) here ∙ submitted.was_free)),
           subst (λ (inner : Loop). Runs_on other before inner.engine) (sym same)
-            (it.submit_text-got.ensures.running other one has)))), fewer owes)
+            (it.submit_text-got.ensures.running other one has)))), fewer owes,
+      λ count. goes-then old was_books now_books says lines (over count) (shows count))
   where
     old : Books
     old = it.args.self.old
 
     was_books : Books
-    was_books = record old { orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; }
+    was_books = record old {
+      orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; album = it.loop-self.self-album; lines = it.loop-self.self-lines;
+    }
 
     now_books : Books
-    now_books = record old { orders = it.borrow-append-3.new; pasts = it.borrow-begins-2.new; }
+    now_books = record old {
+      orders = it.borrow-append-3.new; pasts = it.borrow-begins-2.new; album = it.borrow-begins-3.new; lines = it.borrow-push-2.new;
+    }
 
     pasts : Pasts
     pasts = it.loop-self.self-pasts
@@ -264,12 +277,141 @@ books-impl-Books-admit-loop-self-preserved-2 it =
               ] in
             (world', told, subst (λ inner. Matches it.borrow-begins-2.new inner world') (sym stepper) now) )
 
+    -- ## Its pictures
+
+    same_inner : it.match-hold.stepper.inner ≡ after
+    same_inner = elim it.match-hold.branch [
+      | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
+      | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
+    ]
+
+    there : job_of got.slot after.engine ≡ Some job
+    there = it.submit_text-got.ensures.there got it.in-Some-submit_text.is
+
+    in_slots : got.slot < it.engine-4.result.now.memory.count
+    in_slots = omega only (job-below it.engine-4.result.now.jobs got.slot (ap (job_of got.slot) it.engine-4.ensures.value ∙ there),
+        it.engine-4.range-invariant.sane.size.1)
+
+    its_text : text_of got.slot it.match-hold.stepper.inner.engine ≡ text
+    its_text = ap (λ (inner : Loop). text_of got.slot inner.engine) same_inner ∙ ap (λ texts. get_or texts got.slot []) submitted.texts
+        ∙ set-here before.engine.texts got.slot text [] (omega only (in_slots, it.engine-4.range-invariant.sane.size.0,
+            ap (λ (engine : Engine). length engine.texts) it.engine-4.ensures.value, ap length submitted.texts, long-set before.engine.texts got.slot text))
+
+    covers : All_cover (marks_in one.request.pictures) job.prompt text
+    covers =
+        let shows : All_cover (marks_in one.request.pictures) (length one.request.prompt) one.request.prompt = it.remove-one-2.range-invariant.shows in
+        subst (λ count. All_cover (marks_in one.request.pictures) count text) (sym prompt) (elim it.after-match-first-2.branch [
+          | inl way ↦ subst (All_cover (marks_in one.request.pictures) (length one.request.prompt)) (sym (way.text-is ∙ way.push-in-Some-3.ensures.value))
+              (longer-covered [ way.in-Some-first.field-0 ] shows)
+          | inr way ↦ subst (All_cover (marks_in one.request.pictures) (length one.request.prompt)) (sym way.text-is) shows
+        ])
+
+    -- With its first token it never waits.
+    holds-if : (hold : Hold) → it.after-match-first-5.value ≡ Some hold → (one.first ≡ None) × (it.begins-begun.result.hold ≡ Some hold)
+    holds-if hold is = elim it.after-match-first-5.branch [
+      | inl way ↦ (way.in-None-first-4.is, sym way.value-is ∙ is)
+      | inr way ↦ absurd (not-none (sym is ∙ way.value-is))
+    ]
+
+    begins_so : Begins pasts it.borrow-begins-2.new it.engine-4.result.now got.slot (way_at ways got.choice) one.request.salt job
+          it.begins-begun.result.orders
+        × (it.begins-begun.result.hold ≡ hold_for (way_at ways got.choice) job.id)
+    begins_so = it.begins-begun.ensures.begins job (ap (job_of got.slot) it.engine-4.ensures.value ∙ there)
+
+    hold_others : (other : ℕ) → other ≢ got.slot
+        → hold_of other it.match-hold.stepper.waits.holds ≡ hold_of other it.borrow-submit_text.new.waits.holds
+    hold_others other apart = elim it.match-hold.branch [
+      | inl way ↦ ap (λ (stepper : Stepper). hold_of other stepper.waits.holds) way.stepper-is ∙ (way.wait-waits.ensures.begins.others other apart).0
+      | inr way ↦ ap (λ (stepper : Stepper). hold_of other stepper.waits.holds) way.stepper-is
+    ]
+
+    -- It waits for another one, with nothing but its prompt, or it doesn't wait.
+    waits_so : Waits_so it.match-hold.stepper got.slot job.id it.match-hold.waits (way_at ways got.choice)
+        × (it.match-hold.waits ≡ true → one.first ≡ None)
+        × ((hold_of got.slot it.match-hold.stepper.waits.holds ≡ None)
+          ⊎ (stays got.slot it.match-hold.stepper.inner.engine it.match-hold.stepper.waits.holds ≡ true))
+    waits_so = elim it.match-hold.branch [
+      | inl way ↦
+          let hold = way.in-Some-hold.field-0 in
+          let begins = ap (λ (stepper : Stepper). hold_of got.slot stepper.waits.holds) way.stepper-is ∙ way.wait-waits.ensures.begins.hold in
+          let (none, is) = holds-if hold way.in-Some-hold.is in
+          let some : hold_for (way_at ways got.choice) job.id ≢ None = λ never. not-none (sym is ∙ begins_so.1 ∙ never) in
+          elim (which way.wait-waits.result) [
+            | inl does ↦
+                (inr (λ never. not-none (sym (begins ∙ ap (λ waits. cond waits (Some hold) None) does) ∙ never), way.waits-is ∙ does, some),
+                  λ _. none,
+                  inr (ap (λ (stepper : Stepper). stays got.slot stepper.inner.engine stepper.waits.holds) way.stepper-is
+                    ∙ way.wait-waits.ensures.stays does))
+            | inr doesnt ↦
+                let free = begins ∙ ap (λ waits. cond waits (Some hold) None) doesnt in
+                (inl (free, way.waits-is ∙ doesnt), λ _. none, inl free)
+          ]
+      | inr way ↦
+          let free = ap (λ (stepper : Stepper). hold_of got.slot stepper.waits.holds) way.stepper-is
+            ∙ (it.submit_text-got.ensures.waits got it.in-Some-submit_text.is).hold in
+          (inl (free, way.waits-is), λ is. absurd (grind only (is, way.waits-is)), inl free)
+    ]
+
+    running : (other : ℕ) (job : Job) → job_of other before.engine ≡ Some job
+        → Runs_on other before.engine it.match-hold.stepper.inner.engine × (other ≢ got.slot)
+    running other job runs =
+        (subst (λ (inner : Loop). Runs_on other before.engine inner.engine) (sym same_inner) (it.submit_text-got.ensures.running other job runs),
+          λ same. not-none (sym runs ∙ ap (λ slot. job_of slot before.engine) same ∙ submitted.was_free))
+
+    shows : (count : ℕ) → Goes_over was_books now_books it.loop-self.stepper it.match-hold.stepper count count
+    shows count world places known =
+        let (matches, _, right) = known in
+        let engine = it.engine-4.ensures.value in
+        let short : it.len-2.result ≤ 1048576 = omega only (prompt, it.remove-one-2.range-invariant.short) in
+        let (limits, sounds) = sound world matches.fits matches.clean in
+        let well = it.begins-begun.ensures.right before.engine world job text limits matches.fits short
+          (λ at way found. sounds at way (subst (λ ways. get_elem? ways at ≡ Some way) same_ways found))
+          (subst (Submitted job text (all_starts ways) got before.engine) (sym engine) submitted) in
+        let (_, _, _, _, rows) = subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways one.request.salt it.begins-begun.result world)
+          engine well in
+        let gets : Gets_slot pasts it.borrow-begins-2.new it.loop-self.stepper it.match-hold.stepper got.slot ways got.choice one.request.salt job
+              it.begins-begun.result.orders = record {
+            runs = ap (λ (inner : Loop). job_of got.slot inner.engine) same_inner ∙ there;
+            begins = subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) one.request.salt job
+                it.begins-begun.result.orders) (engine ∙ sym (ap (λ (inner : Loop). inner.engine) same_inner)) begins_so.0;
+            inside = omega only (inside, matches.fits.size.0);
+            held = ap (λ (inner : Loop). held_by got.slot inner.engine) same_inner ∙ rows;
+            others = λ other one apart is.
+              let was = submitted-before submitted other one apart (sym (ap (λ (inner : Loop). job_of other inner.engine) same_inner) ∙ is) in
+              (was, (running other one was).0);
+            hold = λ other apart. hold_others other apart
+              ∙ ((it.submit_text-got.ensures.waits got it.in-Some-submit_text.is).others other apart).0;
+            begun = ap (λ (inner : Loop). inner.begun) same_inner ∙ it.submit_text-got.ensures.begun.0;
+          } in
+        let comes = takes-in {was = it.loop-self.self-album} {now = it.borrow-begins-3.new} {pictures = one.request.pictures} gets waits_so.0 had
+          size inside it.begins-2.ensures.marks it.begins-2.ensures.owing it.begins-2.ensures.held not_begun
+          (subst (All_cover (marks_in one.request.pictures) job.prompt) (sym its_text) covers)
+          (λ does. ap length (its_text ∙ plain (waits_so.1 does)) ∙ sym prompt) right in
+        ( subst (λ orders. Pictured it.borrow-begins-3.new it.borrow-begins-2.new it.match-hold.stepper.inner.engine [] orders places
+              × Waits_right it.borrow-begins-3.new it.borrow-begins-2.new it.match-hold.stepper) (sym it.append-2.ensures.elements)
+            (comes-in it.loop-self.self-orders it.begins-begun.result.orders comes right)
+        , gets-over gets (λ donor one runs _. running donor one runs) waits_so.2 (λ _ _ below _ _. below) )
+      where
+        had : it.cached-kept.result ≡ cached_by (way_at ways got.choice)
+        had = it.cached-kept.ensures.value ∙ ap (λ ways. cached_by (way_at ways got.choice)) (it.as_slice-7.ensures.value ∙ sym same_ways)
+
+        size : it.match-hold.stepper.inner.engine.memory.count ≡ before.engine.memory.count
+        size = ap (λ (inner : Loop). inner.engine.memory.count) same_inner ∙ it.submit_text-got.ensures.size
+
+        inside : got.slot < before.engine.memory.count
+        inside = omega only (in_slots, ap (λ (engine : Engine). engine.memory.count) it.engine-4.ensures.value, it.submit_text-got.ensures.size)
+
+        not_begun : is_begun got.slot it.match-hold.stepper.inner.begun ≡ false
+        not_begun = ap (λ (inner : Loop). is_begun got.slot inner.begun) same_inner
+            ∙ ap (is_begun got.slot) it.submit_text-got.ensures.begun.0 ∙ it.submit_text-got.ensures.free got it.in-Some-submit_text.is
+
 pub books-impl-Books-admit-loop-self-init : goal.books-impl-Books-admit-loop-self-init-goal
 books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega,
+      λ _ _ _ known. let (_, _, right) = known in (right, λ over. over))
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =
@@ -290,7 +432,7 @@ books-impl-Books-admit-returns-in-Some-clause-says it =
         ( first ++ tail, ap (λ (books : Books). books.orders) it.end-self ∙ it.push-in-Some-2.ensures.value ∙ chosen.1
             ∙ append_assoc it.loop-self.self-orders first tail
         , λ world matches.
-            let (obeys, fits, places, whole_slot, ready) = it.whole.ensures.right it.in-Some-whole.field-0 it.in-Some-whole.is world
+            let (obeys, fits, places, whole_slot, ready, _) = it.whole.ensures.right it.in-Some-whole.field-0 it.in-Some-whole.is world
               (subst (λ engine. Fits was.pasts engine world) (sym engine) matches.fits)
               (subst (Is_clean was.pasts) (sym engine) matches.clean) in
             let can_choose : All_ready slots (world_after first world) = subst (λ slots. All_ready slots (world_after first world))
@@ -395,3 +537,88 @@ books-impl-Books-admit-returns-in-Some-clause-slabs it =
       , none-in-both first (more.0 ++ [ choose ]) plain (none-in-both more.0 [ choose ] more.2 (tt, tt))
       , ap (λ (books : Books). books.mapping) it.end-self
       , ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) it.end-stepper ))
+
+-- ## The pictures of those that have a slot, when nobody gets one
+
+same_three : {A B C : Type 0} {a a' : A} {b b' : B} {c c' : C} → a ≡ a' → b ≡ b' → c ≡ c'
+    → ◌≡◌ {A = A × B × C} (a, b, c) (a', b', c')
+same_three a b c = ap (λ a. (a, _, _)) a ∙ (ap (λ b. (_, b, _)) b ∙ ap (λ c. (_, _, c)) c)
+
+pub books-impl-Books-admit-returns-then-len-gt0-clause-shows : goal.books-impl-Books-admit-returns-then-len-gt0-clause-shows-goal
+books-impl-Books-admit-returns-then-len-gt0-clause-shows it count =
+    goes-then old was it.args.self.new it.loop-self.invariant.4 it.loop-self.invariant.6 (it.loop-self.invariant.12 count)
+      (λ world places known.
+        let (_, _, right) = known in
+        ( subst (λ (stepper : Stepper). Shows_right it.args.self.new stepper places) (sym it.end-stepper)
+            (subst (λ (orders, pasts, album). Pictured album pasts it.loop-self.stepper.inner.engine [] orders places
+                × Waits_right album pasts it.loop-self.stepper)
+              (sym (same_three it.map.ensures.says.0 it.map.ensures.says.1 it.map.ensures.who.1))
+              (more-shows it.loop-self.self-orders [ Order.Map it.wants-slabs.result.slabs ] (λ _ _ _. refl) right))
+        , subst (λ (stepper : Stepper). None_over it.loop-self.stepper count → None_over stepper count) (sym it.end-stepper) (λ over. over) ))
+  where
+    old : Books
+    old = it.args.self.old
+
+    was : Books
+    was = record old {
+      orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; album = it.loop-self.self-album; lines = it.loop-self.self-lines;
+    }
+
+-- The slot with the checkpoint has no request, so nobody's pictures go.
+pub books-impl-Books-admit-returns-in-Some-clause-shows : goal.books-impl-Books-admit-returns-in-Some-clause-shows-goal
+books-impl-Books-admit-returns-in-Some-clause-shows it count =
+    goes-then old was it.args.self.new it.loop-self.invariant.4 it.loop-self.invariant.6 (it.loop-self.invariant.12 count)
+      (λ world places known.
+        let (matches, _, right) = known in
+        let (_, _, _, _, _, none) = it.whole.ensures.right whole it.in-Some-whole.is world
+          (subst (λ engine. Fits was.pasts engine world) (sym engine) matches.fits)
+          (subst (Is_clean was.pasts) (sym engine) matches.clean) in
+        let keeps : (slot : ℕ) (one : Job) → job_of slot it.loop-self.stepper.inner.engine ≡ Some one
+              → drops_any slot (whole.orders ++ tail.0) ≡ false = λ slot one runs.
+          ap (λ first. drops_any slot (first ++ tail.0)) restores
+            ∙ ap (λ test. test || drops_any slot tail.0) (elim (same_or_not whole.slot slot) as (λ _. eqb whole.slot slot ≡ false) [
+                | inl same ↦ absurd (not-none (sym runs ∙ ap (job_of slot) (sym engine)
+                    ∙ ap (λ slot. job_of slot it.engine-in-None.result.now) (sym same) ∙ none))
+                | inr apart ↦ grind only apart
+              ])
+            ∙ tail.2 slot in
+        ( subst (λ (stepper : Stepper). Shows_right it.args.self.new stepper places) (sym it.end-stepper)
+            (subst (λ (books : Books). Shows_right books it.loop-self.stepper places) (sym it.end-self)
+              (subst (λ orders. Pictured was.album was.pasts it.loop-self.stepper.inner.engine [] orders places
+                  × Waits_right was.album was.pasts it.loop-self.stepper)
+                (sym (it.push-in-Some-2.ensures.value ∙ tail.1 ∙ append_assoc was.orders whole.orders tail.0))
+                (more-shows was.orders (whole.orders ++ tail.0) keeps right)))
+        , subst (λ (stepper : Stepper). None_over it.loop-self.stepper count → None_over stepper count) (sym it.end-stepper) (λ over. over) ))
+  where
+    old : Books
+    old = it.args.self.old
+
+    was : Books
+    was = record old {
+      orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; album = it.loop-self.self-album; lines = it.loop-self.self-lines;
+    }
+
+    whole : Whole
+    whole = it.in-Some-whole.field-0
+
+    engine : it.engine-in-None.result.now ≡ it.loop-self.stepper.inner.engine
+    engine = it.engine-in-None.ensures.value
+
+    restores : whole.orders ≡ [ Order.Restore whole.slot (length it.as_slice-text.result.now) whole.slot ]
+    restores = one-restore it.whole.ensures.best.0 (sym it.in-Some-whole.is ∙ it.whole.ensures.best.2)
+
+    slots : List Sampling
+    slots = it.borrow-push-in-Some.new
+
+    tail : (tail : List Order) × (it.if-len-gt0-in-Some.self-orders ++ [ Order.Choose slots ] ≡ (was.orders ++ whole.orders) ++ tail)
+        × ((slot : ℕ) → drops_any slot tail ≡ false)
+    tail = elim it.if-len-gt0-in-Some.branch [
+      | inl way ↦
+          let mask = Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words in
+          ([ mask, Order.Choose slots ],
+            ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ way.push-then-len-gt0.ensures.value
+                ∙ ap (◌++ [ mask ]) it.append.ensures.elements)
+              ∙ append_assoc (was.orders ++ whole.orders) [ mask ] [ Order.Choose slots ], λ _. refl)
+      | inr way ↦
+          ([ Order.Choose slots ], ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ it.append.ensures.elements), λ _. refl)
+    ]

@@ -5,6 +5,7 @@ ghost { from Rattle.admit.specs.Memory use must };
 ghost { from Rattle.begin.specs use Fits, Is_clean, Lists, Sound, Stops_some, Unused, nobody, past_at, way_at, way_end };
 ghost { from Rattle.begin.specs.Mover use World };
 ghost { from Rattle.begin.specs.Faults use allowed };
+ghost { from Rattle.begin.specs.Agrees use Agrees };
 ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.begin.specs.Told use All_neutral };
@@ -25,7 +26,7 @@ ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
-ghost { from Rattle.drive.specs.Pictured use Goes_over, One_of, Still_shows };
+ghost { from Rattle.drive.specs.Pictured use Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -44,6 +45,7 @@ ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.turn.specs use hold_of };
 ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word };
 ghost { from Rattle.weave.specs use begun_part };
@@ -300,6 +302,10 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures shows {
+            (world : _) → Known_there self.old stepper.old world shown.now.places → Agrees world stage.now
+            → Prepared stage.now shown.now self.new stepper.new result
+        }
     {
         while let Some(id) = self.unwanted.pop() {
             self.end_one(stepper, stage, shown, id, End::Cancelled);
@@ -364,6 +370,14 @@ impl Books {
         }
         ensures about { (order : _) → result ≡ Then.Order order → About_pictures order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
+        ensures shows {
+            Pictured self.old.album self.old.pasts engine.now [] [] shown.now.places → Lengths_right self.old.pasts engine.now stage.now
+            → Shows_then self.new.album self.new.pasts engine.now stage.now shown.now result
+        }
+        ensures waiting {
+            (stepper : Stepper) → stepper.inner.engine ≡ engine.now → Waits_right self.old.album self.old.pasts stepper
+            → Waits_right self.new.album self.new.pasts stepper
+        }
     {
         self.album.next(engine, stage, shown)
     }
@@ -472,6 +486,7 @@ impl Books {
             → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
         }
         ensures shows { Still_shows self.old self.new stepper.old stepper.new }
+        ensures ready { May_pass self.old.album stepper.old → May_pass self.new.album stepper.new }
         ensures once { (self.new.orders ≡ self.old.orders) ⊎ (self.new.ran ≡ false) }
         ensures loses {
             (gone : List ℕ) × (self.new.orders ≡ self.old.orders ++ unmaps gone) × (self.new.others ≡ self.old.others)

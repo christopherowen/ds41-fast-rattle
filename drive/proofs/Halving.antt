@@ -5,11 +5,12 @@ from RattleGenerated.Prelude use Option, Some, ThisTarget, cond
 mod Halving {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, ℕ
-from Rattle.begin.specs use Begins, forget, left_over, past_at, way_at, whole_for, widened
+from Rattle.begin.specs use Begins, forget, left_over, past_at, way_at, widened
 from Rattle.begin.specs.Lemmas.Lists use not-none
-from Rattle.begin.types use Whole, parked-Offer as Offer
+from Rattle.begin.types use Whole
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use closing, did-cancel
+from Rattle.drive.crate.proofs.Coming use one-restore
 from Rattle.drive.crate.proofs.Fitting use
     books-impl-Books-land-returns-clause-lands, books-impl-Books-tidy-returns-clause-remembers
 from Rattle.drive.crate.proofs.Gets use restarted-free
@@ -172,12 +173,7 @@ books-impl-Books-admit-returns-in-Some-clause-halves it =
     long = length it.as_slice-text.result.now
 
     restores : whole.orders ≡ [ Order.Restore whole.slot long whole.slot ]
-    restores = on (it.whole.ensures.best.0) (sym it.in-Some-whole.is ∙ it.whole.ensures.best.2)
-      where
-        on : (best : Option Offer) → Some whole ≡ whole_for it.loop-self.self-pasts.origins.slots long best
-            → whole.orders ≡ [ Order.Restore whole.slot long whole.slot ]
-        on None never = absurd (grind only never)
-        on (Some offer) same = grind only same
+    restores = one-restore it.whole.ensures.best.0 (sym it.in-Some-whole.is ∙ it.whole.ensures.best.2)
 
     slots : List Sampling
     slots = it.borrow-push-in-Some.new

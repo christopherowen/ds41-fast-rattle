@@ -3,6 +3,7 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use past_at
+from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Lines use Has_lines
@@ -21,13 +22,13 @@ from Rattle.shown.types use Place, Shown
 from Rattle.stage.specs use known_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
-from Rattle.turn.specs use hold_of, stays
+from Rattle.turn.specs use hold_of, is_free, stays
 from Rattle.turn.types use Hold
 from Rattle.weave.specs use is_begun
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
 from native.List use get_elem?, length
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, false, not, true, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
 from std.Option use some
@@ -159,8 +160,9 @@ pub record Waits_right (album : Album) (pasts : Pasts) (stepper : Stepper) : Typ
       → ((past_at slot pasts).waits ≡ true) × (length (text_of slot stepper.inner.engine) ≡ job.prompt)
         × (is_begun slot stepper.inner.begun ≡ false)
         × ((mark : Mark) → One_of mark (marks_at album slot) → Owed album slot job.id mark)
+  -- And the album knows who waits.
   pub owing : (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot stepper.inner.engine ≡ Some job
-      → job.id ≡ one.id → one.waits ≡ true → hold_of one.slot stepper.waits.holds ≢ None
+      → job.id ≡ one.id → one.waits ≡ not (is_free (hold_of one.slot stepper.waits.holds))
   -- The album has a list of pictures for each slot.
   pub wide : length album.marks ≡ stepper.inner.engine.memory.count
 
@@ -169,8 +171,8 @@ abbrev pub None_over : Stepper → (count : ℕ) → Type 0
 None_over stepper count = (slot : ℕ) (job : Job) → slot < count → job_of slot stepper.inner.engine ≡ Some job
     → (hold_of slot stepper.waits.holds ≡ None) ⊎ (stays slot stepper.inner.engine stepper.waits.holds ≡ true)
 
-abbrev pub Ready : Album → Stepper → Type 0
-Ready album stepper = None_over stepper stepper.inner.engine.memory.count × All_fed album stepper.inner.engine
+abbrev pub May_pass : Album → Stepper → Type 0
+May_pass album stepper = None_over stepper stepper.inner.engine.memory.count × All_fed album stepper.inner.engine
 
 -- ## In the books
 
@@ -190,3 +192,17 @@ Goes_over old new before after first later = (world : World) (places : List Plac
 
 abbrev pub Still_shows : (old new : Books) → (before after : Stepper) → Type 0
 Still_shows old new before after = (places : List Place) → Shows_right old before places → Shows_right new after places
+
+-- ## Before a pass
+
+-- The same where nothing else goes out before, so `stage` agrees with the mover.
+abbrev pub Goes_agreed : Stage → List Place → (old new : Books) → (before after : Stepper) → Type 0
+Goes_agreed stage places old new before after = (world : World) → Known_there old before world places → Agrees world stage
+    → Shows_right new after places × (new.orders ≡ [] → None_over after after.inner.engine.memory.count)
+
+-- An order goes out at once. If there is none and no other order waits either, a pass can come.
+abbrev pub Prepared : Stage → Shown → Books → Stepper → Option Order → Type 0
+Prepared _ shown books stepper None =
+    Shows_right books stepper shown.places × (books.orders ≡ [] → May_pass books.album stepper)
+Prepared stage shown books stepper (Some order) =
+    (next : Shown) → give order (length_for order stage) shown ≡ some next → Shows_right books stepper next.places

@@ -6,16 +6,20 @@ from Rattle.drive.crate.proofs.Waits use
     may-waits, none-same, one-more, same-may, same-slabs, same-then, unmap-waits, waits-none
 from Rattle.drive.specs.Memory use None_waits, Only, Same_slabs, Then_waits, mapped_in
 from Rattle.pool.types use Backing
-from Rattle.serve.specs use backing_of
+from Rattle.serve.specs use Sane, backing_of, held_by, job_of, text_of
 from Rattle.slabs.specs use Each_turns
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget
 mod Preparing {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌+◌
-from Rattle.begin.specs.Agrees use Agrees
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use has_job, is_kept, is_used, past_at
+from Rattle.begin.specs.Agrees use Agrees, Same_place
 from Rattle.begin.specs.Lemmas.Told use told-both, told-neutral, told-none
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use All_neutral, Told
-from Rattle.drive.crate.proofs.Between use closed-now, empties-all, lets-all, nothing-counted, nothing-said, tidy-matches
+from Rattle.drive.crate.proofs.Between use
+    closed-now, empties-all, job-below, lets-all, nothing-counted, nothing-said, tidy-matches
+from Rattle.drive.crate.proofs.Coming use goes-then
+from Rattle.drive.crate.proofs.Enough use placed-first
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
 from Rattle.drive.crate.proofs.Halted use looked-halves
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
@@ -28,16 +32,20 @@ from Rattle.drive.specs use unmaps
 from Rattle.drive.specs.Halves use Calm, Leaves_half, half_in
 from Rattle.drive.specs.Lines use Has_lines, Keeps_lines
 from Rattle.drive.specs.Matches use Counted, Matches, Only_slabs, Says, Says_agreed, Says_counted
+from Rattle.drive.specs.Pictured use
+    Goes_agreed, Goes_over, Known_there, Lengths_right, None_over, Pictured, Shows_right, Shows_then, Waits_right
 from Rattle.drive.specs.Sizes use Remembers
-from Rattle.drive.types use books-Books as Books
+from Rattle.drive.types use books-Books as Books, books-Settings as Settings, pictures-Step as Step
 from Rattle.orders.types use Order
-from Rattle.serve.types use Engine
+from Rattle.serve.types use Engine, Job
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.specs use known_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
 from native.List use length
-from std.Bool use Bool, false
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -105,6 +113,59 @@ tidy-said a b {inner} {inner'} (later, is, makes, _) (empties, begun) remembers 
             (inl begun) in
       (_, told, now))
 
+-- What was right before is right after requests have begun, and nobody is left who could begin anew.
+came-over : (stage : Stage) (a b c : Books) {before middle after : Stepper} {places : List Place} {count : ℕ}
+    → Says_agreed stage a b before.inner middle.inner → Keeps_lines a.lines b.lines before.inner.engine middle.inner.engine
+    → ((world : World) → Known_there a before world places → Agrees world stage → Shows_right b middle places)
+    → Goes_over b c middle after 0 count → count ≡ after.inner.engine.memory.count → Goes_agreed stage places a c before after
+came-over stage a b c {after = after} {places = places} says lines shows goes count world known agrees =
+    let (matches, has, _) = known in
+    let (world', _, matches') = says.2 world matches agrees in
+    let (right, over) = goes world' places (matches', lines has, shows world known agrees) in
+    (right, λ _. subst (None_over after) count (over (λ _ _ never. absurd (omega only never))))
+
+-- While no order waits, `stage` has the length of each slot.
+lengths-at : (stage : Stage) (a b : Books) {inner inner' : Loop} {world : World} → Says_agreed stage a b inner inner' → b.orders ≡ []
+    → ((slot : ℕ) (job : Job) → job_of slot inner'.engine ≡ Some job
+      → (slot < inner'.engine.memory.count) × (held_by slot inner'.engine ≤ length (text_of slot inner'.engine)))
+    → Matches a.pasts inner world → Agrees world stage → Lengths_right b.pasts inner'.engine stage
+lengths-at stage a b {inner' = inner'} {world = world} (first, is, one) none long matches agrees slot job runs =
+    let (middle, told, now) = one world matches agrees in
+    let same : middle ≡ world = told-none told (no-more a.orders first (sym is ∙ none)) in
+    let (below, inside) = long slot job runs in
+    let used : is_used slot inner'.engine ≡ true = ap (λ job. has_job job || is_kept slot inner'.engine) runs in
+    let placed = (((now.fits.slots slot below).used used).place job runs).0 in
+    placed-first {𝓁} (past_at slot b.pasts) (held_by slot inner'.engine) job.prompt (text_of slot inner'.engine) (middle.places slot)
+      (known_of stage slot) placed
+      (subst (λ (world : World). Same_place (world.places slot) (known_of stage slot)) (sym same)
+        (agrees.slots slot (omega only (below, now.fits.size.1))).place) inside
+
+-- What `pictures` gives while no order waits.
+looks-for : (stage : Stage) (shown : Shown) (old before new : Books) {first stepper : Stepper} {engine : Engine} {step : Step}
+    → engine ≡ stepper.inner.engine → before.orders ≡ [] → Sane engine.memory engine.texts engine.jobs
+    → Says_agreed stage old before first.inner stepper.inner
+    → (Pictured before.album before.pasts engine [] [] shown.places → Lengths_right before.pasts engine stage
+      → Shows_then new.album new.pasts engine stage shown step)
+    → ((stepper : Stepper) → stepper.inner.engine ≡ engine → Waits_right before.album before.pasts stepper
+      → Waits_right new.album new.pasts stepper)
+    → {world : World} → Matches old.pasts first.inner world → Agrees world stage → Shows_right before stepper shown.places
+    → Shows_then new.album new.pasts stepper.inner.engine stage shown step × Waits_right new.album new.pasts stepper
+looks-for stage shown old before new {first} {stepper} {engine} {step} same none sane says shows waits matches agrees (right, waiting) =
+    ( subst (λ engine. Shows_then new.album new.pasts engine stage shown step) same
+        (shows (subst (λ engine. Pictured before.album before.pasts engine [] [] shown.places) (sym same)
+            (subst (λ orders. Pictured before.album before.pasts stepper.inner.engine [] orders shown.places) none right))
+          (subst (λ engine. Lengths_right before.pasts engine stage) (sym same)
+            (lengths-at stage old before {inner = first.inner} {inner' = stepper.inner} says none long matches agrees)))
+    , waits stepper (sym same) waiting )
+  where
+    long : (slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job
+        → (slot < stepper.inner.engine.memory.count)
+          × (held_by slot stepper.inner.engine ≤ length (text_of slot stepper.inner.engine))
+    long slot job runs = subst (λ (engine : Engine). (slot < engine.memory.count) × (held_by slot engine ≤ length (text_of slot engine))) same
+        (let below : slot < engine.memory.count =
+            omega only (job-below engine.jobs slot (ap (job_of slot) same ∙ runs), sane.size.1) in
+          (below, sane.known slot below))
+
 -- ## `prepare`
 
 pub books-impl-Books-prepare-loop-self-init : goal.books-impl-Books-prepare-loop-self-init-goal
@@ -112,29 +173,33 @@ books-impl-Books-prepare-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
-      nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl)
+      nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, λ _ right. right)
 
 pub books-impl-Books-prepare-loop-self-preserved : goal.books-impl-Books-prepare-loop-self-preserved-goal
 books-impl-Books-prepare-loop-self-preserved it =
     let whole = it.ranges-returned-self.self-invariant in
-    let (_, _, _, settings, says, slabs, lines, limit, halves) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs, lines, limit, halves, shows) = it.loop-self.invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.end_one.ensures.size, it.end_one.ensures.knows,
       it.end_one.ensures.same ∙ settings,
       counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says,
       same-then it.args.self.old it.loop-self.self it.borrow-end_one.new slabs it.end_one.ensures.slabs,
-      λ has. it.end_one.ensures.lines (lines has), it.end_one.ensures.paced ∙ limit, leaves-both halves it.end_one.ensures.halves)
+      λ has. it.end_one.ensures.lines (lines has), it.end_one.ensures.paced ∙ limit, leaves-both halves it.end_one.ensures.halves,
+      λ places right. it.end_one.ensures.shows places (shows places right))
 
 pub books-impl-Books-prepare-loop-self-2-init : goal.books-impl-Books-prepare-loop-self-2-init-goal
 books-impl-Books-prepare-loop-self-2-init it =
     let whole = it.ranges-returned-self-3.self-invariant in
     let stage = it.args.stage.now in
     let old = it.args.self.old in
-    let (_, _, _, settings, says, slabs, lines, limit, halves) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs, lines, limit, halves, shows) = it.loop-self.invariant in
     let one = agreed-first stage old it.loop-self.self says in
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
           (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties
             it.tidy.ensures.remembers) in
     let three = agreed-then stage old it.borrow-tidy.new it.borrow-go_on-2.new two it.go_on.ensures.says in
+    let tidy_lines : Keeps_lines old.lines it.borrow-tidy.new.lines it.args.stepper.old.inner.engine it.borrow-tidy-2.new.inner.engine = λ has.
+          lines-same it.loop-self.self.lines it.borrow-tidy.new.lines {before = it.loop-self.stepper.inner.engine}
+            {after = it.borrow-tidy-2.new.inner.engine} it.tidy.ensures.lines (lets-no-more it.tidy.ensures.empties.0.lets_go) (lines has) in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some, it.admit.ensures.size,
       it.admit.ensures.knows, it.admit.ensures.same ∙ it.go_on.ensures.same ∙ it.tidy.ensures.same ∙ settings,
       agreed-then stage old it.borrow-go_on-2.new it.borrow-admit-2.new three it.admit.ensures.says,
@@ -143,15 +208,18 @@ books-impl-Books-prepare-loop-self-2-init it =
           (same-then old it.borrow-tidy.new it.borrow-go_on-2.new
             (same-then old it.loop-self.self it.borrow-tidy.new slabs it.tidy.ensures.slabs) it.go_on.ensures.slabs)
           it.admit.ensures.slabs),
-      λ has. it.admit.ensures.lines (it.go_on.ensures.lines
-        (lines-same it.loop-self.self.lines it.borrow-tidy.new.lines {before = it.loop-self.stepper.inner.engine}
-          {after = it.borrow-tidy-2.new.inner.engine} it.tidy.ensures.lines (lets-no-more it.tidy.ensures.empties.0.lets_go) (lines has))),
+      λ has. it.admit.ensures.lines (it.go_on.ensures.lines (tidy_lines has)),
       it.admit.ensures.paced ∙ it.go_on.ensures.paced ∙ it.tidy.ensures.paced ∙ limit,
-      leaves-both (leaves-both (leaves-both halves it.tidy.ensures.halves) it.go_on.ensures.halves) it.admit.ensures.halves)
+      leaves-both (leaves-both (leaves-both halves it.tidy.ensures.halves) it.go_on.ensures.halves) it.admit.ensures.halves,
+      came-over stage old it.borrow-tidy.new it.borrow-admit-2.new two tidy_lines
+        (λ _ known _. it.tidy.ensures.shows it.args.shown.now.places (shows it.args.shown.now.places known.2))
+        (goes-then it.borrow-tidy.new it.borrow-go_on-2.new it.borrow-admit-2.new it.go_on.ensures.says it.go_on.ensures.lines
+          it.go_on.ensures.shows (it.admit.ensures.shows it.borrow-go_on.new.inner.engine.memory.count))
+        (it.go_on.ensures.size ∙ sym (it.admit.ensures.size ∙ ap (λ (settings : Settings). settings.slots) it.admit.ensures.same)))
 
 pub books-impl-Books-prepare-returns-in-Nothing-clause-says : goal.books-impl-Books-prepare-returns-in-Nothing-clause-says-goal
 books-impl-Books-prepare-returns-in-Nothing-clause-says it =
-    let (_, _, _, _, _, _, says, _, _, _, _) = it.loop-self-2.invariant in
+    let (_, _, _, _, _, _, says, _, _, _, _, _) = it.loop-self-2.invariant in
     let old = it.args.self.old in
     let same : Says it.loop-self-2.self it.borrow-pictures.new it.loop-self-2.stepper.inner it.loop-self-2.stepper.inner =
       nothing-said it.loop-self-2.self it.borrow-pictures.new
@@ -162,13 +230,13 @@ books-impl-Books-prepare-returns-in-Nothing-clause-says it =
 
 pub books-impl-Books-prepare-returns-in-Nothing-clause-lines : goal.books-impl-Books-prepare-returns-in-Nothing-clause-lines-goal
 books-impl-Books-prepare-returns-in-Nothing-clause-lines it has =
-    let (_, _, _, _, _, _, _, _, lines, _, _) = it.loop-self-2.invariant in
+    let (_, _, _, _, _, _, _, _, lines, _, _, _) = it.loop-self-2.invariant in
     it.shrink.ensures.lines
       (subst (λ (books : Books). Has_lines books.lines it.loop-self-2.stepper.inner.engine) (sym it.pictures.ensures.same) (lines has))
 
 pub books-impl-Books-prepare-loop-self-2-preserved : goal.books-impl-Books-prepare-loop-self-2-preserved-goal
 books-impl-Books-prepare-loop-self-2-preserved it =
-    let (_, _, _, size, knows, settings, says, slabs, lines, limit, halves) = it.loop-self-2.invariant in
+    let (_, _, _, size, knows, settings, says, slabs, lines, limit, halves, shows) = it.loop-self-2.invariant in
     let looked = it.pictures.ensures.same in
     let none : it.borrow-pictures.new.orders ≡ [] =
       ap (λ (books : Books). books.orders) looked ∙ grind (it.len.ensures.value, it.loop-self-2-test.is) in
@@ -189,6 +257,10 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     let end_half = leaves-both halves (leaves-both (looked-halves before it.borrow-pictures.new {stepper = it.loop-self-2.stepper}
           (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.pasts) looked)) it.end_in.ensures.halves) in
     let ends = agreed-again stage old it.borrow-pictures.new ended shown none it.end_in.ensures.says in
+    let places = it.args.shown.now.places in
+    let end_shows : (world : World) → Known_there old it.args.stepper.old world places → Agrees world stage
+          → Shows_right ended it.borrow-end_in-in-Refuse.new places = λ world known agrees.
+      it.end_in.ensures.shows places (seen world known agrees) in
     let now : Now it.if-len-eq0.self it.if-len-eq0.stepper = elim it.if-len-eq0.branch [
       | inl then ↦
           let gone_on = then.borrow-go_on-then-len-eq0-2.new in
@@ -206,16 +278,23 @@ books-impl-Books-prepare-loop-self-2-preserved it =
                   mapped (end_none mapped none))
               , λ has. then.admit-then-len-eq0.ensures.lines (then.go_on-then-len-eq0.ensures.lines (end_lines has))
               , then.admit-then-len-eq0.ensures.paced ∙ then.go_on-then-len-eq0.ensures.paced ∙ end_limit
-              , leaves-both (leaves-both end_half then.go_on-then-len-eq0.ensures.halves) then.admit-then-len-eq0.ensures.halves ))
+              , leaves-both (leaves-both end_half then.go_on-then-len-eq0.ensures.halves) then.admit-then-len-eq0.ensures.halves
+              , came-over stage old ended admitted ends end_lines end_shows
+                  (goes-then ended gone_on admitted then.go_on-then-len-eq0.ensures.says then.go_on-then-len-eq0.ensures.lines
+                    then.go_on-then-len-eq0.ensures.shows
+                    (then.admit-then-len-eq0.ensures.shows then.borrow-go_on-then-len-eq0.new.inner.engine.memory.count))
+                  (then.go_on-then-len-eq0.ensures.size
+                    ∙ sym (then.admit-then-len-eq0.ensures.size ∙ ap (λ (settings : Settings). settings.slots) then.admit-then-len-eq0.ensures.same)) ))
       | inr then ↦
           subst (λ books. Now books it.if-len-eq0.stepper) (sym then.self-is)
             (subst (Now ended) (sym then.stepper-is)
               (it.end_in.ensures.size, it.end_in.ensures.knows, kept, ends,
-                (λ mapped none. inl (end_none mapped none)), end_lines, end_limit, end_half))
+                (λ mapped none. inl (end_none mapped none)), end_lines, end_limit, end_half,
+                λ world known agrees. (end_shows world known agrees, λ none. absurd (then.if-len-eq0.is (it.len-in-Refuse.ensures.value ∙ ap length none)))))
     ] in
     let whole = it.ranges-if-len-eq0.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some,
-      now.0, now.1, now.2, now.3, now.4, now.5, now.6, now.7)
+      now.0, now.1, now.2, now.3, now.4, now.5, now.6, now.7, now.8)
   where
     old : Books
     old = it.args.self.old
@@ -233,6 +312,22 @@ books-impl-Books-prepare-loop-self-2-preserved it =
         × Keeps_lines old.lines books.lines it.args.stepper.old.inner.engine stepper.inner.engine
         × (stepper.pacer.config ≡ it.args.stepper.old.pacer.config)
         × Leaves_half old.orders books.orders (half_in old.pasts it.args.stepper.old) (half_in books.pasts stepper)
+        × Goes_agreed it.args.stage.now it.args.shown.now.places old books it.args.stepper.old stepper
+
+    seen : (world : World) → Known_there old it.args.stepper.old world it.args.shown.now.places → Agrees world stage
+        → Shows_right it.borrow-pictures.new it.loop-self-2.stepper it.args.shown.now.places
+    seen world known agrees =
+        let shown = it.args.shown.now in
+        let now = it.borrow-pictures.new in
+        let stepper = it.loop-self-2.stepper in
+        let none : before.orders ≡ [] = grind (it.len.ensures.value, it.loop-self-2-test.is) in
+        let (then, waits) = looks-for stage shown old before now {first = it.args.stepper.old} {step = it.pictures.result} it.engine.ensures.value none
+              it.engine.range-invariant.sane it.loop-self-2.invariant.6 it.pictures.ensures.shows it.pictures.ensures.waiting known.0 agrees
+              (it.loop-self-2.invariant.11 world known agrees).0 in
+        ( subst (λ orders. Pictured now.album now.pasts stepper.inner.engine [] orders shown.places)
+            (sym (ap (λ (books : Books). books.orders) it.pictures.ensures.same ∙ none))
+            (subst (Shows_then now.album now.pasts stepper.inner.engine stage shown) it.in-Refuse.is then)
+        , waits )
 
     -- Nothing waits here, or the pass would be next.
     nothing_waits : (mapped : List Bool) → None_waits old.mapping (mapped_in it.args.stepper.old.inner.engine) mapped old.orders
@@ -345,3 +440,47 @@ books-impl-Books-shrink-returns-clause-says it =
       (ap (λ (books : Books). books.pasts) it.end-self)
       (subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym it.end-stepper)
         it.loop-slabs.invariant.4)
+
+pub books-impl-Books-pictures-returns-clause-waiting : goal.books-impl-Books-pictures-returns-clause-waiting-goal
+books-impl-Books-pictures-returns-clause-waiting it stepper same right =
+    subst (λ (books : Books). Waits_right books.album books.pasts stepper) (sym it.end-self)
+      (it.next.ensures.waiting it.args.self.old.pasts stepper same right)
+
+-- No picture is lacking, so the pass can come.
+pub books-impl-Books-prepare-returns-in-Nothing-clause-shows : goal.books-impl-Books-prepare-returns-in-Nothing-clause-shows-goal
+books-impl-Books-prepare-returns-in-Nothing-clause-shows it world known agrees =
+    let old = it.args.self.old in
+    let before = it.loop-self-2.self in
+    let now = it.borrow-pictures.new in
+    let stage = it.args.stage.now in
+    let shown = it.args.shown.now in
+    let stepper = it.loop-self-2.stepper in
+    let none : before.orders ≡ [] = grind (it.len.ensures.value, it.loop-self-2-test.is) in
+    let (right, over) = it.loop-self-2.invariant.11 world known agrees in
+    let (then, waits) = looks-for stage shown old before now {first = it.args.stepper.old} {step = it.pictures.result} it.engine.ensures.value none
+          it.engine.range-invariant.sane it.loop-self-2.invariant.6 it.pictures.ensures.shows it.pictures.ensures.waiting known.0 agrees right in
+    let (pictured, fed) = subst (Shows_then now.album now.pasts stepper.inner.engine stage shown) it.in-Nothing.is then in
+    ( it.shrink.ensures.shows shown.places
+        ( subst (λ orders. Pictured now.album now.pasts stepper.inner.engine [] orders shown.places)
+            (sym (ap (λ (books : Books). books.orders) it.pictures.ensures.same ∙ none)) pictured
+        , waits )
+    , λ _. it.shrink.ensures.ready (over none, fed) )
+
+pub books-impl-Books-prepare-returns-in-Order-clause-shows : goal.books-impl-Books-prepare-returns-in-Order-clause-shows-goal
+books-impl-Books-prepare-returns-in-Order-clause-shows it world known agrees next gives =
+    let old = it.args.self.old in
+    let before = it.loop-self-2.self in
+    let now = it.borrow-pictures.new in
+    let stage = it.args.stage.now in
+    let shown = it.args.shown.now in
+    let stepper = it.loop-self-2.stepper in
+    let none : before.orders ≡ [] = grind (it.len.ensures.value, it.loop-self-2-test.is) in
+    let (right, _) = it.loop-self-2.invariant.11 world known agrees in
+    let (then, waits) = looks-for stage shown old before now {first = it.args.stepper.old} {step = it.pictures.result} it.engine.ensures.value none
+          it.engine.range-invariant.sane it.loop-self-2.invariant.6 it.pictures.ensures.shows it.pictures.ensures.waiting known.0 agrees right in
+    subst (λ (books : Books). Shows_right books it.args.stepper.new next.places) (sym it.end-self)
+      (subst (λ stepper. Shows_right now stepper next.places) (sym it.end-stepper)
+        ( subst (λ orders. Pictured now.album now.pasts stepper.inner.engine [] orders next.places)
+            (sym (ap (λ (books : Books). books.orders) it.pictures.ensures.same ∙ none))
+            (subst (Shows_then now.album now.pasts stepper.inner.engine stage shown) it.in-Order.is then next gives)
+        , waits ))

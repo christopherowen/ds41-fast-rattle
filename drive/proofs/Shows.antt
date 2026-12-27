@@ -7,6 +7,7 @@ from Prim.Native.Nat use ℕ
 from Rattle.begin.specs use forget, left_over, past_at
 from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.drive.crate.proofs.Between use closing, did-cancel, has-job
+from Rattle.drive.crate.proofs.Coming use slabs-ready
 from Rattle.drive.crate.proofs.Fitting use books-impl-Books-tidy-returns-clause-remembers
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
 from Rattle.drive.crate.proofs.Halted use alike-none, evict-alike
@@ -169,3 +170,11 @@ books-impl-Books-shrink-returns-clause-shows it places =
           (subst (λ (stepper : Stepper). Only_slabs before.inner stepper.inner) (sym it.end-stepper) it.loop-slabs.invariant.4)
           (ap (λ (stepper : Stepper). stepper.waits) it.end-stepper ∙ it.loop-slabs.invariant.9)))
       (λ slot _ _. unmaps-drops gone slot)
+
+pub books-impl-Books-shrink-returns-clause-ready : goal.books-impl-Books-shrink-returns-clause-ready-goal
+books-impl-Books-shrink-returns-clause-ready it =
+    let before = it.args.stepper.old in
+    slabs-ready {before = before} {after = it.args.stepper.new} (ap (λ (books : Books). books.album) it.end-self)
+      (subst (λ (stepper : Stepper). Only_slabs before.inner stepper.inner) (sym it.end-stepper) it.loop-slabs.invariant.4)
+      (ap (λ (stepper : Stepper). stepper.waits) it.end-stepper ∙ it.loop-slabs.invariant.9)
+      (ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) it.end-stepper ∙ it.loop-slabs.invariant.0 ∙ sym it.requires.size)

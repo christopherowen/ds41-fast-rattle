@@ -269,6 +269,7 @@ impl Pasts {
             → Obeys it.orders world × Fits self.now engine.now (after it.orders world)
                 × ((after it.orders world).places it.slot ≡ Place.Has prompt.now)
                 × Whole_slot it.slot (after it.orders world) × ((after it.orders world).ready it.slot ≡ true)
+                × (job_of it.slot engine.now ≡ None)
         }
         ensures plain { (it : _) → result ≡ Some it → No_memory it.orders }
         ensures waits { (it : _) → result ≡ Some it → All_wait it.orders }

@@ -57,15 +57,24 @@ all-go-on {stage} engine lines kind rows (at ∷ rest) asked (first, later, is, 
     subst (λ asked. prompts_go_on stage (eqb kind 2) asked (all_rows engine (picked rows (at ∷ rest))) ≡ true) (sym is)
       (grind only (here, more))
 
+taken-long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
+taken-long zero _ _ = refl
+taken-long (suc _) [] never = absurd (omega only never)
+taken-long (suc count) (_ ∷ text) few = ap suc (taken-long count text (omega only few))
+
+-- The mover goes on where the slot's next pass begins.
+pub placed-first : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) (known : Known) → Placed past held prompt text place
+    → Same_place place known → held ≤ length text → known.length ≡ cond (eqb past.again 0) held past.again
+placed-first past held _ text (Place.Has tokens) _ (none, is) same inside =
+    same ∙ ap length is ∙ taken-long held text inside ∙ sym (ap (λ again. cond (eqb again 0) held again) none)
+placed-first past held _ _ (Place.Again start _ _) _ placed same _ =
+    let some : eqb past.again 0 ≡ false = grind only (placed.0, placed.3) in
+    same.0 ∙ sym placed.0 ∙ sym (ap (λ none. cond none held past.again) some)
+
 -- A slot whose prompt has run has as many tokens as `serve` says.
 placed-long : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) (known : Known) → Placed past held prompt text place
     → Same_place place known → prompt ≤ held → held ≤ length text → known.length ≡ held
-placed-long _ held _ text (Place.Has tokens) _ (_, is) same _ inside = same ∙ ap length is ∙ long held text inside
-  where
-    long : (count : ℕ) (text : List ℕ) → count ≤ length text → length (take count text) ≡ count
-    long zero _ _ = refl
-    long (suc _) [] never = absurd (omega only never)
-    long (suc count) (_ ∷ text) few = ap suc (long count text (omega only few))
+placed-long _ held _ text (Place.Has tokens) _ (_, is) same _ inside = same ∙ ap length is ∙ taken-long held text inside
 placed-long _ _ _ _ (Place.Again _ _ _) _ placed _ whole _ = absurd (omega only (placed.5, whole))
 
 -- `goes_well` only looks at the slots.

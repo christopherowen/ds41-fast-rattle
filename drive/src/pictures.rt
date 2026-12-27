@@ -13,9 +13,10 @@ ghost {
         Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
         marks_in, names, needed, number_of, owes_new, part_as_shown, prompt_fits, put_marks, those_elsewhere, those_running, unnamed
 };
-ghost { from Rattle.drive.specs.Pictured use Lengths_right, One_of, Pictured, Shows_then };
+ghost { from Rattle.drive.specs.Pictured use Lengths_right, One_of, Pictured, Shows_then, Waits_right };
 ghost { from Rattle.begin.specs.Shown use Limited };
 ghost { from Rattle.drive.types use pictures-Step as Then };
+ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.drive.specs.Taken use Shows };
 ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.gallery.specs use Ordered };
@@ -426,6 +427,11 @@ impl Album {
         ensures shows {
             (pasts : _) → Pictured self.old pasts engine.now [] [] shown.now.places → Lengths_right pasts engine.now stage.now
             → Shows_then self.new pasts engine.now stage.now shown.now result
+        }
+        // Who waits for another request keeps all that it is owed.
+        ensures waiting {
+            (pasts : _) (stepper : Stepper) → stepper.inner.engine ≡ engine.now → Waits_right self.old pasts stepper
+            → Waits_right self.new pasts stepper
         }
         ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }

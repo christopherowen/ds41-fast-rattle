@@ -101,7 +101,7 @@ running-was engine (first ∷ rest) one there = on (still_runs engine first) ref
     ]
     on false _ there later = let (was, runs) = later there in (is-later first was, runs)
 
-running-stays : (engine : Engine) (all : List Owing) (one : Owing) → One_of one all → still_runs engine one ≡ true
+pub running-stays : (engine : Engine) (all : List Owing) (one : Owing) → One_of one all → still_runs engine one ≡ true
     → One_of one (those_running engine all)
 running-stays engine [] one there _ = absurd (none-of there)
 running-stays engine (first ∷ rest) one there runs = elim (one-or-later there) [
@@ -222,7 +222,7 @@ same-moves {old} {new} marks held owing = record {
       left = λ one _ there left. (one, subst (One_of one) owing there, left, refl, refl);
     }
 
-runs-still : (engine : Engine) (one : Owing) {slot : ℕ} {job : Job} → job_of slot engine ≡ Some job → slot < engine.memory.count
+pub runs-still : (engine : Engine) (one : Owing) {slot : ℕ} {job : Job} → job_of slot engine ≡ Some job → slot < engine.memory.count
     → one.slot ≡ slot → one.id ≡ job.id → still_runs engine one ≡ true
 runs-still engine one {slot} {job} is_job below same same_id =
     ap (◌&& is_its one.id (job_of one.slot engine)) {x = ltb one.slot engine.memory.count} {y = true} (grind only (below, same))

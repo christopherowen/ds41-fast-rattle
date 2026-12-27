@@ -7,18 +7,21 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.types use Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Albums use
-    Moves_on, Places, below-length, drop-moves, elsewhere-fewer, looked-places, moves-on, place-moves, placed-places, running-less, running-was, same-moves, set-beside, set-here, thrown-places, tidy-moves, who-runs
+    Moves_on, Places, below-length, drop-moves, elsewhere-fewer, looked-places, moves-on, place-moves, placed-places, running-less, running-stays, running-was, runs-still, same-moves, set-beside, set-here, thrown-places, tidy-moves, who-runs
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Named use headed
-from Rattle.drive.specs.Pictured use All_fed, One_of, Pictured
-from Rattle.drive.specs.Pictures use names, those_elsewhere, those_running
+from Rattle.drive.specs.Pictured use All_fed, One_of, Pictured, Waits_right
+from Rattle.drive.specs.Pictures use names, still_runs, those_elsewhere, those_running
 from Rattle.drive.types use pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Engine, Job
 from Rattle.shown.specs use rows_of
 from Rattle.shown.types use Place
 from Rattle.stage.specs use known_of
-from native.List use drop, get_elem?, length, set
+from Rattle.step.types use Stepper
+from Rattle.turn.specs use hold_of, is_free
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use not, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -283,3 +286,94 @@ pictures-impl-Album-next-returns-then-rows_of-count-clause-refuses it slot is =
     refused-one {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} {engine = it.args.engine.now} {at = it.in-Some.field-0}
       {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
       (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)
+
+-- ## Who waits
+
+waits-on : {old new : Album} {pasts : Pasts} {stepper : Stepper} (engine : Engine) → length engine.jobs ≡ engine.memory.count
+    → stepper.inner.engine ≡ engine → new.marks ≡ old.marks
+    → ((one : Owing) → One_of one old.owing → still_runs engine one ≡ true → one.waits ≡ true → One_of one new.owing)
+    → All_were old new → Waits_right old pasts stepper → Waits_right new pasts stepper
+waits-on {stepper = stepper} engine sizes same marks stays were right = record {
+  holds = λ slot job hold runs is.
+    let (waits, prompt, begun, all) = right.holds slot job hold runs is in
+    let there = ap (job_of slot) (sym same) ∙ runs in
+    (waits, prompt, begun, λ mark among.
+      let owed = all mark (subst (λ marks. One_of mark (get_or marks slot [])) marks among) in
+      record {
+        one = owed.one;
+        among = stays owed.one owed.among (runs-still engine owed.one there (below engine sizes slot job there) owed.slot owed.id)
+          (right.owing owed.one job owed.among (ap (λ slot. job_of slot stepper.inner.engine) owed.slot ∙ runs) (sym owed.id)
+            ∙ ap (λ hold. not (is_free hold)) (ap (λ slot. hold_of slot stepper.waits.holds) owed.slot ∙ is));
+        slot = owed.slot; id = owed.id; picture = owed.picture; left = owed.left; is = owed.is;
+      });
+  owing = λ one job among runs its.
+    let (was, there, slot, id, waits) = were one among in
+    sym waits ∙ right.owing was job there (ap (λ slot. job_of slot stepper.inner.engine) slot ∙ runs) (its ∙ sym id)
+      ∙ ap (λ slot. not (is_free (hold_of slot stepper.waits.holds))) slot;
+  wide = ap length marks ∙ right.wide;
+}
+
+still-waits : {old left new : Album} {pasts : Pasts} {stepper : Stepper} (engine : Engine) → length engine.jobs ≡ engine.memory.count
+    → left ≡ record old { owing = left.owing } → left.owing ≡ those_running engine old.owing → new.marks ≡ left.marks
+    → new.owing ≡ left.owing → stepper.inner.engine ≡ engine → Waits_right old pasts stepper → Waits_right new pasts stepper
+still-waits {old} {left} {new} engine sizes same is marks owing =
+    λ here. waits-on engine sizes here (marks ∙ ap (λ (album : Album). album.marks) same)
+      (λ one there runs _. subst (One_of one) (sym (owing ∙ is)) (running-stays engine old.owing one there runs))
+      (still-were {old = old} {left = left} {new = new} engine is owing)
+
+pub pictures-impl-Album-next-returns-else-first-clause-waiting : goal.pictures-impl-Album-next-returns-else-first-clause-waiting-goal
+pictures-impl-Album-next-returns-else-first-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-else-oldest-clause-waiting : goal.pictures-impl-Album-next-returns-else-oldest-clause-waiting-goal
+pictures-impl-Album-next-returns-else-oldest-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-has-clause-waiting : goal.pictures-impl-Album-next-returns-then-has-clause-waiting-goal
+pictures-impl-Album-next-returns-then-has-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting-goal
+pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-clause-waiting : goal.pictures-impl-Album-next-returns-clause-waiting-goal
+pictures-impl-Album-next-returns-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-waiting : goal.pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-waiting-goal
+pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      it.drop.ensures.rest.1 it.drop.ensures.rest.0
+
+-- Whoever gets a place now doesn't wait.
+pub pictures-impl-Album-next-returns-in-Some-clause-waiting : goal.pictures-impl-Album-next-returns-in-Some-clause-waiting-goal
+pictures-impl-Album-next-returns-in-Some-clause-waiting it _ _ here =
+    let was = it.element-value-2.value in
+    let old = it.args.self.old.owing in
+    let tidy = it.borrow-tidy.new.owing in
+    let engine = it.args.engine.now in
+    let place = it.in-Some.field-0 in
+    let found : get_elem? tidy place ≡ Some was = grind only (it.deref-2.ensures.value, it.element-value-2.is) in
+    let owing : it.args.self.new.owing ≡ set tidy place (record was { left = drop 1 was.left; }) =
+          one-less {one = it.element-value-2.value} it.touch.ensures.rest.0 it.deref_mut.ensures.before it.end-value
+              (ap (λ (album : Album). album.owing) it.end-self ∙ sym it.deref_mut.ensures.after)
+              found it.element-value-4.is it.remove.ensures.rest in
+    waits-on engine it.ranges.engine-invariant.sane.size.1 here
+      (ap (λ (album : Album). album.marks) it.end-self ∙ it.touch.ensures.rest.1 ∙ ap (λ (album : Album). album.marks) it.tidy.ensures.same)
+      (λ one there runs waits.
+        let (at, is) = running-stays engine old one there runs in
+        let kept : get_elem? tidy at ≡ Some one = ap (λ owing. get_elem? owing at) it.tidy.ensures.owing ∙ is in
+        elim (same_or_not at place) [
+          | inl same ↦
+              let doesnt = ((it.first-at.ensures.some place it.in-Some.is).1 was found).1 in
+              absurd (grind only (sym kept ∙ ap (get_elem? tidy) same ∙ found, waits, doesnt))
+          | inr apart ↦
+              (at, ap (λ owing. get_elem? owing at) owing ∙ set-beside tidy place at (record was { left = drop 1 was.left; }) apart ∙ kept)
+        ])
+      (pictures-impl-Album-next-returns-in-Some-clause-owing it)

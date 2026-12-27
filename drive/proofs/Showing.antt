@@ -25,13 +25,13 @@ from Rattle.serve.specs use Beside, held_by, job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.shown.types use Place
 from Rattle.step.types use Stepper
-from Rattle.turn.specs use hold_of
+from Rattle.turn.specs use hold_of, is_free
 from Rattle.turn.types use Hold, Waits
 from Rattle.weave.specs use is_begun
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
 from native.List use get_or, length
-from std.Bool use Bool, false, true, ◌||◌
+from std.Bool use Bool, false, not, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -144,9 +144,9 @@ ends-right {was} {now} {old} {new} {before} {after} orders later {places} album 
       holds = λ slot one hold runs is.
         goes-waits (goes slot one runs) (marks_on slot)
           (λ other its. album.owing other one (ap (λ slot. job_of slot after.inner.engine) its ∙ runs)) waits is;
-      owing = λ one job among runs its is.
+      owing = λ one job among runs its.
         let its_own = goes one.slot job runs in
-        λ none. waits.owing one job (album.owed one among) its_own.job its is (sym its_own.hold ∙ none);
+        waits.owing one job (album.owed one among) its_own.job its ∙ ap (λ hold. not (is_free hold)) (sym its_own.hold);
       wide = ap (λ marks. length marks) album.marks ∙ waits.wide ∙ sym count;
     })
 
@@ -190,6 +190,15 @@ goes-slabs (alike, begun) waits slot one is =
       job = sym same.job ∙ is; past = refl; text = same.text; held = untouched-held same;
       hold = ap (λ (waits : Waits). hold_of slot waits.holds) waits; begun = λ none. ap (is_begun slot) begun ∙ none;
     }
+
+-- What goes out after the others keeps all places.
+pub more-shows : {album : Album} {pasts : Pasts} {stepper : Stepper} (orders later : List Order) {places : List Place}
+    → ((slot : ℕ) (one : Job) → job_of slot stepper.inner.engine ≡ Some one → drops_any slot later ≡ false)
+    → Pictured album pasts stepper.inner.engine [] orders places × Waits_right album pasts stepper
+    → Pictured album pasts stepper.inner.engine [] (orders ++ later) places × Waits_right album pasts stepper
+more-shows orders later keeps right =
+    ends-right orders later (album-same refl) refl
+      (λ _ _ is. record { job = is; past = refl; text = refl; held = refl; hold = refl; begun = λ none. none; }) keeps right
 
 pub forget-drops : (slots : List ℕ) (slot : ℕ) → drops_any slot (forget slots) ≡ false
 forget-drops [] _ = refl
@@ -294,7 +303,7 @@ pub record Comes_in (was now : Album) (old new : Pasts) (before after : Stepper)
   pub needs : (mark : Mark) → One_of mark (marks_at now own)
       → (hold_of own after.waits.holds ≢ None) ⊎ (first_row new after.inner.engine own < mark_end mark) → Owed now own one.id mark
   pub covers : All_cover (marks_at now own) one.prompt (text_of own after.inner.engine)
-  pub waits : (entry : Owing) → entry.slot ≡ own → One_of entry now.owing → entry.waits ≡ true → hold_of own after.waits.holds ≢ None
+  pub waits : (entry : Owing) → entry.slot ≡ own → One_of entry now.owing → entry.waits ≡ not (is_free (hold_of own after.waits.holds))
   pub hold : hold_of own after.waits.holds ≢ None
       → ((past_at own new).waits ≡ true) × (length (text_of own after.inner.engine) ≡ one.prompt) × (is_begun own after.inner.begun ≡ false)
   pub wide : length now.marks ≡ after.inner.engine.memory.count
@@ -369,11 +378,11 @@ comes-in {was} {now} {old} {new} {before} {after} {own} {one} orders later {plac
         | inr apart ↦
             goes-waits (it.others slot job apart runs) (it.marks slot job apart runs) (theirs slot job apart runs) waits is
       ];
-      owing = λ entry job among runs its is. elim (same_or_not entry.slot own) [
-        | inl same ↦ λ none. it.waits entry same among is (sym (ap (λ slot. hold_of slot after.waits.holds) same) ∙ none)
+      owing = λ entry job among runs its. elim (same_or_not entry.slot own) [
+        | inl same ↦ it.waits entry same among ∙ ap (λ slot. not (is_free (hold_of slot after.waits.holds))) (sym same)
         | inr apart ↦
             let goes = it.others entry.slot job apart runs in
-            λ none. waits.owing entry job (it.owed entry apart among) goes.job its is (sym goes.hold ∙ none)
+            waits.owing entry job (it.owed entry apart among) goes.job its ∙ ap (λ hold. not (is_free hold)) (sym goes.hold)
       ];
       wide = it.wide;
     })
