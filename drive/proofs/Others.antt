@@ -117,7 +117,7 @@ either false = inr refl
 
 pub books-impl-Books-mapped-loop-slab-preserved : goal.books-impl-Books-mapped-loop-slab-preserved-goal
 books-impl-Books-mapped-loop-slab-preserved it =
-    let (count, follows, only, turns, limit) = it.loop-slab.invariant in
+    let (count, follows, only, turns, limit, layer) = it.loop-slab.invariant in
     let (knows, backed, size) = follows in
     let others = it.args.self.old.others in
     let before = it.loop-slab.stepper.inner.engine in
@@ -156,7 +156,7 @@ books-impl-Books-mapped-loop-slab-preserved it =
         (subst (Each_turns false it.borrow-next.new) (sym now) rest,
           ap (turned false it.borrow-next.new) now
             ∙ ap (λ slabs. turned false slabs (mapped_in before)) (sym is) ∙ end)),
-      ap (λ (pacer : Pacer). pacer.config) it.add_slab.ensures.rest.1.pacer ∙ limit)
+      ap (λ (pacer : Pacer). pacer.config) it.add_slab.ensures.rest.1.pacer ∙ limit, it.add_slab.ensures.rest.1.layer ∙ layer)
 
 -- What the mover has before its first order.
 nothing_yet : World

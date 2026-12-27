@@ -184,7 +184,7 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far, fewer, only, lose, has, limit) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer, only, lose, has, limit, layer) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
@@ -227,7 +227,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             subst (λ gone. Each_turns true gone first_has) (sym grown) front.0,
             ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) way.stepper-is ∙ taken.mapped
               ∙ ap (λ mapped. set mapped slab false) has ∙ sym front.1 ∙ ap (λ gone. turned true gone first_has) (sym grown),
-            ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is ∙ ap (λ (pacer : Pacer). pacer.config) way.take_slab.ensures.rest.1.pacer ∙ limit)
+            ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is ∙ ap (λ (pacer : Pacer). pacer.config) way.take_slab.ensures.rest.1.pacer ∙ limit,
+            ap (λ (stepper : Stepper). stepper.layer) way.stepper-is ∙ way.take_slab.ensures.rest.1.layer ∙ layer)
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -243,7 +244,7 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             subst (λ gone. Each_turns true gone first_has) (sym way.slabs-is) lose,
             ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) same ∙ has
               ∙ ap (λ gone. turned true gone first_has) (sym way.slabs-is),
-            ap (λ (stepper : Stepper). stepper.pacer.config) same ∙ limit)
+            ap (λ (stepper : Stepper). stepper.pacer.config) same ∙ limit, ap (λ (stepper : Stepper). stepper.layer) same ∙ layer)
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs

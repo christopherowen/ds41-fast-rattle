@@ -1,0 +1,138 @@
+-- The chunk that has stopped between two layers, as `stage` has to have it: the rows that go on are the same ones, from the layer
+-- where they stopped. Only a cut or a reset of its slot takes it away, or its last piece. Start at `Halves_so`.
+
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌
+from Rattle.begin.specs use past_at, widened
+from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Few use prompt_at
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sent use ends
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.types use Doing, Sent
+from Rattle.lead.specs use rows_of
+from Rattle.orders.types use Cut, Order
+from Rattle.serve.specs use Runs_on, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Rows
+from Rattle.stage.specs use each, give, is_half
+from Rattle.stage.types use Half, Stage
+from Rattle.step.types use Kind, Running, Stepper
+from Rattle.weave.specs use begun_part, is_begun, part_from
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use None, Some, cond, ⊤
+from RattleGenerated.Prelude use Option as Maybe
+from native.List use get_elem?
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## What orders leave of it
+
+abbrev pub without : (slot : ℕ) → Option Half → Option Half
+without slot half = cond (is_half half slot) none half
+
+abbrev pub without_all : List ℕ → Option Half → Option Half
+without_all [] half = half
+without_all (slot ∷ rest) half = without_all rest (without slot half)
+
+abbrev pub without_cuts : List Cut → Option Half → Option Half
+without_cuts [] half = half
+without_cuts (one ∷ rest) half = without_cuts rest (without one.slot half)
+
+abbrev pub half_by : Order → Option Half → Option Half
+half_by (Order.Shorten cuts) half = without_cuts cuts half
+half_by (Order.Reset slots) half = without_all slots half
+half_by _ half = half
+
+abbrev pub half_after : List Order → Option Half → Option Half
+half_after [] half = half
+half_after (order ∷ rest) half = half_after rest (half_by order half)
+
+-- Slots of branches have none, but that isn't said here.
+abbrev pub No_branch : Order → Type 0
+No_branch (Order.Fork _ _ _) = ⊥
+No_branch (Order.Join _ _ _) = ⊥
+No_branch _ = ⊤
+
+abbrev pub No_branches : List Order → Type 0
+No_branches [] = ⊤
+No_branches (order ∷ rest) = No_branch order × No_branches rest
+
+-- Some more orders wait then, and they leave this of it.
+abbrev pub Leaves_half : (old new : List Order) → (half half' : Option Half) → Type 0
+Leaves_half old new half half' =
+    (later : List Order) × (new ≡ old ++ later) × No_branches later × (half_after later half ≡ half')
+
+-- ## What it is
+
+-- This chunk, if it has run up to this layer.
+abbrev pub stopped_at : Pasts → Engine → Maybe Part → (layer : ℕ) → Option Half
+stopped_at _ _ None _ = none
+stopped_at _ _ (Some _) zero = none
+stopped_at pasts engine (Some part) (suc before) =
+    let row = widened (past_at part.slot pasts) (text_of part.slot engine) part in
+    some (record {
+      part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt_at engine row.slot; layer = suc before;
+    })
+
+abbrev pub half_in : Pasts → Stepper → Option Half
+half_in pasts stepper = stopped_at pasts stepper.inner.engine (part_from stepper.inner.begun stepper.inner.engine) stepper.layer
+
+-- In a turn that doesn't end it, and after one that does.
+abbrev pub half_beside : Pasts → Running → Option Half
+half_beside pasts run = stopped_at pasts (engine_in run) (part_from run.step.begun (engine_in run)) run.layer
+
+-- Before the first pass of a turn.
+abbrev pub half_first : Pasts → Running → Kind → Option Half
+half_first pasts run (Kind.End _ from_) = stopped_at pasts (engine_in run) (get_elem? (parts_in run) 0) from_
+half_first pasts run Kind.Others = half_beside pasts run
+half_first pasts run Kind.All = half_beside pasts run
+
+abbrev pub half_before : Pasts → Running → (at : ℕ) → Option Half
+half_before pasts run zero = half_first pasts run run.kind
+half_before pasts run (suc _) = half_beside pasts run
+
+-- ## At every moment
+
+-- Once all these orders have gone out, `stage` has just that.
+abbrev pub Then_half : Stage → List Order → Option Half → Type 0
+Then_half stage orders half = (last : Stage) → each give orders (some stage) ≡ some last → last.half ≡ half
+
+-- How many passes of a turn have gone out.
+abbrev pub gone_by : Sent → (at : ℕ) → ℕ
+gone_by Sent.Run at = suc at
+gone_by _ at = at
+
+abbrev pub layer_by : Sent → (from to : ℕ) → ℕ
+layer_by Sent.Run _ to = to
+layer_by _ from_ _ = from_
+
+abbrev pub Halves_so : Doing → Sent → Stage → (held : Option Order) → (orders : List Order) → Pasts → Type 0
+Halves_so (Doing.Rests stepper) _ stage held orders pasts = Then_half stage (waiting held orders) (half_in pasts stepper)
+Halves_so (Doing.Layers stepper piece) sent stage held orders pasts =
+    Then_half stage (waiting held orders)
+      (stopped_at pasts stepper.inner.engine (part_from stepper.inner.begun stepper.inner.engine)
+        (layer_by sent piece.from stepper.layer))
+Halves_so (Doing.Turn run flight _) sent stage held orders pasts =
+    Then_half stage (waiting held orders) (half_before pasts run (gone_by sent flight.at))
+Halves_so (Doing.Tries run _ _) _ stage held orders pasts = Then_half stage (waiting held orders) (half_beside pasts run)
+Halves_so (Doing.Asks run _ _ _ _) _ stage held orders pasts = Then_half stage (waiting held orders) (half_beside pasts run)
+
+-- ## What stays the same
+
+abbrev pub without_parts : List Rows → Option Half → Option Half
+without_parts [] half = half
+without_parts (part ∷ rest) half = without_parts rest (without part.slot half)
+
+-- Nothing about the chunk's slot has changed.
+abbrev pub Chunk_same : (old new : Pasts) → Maybe Begun → (before after : Engine) → Type 0
+Chunk_same old new begun before after =
+    (slot : ℕ) (job : Job) → is_begun slot begun ≡ true → job_of slot before ≡ Some job
+    → (past_at slot new ≡ past_at slot old) × Runs_on slot before after
+
+-- Whoever runs goes on in the same place, and so does the chunk.
+abbrev pub Goes_on_alike : (before after : Stepper) → Type 0
+Goes_on_alike before after =
+    (begun_part after.inner ≡ begun_part before.inner) × (after.layer ≡ before.layer)
+      × ((slot : ℕ) (job : Job) → job_of slot before.inner.engine ≡ Some job → Runs_on slot before.inner.engine after.inner.engine)

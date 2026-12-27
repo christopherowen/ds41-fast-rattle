@@ -1,0 +1,233 @@
+-- What `stage` keeps of a chunk that has stopped, order by order. Start at `half-by` and `then-more`.
+
+from RattleGenerated.Prelude use ThisTarget, leb
+mod Halves ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.begin.specs.Lemmas.Lists use both
+from Rattle.begin.specs.Lemmas.Runs use first-step, if-given, if-some, nothing-more
+from Rattle.drive.specs.Halves use
+    Leaves_half, No_branch, No_branches, Then_half, half_after, half_by, without, without_all, without_cuts
+from Rattle.orders.types use Cut, Order
+from Rattle.stage.specs use
+    ahead, all_below, cut, each, forget, give, has_all, has_point, in_fork, is_half, is_shared, is_whole, known_of, map_one, may_choose, may_cut, may_draft, may_follow, point_of, put, ran_of, replay, reset, restore_point, unmap_one, used
+from Rattle.stage.types use Half, Known, Point, Stage
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## No chunk
+
+pub without-none : (slot : ℕ) → without slot none ≡ none
+without-none _ = refl
+
+pub cuts-none : (cuts : List Cut) → without_cuts cuts none ≡ none
+cuts-none [] = refl
+cuts-none (_ ∷ rest) = cuts-none rest
+
+pub all-none : (slots : List ℕ) → without_all slots none ≡ none
+all-none [] = refl
+all-none (_ ∷ rest) = all-none rest
+
+pub by-none : (order : Order) → half_by order none ≡ none
+by-none (Order.Shorten cuts) = cuts-none cuts
+by-none (Order.Reset slots) = all-none slots
+by-none (Order.Load _ _ _ _ _ _) = refl
+by-none (Order.Map _) = refl
+by-none (Order.Unmap _) = refl
+by-none Order.Warm = refl
+by-none (Order.Run _ _ _) = refl
+by-none (Order.RunScored _ _ _) = refl
+by-none (Order.Draft _ _) = refl
+by-none (Order.Fork _ _ _) = refl
+by-none (Order.Join _ _ _) = refl
+by-none (Order.Keep _ _ _) = refl
+by-none (Order.Restore _ _ _) = refl
+by-none (Order.Forget _) = refl
+by-none (Order.Replay _ _ _) = refl
+by-none (Order.Choose _) = refl
+by-none (Order.Ahead _ _ _) = refl
+by-none Order.Stop = refl
+by-none Order.Experts = refl
+by-none (Order.Follow _ _ _) = refl
+by-none (Order.Look _ _ _ _) = refl
+by-none (Order.Place _ _ _) = refl
+by-none (Order.Discard _) = refl
+by-none (Order.Mask _ _) = refl
+by-none (Order.Row _) = refl
+
+pub after-none : (orders : List Order) → half_after orders none ≡ none
+after-none [] = refl
+after-none (order ∷ rest) = ap (half_after rest) (by-none order) ∙ after-none rest
+
+-- ## Each order
+
+not-it : {slot : ℕ} (stage : Stage) → is_whole stage slot ≡ true → is_half stage.half slot ≡ false
+not-it {slot} stage whole =
+    let free : Bool = not (is_half stage.half slot) && not (in_fork stage.forked slot) in
+    let (_, more) = both {a = ltb slot (length stage.slots)} {b = not (known_of stage slot).unsure && free} whole in
+    let (_, more) = both {a = not (known_of stage slot).unsure} {b = free} more in
+    let (isnt, _) = both {a = not (is_half stage.half slot)} {b = not (in_fork stage.forked slot)} more in
+    grind only isnt
+
+pub without-other : (slot : ℕ) (half : Option Half) → is_half half slot ≡ false → without slot half ≡ half
+without-other _ half isnt = ap (λ test. cond test none half) isnt
+
+pub one-stage : {one other : Stage} → some one ≡ some other → one ≡ other
+one-stage is = grind only is
+
+abbrev Same_half : Stage → Option Stage → Type 0
+Same_half stage given = (next : Stage) → given ≡ some next → next.half ≡ stage.half
+
+if-half : (test : Bool) {stage one : Stage} → one.half ≡ stage.half → Same_half stage (cond test (some one) none)
+if-half test {stage} {one} same next is = ap (λ (stage : Stage). stage.half) (sym (if-some test is).1) ∙ same
+
+each-half : {A : Type 0} (step : A → Stage → Option Stage) → ((one : A) (stage : Stage) → Same_half stage (step one stage))
+    → (all : List A) (stage : Stage) → Same_half stage (each step all (some stage))
+each-half _ _ [] _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+each-half step same (one ∷ rest) stage last is =
+    let (next, first, later) = first-step step one rest stage last is in
+    each-half step same rest next last later ∙ same one stage next first
+
+cuts-half : (cuts : List Cut) (stage : Stage) {last : Stage} → each cut cuts (some stage) ≡ some last
+    → last.half ≡ without_cuts cuts stage.half
+cuts-half [] _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+cuts-half (one ∷ rest) stage {last} is =
+    let (next, first, later) = first-step cut one rest stage last is in
+    let made = (if-some ((ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)) && may_cut one (known_of stage one.slot))
+          first).1 in
+    cuts-half rest next later ∙ ap (without_cuts rest) (ap (λ (stage : Stage). stage.half) (sym made))
+
+resets-half : (slots : List ℕ) (stage : Stage) {last : Stage} → each reset slots (some stage) ≡ some last
+    → last.half ≡ without_all slots stage.half
+resets-half [] _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+resets-half (slot ∷ rest) stage {last} is =
+    let (next, first, later) = first-step reset slot rest stage last is in
+    let made = (if-some (ltb slot (length stage.slots) && not (in_fork stage.forked slot)) first).1 in
+    resets-half rest next later ∙ ap (without_all rest) (ap (λ (stage : Stage). stage.half) (sym made))
+
+put-half : {slot : ℕ} {known : Known} {stage : Stage} (test : Bool) → (test ≡ true → is_whole stage slot ≡ true)
+    → Same_half stage (cond test (some (put slot known stage)) none)
+put-half {slot} {stage = stage} test whole next is =
+    let (so, made) = if-some test is in
+    ap (λ (stage : Stage). stage.half) (sym made) ∙ without-other slot stage.half (not-it {slot = slot} stage (whole so))
+
+restores-half : (slot long : ℕ) (stage : Stage) (point : Option Point) → Same_half stage (restore_point slot long stage point)
+restores-half _ _ _ none = λ _ never. absurd (grind only never)
+restores-half slot long stage (some point) =
+    put-half {slot = slot} {stage = stage} (is_whole stage slot && eqb long point.length)
+      (λ is. (both {a = is_whole stage slot} {b = eqb long point.length} is).0)
+
+replays-half : (slot from_ kept : ℕ) (stage : Stage) → Same_half stage (replay slot from_ kept stage)
+replays-half slot from_ kept stage =
+    let empty : Bool = eqb (known_of stage slot).length 0 in
+    let right : Bool = ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept))) in
+    put-half {slot = slot} {stage = stage} ((is_whole stage slot && empty) && right)
+      (λ is. (both {a = is_whole stage slot} {b = empty} (both {a = is_whole stage slot && empty} {b = right} is).0).0)
+
+aheads-half : (slot from_ count : ℕ) (stage : Stage) → Same_half stage (ahead slot from_ count stage)
+aheads-half slot from_ count stage next is =
+    let known : Known = known_of stage slot in
+    let ran : ℕ = ran_of known.length from_ count in
+    let (so, given) = if-given (is_whole stage slot && leb (from_ + count) 1048576) is in
+    let (whole, _) = both {a = is_whole stage slot} {b = leb (from_ + count) 1048576} so in
+    on (eqb (from_ + ran) known.length && ltb 0 ran) (put-half {slot = slot} {stage = stage} (eqb known.last 0) (λ _. whole)) given
+  where
+    on : (test : Bool) {told : Option Stage} → Same_half stage told → cond test told (some stage) ≡ some next → next.half ≡ stage.half
+    on true same given = same next given
+    on false _ given = ap (λ (stage : Stage). stage.half) (sym (one-stage given))
+
+-- An order that `stage` takes leaves just that.
+pub gives-half : (order : Order) (stage : Stage) {next : Stage} → No_branch order → give order stage ≡ some next
+    → next.half ≡ half_by order stage.half
+gives-half (Order.Load _ _ _ _ _ _) _ _ never = absurd (grind only never)
+gives-half (Order.Map slabs) stage {next} _ is =
+    each-half map_one (λ slab stage. if-half (ltb slab (length stage.mapped) && not (get_or stage.mapped slab false)) {stage = stage} refl) slabs stage
+      next is
+gives-half (Order.Unmap slabs) stage {next} _ is =
+    each-half unmap_one (λ slab stage. if-half (ltb slab (length stage.mapped) && get_or stage.mapped slab false) {stage = stage} refl) slabs stage
+      next is
+gives-half Order.Warm _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half (Order.Run _ _ _) _ _ never = absurd (grind only never)
+gives-half (Order.RunScored _ _ _) _ _ never = absurd (grind only never)
+gives-half (Order.Draft _ slots) stage {next} _ is = if-half (may_draft (used stage) slots) {stage = stage} refl next is
+gives-half (Order.Shorten cuts) stage _ is = cuts-half cuts (used stage) is
+gives-half (Order.Fork _ _ _) _ never _ = absurd never
+gives-half (Order.Join _ _ _) _ never _ = absurd never
+gives-half (Order.Keep slot long number) stage {next} _ is =
+    if-half ((is_whole (used stage) slot && (has_all (known_of stage slot) && (ltb 0 long && eqb long (known_of stage slot).length)))
+        && not (has_point number stage.points)) {stage = stage} refl next is
+gives-half (Order.Restore slot long number) stage {next} _ is =
+    restores-half slot long (used stage) (point_of number stage.points) next is
+gives-half (Order.Forget numbers) stage {next} _ is =
+    each-half forget (λ number stage. if-half (has_point number stage.points) {stage = stage} refl) numbers (used stage) next is
+gives-half (Order.Reset slots) stage _ is = resets-half slots (used stage) is
+gives-half (Order.Replay slot from_ kept) stage {next} _ is = replays-half slot from_ kept (used stage) next is
+gives-half (Order.Choose slots) stage {next} _ is =
+    if-half (may_choose stage slots && all_below (length slots) stage.masked) {stage = stage} refl next is
+gives-half (Order.Ahead slot from_ tokens) stage {next} _ is = aheads-half slot from_ (length tokens) (used stage) next is
+gives-half Order.Stop _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half Order.Experts stage {next} _ is = if-half (ltb 0 stage.routed) {stage = stage} refl next is
+gives-half (Order.Follow before _ wanted) stage {next} _ is = if-half (may_follow stage before wanted) {stage = stage} refl next is
+gives-half (Order.Look _ _ _ _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half (Order.Place slot _ _) stage {next} _ is = if-half (is_whole stage slot) {stage = stage} refl next is
+gives-half (Order.Discard _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half (Order.Mask _ _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half (Order.Row _) _ _ never = absurd (grind only never)
+
+pub all-half : (orders : List Order) (stage : Stage) {last : Stage} → No_branches orders → each give orders (some stage) ≡ some last
+    → last.half ≡ half_after orders stage.half
+all-half [] _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+all-half (order ∷ rest) stage {last} (first, more) is =
+    let (next, given, later) = first-step give order rest stage last is in
+    all-half rest next more later ∙ ap (half_after rest) (gives-half order stage first given)
+
+-- ## More orders
+
+each-both : (first more : List Order) (given : Option Stage) → each give (first ++ more) given ≡ each give more (each give first given)
+each-both first more none = nothing-more give (first ++ more) ∙ sym (nothing-more give more)
+    ∙ ap (each give more) (sym (nothing-more give first))
+each-both [] _ (some _) = refl
+each-both (order ∷ rest) more (some stage) = each-both rest more (give order stage)
+
+pub then-more : {stage : Stage} {old new : List Order} {half half' : Option Half} → Leaves_half old new half half'
+    → Then_half stage old half → Then_half stage new half'
+then-more {stage} {old} {new} {half} {half'} (later, are, plain, leaves) has last is =
+    on (each give old (some stage)) refl (sym (each-both old later (some stage)) ∙ ap (λ orders. each give orders (some stage)) (sym are) ∙ is)
+  where
+    on : (given : Option Stage) → each give old (some stage) ≡ given → each give later given ≡ some last → last.half ≡ half'
+    on none _ never = absurd (grind only (sym (nothing-more give later) ∙ never))
+    on (some middle) given more = all-half later middle plain more ∙ ap (half_after later) (has middle given) ∙ leaves
+
+-- The first one goes out.
+pub then-given : {stage next : Stage} (order : Order) {orders : List Order} {half : Option Half} → give order stage ≡ some next
+    → Then_half stage (order ∷ orders) half → Then_half next orders half
+then-given order {orders} given has last is = has last (ap (each give orders) given ∙ is)
+
+pub nothing-waits : {stage : Stage} {half : Option Half} → Then_half stage [] half → stage.half ≡ half
+nothing-waits {stage} has = has stage refl
+
+pub then-now : {stage : Stage} {half : Option Half} → stage.half ≡ half → Then_half stage [] half
+then-now is _ given = ap (λ (stage : Stage). stage.half) (sym (one-stage given)) ∙ is
+
+-- ## Several steps
+
+pub leaves-same : {orders new : List Order} {half half' : Option Half} → new ≡ orders → half ≡ half' → Leaves_half orders new half half'
+leaves-same {orders} same is = ([], same ∙ sym (append-nil orders), tt, is)
+
+pub after-both : (first more : List Order) (half : Option Half) → half_after (first ++ more) half ≡ half_after more (half_after first half)
+after-both [] _ _ = refl
+after-both (order ∷ rest) more half = after-both rest more (half_by order half)
+
+pub plain-both : (first more : List Order) → No_branches first → No_branches more → No_branches (first ++ more)
+plain-both [] _ _ more = more
+plain-both (_ ∷ rest) more (one, others) then = (one, plain-both rest more others then)
+
+pub leaves-both : {one two three : List Order} {a b c : Option Half} → Leaves_half one two a b → Leaves_half two three b c
+    → Leaves_half one three a c
+leaves-both {one} {a = a} (first, are, plain, leaves) (more, are', plain', leaves') =
+    (first ++ more, are' ∙ ap (◌++ more) are ∙ append_assoc one first more, plain-both first more plain plain',
+      after-both first more a ∙ ap (half_after more) leaves ∙ leaves')

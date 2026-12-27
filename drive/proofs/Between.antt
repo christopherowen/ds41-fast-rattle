@@ -230,7 +230,7 @@ part-held {part} inner slot is same =
     (from_ ∙ ap (λ slot. held_by slot inner.engine) same,
       subst (λ slot. held_by slot inner.engine < length (text_of slot inner.engine)) same inside)
 
-only-one : {slot other : ℕ} (begun : Option Begun) → is_begun slot begun ≡ true → other ≢ slot → is_begun other begun ≡ false
+pub only-one : {slot other : ℕ} (begun : Option Begun) → is_begun slot begun ≡ true → other ≢ slot → is_begun other begun ≡ false
 only-one None never _ = absurd (grind only never)
 only-one (Some one) is differs = grind only (is, differs)
 

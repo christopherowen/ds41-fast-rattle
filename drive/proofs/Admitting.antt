@@ -22,6 +22,8 @@ from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
+from Rattle.drive.crate.proofs.Halted use begins-halves
+from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.crate.proofs.Known use begun, known-begun
 from Rattle.drive.crate.proofs.Layers use chunk-job
 from Rattle.drive.crate.proofs.Lined use line-begins
@@ -37,11 +39,12 @@ from Rattle.forms.specs use Limits, all_masks, session_of
 from Rattle.masks.types use session-Session as Session
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order, Sampling
-from Rattle.serve.specs use Submitted, backing_of, job_of
+from Rattle.serve.specs use Runs_on, Submitted, backing_of, job_of
 from Rattle.serve.types use Job
 from Rattle.share.types use Tables
 from Rattle.stage.specs use all_below
 from Rattle.step.types use Stepper
+from Rattle.weave.specs use begun_part
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length
@@ -57,7 +60,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -75,6 +78,11 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         | inr way ↦ ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is
             ∙ ap (λ (pacer : Pacer). pacer.config) it.submit_text-got.ensures.rest.pacer
       ] in
+    let layer : it.match-hold.stepper.layer ≡ it.loop-self.stepper.layer = elim it.match-hold.branch [
+        | inl way ↦ ap (λ (stepper : Stepper). stepper.layer) way.stepper-is
+            ∙ way.wait-waits.ensures.same.1.layer ∙ it.submit_text-got.ensures.rest.layer
+        | inr way ↦ ap (λ (stepper : Stepper). stepper.layer) way.stepper-is ∙ it.submit_text-got.ensures.rest.layer
+      ] in
     let now = both {𝓁} {settings = it.args.self.old.settings} {others = it.borrow-begins.new} {engine = after} refl refl (ap (λ inner. inner.engine) same)
       (knows, backed, of_size) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
@@ -89,7 +97,19 @@ books-impl-Books-admit-loop-self-preserved-2 it =
           ap (λ (inner : Loop). mapped_in inner.engine) same
             ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing),
       λ has. subst (λ (inner : Loop). Has_lines it.borrow-push-2.new inner.engine) (sym same) (gets_line (lines has)),
-      lines_below numbers waiting_numbers, waiting_below waiting_numbers, now_limit ∙ limit)
+      lines_below numbers waiting_numbers, waiting_below waiting_numbers, now_limit ∙ limit,
+      leaves-both halves (begins-halves was_books now_books {before = it.loop-self.stepper} {after = it.match-hold.stepper} {slot = got.slot}
+        {way = way_at ways got.choice} {salt = one.request.salt} {job = job}
+        it.append-2.ensures.elements
+        (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) one.request.salt job
+              it.begins-begun.result.orders) (it.engine-4.ensures.value ∙ sym (ap (λ (inner : Loop). inner.engine) same))
+          (it.begins-begun.ensures.begins job (ap (job_of got.slot) it.engine-4.ensures.value
+            ∙ it.submit_text-got.ensures.there got it.in-Some-submit_text.is)).0)
+        (ap begun_part same ∙ it.submit_text-got.ensures.begun.1) layer
+        (ap (λ (inner : Loop). inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size)
+        (λ other one _ has. (λ here. absurd (not-none (sym has ∙ ap (λ slot. job_of slot before) here ∙ submitted.was_free)),
+          subst (λ (inner : Loop). Runs_on other before inner.engine) (sym same)
+            (it.submit_text-got.ensures.running other one has)))))
   where
     old : Books
     old = it.args.self.old
@@ -237,7 +257,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =

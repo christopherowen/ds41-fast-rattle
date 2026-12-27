@@ -63,7 +63,7 @@ gets-told (order ∷ before) orders {old = old} {new = new} start slot salt _ al
     subst (λ orders. Told orders old new) (sym all)
       (Told.gets start slot salt (subst (λ orders. Told orders (admitted start slot salt old) new) all told))
 
-not-new : (way : Option Way) (slot other : ℕ) → other ≢ slot → is_slot (new_slot way slot) other ≡ false
+pub not-new : (way : Option Way) (slot other : ℕ) → other ≢ slot → is_slot (new_slot way slot) other ≡ false
 not-new way slot other differs = on (adopts way)
   where
     on : (test : Bool) → is_slot (cond test None (Some slot)) other ≡ false

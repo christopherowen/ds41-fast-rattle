@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.specs.Few use writing
+from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, half_in
 from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
@@ -77,7 +78,9 @@ books-impl-Books-prepare = record {
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
-      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+      × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
+        (half_in now.self.old.pasts now.stepper.old);
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
@@ -86,7 +89,9 @@ books-impl-Books-prepare = record {
       × Then_waits now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
-      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+      × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
+        (half_in now.self.old.pasts now.stepper.old);
   loop-self-2-measure = λ now. now.tries;
 }
 
@@ -100,7 +105,9 @@ books-impl-Books-go_on = record {
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
-      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+      × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
+        (half_in now.self.old.pasts now.stepper.old);
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -113,7 +120,8 @@ books-impl-Books-mapped = record {
       → Each_turns false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
         × (turned false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
           ≡ turned false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)))
-    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+    × (now.stepper.old.layer ≡ now.args.stepper.old.layer);
 }
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
@@ -126,7 +134,8 @@ books-impl-Books-shrink = record {
     × Only_slabs now.args.stepper.old.inner now.stepper.old.inner
     × Each_turns true now.slabs (mapped_in now.args.stepper.old.inner.engine)
     × (mapped_in now.stepper.old.inner.engine ≡ turned true now.slabs (mapped_in now.args.stepper.old.inner.engine))
-    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+    × (now.stepper.old.layer ≡ now.args.stepper.old.layer);
   loop-slabs-measure = λ now. length now.left;
 }
 
@@ -150,19 +159,22 @@ books-impl-Books-tidy = record {
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
-    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+    × Goes_on_alike now.args.stepper.old now.stepper.old;
   loop-slot-2 = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
-    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+    × Goes_on_alike now.args.stepper.old now.stepper.old;
   loop-one = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
-    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+    × Goes_on_alike now.args.stepper.old now.stepper.old;
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
@@ -199,7 +211,9 @@ books-impl-Books-admit = record {
         (mapped_in now.stepper.old.inner.engine)
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
       × Lines_below now.self.old.next_id now.self.old.lines × Waiting_below now.self.old.next_id now.self.old.waiting
-      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
+      × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
+        (half_in now.self.old.pasts now.stepper.old);
   loop-self-measure = λ now. length now.self.waiting;
 }
 

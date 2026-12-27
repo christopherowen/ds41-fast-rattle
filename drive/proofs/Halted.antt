@@ -1,0 +1,369 @@
+-- What a pass leaves of a chunk that has stopped, and when a chunk is still the same one. Start at `run-past`, `run-stops` and
+-- `half-same`.
+
+from RattleGenerated.Prelude use ThisTarget, leb
+mod Halted ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.begin.specs use Begins, first_orders, forget, left_over, new_slot, nobody, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use set-beside
+from Rattle.begin.specs.Lemmas.Runs use begins, first-step, have-run, if-given, if-some
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Pasts, Way
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use closing, only-one, part-slot, swept-same
+from Rattle.drive.crate.proofs.Gets use not-new
+from Rattle.drive.crate.proofs.Halves use after-both, after-none, leaves-same, one-stage, plain-both, without-other
+from Rattle.drive.crate.proofs.Layers use chunk-job, widened-slot
+from Rattle.drive.specs use unmaps
+from Rattle.drive.specs.Cuts use word
+from Rattle.drive.specs.Few use prompt_at
+from Rattle.drive.specs.Halves use
+    Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_parts
+from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.types use books-Books as Books
+from Rattle.orders.types use Asked, Order
+from Rattle.serve.specs use Beside, Runs_on, Untouched, held_by, job_of, part_for, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.specs use four_of
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use
+    each, is_branch, is_half, known_of, leaves_out, may_run, part_known, part_one, part_takes, prompt_of, put, routed_by, run
+from Rattle.stage.types use Half, Stage
+from Rattle.step.types use Stepper
+from Rattle.weave.specs use begun_part, chunk, is_begun, part_from
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use None, Some, cond
+from RattleGenerated.Prelude use Option as Maybe
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Passes
+
+mod _ (kind from_ to prompt whole : ℕ) where
+  abbrev halted : Rows → Stage → Stage
+  halted part stage = record (put part.slot (record (known_of stage part.slot) { rows = 0 }) stage)
+      { half = some (record { part = part; kind = kind; prompt = prompt; layer = to; }) }
+
+  abbrev ran_on : Rows → Stage → Stage
+  ran_on part stage = put part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage
+
+  parts-half : ltb to 40 ≡ false → (parts : List Rows) (stage : Stage) {last : Stage}
+      → each (part_one kind from_ to prompt whole) parts (some stage) ≡ some last → last.half ≡ without_parts parts stage.half
+  parts-half _ [] _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+  parts-half far (part ∷ rest) stage {last} is =
+      let (next, first, later) = first-step (part_one kind from_ to prompt whole) part rest stage last is in
+      let (_, made) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) first in
+      let so : ran_on part stage ≡ next =
+        sym (ap (λ test. cond test (halted part stage) (ran_on part stage)) far) ∙ made in
+      parts-half far rest next later ∙ ap (without_parts rest) (ap (λ (stage : Stage). stage.half) (sym so))
+
+  part-half : ltb to 40 ≡ true → (part : Rows) (stage : Stage) {last : Stage}
+      → each (part_one kind from_ to prompt whole) [ part ] (some stage) ≡ some last
+      → last.half ≡ some (record { part = part; kind = kind; prompt = prompt; layer = to; })
+  part-half near part stage {last} is =
+      let (next, first, later) = first-step (part_one kind from_ to prompt whole) part [] stage last is in
+      let (_, made) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) first in
+      let so : halted part stage ≡ next =
+        sym (ap (λ test. cond test (halted part stage) (ran_on part stage)) near) ∙ made in
+      let same : next ≡ last = grind only later in
+      ap (λ (stage : Stage). stage.half) (sym (so ∙ same))
+
+-- All layers have run: a chunk of one of these slots has ended.
+pub run-past : (asked : List Asked) (work : Work) {stage last : Stage} → ltb work.to 40 ≡ false → run asked work stage ≡ some last
+    → last.half ≡ without_parts work.parts stage.half
+run-past asked work {stage} {last} far is =
+    let whole = leaves_out work.kind asked work.parts in
+    let (_, all) = if-given (may_run stage asked work) is in
+    let (next, stepped, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts
+          (some (begins (routed_by work) stage))) all in
+    ap (λ (stage : Stage). stage.half) (sym ends)
+      ∙ parts-half work.kind work.from work.to (prompt_of asked) whole far work.parts (begins (routed_by work) stage) stepped
+
+-- It stops before a layer.
+pub run-stops : (asked : List Asked) (work : Work) {part : Rows} {stage last : Stage} → ltb work.to 40 ≡ true → work.parts ≡ [ part ]
+    → run asked work stage ≡ some last
+    → last.half ≡ some (record { part = part; kind = work.kind; prompt = prompt_of asked; layer = work.to; })
+run-stops asked work {part} {stage} {last} near alone is =
+    let whole = leaves_out work.kind asked work.parts in
+    let (_, all) = if-given (may_run stage asked work) is in
+    let (next, stepped, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts
+          (some (begins (routed_by work) stage))) all in
+    let one = subst (λ parts. each (part_one work.kind work.from work.to (prompt_of asked) whole) parts
+          (some (begins (routed_by work) stage)) ≡ some next) alone stepped in
+    ap (λ (stage : Stage). stage.half) (sym ends)
+      ∙ part-half work.kind work.from work.to (prompt_of asked) whole near part (begins (routed_by work) stage) one
+
+-- ## The same chunk
+
+pub same-tables : {slot : ℕ} {before after : Engine} → Runs_on slot before after
+    → four_of after.memory.slots.pool.tables slot ≡ four_of before.memory.slots.pool.tables slot
+same-tables {slot} {before} {after} untouched =
+    let first = untouched.tables (4 * slot + 0) omega in
+    let second = untouched.tables (4 * slot + 1) omega in
+    let third = untouched.tables (4 * slot + 2) omega in
+    let last = untouched.tables (4 * slot + 3) omega in
+    grind only (first, second, third, last)
+
+same-row : {before after : Engine} {part : Part} (layer : ℕ) (pasts pasts' : Pasts)
+    → past_at part.slot pasts' ≡ past_at part.slot pasts → Runs_on part.slot before after
+    → after.memory.count ≡ before.memory.count
+    → stopped_at pasts' after (Some part) layer ≡ stopped_at pasts before (Some part) layer
+same-row zero _ _ _ _ _ = refl
+same-row {before = before} {after = after} {part = part} (suc before_it) pasts pasts' past untouched count =
+    let row : Part = widened (past_at part.slot pasts) (text_of part.slot before) part in
+    let same : widened (past_at part.slot pasts') (text_of part.slot after) part ≡ row =
+      ap (λ past. widened past (text_of part.slot after) part) past
+        ∙ ap (λ text. widened (past_at part.slot pasts) text part) untouched.text in
+    let there : row.slot ≡ part.slot = widened-slot (past_at part.slot pasts) (text_of part.slot before) part in
+    let its : Runs_on row.slot before after = subst (λ slot. Runs_on slot before after) (sym there) untouched in
+    let prompt : prompt_at after row.slot ≡ prompt_at before row.slot =
+      ap (λ job. cond (ltb row.slot after.memory.count) (prompt_in job) 0) its.job
+        ∙ ap (λ count. cond (ltb row.slot count) (prompt_in (job_of row.slot before)) 0) count in
+    let tables = same-tables {slot = row.slot} {before = before} {after = after} its in
+    let made : (row : Part) (tables : List (List ℕ)) (prompt : ℕ) → Option Half = λ row tables prompt.
+      some (record {
+        part = record { slot = row.slot; from = row.from; tokens = row.tokens; drafts = row.drafts; tables = tables; };
+        kind = cond (not (leb prompt row.from) && leb (prompt - row.from) (min (length row.tokens + length row.drafts) word)) 1 0;
+        prompt = prompt; layer = suc before_it;
+      }) in
+    ap (λ row. made row (four_of after.memory.slots.pool.tables row.slot) (prompt_at after row.slot)) same
+      ∙ ap (λ tables. made row tables (prompt_at after row.slot)) tables
+      ∙ ap (made row (four_of before.memory.slots.pool.tables row.slot)) prompt
+
+runs-held : {slot : ℕ} {before after : Engine} → Runs_on slot before after → held_by slot after ≡ held_by slot before
+runs-held {slot} runs = runs.entries (4 * slot + 3) omega
+
+pub part-same : (begun : Maybe Begun) {before after : Engine} → ((slot : ℕ) → is_begun slot begun ≡ true → Runs_on slot before after)
+    → part_from begun after ≡ part_from begun before
+part-same None _ = refl
+part-same (Some one) {before} {after} all =
+    let runs = all one.slot grind in
+    ap (λ held. part_for (chunk one.rows) one.slot held (text_of one.slot after) (job_of one.slot after)) (runs-held runs)
+      ∙ ap (λ text. part_for (chunk one.rows) one.slot (held_by one.slot before) text (job_of one.slot after)) runs.text
+      ∙ ap (part_for (chunk one.rows) one.slot (held_by one.slot before) (text_of one.slot before)) runs.job
+
+-- It is the same chunk, whatever else has happened.
+pub half-same : {old new : Pasts} (begun : Maybe Begun) {before after : Engine} {part' : Maybe Part} (layer : ℕ)
+    → part' ≡ part_from begun before → after.memory.count ≡ before.memory.count → Chunk_same old new begun before after
+    → stopped_at new after part' layer ≡ stopped_at old before (part_from begun before) layer
+half-same {old} {new} begun {before} {after} layer part_same count same =
+    ap (λ part. stopped_at new after part layer) part_same ∙ on (part_from begun before) refl
+  where
+    on : (part : Maybe Part) → part_from begun before ≡ part → stopped_at new after part layer ≡ stopped_at old before part layer
+    on None _ = refl
+    on (Some part) is =
+        let (job, has) = chunk-job begun {engine = before} {part = part} is in
+        let (past, runs) = same part.slot job (part-slot {part = part} begun is).0 has in
+        same-row {before = before} {after = after} {part = part} layer old new past runs count
+
+-- The same between two turns.
+pub half-stays : {old new : Pasts} {before after : Stepper} → begun_part after.inner ≡ begun_part before.inner
+    → after.layer ≡ before.layer → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
+    → Chunk_same old new before.inner.begun before.inner.engine after.inner.engine → half_in new after ≡ half_in old before
+half-stays {old} {new} {before} {after} part layer count same =
+    ap (stopped_at new after.inner.engine (begun_part after.inner)) layer
+      ∙ half-same {old = old} {new = new} before.inner.begun {before = before.inner.engine} {after = after.inner.engine} before.layer
+          part count same
+
+pub untouched-runs : {slot : ℕ} {before after : Engine} → Untouched slot before after → Runs_on slot before after
+untouched-runs untouched =
+    record { text = untouched.text; job = untouched.job; tables = untouched.tables; entries = untouched.entries; }
+
+pub runs-both : {slot : ℕ} {a b c : Engine} → Runs_on slot a b → Runs_on slot b c → Runs_on slot a c
+runs-both one other = record {
+  text = other.text ∙ one.text; job = other.job ∙ one.job;
+  tables = λ table its. other.tables table its ∙ one.tables table its;
+  entries = λ table its. other.entries table its ∙ one.entries table its;
+}
+
+-- ## Steps between two turns
+
+pub alike-none : {stepper : Stepper} → Goes_on_alike stepper stepper
+alike-none = (refl, refl, λ _ _ _. record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; })
+
+pub alike-both : {a b c : Stepper} → Goes_on_alike a b → Goes_on_alike b c → Goes_on_alike a c
+alike-both {a} {b} {c} (part, layer, runs) (part', layer', runs') =
+    (part' ∙ part, layer' ∙ layer, λ slot job has.
+      let one = runs slot job has in
+      runs-both {slot = slot} {a = a.inner.engine} {b = b.inner.engine} {c = c.inner.engine} one (runs' slot job (one.job ∙ has)))
+
+-- A slot is emptied that nobody runs in.
+pub evict-alike : (is : Bool) {slot : ℕ} {before after : Stepper} → (is ≡ false → after ≡ before)
+    → (is ≡ true → job_of slot before.inner.engine ≡ None) → Beside slot before.inner.engine after.inner.engine
+    → begun_part after.inner ≡ begun_part before.inner → after.layer ≡ before.layer → Goes_on_alike before after
+evict-alike false {before = before} same _ _ _ _ = subst (Goes_on_alike before) (sym (same refl)) (alike-none {stepper = before})
+evict-alike true {slot} {before} _ nobody beside part layer =
+    (part, layer, λ other job has. untouched-runs (beside.others other (λ same.
+      absurd (grind only (sym (ap (λ slot. job_of slot before.inner.engine) same ∙ nobody refl) ∙ has)))))
+
+pub alike-halves : (old new : Books) {before after : Stepper} (later : List Order) → new.orders ≡ old.orders ++ later
+    → No_branches later → ((half : Option Half) → half_after later half ≡ half) → Goes_on_alike before after
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
+    → ((slot : ℕ) (job : Job) → job_of slot after.inner.engine ≡ Some job → past_at slot new.pasts ≡ past_at slot old.pasts)
+    → Leaves_half old.orders new.orders (half_in old.pasts before) (half_in new.pasts after)
+alike-halves old new {before} {after} later are plain keeps (part, layer, runs) count past =
+    (later, are, plain, keeps (half_in old.pasts before)
+      ∙ sym (half-stays {old = old.pasts} {new = new.pasts} {before = before} {after = after} part layer count
+        (λ slot job _ has. let one = runs slot job has in (past slot job (one.job ∙ has), one))))
+
+-- Nothing that the rule looks at has changed.
+pub same-halves : (old new : Books) {before after : Stepper} → new.orders ≡ old.orders → new.pasts ≡ old.pasts
+    → after.inner ≡ before.inner → after.layer ≡ before.layer
+    → Leaves_half old.orders new.orders (half_in old.pasts before) (half_in new.pasts after)
+same-halves old new {before} {after} orders pasts inner layer =
+    leaves-same orders (sym (ap (λ pasts. stopped_at pasts after.inner.engine (begun_part after.inner) after.layer) pasts
+      ∙ ap (λ inner. stopped_at old.pasts inner.engine (begun_part inner) after.layer) inner
+      ∙ ap (stopped_at old.pasts before.inner.engine (begun_part before.inner)) layer))
+
+-- The same, when the requests haven't changed at all.
+pub looked-halves : (old new : Books) {stepper : Stepper} → new.orders ≡ old.orders → new.pasts ≡ old.pasts
+    → Leaves_half old.orders new.orders (half_in old.pasts stepper) (half_in new.pasts stepper)
+looked-halves old new {stepper} orders pasts = same-halves old new {before = stepper} {after = stepper} orders pasts refl refl
+
+pub slabs-half : (pasts : Pasts) {before after : Stepper} → Only_slabs before.inner after.inner → after.layer ≡ before.layer
+    → half_in pasts after ≡ half_in pasts before
+slabs-half pasts {before} {after} (alike, begun) layer =
+    half-stays {old = pasts} {new = pasts} {before = before} {after = after}
+      (ap (λ begun. part_from begun after.inner.engine) begun
+        ∙ part-same before.inner.begun (λ slot _. untouched-runs (alike.each_slot slot)))
+      layer alike.count (λ slot _ _ _. (refl, untouched-runs (alike.each_slot slot)))
+
+pub forget-plain : (numbers : List ℕ) → No_branches (forget numbers)
+forget-plain [] = _
+forget-plain (_ ∷ _) = _
+
+pub forget-keeps : (numbers : List ℕ) (half : Option Half) → half_after (forget numbers) half ≡ half
+forget-keeps [] _ = refl
+forget-keeps (_ ∷ _) _ = refl
+
+pub unmaps-plain : (slabs : List ℕ) → No_branches (unmaps slabs)
+unmaps-plain [] = _
+unmaps-plain (_ ∷ _) = _
+
+pub unmaps-keeps : (slabs : List ℕ) (half : Option Half) → half_after (unmaps slabs) half ≡ half
+unmaps-keeps [] _ = refl
+unmaps-keeps (_ ∷ _) _ = refl
+
+-- ## Requests that end
+
+only-begun : (slot : ℕ) (begun : Maybe Begun) {engine : Engine} (part : Part) → part_from begun engine ≡ Some part
+    → is_begun slot begun ≡ true → part.slot ≡ slot
+only-begun slot begun part is own = elim (same_or_not part.slot slot) [
+  | inl same ↦ same
+  | inr differs ↦ absurd (grind only (sym (only-one begun (part-slot {part = part} begun is).0 (λ same. differs (sym same))) ∙ own))
+]
+
+pub closing-plain : (slot : ℕ) (stopped : Maybe ℕ) → No_branches (closing slot stopped)
+closing-plain _ None = _
+closing-plain _ (Some _) = _
+
+pub closing-keeps : (slot : ℕ) (stopped : Maybe ℕ) {half : Option Half} → is_half half slot ≡ false
+    → half_after (closing slot stopped) half ≡ half
+closing-keeps _ None _ = refl
+closing-keeps slot (Some _) {half} isnt = without-other slot half isnt
+
+-- The slot's chunk had stopped, and is given up.
+pub closes-half : (pasts : Pasts) (before : Stepper) (slot : ℕ) (stopped : Maybe ℕ)
+    → (stopped ≡ None → (part : Part) → begun_part before.inner ≡ Some part → part.slot ≢ slot) → is_begun slot before.inner.begun ≡ true
+    → half_after (closing slot stopped) (half_in pasts before) ≡ none
+closes-half pasts before slot stopped cuts own = on (begun_part before.inner) refl stopped refl before.layer
+  where
+    on : (part : Maybe Part) → begun_part before.inner ≡ part → (count : Maybe ℕ) → stopped ≡ count → (layer : ℕ)
+        → half_after (closing slot count) (stopped_at pasts before.inner.engine part layer) ≡ none
+    on None _ count _ _ = after-none (closing slot count)
+    on (Some _) _ count _ zero = after-none (closing slot count)
+    on (Some part) is None gone (suc _) = absurd (cuts gone part is (only-begun slot before.inner.begun part is own))
+    on (Some part) is (Some _) _ (suc layer) =
+        let there = widened-slot (past_at part.slot pasts) (text_of part.slot before.inner.engine) part in
+        let here = only-begun slot before.inner.begun part is own in
+        let own_half : is_half (stopped_at pasts before.inner.engine (Some part) (suc layer)) slot ≡ true = grind only (there, here) in
+        ap (λ test. cond test none (stopped_at pasts before.inner.engine (Some part) (suc layer))) own_half
+
+-- ## Requests that begin
+
+-- The chunk that has stopped isn't one of this slot.
+pub not-half : (pasts : Pasts) (engine : Engine) (begun : Maybe Begun) (layer slot : ℕ)
+    → ((job : Job) → is_begun slot begun ≡ true → job_of slot engine ≡ Some job → ⊥)
+    → is_half (stopped_at pasts engine (part_from begun engine) layer) slot ≡ false
+not-half pasts engine begun layer slot never = on (part_from begun engine) refl layer
+  where
+    on : (part : Maybe Part) → part_from begun engine ≡ part → (layer : ℕ) → is_half (stopped_at pasts engine part layer) slot ≡ false
+    on None _ _ = refl
+    on (Some _) _ zero = refl
+    on (Some part) is (suc _) =
+        let (job, has) = chunk-job begun {engine = engine} {part = part} is in
+        let there = widened-slot (past_at part.slot pasts) (text_of part.slot engine) part in
+        let own : is_begun part.slot begun ≡ true = (part-slot {part = part} begun is).0 in
+        let differs : part.slot ≢ slot = λ same.
+          never job (ap (λ slot. is_begun slot begun) (sym same) ∙ own) (ap (λ slot. job_of slot engine) (sym same) ∙ has) in
+        grind only (there, differs)
+
+pub firsts-plain : (way : Maybe Way) (slot prompt : ℕ) (text : List ℕ) → No_branches (first_orders way slot prompt text)
+firsts-plain None _ _ _ = _
+firsts-plain (Some (Way.Wait _ _ _)) _ _ _ = _
+firsts-plain (Some (Way.Replay _ _ _ _)) _ _ _ = _
+firsts-plain (Some (Way.Share _ tokens _ _)) slot prompt _ = (_, (_, on (ltb tokens prompt || ltb tokens 512)))
+  where
+    on : (test : Bool) → No_branches (cond test [] [ Order.Keep slot tokens slot ])
+    on true = _
+    on false = _
+firsts-plain (Some (Way.Adopt _ _ _ _)) _ _ _ = _
+
+pub firsts-keep : (way : Maybe Way) (slot prompt : ℕ) (text : List ℕ) {half : Option Half} → is_half half slot ≡ false
+    → half_after (first_orders way slot prompt text) half ≡ half
+firsts-keep None slot _ _ {half} isnt = without-other slot half isnt
+firsts-keep (Some (Way.Wait _ _ _)) slot _ _ {half} isnt = without-other slot half isnt
+firsts-keep (Some (Way.Replay _ _ _ _)) slot _ _ {half} isnt = without-other slot half isnt
+firsts-keep (Some (Way.Share _ tokens _ _)) slot prompt _ {half} isnt =
+    on (ltb tokens prompt || ltb tokens 512) ∙ without-other slot half isnt
+  where
+    on : (test : Bool) → half_after (cond test [] [ Order.Keep slot tokens slot ]) (without slot half) ≡ without slot half
+    on true = refl
+    on false = refl
+firsts-keep (Some (Way.Adopt _ _ _ _)) _ _ _ _ = refl
+
+pub begins-halves : (old new : Books) {before after : Stepper} {slot : ℕ} {way : Maybe Way} {salt : ℕ} {job : Job} {orders : List Order}
+    → new.orders ≡ old.orders ++ orders → Begins old.pasts new.pasts after.inner.engine slot way salt job orders
+    → begun_part after.inner ≡ begun_part before.inner → after.layer ≡ before.layer
+    → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
+    → ((other : ℕ) (one : Job) → is_begun other before.inner.begun ≡ true → job_of other before.inner.engine ≡ Some one
+      → (other ≢ slot) × Runs_on other before.inner.engine after.inner.engine)
+    → Leaves_half old.orders new.orders (half_in old.pasts before) (half_in new.pasts after)
+begins-halves old new {before} {after} {slot} {way} {salt} {job} {orders} are begins part layer count others =
+    (orders, are, subst No_branches (sym begins.gives) (plain-both gone firsts (forget-plain left) (firsts-plain way slot job.prompt text)),
+      ap (λ orders. half_after orders was) begins.gives ∙ after-both gone firsts was
+        ∙ ap (half_after firsts) (forget-keeps left was) ∙ firsts-keep way slot job.prompt text isnt
+        ∙ sym (half-stays {old = old.pasts} {new = new.pasts} {before = before} {after = after} part layer count same))
+  where
+    left : List ℕ
+    left = left_over old.pasts.slots after.inner.engine (new_slot way slot) after.inner.engine.memory.count
+
+    gone : List Order
+    gone = forget left
+
+    text : List ℕ
+    text = text_of slot after.inner.engine
+
+    firsts : List Order
+    firsts = first_orders way slot job.prompt text
+
+    was : Option Half
+    was = half_in old.pasts before
+
+    isnt : is_half was slot ≡ false
+    isnt = not-half old.pasts before.inner.engine before.inner.begun before.layer slot
+        (λ one its has. (others slot one its has).0 refl)
+
+    same : Chunk_same old.pasts new.pasts before.inner.begun before.inner.engine after.inner.engine
+    same other one its has =
+        let (differs, runs) = others other one its has in
+        ( ap (λ slots. get_or slots other nobody) begins.slots
+            ∙ set-beside begins.swept slot other _ nobody differs
+            ∙ swept-same {engine = after.inner.engine} {new = new_slot way slot} other begins.sweeps (not-new way slot other differs)
+              (runs.job ∙ has)
+        , runs )

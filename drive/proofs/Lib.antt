@@ -25,6 +25,9 @@ pub mod Flying
 pub mod Formed
 pub mod Gets
 pub mod Goals
+pub mod Halted
+pub mod Halves
+pub mod Halving
 pub mod Known
 pub mod Landing
 pub mod Layers
