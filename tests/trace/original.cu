@@ -157,9 +157,9 @@ static void phase(const std::string& name) {
 }
 static void need(bool good, const char* what) {
     if (good) return;
-    name_all();
-    if (const char* path = std::getenv("TRACE_OUT")) trace_write(path);
     std::fprintf(stderr, "%s failed: %s\n", what, error.c_str());
+    name_all();
+    if (const char* path = std::getenv("TRACE_OUT"); path && *path) trace_write(path);
     std::exit(1);
 }
 
@@ -188,19 +188,25 @@ static const SampleParams* params(size_t count) {
 }
 enum Head { None, Last, Tails, All };   // for which rows the next token is sampled
 struct How { uint32_t prompt = 0; Head head = All; bool logits = false; bool greedy = false; };
-// Whether the rows that get a token have masks now, and whether some of them have none.
-static bool masked = false, but_some = false;
-static void mask(int rows) {
-    if (!masked || rows == 0) return;
-    grammar::StagedGrammarMasks masks;
+// Draws some rows of the last pass again with masks, or if `logits`, brings what all ranks have for them to rank 0. `rows`
+// has the rows of the pass, or -1 for the last token of `slot`.
+static void again(const std::vector<int>& rows, bool logits, int slot = 9) {
+    std::vector<grammar::MaskedRow> all;
+    for (int row : rows) all.push_back({42, row, slot, rt.kv_pool().slot_seq_len(slot) - 1, 0.6f});
     const uint32_t words = grammar::vocab_words(kVocabSize);
-    masks.reset(rows, words);
-    for (uint32_t row = 0; row < static_cast<uint32_t>(rows); ++row) {
-        if (but_some && row % 3 == 1) continue;
-        masks.row_active[row] = 1;
-        for (uint32_t at = row * words; at < (row + 1) * words; ++at) masks.masks[at] = at * 2654435761u;
+    std::vector<uint32_t> masks(all.size() * words);
+    for (uint32_t at = 0; at < masks.size(); ++at) masks[at] = at * 2654435761u;
+    std::vector<TokenSampleOutput> drawn(all.size());
+    const float* gathered = nullptr;
+    const int count = static_cast<int>(all.size());
+    if (logits) {
+        // It asks whether the ring has this one, and doesn't use it. The hooks without a ring don't have it.
+        const auto behind = rt.comm_.allgather_bytes_behind;
+        if (!behind) rt.comm_.allgather_bytes_behind = [](auto&&...) { return false; };
+        need(rt.gather_row_logits(all.data(), count, &gathered, &error), "gather_row_logits");
+        rt.comm_.allgather_bytes_behind = behind;
     }
-    need(rt.stage_and_upload_grammar_masks(&masks), "masks");
+    else need(rt.sample_rows_masked(all.data(), count, masks.data(), drawn.data(), &error), "sample_rows_masked");
 }
 // It gives the token after the last row, or 0.
 static int32_t forward(const Rows& rows, How how) {
@@ -211,8 +217,6 @@ static int32_t forward(const Rows& rows, How how) {
     out.lm_head_slice_tails_only = how.head == Tails;
     out.skip_lm_head = how.head == None;
     out.keep_full_logits = how.logits;
-    const std::set<int32_t> parts(rows.slots.begin(), rows.slots.end());
-    mask(how.head == None ? 0 : how.head == Last ? 1 : static_cast<int>(how.head == Tails ? parts.size() : rows.slots.size()));
     need(rt.forward_tokens(rows.slots.data(), rows.tokens.data(), rows.positions.data(),
                            static_cast<int>(rows.slots.size()),
                            how.greedy ? nullptr : params(rows.slots.size()), &out, nullptr, nullptr, &error,
@@ -610,29 +614,18 @@ int main(int argc, char** argv) {
     // One more slab of pages than at the start, and its memory goes back again.
     run("map", [] { need(rt.kv_pool().vmm_map_slabs({8}, 3072, rt.stream()) == kv_vmm::MapResult::kOk, "map"); });
     run("unmap", [] { need(rt.kv_pool().vmm_unmap_slabs({8}, rt.stream()), "unmap"); });
-    // Answers that are held to a schema. The mover makes the room for the masks when it loads.
-    run("masked_room", [] { need(rt.ensure_grammar_mask_scratch(192, grammar::vocab_words(kVocabSize)), "room"); });
-    const auto both = [&](const std::string& name, const std::function<void()>& pass) {
-        for (bool with : {false, true}) {
-            masked = with;
-            run((with ? "masked_" : "unmasked_") + name, pass);
-        }
-    };
-    for (int rows : {6, 17, 40, 129, 192}) both(std::to_string(rows) + "_rows", [&] { wide(rows); });
-    both("verify", [] { verify({9}, 5, 2); });
-    run("masked_greedy", [] { wide(6, {0, All, false, true}); });
-    for (int length : {1, 100, 2000})
-        run("masked_prefill_" + std::to_string(length), [&] { prefill(52, length, 16384); });
-    run("masked_prefill_2x301", [] { prefill(51, 602, 301); });
-    run("masked_sample", [] {
-        TokenSampleOutput token;
-        mask(1);
-        need(rt.sample_from_slot_last_hidden(9, rt.kv_pool().slot_seq_len(9) - 1, params(1), &token, &error), "sample");
-    });
-    but_some = true;
-    run("masked_some_of_6", [] { wide(6); });
-    run("masked_prefill_3x300", [] { prefill_together({10, 11, 12}, 300); });
-    masked = but_some = false;
+    // Rows whose token a schema refused, or for which rank 0 chooses among fewer tokens. The rows are of the pass before.
+    for (bool logits : {false, true}) {
+        const std::string what = logits ? "logits_" : "again_";
+        run(what + "of_6", [&] { wide(6); again({0}, logits); });
+        for (const std::vector<int>& rows : {std::vector<int>{3}, {1, 2}, {0, 2, 5}, {0, 1, 2, 3, 4, 5}})
+            run(what + std::to_string(rows.size()) + "_rows", [&] { again(rows, logits); });
+        run(what + "of_40", [&] { wide(40); again({0, 1, 2, 3, 20, 37, 38, 39}, logits); });
+        run(what + "last", [&] { again({-1}, logits); });
+        run(what + "last_two", [&] { again({-1, -1}, logits); });
+        run(what + "after_a_prompt", [&] { prefill(52, 700, 16384); again({-1}, logits, 52); });
+        run(what + "after_long", [&] { prefill(52, 2000, 16384); again({-1}, logits, 52); });
+    }
     phase("stop");
     rt.destroy();
     trace_write(argv[2]);
