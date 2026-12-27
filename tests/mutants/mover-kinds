@@ -1,0 +1,179 @@
+section == OF_IMAGES || name == b"embed.weight"
+=>
+section == OF_IMAGES
+----
+section == OF_IMAGES || name == b"embed.weight"
+=>
+name == b"embed.weight"
+----
+if digits > 0 && layer < DRAFT && rest.first()
+=>
+if layer < DRAFT && rest.first()
+----
+if digits > 0 && layer < DRAFT && rest.first()
+=>
+if digits > 0 && layer <= DRAFT && rest.first()
+----
+layer < DRAFT && rest.first() == Some(&b'.')
+=>
+layer < DRAFT
+----
+return its + DRAFT };
+=>
+return DRAFT };
+----
+bytes.div_ceil(PAGE)
+=>
+bytes / PAGE + 1
+----
+if one.1 > best.1 { *one }
+=>
+if one.1 >= best.1 { *one }
+----
+Some((_, had)) => *had = had.saturating_add(next - at),
+=>
+Some((_, had)) => *had = next - at,
+----
+first <= one && below[DRAFT as usize] - first <= two
+=>
+first <= one
+----
+[middle - away, middle + away]
+=>
+[middle + away, middle - away]
+----
+kinds.iter().enumerate().rev()
+=>
+kinds.iter().enumerate()
+----
+wanted.pop().or_else(|| unclear.pop()).or_else(|| other.pop())
+=>
+wanted.pop().or_else(|| other.pop()).or_else(|| unclear.pop())
+----
+two + below <= one + (places_below(layers, DRAFT) - below)
+=>
+two + below < one + (places_below(layers, DRAFT) - below)
+----
+one == next && *one >= EXPERTS
+=>
+one == next && *one > EXPERTS
+----
+2 * (unread as u64 + 512)
+=>
+2 * unread as u64
+----
+* 16 / 33
+=>
+/ 2
+----
+own.max(room as usize)
+=>
+room as usize
+----
+u64::from(handles) / 16 <= u64::from(free)
+=>
+u64::from(handles) / 16 < u64::from(free)
+----
+(((self.0 >> 33) * below as u64) >> 31) as usize
+=>
+(self.0 >> 33) as usize % below
+----
+(k + k / COLUMNS) % COLUMNS
+=>
+k / ROWS
+----
+m[*a][*b] = if q.abs() < USABLE { q } else { 0.0 };
+=>
+m[*a][*b] = q;
+----
+if self.known[0].len() < self.known[1].len() {
+            self.known.swap(0, 1);
+        }
+=>
+----
+let first = next();
+                let k = if self.known[test.with][first] == test.page { next() } else { first };
+=>
+let k = next();
+----
+Some(k) if k < done && k / SETS == i / SETS => slow[k],
+                _ => 0.0,
+            };
+            let terms
+=>
+Some(k) if k < done => slow[k],
+                _ => 0.0,
+            };
+            let terms
+----
+(i.saturating_sub(512), done.min(i + 513))
+=>
+(i.saturating_sub(512), done.min(i + 512))
+----
+if done >= 32 * known {
+=>
+if done > 64 * known {
+----
+let x = if self.mean[1] < x { self.mean[1] } else { x };
+=>
+----
+h.share = 1.0 - h.share;
+=>
+----
+row[p] += 1e-3 * time.len() as f64 + 1e-9;
+=>
+row[p] += 1e-9;
+----
+if q >= FAST_ODDS {
+=>
+if q > 0.0 {
+----
+odds < accept || page.fast[page.kind()] == 0
+=>
+odds < accept
+----
+if lost >= 3 ||
+=>
+if lost >= 2 ||
+----
+test.control.is_some() || !h.is_usable(x)
+=>
+!h.is_usable(x)
+----
+if least < SET / 4 || most < SET {
+=>
+if least < SET {
+----
+slowest >= LEAST_ROUNDS && middle(gain) >= LEAST_GAIN
+=>
+middle(gain) >= LEAST_GAIN
+----
+slowest >= LEAST_ROUNDS && middle(gain) >= LEAST_GAIN
+=>
+slowest >= LEAST_ROUNDS
+----
+order.rotate_left(2 - place);
+=>
+----
+let is_one = gbps >= ONE_KIND;
+=>
+let is_one = gbps >= 0.0;
+----
+limit: limit_ms - CHECK_MS,
+=>
+limit: limit_ms,
+----
+(at + 1) * part - u64::from(!is_whole)
+=>
+(at + 1) * part
+----
+LEAST.max(bytes / PAGE / PARTS)
+=>
+LEAST
+----
+f64::from(times[TRIES / 2])
+=>
+f64::from(times[TRIES - 1])
+----
+times.sort_by(f32::total_cmp);
+=>

@@ -1,0 +1,16 @@
+[package]
+name = "ds41-mover-kinds"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Which of the two kinds each page of memory has, found from times, and which part of the weights gets it."
+
+# As the other parts of the mover, it has a workspace of its own.
+[workspace]
+exclude = ["target"]
+
+[lib]
+name = "mover_kinds"
+
+[profile.release]
+debug = 1
