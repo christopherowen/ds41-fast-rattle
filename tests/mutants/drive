@@ -744,10 +744,8 @@ stage.may_follow(*before, 0),
 ----
             let mut lines = kept(self.lines.as_slice(), stepper.engine());
 =>
-            let mut lines = Vec::new();
-            if self.ran {
-                lines = kept(self.lines.as_slice(), stepper.engine());
-            }
+            let mut lines = kept(self.lines.as_slice(), stepper.engine());
+            lines.truncate(1);
 ----
         let line = line_of(lines, job.id).unwrap();
 =>
