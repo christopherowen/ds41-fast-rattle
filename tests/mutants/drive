@@ -248,7 +248,7 @@ row: row + first_in(true, part), at
 ----
     if stage.masked.len() == 0 {
 =>
-    if stage.masked.len() <= 1 {
+    if stage.mapped.len() == 0 {
 ----
             let order = Order::Mask { rows: masks.rows, words: masks.words };
 =>
