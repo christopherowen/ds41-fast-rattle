@@ -9,6 +9,7 @@ pub mod Fitting
 pub mod Follows
 pub mod Limits
 pub mod Lines
+pub mod Masks
 pub mod Matches
 pub mod Memory
 pub mod More

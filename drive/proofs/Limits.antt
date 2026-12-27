@@ -6,6 +6,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.begin.specs.Lemmas.Lists use is-item
 from Rattle.drive.crate.proofs.Asking use found
+from Rattle.drive.crate.proofs.Masking use Made, one-more
 from Rattle.drive.specs.Few use Row_fits, Rows_fit
 from Rattle.drive.specs.Limits use
     All_there, Heard, Masked, first_in, has_one, heads_all, heads_in, limited_from, limited_rows, limits_whom, sessions_in
@@ -88,19 +89,6 @@ next-row {engine} {rows} {writes} {row} {at} {rest} now run few part found =
     let same : get_or rows at nobody ≡ part = (is-item {all = rows} {at = at} nobody found).1 in
     (omega only (few, ap (heads_all writes rows) now, ap (heads_in writes) same), (subst (All_run engine rows) now run).1)
 
-abbrev Made : Bool → List Part → (at row : ℕ) → (later : List Limited) → Option ℕ → List Limited
-Made writes rows at row later id = elim id [
-    | None ↦ later
-    | Some id ↦ record { id = id; row = row + first_in writes (get_or rows at nobody); at = at } ∷ later
-  ]
-
-step : (forms : List Form) (engine : Engine) (writes : Bool) (rows : List Part) (at : ℕ) (rest : List ℕ) (row : ℕ) {id : Option ℕ}
-    → limits_whom forms engine (get_or rows at nobody) ≡ id
-    → limited_from forms engine writes rows (at ∷ rest) row
-      ≡ Made writes rows at row (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody))) id
-step forms engine writes rows at rest row is =
-    ap (Made writes rows at row (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody)))) is
-
 whom-has : (forms : List Form) (engine : Engine) (part : Part) {id : ℕ} → limits_whom forms engine part ≡ Some id
     → has_one (session_of id forms) ≡ true
 whom-has forms engine part {id} is =
@@ -130,8 +118,8 @@ limits-there forms engine writes rows (at ∷ rest) row ((part, job, found, is_j
     on : (id : Option ℕ) → limits_whom forms engine (get_or rows at nobody) ≡ id → at < length rows
         → All_there forms rows (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody)))
         → All_there forms rows (limited_from forms engine writes rows (at ∷ rest) row)
-    on None is _ others = subst (All_there forms rows) (sym (step forms engine writes rows at rest row is)) others
-    on (Some id) is inside others = subst (All_there forms rows) (sym (step forms engine writes rows at rest row is))
+    on None is _ others = subst (All_there forms rows) (sym (one-more forms engine writes rows at rest row is)) others
+    on (Some id) is inside others = subst (All_there forms rows) (sym (one-more forms engine writes rows at rest row is))
         (inside, whom-has forms engine (get_or rows at nobody) is, omega only (few, last-below writes (get_or rows at nobody) here), others)
 
 pub limits-limited-in_bounds-parts : goal.limits-limited-in_bounds-parts-goal
@@ -200,7 +188,7 @@ limits-limited-loop-at-preserved it =
         ≡ limited_from forms engine it.writes.result rows it.args.which.now 0 =
       ap (λ row. it.loop-at.all ++ Made it.writes.result rows at it.loop-at.row (limited_from forms engine it.writes.result rows rest row) it.whom.result)
           (sym row)
-        ∙ ap (it.loop-at.all ++◌) (sym (step forms engine it.writes.result rows at rest it.loop-at.row whom))
+        ∙ ap (it.loop-at.all ++◌) (sym (one-more forms engine it.writes.result rows at rest it.loop-at.row whom))
         ∙ ap (λ left. it.loop-at.all ++ limited_from forms engine it.writes.result rows left it.loop-at.row) (sym now) ∙ all in
     let after : it.after-match-whom.all ++ later ≡ limited_from forms engine it.writes.result rows it.args.which.now 0 =
       elim it.after-match-whom.branch [

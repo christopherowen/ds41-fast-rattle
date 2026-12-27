@@ -274,7 +274,7 @@ remembered, and that `stage` agrees with it, whatever the driver is doing:
 | What it is doing | What holds |
 | :--- | :--- |
 | Nothing (`Rests`), or a chunk that may stop between two layers (`Layers`) | The orders that wait lead from what the mover has now to what is remembered (`Settled` in `begin/specs/Settled.antt`). While an order for memory has no answer yet, `stage` agrees already, so the slabs can be given back |
-| The passes of a turn (`Turn`) | What was remembered fitted when the turn began, and `stage` has seen the `Run`s of its first passes since, each once and in turn. Only the masks for the next pass come between them, and what the Engram is to read before the first one |
+| The passes of a turn (`Turn`) | What was remembered fitted when the turn began, and `stage` has seen the `Run`s of its first passes since, each once and in turn. Only the masks for the next pass come between them, and what the Engram is to read before the first one. The masks that wait are always just those that the next pass needs (`Masks_so` in `drive/specs/Masks.antt`) |
 | The pass of a turn with branches (`Tries`) | The `Fork` waits, or it has gone out, and the `Run` behind it has the same branches |
 | The question for the experts (`Asks`) | All passes of the turn have run, and nothing but this question comes before the turn ends |
 
@@ -461,8 +461,9 @@ get a token: all rows of the parts if the slots write, the end of each part at a
 
 It is proved that the client gets the beginning of a right text whatever the GPUs give, and all of one if the answer ends
 as a whole one (`right` of `Forms::heard`). It is also proved that each row gets the mask of its own place in its own
-request's answer (`Masked` in `drive/specs/Limits.antt`), and that the order for a pass goes out only after just the masks
-that it needs. That the kernels choose only among those tokens is tested, not proved. If they didn't, the request would end.
+request's answer (`Masked` in `drive/specs/Limits.antt`), and that whenever a pass comes next, the mover has just the masks
+that it needs (`Masks_so` in `drive/specs/Masks.antt`). The driver once looked at them again before each pass. Now its type
+says that they are right. A new request can't change them, since its number is one that nobody here has. That the kernels choose only among those tokens is tested, not proved. If they didn't, the request would end.
 
 ## The memory of the pages
 

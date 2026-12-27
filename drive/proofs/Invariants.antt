@@ -387,12 +387,6 @@ books-impl-Books-tell-size self stepper parts answers told = length answers.now
 abbrev pub limits-add_masks-size {𝓁} : given.limits-add_masks-size-type {𝓁}
 limits-add_masks-size forms limited parts masks = length limited.now
 
-abbrev pub limits-are_masked-size {𝓁} : given.limits-are_masked-size-type {𝓁}
-limits-are_masked-size limited parts masked = length limited.now
-
-abbrev pub limits-behind-size {𝓁} : given.limits-behind-size-type {𝓁}
-limits-behind-size first count all = count
-
 abbrev pub limits-limited {𝓁} : given.limits-limited-given {𝓁, _}
 limits-limited = record {
   loop-at = λ now. All_run now.engine.now now.parts.now now.at-iterator

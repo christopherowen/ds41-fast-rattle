@@ -21,7 +21,7 @@ from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Steps use Turn_fits
 from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings
 from Rattle.guesses.specs use all_of
-from Rattle.orders.specs use All_wait
+from Rattle.orders.specs use All_wait, kind
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Sane
 from Rattle.serve.types use Engine
@@ -101,7 +101,7 @@ begin-invariant_of-result it =
             (waits-same it.args.books way.borrow-make_room-then-len-eq0.new none way.make_room.ensures.slabs it.requires.memory)
         | inr way ↦ slabs-as way.books-is way.stepper-is it.requires.memory
       ];
-      taken = (tt, tt);
+      taken = (tt, tt); masked = _;
       lined = elim it.if-len-eq0.branch [
         | inl way ↦ lined-as way.books-is way.stepper-is (way.make_room.ensures.lines it.requires.lined)
         | inr way ↦ lined-as way.books-is way.stepper-is it.requires.lined
@@ -147,7 +147,7 @@ begin-say-in-Some-2-requires-clause-steps it =
     let order = it.in-Some-ahead.field-0 in
     (it.guess.ensures.orders ∙ none_left,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage [ order ]) (sym it.guess.ensures.pasts)
-        (settled-uses {now = world} order (no-map-ahead order (it.ahead.ensures.reads order it.in-Some-ahead.is))
+        (settled-uses {now = world} order (no-map-ahead order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3))
           (_, it.ahead.ensures.value order it.in-Some-ahead.is) (λ next given.
           let uses = it.ahead.ensures.value order it.in-Some-ahead.is in grind only (uses, given)) agrees layers))
 
@@ -286,4 +286,4 @@ impl-Drive-comes-say-in-Some-2-requires-clause-taken it =
 pub begin-say-in-Some-2-requires-clause-taken : goal.begin-say-in-Some-2-requires-clause-taken-goal
 begin-say-in-Some-2-requires-clause-taken it =
     let order = it.in-Some-ahead.field-0 in
-    (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (it.ahead.ensures.reads order it.in-Some-ahead.is)), tt)
+    (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3)), tt)

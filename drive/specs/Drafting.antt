@@ -3,12 +3,12 @@
 from Prim.Native.Nat use ◌-◌, ◌≤◌
 from Rattle.drive.specs use can_draft
 from Rattle.guesses.types use Writer
-from Rattle.serve.specs use text_of
-from Rattle.serve.types use Engine
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Job
 from Rattle.shown.specs use no_places
 from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
-from RattleGenerated.Prelude use ⊤
+from RattleGenerated.Prelude use Some, ⊤
 from native.List use length
 from std.Bool use true
 from std.List use List, [], ◌∷◌
@@ -21,6 +21,7 @@ Writes engine stage shown writer =
     (writer.text.now ≡ text_of writer.slot engine)
       × (writer.can ≡ true → length writer.text.now ≤ 4294967295
         → (can_draft stage writer.slot (length writer.text.now - 1) ≡ true) × (no_places writer.slot shown.places ≡ true))
+      × ((job : Job) → job_of writer.slot engine ≡ Some job → writer.id ≡ job.id)
 
 abbrev pub All_write : Engine → Stage → Shown → List Writer → Type 0
 All_write _ _ _ [] = ⊤

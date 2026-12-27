@@ -84,10 +84,10 @@ one-may : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer) 
 one-may engine stage shown all writer Source.Nothing _ _ _ _ _ = refl
 one-may engine stage shown all writer (Source.Copy _) _ _ _ _ _ = refl
 one-may engine stage shown all writer (Source.Table _) _ _ _ _ _ = refl
-one-may engine stage shown all writer (Source.Drafter depth) write (text, _) (found, is) fits able =
+one-may engine stage shown all writer (Source.Drafter depth) write (text, _, _) (found, is) fits able =
     let long = length writer.text.now in
     let (can, some) = subst (λ found. Able found (Source.Drafter depth)) is able in
-    let (same, (words, goes_on)) = at-writes engine stage shown all writer.slot write is in
+    let (same, (words, goes_on, _)) = at-writes engine stage shown all writer.slot write is in
     let equal : found.text.now ≡ writer.text.now = words ∙ ap (λ slot. text_of slot engine) same ∙ sym text in
     let (_, sized) = both (ltb writer.slot 64) fits in
     let few : long ≤ 4294967295 = grind only sized in
@@ -126,9 +126,9 @@ one-shows : (engine : Engine) (stage : Stage) (shown : Shown) (all : List Writer
 one-shows engine stage shown all writer Source.Nothing _ _ _ _ _ = refl
 one-shows engine stage shown all writer (Source.Copy _) _ _ _ _ _ = refl
 one-shows engine stage shown all writer (Source.Table _) _ _ _ _ _ = refl
-one-shows engine stage shown all writer (Source.Drafter depth) write (text, _) (found, is) fits able =
+one-shows engine stage shown all writer (Source.Drafter depth) write (text, _, _) (found, is) fits able =
     let (can, _) = subst (λ found. Able found (Source.Drafter depth)) is able in
-    let (same, (words, goes_on)) = at-writes engine stage shown all writer.slot write is in
+    let (same, (words, goes_on, _)) = at-writes engine stage shown all writer.slot write is in
     let equal : found.text.now ≡ writer.text.now = words ∙ ap (λ slot. text_of slot engine) same ∙ sym text in
     let (_, sized) = both (ltb writer.slot 64) fits in
     let few : length writer.text.now ≤ 4294967295 = grind only sized in

@@ -5,7 +5,6 @@
 ghost { from Rattle.drive.specs.Few use Fits_in };
 ghost { from Rattle.drive.specs.Lines use All_run };
 ghost { from Rattle.drive.specs.Limits use All_there, Masked, first_in, heads_in, limited_in, limited_rows, limits_whom, sessions_in };
-ghost { from Rattle.forms.specs use numbers };
 ghost { from native.List use length };
 ghost { from std.List use List, ◌++◌ };
 
@@ -97,34 +96,4 @@ pub fn add_masks(forms: &mut Forms, limited: &[Limited], parts: &[Part], masks: 
     let [one, rest @ ..] = limited else { return };
     forms.mask(one.id, parts[one.at].drafts.as_slice(), one.row, masks);
     add_masks(forms, rest, parts, masks);
-}
-
-/// Whether the mover has masks for just the rows that need one.
-#[total]
-pub fn are_masked(limited: &[Limited], parts: &[Part], masked: &[u32]) -> bool
-    ensures { result ≡ true → masked.now ≡ limited_rows limited.now parts.now }
-{
-    let [one, rest @ ..] = limited else { return masked.len() == 0 };
-    if one.at >= parts.len() {
-        return false;
-    }
-    match behind(one.row, parts[one.at].drafts.len() + 1, masked) {
-        Some(left) => are_masked(rest, parts, left),
-        None => false,
-    }
-}
-
-/// What comes after so many numbers, of which each is one more than the last.
-#[total]
-fn behind(first: u32, count: usize, all: &[u32]) -> Option<&[u32]>
-    ensures { (left : _) → result ≡ Some left → all.now ≡ numbers first count ++ left.now }
-{
-    if count == 0 {
-        return Some(all);
-    }
-    let [one, rest @ ..] = all else { return None };
-    if *one != first || first == 4294967295 {
-        return None;
-    }
-    behind(first + 1, count - 1, rest)
 }

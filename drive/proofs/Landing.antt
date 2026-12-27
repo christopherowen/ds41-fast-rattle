@@ -359,7 +359,7 @@ end-invariant_of-result-2 it =
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
       memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;
-      taken = (none-held none_held, tt);
+      taken = (none-held none_held, tt); masked = _;
       lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)
           (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is) it.requires.lined;
     }

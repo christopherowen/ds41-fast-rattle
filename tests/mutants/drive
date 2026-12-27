@@ -220,49 +220,51 @@ Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches }
 =>
     if !writes && !(span.kind == PROMPT_END || span.to == LAYERS) {
 ----
-            all.push(Limited { id, row: row + first as u32, at });
+row: row + first_in(writes, part), at
 =>
-            all.push(Limited { id, row, at });
+row: row + first_in(true, part), at
 ----
     if part.from as usize + part.tokens.len() != engine.text(part.slot).len() {
 =>
     if part.from as usize + part.tokens.len() > engine.text(part.slot).len() {
 ----
-    if writes { part.tokens.len() + part.drafts.len() } else { 1 }
+(part.tokens.len() + part.drafts.len()) as u32 } else { 1 }
 =>
-    if writes { part.tokens.len() } else { 1 }
+(part.tokens.len() + part.drafts.len()) as u32 } else { 0 }
 ----
-    if writes { less_one(part.tokens.len()) } else { 0 }
+{ (part.tokens.len() - 1) as u32 } else { 0 }
 =>
-    if writes { less_one(part.tokens.len()) } else { less_one(part.tokens.len()) }
+{ (part.tokens.len() - 1) as u32 } else { 1 }
 ----
-    forms.mask(one.id, drafts, one.row, masks);
+    forms.mask(one.id, parts[one.at].drafts.as_slice(), one.row, masks);
 =>
-    forms.mask(one.id, &[], one.row, masks);
+    forms.mask(one.id, parts[one.at].drafts.as_slice(), 0, masks);
 ----
-    if one.at >= parts.len() || !forms.has(one.id) {
+        let masks = books.masks(run.engine(), &span, parts, which);
+        if masks.rows.len() > 0 {
 =>
-    if one.at >= parts.len() {
+        let masks = books.masks(run.engine(), &span, parts, which);
+        if masks.rows.len() > 1 {
 ----
-    match behind(one.row, parts[one.at].drafts.len() + 1, masked) {
+    if stage.masked.len() == 0 {
 =>
-    match behind(one.row, parts[one.at].drafts.len(), masked) {
+    if stage.masked.len() <= 1 {
 ----
-return masked.len() == 0 };
+            let order = Order::Mask { rows: masks.rows, words: masks.words };
 =>
-return masked.len() <= 1 };
+            let order = Order::Mask { rows: masks.words, words: masks.rows };
 ----
-    if *one != first || first == 4294967295 {
+            self.forms.begins(id, grammar, until);
 =>
-    if *one > first || first == 4294967295 {
+            self.forms.begins(0, grammar, until);
 ----
-        if !are_masked(those.as_slice(), parts, stage.masked.as_slice()) {
+        self.next_id += 1;
 =>
-        if stage.masked.len() > 0 && !are_masked(those.as_slice(), parts, stage.masked.as_slice()) {
+        self.next_id += 0;
 ----
-        if !add_masks(&mut self.forms, those.as_slice(), parts, &mut masks) {
+        add_masks(&mut self.forms, those.as_slice(), parts, &mut masks);
 =>
-        if !add_masks(&mut self.forms, &[], parts, &mut masks) {
+        add_masks(&mut self.forms, &[], parts, &mut masks);
 ----
         let Given { tokens, end } = self.forms.heard(answer.id, tokens, answer.reason);
 =>
@@ -790,3 +792,11 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
             slot += 1;
         }
         slot += 1;
+----
+|| self.forms.has(writer.id) {
+=>
+|| !self.forms.has(writer.id) {
+----
+            lines[at].cached = cached;
+=>
+            lines[at].id = cached as u64;

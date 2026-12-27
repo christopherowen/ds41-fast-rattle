@@ -3,11 +3,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Numbers ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.drive.specs.Lines use Lines_below, Waiting_below
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.specs.Lines use Has_line, Lines_below, Waiting_below
 from Rattle.drive.types use request-Line as Line, request-Waiting as Waiting
 from RattleGenerated.Prelude use Some
 from native.List use drop, get_elem?, set, take
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Path use subst, ◌≡◌
 
 pub lines-more : {next : ℕ} {more : ℕ} (all : List Line) → next ≤ more → Lines_below next all → Lines_below more all
@@ -44,3 +46,11 @@ pub lines-set : {next : ℕ} (all : List Line) (at : ℕ) {was one : Line} → g
 lines-set [] _ never _ _ = absurd (grind only never)
 lines-set (first ∷ _) zero {was} {one} found same (here, later) = (grind only (found, same, here), later)
 lines-set (_ ∷ rest) (suc at) found same (here, later) = (here, lines-set rest at found same later)
+
+-- Whoever has a line has a number below the next one.
+pub line-below : {next : ℕ} (all : List Line) (id : ℕ) → Lines_below next all → Has_line all id → id < next
+line-below [] _ _ (_, never) = absurd (grind only never)
+line-below {next} (line ∷ rest) id (here, later) (found, is) = elim (same_or_not line.id id) [
+    | inl same ↦ omega only (here, same)
+    | inr differs ↦ line-below rest id later (found, grind only (is, differs))
+  ]

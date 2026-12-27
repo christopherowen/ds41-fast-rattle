@@ -15,7 +15,7 @@ from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Settled use Settled
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
-from Rattle.drive.crate.proofs.Mapped use run-keeps
+from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
 from Rattle.drive.specs.Branches use capped
@@ -191,6 +191,7 @@ impl-Drive-new-invariant_of-result it =
           (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
       taken = (tt, tt);
       lined = λ slot job runs. absurd (no_job slot job runs);
+      masked = _;
     }
 
 pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal
@@ -209,3 +210,11 @@ books-impl-Books-pass-returns-2-clause-slabs it sent is =
       | inl way ↦ run-keeps it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
     ])
+
+-- It uses up the masks.
+pub books-impl-Books-pass-returns-2-clause-masked : goal.books-impl-Books-pass-returns-2-clause-masked-goal
+books-impl-Books-pass-returns-2-clause-masked it sent is =
+    elim it.if-len-eq0.branch [
+      | inl way ↦ run-clears it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
+      | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+    ]
