@@ -5,7 +5,9 @@ pub mod Lemmas
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling
+from Rattle.orders.types use
+    Again, Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling, Weighing
+from Rattle.sieve.types use Best, Weighed
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, wide, wide_words, word
 from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -80,11 +82,9 @@ short count = ltb count 4294967296
 abbrev pub slot_fits : (slot : ℕ) → Bool
 slot_fits slot = ltb slot 64
 
--- The bits of a float that is finite and at least 0, and of one from 0 to 1.
+-- The bits of a float that is finite, and not below 0.
 abbrev pub sample_fits : Sample → Bool
-sample_fits sample =
-    (ltb sample.temperature 2139095040 || eqb sample.temperature 2147483648)
-      && (leb sample.top_p 1065353216 || eqb sample.top_p 2147483648)
+sample_fits sample = ltb sample.temperature 2139095040
 
 abbrev pub member : (slot : ℕ) → List ℕ → Bool
 member _ [] = false
@@ -149,6 +149,28 @@ abbrev pub is_number : Option ℕ → Bool
 is_number none = true
 is_number (some number) = not (eqb number 4294967295)
 
+abbrev pub token_fits : Option ℕ → Bool
+token_fits none = true
+token_fits (some token) = is_token token
+
+abbrev pub again_fits : Again → Bool
+again_fits one =
+    is_number one.row && (slot_fits one.slot && (ltb one.position 1048576 && sample_fits one.sample))
+
+-- A filter only acts on tokens that are drawn, so the temperature is above 0.
+abbrev pub weighing_fits : Weighing → Bool
+weighing_fits one =
+    again_fits one.again && (ltb 0 one.again.sample.temperature && (token_fits one.own
+      && (leb one.filter.top_p 1065353216 && leb one.filter.min_p 1065353216)))
+
+-- 4040 words have a bit for each token.
+abbrev pub masks_fit : (rows words : ℕ) → Bool
+masks_fit rows words = eqb words (4040 * rows)
+
+-- So many rows draw again in one order.
+abbrev pub few_again : (rows : ℕ) → Bool
+few_again rows = ltb 0 rows && leb rows 8
+
 abbrev pub length_fits : (length : ℕ) → Bool
 length_fits length = leb 1 length && leb length 1048576
 
@@ -168,14 +190,16 @@ picture_fits high wide patches =
       && (eqb (length patches) (high * wide * 588) && each_fits is_finite patches)))))
 
 -- An order whose answer has nothing in it, and that all ranks do or none: `Shorten`, `Fork`, `Join`, `Keep`, `Restore`, `Forget`,
--- `Reset`, `Replay`, `Ahead`, `Place`, `Discard` and `Mask`.
+-- `Reset`, `Replay`, `Ahead`, `Place` and `Discard`.
 abbrev pub is_quiet : (kind : ℕ) → Bool
-is_quiet kind = (leb 7 kind && leb kind 14) || (eqb kind 16 || (eqb kind 41 || (eqb kind 42 || eqb kind 49)))
+is_quiet kind = (leb 7 kind && leb kind 14) || (eqb kind 16 || (eqb kind 41 || eqb kind 42))
 
--- What may come last in a row: one of these, or `Run`, `Draft`, `Choose`, `Experts`, `RunScored` or `Follow`.
+-- What may come last in a row: one of these, or `Run`, `Draft`, `Choose`, `Experts`, `RunScored`, `Redraw`, `Weigh` or
+-- `Follow`.
 abbrev pub may_end : (kind : ℕ) → Bool
 may_end kind =
-    is_quiet kind || (eqb kind 5 || (eqb kind 6 || (eqb kind 15 || (eqb kind 32 || (eqb kind 48 || eqb kind 56)))))
+    is_quiet kind || (eqb kind 5 || (eqb kind 6 || (eqb kind 15 || (eqb kind 32 || (eqb kind 48
+      || (eqb kind 50 || (eqb kind 51 || eqb kind 56)))))))
 
 abbrev pub row_fits : List Message → Bool
 row_fits [] = false
@@ -223,10 +247,11 @@ plain_fits (Order.Follow before token wanted) =
 plain_fits (Order.Look _ high wide patches) = short (length patches) && picture_fits high wide patches
 plain_fits (Order.Place slot from_ _) = slot_fits slot && ltb from_ 1048576
 plain_fits (Order.Discard numbers) = short (length numbers) && (ltb 0 (length numbers) && distinct numbers)
--- 4040 words have a bit for each token.
-plain_fits (Order.Mask rows words) =
-    short (length rows) && (ltb 0 (length rows) && (above 0 rows
-      && (short (length words) && eqb (length words) (4040 * length rows))))
+plain_fits (Order.Redraw rows masks) =
+    few_again (length rows) && (each_fits again_fits rows && masks_fit (length rows) (length masks))
+plain_fits (Order.Weigh rows masks) =
+    few_again (length rows)
+      && (each_fits weighing_fits rows && (eqb (length masks) 0 || masks_fit (length rows) (length masks)))
 plain_fits (Order.Row _) = false
 
 -- ## Their words
@@ -255,11 +280,12 @@ kind (Order.Follow _ _ _) = 56
 kind (Order.Look _ _ _ _) = 40
 kind (Order.Place _ _ _) = 41
 kind (Order.Discard _) = 42
-kind (Order.Mask _ _) = 49
+kind (Order.Redraw _ _) = 50
+kind (Order.Weigh _ _) = 51
 kind (Order.Row _) = 57
 
 abbrev pub sample_words : Sample → List ℕ
-sample_words sample = wide_words sample.seed ++ [ sample.temperature, sample.top_p, sample.top_k ]
+sample_words sample = wide_words sample.seed ++ [ sample.temperature ]
 
 abbrev pub asked_words : Asked → List ℕ
 asked_words one = one.prompt ∷ sample_words one.sample
@@ -275,6 +301,13 @@ branch_words one = [ one.slot, one.depth, one.length ]
 
 abbrev pub sampling_words : Sampling → List ℕ
 sampling_words one = one.slot ∷ one.position ∷ sample_words one.sample
+
+abbrev pub again_words : Again → List ℕ
+again_words one = word one.row ∷ one.slot ∷ one.position ∷ sample_words one.sample
+
+abbrev pub weighing_words : Weighing → List ℕ
+weighing_words one =
+    again_words one.again ++ [ word one.own, one.filter.top_p, one.filter.top_k, one.filter.min_p ]
 
 abbrev pub how_word : How → ℕ
 how_word how = cond how.as_many 1 0 + cond how.as_shown 2 0
@@ -310,7 +343,8 @@ body (Order.Follow before token wanted) = [ before, token, wanted ]
 body (Order.Look number high wide patches) = [ number, high, wide ] ++ list_words patches
 body (Order.Place slot from_ number) = [ slot, from_, number ]
 body (Order.Discard numbers) = list_words numbers
-body (Order.Mask rows words) = list_words rows ++ list_words words
+body (Order.Redraw rows masks) = length rows ∷ (each_words again_words rows ++ list_words masks)
+body (Order.Weigh rows masks) = length rows ∷ (each_words weighing_words rows ++ list_words masks)
 body (Order.Row orders) = length orders ∷ each_words told_words orders
 
 abbrev pub message_words : Order → List ℕ
@@ -326,7 +360,7 @@ all_told [] = []
 all_told (one ∷ rest) = told one ∷ all_told rest
 
 abbrev pub row_size : Order → Option ℕ
-row_size (Order.Draft _ slots) = some (2 + 9 * length slots)
+row_size (Order.Draft _ slots) = some (2 + 7 * length slots)
 row_size (Order.Shorten slots) = some (1 + 3 * length slots)
 row_size (Order.Fork _ _ branches) = some (3 + 3 * length branches)
 row_size (Order.Join _ _ _) = some 3
@@ -335,24 +369,20 @@ row_size (Order.Restore _ _ _) = some 3
 row_size (Order.Forget numbers) = some (1 + length numbers)
 row_size (Order.Reset slots) = some (1 + length slots)
 row_size (Order.Replay _ _ _) = some 3
-row_size (Order.Choose slots) = some (1 + 7 * length slots)
+row_size (Order.Choose slots) = some (1 + 5 * length slots)
 row_size (Order.Ahead _ _ tokens) = some (3 + length tokens)
 row_size Order.Experts = some 0
 row_size (Order.Follow _ _ _) = some 3
 row_size (Order.Place _ _ _) = some 3
 row_size (Order.Discard numbers) = some (1 + length numbers)
-row_size (Order.Mask rows words) = some (2 + length rows + length words)
+row_size (Order.Redraw rows masks) = some (2 + 6 * length rows + length masks)
+row_size (Order.Weigh rows masks) = some (2 + 10 * length rows + length masks)
 row_size _ = none
 
 -- ## Reading them
 
 abbrev pub read_sample : List ℕ → Sample
-read_sample words = record {
-  seed = wide words 0;
-  temperature = get_or words 2 0;
-  top_p = get_or words 3 0;
-  top_k = get_or words 4 0;
-}
+read_sample words = record { seed = wide words 0; temperature = get_or words 2 0; }
 
 abbrev pub read_asked : List ℕ → Asked
 read_asked words = record { prompt = get_or words 0 0; sample = read_sample (drop 1 words); }
@@ -375,6 +405,21 @@ read_branch words = record { slot = get_or words 0 0; depth = get_or words 1 0; 
 abbrev pub read_sampling : List ℕ → Sampling
 read_sampling words = record { slot = get_or words 0 0; position = get_or words 1 0; sample = read_sample (drop 2 words); }
 
+abbrev pub read_again : List ℕ → Again
+read_again words = record {
+  row = number (get_or words 0 0);
+  slot = get_or words 1 0;
+  position = get_or words 2 0;
+  sample = read_sample (drop 3 words);
+}
+
+abbrev pub read_weighing : List ℕ → Weighing
+read_weighing words = record {
+  again = read_again words;
+  own = number (get_or words 6 0);
+  filter = record { top_p = get_or words 7 0; top_k = get_or words 8 0; min_p = get_or words 9 0; };
+}
+
 abbrev pub read_how : (word : ℕ) → How
 read_how word = record { as_many = eqb (word % 2) 1; as_shown = eqb (word / 2 % 2) 1; }
 
@@ -394,9 +439,9 @@ read_order kind words =
     (cond (eqb kind 3) (Order.Unmap (read_list words))
     (cond (eqb kind 4) Order.Warm
     (cond (eqb kind 5)
-      (Order.Run (read_how one) (read_each read_asked 6 two (drop 2 words))
-        (read_list (each_rest 6 two (drop 2 words))))
-    (cond (eqb kind 6) (Order.Draft one (read_each read_drafting 9 two (drop 2 words)))
+      (Order.Run (read_how one) (read_each read_asked 4 two (drop 2 words))
+        (read_list (each_rest 4 two (drop 2 words))))
+    (cond (eqb kind 6) (Order.Draft one (read_each read_drafting 7 two (drop 2 words)))
     (cond (eqb kind 7) (Order.Shorten (read_each read_cut 3 one (drop 1 words)))
     (cond (eqb kind 8) (Order.Fork one two (read_each read_branch 3 three (drop 3 words)))
     (cond (eqb kind 9) (Order.Join one (number two) three)
@@ -405,19 +450,22 @@ read_order kind words =
     (cond (eqb kind 12) (Order.Forget (read_list words))
     (cond (eqb kind 13) (Order.Reset (read_list words))
     (cond (eqb kind 14) (Order.Replay one two three)
-    (cond (eqb kind 15) (Order.Choose (read_each read_sampling 7 one (drop 1 words)))
+    (cond (eqb kind 15) (Order.Choose (read_each read_sampling 5 one (drop 1 words)))
     (cond (eqb kind 16) (Order.Ahead one two (read_list (drop 2 words)))
     (cond (eqb kind 32) Order.Experts
     (cond (eqb kind 40) (Order.Look one two three (read_list (drop 3 words)))
     (cond (eqb kind 41) (Order.Place one two three)
     (cond (eqb kind 42) (Order.Discard (read_list words))
     (cond (eqb kind 48)
-      (Order.RunScored (read_how one) (read_each read_asked 6 two (drop 2 words))
-        (read_list (each_rest 6 two (drop 2 words))))
-    (cond (eqb kind 49) (Order.Mask (read_list words) (read_list (list_rest words)))
+      (Order.RunScored (read_how one) (read_each read_asked 4 two (drop 2 words))
+        (read_list (each_rest 4 two (drop 2 words))))
+    (cond (eqb kind 50)
+      (Order.Redraw (read_each read_again 6 one (drop 1 words)) (read_list (each_rest 6 one (drop 1 words))))
+    (cond (eqb kind 51)
+      (Order.Weigh (read_each read_weighing 10 one (drop 1 words)) (read_list (each_rest 10 one (drop 1 words))))
     (cond (eqb kind 56) (Order.Follow one two three)
     (cond (eqb kind 57) (Order.Row (read_row one (drop 1 words)))
-      Order.Stop)))))))))))))))))))))))
+      Order.Stop))))))))))))))))))))))))
 
 -- ## Which orders the mover takes
 
@@ -436,10 +484,6 @@ abbrev pub message_fits : Order → Bool
 message_fits order = order_fits order && leb (length (body order)) 16777216
 
 -- ## Answers
-
-abbrev pub token_fits : Option ℕ → Bool
-token_fits none = true
-token_fits (some token) = is_token token
 
 abbrev pub likely_fits : Likely → Bool
 likely_fits one = token_fits one.token
@@ -473,6 +517,47 @@ lists_short (Answer.Drafts tokens sure seen others after) =
       && (short_twice (length others) && short_twice (length after))))
 lists_short (Answer.Failed why) = short (length why)
 lists_short (Answer.Experts experts) = experts_fit (length experts)
+lists_short (Answer.Weighed rows) = short (length rows)
+
+abbrev pub best_fits : Option Best → Bool
+best_fits none = true
+best_fits (some best) = is_token best.token
+
+abbrev pub weighed_fits : Weighed → Bool
+weighed_fits one = best_fits one.best
+
+abbrev pub best_words : Option Best → List ℕ
+best_words none = [ 0, 0, 0, 0, 0 ]
+best_words (some best) = best.token ∷ (wide_words best.ahead ++ wide_words best.next)
+
+abbrev pub own_words : Option ℕ → List ℕ
+own_words none = [ 0, 0 ]
+own_words (some ahead) = wide_words ahead
+
+abbrev pub has_best : Option Best → ℕ
+has_best none = 0
+has_best (some _) = 4
+
+abbrev pub has_own : Option ℕ → ℕ
+has_own none = 0
+has_own (some _) = 2
+
+-- The first word says which of the others there are.
+abbrev pub weighed_words : Weighed → List ℕ
+weighed_words one =
+    (cond one.faulty 1 0 + has_own one.own + has_best one.best)
+      ∷ (wide_words one.total ++ (own_words one.own ++ best_words one.best))
+
+abbrev pub read_weighed : List ℕ → Weighed
+read_weighed words =
+    let has = get_or words 0 0 in
+    record {
+      faulty = eqb (has % 2) 1;
+      total = wide words 1;
+      own = cond (eqb (has / 2 % 2) 1) (some (wide words 3)) none;
+      best = cond (eqb (has / 4 % 2) 1)
+        (some (record { token = get_or words 5 0; ahead = wide words 6; next = wide words 8; })) none;
+    }
 
 abbrev pub half : Option ℕ → ℕ
 half none = 65535
@@ -501,6 +586,7 @@ answer_words (Answer.Drafts tokens sure seen others after) =
       ++ (list_words (each_words likely_words others) ++ list_words (each_words likely_words after))))
 answer_words (Answer.Failed why) = text_words why
 answer_words (Answer.Experts experts) = (length experts / 2) ∷ paired experts
+answer_words (Answer.Weighed rows) = length rows ∷ each_words weighed_words rows
 
 abbrev pub scored_rows : List ℕ → Bool
 scored_rows [] = true
@@ -515,6 +601,7 @@ in_vocabulary (Answer.Tokens tokens) = each_fits token_fits tokens
 in_vocabulary (Answer.Drafts tokens _ _ others after) =
     each_fits token_fits tokens && (each_fits likely_fits others && each_fits likely_fits after)
 in_vocabulary (Answer.Experts experts) = each_fits expert_fits experts
+in_vocabulary (Answer.Weighed rows) = each_fits weighed_fits rows
 in_vocabulary _ = true
 
 abbrev pub answer_fits : Answer → Bool
@@ -524,12 +611,28 @@ abbrev pub Are_likely : List Likely → Type 0
 Are_likely [] = ⊤
 Are_likely (one ∷ rest) = (one.chance < 4294967296) × Are_likely rest
 
+abbrev pub Is_wide : (number : ℕ) → Type 0
+Is_wide number = number < 18446744073709551616
+
+abbrev pub Own_wide : Option ℕ → Type 0
+Own_wide none = ⊤
+Own_wide (some ahead) = Is_wide ahead
+
+abbrev pub Best_wide : Option Best → Type 0
+Best_wide none = ⊤
+Best_wide (some best) = Is_wide best.ahead × Is_wide best.next
+
+abbrev pub Are_weighed : List Weighed → Type 0
+Are_weighed [] = ⊤
+Are_weighed (one ∷ rest) = Is_wide one.total × Own_wide one.own × Best_wide one.best × Are_weighed rest
+
 -- What the types of the fields say: words have 32 bits, and bytes 8.
 abbrev pub Sized : Answer → Type 0
 Sized (Answer.Drafts _ sure seen others after) =
     AreWords sure × AreWords seen × Are_likely others × Are_likely after
 Sized (Answer.Failed why) = AreBytes why
 Sized (Answer.Scored words) = AreWords words
+Sized (Answer.Weighed rows) = Are_weighed rows
 Sized _ = ⊤
 
 abbrev pub answer_kind : Answer → ℕ
@@ -540,6 +643,7 @@ answer_kind (Answer.Tokens _) = 3
 answer_kind (Answer.Drafts _ _ _ _ _) = 4
 answer_kind (Answer.Failed _) = 5
 answer_kind (Answer.Experts _) = 32
+answer_kind (Answer.Weighed _) = 51
 
 abbrev pub answer_message : Answer → List ℕ
 answer_message answer = answer_kind answer ∷ length (answer_words answer) ∷ answer_words answer
@@ -564,7 +668,8 @@ read_answer kind words =
     (cond (eqb kind 5) (Answer.Failed (read_text words))
     (cond (eqb kind 32) (Answer.Experts (read_pairs (read_list words)))
     (cond (eqb kind 48) (Answer.Scored words)
-      Answer.Done)))))
+    (cond (eqb kind 51) (Answer.Weighed (read_each read_weighed 10 (get_or words 0 0) (drop 1 words)))
+      Answer.Done))))))
 
 abbrev pub gives_more : Order → Bool
 gives_more (Order.Run _ _ _) = true
@@ -573,6 +678,8 @@ gives_more (Order.Draft _ _) = true
 gives_more (Order.Choose _) = true
 gives_more Order.Experts = true
 gives_more (Order.Follow _ _ _) = true
+gives_more (Order.Redraw _ _) = true
+gives_more (Order.Weigh _ _) = true
 gives_more (Order.Row orders) = not (is_quiet (last_of orders).kind)
 gives_more _ = false
 
@@ -584,9 +691,10 @@ may_be_full _ = false
 abbrev pub tokens_suit : Order → (count : ℕ) → Bool
 tokens_suit (Order.Run _ _ _) _ = true
 tokens_suit (Order.Choose slots) count = eqb count (length slots)
+tokens_suit (Order.Redraw rows _) count = eqb count (length rows)
 tokens_suit (Order.Row orders) count =
     let last = last_of orders in
-    eqb last.kind 5 || (eqb last.kind 15 && eqb count (get_or last.words 0 0))
+    eqb last.kind 5 || ((eqb last.kind 15 || eqb last.kind 50) && eqb count (get_or last.words 0 0))
 tokens_suit _ _ = false
 
 abbrev pub is_some : Option ℕ → Bool
@@ -633,6 +741,13 @@ asks_experts Order.Experts = true
 asks_experts (Order.Row orders) = eqb (last_of orders).kind 32
 asks_experts _ = false
 
+abbrev pub weighed_suit : Order → (count : ℕ) → Bool
+weighed_suit (Order.Weigh rows _) count = eqb count (length rows)
+weighed_suit (Order.Row orders) count =
+    let last = last_of orders in
+    eqb last.kind 51 && eqb count (get_or last.words 0 0)
+weighed_suit _ _ = false
+
 abbrev pub wants_scores : Order → Bool
 wants_scores (Order.RunScored _ _ _) = true
 wants_scores (Order.Row orders) = eqb (last_of orders).kind 48
@@ -647,6 +762,7 @@ suits order (Answer.Drafts tokens sure seen others after) =
     drafts_suit order others (Answer.Drafts tokens sure seen others after)
 suits _ (Answer.Failed _) = true
 suits order (Answer.Experts _) = asks_experts order
+suits order (Answer.Weighed rows) = weighed_suit order (length rows)
 
 -- ## Memory
 
@@ -704,7 +820,8 @@ Made (Order.Follow before token wanted) = plain_fits (Order.Follow before token 
 Made (Order.Look number high wide patches) = plain_fits (Order.Look number high wide patches) ≡ true
 Made (Order.Place _ from_ _) = from_ < 1048576
 Made (Order.Discard numbers) = (plain_fits (Order.Discard numbers) ≡ true) × (length numbers ≤ 1048576)
-Made (Order.Mask rows words) = (plain_fits (Order.Mask rows words) ≡ true) × (length rows ≤ 2048)
+Made (Order.Redraw rows masks) = plain_fits (Order.Redraw rows masks) ≡ true
+Made (Order.Weigh rows masks) = plain_fits (Order.Weigh rows masks) ≡ true
 Made (Order.Row _) = ⊥
 Made _ = ⊤
 

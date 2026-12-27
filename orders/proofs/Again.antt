@@ -3,14 +3,19 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.orders.specs use
-    AreBytes, Are_likely, Sized, answer_fits, answer_kind, answer_message, all_told, answer_words, asked_words, body, branch_words, cut_words,
-    drafting_words, each_fits, each_rest, each_words, told_words, expert_fits, expert_of, half, how_word, is_letter, is_number, is_token,
-    kind, likely_fits, likely_words, list_rest, list_words, message_fits, message_words, order_fits, packed, paired,
-    path_fits, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts, read_each, read_how,
-    read_likely, read_list, read_order, read_pairs, read_row, read_sample,
-    read_sampling, read_text, sample_words, sampling_words, text_words, token_fits, tokens_fit
-from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling
-from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, word
+    AreBytes, Are_likely, Are_weighed, Best_wide, Own_wide, Sized, again_fits, again_words, all_told, answer_fits,
+    answer_kind, answer_message, answer_words, asked_words, best_fits, best_words, body, branch_words, cut_words, drafting_words,
+    each_fits, each_rest, each_words, expert_fits, expert_of, half, has_best, has_own, how_word, is_letter, is_number, is_token, kind,
+    likely_fits, likely_words, list_rest, list_words, message_fits, message_words, order_fits, own_words, packed, paired,
+    path_fits, read_again, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts, read_each,
+    read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text,
+    read_weighed, read_weighing, sample_words, sampling_words, text_words, token_fits, tokens_fit, told_words,
+    weighed_fits, weighed_words, weighing_fits, weighing_words
+from Rattle.orders.types use
+    Again, Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling, Weighing
+from Rattle.sieve.types use Best, Weighed
+from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, wide_words, word
+from RattleGenerated.Prelude use cond
 from native.List use drop, get_or, length, take
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -86,10 +91,10 @@ seed n = omega
 pub sample_again : (sample : Sample) (rest : List ℕ) → read_sample (sample_words sample ++ rest) ≡ sample
 sample_again sample rest = grind (seed sample.seed)
 
-asked_back : (one : Asked) → ComesBack asked_words read_asked 6 one
+asked_back : (one : Asked) → ComesBack asked_words read_asked 4 one
 asked_back one = ((_, _, refl), λ rest. (ap (λ sample. record { prompt = one.prompt; sample = sample; }) (sample_again one.sample rest), refl))
 
-drafting_back : (one : Drafting) → ComesBack drafting_words read_drafting 9 one
+drafting_back : (one : Drafting) → ComesBack drafting_words read_drafting 7 one
 drafting_back one =
     ((_, _, refl), λ rest.
       (ap (λ sample. record { slot = one.slot; token = one.token; position = one.position; depth = one.depth; sample = sample; })
@@ -101,10 +106,55 @@ cut_back one = ((_, _, refl), λ rest. (refl, refl))
 branch_back : (one : Branch) → ComesBack branch_words read_branch 3 one
 branch_back one = ((_, _, refl), λ rest. (refl, refl))
 
-sampling_back : (one : Sampling) → ComesBack sampling_words read_sampling 7 one
+sampling_back : (one : Sampling) → ComesBack sampling_words read_sampling 5 one
 sampling_back one =
     ((_, _, refl), λ rest.
       (ap (λ sample. record { slot = one.slot; position = one.position; sample = sample; }) (sample_again one.sample rest), refl))
+
+-- The same for things of which only those come back that fit.
+pub each_kept : {A : Type 0} (words : A → List ℕ) (read : List ℕ → A) (size : ℕ) (fits : A → Bool)
+    → ((one : A) → fits one ≡ true → ComesBack words read size one)
+    → (all : List A) → each_fits fits all ≡ true → (rest : List ℕ)
+    → (read_each read size (length all) (each_words words all ++ rest) ≡ all)
+      × (each_rest size (length all) (each_words words all ++ rest) ≡ rest)
+each_kept words read size fits back [] _ rest = (refl, refl)
+each_kept words read size fits back (one ∷ all) are rest =
+    let later = each_words words all ++ rest in
+    let ((first, others, opens), again) = back one (grind only are) in
+    let (is_one, leaves) = again later in
+    let (are_all, ends) = each_kept words read size fits back all (grind only are) rest in
+    let moved : (words one ++ each_words words all) ++ rest ≡ first ∷ (others ++ later) =
+      append_assoc (words one) (each_words words all) rest ∙ ap (◌++ later) opens in
+    let whole : words one ++ later ≡ first ∷ (others ++ later) = ap (◌++ later) opens in
+    let one_is : read (first ∷ (others ++ later)) ≡ one = ap read (sym whole) ∙ is_one in
+    let left : drop size (first ∷ (others ++ later)) ≡ later = ap (drop size) (sym whole) ∙ leaves in
+    (ap (read_each read size (suc (length all))) moved
+        ∙ ap (◌∷ read_each read size (length all) (drop size (first ∷ (others ++ later)))) one_is
+        ∙ ap (λ those. one ∷ read_each read size (length all) those) left
+        ∙ ap (one ∷◌) are_all,
+      ap (each_rest size (suc (length all))) moved ∙ ap (each_rest size (length all)) left ∙ ends)
+
+row_back : (row : Option ℕ) → is_number row ≡ true → number (word row) ≡ row
+row_back none _ = refl
+row_back (some row) fits = grind only fits
+
+pub again_again : (one : Again) (rest : List ℕ) → again_fits one ≡ true → read_again (again_words one ++ rest) ≡ one
+again_again one rest fits =
+    let row = row_back one.row (grind only fits) in
+    let sample = sample_again one.sample rest in
+    grind only (row, sample)
+
+again_back : (one : Again) → again_fits one ≡ true → ComesBack again_words read_again 6 one
+again_back one fits = ((_, _, refl), λ rest. (again_again one rest fits, refl))
+
+number_again : (token : Option ℕ) → token_fits token ≡ true → number (word token) ≡ token
+number_again none _ = refl
+number_again (some token) fits = grind
+
+weighing_back : (one : Weighing) → weighing_fits one ≡ true → ComesBack weighing_words read_weighing 10 one
+weighing_back one fits = ((_, _, refl), λ rest.
+    (grind only (again_again one.again (word one.own ∷ one.filter.top_p ∷ one.filter.top_k ∷ one.filter.min_p ∷ rest)
+        (grind only fits), number_again one.own (grind only fits)), refl))
 
 -- The orders of a row come back too. Each of them says how many words it has.
 row_again : (orders : List Message) → read_row (length orders) (each_words told_words orders) ≡ orders
@@ -166,19 +216,19 @@ order_again (Order.Map slabs) _ = ap Order.Map (all_of slabs)
 order_again (Order.Unmap slabs) _ = ap Order.Unmap (all_of slabs)
 order_again Order.Warm _ = refl
 order_again (Order.Run how asked work) _ =
-    let (those, left) = each_again asked_words read_asked 6 asked_back asked (list_words work) in
-    let rest : read_list (each_rest 6 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
+    let (those, left) = each_again asked_words read_asked 4 asked_back asked (list_words work) in
+    let rest : read_list (each_rest 4 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
       ap read_list left ∙ all_of work in
     grind only (those, rest, how_again how)
 order_again (Order.RunScored how asked work) _ =
-    let (those, left) = each_again asked_words read_asked 6 asked_back asked (list_words work) in
-    let rest : read_list (each_rest 6 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
+    let (those, left) = each_again asked_words read_asked 4 asked_back asked (list_words work) in
+    let rest : read_list (each_rest 4 (length asked) (each_words asked_words asked ++ list_words work)) ≡ work =
       ap read_list left ∙ all_of work in
     grind only (those, rest, how_again how)
 order_again (Order.Draft count slots) _ =
     ap (Order.Draft count)
-      (ap (read_each read_drafting 9 (length slots)) (sym (append-nil (each_words drafting_words slots)))
-        ∙ (each_again drafting_words read_drafting 9 drafting_back slots []).0)
+      (ap (read_each read_drafting 7 (length slots)) (sym (append-nil (each_words drafting_words slots)))
+        ∙ (each_again drafting_words read_drafting 7 drafting_back slots []).0)
 order_again (Order.Shorten slots) _ =
     ap Order.Shorten
       (ap (read_each read_cut 3 (length slots)) (sym (append-nil (each_words cut_words slots)))
@@ -196,8 +246,8 @@ order_again (Order.Reset slots) _ = ap Order.Reset (all_of slots)
 order_again (Order.Replay _ _ _) _ = refl
 order_again (Order.Choose slots) _ =
     ap Order.Choose
-      (ap (read_each read_sampling 7 (length slots)) (sym (append-nil (each_words sampling_words slots)))
-        ∙ (each_again sampling_words read_sampling 7 sampling_back slots []).0)
+      (ap (read_each read_sampling 5 (length slots)) (sym (append-nil (each_words sampling_words slots)))
+        ∙ (each_again sampling_words read_sampling 5 sampling_back slots []).0)
 order_again (Order.Ahead slot from_ tokens) _ = ap (Order.Ahead slot from_) (all_of tokens)
 order_again Order.Stop _ = refl
 order_again Order.Experts _ = refl
@@ -205,17 +255,20 @@ order_again (Order.Follow _ _ _) _ = refl
 order_again (Order.Look number high wide patches) _ = ap (Order.Look number high wide) (all_of patches)
 order_again (Order.Place _ _ _) _ = refl
 order_again (Order.Discard numbers) _ = ap Order.Discard (all_of numbers)
-order_again (Order.Mask rows words) _ =
-    let (first, rest) = list_again rows (list_words words) in
-    let second : read_list (list_rest (list_words rows ++ list_words words)) ≡ words = ap read_list rest ∙ all_of words in
-    grind only (first, second)
+order_again (Order.Redraw rows masks) fits =
+    let (those, left) = each_kept again_words read_again 6 again_fits again_back rows (grind only fits) (list_words masks) in
+    let rest : read_list (each_rest 6 (length rows) (each_words again_words rows ++ list_words masks)) ≡ masks =
+      ap read_list left ∙ all_of masks in
+    grind only (those, rest)
+order_again (Order.Weigh rows masks) fits =
+    let (those, left) = each_kept weighing_words read_weighing 10 weighing_fits weighing_back rows (grind only fits)
+      (list_words masks) in
+    let rest : read_list (each_rest 10 (length rows) (each_words weighing_words rows ++ list_words masks)) ≡ masks =
+      ap read_list left ∙ all_of masks in
+    grind only (those, rest)
 order_again (Order.Row orders) _ = ap Order.Row (row_again orders)
 
 -- ## Answers
-
-number_again : (token : Option ℕ) → token_fits token ≡ true → number (word token) ≡ token
-number_again none _ = refl
-number_again (some token) fits = grind
 
 pub options_again : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true
     → (length (options_words tokens) ≡ length tokens) × (read_options (options_words tokens) ≡ tokens)
@@ -249,6 +302,26 @@ pairs_again (first ∷ second ∷ rest) fits even =
     let low : (half first + 65536 * half second) % 65536 ≡ half first = omega only (small, small_too) in
     let high : (half first + 65536 * half second) / 65536 ≡ half second = omega only (small, small_too) in
     (omega only long, grind only (low, high, half_again first one, half_again second two, again))
+
+weighed_again : (one : Weighed) (rest : List ℕ)
+    → (read_weighed (weighed_words one ++ rest) ≡ one) × (drop 10 (weighed_words one ++ rest) ≡ rest)
+weighed_again (record { faulty = false; total = total; own = none; best = none; }) rest = (grind only (seed total), refl)
+weighed_again (record { faulty = true; total = total; own = none; best = none; }) rest = (grind only (seed total), refl)
+weighed_again (record { faulty = false; total = total; own = some own; best = none; }) rest =
+    (grind only (seed total, seed own), refl)
+weighed_again (record { faulty = true; total = total; own = some own; best = none; }) rest =
+    (grind only (seed total, seed own), refl)
+weighed_again (record { faulty = false; total = total; own = none; best = some best; }) rest =
+    (grind only (seed total, seed best.ahead, seed best.next), refl)
+weighed_again (record { faulty = true; total = total; own = none; best = some best; }) rest =
+    (grind only (seed total, seed best.ahead, seed best.next), refl)
+weighed_again (record { faulty = false; total = total; own = some own; best = some best; }) rest =
+    (grind only (seed total, seed own, seed best.ahead, seed best.next), refl)
+weighed_again (record { faulty = true; total = total; own = some own; best = some best; }) rest =
+    (grind only (seed total, seed own, seed best.ahead, seed best.next), refl)
+
+weighed_back : (one : Weighed) → ComesBack weighed_words read_weighed 10 one
+weighed_back one = ((_, _, refl), weighed_again one)
 
 pub answer_again : (answer : Answer) → answer_fits answer ≡ true → Sized answer
     → read_answer (answer_kind answer) (answer_words answer) ≡ answer
@@ -301,6 +374,10 @@ answer_again (Answer.Experts experts) fits _ =
     let front : take (length experts / 2) (paired experts) ≡ paired experts =
       ap (λ count. take count (paired experts)) (sym long) ∙ all_of (paired experts) in
     ap Answer.Experts (ap read_pairs front ∙ again)
+answer_again (Answer.Weighed rows) _ _ =
+    ap Answer.Weighed
+      (ap (read_each read_weighed 10 (length rows)) (sym (append-nil (each_words weighed_words rows)))
+        ∙ (each_again weighed_words read_weighed 10 weighed_back rows []).0)
 
 -- ## The size of the words
 
@@ -346,6 +423,36 @@ words_append : (first second : List ℕ) → AreWords first → AreWords second 
 words_append [] _ _ those = those
 words_append (_ ∷ first) second (small, are) those = (small, words_append first second are those)
 
+wide_small : (number : ℕ) → number < 18446744073709551616 → AreWords (wide_words number)
+wide_small number small = (omega only (small), (omega only (small), tt))
+
+own_small : (own : Option ℕ) → Own_wide own → AreWords (own_words own)
+own_small none _ = (omega only, (omega only, tt))
+own_small (some ahead) small = wide_small ahead small
+
+best_small : (best : Option Best) → (one : best_fits best ≡ true) → Best_wide best → AreWords (best_words best)
+best_small none _ _ = (omega only, (omega only, (omega only, (omega only, (omega only, tt)))))
+best_small (some best) fits (ahead, next) =
+    (grind only (fits), words_append (wide_words best.ahead) (wide_words best.next) (wide_small best.ahead ahead)
+      (wide_small best.next next))
+
+has_small : (one : Weighed) → cond one.faulty 1 0 + has_own one.own + has_best one.best < 4294967296
+has_small (record { faulty = _; total = _; own = none; best = none; }) = grind
+has_small (record { faulty = _; total = _; own = some _; best = none; }) = grind
+has_small (record { faulty = _; total = _; own = none; best = some _; }) = grind
+has_small (record { faulty = _; total = _; own = some _; best = some _; }) = grind
+
+weighed_small : (rows : List Weighed) → each_fits weighed_fits rows ≡ true → Are_weighed rows
+    → AreWords (each_words weighed_words rows)
+weighed_small [] _ _ = tt
+weighed_small (one ∷ rows) fits (total, own, best, are) =
+    let parts = words_append (own_words one.own) (best_words one.best) (own_small one.own own)
+      (best_small one.best (grind only fits) best) in
+    words_append (weighed_words one) (each_words weighed_words rows)
+      (has_small one, words_append (wide_words one.total) (own_words one.own ++ best_words one.best)
+        (wide_small one.total total) parts)
+      (weighed_small rows (grind only fits) are)
+
 body_small : (answer : Answer) → answer_fits answer ≡ true → Sized answer → AreWords (answer_words answer)
 body_small Answer.Done _ _ = tt
 body_small Answer.Full _ _ = tt
@@ -365,6 +472,7 @@ body_small (Answer.Drafts tokens sure seen others after) fits (sure_small, seen_
       (grind, options_small tokens (grind only fits)) three
 body_small (Answer.Failed why) fits sized = (grind, packed_small why sized)
 body_small (Answer.Experts experts) fits _ = (grind, pairs_small experts (grind only fits))
+body_small (Answer.Weighed rows) fits sized = (grind, weighed_small rows (grind only fits) sized)
 
 kind_small : (answer : Answer) → answer_kind answer < 2 ^ 32
 kind_small Answer.Done = grind
@@ -374,6 +482,7 @@ kind_small (Answer.Tokens _) = grind
 kind_small (Answer.Drafts _ _ _ _ _) = grind
 kind_small (Answer.Failed _) = grind
 kind_small (Answer.Experts _) = grind
+kind_small (Answer.Weighed _) = grind
 
 pub count_small : (answer : Answer) → answer_fits answer ≡ true → length (answer_words answer) < 16777217
 count_small answer fits = grind only fits

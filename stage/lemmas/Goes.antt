@@ -7,7 +7,7 @@ from Rattle.orders.specs.Lemmas.Few use few-slots
 from Rattle.orders.specs.Lemmas.Sendable use look-goes, sized-goes
 from Rattle.orders.types use Branch, Cut, Order, Sampling
 from Rattle.stage.specs use
-    Within, all_below, begin_fork, chosen, cut, each, end_fork, end_one, fork, fresh, give, has_all, has_point, in_fork, is_shared, is_whole, join, known_of, length_of, lesser, may_begin, may_choose, may_cut, may_split, point_of, reset, restore, restore_point, split, split_one, unless, used, win
+    Within, all_open, all_weighed, begin_fork, chosen, cut, each, end_fork, end_one, fork, fresh, give, has_all, has_point, in_fork, is_shared, is_whole, join, known_of, length_of, lesser, may_begin, may_choose, may_cut, may_split, point_of, reset, restore, restore_point, split, split_one, unless, used, win
 from Rattle.stage.specs.Lemmas.Within use allowed, allowed-then, alone-within, chosen-within, cut-within, each-first, end-within, ended, none-some, point-within, reset-within, split-none, used-within
 from Rattle.stage.types use Forked, Known, Point, Stage
 from RattleGenerated.Prelude use cond
@@ -190,7 +190,7 @@ choose-goes slots stage may within (any, apart, right) =
     let some_ : 0 < length (each_of sampling_slot slots) = omega only (any, each-long sampling_slot slots) in
     let all_once : once (each_of sampling_slot slots) ≡ true = grind only (some_, there, apart) in
     let few = few-of sampling_slot slots all_once in
-    sized-goes (Order.Choose slots) (1 + 7 * length slots) (grind only (few, all_once, those)) refl (omega only few)
+    sized-goes (Order.Choose slots) (1 + 5 * length slots) (grind only (few, all_once, those)) refl (omega only few)
 
 shorten-goes : (slots : List Cut) (stage next : Stage) → each cut slots (some stage) ≡ some next → Within stage → Made (Order.Shorten slots)
     → Sendable (Order.Shorten slots)
@@ -211,7 +211,7 @@ made-goes (Order.Run _ _ _) _ _ is _ _ = absurd (none-some is)
 made-goes (Order.RunScored _ _ _) _ _ is _ _ = absurd (none-some is)
 made-goes (Order.Draft count slots) _ _ _ _ made =
     let few = few-of drafting_slot slots (grind only made) in
-    sized-goes (Order.Draft count slots) (2 + 9 * length slots) made refl (omega only few)
+    sized-goes (Order.Draft count slots) (2 + 7 * length slots) made refl (omega only few)
 made-goes (Order.Shorten slots) stage next is within made = shorten-goes slots (used stage) next is (used-within stage within) made
 made-goes (Order.Fork slot base branches) stage next is within made =
     let fits = fork-goes slot base branches (used stage) next is (used-within stage within) made in
@@ -243,8 +243,7 @@ made-goes (Order.Replay slot from_ kept) stage next is within _ =
     let short : kept < 1048576 = grind only may in
     sized-goes (Order.Replay slot from_ kept) 3 (grind only (small, less, short)) refl omega
 made-goes (Order.Choose slots) stage next is within made =
-    let may = (allowed (may_choose stage slots && all_below (length slots) stage.masked) is).0 in
-    choose-goes slots stage (grind only may) within made
+    choose-goes slots stage (allowed (may_choose stage slots) is).0 within made
 made-goes (Order.Ahead slot from_ tokens) stage next is within made =
     let (may, _) = allowed-then (is_whole (used stage) slot && leb (from_ + length tokens) 1048576) is in
     let small : slot < 64 = slot-in slot (used stage) (grind only may) (used-within stage within) in
@@ -259,7 +258,12 @@ made-goes (Order.Place slot from_ number) stage next is within made =
     sized-goes (Order.Place slot from_ number) 3 (grind only (small, made)) refl omega
 made-goes (Order.Discard numbers) _ _ _ _ (fits, few) =
     sized-goes (Order.Discard numbers) (1 + length numbers) fits refl (omega only few)
-made-goes (Order.Mask rows words) _ _ _ _ (fits, few) =
-    let wide : length words ≡ 4040 * length rows = grind only fits in
-    sized-goes (Order.Mask rows words) (2 + length rows + length words) fits refl (omega only (few, wide))
+made-goes (Order.Redraw rows masks) _ _ _ _ made =
+    let few : length rows ≤ 8 = grind only made in
+    let wide : length masks ≡ 4040 * length rows = grind only made in
+    sized-goes (Order.Redraw rows masks) (2 + 6 * length rows + length masks) made refl (omega only (few, wide))
+made-goes (Order.Weigh rows masks) _ _ _ _ made =
+    let few : length rows ≤ 8 = grind only made in
+    let wide : length masks ≤ 4040 * length rows = grind only made in
+    sized-goes (Order.Weigh rows masks) (2 + 10 * length rows + length masks) made refl (omega only (few, wide))
 made-goes (Order.Row _) _ _ _ _ made = absurd made

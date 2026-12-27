@@ -4,7 +4,7 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    Points_within, Within, ahead, all_below, begin_fork, branches_ran, chosen, cut, cut_known, drafts_of, each, end_fork, end_one, forget, fork, fresh, give, has_all, has_point, have_run, if_so, in_fork, is_branch, is_half, is_shared, is_whole, join, join_known, keep, known_of, leaves_out, length_of, lesser, many, map_one, may_begin, may_choose, may_cut, may_draft, may_follow, may_run, may_split, part_known, part_one, part_takes, point_of, prompt_of, put, ran_of, replay, reset, restore, restore_point, routed_by, rows_of, run, split, split_one, start, unless, unmap_one, used, win, without, without_rows
+    Points_within, Within, again_by, ahead, all_open, all_weighed, begin_fork, branches_ran, chosen, cut, cut_known, drafts_of, each, end_fork, end_one, forget, fork, fresh, give, has_all, has_point, have_run, if_so, in_fork, is_branch, is_half, is_shared, is_whole, join, join_known, keep, known_of, leaves_out, length_of, lesser, many, map_one, may_begin, may_choose, may_cut, may_draft, may_follow, may_run, may_split, part_known, part_one, part_takes, point_of, prompt_of, put, ran_of, replay, reset, restore, restore_point, routed_by, rows_of, run, split, split_one, start, unless, unmap_one, used, win, without, without_rows
 from Rattle.stage.types use Forked, Known, Point, Stage
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, leb, ltb
@@ -292,7 +292,7 @@ give-within (Order.Forget numbers) stage next is within = each-within forget for
 give-within (Order.Reset slots) stage next is within = each-within reset reset-within slots (used stage) next is (used-within stage within)
 give-within (Order.Replay slot from_ kept) stage next is within = replay-within slot from_ kept (used stage) next is (used-within stage within)
 give-within (Order.Choose slots) stage next is within =
-    if-within (may_choose stage slots && all_below (length slots) stage.masked) (used stage) next is (used-within stage within)
+    if-within (may_choose stage slots) (used stage) next is (used-within stage within)
 give-within (Order.Ahead slot from_ tokens) stage next is within =
     ahead-within slot from_ (length tokens) (used stage) next is (used-within stage within)
 give-within Order.Stop stage _ is within = subst Within (inside is) (used-within stage within)
@@ -301,8 +301,8 @@ give-within (Order.Follow before _ wanted) stage next is within = if-within (may
 give-within (Order.Look _ _ _ _) stage _ is within = subst Within (inside is) (used-within stage within)
 give-within (Order.Place slot _ _) stage next is within = if-within (is_whole stage slot) (used stage) next is (used-within stage within)
 give-within (Order.Discard _) stage _ is within = subst Within (inside is) (used-within stage within)
-give-within (Order.Mask rows _) stage _ is within =
-    subst Within (inside is) (record { few = within.few; long = within.long; points = within.points; forks = within.forks; })
+give-within (Order.Redraw rows _) stage next is within = if-within (all_open stage rows) stage next is within
+give-within (Order.Weigh rows _) stage next is within = if-within (all_weighed stage rows) stage next is within
 give-within (Order.Row _) _ _ is _ = absurd (none-some is)
 
 -- ## Passes
@@ -350,7 +350,7 @@ branches-within (some stage) next is within =
 
 pub run-within : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → Within stage → Within next
 run-within asked work stage next is within =
-    let begins : Stage = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; } in
+    let begins : Stage = record stage { slots = without_rows stage.slots; drafted = 0; again = again_by work; routed = routed_by work; } in
     let step = part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) in
     let good : Within begins = record {
       few = omega only (within.few, rows-few stage.slots);

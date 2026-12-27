@@ -14,7 +14,7 @@ from Rattle.drafts.types use Limits, Request, Source
 from Rattle.guesses.specs use
     All_below, Each_beside, Each_inside, Each_there, Inside_at, Learns, Ran, Right_beside, Served_at, all_fit, all_of,
     chance_in, counted_many, drafting_of, drafting_one, first_copy, first_depth, first_source, fits, guessed, is_same,
-    is_there, known, lesser, likely_in, matching, no_plan, not, of_one, of_writer, one_ready, place_of, plain,
+    is_there, known, lesser, likely_in, matching, no_plan, not, of_one, of_writer, one_ready, place_of,
     plan_at, plan_of, plan_or_none, plans_from, ready_from, slots_of, tail_from, tail_of, token_in, tree_at,
     tree_without, without, writer_at, writer_fits
 from Rattle.guesses.types use Beside, Guesses, Pass, Plan, Tree, Writer
@@ -282,17 +282,17 @@ pub drafting-next : (sources : List Source) (at : ℕ) {next : ℕ} {source : So
 drafting-next sources at found more = ap drafting (drop-next sources at found more)
 
 -- The source for a request that is alone, from what the program found on the way.
-pub first-is : (request : Request) (alone : Alone) (sample : Sample) (limits : Limits) {depth count : ℕ} {copy : Copy}
-    {source : Source} → depth ≡ first_depth request alone limits → ¬ (depth ≡ 0) → plain sample ≡ true
+pub first-is : (request : Request) (alone : Alone) (limits : Limits) {depth count : ℕ} {copy : Copy}
+    {source : Source} → depth ≡ first_depth request alone limits → ¬ (depth ≡ 0)
     → copy ≡ found_by request.text.tokens (drop (length request.text.tokens - 64) request.text.tokens) depth
     → count ≡ alone-specs.copy alone copy.count copy.matched depth (alone-specs.extra_of request.at)
-    → source ≡ or_copy copy (uncopied depth request) count → source ≡ first_source request alone sample limits
-first-is request alone sample limits {depth} {count} {copy} deep some is-plain copy-is count-is is =
+    → source ≡ or_copy copy (uncopied depth request) count → source ≡ first_source request alone limits
+first-is request alone limits {depth} {count} {copy} deep some copy-is count-is is =
     let extra = alone-specs.extra_of request.at in
     let some-too : ¬ (first_depth request alone limits ≡ 0) = λ none. some (deep ∙ none) in
     is ∙ ap (or_copy copy (uncopied depth request)) count-is
       ∙ ap (λ c. or_copy c (uncopied depth request) (alone-specs.copy alone c.count c.matched depth extra)) copy-is
-      ∙ ap (first_copy request alone) deep ∙ sym (pick-one is-plain) ∙ sym (pick-two (eqb-no some-too))
+      ∙ ap (first_copy request alone) deep ∙ sym (pick-two (eqb-no some-too))
 
 -- ## Writers and slots
 

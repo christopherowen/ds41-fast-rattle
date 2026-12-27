@@ -128,7 +128,7 @@ pub impl-Stage-run_on-loop-part-init : goal.impl-Stage-run_on-loop-part-init-goa
 impl-Stage-run_on-loop-part-init it =
     let self = it.args.self in
     let first : Stage = record self {
-      slots = it.without_rows-slots.result; drafted = 0; masked = it.new-masked.result; routed = it.after-if-kind-eq2.value; } in
+      slots = it.without_rows-slots.result; drafted = 0; again = it.after-if-kind-eq2-2.value; routed = it.after-if-kind-eq2.value; } in
     let slots : first.slots ≡ without_rows self.slots = it.without_rows-slots.ensures.value ∙ ap without_rows it.as_slice.ensures.value in
     let parts : it.into_iter.result ≡ it.args.work.now.parts = grind in
     let goes : it.args.goes ≡ true

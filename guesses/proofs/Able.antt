@@ -13,7 +13,7 @@ from Rattle.drafts.types use Limits, Request, Source
 from Rattle.guesses.crate.proofs.Steps use inside, there, true_or_not
 from Rattle.guesses.specs use
     Able, All_able, All_left, All_served, Left_so, Served, Served_at, certain_of, first_copy, first_depth, first_most,
-    first_source, fits, lesser, plain, slots_of, studies, use_of, writer_at
+    first_source, fits, lesser, slots_of, studies, use_of, writer_at
 from Rattle.guesses.types use Beside, Guesses, Writer
 from Rattle.orders.types use Sample
 from RattleGenerated.Prelude use None, Option, Some, cond
@@ -114,15 +114,12 @@ first-few request alone limits =
     least : (room rows heads : ℕ) {depth : ℕ} → depth ≤ lesser (lesser 8 (lesser room rows)) heads → depth ≤ room
     least room rows heads few = grind only few
 
-first-works : (request : Request) (alone : Alone) (sample : Sample) (limits : Limits)
-    → Works limits.places request (first_source request alone sample limits)
-first-works request alone sample limits =
+first-works : (request : Request) (alone : Alone) (limits : Limits)
+    → Works limits.places request (first_source request alone limits)
+first-works request alone limits =
     let depth = first_depth request alone limits in
     let few = first-few request alone limits in
-    or-nothing {places = limits.places} {request = request} (eqb depth 0) (λ some.
-      either {places = limits.places} {request = request} (plain sample)
-        {one = first_copy request alone depth} {two = source_of depth (first_most request limits) request}
-        (copied-works depth (grind only some) few) (source-works limits.places depth (first_most request limits) request few))
+    or-nothing {places = limits.places} {request = request} (eqb depth 0) (λ some. copied-works depth (grind only some) few)
   where
     copied-works : (depth : ℕ) → 0 < depth → depth ≤ room_of limits.places request
         → Works limits.places request (first_copy request alone depth)
@@ -136,12 +133,12 @@ first-works request alone sample limits =
             {one = Source.Drafter depth} {two = Source.Table certain} (some, few) tt)
           tt
 
-pub first-able : (writers : List Writer) (slot : ℕ) {all : List Request} (request : Request) (alone : Alone) (sample : Sample)
-    (limits : Limits) → All_left writers all → get_elem? all slot ≡ Some request
-    → Able (writer_at slot writers) (first_source request alone sample limits)
-first-able writers slot {all} request alone sample limits left found =
-    works-able limits.places request (writer_at slot writers) (first_source request alone sample limits)
-      (first-works request alone sample limits) (subst (Left_so (writer_at slot writers)) found (left slot))
+pub first-able : (writers : List Writer) (slot : ℕ) {all : List Request} (request : Request) (alone : Alone) (limits : Limits)
+    → All_left writers all → get_elem? all slot ≡ Some request
+    → Able (writer_at slot writers) (first_source request alone limits)
+first-able writers slot {all} request alone limits left found =
+    works-able limits.places request (writer_at slot writers) (first_source request alone limits)
+      (first-works request alone limits) (subst (Left_so (writer_at slot writers)) found (left slot))
 
 pub one-able : (writers : List Writer) {writer : Writer} {source : Source} → get_elem? writers 0 ≡ Some writer
     → Able (writer_at writer.slot writers) source → All_able writers writers [ source ]

@@ -3,7 +3,7 @@
 pub mod Lemmas
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.orders.types use Asked, Branch, Cut, Drafting, Order, Sampling
+from Rattle.orders.types use Again, Asked, Branch, Cut, Drafting, Order, Sampling, Weighing
 from Rattle.pool.types use Copied
 from Rattle.share.types use Rows, Work
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
@@ -50,7 +50,7 @@ start most pages slab slabs = record {
   forked = none;
   routed = 0;
   drafted = 0;
-  masked = [];
+  again = 0;
 }
 
 -- ## Slabs
@@ -309,17 +309,27 @@ may_draft stage (one ∷ rest) =
 abbrev pub may_follow : Stage → (before wanted : ℕ) → Bool
 may_follow stage before wanted = ltb (before + wanted) stage.drafted
 
--- Whether so many rows have all of these.
-abbrev pub all_below : (most : ℕ) → List ℕ → Bool
-all_below _ [] = true
-all_below most (row ∷ rest) = ltb row most && all_below most rest
+-- A slot's last row gives the token after it.
+abbrev pub ends_at : Stage → (slot position : ℕ) → Bool
+ends_at stage slot position =
+    let known = known_of stage slot in
+    is_whole stage slot && ((has_all known && known.end) && eqb (position + 1) known.length)
 
 abbrev pub may_choose : Stage → List Sampling → Bool
 may_choose _ [] = true
-may_choose stage (one ∷ rest) =
-    let known = known_of stage one.slot in
-    (is_whole stage one.slot && ((has_all known && known.end) && eqb (one.position + 1) known.length))
-      && may_choose stage rest
+may_choose stage (one ∷ rest) = ends_at stage one.slot one.position && may_choose stage rest
+
+-- A row of the last pass, or the last one of a slot.
+abbrev pub is_open : Stage → Again → Bool
+is_open stage one = elim one.row [ none ↦ ends_at stage one.slot one.position | some row ↦ ltb row stage.again ]
+
+abbrev pub all_open : Stage → List Again → Bool
+all_open _ [] = true
+all_open stage (one ∷ rest) = is_open stage one && all_open stage rest
+
+abbrev pub all_weighed : Stage → List Weighing → Bool
+all_weighed _ [] = true
+all_weighed stage (one ∷ rest) = is_open stage one.again && all_weighed stage rest
 
 -- ## Passes
 
@@ -515,19 +525,14 @@ part_one kind from_ to prompt whole part stage =
         (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part known) stage)))
       none
 
--- How many rows get a token: all of slots that write, and else the last one of each part, if the pass has a prompt's end and
--- goes on to the last layer.
-abbrev pub heads_of : Work → ℕ
-heads_of work = cond (eqb work.kind 2) (rows_in 0 work.parts) (cond (eqb work.kind 1 && eqb work.to 40) (length work.parts) 0)
-
 abbrev pub goes_with : Stage → List Asked → Work → Bool
 goes_with stage asked work =
     half_takes stage.half asked work && prompts_go_on stage (eqb work.kind 2) asked work.parts
 
 abbrev pub may_run : Stage → List Asked → Work → Bool
 may_run stage asked work =
-    asked_well stage asked work && (fork_takes stage.forked work && (all_below (heads_of work) stage.masked
-      && (copies_there stage work.copies && goes_with stage asked work)))
+    asked_well stage asked work && (fork_takes stage.forked work
+      && (copies_there stage work.copies && goes_with stage asked work))
 
 abbrev pub have_run : Option Forked → Option Forked
 have_run none = none
@@ -541,13 +546,17 @@ branches_ran (some stage) = some (record stage { forked = have_run stage.forked 
 abbrev pub routed_by : Work → ℕ
 routed_by work = cond (eqb work.kind 2 && leb (rows_in 0 work.parts) 64) (rows_in 0 work.parts) 0
 
+-- How many of its rows may draw again: all of slots that write.
+abbrev pub again_by : Work → ℕ
+again_by work = cond (eqb work.kind 2 && leb (rows_in 0 work.parts) 192) (rows_in 0 work.parts) 0
+
 abbrev pub run : List Asked → Work → Stage → Option Stage
 run asked work stage =
     cond (may_run stage asked work)
       (branches_ran
         (each (part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts))
           work.parts
-          (some (record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; }))))
+          (some (record stage { slots = without_rows stage.slots; drafted = 0; again = again_by work; routed = routed_by work; }))))
       none
 
 -- ## All orders
@@ -561,9 +570,9 @@ drafts_of count slots = cond (eqb slots 1) count 0
 abbrev pub draft : (count : ℕ) → List Drafting → Stage → Option Stage
 draft count slots stage = if_so (may_draft stage slots) (record stage { drafted = drafts_of count (length slots) })
 
--- All orders but four use what the drafter has left, and the masks.
+-- After all orders but six nobody can speak of what the drafter has left, nor of the rows of the last pass.
 abbrev pub used : Stage → Stage
-used stage = record stage { drafted = 0; masked = []; }
+used stage = record stage { drafted = 0; again = 0; }
 
 abbrev pub give : Order → Stage → Option Stage
 give (Order.Load _ _ _ _ _ _) _ = none
@@ -581,7 +590,7 @@ give (Order.Restore slot length number) stage = restore slot length number (used
 give (Order.Forget numbers) stage = each forget numbers (some (used stage))
 give (Order.Reset slots) stage = each reset slots (some (used stage))
 give (Order.Replay slot from_ kept) stage = replay slot from_ kept (used stage)
-give (Order.Choose slots) stage = if_so (may_choose stage slots && all_below (length slots) stage.masked) (used stage)
+give (Order.Choose slots) stage = if_so (may_choose stage slots) (used stage)
 give (Order.Ahead slot from_ tokens) stage = ahead slot from_ (length tokens) (used stage)
 give Order.Stop stage = some (used stage)
 give Order.Experts stage = if_so (ltb 0 stage.routed) stage
@@ -590,7 +599,8 @@ give (Order.Follow before _ wanted) stage = if_so (may_follow stage before wante
 give (Order.Look _ _ _ _) stage = some (used stage)
 give (Order.Place slot _ _) stage = if_so (is_whole stage slot) (used stage)
 give (Order.Discard _) stage = some (used stage)
-give (Order.Mask rows _) stage = some (record (used stage) { masked = rows })
+give (Order.Redraw rows _) stage = if_so (all_open stage rows) stage
+give (Order.Weigh rows _) stage = if_so (all_weighed stage rows) stage
 -- Its orders come here one by one.
 give (Order.Row _) _ = none
 

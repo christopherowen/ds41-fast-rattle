@@ -244,12 +244,6 @@ slots_of (writer ∷ rest) = writer.slot ∷ slots_of rest
 
 -- ## Where the drafts come from
 
--- Greedy, or without `top_p` and `top_k`.
-abbrev pub plain : Sample → Bool
-plain sample =
-    eqb sample.temperature 0 || (leb 2147483648 sample.temperature
-      || (eqb sample.top_p 1065353216 && eqb sample.top_k 0))
-
 abbrev pub first_most : Request → Limits → ℕ
 first_most request limits = lesser 8 (lesser (room_of limits.places request) (lesser 192 limits.rows - 1))
 
@@ -264,21 +258,20 @@ first_copy request alone depth =
     cond (eqb count 0) (uncopied depth request)
       (Source.Copy (record { from = copy.from; count = count; matched = copy.matched; }))
 
--- With one request, its own rule for copies, or the usual one if the sampling isn't plain.
-abbrev pub first_source : Request → Alone → Sample → Limits → Source
-first_source request alone sample limits =
+-- With one request, its own rule for copies.
+abbrev pub first_source : Request → Alone → Limits → Source
+first_source request alone limits =
     let depth = first_depth request alone limits in
-    cond (eqb depth 0) Source.Nothing
-      (cond (plain sample) (first_copy request alone depth) (source_of depth (first_most request limits) request))
+    cond (eqb depth 0) Source.Nothing (first_copy request alone depth)
 
-abbrev pub first_or : Option Request → Option Beside → Sample → Limits → Source
-first_or (Some request) (Some beside) sample limits = first_source request beside.alone sample limits
-first_or _ _ _ _ = Source.Nothing
+abbrev pub first_or : Option Request → Option Beside → Limits → Source
+first_or (Some request) (Some beside) limits = first_source request beside.alone limits
+first_or _ _ _ = Source.Nothing
 
 abbrev pub only : Guesses → List Writer → List Source
 only self [] = []
 only self (writer ∷ _) =
-    first_or (get_elem? self.requests writer.slot) (get_elem? self.beside writer.slot) writer.sample self.limits ∷ []
+    first_or (get_elem? self.requests writer.slot) (get_elem? self.beside writer.slot) self.limits ∷ []
 
 abbrev pub sources_of : Guesses → List Writer → (held : ℕ) → List Source
 sources_of self writers held =
@@ -308,16 +301,6 @@ abbrev pub temperature_of : List Writer → ℕ
 temperature_of [] = 0
 temperature_of (writer ∷ _) = writer.sample.temperature
 
--- Tokens that are drawn have to be drawn from all.
-abbrev pub sided : Sample → Bool
-sided sample =
-    not (drawn sample.temperature)
-      || (eqb sample.top_k 0 && (leb 1065353216 sample.top_p && ltb sample.top_p 2139095040))
-
-abbrev pub first_sided : List Writer → Bool
-first_sided [] = false
-first_sided (writer ∷ _) = sided writer.sample
-
 -- What `plan` has to remember, if these slots fit.
 abbrev pub asked_for : Guesses → List Writer → (held : ℕ) → (free : Bool) → Asked
 asked_for self writers held free =
@@ -326,7 +309,7 @@ asked_for self writers held free =
       sources = sources_of self writers held;
       held = held;
       temperature = temperature_of writers;
-      free = free && first_sided writers;
+      free = free;
     }
 
 abbrev pub order_for : List Writer → Asked → Order

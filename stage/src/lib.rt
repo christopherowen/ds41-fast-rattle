@@ -15,9 +15,9 @@
 
 ghost {
     from Rattle.stage.specs use
-        ahead, all_below, all_mapped, all_spelled, asked_well, branches_run, copies_there, cover, cut, cut_known,
-        each, forget, fork, fork_takes, fresh, give, goes_on, goes_with, half_takes, has_memory, has_point, heads_of,
-        in_fork, is_branch, is_half, is_in, is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of,
+        ahead, all_mapped, all_open, all_spelled, all_weighed, asked_well, branches_run, copies_there, cover, cut, cut_known,
+        each, ends_at, forget, fork, fork_takes, fresh, give, goes_on, goes_with, half_takes, has_memory, has_point,
+        in_fork, is_branch, is_half, is_in, is_open, is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of,
         longest, many, map_one, may_begin, may_choose, may_draft, may_follow, may_fork, may_run, may_split, once,
         pages_for, part_goes, part_known, part_one, part_takes, parts_go, point_of, prompt_of, prompts_go_on, put,
         reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
@@ -29,7 +29,7 @@ ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
 ghost { from std.Option use none };
 
-use orders::{Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
+use orders::{Again, Asked, Branch, Cut, Drafting, Order, Sampling, Weighing, LONGEST, SLOTS, VOCABULARY};
 use pool::Copied;
 use share::{Rows, Work};
 use std::vec::Vec;
@@ -136,8 +136,8 @@ pub struct Stage {
     pub routed: u32,
     /// How many drafts the last `Draft` was for, if `Follow` may go on from them, or 0.
     pub drafted: u32,
-    /// The rows of the next pass or choice that have a mask.
-    pub masked: Vec<u32>,
+    /// How many rows of the last pass may draw again: all if the slots write, until the next order that does anything else.
+    pub again: u32,
     ghost some: { 0 < slab },
 }
 
@@ -158,8 +158,7 @@ impl Stage {
             slots.push(fresh());
             left -= 1;
         }
-        let (points, masked) = (Vec::new(), Vec::new());
-        Stage { most, pages, slab, mapped, slots, points, half: None, forked: None, routed: 0, drafted: 0, masked }
+        Stage { most, pages, slab, mapped, slots, points: Vec::new(), half: None, forked: None, routed: 0, drafted: 0, again: 0 }
     }
 
     /// What the mover knows after an order, or nothing if it mustn't get this one now. For a pass there is `run`.
@@ -177,12 +176,17 @@ impl Stage {
             Order::Follow { before, token: _, wanted } => {
                 return if this.may_follow(*before, *wanted) { Some(this) } else { None };
             }
+            Order::Redraw { rows, masks: _ } => {
+                return if this.all_open(rows.as_slice()) { Some(this) } else { None };
+            }
+            Order::Weigh { rows, masks: _ } => {
+                return if this.all_weighed(rows.as_slice()) { Some(this) } else { None };
+            }
             _ => {}
         }
-        // All others use what the drafter has left, and the masks.
+        // After all others nobody can speak of what the drafter has left, nor of the rows of the last pass.
         this.drafted = 0;
-        let masked = this.masked;
-        this.masked = Vec::new();
+        this.again = 0;
         match order {
             Order::Draft { count, slots } => {
                 if !this.may_draft(slots.as_slice()) {
@@ -200,19 +204,12 @@ impl Stage {
             Order::Forget { numbers } => this.forget(numbers.as_slice()),
             Order::Reset { slots } => this.reset(slots.as_slice()),
             Order::Replay { slot, from, kept } => this.replay(*slot, *from, *kept),
-            Order::Choose { slots } => {
-                let may = this.may_choose(slots.as_slice()) && all_below(slots.len() as u64, masked.as_slice());
-                if may { Some(this) } else { None }
-            }
+            Order::Choose { slots } => if this.may_choose(slots.as_slice()) { Some(this) } else { None },
             Order::Ahead { slot, from, tokens } => this.ahead(*slot, *from, tokens.len()),
             // What pictures there are, and where, is in `shown`.
             Order::Look { .. } => Some(this),
             Order::Place { slot, from: _, number: _ } => if this.is_whole(*slot) { Some(this) } else { None },
             Order::Discard { .. } => Some(this),
-            Order::Mask { rows, words: _ } => {
-                this.masked.extend_from_copies(rows.as_slice());
-                Some(this)
-            }
             Order::Stop => Some(this),
             _ => None,
         }
@@ -224,22 +221,20 @@ impl Stage {
         ensures { result ≡ run asked.now work.now self }
     {
         if !self.asked_well(asked, work) || !fork_takes(&self.forked, work)
-            || !all_below(heads_of(work), self.masked.as_slice()) || !self.copies_there(work.copies.as_slice())
-            || !self.goes_with(asked, work) {
+            || !self.copies_there(work.copies.as_slice()) || !self.goes_with(asked, work) {
             return None;
         }
         self.run_on(asked, work, false)
     }
 
-    /// The same for a pass that has the right form and just the branches that were ordered, if each mask is for one of its
-    /// rows, its slots have all rows they need, the pages of its copies have memory, and each part goes on where its slot is,
-    /// with all its pages and with tokens that the model has. Then nothing is looked at.
+    /// The same for a pass that has the right form and just the branches that were ordered, if its slots have all rows they
+    /// need, the pages of its copies have memory, and each part goes on where its slot is, with all its pages and with
+    /// tokens that the model has. Then nothing is looked at.
     #[total]
     pub fn run_held(self, asked: &[Asked], work: &Work) -> Stage
         requires goes { parts_go self (eqb work.now.kind 2) (eqb work.now.from 0) work.now.parts ≡ true }
         requires well { asked_well self asked.now work.now ≡ true }
         requires takes { fork_takes self.forked work.now ≡ true }
-        requires masks { all_below (heads_of work.now) self.masked ≡ true }
         requires copies { copies_there self work.now.copies ≡ true }
         requires enough { prompts_go_on self (eqb work.now.kind 2) asked.now work.now.parts ≡ true }
         requires half { half_takes self.half asked.now work.now ≡ true }
@@ -261,10 +256,10 @@ impl Stage {
         let parts = work.parts.as_slice();
         let mut this = self;
         this.drafted = 0;
-        this.masked = Vec::new();
         this.slots = without_rows(this.slots.as_slice());
         let rows = rows_in(parts);
         this.routed = if work.kind == DECODE && rows <= ROUTES { rows as u32 } else { 0 };
+        this.again = if work.kind == DECODE && rows <= FEW { rows as u32 } else { 0 };
         let whole = leaves_out(work.kind, asked, parts);
         for part in parts {
             this = this.part_one(work.kind, work.from, work.to, prompt_of(asked), whole, part, goes)?;
@@ -666,10 +661,51 @@ impl Stage {
         ensures { result ≡ may_choose self.now slots.now }
     {
         for one in slots {
-            let known = self.known(one.slot);
-            let has_all = known.window && known.whole <= known.length && known.end;
-            let fits = one.position < known.length && known.length - one.position == 1;
-            if !(self.is_whole(one.slot) && has_all && fits) {
+            if !self.ends_at(one.slot, one.position) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn ends_at(&self, slot: u32, position: u32) -> bool
+        ensures { result ≡ ends_at self.now slot position }
+    {
+        let known = self.known(slot);
+        let has_all = known.window && known.whole <= known.length && known.end;
+        self.is_whole(slot) && has_all && position < known.length && known.length - position == 1
+    }
+
+    #[total]
+    fn is_open(&self, one: &Again) -> bool
+        ensures { result ≡ is_open self.now one.now }
+    {
+        match one.row {
+            None => self.ends_at(one.slot, one.position),
+            Some(row) => row < self.again,
+        }
+    }
+
+    /// The rows are still there after `Experts`, which only reads other ones.
+    #[total]
+    fn all_open(&self, rows: &[Again]) -> bool
+        ensures { result ≡ all_open self.now rows.now }
+    {
+        for one in rows {
+            if !self.is_open(one) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[total]
+    fn all_weighed(&self, rows: &[Weighing]) -> bool
+        ensures { result ≡ all_weighed self.now rows.now }
+    {
+        for one in rows {
+            if !self.is_open(&one.again) {
                 return false;
             }
         }
@@ -891,33 +927,6 @@ fn tokens_fit(tokens: &[u32]) -> bool
 {
     for &token in tokens {
         if token >= VOCABULARY {
-            return false;
-        }
-    }
-    true
-}
-
-/// How many rows of a pass get a token: all if the slots write, and else the last one of each part, if the pass has a
-/// prompt's end and goes on to the last layer.
-#[total]
-fn heads_of(work: &Work) -> u64
-    ensures { result ≡ heads_of work.now }
-{
-    if work.kind == DECODE {
-        rows_in(work.parts.as_slice())
-    } else if work.kind == PROMPT_END && work.to == LAYERS {
-        work.parts.len() as u64
-    } else {
-        0
-    }
-}
-
-#[total]
-fn all_below(most: u64, rows: &[u32]) -> bool
-    ensures { result ≡ all_below most rows.now }
-{
-    for &row in rows {
-        if row as u64 >= most {
             return false;
         }
     }

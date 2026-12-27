@@ -1,7 +1,9 @@
 -- How many words an order has.
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
-from Rattle.orders.specs use body, branch_words, cut_words, drafting_words, each_words, kind, list_words, may_end, row_size, sampling_words
+from Rattle.orders.specs use
+    again_words, body, branch_words, cut_words, drafting_words, each_words, kind, list_words, may_end, row_size,
+    sampling_words, weighing_words
 from Rattle.orders.types use Order
 from native.List use length
 from std.Bool use true
@@ -22,8 +24,8 @@ each_long words size long (one ∷ all) =
 pub size_right : (order : Order) (count : ℕ) → row_size order ≡ some count
     → (count ≡ length (body order)) × (may_end (kind order) ≡ true)
 size_right (Order.Draft _ all) count is =
-    let counted : 2 + 9 * length all ≡ count = grind only (is) in
-    (omega only (counted, each_long drafting_words 9 (λ _. refl) all), refl)
+    let counted : 2 + 7 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long drafting_words 7 (λ _. refl) all), refl)
 size_right (Order.Shorten all) count is =
     let counted : 1 + 3 * length all ≡ count = grind only (is) in
     (omega only (counted, each_long cut_words 3 (λ _. refl) all), refl)
@@ -31,11 +33,16 @@ size_right (Order.Fork _ _ all) count is =
     let counted : 3 + 3 * length all ≡ count = grind only (is) in
     (omega only (counted, each_long branch_words 3 (λ _. refl) all), refl)
 size_right (Order.Choose all) count is =
-    let counted : 1 + 7 * length all ≡ count = grind only (is) in
-    (omega only (counted, each_long sampling_words 7 (λ _. refl) all), refl)
-size_right (Order.Mask rows words) count is =
-    let counted : 2 + length rows + length words ≡ count = grind only (is) in
-    (omega only (counted, length_append (list_words rows) (list_words words)), refl)
+    let counted : 1 + 5 * length all ≡ count = grind only (is) in
+    (omega only (counted, each_long sampling_words 5 (λ _. refl) all), refl)
+size_right (Order.Redraw rows masks) count is =
+    let counted : 2 + 6 * length rows + length masks ≡ count = grind only (is) in
+    (omega only (counted, each_long again_words 6 (λ _. refl) rows,
+      length_append (each_words again_words rows) (list_words masks)), refl)
+size_right (Order.Weigh rows masks) count is =
+    let counted : 2 + 10 * length rows + length masks ≡ count = grind only (is) in
+    (omega only (counted, each_long weighing_words 10 (λ _. refl) rows,
+      length_append (each_words weighing_words rows) (list_words masks)), refl)
 size_right (Order.Join _ _ _) count is = (grind only (is), refl)
 size_right (Order.Keep _ _ _) count is = (grind only (is), refl)
 size_right (Order.Restore _ _ _) count is = (grind only (is), refl)

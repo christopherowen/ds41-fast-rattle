@@ -23,7 +23,7 @@ ghost {
         Right, Served, Was_open, all_of, as_planned, base_of, by_chance, certain_of, chosen_of, counted_of,
         drafting_of, drawn, ends_same, first_source, fits, flat, follow_of, followed_of, guessed, heard_of,
         is_there_tree, known, last_of,
-        later_chances, later_tokens, lesser, likeliest, live, matching, next_miss, numbered, of_one, place_of, plain,
+        later_chances, later_tokens, lesser, likeliest, live, matching, next_miss, numbered, of_one, place_of,
         plan_of, planned, ready_from, replanned, rows_after, rows_free, rows_of, rows_won, same_token, settled,
         side_ready, slots_fit, slots_of, sources_of, studied, tail_from, taught, terms_of, told_alone,
         told_earned, tree_at, use_of
@@ -372,27 +372,11 @@ fn slots_of(writers: &[Writer]) -> Vec<usize>
 
 // ## Where the drafts of one stream come from
 
-/// `is_pld_sampler_eligible`: whether a copy may take the place of the drafter's tokens by the rule for one stream.
-#[total]
-fn plain(sample: Sample) -> bool
-    ensures { result ≡ plain sample }
-{
-    sample.temperature == 0 || 0x8000_0000 <= sample.temperature || (sample.top_p == 0x3f80_0000 && sample.top_k == 0)
-}
-
-/// Whether a slot that writes alone may have a branch: its token is drawn from all, or it is the likeliest one.
-#[total]
-fn sided(sample: Sample) -> bool
-    ensures { result ≡ Rattle.guesses.specs.sided sample }
-{
-    !drawn(sample.temperature) || (sample.top_k == 0 && 0x3f80_0000 <= sample.top_p && sample.top_p < 0x7f80_0000)
-}
-
 /// Where the drafts come from if there is only one request.
 #[total]
-fn first_source(request: &Request, alone: &Alone, sample: Sample, limits: Limits) -> Source
+fn first_source(request: &Request, alone: &Alone, limits: Limits) -> Source
     requires { Whole request.now × Alone_right alone.now }
-    ensures is { result ≡ first_source request.now alone.now sample limits }
+    ensures is { result ≡ first_source request.now alone.now limits }
     ensures few { count_of result ≤ 8 }
 {
     let most = lesser(DRAFTS, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
@@ -400,9 +384,6 @@ fn first_source(request: &Request, alone: &Alone, sample: Sample, limits: Limits
     let depth = alone.depth(lesser(most, limits.heads), extra);
     if depth == 0 {
         return Source::Nothing;
-    }
-    if !plain(sample) {
-        return request.source(depth, most);
     }
     let copy = request.text().propose(depth);
     let count = alone.copy(copy.count, copy.matched, depth, extra);
@@ -1087,9 +1068,8 @@ impl Guesses {
         self.serve(writers);
         let who = slots_of(writers);
         let sources = self.sources(writers, who.as_slice(), held);
-        let (temperature, sided) =
-            if let [first, ..] = writers { (first.sample.temperature, sided(first.sample)) } else { (0, false) };
-        let asked = Asked { who, sources, held, temperature, free: free && sided };
+        let temperature = if let [first, ..] = writers { first.sample.temperature } else { 0 };
+        let asked = Asked { who, sources, held, temperature, free };
         let count = deepest(asked.sources.as_slice());
         if count == 0 {
             let settled = self.settle(&asked, &[], &[], &[], &[], &[]);
@@ -1135,7 +1115,7 @@ impl Guesses {
     {
         if held == 1 && let [writer] = writers && let [slot] = who {
             let mut one = Vec::new();
-            one.push(first_source(&self.requests[*slot], &self.beside[*slot].alone, writer.sample, self.limits));
+            one.push(first_source(&self.requests[*slot], &self.beside[*slot].alone, self.limits));
             return one;
         }
         shared(self.requests.as_slice(), who, self.limits, self.turn)

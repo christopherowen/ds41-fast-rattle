@@ -12,17 +12,18 @@ ghost { from Rattle.orders.types use Order, Taken };
 ghost { from Rattle.wire.specs use bytes };
 ghost {
     from Rattle.orders.specs use
-        Sized, above, all_told, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
+        Sized, above, again_fits, again_words, all_told, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
         branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
         drafting_words, drafts_are, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, how_word,
         in_vocabulary, is_finite, is_quiet, kind, last_of, may_end, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
         order_fits, others_of, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
-        read_each, read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text, row_size, sample_fits,
+        read_again, read_each, read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text, read_weighed, read_weighing, row_size, sample_fits,
         sample_words, sampling_fits, plain_fits, row_fits, sampling_slot, sampling_words, short, short_twice, sizes, slot_fits, suits, text_words,
-        token_fits, tokens_fit, told, told_fits, told_words
+        token_fits, tokens_fit, told, told_fits, told_words, weighed_fits, weighed_words, weighing_fits, weighing_words
 };
 
 use masks::reduced::consistent;
+use sieve::{Best, Filter, Weighed};
 use std::vec::Vec;
 use wire::words::{after, at, copy, from_bytes, number, push_options, push_wide, read_options, starts_with, wide, word};
 use wire::words::{to_bytes, ABSENT};
@@ -48,16 +49,16 @@ pub const LONGEST_SIDE: u32 = 3072;
 pub const MOST_ROWS: u32 = 1024;
 /// A bit for each token.
 pub const MASK: u32 = 4040;
+/// So many rows draw again in one order.
+pub const MOST_AGAIN: usize = 8;
 /// What stands for none.
 const NO_EXPERT: u32 = 65_535;
 
-/// How to choose a token from the logits. The temperature and `top_p` are the bits of floats.
+/// How to choose a token from the logits. The temperature is the bits of a float.
 #[derive(Clone, Copy, Drop)]
 pub struct Sample {
     pub seed: u64,
     pub temperature: u32,
-    pub top_p: u32,
-    pub top_k: u32,
 }
 
 /// What a pass has to know of a part beside its rows.
@@ -112,6 +113,23 @@ pub struct Sampling {
     pub slot: u32,
     pub position: u32,
     pub sample: Sample,
+}
+
+/// A row that gives a token once more. It is a row of the last pass, or none for the state after the last row of its slot.
+#[derive(Clone, Copy, Drop)]
+pub struct Again {
+    pub row: Option<u32>,
+    pub slot: u32,
+    pub position: u32,
+    pub sample: Sample,
+}
+
+/// A row whose logits are weighed. `own` is the token that it gave, if that may come.
+#[derive(Clone, Copy, Drop)]
+pub struct Weighing {
+    pub again: Again,
+    pub own: Option<u32>,
+    pub filter: Filter,
 }
 
 /// A token that the drafter found likely, or none if a row had numbers that aren't any. `chance` has the bits of the
@@ -169,10 +187,12 @@ pub enum Order {
     Place { slot: u32, from: u32, number: u32 },
     /// Nobody needs these pictures any more.
     Discard { numbers: Vec<u32> },
-    /// Which tokens may come in these rows of the next order, if that is `Run` or `Choose`. After any other it holds no
-    /// more. A row is a row of the pass if the slots write, else a part, or a slot of `Choose`. `words` has `MASK` words
-    /// for each, one after the other. Token `n` may come if bit `n % 32` of word `n / 32` is 1.
-    Mask { rows: Vec<u32>, words: Vec<u32> },
+    /// These rows draw again, and only what their masks allow. `masks` has `MASK` words for each, one after the other.
+    /// Token `n` may come if bit `n % 32` of word `n / 32` is 1. `stage` says which rows there are.
+    Redraw { rows: Vec<Again>, masks: Vec<u32> },
+    /// What the logits of these rows say to their filters. There is a mask for each, or none for all. Only rank 0's mover
+    /// knows the logits of all tokens, and the others say zeros.
+    Weigh { rows: Vec<Weighing>, masks: Vec<u32> },
     /// Two orders or more, one after the other. All but the last are such whose answer has nothing in it, so nobody has to
     /// wait for it. The answer is that of the last one. `Load`, `Map`, `Unmap`, `Warm`, `Look` and `Stop` are never in a row.
     Row { orders: Vec<Message> },
@@ -214,6 +234,8 @@ pub enum Answer {
     /// Six experts of layer 8 for the first row of the last pass, then as many of layers 16, 24 and 36, and then the
     /// same for each other row, in the order of the pass. Nothing if a row had numbers that aren't any.
     Experts { experts: Vec<Option<u32>> },
+    /// What `sieve` needs of each row.
+    Weighed { rows: Vec<Weighed> },
 }
 
 /// What the bytes from the mover begin with.
@@ -271,7 +293,7 @@ fn row_size(order: &Order) -> Option<usize>
     ensures { result ≡ row_size order.now }
 {
     match order {
-        Order::Draft { count: _, slots } => Some(2 + 9 * slots.len()),
+        Order::Draft { count: _, slots } => Some(2 + 7 * slots.len()),
         Order::Shorten { slots } => Some(1 + 3 * slots.len()),
         Order::Fork { slot: _, base: _, branches } => Some(3 + 3 * branches.len()),
         Order::Join { .. } => Some(3),
@@ -280,13 +302,14 @@ fn row_size(order: &Order) -> Option<usize>
         Order::Forget { numbers } => Some(1 + numbers.len()),
         Order::Reset { slots } => Some(1 + slots.len()),
         Order::Replay { .. } => Some(3),
-        Order::Choose { slots } => Some(1 + 7 * slots.len()),
+        Order::Choose { slots } => Some(1 + 5 * slots.len()),
         Order::Ahead { slot: _, from: _, tokens } => Some(3 + tokens.len()),
         Order::Experts => Some(0),
         Order::Follow { .. } => Some(3),
         Order::Place { .. } => Some(3),
         Order::Discard { numbers } => Some(1 + numbers.len()),
-        Order::Mask { rows, words } => Some(2 + rows.len() + words.len()),
+        Order::Redraw { rows, masks } => Some(2 + 6 * rows.len() + masks.len()),
+        Order::Weigh { rows, masks } => Some(2 + 10 * rows.len() + masks.len()),
         _ => None,
     }
 }
@@ -400,14 +423,60 @@ fn slot_fits(slot: u32) -> bool
     slot < SLOTS
 }
 
-/// A temperature from 0 on, and `top_p` from 0 to 1. The bits of a float are in the order of its values, and those of
-/// the zero with a sign are 2^31.
+/// A temperature that is finite, and not below 0. The bits of a float are in the order of its values.
 #[total]
 pub fn sample_fits(sample: &Sample) -> bool
     ensures { result ≡ sample_fits sample.now }
 {
-    (sample.temperature < 0x7f80_0000 || sample.temperature == 0x8000_0000)
-        && (sample.top_p <= 0x3f80_0000 || sample.top_p == 0x8000_0000)
+    sample.temperature < 0x7f80_0000
+}
+
+#[total]
+fn again_fits(one: &Again) -> bool
+    ensures { result ≡ again_fits one.now }
+{
+    let there = match one.row {
+        Some(row) => row != ABSENT,
+        None => true,
+    };
+    there && slot_fits(one.slot) && one.position < LONGEST && sample_fits(&one.sample)
+}
+
+#[total]
+fn all_again_fit(all: &[Again]) -> bool
+    ensures { result ≡ each_fits again_fits all.now }
+{
+    for one in all {
+        if !again_fits(one) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `top_p` and `min_p` are at most 1, and a filter only acts on tokens that are drawn.
+#[total]
+fn weighing_fits(one: &Weighing) -> bool
+    ensures { result ≡ weighing_fits one.now }
+{
+    let own = match one.own {
+        Some(token) => token < VOCABULARY,
+        None => true,
+    };
+    again_fits(&one.again) && 0 < one.again.sample.temperature && own && one.filter.top_p <= 0x3f80_0000
+        && one.filter.min_p <= 0x3f80_0000
+}
+
+#[total]
+fn all_weighing_fit(all: &[Weighing]) -> bool
+    ensures { result ≡ each_fits weighing_fits all.now }
+{
+    for one in all {
+        if !weighing_fits(one) {
+            return false;
+        }
+    }
+    true
 }
 
 #[total]
@@ -653,14 +722,15 @@ pub fn picture_fits(high: u32, wide: u32, patches: &[u32]) -> bool
 fn is_quiet(kind: u32) -> bool
     ensures { result ≡ is_quiet kind }
 {
-    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42
 }
 
 #[total]
 fn may_end(kind: u32) -> bool
     ensures { result ≡ may_end kind }
 {
-    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 56
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 50
+        || kind == 51 || kind == 56
 }
 
 /// Whether this is what an order writes, and one that fits.
@@ -802,9 +872,13 @@ fn plain_fits(order: &Order) -> bool
         Order::Discard { numbers } => {
             short(numbers.len()) && 0 < numbers.len() && distinct(numbers.as_slice())
         }
-        Order::Mask { rows, words } => {
-            short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
-                && words.len() == MASK as usize * rows.len()
+        Order::Redraw { rows, masks } => {
+            0 < rows.len() && rows.len() <= MOST_AGAIN && all_again_fit(rows.as_slice())
+                && masks.len() == MASK as usize * rows.len()
+        }
+        Order::Weigh { rows, masks } => {
+            0 < rows.len() && rows.len() <= MOST_AGAIN && all_weighing_fit(rows.as_slice())
+                && (masks.len() == 0 || masks.len() == MASK as usize * rows.len())
         }
         Order::Row { .. } => false,
     }
@@ -840,7 +914,8 @@ fn kind(order: &Order) -> u32
         Order::Look { .. } => 40,
         Order::Place { .. } => 41,
         Order::Discard { .. } => 42,
-        Order::Mask { .. } => 49,
+        Order::Redraw { .. } => 50,
+        Order::Weigh { .. } => 51,
         Order::Row { .. } => 57,
     }
 }
@@ -887,7 +962,7 @@ fn push_sample(words: &mut Vec<u32>, sample: &Sample)
     ensures { words.new ≡ words.old ++ sample_words sample.now }
 {
     push_wide(words, sample.seed);
-    words.extend_from_copies(&[sample.temperature, sample.top_p, sample.top_k]);
+    words.push(sample.temperature);
 }
 
 #[total]
@@ -935,6 +1010,33 @@ fn push_sampling(words: &mut Vec<u32>, all: &[Sampling])
     for one in all {
         words.extend_from_copies(&[one.slot, one.position]);
         push_sample(words, &one.sample);
+    }
+}
+
+#[total]
+fn push_again(words: &mut Vec<u32>, one: &Again)
+    ensures { words.new ≡ words.old ++ again_words one.now }
+{
+    words.extend_from_copies(&[word(one.row), one.slot, one.position]);
+    push_sample(words, &one.sample);
+}
+
+#[total]
+fn push_all_again(words: &mut Vec<u32>, all: &[Again])
+    ensures { words.new ≡ words.old ++ each_words again_words all.now }
+{
+    for one in all {
+        push_again(words, one);
+    }
+}
+
+#[total]
+fn push_weighing(words: &mut Vec<u32>, all: &[Weighing])
+    ensures { words.new ≡ words.old ++ each_words weighing_words all.now }
+{
+    for one in all {
+        push_again(words, &one.again);
+        words.extend_from_copies(&[word(one.own), one.filter.top_p, one.filter.top_k, one.filter.min_p]);
     }
 }
 
@@ -1024,8 +1126,14 @@ fn body(order: &Order) -> Vec<u32>
             words.push(orders.len() as u32);
             push_row(&mut words, orders.as_slice());
         }
-        Order::Mask { rows, words: masks } => {
-            push_list(&mut words, rows.as_slice());
+        Order::Redraw { rows, masks } => {
+            words.push(rows.len() as u32);
+            push_all_again(&mut words, rows.as_slice());
+            push_list(&mut words, masks.as_slice());
+        }
+        Order::Weigh { rows, masks } => {
+            words.push(rows.len() as u32);
+            push_weighing(&mut words, rows.as_slice());
             push_list(&mut words, masks.as_slice());
         }
     }
@@ -1064,17 +1172,17 @@ fn read_text(words: &[u32]) -> Vec<u8>
 fn read_sample(words: &[u32]) -> Sample
     ensures { result ≡ read_sample words.now }
 {
-    Sample { seed: wide(words, 0), temperature: at(words, 2), top_p: at(words, 3), top_k: at(words, 4) }
+    Sample { seed: wide(words, 0), temperature: at(words, 2) }
 }
 
 #[total]
 fn read_all_asked(words: &[u32], count: u32) -> Vec<Asked>
-    ensures { result ≡ read_each read_asked 6 count words.now }
+    ensures { result ≡ read_each read_asked 4 count words.now }
 {
     let (mut all, mut rest, mut left) = (Vec::new(), words, count);
     while 0 < left && 0 < rest.len() {
         all.push(Asked { prompt: at(rest, 0), sample: read_sample(after(rest, 1)) });
-        rest = after(rest, 6);
+        rest = after(rest, 4);
         left -= 1;
     }
     all
@@ -1095,7 +1203,7 @@ fn each_rest(words: &[u32], size: usize, count: u32) -> &[u32]
 
 #[total]
 fn read_all_drafting(words: &[u32], count: u32) -> Vec<Drafting>
-    ensures { result ≡ read_each read_drafting 9 count words.now }
+    ensures { result ≡ read_each read_drafting 7 count words.now }
 {
     let (mut all, mut rest, mut left) = (Vec::new(), words, count);
     while 0 < left && 0 < rest.len() {
@@ -1106,7 +1214,7 @@ fn read_all_drafting(words: &[u32], count: u32) -> Vec<Drafting>
             depth: at(rest, 3),
             sample: read_sample(after(rest, 4)),
         });
-        rest = after(rest, 9);
+        rest = after(rest, 7);
         left -= 1;
     }
     all
@@ -1140,12 +1248,46 @@ fn read_all_branches(words: &[u32], count: u32) -> Vec<Branch>
 
 #[total]
 fn read_all_sampling(words: &[u32], count: u32) -> Vec<Sampling>
-    ensures { result ≡ read_each read_sampling 7 count words.now }
+    ensures { result ≡ read_each read_sampling 5 count words.now }
 {
     let (mut all, mut rest, mut left) = (Vec::new(), words, count);
     while 0 < left && 0 < rest.len() {
         all.push(Sampling { slot: at(rest, 0), position: at(rest, 1), sample: read_sample(after(rest, 2)) });
-        rest = after(rest, 7);
+        rest = after(rest, 5);
+        left -= 1;
+    }
+    all
+}
+
+#[total]
+fn read_again(words: &[u32]) -> Again
+    ensures { result ≡ read_again words.now }
+{
+    Again { row: number(at(words, 0)), slot: at(words, 1), position: at(words, 2), sample: read_sample(after(words, 3)) }
+}
+
+#[total]
+fn read_all_again(words: &[u32], count: u32) -> Vec<Again>
+    ensures { result ≡ read_each read_again 6 count words.now }
+{
+    let (mut all, mut rest, mut left) = (Vec::new(), words, count);
+    while 0 < left && 0 < rest.len() {
+        all.push(read_again(rest));
+        rest = after(rest, 6);
+        left -= 1;
+    }
+    all
+}
+
+#[total]
+fn read_all_weighing(words: &[u32], count: u32) -> Vec<Weighing>
+    ensures { result ≡ read_each read_weighing 10 count words.now }
+{
+    let (mut all, mut rest, mut left) = (Vec::new(), words, count);
+    while 0 < left && 0 < rest.len() {
+        let filter = Filter { top_p: at(rest, 7), top_k: at(rest, 8), min_p: at(rest, 9) };
+        all.push(Weighing { again: read_again(rest), own: number(at(rest, 6)), filter });
+        rest = after(rest, 10);
         left -= 1;
     }
     all
@@ -1190,7 +1332,7 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         4 => Order::Warm,
         5 => {
             let rest = after(words, 2);
-            Order::Run { how: read_how(one), asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 6, two)) }
+            Order::Run { how: read_how(one), asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 4, two)) }
         }
         6 => Order::Draft { count: one, slots: read_all_drafting(after(words, 2), two) },
         7 => Order::Shorten { slots: read_all_cuts(after(words, 1), one) },
@@ -1209,9 +1351,16 @@ fn read_order(kind: u32, words: &[u32]) -> Order
         42 => Order::Discard { numbers: read_list(words) },
         48 => {
             let rest = after(words, 2);
-            Order::RunScored { how: read_how(one), asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 6, two)) }
+            Order::RunScored { how: read_how(one), asked: read_all_asked(rest, two), work: read_list(each_rest(rest, 4, two)) }
         }
-        49 => Order::Mask { rows: read_list(words), words: read_list(list_rest(words)) },
+        50 => {
+            let rest = after(words, 1);
+            Order::Redraw { rows: read_all_again(rest, one), masks: read_list(each_rest(rest, 6, one)) }
+        }
+        51 => {
+            let rest = after(words, 1);
+            Order::Weigh { rows: read_all_weighing(rest, one), masks: read_list(each_rest(rest, 10, one)) }
+        }
         56 => Order::Follow { before: one, token: two, wanted: three },
         57 => Order::Row { orders: read_row(after(words, 1), one) },
         _ => Order::Stop,
@@ -1244,6 +1393,7 @@ fn lists_short(answer: &Answer) -> bool
         Answer::Failed { why } => short(why.len()),
         Answer::Experts { experts } => 0 < experts.len() && experts.len() <= (ROUTES * ROUTED) as usize
             && experts.len() % ROUTED as usize == 0,
+        Answer::Weighed { rows } => short(rows.len()),
     }
 }
 
@@ -1258,6 +1408,7 @@ pub fn in_vocabulary(answer: &Answer) -> bool
             are_tokens(tokens.as_slice()) && all_likely_fit(others.as_slice()) && all_likely_fit(next.as_slice())
         }
         Answer::Experts { experts } => are_experts(experts.as_slice()),
+        Answer::Weighed { rows } => all_weighed_fit(rows.as_slice()),
         _ => true,
     }
 }
@@ -1302,6 +1453,62 @@ fn all_likely_fit(all: &[Likely]) -> bool
         }
     }
     true
+}
+
+#[total]
+fn all_weighed_fit(all: &[Weighed]) -> bool
+    ensures { result ≡ each_fits weighed_fits all.now }
+{
+    for one in all {
+        let fits = match one.best {
+            Some(best) => best.token < VOCABULARY,
+            None => true,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}
+
+/// Ten words for each. The first one says which of the others there are.
+#[total]
+fn push_weighed(words: &mut Vec<u32>, all: &[Weighed])
+    ensures { words.new ≡ words.old ++ each_words weighed_words all.now }
+{
+    for one in all {
+        let (has_own, own) = match one.own {
+            Some(ahead) => (2, ahead),
+            None => (0, 0),
+        };
+        let (has_best, best) = match one.best {
+            Some(best) => (4, best),
+            None => (0, Best { token: 0, ahead: 0, next: 0 }),
+        };
+        words.push((if one.faulty { 1 } else { 0 }) + has_own + has_best);
+        push_wide(words, one.total);
+        push_wide(words, own);
+        words.push(best.token);
+        push_wide(words, best.ahead);
+        push_wide(words, best.next);
+    }
+}
+
+#[total]
+fn read_all_weighed(words: &[u32], count: u32) -> Vec<Weighed>
+    ensures { result ≡ read_each read_weighed 10 count words.now }
+{
+    let (mut all, mut rest, mut left) = (Vec::new(), words, count);
+    while 0 < left && 0 < rest.len() {
+        let has = at(rest, 0);
+        let own = if has / 2 % 2 == 1 { Some(wide(rest, 3)) } else { None };
+        let best = Best { token: at(rest, 5), ahead: wide(rest, 6), next: wide(rest, 8) };
+        let best = if has / 4 % 2 == 1 { Some(best) } else { None };
+        all.push(Weighed { faulty: has % 2 == 1, total: wide(rest, 1), own, best });
+        rest = after(rest, 10);
+        left -= 1;
+    }
+    all
 }
 
 /// Two words for each.
@@ -1417,6 +1624,10 @@ fn answer_words(answer: &Answer) -> Vec<u32>
             words.push(experts.len() as u32 / 2);
             push_pairs(&mut words, experts.as_slice());
         }
+        Answer::Weighed { rows } => {
+            words.push(rows.len() as u32);
+            push_weighed(&mut words, rows.as_slice());
+        }
     }
     words
 }
@@ -1434,6 +1645,7 @@ fn answer_message(answer: &Answer) -> Vec<u32>
         Answer::Drafts { .. } => 4,
         Answer::Failed { .. } => 5,
         Answer::Experts { .. } => 32,
+        Answer::Weighed { .. } => 51,
     };
     let words = answer_words(answer);
     let mut message = Vec::new();
@@ -1459,6 +1671,7 @@ fn read_answer(kind: u32, words: &[u32]) -> Answer
             rows.extend_from_copies(words);
             Answer::Scored { words: rows }
         }
+        51 => Answer::Weighed { rows: read_all_weighed(after(words, 1), at(words, 0)) },
         _ => Answer::Done,
     }
 }
@@ -1493,6 +1706,8 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
             Order::Choose { .. } => false,
             Order::Experts => false,
             Order::Follow { .. } => false,
+            Order::Redraw { .. } => false,
+            Order::Weigh { .. } => false,
             Order::Row { orders } => is_quiet(last_of(orders.as_slice()).0),
             _ => true,
         },
@@ -1509,9 +1724,10 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
         Answer::Tokens { tokens } => match order {
             Order::Run { .. } => true,
             Order::Choose { slots } => tokens.len() == slots.len(),
+            Order::Redraw { rows, .. } => tokens.len() == rows.len(),
             Order::Row { orders } => {
                 let (kind, words) = last_of(orders.as_slice());
-                kind == 5 || kind == 15 && tokens.len() == at(words, 0) as usize
+                kind == 5 || (kind == 15 || kind == 50) && tokens.len() == at(words, 0) as usize
             }
             _ => false,
         },
@@ -1531,6 +1747,14 @@ pub fn suits(order: &Order, answer: &Answer) -> bool
         Answer::Experts { .. } => match order {
             Order::Experts => true,
             Order::Row { orders } => last_of(orders.as_slice()).0 == 32,
+            _ => false,
+        },
+        Answer::Weighed { rows: found } => match order {
+            Order::Weigh { rows, .. } => found.len() == rows.len(),
+            Order::Row { orders } => {
+                let (kind, words) = last_of(orders.as_slice());
+                kind == 51 && found.len() == at(words, 0) as usize
+            }
             _ => false,
         },
         Answer::Failed { .. } => true,

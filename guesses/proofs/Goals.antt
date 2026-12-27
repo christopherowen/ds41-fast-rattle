@@ -191,8 +191,7 @@ first_source-returns-clause-is it =
           | inl way ↦ way.value-is ∙ way.uncopied.ensures.is ∙ sym (pick-one (eqb-yes way.if-count-eq0.is))
           | inr way ↦ way.value-is ∙ sym (pick-two (eqb-no way.if-count-eq0.is))
         ] in
-    first-is request alone it.args.sample limits depth-is it.if-depth-eq0.is
-      (sym it.plain.ensures.value ∙ it.if-not-plain.is) copy-is count-is source-is
+    first-is request alone limits depth-is it.if-depth-eq0.is copy-is count-is source-is
 
 -- ## What the drafter is asked, and what it says
 
@@ -793,7 +792,7 @@ impl-Guesses-sources-returns-then-len-eq1-clause-able it =
           (ap (λ who. get_elem? who 0) (sym it.requires.1) ∙ it.element-who.is))
         (subst (Able (writer_at slot writers)) (sym it.first_source.ensures.is)
           (first-able writers slot {all = it.args.self.now.requests} it.element-value.value it.element-value-2.value.alone
-            writer.sample it.args.self.now.limits
+            it.args.self.now.limits
             it.requires.3 (ap (λ all. get_elem? all slot) (sym it.deref.ensures.value) ∙ it.element-value.is)))))
 
 pub impl-Guesses-sources-returns-clause-able : goal.impl-Guesses-sources-returns-clause-able-goal

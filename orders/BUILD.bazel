@@ -4,6 +4,7 @@ rattle_library(
     name = "orders",
     deps = [
         "//masks",
+        "//sieve",
         "//vocabulary",
         "//wire",
         "@rattle//library/std",
