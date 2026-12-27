@@ -1,0 +1,100 @@
+-- A reply without its body still has all before that.
+from RattleGenerated.Prelude use ThisTarget
+mod Bodyless where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral
+from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural
+from Rattle.http.specs use answer, starts, status_line, without_body
+from Rattle.http.types use
+    BadRequest, Bare, EventStream, Fine, Forbidden, GatewayTimeout, Internal, JsonText, Kind, NotFound, NotImplemented,
+    Overloaded, PayloadTooLarge, PlainText, Status, Timeout, Unavailable
+from Rattle.json.specs use ascii
+from native.List use drop, length, take
+from std.Bool use false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+digits-pass : (digits rest : List ℕ) → AreDigits digits → without_body (digits ++ rest) ≡ digits ++ without_body rest
+digits-pass [] _ _ = refl
+digits-pass (c ∷ digits) rest ((low, high), all) = grind only (low, high, digits-pass digits rest all)
+
+-- The first field begins with a `C`.
+line-passes : (status : Status) (rest : List ℕ)
+    → without_body (status_line status ++ (67 ∷ rest)) ≡ status_line status ++ without_body (67 ∷ rest)
+line-passes Fine rest = refl
+line-passes BadRequest rest = refl
+line-passes Forbidden rest = refl
+line-passes NotFound rest = refl
+line-passes Timeout rest = refl
+line-passes PayloadTooLarge rest = refl
+line-passes Internal rest = refl
+line-passes NotImplemented rest = refl
+line-passes Unavailable rest = refl
+line-passes GatewayTimeout rest = refl
+line-passes Overloaded rest = refl
+
+-- What stands before the length.
+abbrev before_length : Kind → List ℕ
+before_length JsonText = ascii "Content-Type: application/json\r\nContent-Length: "
+before_length PlainText = ascii "Content-Type: text/plain\r\nContent-Length: "
+before_length EventStream = ascii "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nContent-Length: "
+before_length Bare = ascii "Content-Length: "
+
+abbrev last_field : List ℕ
+last_field = ascii "\r\nConnection: close\r\n\r\n"
+
+abbrev all_fields : Kind → (size : List ℕ) → List ℕ
+all_fields kind size = before_length kind ++ (size ++ last_field)
+
+fields-pass : (kind : Kind) (size body : List ℕ) → AreDigits size
+    → without_body (before_length kind ++ (size ++ (last_field ++ body))) ≡ all_fields kind size
+fields-pass JsonText size body are = ap (before_length JsonText ++◌) (digits-pass size (last_field ++ body) are)
+fields-pass PlainText size body are = ap (before_length PlainText ++◌) (digits-pass size (last_field ++ body) are)
+fields-pass EventStream size body are =
+    ap (before_length EventStream ++◌) (digits-pass size (last_field ++ body) are)
+fields-pass Bare size body are = ap (before_length Bare ++◌) (digits-pass size (last_field ++ body) are)
+
+flat : (status : Status) (kind : Kind) (body : List ℕ)
+    → answer status kind body
+      ≡ status_line status ++ (before_length kind ++ (of_natural (length body) ++ (last_field ++ body)))
+flat status JsonText body = simp (append_assoc)
+flat status PlainText body = simp (append_assoc)
+flat status EventStream body = simp (append_assoc)
+flat status Bare body = simp (append_assoc)
+
+all-pass : (status : Status) (kind : Kind) (size body : List ℕ) → AreDigits size
+    → without_body (status_line status ++ (before_length kind ++ (size ++ (last_field ++ body))))
+      ≡ status_line status ++ all_fields kind size
+all-pass status JsonText size body are =
+    line-passes status _ ∙ ap (status_line status ++◌) (fields-pass JsonText size body are)
+all-pass status PlainText size body are =
+    line-passes status _ ∙ ap (status_line status ++◌) (fields-pass PlainText size body are)
+all-pass status EventStream size body are =
+    line-passes status _ ∙ ap (status_line status ++◌) (fields-pass EventStream size body are)
+all-pass status Bare size body are = line-passes status _ ∙ ap (status_line status ++◌) (fields-pass Bare size body are)
+
+pub all-but-body : (status : Status) (kind : Kind) (body : List ℕ)
+    → without_body (answer status kind body) ++ body ≡ answer status kind body
+all-but-body status kind body =
+    let size = of_natural (length body) in
+    ap (◌++ body) (ap without_body (flat status kind body) ∙ all-pass status kind size body (is_numeral (length body)).1)
+      ∙ simp (append_assoc)
+      ∙ sym (flat status kind body)
+
+-- ## The search for the empty line
+
+abbrev empty_line : List ℕ
+empty_line = ascii "\r\n\r\n"
+
+pub goes-on : (at : ℕ) (reply : List ℕ) → at < length reply → starts empty_line (drop at reply) ≡ false
+    → take (at + 1) reply ++ without_body (drop (at + 1) reply) ≡ take at reply ++ without_body (drop at reply)
+goes-on _ [] never _ = absurd (grind only never)
+goes-on zero (_ ∷ _) _ other = grind (other)
+goes-on (suc at) (_ ∷ rest) less other = grind (goes-on at rest (grind only less) (grind only other))
+
+pub ends-there : (at : ℕ) (reply : List ℕ) → starts empty_line (drop at reply) ≡ true
+    → take (at + 4) reply ≡ take at reply ++ without_body (drop at reply)
+ends-there zero [] never = absurd (grind only never)
+ends-there (suc _) [] never = absurd (grind only never)
+ends-there zero (_ ∷ _) is = grind (is)
+ends-there (suc at) (_ ∷ rest) is = grind (ends-there at rest (grind only is))

@@ -133,3 +133,10 @@ events-is_line = record {
     × (specs.All specs.in_line now.text.now ↔ specs.All specs.in_line (drop now.at now.text.now));
   loop-at-measure = λ now. length now.text - now.at;
 }
+
+abbrev pub answer-body_at {𝓁} : given.answer-body_at-given {𝓁, _}
+answer-body_at = record {
+  loop-at = λ now. (now.at ≤ length now.reply.now)
+      × (take now.at now.reply.now ++ specs.without_body (drop now.at now.reply.now) ≡ specs.without_body now.reply.now);
+  loop-at-measure = λ now. length now.reply - now.at;
+}

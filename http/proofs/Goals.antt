@@ -8,6 +8,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 use Rattle.http.crate.needs {𝓁} as goal
+from Rattle.http.crate.proofs.Bodyless use all-but-body, ends-there, goes-on
 from Rattle.http.crate.proofs.Finding use
     field-none, field-some, head-nothing, head-there, no-fields, no-target, no-version
 from Rattle.http.crate.proofs.Holding use explains
@@ -305,6 +306,20 @@ host-mark_end-loop-end-preserved it =
 
 pub answer-push_answer-returns-clause-read : goal.answer-push_answer-returns-clause-read-goal
 answer-push_answer-returns-clause-read it = λ small. answer-read it.args.status it.args.kind it.args.body.now small
+
+pub answer-body_at-loop-at-preserved : goal.answer-body_at-loop-at-preserved-goal
+answer-body_at-loop-at-preserved it =
+    let now = it.loop-at in
+    let same = goes-on now.at it.args.reply.now grind (grind (it.stands_at.ensures.value)) in
+    (grind, grind only (same, now.invariant, it.at.is))
+
+pub answer-body_at-returns-then-stands_at : goal.answer-body_at-returns-then-stands_at-goal
+answer-body_at-returns-then-stands_at it =
+    ends-there it.loop-at.at it.args.reply.now (grind (it.stands_at.ensures.value)) ∙ it.loop-at.invariant.1
+
+pub answer-without_body-returns-clause-whole : goal.answer-without_body-returns-clause-whole-goal
+answer-without_body-returns-clause-whole it = λ status kind body is.
+    grind (all-but-body status kind body)
 
 pub answer-push_stream_head-returns-clause-read : goal.answer-push_stream_head-returns-clause-read-goal
 answer-push_stream_head-returns-clause-read _ = stream-read
