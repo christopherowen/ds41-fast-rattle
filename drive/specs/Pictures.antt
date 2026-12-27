@@ -9,7 +9,7 @@ from Rattle.orders.types use Order
 from Rattle.serve.specs use is_its, job_of
 from Rattle.serve.types use Engine, Part
 from Rattle.shown.types use Place
-from RattleGenerated.Prelude use None, Some, cond, leb
+from RattleGenerated.Prelude use None, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -41,6 +41,14 @@ are_pictures [] = true
 are_pictures (one ∷ rest) =
     (picture_fits one.mark.rows one.mark.columns one.patches && eqb (picture_rows one.mark.rows one.mark.columns) one.mark.count)
       && are_pictures rest
+
+-- The mover can compute it, and its first row can be one of a prompt.
+abbrev pub Can_look : Picture → Type 0
+Can_look one = (picture_fits one.mark.rows one.mark.columns one.patches ≡ true) × (one.mark.start < 1048576)
+
+abbrev pub All_look : List Picture → Type 0
+All_look [] = ⊤
+All_look (one ∷ rest) = Can_look one × All_look rest
 
 -- ## Requests come and go
 

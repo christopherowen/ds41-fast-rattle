@@ -1,0 +1,376 @@
+-- No order makes a slot longer than a text may be. Start at `give-within` and `run-within`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.orders.types use Asked, Branch, Cut, Order
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use
+    Points_within, Within, ahead, all_below, begin_fork, branches_ran, chosen, cut, cut_known, drafts_of, each, end_fork, end_one, forget, fork, fresh, give, has_all, has_point, have_run, if_so, in_fork, is_branch, is_half, is_shared, is_whole, join, join_known, keep, known_of, leaves_out, length_of, lesser, many, map_one, may_begin, may_choose, may_cut, may_draft, may_follow, may_run, may_split, part_known, part_one, part_takes, point_of, prompt_of, put, ran_of, replay, reset, restore, restore_point, routed_by, rows_of, run, split, split_one, start, unless, unmap_one, used, win, without, without_rows
+from Rattle.stage.types use Forked, Known, Point, Stage
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, length-set, set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌≡◌
+
+pub none-some : {A : Type 0} {one : A} → none ≡ some one → ⊥
+none-some is = grind only is
+
+inside : {A : Type 0} {one other : A} → some one ≡ some other → one ≡ other
+inside is = grind only is
+
+-- What was allowed, and what came of it.
+pub allowed : {A : Type 0} (test : Bool) {one next : A} → cond test (some one) none ≡ some next → (test ≡ true) × (one ≡ next)
+allowed true is = (refl, inside is)
+allowed false is = absurd (none-some is)
+
+pub allowed-then : {A : Type 0} (test : Bool) {then_ : Option A} {next : A} → cond test then_ none ≡ some next → (test ≡ true) × (then_ ≡ some next)
+allowed-then true is = (refl, is)
+allowed-then false is = absurd (none-some is)
+
+-- ## Some orders one after the other
+
+each-none : {A : Type 0} (step : A → Stage → Option Stage) (all : List A) {next : Stage} → each step all none ≡ some next → ⊥
+each-none _ [] is = none-some is
+each-none _ (_ ∷ _) is = none-some is
+
+pub each-first : {A : Type 0} (step : A → Stage → Option Stage) (one : A) (rest : List A) {stage next : Stage}
+    → each step (one ∷ rest) (some stage) ≡ some next → (middle : Stage) × (step one stage ≡ some middle) × (each step rest (some middle) ≡ some next)
+each-first step one rest {stage} {next} is = on (step one stage) refl is
+  where
+    on : (then_ : Option Stage) → step one stage ≡ then_ → each step rest then_ ≡ some next
+        → (middle : Stage) × (step one stage ≡ some middle) × (each step rest (some middle) ≡ some next)
+    on none _ never = absurd (each-none step rest never)
+    on (some middle) same later = (middle, same, later)
+
+each-within : {A : Type 0} (step : A → Stage → Option Stage)
+    → ((one : A) (stage next : Stage) → step one stage ≡ some next → Within stage → Within next)
+    → (all : List A) (stage next : Stage) → each step all (some stage) ≡ some next → Within stage → Within next
+each-within _ _ [] _ _ is within = subst Within (inside is) within
+each-within step good (one ∷ rest) stage next is within =
+    let (middle, first, later) = each-first step one rest {stage = stage} {next = next} is in
+    each-within step good rest middle next later (good one stage middle first within)
+
+-- ## Slots
+
+set-long : (slots : List Known) (slot : ℕ) (known : Known) → known.length ≤ 1048576
+    → ((at : ℕ) → (get_or slots at fresh).length ≤ 1048576) → (at : ℕ) → (get_or (set slots slot known) at fresh).length ≤ 1048576
+set-long [] _ _ _ all at = all at
+set-long (_ ∷ _) zero _ short _ zero = short
+set-long (_ ∷ _) zero _ _ all (suc at) = all (suc at)
+set-long (_ ∷ _) (suc _) _ _ all zero = all zero
+set-long (_ ∷ rest) (suc slot) known short all (suc at) = set-long rest slot known short (λ at. all (suc at)) at
+
+pub put-within : (slot : ℕ) (known : Known) (stage : Stage) → known.length ≤ 1048576 → Within stage → Within (put slot known stage)
+put-within slot known stage short within = record {
+  few = omega only (within.few, length-set stage.slots slot known);
+  long = set-long stage.slots slot known short within.long;
+  points = within.points;
+  forks = within.forks;
+}
+
+pub used-within : (stage : Stage) → Within stage → Within (used stage)
+used-within _ within = record { few = within.few; long = within.long; points = within.points; forks = within.forks; }
+
+if-within : (test : Bool) (stage next : Stage) → if_so test stage ≡ some next → Within stage → Within next
+if-within test stage next is = subst Within (allowed test is).1
+
+map-within : (slab : ℕ) (stage next : Stage) → map_one slab stage ≡ some next → Within stage → Within next
+map-within slab stage next is within =
+    subst Within (allowed (ltb slab (length stage.mapped) && not (get_or stage.mapped slab false)) is).1
+      (record { few = within.few; long = within.long; points = within.points; forks = within.forks; })
+
+unmap-within : (slab : ℕ) (stage next : Stage) → unmap_one slab stage ≡ some next → Within stage → Within next
+unmap-within slab stage next is within =
+    subst Within (allowed (ltb slab (length stage.mapped) && get_or stage.mapped slab false) is).1
+      (record { few = within.few; long = within.long; points = within.points; forks = within.forks; })
+
+pub cut-within : (one : Cut) (stage next : Stage) → cut one stage ≡ some next → Within stage → Within next
+cut-within one stage next is within =
+    let known = known_of stage one.slot in
+    let (may, then_) = allowed ((ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)) && may_cut one known) is in
+    let longer : one.length ≤ known.length = grind only may in
+    subst Within then_
+      (put-within one.slot (cut_known (is_half stage.half one.slot) one known) stage (omega only (longer, within.long one.slot)) within)
+
+pub reset-within : (slot : ℕ) (stage next : Stage) → reset slot stage ≡ some next → Within stage → Within next
+reset-within slot stage next is within =
+    subst Within (allowed (ltb slot (length stage.slots) && not (in_fork stage.forked slot)) is).1 (put-within slot fresh stage omega within)
+
+replay-within : (slot from_ kept : ℕ) (stage next : Stage) → replay slot from_ kept stage ≡ some next → Within stage → Within next
+replay-within slot from_ kept stage next is within =
+    let (may, then_) = allowed ((is_whole stage slot && eqb (known_of stage slot).length 0)
+        && (ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept))))) is in
+    subst Within then_ (put-within slot (record fresh { length = from_; kept = kept; }) stage (grind only may) within)
+
+ahead-within : (slot from_ count : ℕ) (stage next : Stage) → ahead slot from_ count stage ≡ some next → Within stage → Within next
+ahead-within slot from_ count stage next is within =
+    on (eqb (from_ + ran) known.length && ltb 0 ran) (allowed-then (is_whole stage slot && leb (from_ + count) 1048576) is).1
+  where
+    known : Known
+    known = known_of stage slot
+
+    ran : ℕ
+    ran = ran_of known.length from_ count
+
+    on : (test : Bool) → cond test
+        (cond (eqb known.last 0) (some (put slot (record known { last = lesser 16 ran }) stage)) none) (some stage) ≡ some next → Within next
+    on true now = subst Within (allowed (eqb known.last 0) now).1
+      (put-within slot (record known { last = lesser 16 ran }) stage (within.long slot) within)
+    on false now = subst Within (inside now) within
+
+-- ## Branches
+
+pub split-none : (slot base last most : ℕ) (all : List Branch) {next : Stage} → split slot base last most all none ≡ some next → ⊥
+split-none _ _ _ _ [] is = none-some is
+split-none _ _ _ _ (_ ∷ _) is = none-some is
+
+split-within : (slot base last most : ℕ) (all : List Branch) (stage next : Stage) → split slot base last most all (some stage) ≡ some next
+    → base ≤ 1048564 → Within stage → Within next
+split-within _ _ _ _ [] _ _ is _ within = subst Within (inside is) within
+split-within slot base last most (one ∷ rest) stage next is short within =
+    on (λ middle later. split-within slot base last 1 rest middle next later short) (split_one slot base last most one stage) refl is
+  where
+    good : (middle : Stage) → split_one slot base last most one stage ≡ some middle → Within middle
+    good middle first =
+        let (may, then_) = allowed (may_split slot most one stage) first in
+        let few : one.depth ≤ 7 = grind only may in
+        subst Within then_
+          (put-within one.slot (record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); }) stage (omega only (few, short)) within)
+
+    on : ((middle : Stage) → split slot base last 1 rest (some middle) ≡ some next → Within middle → Within next) → (then_ : Option Stage)
+        → split_one slot base last most one stage ≡ then_ → split slot base last 1 rest then_ ≡ some next → Within next
+    on _ none _ never = absurd (split-none slot base last 1 rest never)
+    on again (some middle) first later = again middle later (good middle first)
+
+fork-within : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → fork slot base branches stage ≡ some next → Within stage → Within next
+fork-within slot base branches stage next is within = free stage.forked refl is
+  where
+    last : ℕ
+    last = lesser 16 (known_of stage slot).last
+
+    forked : Forked
+    forked = record { slot = slot; base = base; branches = branches; ran = false; }
+
+    started : Option Stage
+    started = split slot base last 3 branches (some stage)
+
+    then_ : may_begin slot base (length branches) stage ≡ true → (after : Option Stage) → started ≡ after → begin_fork forked after ≡ some next → Within next
+    then_ _ none _ never = absurd (none-some never)
+    then_ may (some middle) begun now =
+        let good = split-within slot base last 3 branches stage middle begun (grind only may) within in
+        let small : slot < 64 = grind only (may, within.few) in
+        subst Within (inside now) (record {
+          few = good.few; long = good.long; points = good.points;
+          forks = λ other same. subst (λ (forked : Forked). forked.slot < 64) (inside same) small;
+        })
+
+    free : (before : Option Forked) → stage.forked ≡ before
+        → unless before (cond (may_begin slot base (length branches) stage) (begin_fork forked started) none) ≡ some next → Within next
+    free (some _) _ never = absurd (none-some never)
+    free none _ now =
+        let (may, begun) = allowed-then (may_begin slot base (length branches) stage) now in
+        then_ may started refl begun
+
+pub end-within : (one : Branch) (stage next : Stage) → end_one one stage ≡ some next → Within stage → Within next
+end-within one stage next is within =
+    subst Within (allowed (ltb one.slot (length stage.slots)) is).1 (put-within one.slot fresh stage omega within)
+
+pub chosen-within : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (forked : Forked) (stage next : Stage)
+    → chosen slot winner kept forked stage ≡ some next → Within stage → Within next
+chosen-within _ none _ _ _ _ is within = subst Within (inside is) within
+chosen-within slot (some winner) kept forked stage next is within = on (length_of winner forked.branches) is
+  where
+    on : (count : Option ℕ) → win slot winner kept forked.ran count stage ≡ some next → Within next
+    on none never = absurd (none-some never)
+    on (some count) now =
+        let (_, then_) = allowed (forked.ran && (ltb 0 kept && (leb kept count && ltb slot (length stage.slots)))) now in
+        subst Within then_
+          (put-within slot (join_known (count - kept) (known_of stage winner) (known_of stage slot)) stage (omega only (within.long winner)) within)
+
+-- The branches that end, after the winner was chosen.
+pub ended : (forked : Forked) (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (stage next : Stage) → end_fork (some forked) slot winner kept stage ≡ some next
+    → (forked.slot ≡ slot) × (middle : Stage) × (chosen slot winner kept forked stage ≡ some middle)
+      × (each end_one forked.branches (some middle) ≡ some next)
+ended forked slot winner kept stage next is =
+    let (same, now) = allowed-then (eqb forked.slot slot) is in
+    on (grind only same) (chosen slot winner kept forked stage) refl now
+  where
+    on : forked.slot ≡ slot → (then_ : Option Stage) → chosen slot winner kept forked stage ≡ then_ → each end_one forked.branches then_ ≡ some next
+        → (forked.slot ≡ slot) × (middle : Stage) × (chosen slot winner kept forked stage ≡ some middle)
+          × (each end_one forked.branches (some middle) ≡ some next)
+    on _ none _ never = absurd (each-none end_one forked.branches never)
+    on same (some middle) first later = (same, middle, first, later)
+
+pub alone-within : (stage : Stage) → Within stage → Within (record stage { forked = none })
+alone-within _ within = record { few = within.few; long = within.long; points = within.points; forks = λ _ never. absurd (none-some never); }
+
+join-within : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (stage next : Stage) → join slot winner kept stage ≡ some next → Within stage → Within next
+join-within slot winner kept stage next is within = on stage.forked is
+  where
+    on : (before : Option Forked) → end_fork before slot winner kept (record stage { forked = none }) ≡ some next → Within next
+    on none never = absurd (none-some never)
+    on (some forked) now =
+        let (_, middle, first, later) = ended forked slot winner kept (record stage { forked = none }) next now in
+        each-within end_one end-within forked.branches middle next later
+          (chosen-within slot winner kept forked (record stage { forked = none }) middle first (alone-within stage within))
+
+-- ## Checkpoints
+
+points-added : (all : List Point) (one : Point) → 0 < one.length → one.length ≤ 1048576 → Points_within all → Points_within (all ++ [ one ])
+points-added [] _ any short _ = ((any, short), _)
+points-added (_ ∷ rest) one any short (here, later) = (here, points-added rest one any short later)
+
+points-without : (number : ℕ) (all : List Point) → Points_within all → Points_within (without number all)
+points-without _ [] _ = _
+points-without number (point ∷ rest) (here, later) = on (eqb point.number number) (points-without number rest later)
+  where
+    on : (test : Bool) → Points_within (without number rest) → Points_within (cond test rest (point ∷ without number rest))
+    on true _ = later
+    on false less = (here, less)
+
+pub point-within : (number : ℕ) (all : List Point) {point : Point} → point_of number all ≡ some point → Points_within all
+    → (0 < point.length) × (point.length ≤ 1048576)
+point-within _ [] never _ = absurd (none-some never)
+point-within number (one ∷ rest) {point} is (here, later) = on (point-within number rest {point = point}) (eqb one.number number) is
+  where
+    on : (point_of number rest ≡ some point → Points_within rest → (0 < point.length) × (point.length ≤ 1048576)) → (test : Bool)
+        → cond test (some one) (point_of number rest) ≡ some point → (0 < point.length) × (point.length ≤ 1048576)
+    on _ true same = subst (λ (point : Point). (0 < point.length) × (point.length ≤ 1048576)) (inside same) here
+    on again false same = again same later
+
+keep-within : (slot length_ number : ℕ) (stage next : Stage) → keep slot length_ number stage ≡ some next → Within stage → Within next
+keep-within slot length_ number stage next is within =
+    let known = known_of stage slot in
+    let (may, then_) = allowed ((is_whole stage slot && (has_all known && (ltb 0 length_ && eqb length_ known.length)))
+        && not (has_point number stage.points)) is in
+    let any : 0 < length_ = grind only may in
+    let same : length_ ≡ known.length = grind only may in
+    subst Within then_ (record {
+      few = within.few; long = within.long; forks = within.forks;
+      points = points-added stage.points (record { number = number; length = length_; last = known.last; end = known.end; }) any
+        (omega only (same, within.long slot)) within.points;
+    })
+
+restore-within : (slot length_ number : ℕ) (stage next : Stage) → restore slot length_ number stage ≡ some next → Within stage → Within next
+restore-within slot length_ number stage next is within = on (point_of number stage.points) refl is
+  where
+    on : (point : Option Point) → point_of number stage.points ≡ point → restore_point slot length_ stage point ≡ some next → Within next
+    on none _ never = absurd (none-some never)
+    on (some point) there now =
+        let (may, then_) = allowed (is_whole stage slot && eqb length_ point.length) now in
+        let same : length_ ≡ point.length = grind only may in
+        subst Within then_ (put-within slot (record fresh { length = length_; last = point.last; end = point.end; }) stage
+          (omega only (same, (point-within number stage.points there within.points).1)) within)
+
+forget-within : (number : ℕ) (stage next : Stage) → forget number stage ≡ some next → Within stage → Within next
+forget-within number stage next is within =
+    subst Within (allowed (has_point number stage.points) is).1 (record {
+      few = within.few; long = within.long; forks = within.forks; points = points-without number stage.points within.points;
+    })
+
+-- ## All orders
+
+pub give-within : (order : Order) (stage next : Stage) → give order stage ≡ some next → Within stage → Within next
+give-within (Order.Load _ _ _ _ _ _) _ _ is _ = absurd (none-some is)
+give-within (Order.Map slabs) stage next is within = each-within map_one map-within slabs stage next is within
+give-within (Order.Unmap slabs) stage next is within = each-within unmap_one unmap-within slabs stage next is within
+give-within Order.Warm stage _ is within = subst Within (inside is) (used-within stage within)
+give-within (Order.Run _ _ _) _ _ is _ = absurd (none-some is)
+give-within (Order.RunScored _ _ _) _ _ is _ = absurd (none-some is)
+give-within (Order.Draft count slots) stage next is within =
+    if-within (may_draft (used stage) slots) (record (used stage) { drafted = drafts_of count (length slots) }) next is
+      (record { few = within.few; long = within.long; points = within.points; forks = within.forks; })
+give-within (Order.Shorten slots) stage next is within = each-within cut cut-within slots (used stage) next is (used-within stage within)
+give-within (Order.Fork slot base branches) stage next is within = fork-within slot base branches (used stage) next is (used-within stage within)
+give-within (Order.Join slot winner kept) stage next is within = join-within slot winner kept (used stage) next is (used-within stage within)
+give-within (Order.Keep slot length_ number) stage next is within = keep-within slot length_ number (used stage) next is (used-within stage within)
+give-within (Order.Restore slot length_ number) stage next is within =
+    restore-within slot length_ number (used stage) next is (used-within stage within)
+give-within (Order.Forget numbers) stage next is within = each-within forget forget-within numbers (used stage) next is (used-within stage within)
+give-within (Order.Reset slots) stage next is within = each-within reset reset-within slots (used stage) next is (used-within stage within)
+give-within (Order.Replay slot from_ kept) stage next is within = replay-within slot from_ kept (used stage) next is (used-within stage within)
+give-within (Order.Choose slots) stage next is within =
+    if-within (may_choose stage slots && all_below (length slots) stage.masked) (used stage) next is (used-within stage within)
+give-within (Order.Ahead slot from_ tokens) stage next is within =
+    ahead-within slot from_ (length tokens) (used stage) next is (used-within stage within)
+give-within Order.Stop stage _ is within = subst Within (inside is) (used-within stage within)
+give-within Order.Experts stage next is within = if-within (ltb 0 stage.routed) stage next is within
+give-within (Order.Follow before _ wanted) stage next is within = if-within (may_follow stage before wanted) stage next is within
+give-within (Order.Look _ _ _ _) stage _ is within = subst Within (inside is) (used-within stage within)
+give-within (Order.Place slot _ _) stage next is within = if-within (is_whole stage slot) (used stage) next is (used-within stage within)
+give-within (Order.Discard _) stage _ is within = subst Within (inside is) (used-within stage within)
+give-within (Order.Mask rows _) stage _ is within =
+    subst Within (inside is) (record { few = within.few; long = within.long; points = within.points; forks = within.forks; })
+give-within (Order.Row _) _ _ is _ = absurd (none-some is)
+
+-- ## Passes
+
+rows-few : (slots : List Known) → length (without_rows slots) ≡ length slots
+rows-few [] = refl
+rows-few (_ ∷ rest) = ap suc (rows-few rest)
+
+rows-long : (slots : List Known) (at : ℕ) → (get_or (without_rows slots) at fresh).length ≡ (get_or slots at fresh).length
+rows-long [] _ = refl
+rows-long (_ ∷ _) zero = refl
+rows-long (_ ∷ rest) (suc at) = rows-long rest at
+
+part-within : (kind from_ to prompt whole : ℕ) (part : Rows) (stage next : Stage) → part_one kind from_ to prompt whole part stage ≡ some next
+    → Within stage → Within next
+part-within kind from_ to prompt whole part stage next is within =
+    let known = known_of stage part.slot in
+    let (may, then_) = allowed (part_takes stage (eqb kind 2) (eqb from_ 0) part) is in
+    let short : part.from + rows_of part ≤ 1048576 = grind only may in
+    subst Within then_ (on short (ltb to 40))
+  where
+    halfway : Stage
+    halfway = put part.slot (record (known_of stage part.slot) { rows = 0 }) stage
+
+    half : Within halfway
+    half = put-within part.slot (record (known_of stage part.slot) { rows = 0 }) stage (within.long part.slot) within
+
+    on : part.from + rows_of part ≤ 1048576 → (test : Bool) → Within (cond test
+        (record halfway { half = some (record { part = part; kind = kind; prompt = prompt; layer = to; }) })
+        (put part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage))
+    on _ true = record { few = half.few; long = half.long; points = half.points; forks = half.forks; }
+    on short false = put-within part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage short within
+
+branches-within : (after : Option Stage) (next : Stage) → branches_ran after ≡ some next → ((stage : Stage) → after ≡ some stage → Within stage)
+    → Within next
+branches-within none _ never _ = absurd (none-some never)
+branches-within (some stage) next is within =
+    let good = within stage refl in
+    subst Within (inside is) (record { few = good.few; long = good.long; points = good.points; forks = on stage.forked good.forks; })
+  where
+    on : (before : Option Forked) → ((forked : Forked) → before ≡ some forked → forked.slot < 64)
+        → (forked : Forked) → have_run before ≡ some forked → forked.slot < 64
+    on none _ _ never = absurd (none-some never)
+    on (some one) small forked same = subst (λ (forked : Forked). forked.slot < 64) (inside same) (small one refl)
+
+pub run-within : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → Within stage → Within next
+run-within asked work stage next is within =
+    let begins : Stage = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; } in
+    let step = part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) in
+    let good : Within begins = record {
+      few = omega only (within.few, rows-few stage.slots);
+      long = λ at. subst (◌≤ 1048576) (sym (rows-long stage.slots at)) (within.long at);
+      points = within.points; forks = within.forks;
+    } in
+    let (_, ran) = allowed-then (may_run stage asked work) is in
+    branches-within (each step work.parts (some begins)) next ran (λ after same.
+      each-within step (part-within work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts))
+        work.parts begins after same good)
+
+many-long : (count at : ℕ) → (get_or (many count fresh) at fresh).length ≡ 0
+many-long zero _ = refl
+many-long (suc _) zero = refl
+many-long (suc count) (suc at) = many-long count at
+
+pub start-within : (most pages slab slabs : ℕ) → Within (start most pages slab slabs)
+start-within _ _ _ _ = record {
+  few = omega;
+  long = λ at. omega only (many-long 64 at);
+  points = _;
+  forks = λ _ never. absurd (none-some never);
+}

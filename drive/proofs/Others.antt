@@ -26,6 +26,7 @@ from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
 from Rattle.drive.specs.Branches use capped
 from Rattle.drive.specs.Pictured use Blank, Right_in
+from Rattle.drive.specs.Sizes use all_pages, all_slabs
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.drive.specs.Follows use Follows, Of_size
 from Rattle.drive.specs.Matches use Matches
@@ -38,7 +39,8 @@ from Rattle.pool.types use Backing
 from Rattle.serve.specs use backing_of, job_of
 from Rattle.serve.types use Engine, Job
 from Rattle.share.specs use parts_fit
-from Rattle.stage.specs use many
+from Rattle.stage.specs use Within, many
+from Rattle.stage.specs.Lemmas.Within use start-within
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use part_from
@@ -80,7 +82,7 @@ books-impl-Books-pass-invariant_of-books it =
     let lent = it.work.ensures.lent it.unwrap-work.result it.unwrap-work.ensures.value in
     let was = it.ranges.self-invariant in
     let known = it.sent.ensures.size it.args.self.settings.slots (lent.size.0 ∙ was.known.0, lent.size.1 ∙ was.known.1) in
-    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; takes = was.takes; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
+    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; whole = was.whole; made = was.made; takes = was.takes; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
 
 pub books-impl-Books-land-tell-requires-clause-knows : goal.books-impl-Books-land-tell-requires-clause-knows-goal
 books-impl-Books-land-tell-requires-clause-knows it =
@@ -172,6 +174,14 @@ nothing_yet = record {
 small : (count : ℕ) → count ≤ 4294967295 → capped count ≡ count
 small count few = grind only few
 
+pub impl-Drive-new-open-requires-clause-knows : goal.impl-Drive-new-open-requires-clause-knows-goal
+impl-Drive-new-open-requires-clause-knows it =
+    let settings = it.args.settings in
+    let all = all_slabs settings in
+    both {settings = settings} {others = it.new-books.result.others} {engine = it.bare-stepper.result.inner.engine} it.new-books.ensures.same refl refl
+      (it.new-books.ensures.knows it.bare-stepper.result.inner.engine (it.bare-stepper.ensures.none_mapped.0, it.bare-stepper.ensures.paged,
+        ap length it.bare-stepper.ensures.none_mapped.1 ∙ length-bare all))
+
 pub impl-Drive-new-invariant_of-result : goal.impl-Drive-new-invariant_of-result-goal
 unfolding nothing_yet
 impl-Drive-new-invariant_of-result it =
@@ -214,7 +224,8 @@ impl-Drive-new-invariant_of-result it =
       knows = both {settings = it.borrow-open.new.settings} {others = it.borrow-open.new.others} {engine = engine} refl refl refl
           (both {settings = settings} {others = books.others} {engine = engine} (it.open.ensures.same ∙ it.new-books.ensures.same)
             it.open.ensures.others refl
-            (it.new-books.ensures.knows engine (it.bare-stepper.ensures.none_mapped.0, it.bare-stepper.ensures.paged)));
+            (it.new-books.ensures.knows engine (it.bare-stepper.ensures.none_mapped.0, it.bare-stepper.ensures.paged,
+              ap length it.bare-stepper.ensures.none_mapped.1 ∙ length-bare all)));
       tried = tt;
       more = _;
       shows = subst (Right_in it.borrow-open.new.album it.borrow-open.new.pasts it.borrow-open.new.orders it.bare-stepper.result)
@@ -229,10 +240,17 @@ impl-Drive-new-invariant_of-result it =
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
       memory = it.open.ensures.slabs it.new-stage.result.mapped
           (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
-      taken = (tt, tt); paced = grind only (it.requires.paced, it.bare-stepper.ensures.start.4);
+      taken = (tt, tt); made = _; paced = grind only (it.requires.paced, it.bare-stepper.ensures.start.4);
       lined = λ slot job runs. absurd (no_job slot job runs);
       masked = _;
-      sized = grind only (it.open.ensures.same, it.new-books.ensures.same, it.new-stage.ensures.value, it.open.ensures.pages, it.bare-stepper.ensures.paged);
+      sized =
+        let same : it.borrow-open.new.settings ≡ settings = it.open.ensures.same ∙ it.new-books.ensures.same in
+        (ap (λ (stage : Stage). stage.most) it.new-stage.ensures.value ∙ sym (ap (λ (settings : Settings). settings.most) same),
+          ap (λ (stage : Stage). stage.slab) it.new-stage.ensures.value ∙ sym (ap (λ (settings : Settings). settings.slab) same),
+          ap (λ (stage : Stage). stage.pages) it.new-stage.ensures.value ∙ it.open.ensures.pages ∙ it.bare-stepper.ensures.paged
+            ∙ sym (ap all_pages same),
+          subst Within (sym it.new-stage.ensures.value)
+            (start-within settings.most it.borrow-open.new.pages settings.slab it.number.result));
     }
 
 pub books-impl-Books-pass-returns-clause-given : goal.books-impl-Books-pass-returns-clause-given-goal

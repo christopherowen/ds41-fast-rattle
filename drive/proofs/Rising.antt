@@ -1,0 +1,60 @@
+-- The orders for slabs can be written: each slab is above the one before it, and there are never too many.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rising ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use Made, above
+from Rattle.orders.types use Order
+from Rattle.slabs.specs use Each_turns, Rising
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length, length-set, set, take
+from std.Bool use Bool, false, not, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+above-rising : (least : ℕ) (slabs : List ℕ) → Rising least slabs → above least slabs ≡ true
+above-rising _ [] _ = refl
+above-rising least (slab ∷ rest) (here, later) = grind only (here, above-rising (suc slab) rest later)
+
+lower : {less more : ℕ} (slabs : List ℕ) → less ≤ more → Rising more slabs → Rising less slabs
+lower [] _ _ = tt
+lower (_ ∷ _) below (here, later) = (omega only (below, here), later)
+
+pub rising-without : (least : ℕ) (some : List ℕ) (slab : ℕ) (more : List ℕ) → Rising least (some ++ (slab ∷ more)) → Rising least (some ++ more)
+rising-without least [] slab more (here, later) = lower more (omega only here) later
+rising-without _ (one ∷ rest) slab more (here, later) = (here, rising-without (suc one) rest slab more later)
+
+pub rising-last : (least : ℕ) (some more : List ℕ) → Rising least (some ++ more) → Rising 0 more
+rising-last _ [] more rises = lower more omega rises
+rising-last _ (one ∷ rest) more (_, later) = rising-last (suc one) rest more later
+
+with-last : (slabs : List ℕ) (last : ℕ) → get_elem? slabs (length slabs - 1) ≡ Some last → take (length slabs - 1) slabs ++ [ last ] ≡ slabs
+with-last [] last is = grind only is
+with-last (one ∷ []) last is = grind only is
+with-last (one ∷ next ∷ later) last is =
+    let there : get_elem? (next ∷ later) (length (next ∷ later) - 1) ≡ Some last = grind only is in
+    grind only (with-last (next ∷ later) last there)
+
+-- The last of the slabs has been taken out.
+pub rising-popped : (slabs left more : List ℕ) (last : ℕ) → get_elem? slabs (length slabs - 1) ≡ Some last → left ≡ take (length slabs - 1) slabs
+    → Rising 0 (slabs ++ more) → Rising 0 (left ++ (last ∷ more))
+rising-popped slabs left more last is left_is rises =
+    subst (Rising 0) (append_assoc left [ last ] more)
+      (subst (λ all. Rising 0 (all ++ more)) (sym (ap (◌++ [ last ]) left_is ∙ with-last slabs last is)) rises)
+
+-- No more than there are slabs.
+pub rising-few : (was : Bool) (slabs : List ℕ) (mapped : List Bool) (least : ℕ) → Rising least slabs → Each_turns was slabs mapped
+    → least ≤ length mapped → length slabs + least ≤ length mapped
+rising-few _ [] _ _ _ _ below = omega only below
+rising-few was (slab ∷ rest) mapped least (here, later) (inside, _, more) _ =
+    let same = length-set mapped slab (not was) in
+    omega only (here, same, rising-few was rest (set mapped slab (not was)) (suc slab) later more (omega only (inside, same)))
+
+pub map-goes : (slabs : List ℕ) (mapped : List Bool) → 0 < length slabs → Rising 0 slabs → Each_turns false slabs mapped
+    → length mapped ≤ 1048576 → Made (Order.Map slabs)
+map-goes slabs mapped some rises turns few =
+    let short = rising-few false slabs mapped 0 rises turns omega in
+    (grind only (some, short, few, above-rising 0 slabs rises), omega only (short, few))
+
+pub unmap-goes : (slabs : List ℕ) → 0 < length slabs → Rising 0 slabs → length slabs ≤ 1048576 → Made (Order.Unmap slabs)
+unmap-goes slabs some rises few = (grind only (some, few, above-rising 0 slabs rises), few)

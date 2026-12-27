@@ -1,6 +1,6 @@
 //! What the movers read while a chunk of a prompt runs.
 
-ghost { from Rattle.orders.specs use Not_memory };
+ghost { from Rattle.orders.specs use Made, Not_memory };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.stage.specs use give, used };
 ghost { from std.List use List };
@@ -21,6 +21,7 @@ pub fn ahead(engine: &Engine, soon: Option<Soon>, stage: &Stage) -> Option<Order
     requires { (one : _) → soon ≡ Some one → one.slot < engine.now.memory.count }
     ensures { (order : _) → result ≡ Some order → give order stage.now ≡ Some (used stage.now) }
     ensures plain { (order : _) → result ≡ Some order → Not_memory order }
+    ensures made { (order : _) → result ≡ Some order → Made order }
     ensures is {
         (order : _) → result ≡ Some order → (slot : ℕ) × (from_ : ℕ) × (tokens : List ℕ) × (order ≡ Order.Ahead slot from_ tokens)
     }

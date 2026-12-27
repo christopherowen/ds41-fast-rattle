@@ -1,0 +1,112 @@
+-- The orders for masks can be written: a mask has 4040 words, and at most 2048 rows of a pass have one.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Wide ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs.Few use Row_fits, Rows_fit
+from Rattle.drive.specs.Limits use Masked, first_in, heads_all, heads_in, limited_from, limited_rows, limits_whom
+from Rattle.drive.types use limits-Limited as Limited
+from Rattle.forms.specs use Limit, LimitAt, Limits, all_masks, numbers, place_after
+from Rattle.forms.types use Form
+from Rattle.grammar.types use state-State as State
+from Rattle.lead.specs use nobody
+from Rattle.masks.types use session-Session as Session
+from Rattle.orders.specs use above
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+
+-- ## The rows
+
+lower : (less most : ℕ) (rows : List ℕ) → less ≤ most → above most rows ≡ true → above less rows ≡ true
+lower _ _ [] _ _ = refl
+lower less most (row ∷ rest) below rises = grind only (below, rises)
+
+last-row : (writes : Bool) (part : Part) → Row_fits writes part → first_in writes part + (length part.drafts + 1) ≤ heads_in writes part
+last-row true _ (one, _) = omega only one
+last-row false _ none_ = omega only none_
+
+above-more : (first count least : ℕ) (more : List ℕ) → least ≤ first → above (first + count) more ≡ true
+    → above least (numbers first count ++ more) ≡ true
+above-more first zero least more below later = lower least first more below (subst (λ from_. above from_ more ≡ true) omega later)
+above-more first (suc count) least more below later =
+    let others = above-more (suc first) count (suc first) more omega (subst (λ from_. above from_ more ≡ true) omega later) in
+    grind only (below, others)
+
+numbers-long : (first count : ℕ) → length (numbers first count) ≡ count
+numbers-long _ zero = refl
+numbers-long first (suc count) = ap suc (numbers-long (suc first) count)
+
+long-both : {A : Type 0} (some more : List A) → length (some ++ more) ≡ length some + length more
+long-both [] _ = omega
+long-both (_ ∷ rest) more = omega only (long-both rest more)
+
+-- They rise, and are no more than the rows that give a token.
+pub limited-rise : (forms : List Form) (engine : Engine) (writes : Bool) (rows : List Part) (which : List ℕ) (row least : ℕ)
+    → Rows_fit writes rows which → least ≤ row → (above least (limited_rows (limited_from forms engine writes rows which row) rows) ≡ true)
+      × (length (limited_rows (limited_from forms engine writes rows which row) rows) ≤ heads_all writes rows which)
+limited-rise _ _ _ _ [] _ _ _ _ = (refl, omega)
+limited-rise forms engine writes rows (at ∷ rest) row least (here, later) below =
+    let part = get_or rows at nobody in
+    on (limits_whom forms engine part) (last-row writes part here)
+      (limited-rise forms engine writes rows rest (row + heads_in writes part) (row + heads_in writes part) later omega)
+  where
+    part_ : Part
+    part_ = get_or rows at nobody
+
+    more : List Limited
+    more = limited_from forms engine writes rows rest (row + heads_in writes part_)
+
+    Rise : List Limited → ℕ → ℕ → Type 0
+    Rise all least most = (above least (limited_rows all rows) ≡ true) × (length (limited_rows all rows) ≤ most)
+
+    on : (id : Option ℕ) → first_in writes part_ + (length part_.drafts + 1) ≤ heads_in writes part_
+        → Rise more (row + heads_in writes part_) (heads_all writes rows rest)
+        → Rise (elim id [ None ↦ more | Some id ↦ record { id = id; row = row + first_in writes part_; at = at } ∷ more ]) least
+            (heads_in writes part_ + heads_all writes rows rest)
+    on None _ (rises, few) = (lower least (row + heads_in writes part_) (limited_rows more rows) (omega only below) rises, omega only few)
+    on (Some _) ends (rises, few) =
+        let first : ℕ = row + first_in writes part_ in
+        let count : ℕ = length part_.drafts + 1 in
+        (above-more first count least (limited_rows more rows) (omega only below)
+            (lower (first + count) (row + heads_in writes part_) (limited_rows more rows) (omega only ends) rises),
+          omega only (long-both (numbers first count) (limited_rows more rows), numbers-long first count, few, ends))
+
+-- ## The words
+
+mask-long : {words : List (List ℕ)} {end width : ℕ} (session : Session) (drafts : List ℕ) (mask : List ℕ) → Limit words end width session drafts mask
+    → length mask ≡ width
+mask-long {words} {end} {width} session drafts mask is = on (place_after words end width session drafts) is
+  where
+    on : (state : Option (Option State)) → LimitAt words end width session state mask → length mask ≡ width
+    on None (long, _) = long
+    on (Some _) (_, long, _) = long
+
+all-long : (width : ℕ) (masks : List (List ℕ)) → ((at : ℕ) → at < length masks → length (get_or masks at []) ≡ width)
+    → length (all_masks masks) ≡ width * length masks
+all-long _ [] _ = omega
+all-long width (mask ∷ rest) each =
+    let later = all-long width rest (λ at inside. each (suc at) (omega only inside)) in
+    let here = each 0 omega in
+    let more : width * suc (length rest) ≡ width * length rest + width = grind in
+    omega only (long-both mask (all_masks rest), here, later, more)
+
+pub limits-long : {words : List (List ℕ)} {end width : ℕ} (session : Session) (drafts : List ℕ) (masks : List (List ℕ))
+    → Limits words end width session drafts masks
+    → length (all_masks masks) ≡ width * (length drafts + 1)
+limits-long {width} session drafts masks (many, each) =
+    all-long width masks (λ at inside. mask-long session (take at drafts) (get_or masks at []) (each at (omega only (inside, many))))
+      ∙ ap (width *◌) many
+
+pub masked-long : {words : List (List ℕ)} {end : ℕ} {sessions : ℕ → Option Session} (all : List Limited) (parts : List Part) (masks : List ℕ)
+    → Masked words end 4040 sessions all parts masks → length masks ≡ 4040 * length (limited_rows all parts)
+masked-long [] _ _ is = ap length is
+masked-long (one ∷ rest) parts masks (session, mine, later, _, limits, is, others) =
+    let drafts = (get_or parts one.at nobody).drafts in
+    let first = limits-long {width = 4040} session drafts mine limits in
+    let behind = masked-long rest parts later others in
+    omega only (ap length is, long-both (all_masks mine) later, first, behind,
+      long-both (numbers one.row (length drafts + 1)) (limited_rows rest parts), numbers-long one.row (length drafts + 1))

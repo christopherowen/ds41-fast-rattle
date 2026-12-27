@@ -8,11 +8,12 @@ from Rattle.cut.types use Chunk
 from Rattle.drive.specs.Few use writes
 from Rattle.drive.types use books-Settings as Settings
 from Rattle.lead.specs use nobody
+from Rattle.pool.specs use slabs_of
 from Rattle.pool.specs.Slots use pages
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
-from Rattle.stage.specs use larger
+from Rattle.stage.specs use Within, larger
 from Rattle.stage.types use Stage
 from Rattle.step.types use Kind, Running
 from Rattle.weave.specs use part_from
@@ -35,16 +36,21 @@ Takes_all settings rules =
 abbrev pub all_pages : Settings → ℕ
 all_pages settings = pages ((5 * settings.pages + 1) / 2) + 4 * settings.slots
 
-abbrev pub Sizes_so : Settings → Stage → Type 0
-Sizes_so settings stage = (stage.most ≡ settings.most) × (stage.slab ≡ settings.slab) × (stage.pages ≡ all_pages settings)
+abbrev pub all_slabs : Settings → ℕ
+all_slabs settings = slabs_of (all_pages settings) settings.slab
 
--- No order changes how much the mover takes, nor how many pages there are.
+abbrev pub Sizes_so : Settings → Stage → Type 0
+Sizes_so settings stage =
+    (stage.most ≡ settings.most) × (stage.slab ≡ settings.slab) × (stage.pages ≡ all_pages settings) × Within stage
+
+-- No order changes how much the mover takes, nor how many pages there are, and none makes a slot longer than a text may be.
 abbrev pub Same_sizes : (next stage : Stage) → Type 0
-Same_sizes next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab)
+Same_sizes next stage =
+    (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab) × (Within stage → Within next)
 
 pub sized-as : {old new : Settings} {stage next : Stage} → new ≡ old → Same_sizes next stage → Sizes_so old stage → Sizes_so new next
-sized-as {next = next} same (most, there, slab) (all, slabs, are) =
-    subst (λ settings. Sizes_so settings next) (sym same) (most ∙ all, slab ∙ slabs, there ∙ are)
+sized-as {next = next} same (most, there, slab, still) (all, slabs, are, within) =
+    subst (λ settings. Sizes_so settings next) (sym same) (most ∙ all, slab ∙ slabs, there ∙ are, still within)
 
 pub sized-still : {old new : Settings} {stage : Stage} → new ≡ old → Sizes_so old stage → Sizes_so new stage
 sized-still {stage = stage} same sized = subst (λ settings. Sizes_so settings stage) (sym same) sized

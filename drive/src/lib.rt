@@ -18,13 +18,13 @@ ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Pictured use May_pass, Shows_right };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Shown use Flies_shown, In_midst, Shows_so };
-ghost { from Rattle.drive.specs.Sizes use Sizes_so, Takes_all };
+ghost { from Rattle.drive.specs.Sizes use Sizes_so, Takes_all, all_slabs };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, words_in };
-ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so, length_for };
+ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Held_made, Taken_so, length_for };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
-ghost { from Rattle.orders.specs use in_vocabulary, kind, may_end };
+ghost { from Rattle.orders.specs use Made, Sendable, in_vocabulary, kind, may_end };
 ghost { from Rattle.drive.specs.Few use Few };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use Has_lines };
@@ -155,6 +155,7 @@ pub struct Drive {
     ghost shows: { Shows_so doing sent stage shown held books.album books.pasts books.orders },
     ghost masked: { Masks_so books.forms.all doing sent stage held },
     ghost sized: { Sizes_so books.settings stage },
+    ghost made: { Held_made held },
     ghost paced: { 640 ≤ least_of doing },
 }
 
@@ -169,6 +170,7 @@ impl Drive {
     pub fn new(settings: Settings, rules: Rules, forms: Forms) -> Drive
         requires some { 0 < settings.slab }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
+        requires whole { all_slabs settings ≤ 2 ^ 20 }
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
         requires takes { Takes_all settings rules }
         requires paced { 640 ≤ settings.cuts.min_rows }
@@ -584,6 +586,7 @@ fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> 
     requires masked { Masks_so books.forms.all doing Sent.Nothing stage (some order) }
     requires sized { Sizes_so books.settings stage }
     requires paced { 640 ≤ least_of doing }
+    requires made { Made order }
     ensures sent { Comes_sent result }
 {
     Comes::Say(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: Some(order) })
@@ -639,6 +642,7 @@ fn tell(drive: Drive) -> (Drive, Order)
     ensures given { (drive.held ≡ Some result.1) × Given result.1 drive.stage result.0.stage drive.shown result.0.shown }
     ensures rest { (result.0.held ≡ None) × (result.0.books.orders ≡ drive.books.orders) }
     ensures goes { result.0.sent ≡ awaited_by result.1 }
+    ensures sends { Sendable result.1 }
 {
     let Drive { books, doing, stage, shown, sent: _, held } = drive;
     let order = held.unwrap();

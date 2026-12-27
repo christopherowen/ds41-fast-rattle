@@ -74,7 +74,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
     record {
       halves = then-more {stage = old.stage} (leaves-held old.held it.mapped.ensures.halves)
           (halves-at old it.in-Rests.is it.in-Map.is refl it.ranges.self-invariant.halves);
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _; paced = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _; paced = grind_qf; made = it.ranges.self-invariant.made;
       steps = settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
@@ -107,6 +107,7 @@ impl-Drive-heard-invariant_of-result-in-Full it =
           (halves-refused old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps) maps.0
             (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value) (halves-at old refl it.in-Map.is refl it.ranges.self-invariant.halves));
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
+      made = it.ranges.self-invariant.made;
       steps = subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
           (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
             (steps-unmap old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps)
@@ -133,6 +134,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
       halves = halves-as old.doing it.first.ensures.orders refl (halves-slots old.doing it.first.ensures.past.1
           (halves-quiet old.doing {sent = Sent.First} tt tt (halves-at old refl it.in-First.is refl it.ranges.self-invariant.halves)));
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
+      made = it.ranges.self-invariant.made;
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
           (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean, it.first.ensures.past.0, it.first.ensures.past.1)
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
@@ -159,6 +161,7 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
         (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is)
         (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
     record {
+      made = it.ranges.self-invariant.made;
       paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some.is))
           (subst (λ doing. 640 ≤ least_of doing) it.in-Asks.is it.ranges.self-invariant.paced);
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
@@ -208,7 +211,7 @@ impl-Drive-heard-invariant_of-result-in-Some it =
     let flight = it.in-Some-heard.field-0 in
     let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard.is in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf; paced = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; paced = grind_qf; made = it.ranges.self-invariant.made;
       steps = (none_wait, (old.stage, ran-on {run = run} (at, parts, forwards) ran, (inl refl, inl none_held)));
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);

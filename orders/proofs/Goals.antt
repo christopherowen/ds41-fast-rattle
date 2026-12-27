@@ -3,9 +3,10 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 use Rattle.orders.crate.needs {𝓁} as goal
+from Rattle.orders.specs.Lemmas.Sizes use size_right
 from Rattle.orders.crate.proofs.Again use
     answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
-    row_words, size_of, size_right, told_length, too_short, whole
+    row_words, size_of, told_length, too_short, whole
 from Rattle.orders.specs use
     Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_words, kind, message_fits, message_words,
     order_fits, read_answer, row_size, read_order, told_words

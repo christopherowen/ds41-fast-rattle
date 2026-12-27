@@ -12,7 +12,7 @@ from Rattle.begin.specs use
 from Rattle.begin.specs.Faults use allowed, marked, no_origin, origin_at
 from Rattle.begin.specs.Shown use Same_to
 from Rattle.gallery.specs use Ordered
-from Rattle.orders.specs use All_wait, No_memory
+from Rattle.orders.specs use All_made, All_wait, No_memory
 from Rattle.resume.specs use Reuses
 from RattleGenerated.Prelude use Some, cond, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.Bool use ltb
@@ -131,7 +131,7 @@ impl-Pasts-ran = record {
       × (now.orders ++ all_orders_after rules engine parts alone slots
         ≡ all_orders_after rules engine now.parts.now now.alone.now first)
       × (now.self.old.origins ≡ now.args.self.old.origins)
-      × No_memory now.orders × All_wait now.orders;
+      × No_memory now.orders × All_wait now.orders × All_made now.orders;
   loop-at-measure = λ now. length now.parts - now.at;
 }
 

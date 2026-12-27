@@ -1,15 +1,16 @@
 -- Which rows of a pass with drafts stay, as the mover hears it. Start at `all_cuts`.
 
-from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌<◌
 from Rattle.drive.specs use has_drafts
 from Rattle.orders.types use Cut
 from Rattle.serve.specs use held_by, job_of
 from Rattle.serve.types use Engine, Job, Part
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use ltb
-from native.List use get_or, length
+from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
 
 -- The largest number in a word.
 abbrev pub word : ℕ
@@ -46,6 +47,11 @@ all_cuts _ _ _ [] = []
 all_cuts engine wrote at (part ∷ rest) =
     cond ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count)
       (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest) (all_cuts engine wrote (at + 1) rest)
+
+-- No slot has two parts of a pass.
+abbrev pub Slots_rise : List Part → Type 0
+Slots_rise parts =
+    (at at' : ℕ) (part part' : Part) → get_elem? parts at ≡ Some part → get_elem? parts at' ≡ Some part' → at < at' → part.slot < part'.slot
 
 -- All cuts after a pass in which no branch has won. There are none if there were no drafts.
 abbrev pub cuts_after : (after : Engine) → (wrote : List Bool) → List Part → List Cut

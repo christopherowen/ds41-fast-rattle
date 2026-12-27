@@ -1,15 +1,16 @@
 //! From a planned pass to what the mover needs of it, and from its answer back.
 
 ghost { from Rattle.drive.specs use Asks, has_drafts, line_of };
-ghost { from Rattle.drive.specs.Cuts use cut_for, cuts_after };
+ghost { from Rattle.drive.specs.Cuts use Slots_rise, cut_for, cuts_after };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_lines };
 ghost { from Rattle.drive.specs.Few use prompt_at, writes };
 ghost { from Rattle.drive.specs.Sent use Shaped, ends };
 ghost { from Rattle.drive.specs.Shown use Alone_with };
 ghost { from Rattle.drive.specs.Split use Keeps_right };
+ghost { from Rattle.orders.specs use cut_slot, distinct, each_of };
 ghost { from Rattle.serve.specs use held_by };
 ghost { from native.List use get_elem?, get_or, length };
-ghost { from std.Bool use false };
+ghost { from std.Bool use false, true };
 ghost { from std.List use [] };
 ghost { from RattleGenerated.Prelude use Some, cond };
 
@@ -170,6 +171,8 @@ fn is_so(wrote: &[bool], at: usize) -> bool
 pub fn shortened(engine: &Engine, parts: &[Part], wrote: &[bool]) -> Vec<Cut>
     ensures is { result ≡ cuts_after engine.now wrote.now parts.now }
     ensures settles { Keeps_right engine.now parts.now result }
+    requires rise { Slots_rise parts.now }
+    ensures apart { distinct (each_of cut_slot result) ≡ true }
 {
     let (mut all, mut at) = (Vec::new(), 0);
     if !some_drafts(parts) {

@@ -1,36 +1,38 @@
 -- Orders that `message` writes, whatever goes out in a row before them.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.orders.specs use All_sendable, Sendable, above, body, each_fits, is_token, tokens_fit
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from Rattle.orders.specs use All_made, Sendable, picture_rows, plain_fits, row_size
+from Rattle.orders.specs.Lemmas.Sizes use size_right
 from Rattle.orders.types use Order
 from native.List use length
+from native.Nat use mul-le-mul
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.Option use some
+from std.Path use ◌≡◌
 
-pub sendable-both : (some more : List Order) → All_sendable some → All_sendable more → All_sendable (some ++ more)
-sendable-both [] _ _ later = later
-sendable-both (_ ∷ rest) more (here, those) later = (here, sendable-both rest more those later)
+pub made-both : (some more : List Order) → All_made some → All_made more → All_made (some ++ more)
+made-both [] _ _ later = later
+made-both (_ ∷ rest) more (here, those) later = (here, made-both rest more those later)
 
-pub sendable-rest : (some more : List Order) → All_sendable (some ++ more) → All_sendable more
-sendable-rest [] _ those = those
-sendable-rest (_ ∷ rest) more (_, those) = sendable-rest rest more those
+-- An order whose size is known, and isn't large.
+pub sized-goes : (order : Order) (count : ℕ) → plain_fits order ≡ true → row_size order ≡ some count → count ≤ 16000000 → Sendable order
+sized-goes order count fits is few = record { fits = fits; short = omega only ((size_right order count is).0, few); }
 
-pub reset-goes : (slot : ℕ) → slot < 64 → Sendable (Order.Reset [ slot ])
-reset-goes slot small = record { fits = grind only small; short = omega; }
+-- A picture with at most 1024 rows has at most 9198 patches.
+few-patches : (high wide : ℕ) → picture_rows high wide ≤ 1024 → high * wide ≤ 9198
+few-patches high wide rows =
+    let a : ℕ = (high + 2) / 3 in
+    let b : ℕ = (wide + 2) / 3 in
+    let area : high * wide ≤ (3 * a) * (3 * b) = mul-le-mul {n₁ = high} {m₁ = wide} {n₂ = 3 * a} {m₂ = 3 * b} omega omega in
+    let tiles : a * (b + 1) ≡ a * b + a = grind in
+    let nine : (3 * a) * (3 * b) ≡ 9 * (a * b) = grind in
+    omega only (area, tiles, nine, rows)
 
-pub restore-goes : (slot length_ number : ℕ) → slot < 64 → 0 < length_ → length_ ≤ 1048576 → Sendable (Order.Restore slot length_ number)
-restore-goes slot length_ number small some short = record { fits = grind only (small, some, short); short = omega; }
-
-pub keep-goes : (slot length_ number : ℕ) → slot < 64 → 0 < length_ → length_ ≤ 1048576 → Sendable (Order.Keep slot length_ number)
-keep-goes slot length_ number small some short = record { fits = grind only (small, some, short); short = omega; }
-
-pub replay-goes : (slot from_ kept : ℕ) → slot < 64 → from_ ≤ kept → kept ≤ 1048576 → Sendable (Order.Replay slot from_ kept)
-replay-goes slot from_ kept small less short = record { fits = grind only (small, less, short); short = omega; }
-
-pub ahead-goes : (slot from_ : ℕ) (tokens : List ℕ) → slot < 64 → from_ + length tokens ≤ 1048576 → tokens_fit tokens ≡ true
-    → Sendable (Order.Ahead slot from_ tokens)
-ahead-goes slot from_ tokens small short fit = record { fits = grind only (small, short, fit); short = omega only short; }
-
-pub forget-goes : (numbers : List ℕ) → length numbers ≤ 1048576 → Sendable (Order.Forget numbers)
-forget-goes numbers short = record { fits = grind only short; short = omega only short; }
+pub look-goes : (number high wide : ℕ) (patches : List ℕ) → plain_fits (Order.Look number high wide patches) ≡ true
+    → Sendable (Order.Look number high wide patches)
+look-goes number high wide patches fits =
+    let rows : picture_rows high wide ≤ 1024 = grind only fits in
+    let all : length patches ≡ high * wide * 588 = grind only fits in
+    let few = few-patches high wide rows in
+    record { fits = fits; short = omega only (all, few); }

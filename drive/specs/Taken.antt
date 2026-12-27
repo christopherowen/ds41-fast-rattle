@@ -3,6 +3,7 @@
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Settled use Taken
 from Rattle.drive.types use Doing, Sent
+from Rattle.orders.specs use Made
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
 from Rattle.shown.types use Shown
@@ -40,6 +41,11 @@ abbrev pub Held_taken : Sent → Stage → Shown → (held : Option Order) → T
 Held_taken Sent.Map _ _ held = held ≡ none
 Held_taken (Sent.Look _) _ _ held = held ≡ none
 Held_taken _ stage shown held = If_held stage shown held
+
+-- It is made so that `message` writes it once the mover takes it.
+abbrev pub Held_made : (held : Option Order) → Type 0
+Held_made none = ⊤
+Held_made (some order) = Made order
 
 -- The mover only knows which experts a turn had while that is the last thing it did.
 abbrev pub Can_ask : Doing → Stage → Type 0

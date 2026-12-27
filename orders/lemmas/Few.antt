@@ -1,0 +1,87 @@
+-- Numbers that are all different and below some limit are no more than that. So an order names at most 64 slots.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use distinct, each_fits, member, once, slot_fits
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+abbrev rid : (gone : ℕ) → List ℕ → List ℕ
+rid _ [] = []
+rid gone (one ∷ rest) = cond (eqb gone one) (rid gone rest) (one ∷ rid gone rest)
+
+in-rid : (number gone : ℕ) (all : List ℕ) → member number (rid gone all) ≡ true → (member number all ≡ true) × (eqb gone number ≡ false)
+in-rid _ _ [] never = absurd (grind only never)
+in-rid number gone (one ∷ rest) is = on (in-rid number gone rest) (eqb gone one) refl is
+  where
+    Both : Type 0
+    Both = (member number (one ∷ rest) ≡ true) × (eqb gone number ≡ false)
+
+    later : (member number rest ≡ true) × (eqb gone number ≡ false) → Both
+    later (there, apart) = (grind only there, apart)
+
+    on : (member number (rid gone rest) ≡ true → (member number rest ≡ true) × (eqb gone number ≡ false))
+        → (test : Bool) → eqb gone one ≡ test → member number (cond test (rid gone rest) (one ∷ rid gone rest)) ≡ true → Both
+    on again true _ is = later (again is)
+    on again false other is = head (eqb number one) refl is
+      where
+        head : (same : Bool) → eqb number one ≡ same → same || member number (rid gone rest) ≡ true → Both
+        head true same _ = (grind only same, grind only (same, other))
+        head false _ is = later (again is)
+
+distinct-rid : (gone : ℕ) (all : List ℕ) → distinct all ≡ true → distinct (rid gone all) ≡ true
+distinct-rid _ [] _ = refl
+distinct-rid gone (one ∷ rest) fine = on (distinct-rid gone rest (grind only fine)) (eqb gone one)
+  where
+    free : (test : Bool) → member one (rid gone rest) ≡ test → member one (rid gone rest) ≡ false
+    free false is = is
+    free true is = absurd (grind only (fine, (in-rid one gone rest is).0))
+
+    on : distinct (rid gone rest) ≡ true → (test : Bool) → distinct (cond test (rid gone rest) (one ∷ rid gone rest)) ≡ true
+    on later true = later
+    on later false = grind only (later, free (member one (rid gone rest)) refl)
+
+rid-none : (gone : ℕ) (all : List ℕ) → member gone all ≡ false → rid gone all ≡ all
+rid-none _ [] _ = refl
+rid-none gone (one ∷ rest) none =
+    ap (λ test. cond test (rid gone rest) (one ∷ rid gone rest)) (first (eqb gone one) refl) ∙ ap (one ∷◌) (rid-none gone rest (grind only none))
+  where
+    first : (test : Bool) → eqb gone one ≡ test → eqb gone one ≡ false
+    first false is = is
+    first true is = absurd (grind only (none, is))
+
+long-rid : (gone : ℕ) (all : List ℕ) → distinct all ≡ true → length all ≤ length (rid gone all) + 1
+long-rid _ [] _ = omega
+long-rid gone (one ∷ rest) fine = on (long-rid gone rest (grind only fine)) (eqb gone one) refl
+  where
+    on : length rest ≤ length (rid gone rest) + 1 → (test : Bool) → eqb gone one ≡ test
+        → suc (length rest) ≤ length (cond test (rid gone rest) (one ∷ rid gone rest)) + 1
+    on _ true same =
+        let free : member gone rest ≡ false = grind only (fine, same) in
+        omega only (ap (λ all. length all) (rid-none gone rest free))
+    on later false _ = omega only later
+
+here : (one : ℕ) (rest : List ℕ) → member one (one ∷ rest) ≡ true
+here one rest = grind only (refl {a = one})
+
+pub few-distinct : (most : ℕ) (all : List ℕ) → ((number : ℕ) → member number all ≡ true → number < most) → distinct all ≡ true → length all ≤ most
+few-distinct zero [] _ _ = omega
+few-distinct zero (one ∷ rest) below _ = absurd (omega only (below one (here one rest)))
+few-distinct (suc most) all below fine =
+    omega only (long-rid most all fine,
+      few-distinct most (rid most all)
+        (λ number is. let (there, apart) = in-rid number most all is in grind only (below number there, apart)) (distinct-rid most all fine))
+
+in-slots : (slots : List ℕ) → each_fits slot_fits slots ≡ true → (slot : ℕ) → member slot slots ≡ true → slot < 64
+in-slots [] _ _ never = absurd (grind only never)
+in-slots (one ∷ rest) fit slot is = head (in-slots rest (grind only fit) slot) (eqb slot one) refl is
+  where
+    head : (member slot rest ≡ true → slot < 64) → (same : Bool) → eqb slot one ≡ same → same || member slot rest ≡ true → slot < 64
+    head _ true same _ = grind only (same, fit)
+    head again false _ later = again later
+
+pub few-slots : (slots : List ℕ) → once slots ≡ true → length slots ≤ 64
+few-slots slots fits = few-distinct 64 slots (in-slots slots (grind only fits)) (grind only fits)

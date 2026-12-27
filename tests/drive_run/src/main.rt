@@ -80,7 +80,7 @@ fn main() -> u8 {
     let (most, slab) = (next(&first, &mut at), next(&first, &mut at));
     let memory = usual(next(&first, &mut at));
     let parked = limits(next(&first, &mut at), next(&first, &mut at));
-    if slots > 64 || pages >= 2147483648 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
+    if slots > 64 || pages > 16777216 || rules.chunk == 0 || rules.chunk >= 2147483648 || slab == 0 {
         return 2;
     }
     if turn.max_short == 0 || turn.chunk == 0 {

@@ -1,0 +1,63 @@
+-- Each order that `begin` gives is made so that `message` writes it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sending {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.begin.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.begin.specs use first_orders, left_over, nobody, stays
+from Rattle.begin.specs.Lemmas.Lists use long-append
+from Rattle.begin.types use Past, Way
+from Rattle.orders.specs use All_made
+from Rattle.orders.specs.Lemmas.Words use words-fit
+from Rattle.orders.types use Order
+from Rattle.serve.types use Engine
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use slice-words
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+left-few : (slots : List Past) (engine : Engine) (new : Option ℕ) (count : ℕ) → length (left_over slots engine new count) ≤ count
+left-few _ _ _ zero = omega
+left-few slots engine new (suc slot) =
+    omega only (long-append (left_over slots engine new slot) (one (not (stays new slot engine) && ltb 0 (get_or slots slot nobody).kept)),
+      few (not (stays new slot engine) && ltb 0 (get_or slots slot nobody).kept), left-few slots engine new slot)
+  where
+    one : Bool → List ℕ
+    one test = cond test [ slot ] []
+
+    few : (test : Bool) → length (one test) ≤ 1
+    few true = omega
+    few false = omega
+
+first-made : (way : Option Way) (slot prompt : ℕ) (text : List ℕ) → slot < 64 → Words text → All_made (first_orders way slot prompt text)
+first-made None _ _ _ small _ = (grind only small, _)
+first-made (Some (Way.Wait _ _ _)) _ _ _ small _ = (grind only small, _)
+first-made (Some (Way.Replay _ from_ _ _)) _ _ text small words =
+    (grind only small, (tt, (words-fit (take 3 (drop (from_ - 3) text)) (slice-words (from_ - 3) 3 text refl words), _)))
+first-made (Some (Way.Share donor tokens _ _)) slot prompt _ small _ = (grind only small, (tt, maybe (ltb tokens prompt || ltb tokens 512)))
+  where
+    maybe : (test : Bool) → All_made (cond test [] [ Order.Keep slot tokens slot ])
+    maybe true = _
+    maybe false = _
+first-made (Some (Way.Adopt _ _ _ _)) _ _ _ _ _ = _
+
+pub impl-Pasts-sweep-returns-clause-made : goal.impl-Pasts-sweep-returns-clause-made-goal
+impl-Pasts-sweep-returns-clause-made it few =
+    let engine = it.args.engine.now in
+    let left = left-few it.args.self.old.slots engine it.args.new it.loop-slot.slot in
+    let (inside, _, _, _, _, numbers) = it.loop-slot.invariant in
+    let short : length it.loop-slot.numbers ≤ 64 =
+      omega only (subst (λ numbers. length numbers ≤ it.loop-slot.slot) (sym numbers) left, inside, few, it.count.ensures.value, ap (λ (memory : Memory). memory.count) it.memory.ensures.value) in
+    elim it.if-len-gt0.branch [
+      | inl way ↦ subst All_made (sym (way.orders-is ∙ way.push-then-len-gt0.ensures.value ∙ ap (◌++ [ Order.Forget it.loop-slot.numbers ]) it.new-orders.ensures.value)) (omega only short, _)
+      | inr way ↦ subst All_made (sym (way.orders-is ∙ it.new-orders.ensures.value)) _
+    ]
+
+pub push_first-returns-clause-made : goal.push_first-returns-clause-made-goal
+push_first-returns-clause-made it = first-made it.args.way.now it.args.slot it.args.prompt it.args.text.now

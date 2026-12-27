@@ -90,6 +90,7 @@ pub fn add_masks(forms: &mut Forms, limited: &[Limited], parts: &[Part], masks: 
             × Masked forms.old.vocabulary.words forms.old.vocabulary.end forms.old.width (sessions_in forms.old.all)
                 limited.now parts.now words
     }
+    ensures wide { limited.now ≢ [] → forms.old.width ≡ 4040 }
     ensures sessions { (id : ℕ) → sessions_in forms.new.all id ≡ sessions_in forms.old.all id }
     ensures same { (forms.new.vocabulary ≡ forms.old.vocabulary) × (forms.new.width ≡ forms.old.width) }
 {

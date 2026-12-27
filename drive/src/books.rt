@@ -13,7 +13,7 @@ ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, winner_of };
-ghost { from Rattle.drive.specs.Cuts use cuts_after };
+ghost { from Rattle.drive.specs.Cuts use Slots_rise, cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
 ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
@@ -23,7 +23,7 @@ ghost { from Rattle.drive.specs.Goes use Goes_there };
 ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
-ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
+ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out, all_slabs };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictured use Blank, Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
@@ -32,7 +32,7 @@ ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, mark
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
 ghost { from Rattle.gallery.specs use Ordered };
-ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
+ghost { from Rattle.orders.specs use All_made, All_wait, Made, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use asked_well, half_takes, prompts_go_on, run };
 ghost { from Rattle.forwards.specs.Turn use has };
@@ -45,7 +45,7 @@ ghost { from Rattle.lead.specs use Idle, Sized, all_rows, nobody as no_part, pic
 ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
-ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.slabs.specs use Each_turns, Rising, spare_in, turned, wants_in };
 ghost { from Rattle.shown.specs use fits_parts, run as run_shown };
 ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.turn.specs use hold_of };
@@ -180,8 +180,12 @@ pub struct Books {
     ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
     ghost some: { 0 < settings.slab },
+    /// The numbers of all slabs fit in one order.
+    ghost whole: { all_slabs settings ≤ 2 ^ 20 },
     ghost takes: { Takes_all settings pasts.rules },
     ghost right: { Right guesses },
+    /// Each is made so that `message` writes it once `stage` has taken it.
+    ghost made: { All_made orders },
     ghost known: { Sized others settings.slots },
     /// No order waits here that only fits one moment, such as `Draft`, `Fork` or `Run`.
     ghost waits: { All_wait orders },
@@ -193,6 +197,7 @@ impl Books {
     pub fn new(settings: Settings, rules: Rules, forms: Forms) -> Books
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
+        requires whole { all_slabs settings ≤ 2 ^ 20 }
         requires some { 0 < settings.slab }
         requires takes { Takes_all settings rules }
         ensures same { result.settings ≡ settings }
@@ -306,6 +311,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures made { (order : _) → result ≡ Some order → Made order }
         ensures shows {
             (world : _) → Known_there self.old stepper.old world shown.now.places → Agrees world stage.now
             → Prepared stage.now shown.now self.new stepper.new result
@@ -373,6 +379,7 @@ impl Books {
             → (one : _) × One_of one self.new.album.owing × (one.slot ≡ slot) × (slot < engine.now.memory.count)
         }
         ensures about { (order : _) → result ≡ Then.Order order → About_pictures order }
+        ensures made { (order : _) → result ≡ Then.Order order → Made order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
         ensures shows {
             Pictured self.old.album self.old.pasts engine.now [] [] shown.now.places → Lengths_right self.old.pasts engine.now stage.now
@@ -389,6 +396,7 @@ impl Books {
     /// These slabs are to get memory. `mapped` or `refused` says what came of it.
     #[total]
     fn map(&mut self, slabs: Vec<u32>)
+        requires made { Made (Order.Map slabs) }
         ensures slabs { self.new.mapping ≡ slabs }
         ensures says { (self.new.orders ≡ self.old.orders ++ [ Order.Map slabs ]) × (self.new.pasts ≡ self.old.pasts) }
         ensures who { (self.new.waiting ≡ self.old.waiting) × (self.new.album ≡ self.old.album) }
@@ -404,6 +412,7 @@ impl Books {
     /// The first slabs, before any request.
     #[total]
     pub fn open(&mut self, stepper: &Stepper)
+        requires knows { Follows self.old.settings self.old.others stepper.now.inner.engine }
         ensures slabs {
             (mapped : List Bool) → None_waits self.old.mapping (mapped_in stepper.now.inner.engine) mapped self.old.orders
             → Waits_so self.new.mapping (mapped_in stepper.now.inner.engine) mapped self.new.orders
@@ -534,7 +543,8 @@ impl Books {
     /// for slabs with memory. No slot has a page of the others.
     #[total]
     fn spare(&self, engine: &Engine) -> Vec<u32>
-        ensures {
+        ensures rises { Rising 0 result }
+        ensures is {
             (used : List Bool) × Tells used engine.now.memory.slots.pool
                 × (result ≡ spare_in self.now.slabs engine.now.memory.slots.pool.backing used
                     (eqb (length engine.now.memory.active) 0) self.now.now.free (self.now.now.time / 1000))
@@ -557,6 +567,7 @@ impl Books {
     #[total]
     fn wants(&self, engine: &Engine) -> Wants
         ensures lack { Each_turns false result.slabs (mapped_in engine.now) }
+        ensures rises { Rising 0 result.slabs }
         ensures slabs {
             (one : _) (rest : _) → self.now.waiting ≡ one ∷ rest
             → (lacks : ℕ) × (must (length one.request.prompt + one.request.most) engine.now.memory ≤ lacks)
@@ -950,6 +961,7 @@ impl Books {
         ensures drafts {
             (order : _) → result ≡ Some order → (count : ℕ) × (slots : List Drafting) × (order ≡ Order.Draft count slots)
         }
+        ensures made { (order : _) → result ≡ Some order → Made order }
         ensures takes { (order : _) → result ≡ Some order → Taken order stage.now × Shows order stage.now shown.now }
         ensures others { self.new.others ≡ self.old.others }
         ensures album { self.new.album ≡ self.old.album }
@@ -990,6 +1002,7 @@ impl Books {
     pub fn follow(&self, stage: &Stage) -> Option<Order>
         ensures is { (order : _) → result ≡ Some order → follow_of self.now.guesses.opened ≡ Some order }
         ensures takes { (order : _) → result ≡ Some order → Taken order stage.now }
+        ensures made { (order : _) → result ≡ Some order → Made order }
     {
         let order = self.guesses.follow()?;
         let may = match &order {
@@ -1125,6 +1138,7 @@ impl Books {
         requires fits { Fits_in span.now.kind parts.now which.now }
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
         ensures sessions { (id : ℕ) → sessions_in self.new.forms.all id ≡ sessions_in self.old.forms.all id }
+        ensures made { result.rows ≢ [] → Made (Order.Mask result.rows result.words) }
         ensures right {
             let those = limited_in self.old.forms.all engine.now span.now parts.now which.now in
             (result.rows ≡ limited_rows those parts.now)
@@ -1342,6 +1356,7 @@ impl Books {
     /// behind it, and otherwise `Shorten` says how many of them are right. `wrote` says which parts are of slots that write.
     #[total]
     fn settle(&mut self, engine: &Engine, parts: &[Part], wrote: &[bool], forks: &[Fork], won: Option<Won>)
+        requires rise { Slots_rise parts.now }
         ensures plain { (orders : List Order) × (self.new.orders ≡ self.old.orders ++ orders) × No_memory orders }
         ensures rest { self.new ≡ record self.old { orders = self.new.orders } }
         ensures joined {

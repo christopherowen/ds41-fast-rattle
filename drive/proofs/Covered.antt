@@ -47,7 +47,7 @@ has-too {mapped = mapped} (inr (inr (_, gone, _, is, _))) slab there =
 
 pub covers : {settings : Settings} {backing : Backing} {stage : Stage} → Of_size settings backing → Sizes_so settings stage
     → ((slab : ℕ) → get_or backing.mapped slab false ≡ true → get_or stage.mapped slab false ≡ true) → Covers backing stage
-covers (slab, pages) (_, slabs, all) has = (slabs ∙ sym slab, all ∙ sym pages, has)
+covers (slab, pages, _) (_, slabs, all, _) has = (slabs ∙ sym slab, all ∙ sym pages, has)
 
 pub there-too : {backing : Backing} {stage : Stage} (page : ℕ) → Covers backing stage → Is_there page backing → has_memory stage page ≡ true
 there-too {backing} {stage} page (slab, pages, has) (there, inside) =

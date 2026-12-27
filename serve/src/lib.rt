@@ -180,6 +180,7 @@ impl Engine {
     pub fn text(&self, slot: u32) -> &[u32]
         requires { slot < self.now.memory.count }
         ensures { result.now ≡ text_of slot self.now }
+        ensures words { Words result.now }
     {
         self.texts[slot as usize].as_slice()
     }

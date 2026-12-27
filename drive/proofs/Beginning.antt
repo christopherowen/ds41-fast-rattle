@@ -122,6 +122,7 @@ begin-invariant_of-result it =
             (waits-same it.args.books way.borrow-make_room-then-len-eq0.new none way.make_room.ensures.slabs it.requires.memory)
         | inr way ↦ slabs-as way.books-is way.stepper-is it.requires.memory
       ];
+      made = _;
       paced = elim it.if-len-eq0.branch [
         | inl way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is)
             (subst (λ (config : Config). 640 ≤ config.min_rows) (sym way.make_room.ensures.paced) it.requires.paced)

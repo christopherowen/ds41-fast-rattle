@@ -1,17 +1,20 @@
 -- What the mover knows, and what each order changes of it. Start at `give` and `run`.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.orders.types use Asked, Branch, Cut, Drafting, Order, Sampling
 from Rattle.pool.types use Copied
 from Rattle.share.types use Rows, Work
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
 from Rattle.wire.specs use starts_with
-from RattleGenerated.Prelude use cond, leb
+from RattleGenerated.Prelude use cond, leb, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 abbrev pub lesser : ℕ → ℕ → ℕ
 lesser one other = cond (ltb other one) other one
@@ -590,3 +593,17 @@ give (Order.Discard _) stage = some (used stage)
 give (Order.Mask rows _) stage = some (record (used stage) { masked = rows })
 -- Its orders come here one by one.
 give (Order.Row _) _ = none
+
+-- ## What the messages can say
+
+abbrev pub Points_within : List Point → Type 0
+Points_within [] = ⊤
+Points_within (point ∷ rest) = ((0 < point.length) × (point.length ≤ 1048576)) × Points_within rest
+
+-- No slot or checkpoint is longer than a text may be, and an order can name each slot. It is so after `start`, and no order
+-- changes it: `stage/lemmas/Within.antt`.
+pub record Within (stage : Stage) : Type 0 where
+  pub few : length stage.slots ≤ 64
+  pub long : (slot : ℕ) → (known_of stage slot).length ≤ 1048576
+  pub points : Points_within stage.points
+  pub forks : (forked : Forked) → stage.forked ≡ some forked → forked.slot < 64

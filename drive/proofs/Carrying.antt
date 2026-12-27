@@ -238,7 +238,7 @@ impl-Drive-heard-invariant_of-result-in-Done it =
     let taken = taken-with old refl it.in-Look.is was.taken in
     record {
       halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
-      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced;
+      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced; made = was.made;
       steps = steps-answered old.doing (Sent.Look it.in-Look.number) _ (goes-with {𝓁} old refl it.in-Look.is was.steps);
       memory = slabs-with old refl it.in-Look.is was.memory;
       shows = view-shows (looked-view old.books.album.asked refl it.looked.ensures.held it.looked.ensures.same) old.doing old.held (λ _ so. so)
@@ -256,7 +256,7 @@ impl-Drive-heard-invariant_of-result-in-Full-2 it =
     let taken = taken-with old refl it.in-Look.is was.taken in
     record {
       halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
-      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced;
+      size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced; made = was.made;
       steps = steps-answered old.doing (Sent.Look it.in-Look.number) _ (goes-with {𝓁} old refl it.in-Look.is was.steps);
       memory = slabs-with old refl it.in-Look.is was.memory;
       shows = view-shows (

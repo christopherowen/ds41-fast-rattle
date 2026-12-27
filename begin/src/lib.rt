@@ -29,10 +29,11 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.admit.specs.Crowd use All_go, Crowd, Enough, place_of };
 ghost { from Rattle.admit.specs.Memory use is_parked };
 ghost { from Rattle.serve.specs use IsPart, Passed, Planned, Restarted, Submitted, job_of, text_of };
-ghost { from Rattle.orders.specs use All_wait, No_memory };
+ghost { from Rattle.orders.specs use All_made, All_wait, No_memory };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.resume.specs use Reuses };
 ghost { from Rattle.resume.types use Later, Now };
+ghost { from Rattle.vocabulary.specs use Words };
 ghost { from native.List use drop, get_elem?, get_or, length, take };
 ghost { from std.List use [] };
 
@@ -273,6 +274,7 @@ impl Pasts {
         }
         ensures plain { (it : _) → result ≡ Some it → No_memory it.orders }
         ensures waits { (it : _) → result ≡ Some it → All_wait it.orders }
+        ensures made { (it : _) → result ≡ Some it → All_made it.orders }
     {
         let count = prompt.len() as u32;
         let least = if count > LEAST { count } else { LEAST };
@@ -443,6 +445,7 @@ impl Pasts {
         }
         ensures plain { No_memory result.orders }
         ensures waits { All_wait result.orders }
+        ensures made { engine.now.memory.count ≤ 64 → All_made result.orders }
     {
         let slot = got.slot;
         let Some(job) = engine.job(slot) else {
@@ -474,6 +477,7 @@ impl Pasts {
         ensures origins { self.new.origins ≡ self.old.origins }
         ensures plain { No_memory result }
         ensures waits { All_wait result }
+        ensures made { engine.now.memory.count ≤ 64 → All_made result }
     {
         self.sweep(engine, None)
     }
@@ -630,6 +634,7 @@ impl Pasts {
         ensures origins { self.new.origins ≡ self.old.origins }
         ensures plain { No_memory result }
         ensures waits { All_wait result }
+        ensures made { engine.now.memory.count ≤ 64 → All_made result }
     {
         let (mut orders, mut at) = (Vec::new(), 0);
         while at < parts.len() {
@@ -655,6 +660,7 @@ impl Pasts {
         ensures orders { result ≡ forget (left_over self.old.slots engine.now new engine.now.memory.count) }
         ensures plain { No_memory result }
         ensures waits { All_wait result }
+        ensures made { engine.now.memory.count ≤ 64 → All_made result }
         ensures ended {
             (slot : ℕ) → is_parked slot engine.now.memory.parked ≡ true
             → (slot < engine.now.memory.count) × (job_of slot engine.now ≡ None)
@@ -891,6 +897,7 @@ fn push_first(orders: &mut Vec<Order>, way: &Option<Way>, slot: u32, prompt: u32
     ensures { orders.new ≡ orders.old ++ first_orders way.now slot prompt text.now }
     ensures plain { No_memory (first_orders way.now slot prompt text.now) }
     ensures waits { All_wait (first_orders way.now slot prompt text.now) }
+    ensures made { slot < 64 → Words text.now → All_made (first_orders way.now slot prompt text.now) }
 {
     match way {
         Some(Way::Share { slot: donor, tokens, .. }) => {
@@ -1016,6 +1023,7 @@ fn push_after(orders: &mut Vec<Order>, runs: bool, held: u32, part: &Part, past:
     ensures { orders.new ≡ orders.old ++ orders_after runs held part.now past.now }
     ensures plain { No_memory (orders_after runs held part.now past.now) }
     ensures waits { All_wait (orders_after runs held part.now past.now) }
+    ensures made { All_made (orders_after runs held part.now past.now) }
 {
     if past.reads == 0 || held < past.reads || held < least(runs) {
         return;

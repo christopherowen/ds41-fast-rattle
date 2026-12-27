@@ -32,7 +32,7 @@ from Rattle.accept.specs use Model
 from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
-from Rattle.drive.specs.Sizes use Takes_all
+from Rattle.drive.specs.Sizes use Takes_all, all_slabs
 from Rattle.drive.types use
     Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, pictures-Picture as Picture,
     request-Line as Line, request-Request as Request
@@ -42,7 +42,7 @@ from Rattle.images.types use spans-Span as Span
 from Rattle.lead.specs use Sized
 from Rattle.lead.types use Others
 from Rattle.lead.specs.Owed use Besides, Owes
-from Rattle.orders.specs use All_wait, sample_fits
+from Rattle.orders.specs use All_made, All_wait, sample_fits
 from Rattle.orders.types use Asked, How, Order
 from Rattle.pool.specs use UsedSlab
 from Rattle.pool.specs.Cells use Cells, Rows
@@ -203,7 +203,7 @@ abbrev pub Whole : Books → Type 0
 Whole books = (length books.pasts.slots ≡ books.settings.slots)
     × ((books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31))
     × (length books.limits ≡ books.settings.slots) × Sized books.others books.settings.slots × All_wait books.orders
-    × Takes_all books.settings books.pasts.rules
+    × Takes_all books.settings books.pasts.rules × (all_slabs books.settings ≤ 2 ^ 20) × All_made books.orders
 
 -- Whether the mover's drafter can go on from the last of the `held` tokens of a slot.
 abbrev pub can_draft : Stage → (slot held : ℕ) → Bool

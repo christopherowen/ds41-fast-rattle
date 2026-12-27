@@ -60,6 +60,7 @@ impl-Forms-take-loop-form-preserved it =
 
 pub impl-Forms-begins-invariant_of-self : goal.impl-Forms-begins-invariant_of-self-goal
 impl-Forms-begins-invariant_of-self it = record {
+  wide = grind_qf;
   right =
     let vocabulary = it.borrow-take.new.vocabulary in
     let last : Form = record { id = it.args.id; session = it.new.result; seen = it.new-2.result; } in
@@ -159,6 +160,7 @@ impl-Forms-mask-returns-clause-sessions it other =
 
 pub impl-Forms-mask-invariant_of-self : goal.impl-Forms-mask-invariant_of-self-goal
 impl-Forms-mask-invariant_of-self it = record {
+  wide = grind_qf;
   right =
     let vocabulary = it.borrow-take.new.vocabulary in
     let last : Form = record { id = it.args.id; session = it.in-Some.field-0.session; seen = it.borrow-rows.new; } in
@@ -188,6 +190,7 @@ impl-Forms-hears-returns-else-take-clause-others it other apart =
 
 pub impl-Forms-hears-invariant_of-self : goal.impl-Forms-hears-invariant_of-self-goal
 impl-Forms-hears-invariant_of-self it = record {
+  wide = grind_qf;
   right =
     let vocabulary = it.borrow-take.new.vocabulary in
     let words = vocabulary.words in

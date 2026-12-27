@@ -43,6 +43,7 @@ pub mod Layers
 pub mod Limits
 pub mod Lined
 pub mod Lining
+pub mod Making
 pub mod Mapped
 pub mod Masking
 pub mod Midway
@@ -60,6 +61,7 @@ pub mod Picturing
 pub mod Preparing
 pub mod Queue
 pub mod Reaching
+pub mod Rising
 pub mod Restarting
 pub mod Resumes
 pub mod Rowing
@@ -83,9 +85,11 @@ pub mod Turned
 pub mod Turning
 pub mod Waits
 pub mod Wants
+pub mod Wide
 pub mod Writing
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.orders.specs.Lemmas.Sendable use made-both
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from native.List use get_elem?-eq-get_or, get_or-eq_default
 from std.List use append-nil, append_assoc
-pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default, wait-in-both)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default, made-both, wait-in-both)

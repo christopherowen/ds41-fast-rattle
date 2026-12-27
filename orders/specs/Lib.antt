@@ -142,6 +142,9 @@ sampling_slot one = one.slot
 abbrev pub sampling_fits : Sampling → Bool
 sampling_fits one = ltb one.position 1048576 && sample_fits one.sample
 
+abbrev pub right_sample : Sampling → Bool
+right_sample one = sample_fits one.sample
+
 abbrev pub is_number : Option ℕ → Bool
 is_number none = true
 is_number (some number) = not (eqb number 4294967295)
@@ -688,6 +691,26 @@ pub record Sendable (order : Order) : Type 0 where
   pub fits : plain_fits order ≡ true
   pub short : length (body order) ≤ 16000000
 
-abbrev pub All_sendable : List Order → Type 0
-All_sendable [] = ⊤
-All_sendable (order ∷ rest) = Sendable order × All_sendable rest
+-- What makes an order such a one, beside what the mover asks of it when it takes it: `stage` says no to all others.
+abbrev pub Made : Order → Type 0
+Made (Order.Map slabs) = (plain_fits (Order.Map slabs) ≡ true) × (length slabs ≤ 1048576)
+Made (Order.Unmap slabs) = (plain_fits (Order.Unmap slabs) ≡ true) × (length slabs ≤ 1048576)
+Made (Order.Draft count slots) = plain_fits (Order.Draft count slots) ≡ true
+Made (Order.Shorten slots) = (0 < length slots) × (distinct (each_of cut_slot slots) ≡ true)
+Made (Order.Fork _ _ branches) = distinct (each_of branch_slot branches) ≡ true
+Made (Order.Forget numbers) = length numbers ≤ 1048576
+Made (Order.Reset slots) = once slots ≡ true
+Made (Order.Choose slots) =
+    (0 < length slots) × (distinct (each_of sampling_slot slots) ≡ true) × (each_fits right_sample slots ≡ true)
+Made (Order.Ahead _ _ tokens) = tokens_fit tokens ≡ true
+Made (Order.Follow before token wanted) = plain_fits (Order.Follow before token wanted) ≡ true
+Made (Order.Look number high wide patches) = plain_fits (Order.Look number high wide patches) ≡ true
+Made (Order.Place _ from_ _) = from_ < 1048576
+Made (Order.Discard numbers) = (plain_fits (Order.Discard numbers) ≡ true) × (length numbers ≤ 1048576)
+Made (Order.Mask rows words) = (plain_fits (Order.Mask rows words) ≡ true) × (length rows ≤ 2048)
+Made (Order.Row _) = ⊥
+Made _ = ⊤
+
+abbrev pub All_made : List Order → Type 0
+All_made [] = ⊤
+All_made (order ∷ rest) = Made order × All_made rest

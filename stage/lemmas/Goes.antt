@@ -1,0 +1,265 @@
+-- `message` writes each order that the mover takes, if it is made as it should be. Start at `made-goes`.
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use
+    Made, Sendable, branch_fits, branch_slot, cut_fits, cut_slot, distinct, drafting_slot, each_fits, each_of, is_number, length_fits, member, once, plain_fits, right_sample, sampling_fits, sampling_slot, slot_fits
+from Rattle.orders.specs.Lemmas.Few use few-slots
+from Rattle.orders.specs.Lemmas.Sendable use look-goes, sized-goes
+from Rattle.orders.types use Branch, Cut, Order, Sampling
+from Rattle.stage.specs use
+    Within, all_below, begin_fork, chosen, cut, each, end_fork, end_one, fork, fresh, give, has_all, has_point, in_fork, is_shared, is_whole, join, known_of, length_of, lesser, may_begin, may_choose, may_cut, may_split, point_of, reset, restore, restore_point, split, split_one, unless, used, win
+from Rattle.stage.specs.Lemmas.Within use allowed, allowed-then, alone-within, chosen-within, cut-within, each-first, end-within, ended, none-some, point-within, reset-within, split-none, used-within
+from Rattle.stage.types use Forked, Known, Point, Stage
+from RattleGenerated.Prelude use cond
+from native.Bool use eqb, leb, ltb
+from native.List use length, length-set
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+fits-both : {A : Type 0} (fits : A → Bool) (one : A) (rest : List A) → fits one ≡ true → each_fits fits rest ≡ true → each_fits fits (one ∷ rest) ≡ true
+fits-both _ _ _ here later = grind only (here, later)
+
+each-long : {A : Type 0} (of : A → ℕ) (all : List A) → length (each_of of all) ≡ length all
+each-long _ [] = refl
+each-long of (_ ∷ rest) = ap suc (each-long of rest)
+
+-- ## Slots
+
+slot-in : (slot : ℕ) (stage : Stage) → is_whole stage slot ≡ true → Within stage → slot < 64
+slot-in _ _ whole within = grind only (whole, within.few)
+
+-- The mover takes each cut only if the slot is there and has so many tokens.
+cuts-fit : (all : List Cut) (stage next : Stage) → each cut all (some stage) ≡ some next → Within stage
+    → (each_fits slot_fits (each_of cut_slot all) ≡ true) × (each_fits cut_fits all ≡ true)
+cuts-fit [] _ _ _ _ = (refl, refl)
+cuts-fit (one ∷ rest) stage next is within =
+    let (middle, first, later) = each-first cut one rest {stage = stage} {next = next} is in
+    let known = known_of stage one.slot in
+    let (may, _) = allowed ((ltb one.slot (length stage.slots) && not (in_fork stage.forked one.slot)) && may_cut one known) first in
+    let (slots, lengths) = cuts-fit rest middle next later (cut-within one stage middle first within) in
+    let here : slot_fits one.slot ≡ true = grind only (may, within.few) in
+    let long : one.length ≤ 1048576 = grind only (may, within.long one.slot) in
+    let few : one.rows ≤ one.length = rows-few one known (grind only may) in
+    (fits-both slot_fits one.slot (each_of cut_slot rest) here slots, fits-both cut_fits one rest (grind only (long, few)) lengths)
+  where
+    rows-few : (one : Cut) (known : Known) → may_cut one known ≡ true → one.rows ≤ one.length
+    rows-few one known may = on (eqb one.rows 0) refl
+      where
+        on : (test : Bool) → eqb one.rows 0 ≡ test → one.rows ≤ one.length
+        on true zero_ = grind only zero_
+        on false ran = let ends : known.from + one.rows ≡ one.length = grind only (may, ran) in omega only ends
+
+resets-fit : (all : List ℕ) (stage next : Stage) → each reset all (some stage) ≡ some next → Within stage → each_fits slot_fits all ≡ true
+resets-fit [] _ _ _ _ = refl
+resets-fit (slot ∷ rest) stage next is within =
+    let (middle, first, later) = each-first reset slot rest {stage = stage} {next = next} is in
+    let (may, _) = allowed (ltb slot (length stage.slots) && not (in_fork stage.forked slot)) first in
+    fits-both slot_fits slot rest (grind only (may, within.few)) (resets-fit rest middle next later (reset-within slot stage middle first within))
+
+-- Each branch is in another slot than the one that it leaves.
+splits-fit : (slot base last most : ℕ) (all : List Branch) (stage next : Stage) → split slot base last most all (some stage) ≡ some next
+    → most ≤ 1048576 → length stage.slots ≤ 64
+    → (each_fits slot_fits (each_of branch_slot all) ≡ true) × (each_fits branch_fits all ≡ true) × (member slot (each_of branch_slot all) ≡ false)
+splits-fit _ _ _ _ [] _ _ _ _ _ = (refl, refl, refl)
+splits-fit slot base last most (one ∷ rest) stage next is short few =
+    on (λ middle later few. splits-fit slot base last 1 rest middle next later omega few) (split_one slot base last most one stage) refl is
+  where
+    All : List Branch → Type 0
+    All all = (each_fits slot_fits (each_of branch_slot all) ≡ true) × (each_fits branch_fits all ≡ true) × (member slot (each_of branch_slot all) ≡ false)
+
+    on : ((middle : Stage) → split slot base last 1 rest (some middle) ≡ some next → length middle.slots ≤ 64 → All rest) → (then_ : Option Stage)
+        → split_one slot base last most one stage ≡ then_ → split slot base last 1 rest then_ ≡ some next → All (one ∷ rest)
+    on _ none _ never = absurd (split-none slot base last 1 rest never)
+    on again (some middle) first later =
+        let known : Known = record fresh { length = base + (one.depth + 1); last = last + (one.depth + 1); } in
+        let (may, then_) = allowed (may_split slot most one stage) first in
+        let as_many : length middle.slots ≡ length stage.slots =
+          ap (λ (stage : Stage). length stage.slots) (sym then_) ∙ length-set stage.slots one.slot known in
+        let (slots, lengths, apart) = again middle later (omega only (as_many, few)) in
+        (fits-both slot_fits one.slot (each_of branch_slot rest) (grind only (may, few)) slots,
+          fits-both branch_fits one rest (grind only (may, short)) lengths, grind only (may, apart))
+
+-- ## Each order
+
+found-in : (winner : ℕ) (all : List Branch) (count : ℕ) (stage next : Stage) → length_of winner all ≡ some count
+    → each end_one all (some stage) ≡ some next → Within stage → winner < 64
+found-in _ [] _ _ _ never _ _ = absurd (none-some never)
+found-in winner (one ∷ rest) count stage next is ends within =
+    let (middle, first, later) = each-first end_one one rest {stage = stage} {next = next} ends in
+    let small : one.slot < 64 = grind only ((allowed (ltb one.slot (length stage.slots)) first).0, within.few) in
+    on small (λ there. found-in winner rest count middle next there later (end-within one stage middle first within)) (eqb one.slot winner) refl is
+  where
+    on : one.slot < 64 → (length_of winner rest ≡ some count → winner < 64) → (test : Bool) → eqb one.slot winner ≡ test
+        → cond test (some one.length) (length_of winner rest) ≡ some count → winner < 64
+    on small _ true same _ = grind only (small, same)
+    on _ again false _ there = again there
+
+join-goes : (slot : ℕ) (winner : Option ℕ) (kept : ℕ) (stage next : Stage) → join slot winner kept stage ≡ some next → Within stage
+    → slot_fits slot && is_number winner ≡ true
+join-goes slot winner kept stage next is within = on stage.forked refl is
+  where
+    before : Stage
+    before = record stage { forked = none }
+
+    on : (forked : Option Forked) → stage.forked ≡ forked → end_fork forked slot winner kept before ≡ some next → slot_fits slot && is_number winner ≡ true
+    on none _ never = absurd (none-some never)
+    on (some forked) there now =
+        let (same, middle, first, later) = ended forked slot winner kept before next now in
+        let small : slot < 64 = subst (◌< 64) same (within.forks forked there) in
+        let good = chosen-within slot winner kept forked before middle first (alone-within stage within) in
+        wins winner middle first small (λ won count found. found-in won forked.branches count middle next found later good)
+      where
+        wins : (winner : Option ℕ) (middle : Stage) → chosen slot winner kept forked before ≡ some middle → slot < 64
+            → ((won count : ℕ) → length_of won forked.branches ≡ some count → won < 64) → slot_fits slot && is_number winner ≡ true
+        wins none _ _ small _ = grind only small
+        wins (some won) middle first small below = found (length_of won forked.branches) refl first
+          where
+            found : (count : Option ℕ) → length_of won forked.branches ≡ count → win slot won kept forked.ran count before ≡ some middle
+                → slot_fits slot && is_number (some won) ≡ true
+            found none _ never = absurd (none-some never)
+            found (some count) there _ = grind only (small, below won count there)
+
+restore-goes : (slot length_ number : ℕ) (stage next : Stage) → restore slot length_ number stage ≡ some next → Within stage
+    → slot_fits slot && length_fits length_ ≡ true
+restore-goes slot length_ number stage next is within = on (point_of number stage.points) refl is
+  where
+    on : (point : Option Point) → point_of number stage.points ≡ point → restore_point slot length_ stage point ≡ some next
+        → slot_fits slot && length_fits length_ ≡ true
+    on none _ never = absurd (none-some never)
+    on (some point) there now =
+        let (may, _) = allowed (is_whole stage slot && eqb length_ point.length) now in
+        let small : slot < 64 = slot-in slot stage (grind only may) within in
+        let (any, short) = point-within number stage.points there within.points in
+        let same : length_ ≡ point.length = grind only may in
+        grind only (small, any, short, same)
+
+fork-goes : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → fork slot base branches stage ≡ some next → Within stage
+    → distinct (each_of branch_slot branches) ≡ true → plain_fits (Order.Fork slot base branches) ≡ true
+fork-goes slot base branches stage next is within apart = free stage.forked is
+  where
+    last : ℕ
+    last = lesser 16 (known_of stage slot).last
+
+    forked : Forked
+    forked = record { slot = slot; base = base; branches = branches; ran = false; }
+
+    then_ : may_begin slot base (length branches) stage ≡ true → (after : Option Stage) → split slot base last 3 branches (some stage) ≡ after
+        → begin_fork forked after ≡ some next → plain_fits (Order.Fork slot base branches) ≡ true
+    then_ _ none _ never = absurd (none-some never)
+    then_ may (some middle) begun _ =
+        let (slots, lengths, other) = splits-fit slot base last 3 branches stage middle begun omega within.few in
+        let small : slot < 64 = slot-in slot stage (grind only may) within in
+        let any : 0 < length branches = grind only may in
+        let few : length branches ≤ 4 = grind only may in
+        let near : base < 1048576 = grind only may in
+        let all_once : once (slot ∷ each_of branch_slot branches) ≡ true = grind only (small, slots, other, apart) in
+        grind only (any, few, near, all_once, lengths)
+
+    free : (before : Option Forked) → unless before (cond (may_begin slot base (length branches) stage)
+        (begin_fork forked (split slot base last 3 branches (some stage))) none) ≡ some next → plain_fits (Order.Fork slot base branches) ≡ true
+    free (some _) never = absurd (none-some never)
+    free none now =
+        let (may, begun) = allowed-then (may_begin slot base (length branches) stage) now in
+        then_ may (split slot base last 3 branches (some stage)) refl begun
+
+few-of : {A : Type 0} (of : A → ℕ) (all : List A) → once (each_of of all) ≡ true → length all ≤ 64
+few-of of all fits = omega only (few-slots (each_of of all) fits, each-long of all)
+
+-- The drafter's next token comes from a slot that has one.
+chosen-fit : (slots : List Sampling) (stage : Stage) → may_choose stage slots ≡ true → Within stage → each_fits right_sample slots ≡ true
+    → (each_fits slot_fits (each_of sampling_slot slots) ≡ true) × (each_fits sampling_fits slots ≡ true)
+chosen-fit [] _ _ _ _ = (refl, refl)
+chosen-fit (one ∷ rest) stage may within right =
+    let known = known_of stage one.slot in
+    let (slots, those) = chosen-fit rest stage (grind only may) within (grind only right) in
+    let small : one.slot < 64 = slot-in one.slot stage (grind only may) within in
+    let same : one.position + 1 ≡ known.length = grind only may in
+    let short : one.position < 1048576 = omega only (same, within.long one.slot) in
+    let sample : right_sample one ≡ true = grind only right in
+    (fits-both slot_fits one.slot (each_of sampling_slot rest) (grind only small) slots,
+      fits-both sampling_fits one rest (grind only (short, sample)) those)
+
+choose-goes : (slots : List Sampling) (stage : Stage) → may_choose stage slots ≡ true → Within stage → Made (Order.Choose slots)
+    → Sendable (Order.Choose slots)
+choose-goes slots stage may within (any, apart, right) =
+    let (there, those) = chosen-fit slots stage may within right in
+    let some_ : 0 < length (each_of sampling_slot slots) = omega only (any, each-long sampling_slot slots) in
+    let all_once : once (each_of sampling_slot slots) ≡ true = grind only (some_, there, apart) in
+    let few = few-of sampling_slot slots all_once in
+    sized-goes (Order.Choose slots) (1 + 7 * length slots) (grind only (few, all_once, those)) refl (omega only few)
+
+shorten-goes : (slots : List Cut) (stage next : Stage) → each cut slots (some stage) ≡ some next → Within stage → Made (Order.Shorten slots)
+    → Sendable (Order.Shorten slots)
+shorten-goes slots stage next is within (any, apart) =
+    let (there, lengths) = cuts-fit slots stage next is within in
+    let long = each-long cut_slot slots in
+    let some_ : 0 < length (each_of cut_slot slots) = omega only (any, long) in
+    let all_once : once (each_of cut_slot slots) ≡ true = grind only (some_, there, apart) in
+    let few = few-of cut_slot slots all_once in
+    sized-goes (Order.Shorten slots) (1 + 3 * length slots) (grind only (few, all_once, lengths)) refl (omega only few)
+
+pub made-goes : (order : Order) (stage next : Stage) → give order stage ≡ some next → Within stage → Made order → Sendable order
+made-goes (Order.Load _ _ _ _ _ _) _ _ is _ _ = absurd (none-some is)
+made-goes (Order.Map _) _ _ _ _ (fits, few) = record { fits = fits; short = omega only few; }
+made-goes (Order.Unmap _) _ _ _ _ (fits, few) = record { fits = fits; short = omega only few; }
+made-goes Order.Warm _ _ _ _ _ = record { fits = refl; short = omega; }
+made-goes (Order.Run _ _ _) _ _ is _ _ = absurd (none-some is)
+made-goes (Order.RunScored _ _ _) _ _ is _ _ = absurd (none-some is)
+made-goes (Order.Draft count slots) _ _ _ _ made =
+    let few = few-of drafting_slot slots (grind only made) in
+    sized-goes (Order.Draft count slots) (2 + 9 * length slots) made refl (omega only few)
+made-goes (Order.Shorten slots) stage next is within made = shorten-goes slots (used stage) next is (used-within stage within) made
+made-goes (Order.Fork slot base branches) stage next is within made =
+    let fits = fork-goes slot base branches (used stage) next is (used-within stage within) made in
+    let few = few-slots (slot ∷ each_of branch_slot branches) (grind only fits) in
+    sized-goes (Order.Fork slot base branches) (3 + 3 * length branches) fits refl (omega only (few, each-long branch_slot branches))
+made-goes (Order.Join slot winner kept) stage next is within _ =
+    sized-goes (Order.Join slot winner kept) 3 (join-goes slot winner kept (used stage) next is (used-within stage within)) refl omega
+made-goes (Order.Keep slot length_ number) stage next is within _ =
+    let known = known_of stage slot in
+    let (may, _) = allowed ((is_whole (used stage) slot && (has_all known && (ltb 0 length_ && eqb length_ known.length)))
+        && not (has_point number stage.points)) is in
+    let small : slot < 64 = slot-in slot (used stage) (grind only may) (used-within stage within) in
+    let any : 0 < length_ = grind only may in
+    let same : length_ ≡ known.length = grind only may in
+    let short : length_ ≤ 1048576 = omega only (same, within.long slot) in
+    sized-goes (Order.Keep slot length_ number) 3 (grind only (small, any, short)) refl omega
+made-goes (Order.Restore slot length_ number) stage next is within _ =
+    sized-goes (Order.Restore slot length_ number) 3 (restore-goes slot length_ number (used stage) next is (used-within stage within)) refl omega
+made-goes (Order.Forget numbers) _ _ _ _ few =
+    sized-goes (Order.Forget numbers) (1 + length numbers) (grind only few) refl (omega only few)
+made-goes (Order.Reset slots) _ _ _ _ made =
+    let few = few-slots slots made in
+    sized-goes (Order.Reset slots) (1 + length slots) (grind only (few, made)) refl (omega only few)
+made-goes (Order.Replay slot from_ kept) stage next is within _ =
+    let (may, _) = allowed ((is_whole (used stage) slot && eqb (known_of stage slot).length 0)
+        && (ltb 0 from_ && (ltb from_ kept && (ltb kept 1048576 && (is_shared from_ && is_shared kept))))) is in
+    let small : slot < 64 = slot-in slot (used stage) (grind only may) (used-within stage within) in
+    let less : from_ < kept = grind only may in
+    let short : kept < 1048576 = grind only may in
+    sized-goes (Order.Replay slot from_ kept) 3 (grind only (small, less, short)) refl omega
+made-goes (Order.Choose slots) stage next is within made =
+    let may = (allowed (may_choose stage slots && all_below (length slots) stage.masked) is).0 in
+    choose-goes slots stage (grind only may) within made
+made-goes (Order.Ahead slot from_ tokens) stage next is within made =
+    let (may, _) = allowed-then (is_whole (used stage) slot && leb (from_ + length tokens) 1048576) is in
+    let small : slot < 64 = slot-in slot (used stage) (grind only may) (used-within stage within) in
+    let short : from_ + length tokens ≤ 1048576 = grind only may in
+    sized-goes (Order.Ahead slot from_ tokens) (3 + length tokens) (grind only (small, short, made)) refl (omega only short)
+made-goes Order.Stop _ _ _ _ _ = record { fits = refl; short = omega; }
+made-goes Order.Experts _ _ _ _ _ = record { fits = refl; short = omega; }
+made-goes (Order.Follow before token wanted) _ _ _ _ made = sized-goes (Order.Follow before token wanted) 3 made refl omega
+made-goes (Order.Look number high wide patches) _ _ _ _ made = look-goes number high wide patches made
+made-goes (Order.Place slot from_ number) stage next is within made =
+    let small : slot < 64 = slot-in slot (used stage) (allowed (is_whole stage slot) is).0 (used-within stage within) in
+    sized-goes (Order.Place slot from_ number) 3 (grind only (small, made)) refl omega
+made-goes (Order.Discard numbers) _ _ _ _ (fits, few) =
+    sized-goes (Order.Discard numbers) (1 + length numbers) fits refl (omega only few)
+made-goes (Order.Mask rows words) _ _ _ _ (fits, few) =
+    let wide : length words ≡ 4040 * length rows = grind only fits in
+    sized-goes (Order.Mask rows words) (2 + length rows + length words) fits refl (omega only (few, wide))
+made-goes (Order.Row _) _ _ _ _ made = absurd made

@@ -1,4 +1,6 @@
+pub mod Few
 pub mod Memory
 pub mod Sendable
+pub mod Sizes
 pub mod Waiting
 pub mod Words

@@ -1,0 +1,367 @@
+-- Each order is made so that `message` can write it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Making {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.cut.types use Pacer
+from Rattle.drive.crate.proofs.Between use evict-empties, lets-then
+from Rattle.drive.crate.proofs.Halted use alike-both, evict-alike
+from Rattle.drive.crate.proofs.Known use Keeps, still-knows
+from Rattle.drive.crate.proofs.Rising use map-goes, rising-few, rising-last, unmap-goes
+from Rattle.drive.crate.proofs.Wide use limited-rise, limits-long, masked-long
+from Rattle.drive.specs use has_drafts
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Cuts use Slots_rise, all_cuts, cut_for, cuts_after
+from Rattle.drive.specs.Few use Fits_in, Rows_fit
+from Rattle.drive.specs.Fitting use Empties
+from Rattle.drive.specs.Follows use Follows, Of_size
+from Rattle.drive.specs.Halves use Goes_on_alike
+from Rattle.drive.specs.Limits use Masked, heads_all, limited_from, limited_in, limited_rows, sessions_in, with_heads
+from Rattle.drive.specs.Memory use mapped_in
+from Rattle.drive.specs.Pictured use All_cover
+from Rattle.drive.specs.Pictures use All_look, are_pictures, marks_in, needed
+from Rattle.drive.specs.Sizes use all_slabs
+from Rattle.drive.specs.Taken use Held_made
+from Rattle.drive.types use books-Settings as Settings, pictures-Picture as Picture
+from Rattle.forms.specs use Limits, all_masks, session_of
+from Rattle.forms.types use Form, Forms
+from Rattle.lead.types use Others, Span
+from Rattle.masks.types use session-Session as Session
+from Rattle.orders.specs use All_made, Made, above, branch_slot, cut_slot, distinct, each_of, member, picture_rows
+from Rattle.orders.specs.Lemmas.Sendable use made-both
+from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
+from Rattle.orders.specs.Lemmas.Words use words-fit
+from Rattle.orders.types use Order, Sampling
+from Rattle.pool.specs.Slots use Backed
+from Rattle.pool.types use Backing
+from Rattle.serve.specs use held_by, job_of
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.stage.specs.Lemmas.Goes use made-goes
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use push-word
+from RattleGenerated.Prelude use None, Option, Some, cond, inl, inr, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## No slot twice
+
+cuts-behind : (engine : Engine) (wrote : List Bool) (at : ℕ) (parts : List Part) (slot : ℕ)
+    → ((i : ℕ) (part : Part) → get_elem? parts i ≡ Some part → slot < part.slot)
+    → member slot (each_of cut_slot (all_cuts engine wrote at parts)) ≡ false
+cuts-behind _ _ _ [] _ _ = refl
+cuts-behind engine wrote at (part ∷ rest) slot more =
+    let others = cuts-behind engine wrote (at + 1) rest slot (λ i part is. more (suc i) part is) in
+    let here : slot < part.slot = more 0 part refl in
+    on ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count) here others
+  where
+    on : (test : Bool) → slot < part.slot → member slot (each_of cut_slot (all_cuts engine wrote (at + 1) rest)) ≡ false
+        → member slot (each_of cut_slot (cond test (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest)
+            (all_cuts engine wrote (at + 1) rest))) ≡ false
+    on false _ others = others
+    on true here others = grind only (here, others)
+
+cuts-apart : (engine : Engine) (wrote : List Bool) (at : ℕ) (parts : List Part) → Slots_rise parts
+    → distinct (each_of cut_slot (all_cuts engine wrote at parts)) ≡ true
+cuts-apart _ _ _ [] _ = refl
+cuts-apart engine wrote at (part ∷ rest) rise =
+    on ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count)
+      (cuts-behind engine wrote (at + 1) rest part.slot (λ i other is. rise 0 (suc i) part other refl is omega))
+      (cuts-apart engine wrote (at + 1) rest (λ i j one other is is' less. rise (suc i) (suc j) one other is is' (omega only less)))
+  where
+    on : (test : Bool) → member part.slot (each_of cut_slot (all_cuts engine wrote (at + 1) rest)) ≡ false
+        → distinct (each_of cut_slot (all_cuts engine wrote (at + 1) rest)) ≡ true
+        → distinct (each_of cut_slot (cond test (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest)
+            (all_cuts engine wrote (at + 1) rest))) ≡ true
+    on false _ others = others
+    on true here others = grind only (here, others)
+
+pub after-apart : (engine : Engine) (wrote : List Bool) (parts : List Part) → Slots_rise parts
+    → distinct (each_of cut_slot (cuts_after engine wrote parts)) ≡ true
+after-apart engine wrote parts rise = on (has_drafts parts) (cuts-apart engine wrote 0 parts rise)
+  where
+    on : (test : Bool) → distinct (each_of cut_slot (all_cuts engine wrote 0 parts)) ≡ true
+        → distinct (each_of cut_slot (cond test (all_cuts engine wrote 0 parts) [])) ≡ true
+    on true apart = apart
+    on false _ = refl
+
+Slots_fall : List Fork → Type 0
+Slots_fall forks =
+    (at at' : ℕ) (fork fork' : Fork) → get_elem? forks at ≡ Some fork → get_elem? forks at' ≡ Some fork' → at < at' → fork'.part.slot < fork.part.slot
+
+forks-behind : (forks : List Fork) (slot : ℕ) → ((i : ℕ) (fork : Fork) → get_elem? forks i ≡ Some fork → fork.part.slot < slot)
+    → member slot (each_of branch_slot (said_of forks)) ≡ false
+forks-behind [] _ _ = refl
+forks-behind (fork ∷ rest) slot less =
+    let others = forks-behind rest slot (λ i fork is. less (suc i) fork is) in
+    let here : fork.part.slot < slot = less 0 fork refl in
+    grind only (here, others)
+
+forks-apart : (forks : List Fork) → Slots_fall forks → distinct (each_of branch_slot (said_of forks)) ≡ true
+unfolding Slots_fall
+forks-apart [] _ = refl
+forks-apart (fork ∷ rest) fall =
+    let behind = forks-behind rest fork.part.slot (λ i other is. fall 0 (suc i) fork other refl is omega) in
+    let others = forks-apart rest (λ i j one other is is' less. fall (suc i) (suc j) one other is is' (omega only less)) in
+    grind only (behind, others)
+
+-- ## Pictures
+
+pub looks-all : (pictures : List Picture) (prompt : ℕ) (text : List ℕ) → are_pictures pictures ≡ true → All_cover (marks_in pictures) prompt text
+    → prompt ≤ 1048576 → All_look pictures
+looks-all [] _ _ _ _ _ = _
+looks-all (one ∷ rest) prompt text are covers short =
+    let inside = (covers one.mark (0, refl)).inside in
+    let count : picture_rows one.mark.rows one.mark.columns ≡ one.mark.count = grind only are in
+    ((grind only are, omega only (inside, count, short)),
+      looks-all rest prompt text (grind only are) (λ mark there. covers mark (suc there.0, there.1)) short)
+
+needed-looks : (kept : ℕ) (all : List Picture) → All_look all → All_look (needed kept all)
+needed-looks _ [] _ = _
+needed-looks kept (one ∷ rest) (here, later) = on (ltb kept (one.mark.start + one.mark.count)) (needed-looks kept rest later)
+  where
+    on : (test : Bool) → All_look (needed kept rest) → All_look (cond test (one ∷ needed kept rest) (needed kept rest))
+    on true others = (here, others)
+    on false others = others
+
+pub pictures-needed-returns-clause-look : goal.pictures-needed-returns-clause-look-goal
+pictures-needed-returns-clause-look it look =
+    let done : it.loop-one.one-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    subst All_look
+      (sym (sym (append-nil it.loop-one.left) ∙ ap (λ rest. it.loop-one.left ++ needed it.args.kept rest) (sym done) ∙ it.loop-one.invariant))
+      (needed-looks it.args.kept it.args.pictures look)
+
+-- ## Masks
+
+pub limited-in-rise : (forms : List Form) (engine : Engine) (span : Span) (parts : List Part) (which : List ℕ) → Fits_in span.kind parts which
+    → (above 0 (limited_rows (limited_in forms engine span parts which) parts) ≡ true)
+      × (length (limited_rows (limited_in forms engine span parts which) parts) ≤ 2048)
+limited-in-rise forms engine span parts which fits = on (eqb span.kind 2) (with_heads span) fits.each fits.few
+  where
+    on : (writes heads : Bool) → Rows_fit writes parts which → heads_all writes parts which ≤ cond writes 192 2048
+        → let all = cond writes (limited_from forms engine true parts which 0) (cond heads (limited_from forms engine false parts which 0) []) in
+          (above 0 (limited_rows all parts) ≡ true) × (length (limited_rows all parts) ≤ 2048)
+    on true _ each few = let (rises, short) = limited-rise forms engine true parts which 0 0 each omega in (rises, omega only (short, few))
+    on false true each few = let (rises, short) = limited-rise forms engine false parts which 0 0 each omega in (rises, omega only (short, few))
+    on false false _ _ = (refl, omega)
+
+some-there : (rows : List ℕ) → rows ≢ [] → 0 < length rows
+some-there [] some_ = absurd (some_ refl)
+some-there (_ ∷ _) _ = omega
+
+mask-made : (rows words : List ℕ) → 0 < length rows → above 0 rows ≡ true → length rows ≤ 2048 → length words ≡ 4040 * length rows
+    → Made (Order.Mask rows words)
+mask-made rows words any rises few wide =
+    let short : length words < 4294967296 = omega only (few, wide) in
+    (grind only (any, rises, few, wide, short), few)
+
+pub books-impl-Books-masks-returns-clause-made : goal.books-impl-Books-masks-returns-clause-made-goal
+books-impl-Books-masks-returns-clause-made it any =
+    let forms = it.args.self.old.forms in
+    let parts = it.args.parts.now in
+    let limited = it.as_slice.result.now in
+    let (words, rows_is, words_is, masked) = it.add_masks.ensures.value in
+    let rows : it.borrow-add_masks-2.new.rows ≡ limited_rows limited parts =
+      rows_is ∙ ap (◌++ limited_rows limited parts) it.new.ensures.value in
+    let all : it.borrow-add_masks-2.new.words ≡ words = words_is ∙ ap (◌++ words) it.new-2.ensures.value in
+    let some_limited : limited ≢ [] = λ none_. any (rows ∙ ap (λ limited. limited_rows limited parts) none_) in
+    let those = it.as_slice.ensures.value ∙ it.limited-those.ensures.value in
+    let (rises, few) = subst
+        (λ limited. (above 0 (limited_rows limited parts) ≡ true) × (length (limited_rows limited parts) ≤ 2048)) (sym those)
+        (limited-in-rise forms.all it.args.engine.now it.args.span.now parts it.args.which.now it.requires.fits) in
+    let long = masked-long limited parts words
+        (subst (λ width. Masked forms.vocabulary.words forms.vocabulary.end width (sessions_in forms.all) limited parts words)
+          (it.add_masks.ensures.wide some_limited) masked) in
+    mask-made it.borrow-add_masks-2.new.rows it.borrow-add_masks-2.new.words (some-there it.borrow-add_masks-2.new.rows any)
+      (subst (λ rows. above 0 rows ≡ true) (sym rows) rises) (subst (λ rows. length rows ≤ 2048) (sym rows) few)
+      (ap length all ∙ long ∙ sym (ap (λ rows. 4040 * length rows) rows))
+
+pub flying-shortened-returns-clause-apart : goal.flying-shortened-returns-clause-apart-goal
+flying-shortened-returns-clause-apart it =
+    let engine = it.args.engine.now in
+    let wrote = it.args.wrote.now in
+    let parts = it.args.parts.now in
+    let done : it.loop-part.part-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let all : it.loop-part.all ≡ all_cuts engine wrote 0 parts =
+      sym (append-nil it.loop-part.all)
+        ∙ ap (λ rest. it.loop-part.all ++ all_cuts engine wrote it.loop-part.at rest) (sym done) ∙ it.loop-part.invariant.1 in
+    subst (λ all. distinct (each_of cut_slot all) ≡ true) (sym all) (cuts-apart engine wrote 0 parts it.requires.rise)
+
+pub books-impl-Books-land-settle-requires-clause-rise : goal.books-impl-Books-land-settle-requires-clause-rise-goal
+books-impl-Books-land-settle-requires-clause-rise it =
+    subst Slots_rise (sym (it.as_slice-6.ensures.value ∙ it.copy_parts-parts.ensures.value)) it.parts.ensures.planned.ordered
+
+-- ## Slabs
+
+pub few-all : {settings : Settings} {others : Others} {engine : Engine} → Follows settings others engine → all_slabs settings ≤ 2 ^ 20
+    → length (mapped_in engine) ≤ 1048576
+few-all knows whole = omega only (knows.2.2, whole)
+
+pub books-impl-Books-shrink-invariant_of-self-2 : goal.books-impl-Books-shrink-invariant_of-self-2-goal
+books-impl-Books-shrink-invariant_of-self-2 it =
+    let whole = it.ranges.self-invariant in
+    record {
+      sizes = whole.sizes; limited = whole.limited; bounded = whole.bounded; some = whole.some; whole = whole.whole; takes = whole.takes;
+      right = whole.right; known = whole.known; numbered = whole.numbered;
+      waits = grind (whole.waits, wait-in-both);
+      made = elim it.if-len-gt0-2.branch [
+        | inl way ↦
+            let rises = rising-last 0 it.loop-slabs.left it.loop-slabs.slabs it.loop-slabs.invariant.10 in
+            let mapped = few-all {settings = it.args.self.old.settings} {others = it.args.self.old.others} {engine = it.args.stepper.old.inner.engine}
+                it.requires.knows whole.whole in
+            let few : length it.loop-slabs.slabs ≤ 1048576 = omega only (mapped, rising-few true it.loop-slabs.slabs
+                (mapped_in it.args.stepper.old.inner.engine) 0 rises it.loop-slabs.invariant.5 omega) in
+            subst All_made (sym (way.self-orders-is ∙ way.push.ensures.value))
+              (made-both it.args.self.old.orders [ Order.Unmap it.loop-slabs.slabs ] whole.made
+                (unmap-goes it.loop-slabs.slabs (omega only (way.if-len-gt0-2.is, it.len-3.ensures.value))
+                  rises few, tt))
+        | inr way ↦ subst All_made (sym way.self-orders-is) whole.made
+      ];
+    }
+
+pub books-impl-Books-open-map-requires-clause-made : goal.books-impl-Books-open-map-requires-clause-made-goal
+books-impl-Books-open-map-requires-clause-made it =
+    let whole = it.ranges.self-invariant in
+    map-goes it.first-slabs.result it.backing-backing.result.now.mapped (omega only (it.if-len-gt0.is, it.len.ensures.value))
+      it.first-slabs.ensures.rises it.first-slabs.ensures.lack
+      (subst (λ (backing : Backing). length backing.mapped ≤ 1048576)
+        (sym (it.backing-backing.ensures.is ∙ ap (λ (memory : Memory). memory.slots.pool.backing) it.memory.ensures.value
+          ∙ ap (λ (engine : Engine). engine.memory.slots.pool.backing) it.engine.ensures.value))
+        (few-all {settings = it.args.self.old.settings} {others = it.args.self.old.others} {engine = it.args.stepper.now.inner.engine} it.requires.knows whole.whole))
+
+pub books-impl-Books-admit-map-requires-clause-made : goal.books-impl-Books-admit-map-requires-clause-made-goal
+books-impl-Books-admit-map-requires-clause-made it =
+    let knows = it.loop-self.invariant.2 in
+    let whole = it.loop-self.invariant.0.6 in
+    map-goes it.wants-slabs.result.slabs (mapped_in it.engine-2.result.now) (omega only (it.if-len-gt0.is, it.len-4.ensures.value))
+      it.wants-slabs.ensures.rises it.wants-slabs.ensures.lack
+      (subst (λ engine. length (mapped_in engine) ≤ 1048576) (sym it.engine-2.ensures.value)
+        (few-all {settings = it.args.self.old.settings} {others = it.loop-self.self-others}
+          {engine = it.loop-self.stepper.inner.engine} knows whole))
+
+-- ## The tokens to look up
+
+word-at : (text : List ℕ) (at token : ℕ) → get_elem? text at ≡ Some token → get_or text at 0 ≡ token
+word-at [] _ _ is = absurd (grind only is)
+word-at (one ∷ _) zero _ is = grind only is
+word-at (_ ∷ rest) (suc at) token is = word-at rest at token is
+
+pub ahead-ahead-loop-at-preserved : goal.ahead-ahead-loop-at-preserved-goal
+ahead-ahead-loop-at-preserved it =
+    subst Words (sym it.push.ensures.value)
+      (push-word it.loop-at.tokens it.loop-at.invariant
+        (subst (◌< 129280) (word-at it.text-text.result.now it.loop-at.at it.element-text.value it.element-text.is)
+          (it.text-text.ensures.words it.loop-at.at)))
+
+pub ahead-ahead-returns-clause-made : goal.ahead-ahead-returns-clause-made-goal
+ahead-ahead-returns-clause-made it order is =
+    let Right : Option Order → Type 0 = λ one. elim one [ None ↦ ⊤ | Some order ↦ Made order ] in
+    subst Right is (elim it.if-is_later.branch [
+      | inl way ↦ subst Right (sym way.value-is) (words-fit it.loop-at.tokens it.loop-at.invariant)
+      | inr way ↦ subst Right (sym way.value-is) tt
+    ])
+
+-- ## In the loop
+
+pub depart-say-requires-clause-made : goal.depart-say-requires-clause-made-goal
+unfolding Slots_fall
+depart-say-requires-clause-made it =
+    let order = it.in-Some.field-0 in
+    let forks = it.as_slice-then-len-eq1.result.now in
+    let part = it.element-value.value in
+    let some_forks : it.branches-forks.result ≢ [] =
+      λ none_. absurd (omega only (it.if-len-gt0.is, it.len.ensures.value, ap length none_)) in
+    let forked = it.branches-forks.ensures.fit some_forks in
+    subst Made (sym (it.branch_off.ensures.is order it.in-Some.is))
+      (forks-apart forks (subst Slots_fall (sym it.as_slice-then-len-eq1.ensures.value)
+        (λ at at' fork fork' is is' less. (forked.differ at at' fork fork' is is' less).0)))
+
+pub tell-returns-clause-sends : goal.tell-returns-clause-sends-goal
+tell-returns-clause-sends it =
+    let drive = it.args.drive in
+    let held : drive.held ≡ some it.unwrap-order.result = it.unwrap-order.ensures.value in
+    made-goes it.unwrap-order.result drive.stage it.unwrap.result (sym it.give.ensures.value ∙ it.unwrap.ensures.value)
+      it.ranges.drive-invariant.sized.3 (subst Held_made held it.ranges.drive-invariant.made)
+
+pub books-impl-Books-prepare-returns-in-Order-clause-made : goal.books-impl-Books-prepare-returns-in-Order-clause-made-goal
+books-impl-Books-prepare-returns-in-Order-clause-made it order is =
+    subst (λ order. elim order [ None ↦ ⊤ | Some order ↦ Made order ]) is (it.pictures.ensures.made it.in-Order.field-0 it.in-Order.is)
+
+pub books-impl-Books-tidy-loop-one-preserved : goal.books-impl-Books-tidy-loop-one-preserved-goal
+books-impl-Books-tidy-loop-one-preserved it =
+    let (count, knows, empties, begun, mapped, config, alike) = it.loop-one.invariant in
+    let evict = it.evict-2.ensures in
+    let slot = it.in-Some-next-2.field-0.now in
+    let before = it.loop-one.stepper in
+    let after = it.borrow-evict-2.new in
+    let empty : Empties before.inner.engine after.inner.engine =
+      evict-empties {slot = slot} {before = before} {after = after} (λ no. (evict.not_parked no).0) (λ is. (evict.evicted is).1)
+        evict.nobody evict.same.1 evict.others in
+    let same : Goes_on_alike before after =
+      evict-alike it.evict-2.result {slot = slot} {before = before} {after = after} (λ no. (evict.not_parked no).0)
+        evict.nobody evict.others evict.begun.1 evict.rest.1.layer evict.rest.0 in
+    let keeps : Keeps before.inner.engine after.inner.engine = λ other job runs.
+      let ran : job_of other before.inner.engine ≡ Some job = ap (λ jobs. get_or jobs other None) (sym evict.same.1) ∙ runs in
+      (ran, (same.2 other job ran).tables) in
+    (evict.others.same_size.0 ∙ count,
+      (still-knows {others = it.args.self.old.others} {before = before.inner.engine} {after = after.inner.engine} keeps knows.0,
+        subst (Backed it.args.self.old.others.copies) (sym evict.backing) knows.1,
+        subst (Of_size it.args.self.old.settings) (sym evict.backing) knows.2),
+      record { lets_go = lets-then empties.lets_go empty.lets_go; kept = λ slot is. empties.kept slot (empty.kept slot is); },
+      evict.begun.0 ∙ begun, ap (λ (backing : Backing). backing.mapped) evict.backing ∙ mapped,
+      ap (λ (pacer : Pacer). pacer.config) evict.rest.1.pacer ∙ config,
+      alike-both {a = it.args.stepper.old} {b = before} {c = after} alike same)
+
+pub books-impl-Books-admit-invariant_of-self-in-Some : goal.books-impl-Books-admit-invariant_of-self-in-Some-goal
+books-impl-Books-admit-invariant_of-self-in-Some it =
+    let (sizes, bounded, limited, known, wait, takes, few, made) = it.loop-self.invariant.0 in
+    let first = it.in-Some-whole.field-0.orders in
+    let slots = it.borrow-push-in-Some.new in
+    let one : Sampling = record {
+      slot = it.in-Some-whole.field-0.slot; position = it.len-2.result - 1; sample = it.element-value-2.value.request.sample;
+    } in
+    let one_slot : slots ≡ [ one ] = it.push-in-Some.ensures.value ∙ ap (◌++ [ one ]) it.new-slots.ensures.value in
+    let choose : Made (Order.Choose slots) = subst (λ slots. Made (Order.Choose slots)) (sym one_slot)
+        (omega, refl, grind only it.ranges-one-2.one-invariant.drawn) in
+    let before : All_made it.borrow-append-in-Some.new = subst All_made (sym it.append.ensures.elements)
+        (made-both it.loop-self.self-orders first made (it.whole.ensures.made it.in-Some-whole.field-0 it.in-Some-whole.is)) in
+    let masked : All_made it.if-len-gt0-in-Some.self-orders = elim it.if-len-gt0-in-Some.branch [
+        | inl way ↦ subst All_made (sym (way.self-orders-is ∙ way.push-then-len-gt0.ensures.value))
+            (made-both it.borrow-append-in-Some.new [ Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words ] before
+              (mask (omega only (way.if-len-gt0-in-Some.is, it.len-in-Some.ensures.value)), tt))
+        | inr way ↦ subst All_made (sym way.self-orders-is) before
+      ] in
+    record {
+      sizes = sizes; limited = limited; bounded = bounded; some = it.ranges.self-invariant.some; whole = few; takes = takes;
+      right = it.ranges.self-invariant.right; known = known; numbered = (it.loop-self.invariant.7, it.loop-self.invariant.8);
+      waits = grind (wait, wait-in-both);
+      made = subst All_made (sym it.push-in-Some-2.ensures.value)
+        (made-both it.if-len-gt0-in-Some.self-orders [ Order.Choose slots ] masked (choose, tt));
+    }
+  where
+    forms : Forms
+    forms = it.loop-self.self-forms
+
+    mask : 0 < length it.borrow-mask.new.rows → Made (Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words)
+    mask some_rows = on (session_of it.element-value-2.value.id forms.all) it.mask.ensures.value
+      where
+        on : (form : Option Session) → elim form [
+              | None ↦ it.borrow-mask.new ≡ record { rows = it.new-in-Some.result; words = it.new-in-Some-2.result; }
+              | Some session ↦ (mine : List (List ℕ)) × Limits forms.vocabulary.words forms.vocabulary.end forms.width session [] mine
+                  × (it.borrow-mask.new.rows ≡ it.new-in-Some.result ++ [ 0 ])
+                  × (it.borrow-mask.new.words ≡ it.new-in-Some-2.result ++ all_masks mine)
+            ] → Made (Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words)
+        on None same = absurd (omega only (some_rows, ap (λ masks. length masks.rows) same, ap length it.new-in-Some.ensures.value))
+        on (Some session) (mine, limits, rows_is, words_is) =
+            let rows = rows_is ∙ ap (◌++ [ 0 ]) it.new-in-Some.ensures.value in
+            let words = words_is ∙ ap (◌++ all_masks mine) it.new-in-Some-2.ensures.value in
+            let long = limits-long {width = 4040} session [] mine
+                (subst (λ width. Limits forms.vocabulary.words forms.vocabulary.end width session [] mine) it.mask.ensures.wide limits) in
+            mask-made it.borrow-mask.new.rows it.borrow-mask.new.words some_rows (subst (λ rows. above 0 rows ≡ true) (sym rows) refl)
+              (subst (λ rows. length rows ≤ 2048) (sym rows) omega) (ap length words ∙ long ∙ sym (ap (λ rows. 4040 * length rows) rows))

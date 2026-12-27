@@ -139,7 +139,7 @@ books-impl-Books-go_on-loop-slot-init it =
     let count : it.count.result ≡ old.settings.slots =
       it.count.ensures.value ∙ ap (λ (memory : Memory). memory.count) (it.memory.ensures.value
         ∙ ap (λ (engine : Engine). engine.memory) it.engine.ensures.value) ∙ it.requires.size in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl, count, omega,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made), it.requires.size, it.requires.knows, refl, count, omega,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, refl, omega,
       λ _ _ known. (known.2, λ over. over))
 
@@ -195,7 +195,7 @@ books-impl-Books-go_on-loop-slot-preserved it =
               λ start. subst (λ stepper. None_over stepper it.slot.result) (sym way.stepper-is)
                 (one-over {stepper = it.loop-slot.stepper} (none start) it.slot.is (sym it.has_waited.ensures.value ∙ way.if-has_waited.is)))
         ] in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), size', knows', settings',
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made), size', knows', settings',
       count ∙ ap (λ (settings : Settings). settings.slots) (settings ∙ sym settings'),
       omega only (it.slot.is, it.loop-slot-test.is), says', slabs', lines', limit', halves', waiting', owing', over')
 

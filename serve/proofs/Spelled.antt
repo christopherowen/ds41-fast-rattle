@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.serve.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.serve.crate.proofs.Goals use impl-Engine-text-returns
 from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words, slice-words
 from Rattle.vocabulary.specs use All_tell, Tells, Words
 from Rattle.accept.types use Branch
@@ -66,3 +67,7 @@ pub impl-Pass-take_branched-take_part-answer-requires-clause-branches :
 impl-Pass-take_branched-take_part-answer-requires-clause-branches it at branch is =
     branches-tell 0 it.args.forks.now it.args.forked.now it.requires.words.1 at branch
       (ap (λ all. get_elem? all at) (sym (it.as_slice.ensures.value ∙ it.branches_of-branches.ensures.value)) ∙ is)
+
+pub impl-Engine-text-returns-clause-words : goal.impl-Engine-text-returns-clause-words-goal
+impl-Engine-text-returns-clause-words it =
+    subst Words (sym (impl-Engine-text-returns it)) (it.ranges.self-invariant.words it.args.slot)

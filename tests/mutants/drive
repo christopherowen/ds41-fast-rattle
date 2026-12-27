@@ -893,3 +893,24 @@ Order::Place { slot, from: 0, number }
 has_pictures && !writes;
 =>
 has_pictures && writes;
+----
+        tokens.push(text[at]);
+=>
+        tokens.push(text[at].saturating_add(1));
+----
+                slabs.insert(0, slab);
+=>
+                slabs.insert(slabs.len(), slab);
+----
+Order::Mask { rows: masks.rows, words: masks.words });
+                    }
+                    self.orders.push(Order::Choose
+=>
+Order::Mask { rows: masks.rows, words: Vec::new() });
+                    }
+                    self.orders.push(Order::Choose
+----
+            slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+=>
+            slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+                    slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });

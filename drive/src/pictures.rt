@@ -10,7 +10,7 @@
 
 ghost {
     from Rattle.drive.specs.Pictures use
-        Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
+        All_look, Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
         marks_in, names, needed, number_of, owes_new, part_as_shown, prompt_fits, put_marks, those_elsewhere, those_running, unnamed
 };
 ghost { from Rattle.drive.specs.Pictured use Blank, Lengths_right, One_of, Pictured, Shows_then, Waits_right };
@@ -19,6 +19,7 @@ ghost { from Rattle.drive.types use pictures-Step as Then };
 ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.drive.specs.Taken use Shows };
 ghost { from Rattle.begin.specs.Settled use Taken };
+ghost { from Rattle.orders.specs use Made };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.shown.specs use has_picture, has_place };
 ghost { from native.List use get_elem?, get_or, length };
@@ -75,6 +76,7 @@ pub struct Owing {
     pub waits: bool,
     /// The first one comes first in the prompt.
     pub left: Vec<Picture>,
+    ghost look: { All_look left },
 }
 
 #[derive(Drop)]
@@ -158,6 +160,7 @@ pub fn marks_in(pictures: &[Picture]) -> Vec<Mark>
 #[total]
 fn needed(pictures: Vec<Picture>, kept: u32) -> Vec<Picture>
     ensures { result ≡ needed kept pictures }
+    ensures look { All_look pictures → All_look result }
 {
     let mut left = Vec::new();
     for one in pictures {
@@ -223,6 +226,7 @@ impl Album {
     /// A request has got a slot. It has `kept` rows from others, or waits for them.
     #[total]
     pub fn begins(&mut self, slot: u32, id: u64, waits: bool, kept: u32, pictures: Vec<Picture>)
+        requires look { All_look pictures }
         ensures marks { self.new.marks ≡ put_marks self.old.marks slot (marks_in pictures) }
         ensures owing {
             self.new.owing ≡ those_elsewhere slot self.old.owing ++ owes_new slot id waits (left_by waits kept pictures)
@@ -437,6 +441,7 @@ impl Album {
         }
         ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
+        ensures made { (order : _) → result ≡ Then.Order order → Made order }
     {
         self.tidy(engine);
         let Some(at) = self.first() else {

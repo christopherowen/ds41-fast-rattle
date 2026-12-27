@@ -12,26 +12,30 @@ from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.cut.types use Pacer
+from Rattle.drive.crate.proofs.Rising use rising-popped, rising-without
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.specs.Lines use Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.specs.Follows use Follows
-from Rattle.drive.specs.Sizes use Takes_all
+from Rattle.drive.specs.Sizes use Takes_all, all_slabs
 from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
-from Rattle.orders.specs use All_wait
+from Rattle.orders.specs use All_made, All_wait
+from Rattle.orders.specs.Lemmas.Sendable use made-both
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order
-from Rattle.pool.types use Backing, slots-Slots as Slots
+from Rattle.pool.types use Backing, Copied, slots-Slots as Slots
 from Rattle.resume.types use Engine as Rules
 from Rattle.drive.crate.proofs.Backed use backed-taken, sized-taken
 from Rattle.drive.crate.proofs.Known use still-knows, unmoved
 from Rattle.drive.crate.proofs.Owed use SoFar, loses, one-gone
-from Rattle.drive.specs use cached_by, origin_by, unmaps
+from Rattle.drive.specs use Loses, cached_by, origin_by, unmaps
 from Rattle.drive.types use books-Books as Books, books-Settings as Settings
 from Rattle.serve.specs use held_by, job_of, text_of
 from Rattle.serve.types use Engine, Part
+from Rattle.slabs.specs use Rising
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use leb
@@ -86,12 +90,14 @@ books-impl-Books-land-invariant_of-self it =
         ∙ slots-length old.pasts.rules it.engine-3.result.now it.as_slice-10.result.now it.as_slice-11.result.now old.pasts.slots ∙ slots;
       limited = it.ranges-returned-self-2.self-invariant.limited;
       bounded = it.ranges-returned-self-2.self-invariant.bounded;
-      some = it.ranges-returned-self-2.self-invariant.some;
+      some = it.ranges-returned-self-2.self-invariant.some; whole = it.ranges-returned-self-2.self-invariant.whole;
       takes = subst (λ rules. Takes_all old.settings rules) (sym goes.rules) it.ranges-returned-self-2.self-invariant.takes;
       right = it.ranges-returned-self-2.self-invariant.right;
       known = it.ranges-returned-self-2.self-invariant.known;
       waits = subst All_wait (sym it.append.ensures.elements)
         (wait-in-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.waits it.ran-orders.ensures.waits);
+      made = subst All_made (sym it.append.ensures.elements)
+        (made-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.made (it.ran-orders.ensures.made grind_qf));
       numbered = it.ranges-returned-self-2.self-invariant.numbered;
     }
 
@@ -109,12 +115,15 @@ books-impl-Books-land-invariant_of-self-2 it =
     let slots = it.ranges-returned-self-2.self-invariant.sizes in
     let Bounded : Books → Type 0 = λ books. (books.settings.slots ≤ 64) × (books.settings.pages < 2 ^ 31) in
     let Some_pages : Books → Type 0 = λ books. 0 < books.settings.slab in
+    let Few_slabs : Books → Type 0 = λ books. all_slabs books.settings ≤ 2 ^ 20 in
     elim it.if-len-gt0.branch [
       | inl way ↦ record {
           sizes = subst sizes_of (sym way.self-is) way.ranges-returned-self-4.self-invariant.sizes;
           limited = subst limits_of (sym way.self-is) way.ranges-returned-self-4.self-invariant.limited;
           bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-4.self-invariant.bounded;
           some = subst Some_pages (sym way.self-is) way.ranges-returned-self-4.self-invariant.some;
+          whole = subst Few_slabs (sym way.self-is) way.ranges-returned-self-4.self-invariant.whole;
+          made = subst (λ (books : Books). All_made books.orders) (sym way.self-is) way.ranges-returned-self-4.self-invariant.made;
           takes = subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.self-is)
             way.ranges-returned-self-4.self-invariant.takes;
           right = it.loop-one.invariant.0;
@@ -139,6 +148,11 @@ books-impl-Books-land-invariant_of-self-2 it =
                 it.ranges-returned-self-2.self-invariant.bounded);
             some = subst Some_pages (sym way.self-is)
               (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges-returned-self-2.self-invariant.some);
+            whole = subst Few_slabs (sym way.self-is)
+              (subst (λ (settings : Settings). all_slabs settings ≤ 2 ^ 20) (sym same) it.ranges-returned-self-2.self-invariant.whole);
+            made = subst (λ (books : Books). All_made books.orders) (sym way.self-is)
+              (subst All_made (sym (it.blame.ensures.orders ∙ it.append.ensures.elements))
+                (made-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.made (it.ran-orders.ensures.made grind_qf)));
             takes = subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.self-is)
               (subst (λ settings. Takes_all settings it.borrow-blame.new.pasts.rules) (sym same)
                 (subst (λ rules. Takes_all old.settings rules) (sym (it.blame.ensures.rules ∙ goes.rules))
@@ -184,8 +198,9 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far, fewer, only, lose, has, limit, layer, waits) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer, only, lose, has, limit, layer, waits, rises) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
+    let popped = sym it.pop.ensures.last ∙ it.in-Some-pop.is in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
     let first_has = mapped_in first in
@@ -229,7 +244,9 @@ books-impl-Books-shrink-loop-slabs-preserved it =
               ∙ ap (λ mapped. set mapped slab false) has ∙ sym front.1 ∙ ap (λ gone. turned true gone first_has) (sym grown),
             ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is ∙ ap (λ (pacer : Pacer). pacer.config) way.take_slab.ensures.rest.1.pacer ∙ limit,
             ap (λ (stepper : Stepper). stepper.layer) way.stepper-is ∙ way.take_slab.ensures.rest.1.layer ∙ layer,
-            ap (λ (stepper : Stepper). stepper.waits) way.stepper-is ∙ way.take_slab.ensures.rest.0 ∙ waits)
+            ap (λ (stepper : Stepper). stepper.waits) way.stepper-is ∙ way.take_slab.ensures.rest.0 ∙ waits,
+            subst (λ gone. Rising 0 (it.borrow-pop.new ++ gone)) (sym grown)
+              (rising-popped it.loop-slabs.left it.borrow-pop.new it.loop-slabs.slabs slab popped it.pop.ensures.rest rises))
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -246,7 +263,10 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) same ∙ has
               ∙ ap (λ gone. turned true gone first_has) (sym way.slabs-is),
             ap (λ (stepper : Stepper). stepper.pacer.config) same ∙ limit, ap (λ (stepper : Stepper). stepper.layer) same ∙ layer,
-            ap (λ (stepper : Stepper). stepper.waits) same ∙ waits)
+            ap (λ (stepper : Stepper). stepper.waits) same ∙ waits,
+            subst (λ gone. Rising 0 (it.borrow-pop.new ++ gone)) (sym way.slabs-is)
+              (rising-without 0 it.borrow-pop.new slab it.loop-slabs.slabs
+                (rising-popped it.loop-slabs.left it.borrow-pop.new it.loop-slabs.slabs slab popped it.pop.ensures.rest rises)))
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs
@@ -262,6 +282,15 @@ few-steps : (gone free : ℕ) → gone ≤ 500000 / free + 1 → gone * free ≤
 few-steps gone free few =
     let most : gone * free ≤ (500000 / free + 1) * free = mul-le-mul_right free few in
     omega only (most, div-mul-le_self 500000 free)
+
+-- Nothing is lost if no slab goes.
+lost-none : {owed : List Copied} {engine : Engine} → Loses owed [] engine engine
+lost-none {owed} {engine} = loses {owed = owed} {gone = []} {before = engine} {after = engine} (grind (auto))
+
+pub books-impl-Books-shrink-returns-in-Some-clause-loses : goal.books-impl-Books-shrink-returns-in-Some-clause-loses-goal
+books-impl-Books-shrink-returns-in-Some-clause-loses it =
+    rw (it.end-self, it.end-stepper) ([], sym (append-nil it.args.self.old.orders), refl,
+      lost-none {owed = it.args.self.old.others.copies} {engine = it.args.stepper.old.inner.engine}, omega)
 
 pub books-impl-Books-shrink-returns-clause-loses : goal.books-impl-Books-shrink-returns-clause-loses-goal
 books-impl-Books-shrink-returns-clause-loses it =

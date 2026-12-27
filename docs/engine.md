@@ -345,11 +345,21 @@ is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
   has none, or an order that takes them away goes out first.
 - **A row of a picture is alone**, since the turn is planned so (`shapes_of` in `drive/src/flying.rt`).
 
+`message` writes no order with a list that is too long for its count, with a list that has to rise and doesn't, or with a slot that is
+there twice. For every order but a pass it is proved that `message` writes it (`Sendable` in `orders/specs`), in two steps:
+
+- **Each order is made right** (`Made` in `orders/specs`). The slabs that get or lose memory rise, and there are never more than
+  1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. The masks have 4,040 words for each row, and
+  their rows rise. The rows of each picture are as many as its size says. Each type that holds orders says it of its own
+  (`ghost made` in `Books` and `Drive`), so it is proved where the order is made (`drive/proofs/Making.antt`).
+- **What `stage` takes is short enough.** It never has more than 64 slots, and none is longer than 1,048,576 tokens (`Within` in
+  `stage/specs`). So a list with something for each slot is short, and so are the tokens to replay (`stage/lemmas/Goes.antt`).
+
 What it doesn't say:
 
 - That the driver never stops with an error. Two are left. One is that a pass can't go out: `stage` or `shown` doesn't take one with
-  branches, or a list in its message is too long for its count. No list ever comes near that, but it isn't proved. The other is that
-  the mover's answer doesn't fit its order. In both cases the engine ends.
+  branches, or a list in the message of a pass is too long for its count. No list ever comes near that, but it isn't proved. The
+  other is that the mover's answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |

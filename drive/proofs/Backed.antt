@@ -14,7 +14,7 @@ from Rattle.pool.specs.Slots use Backed, Listed
 from Rattle.pool.types use Backing, Copied, Pool
 from Rattle.serve.specs use backing_of
 from Rattle.serve.types use Engine
-from native.List use get_or, get_or-set-ne, get_or-set_same, length, set
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -28,11 +28,15 @@ still-follows {settings} {others} {before} {after} keeps same (knows, backed, si
 
 pub sized-added : {slab : ℕ} {settings : Settings} {before after : Pool} → AddsSlab slab before after
     → Of_size settings before.backing → Of_size settings after.backing
-sized-added adds (slab, pages) = (adds.same.size ∙ slab, adds.same.pages ∙ pages)
+sized-added {slab} {before = before} adds (size, pages, slabs) =
+    (adds.same.size ∙ size, adds.same.pages ∙ pages,
+      ap (λ mapped. length mapped) adds.mapped ∙ length-set before.backing.mapped slab true ∙ slabs)
 
 pub sized-taken : {slab : ℕ} {settings : Settings} {before after : Pool} → TakesSlab slab before after
     → Of_size settings before.backing → Of_size settings after.backing
-sized-taken takes (slab, pages) = (takes.same.size ∙ slab, takes.same.pages ∙ pages)
+sized-taken {slab} {before = before} takes (size, pages, slabs) =
+    (takes.same.size ∙ size, takes.same.pages ∙ pages,
+      ap (λ mapped. length mapped) takes.mapped ∙ length-set before.backing.mapped slab false ∙ slabs)
 
 -- Some copies, and then others.
 pub backed-more : (some more : List Copied) {backing : Backing} → Backed some backing → Backed more backing → Backed (some ++ more) backing

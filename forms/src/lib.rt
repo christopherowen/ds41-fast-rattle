@@ -40,10 +40,11 @@ pub struct Form {
 #[derive(Drop)]
 pub struct Forms {
     pub vocabulary: Vocabulary,
-    /// The words of a mask.
+    /// The words of a mask: `orders::MASK`.
     pub width: usize,
     pub all: Vec<Form>,
     ghost right: { Right vocabulary.words vocabulary.end all },
+    ghost wide: { width ≡ 4040 },
 }
 
 /// Why a request gets no more tokens.
@@ -76,6 +77,7 @@ pub struct Masks {
 impl Forms {
     #[total]
     pub fn new(vocabulary: Vocabulary, width: usize) -> Forms
+        requires { width ≡ 4040 }
         ensures { (result.vocabulary ≡ vocabulary) × (result.width ≡ width) × (result.all ≡ []) }
     {
         Forms { vocabulary, width, all: Vec::new() }
@@ -175,6 +177,7 @@ impl Forms {
         }
         ensures sessions { (other : ℕ) → session_of other self.new.all ≡ session_of other self.old.all }
         ensures same { (self.new.vocabulary ≡ self.old.vocabulary) × (self.new.width ≡ self.old.width) }
+        ensures wide { self.old.width ≡ 4040 }
     {
         let Some(form) = self.take(id) else { return };
         let Form { id: _, session, seen } = form;
