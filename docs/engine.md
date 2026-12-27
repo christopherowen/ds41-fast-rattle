@@ -105,6 +105,12 @@ passes through a neighbour. If that one stops, then rank 2 says so too, and the 
 has up to 320 KiB at a switch and 4 KiB in a ring of cables. The answers all go over TCP: the next order comes only when
 rank 0 has them. In the C++ the workers don't answer, and rank 0 goes on when its own pass is done.
 
+An order that all ranks get, but only over TCP, can reach one of them seconds later than the others, for example if
+`DS41_PEERS` is a Wi-Fi network. Those would begin, and give up after the 5 seconds that an operation of the ring may take.
+So all movers first meet on the ring, before they carry out such an order, and wait up to 30 seconds for the last one
+(`Ring::wait_for_all`, in place of `late_command_vote_locked` in ds41-fast v0.20.1). `Load`, `Map`, `Unmap` and `Stop` need
+no meeting. No rank waits for another one in them, or, in `Load`, much longer anyway.
+
 Nobody has measured on Sparks yet how much time this saves.
 
 A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed

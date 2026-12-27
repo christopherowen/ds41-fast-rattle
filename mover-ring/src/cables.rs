@@ -9,7 +9,7 @@
 
 use crate::check;
 use crate::error::{During, Error, Result};
-use crate::hosts::{Candidate, ENTRY, ROW, Rows, copy, merge_into, parts};
+use crate::hosts::{Candidate, ENTRY, HERE, ROW, Rows, copy, merge_into, parts};
 use crate::layout::{RANKS, checksum_of};
 use crate::link::Gid;
 use crate::map::Map;
@@ -23,6 +23,7 @@ use crate::verbs::{self, Device, Domain, End, Pair, Queue};
 use std::net::Ipv4Addr;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where the library's card has the addresses of the network cards: `roce_mesh_blob_t::gid`.
 const GIDS: usize = 92;
@@ -229,6 +230,19 @@ impl Ring<'_> {
             let own = &mut all[of(self.me)];
             let got = self.host.exchange(wide, true)?;
             others.for_each(|rank| merge_into(own, got.from(rank)));
+        }
+        Ok(())
+    }
+
+    /// Ends when all ranks have come here, and waits for the last one up to `within`.
+    pub fn meet(&mut self, within: Duration) -> Result<()> {
+        let mut here = [0; UNIT];
+        here[..8].copy_from_slice(&HERE.to_le_bytes());
+        self.host.outgoing()?[..UNIT].copy_from_slice(&here);
+        let others = self.others();
+        let got = self.host.exchange_within(within, UNIT, false)?;
+        for rank in others {
+            check!(got.from(rank) == here, "rank {rank} is at something else");
         }
         Ok(())
     }

@@ -18,6 +18,7 @@ use ds41_common::Quad;
 use ds41_prefill::experts::Reservation;
 use ds41_ring::state::{self, op};
 pub use mover_ring::topology::{CollectiveCapabilities, TransportMode, WorldSize};
+use std::time::Duration;
 
 /// Work for the GPU while the bytes are on their way, launched after the own ones are sent. `set_next_ar_overlap_fn`.
 pub type Meanwhile<'a> = Option<&'a mut dyn FnMut(&Stream) -> Result<()>>;
@@ -480,6 +481,11 @@ pub trait Ring {
         missing("gather on the host")
     }
 
+    /// Waits until all ranks have come here, up to `within`.
+    fn wait_for_all(&self, within: Duration) -> Result<()> {
+        missing("wait for the other ranks")
+    }
+
     /// Whether all ranks say yes. `vote_bool`.
     fn vote(&self, yes: bool) -> Result<bool> {
         missing("vote")
@@ -680,6 +686,10 @@ impl Ring for LocalIdentity {
 
     fn gather_host(&self, own: &[u8]) -> Result<Vec<u8>> {
         Ok(own.to_vec())
+    }
+
+    fn wait_for_all(&self, _within: Duration) -> Result<()> {
+        Ok(())
     }
 
     fn vote(&self, yes: bool) -> Result<bool> {

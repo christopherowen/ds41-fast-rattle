@@ -53,6 +53,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Acquire;
+use std::time::Duration;
 use topology::WorldTopology;
 use tp2_direct::Tp2Hooks;
 use tp3_ring::Tp3Options;
@@ -625,6 +626,10 @@ impl Ring for Cluster {
         } else {
             self.hosts(|hosts| hosts.small(own))
         }
+    }
+
+    fn wait_for_all(&self, within: Duration) -> Result<()> {
+        if self.is_alone() { Ok(()) } else { self.hosts(|hosts| hosts.meet(within)) }
     }
 
     /// `vote_bool_all_ranks`. A rank whose ring has stopped doesn't answer, and then the others stop too.

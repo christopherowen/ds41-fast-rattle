@@ -10,6 +10,7 @@ FOLDER is what `four.sh` fills. The package `cards` decides here what each mover
 - `start`: the mover itself starts, does nothing, and stops. Then it may have nothing open any more at the network cards.
 - `early`: the mover itself gets orders that rank 0 also sends over the network cards, more than may be on their way at
   once. Every rank has to have got each of them twice, and has to notice if its engine gives another one than rank 0's.
+  And `ringed` waits for a rank that comes later than another exchange may take, but not for one that is too late.
 - `wrong`: each order of the start comes twice, and an exchange fails. Nothing may go on after that.
 - `exam`: `ringed` starts, uses the ring in every way that the mover does, and stops. The ring's kernels really run.
   EXAM=gathers does only what begins with that, see `Exam::all`.
@@ -361,6 +362,13 @@ elif kind == 'early':
             result = four('mover', each={2: {'RING_FAIL': 'create_comp_channel:1'}}, orders=[nothing] * 3, logs=logs)
             judge('one rank has no messages, so none goes over the cards', result[0][0] == 'stopped' and
                   result[2] == [0] * 4 and not any(map(went, range(4))), result)
+    result = four('ringed', {'EXAM': 'late:2+11000'}, orders=[message(WARM)])
+    judge('all wait for a rank that comes 11 s late', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
+    result = four('ringed', {'EXAM': 'late:1+36000'}, orders=[message(WARM)])
+    # Over cables the late one finds what the others have sent, and it is the engine that stops it.
+    waited = [bool(re.search(r'than 30 s: nothing came from rank 1|rail_wait_us=(29[5-9]|30\d)\d{5} ', it)) for it in result[1]]
+    judge('nobody waits for one that comes 36 s late', result[0][0] == 'failed' and result[2] == [1] * 4 and
+          all(waited[rank] for rank in (0, 2, 3)), result)
 elif kind == 'wrong':
     # Order 34 connects the cards, which is refused by a card that is connected already.
     for order, state in [(36 if cables else 33, 'is open'), (34, None), (35, 'runs')]:
@@ -621,8 +629,11 @@ elif kind == 'still':
             fine = all(cable in result[1][one] for one in near) \
                 and f'nothing came from rank {rank}, neither way around' in result[1][rank ^ 2] \
                 and "this rank's own thread sparknet-proxy stands still" in result[1][rank]
-        else: fine = any(f"rank {rank} didn't pass on what rank {one ^ 2} sent, over the cable" in result[1][one]
-            for one in near)
+        else:
+            # On a busy computer the thread may do more in each round. Then it already stands still when it should pass
+            # rank 0's order on to rank 2, which never begins, and the others miss that rank.
+            fine = any(f"rank {rank} didn't pass on what rank {one ^ 2} sent, over the cable" in result[1][one]
+                       for one in near) or rank in (1, 3) and result[1][2] == LOST
         judge(f'the thread sparknet-{thread} of rank {rank} stands still',
               fine and result[0] == ('failed', [0, 1, 2, 3]) and result[2] == [1] * 4, result)
         for one in range(4): print(f'      rank {one}: {result[1][one]}', flush=True)

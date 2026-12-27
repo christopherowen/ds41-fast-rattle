@@ -39,14 +39,14 @@ pub const SLOT: usize = 32 << 20;
 pub const ONE_LANE: usize = 24_576;
 /// The most bytes of a message: `SPARKNET_ROCE_MESH_CTRL_MAX_PAYLOAD`.
 pub const MESSAGE: usize = 4080;
-/// How long an exchange between CPUs may take, in microseconds: `kDefaultTimeoutUs`.
-const PATIENCE: u32 = 10_000_000;
+/// How long an exchange between CPUs may take: `kDefaultTimeoutUs`.
+const PATIENCE: Duration = Duration::from_secs(10);
 /// How long the library's thread may take to see that one took too long.
 const THREAD_PATIENCE: Duration = Duration::from_millis(500);
 /// What lies between two flags for such exchanges.
 const FLAG: usize = 128;
 /// The same as `PATIENCE` for the very last one, in which nothing is told.
-const LAST_PATIENCE: u32 = 1_000_000;
+const LAST_PATIENCE: Duration = Duration::from_secs(1);
 /// How long a message may take to go out, in milliseconds.
 const MESSAGE_PATIENCE: c_int = 5000;
 /// 1 means that ranks with no cable between them send through a neighbour.
@@ -67,6 +67,11 @@ mod bits {
     pub const LATE_AT: usize = 2;
     /// For `roce_stat`: the last exchange that the library's thread is done with. `SPARKNET_ROCE_STAT_LAST_SEQ`
     pub const LAST: i32 = 2;
+}
+
+/// As the library counts time. It never waits longer than these say.
+fn micros(time: Duration) -> u32 {
+    u32::try_from(time.as_micros()).unwrap_or(u32::MAX)
 }
 
 mod raw {
@@ -461,7 +466,7 @@ impl Host {
         let region = Pages::new(all, 0)?;
         // SAFETY: nobody else knows the region yet.
         unsafe { bytes_mut(&region, words + 4 * bits::PATIENCE_AT..words + 4 * bits::PATIENCE_AT + 4) }
-            .copy_from_slice(&PATIENCE.to_ne_bytes());
+            .copy_from_slice(&micros(PATIENCE).to_ne_bytes());
         let (lists, mut why) = (Lists::new(map), [0 as c_char; 512]);
         // SAFETY: as in `Mesh::open`. The region lives as long as the library's object, which goes first in `drop`.
         let host = unsafe {
@@ -544,7 +549,8 @@ impl Host {
         }
     }
 
-    fn exchange_within(&mut self, patience: u32, len: usize, to_each: bool) -> Result<Got<'_>> {
+    /// The same with another limit for this one. The library's thread takes it over too.
+    pub fn exchange_within(&mut self, patience: Duration, len: usize, to_each: bool) -> Result<Got<'_>> {
         check!(self.works, "the ranks aren't connected, or an exchange has failed before");
         let most = if to_each { SLOT / RANKS } else { SLOT };
         check!(len > 0 && len <= most && len.is_multiple_of(16), "an exchange of {len} bytes");
@@ -555,10 +561,10 @@ impl Host {
         let start = Instant::now();
         // SAFETY: the object lives, and its thread runs. It uses only the region.
         let failed =
-            unsafe { (self.library.exchange)(self.host.as_ptr(), self.seq, len as u32 | how, patience.into()) };
+            unsafe { (self.library.exchange)(self.host.as_ptr(), self.seq, len as u32 | how, micros(patience).into()) };
         if failed != 0 {
             return Err(self
-                .late(len, start.elapsed())
+                .late(len, start.elapsed(), patience)
                 .unwrap_or_else(|| self.error("an exchange between the CPUs failed")));
         }
         self.works = true;
@@ -574,13 +580,12 @@ impl Host {
 
     /// Whom this rank waited for, if the last exchange took too long. The library doesn't say it, and its text may be a
     /// mix of two, as its thread writes one at the same time.
-    fn late(&self, len: usize, took: Duration) -> Option<Error> {
+    fn late(&self, len: usize, took: Duration, limit: Duration) -> Option<Error> {
         // Either this thread's own limit has ended, or that of the library's thread, which waits as long for the same.
-        let limit = Duration::from_micros(PATIENCE.into());
         if self.word(self.words + 4 * bits::LATE_AT) != self.seq && took < limit * 9 / 10 {
             return None;
         }
-        let what = format!("exchange {} between the CPUs took longer than {} s", self.seq, PATIENCE / 1_000_000);
+        let what = format!("exchange {} between the CPUs took longer than {} s", self.seq, limit.as_secs());
         // The library's thread ends as soon as it sees that. So if it doesn't, it isn't running.
         let end = Instant::now() + THREAD_PATIENCE;
         while !self.has_failed() {

@@ -12,6 +12,7 @@ use mover::cards;
 use mover::check;
 use mover::cluster::Cluster;
 use mover::device::{Device, Stream};
+use mover::early::LATEST;
 use mover::engram::store;
 use mover::error::{During, Error, Result};
 use mover::kernels::Kernels;
@@ -27,6 +28,7 @@ use std::cell::{Cell, RefCell};
 use std::mem::offset_of;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::{Acquire, Release};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The stand-in for the driver leaves bigger copies out.
 const AT_ONCE: usize = 1 << 20;
@@ -102,8 +104,9 @@ enum How {
     Many(usize),
 }
 
-/// EXAM=PART leaves all other parts out. EXAM=error has only `after_an_error`, which no other run has. EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7,
-/// three of 600 rows that overlap, and one of 4 rows.
+/// EXAM=PART leaves all other parts out. EXAM=error has only `after_an_error`, which no other run has.
+/// EXAM=bands:600+7,600*3,4 takes these bands: one of 600 rows in slot 7, three of 600 rows that overlap, and one of
+/// 4 rows. EXAM=late:2+11000 has only a meeting to which rank 2 comes 11,000 ms late.
 fn wanted() -> Result<(String, Vec<(usize, How)>)> {
     let all = std::env::var("EXAM").unwrap_or_default();
     let (part, bands) = all.split_once(':').unwrap_or((&all, "4,64,600,100+3,600*4,128+0,600+7,103+2"));
@@ -500,6 +503,23 @@ impl Exam {
         }
         check!(self.ring.vote(true)?, "all voted yes, and the result is no");
         check!(!self.ring.vote(self.rank != 2)?, "rank 2 voted no, and the result is yes");
+        (0..RANKS).try_for_each(|rank| self.late(rank, Duration::from_millis(200)))
+    }
+
+    /// All ranks meet, and one comes later. Nobody may go on before the last one is there. They tell each other the time
+    /// of day, for this computer has one for all, and the other clock may go slower here.
+    fn late(&mut self, late: usize, after: Duration) -> Result<()> {
+        let now = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_micros() as u64);
+        if late == self.rank {
+            std::thread::sleep(after);
+        }
+        let came = now();
+        self.ring.wait_for_all(LATEST)?;
+        let mine: Vec<u8> = [came, now()].into_iter().flat_map(u64::to_le_bytes).collect();
+        let all = self.ring.gather_host(&mine)?;
+        let times: Vec<u64> = all.as_chunks().0.iter().map(|&time| u64::from_le_bytes(time)).collect();
+        let last = times.iter().step_by(2).max();
+        check!(times.iter().skip(1).step_by(2).min() >= last, "a rank didn't wait for rank {late}: {times:?}");
         Ok(())
     }
 
@@ -526,9 +546,15 @@ impl Exam {
             ("bands", Self::bands),
             ("what goes from CPU to CPU", Self::hosts),
         ];
-        let (some, _) = wanted()?;
+        let (some, given) = wanted()?;
         if some == "error" {
             return self.after_an_error();
+        }
+        if some == "late" {
+            return given.iter().try_for_each(|(rank, how)| match how {
+                How::Slot(ms) => self.late(*rank, Duration::from_millis(*ms as u64)),
+                _ => Err(Error::new("EXAM=late:RANK+MS")),
+            });
         }
         for (name, part) in parts.iter().chain(&parts).filter(|(name, _)| name.starts_with(&some)) {
             part(self)?;
