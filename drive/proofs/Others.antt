@@ -375,18 +375,18 @@ only-row _ _ (suc _) never = absurd (omega only never)
 pub fly-pass-requires-clause-ends : goal.fly-pass-requires-clause-ends-goal
 fly-pass-requires-clause-ends it =
     let (_, (_, ran, _)) = it.requires.steps in
-    subst Short_jobs (sym it.engine-2.ensures.value) (λ slot job is_job. (ran.begins.right.short slot job is_job).1)
+    subst Short_jobs (sym it.engine-2.ensures.value) ran.begins.right.short
 
 pub try_out-pass-requires-clause-ends : goal.try_out-pass-requires-clause-ends-goal
 try_out-pass-requires-clause-ends it =
     let (_, tries) = it.requires.steps in
-    subst Short_jobs (sym it.engine.ensures.value) (λ slot job is_job. (tries.begins.right.short slot job is_job).1)
+    subst Short_jobs (sym it.engine.ensures.value) tries.begins.right.short
 
 pub slice-pass-requires-clause-ends : goal.slice-pass-requires-clause-ends-goal
 slice-pass-requires-clause-ends it =
     let (_, settled) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
-    subst Short_jobs (sym it.engine-3.ensures.value) (λ slot job is_job. (matches.short slot job is_job).1)
+    subst Short_jobs (sym it.engine-3.ensures.value) matches.short
 
 pub fly-pass-requires-clause-small : goal.fly-pass-requires-clause-small-goal
 fly-pass-requires-clause-small it =

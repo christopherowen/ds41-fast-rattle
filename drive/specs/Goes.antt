@@ -12,7 +12,8 @@ from std.Path use ◌≡◌
 
 -- No request can have more tokens than the mover has places for.
 abbrev pub Short_jobs : Engine → Type 0
-Short_jobs engine = (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → job.end ≤ 1048576
+Short_jobs engine =
+    (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → (job.prompt ≤ 1048576) × (job.end ≤ 1048576)
 
 -- There is such a slot, and nothing of it is open or missing. The row is the slot's next one, and the mover knows the last
 -- tokens before it. The slot's request can come to the end of the row, and to no more than the mover has places for.

@@ -4,17 +4,20 @@ from RattleGenerated.Prelude use ThisTarget
 mod Asking {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.begin.specs.Lemmas.Lists use is-item, not-none
+from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.drive.crate.proofs.Between use job-below
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs use Asks, line_of
 from Rattle.drive.specs.Lines use All_run
 from Rattle.lead.specs use nobody
+from Rattle.orders.specs use asked_fits, each_fits
 from Rattle.orders.types use Asked
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Engine, Job, Part
 from RattleGenerated.Prelude use Some
-from native.List use get_elem?, length
-from std.List use List, [], append-nil, ◌∷◌
+from native.List use get_elem?, get_elem?-eq-get_or, length, length-append
+from std.Bool use true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The row that is next, its place, and its request.
@@ -48,6 +51,22 @@ flying-asked_for-unwrap-line-allowed it never =
     let job = it.unwrap-job.result in
     let (_, is) = it.requires.lined part.slot job (sym it.job.ensures.is ∙ it.unwrap-job.ensures.value) in
     absurd (not-none (sym is ∙ sym it.line_of.ensures.value ∙ never))
+
+fits-more : (all : List Asked) (one : Asked) → each_fits asked_fits all ≡ true → asked_fits one ≡ true
+    → each_fits asked_fits (all ++ [ one ]) ≡ true
+fits-more [] _ _ fits = grind only fits
+fits-more (first ∷ rest) one all fits = let later = fits-more rest one in grind only (all, later, fits)
+
+pub flying-asked_for-loop-at-preserved : goal.flying-asked_for-loop-at-preserved-goal
+flying-asked_for-loop-at-preserved it =
+    let job = it.unwrap-job.result in
+    let short = (it.requires.short it.element-parts.value.slot job (sym it.job.ensures.is ∙ it.unwrap-job.ensures.value)).0 in
+    ( grind (auto, it.loop-at.invariant)
+    , grind (auto, it.loop-at.invariant, length-append)
+    , grind (auto, it.loop-at.invariant, append_assoc, get_elem?-eq-get_or)
+    , subst (λ all. each_fits asked_fits all ≡ true) (sym it.push.ensures.value)
+        (fits-more it.loop-at.all _ it.loop-at.invariant.3 (grind (short, it.unwrap-line.range-invariant.drawn)))
+    )
 
 -- At the end of the loop there is nothing left to ask for.
 pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal

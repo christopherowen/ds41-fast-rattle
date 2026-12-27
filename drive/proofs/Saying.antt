@@ -63,7 +63,7 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
       let have : (source : ℕ) → source < 4 → length (get_or tables (4 * slot + source) []) ≡ pages (entries_of job.end source) =
         λ source inside. subst (λ slot. length (get_or tables (4 * slot + source) []) ≡ pages (entries_of job.end source)) same
           (has_pages.1 source inside ∙ ap (λ end. pages (entries_of end source)) runs.same_end) in
-      let few = ends slot job is_job in
+      let few = (ends slot job is_job).1 in
       let one : length (get_or tables (4 * slot + 0) []) ≡ pages (job.end / 2) = have 0 omega in
       let two : length (get_or tables (4 * slot + 1) []) ≡ pages (job.end / 2) = have 1 omega in
       let three : length (get_or tables (4 * slot + 2) []) ≡ pages (job.end / 2) = have 2 omega in
@@ -158,7 +158,7 @@ fork-fits : {engine : Engine} {parts : List Part} {forks : List Fork} (lists : L
 fork-fits {engine} {forks = forks} lists size ends forked at fork is =
     let one = forked.each at fork is in
     let (job, is_job) = forked.runs in
-    let few = ends forked.part.slot job is_job in
+    let few = (ends forked.part.slot job is_job).1 in
     let last = one.fits job is_job in
     let place : 4 * fork.part.slot + 4 ≤ length lists = omega only (one.inside, size) in
     let before : forked.part.from ≤ 1048576 = omega only (one.from, last, few, from-first fork.part) in

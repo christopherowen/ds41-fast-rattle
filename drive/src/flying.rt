@@ -4,10 +4,11 @@ ghost { from Rattle.drive.specs use Asks, has_drafts, line_of };
 ghost { from Rattle.drive.specs.Cuts use Slots_rise, cut_for, cuts_after };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_lines };
 ghost { from Rattle.drive.specs.Few use prompt_at, writes };
+ghost { from Rattle.drive.specs.Goes use Short_jobs };
 ghost { from Rattle.drive.specs.Sent use Shaped, ends };
 ghost { from Rattle.drive.specs.Shown use Alone_with };
 ghost { from Rattle.drive.specs.Split use Keeps_right };
-ghost { from Rattle.orders.specs use cut_slot, distinct, each_of };
+ghost { from Rattle.orders.specs use asked_fits, cut_slot, distinct, each_fits, each_of };
 ghost { from Rattle.serve.specs use held_by };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use false, true };
@@ -89,8 +90,10 @@ pub fn line_of(lines: &[Line], id: u64) -> Option<Line>
 pub fn asked_for(engine: &Engine, lines: &[Line], kind: u32, parts: &[Part], which: &[usize]) -> Vec<Asked>
     requires runs { All_run engine.now parts.now which.now }
     requires lined { Has_lines lines.now engine.now }
+    requires short { Short_jobs engine.now }
     ensures { length result ≡ length which.now }
     ensures own { Asks engine.now lines.now kind parts.now which.now result }
+    ensures fit { each_fits asked_fits result ≡ true }
 {
     let mut all = Vec::new();
     for &at in which {

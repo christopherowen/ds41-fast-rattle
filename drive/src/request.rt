@@ -63,6 +63,7 @@ pub struct Line {
     pub salt: u64,
     /// How many tokens of its prompt didn't have to run.
     pub cached: u32,
+    ghost drawn: { sample_fits sample ≡ true },
 }
 
 /// Why a request has all that it gets.
