@@ -22,10 +22,7 @@ from Rattle.serve.specs use Passed, Planned, on_branch, held_by, job_of, nothing
 from Rattle.serve.types use Answer, Engine, Part
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes, fresh, give,
-    goes_well, has_all, have_run, is_branch, in_fork, is_half, is_in, is_some, is_whole, join_known, known_of, leaves_out,
-    lesser, may_run, length_of, once, part_known, part_one, part_takes, point_of, prompt_of, put, reset, rows_at, rows_in,
-    rows_of, routed_by, run, split, split_one, unless, used, win
+    begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes, fresh, give, goes_well, has_all, have_run, in_fork, is_branch, is_half, is_in, is_some, is_whole, join_known, known_of, leaves_out, length_of, lesser, may_run, once, part_known, part_one, part_takes, point_of, prompt_of, put, reset, routed_by, rows_at, rows_in, rows_of, run, split, split_one, unless, used, win
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -973,6 +970,70 @@ as-branch {part} {alone} {before} {after} {world} {world'} chosen passes = recor
         (only-part its 0 one found) (passes.ran 0 part refl)
     at_ran (suc _) _ never = absurd (grind only never)
 
+-- A chunk that waits is in no slot that a `Fork` fills, and in none that a `Join` empties.
+pub forks-half : (slot base : ℕ) (branches : List Branch) (stage : Stage) {next : Stage}
+    → give (Order.Fork slot base branches) stage ≡ some next → next.half ≡ stage.half
+forks-half slot base branches stage {next} is = on stage.forked is
+  where
+    known : Known
+    known = known_of stage slot
+
+    may : Bool
+    may = (is_whole (used stage) slot && (has_all known && eqb base known.length))
+        && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4))
+
+    its : Forked
+    its = record { slot = slot; base = base; branches = branches; ran = false; }
+
+    begun : Maybe Stage
+    begun = split slot base (lesser 16 known.last) 3 branches (some (used stage))
+
+    on : (forked : Maybe Forked) → unless forked (cond may (begin_fork its begun) none) ≡ some next → next.half ≡ stage.half
+    on (some _) never = absurd (grind only never)
+    on none given =
+        let (_, starts) = if-given may given in
+        let (made, split_is, ends) = begun-fork its begun starts in
+        ap (λ (stage : Stage). stage.half) (sym ends)
+          ∙ (splits {gone = among (slots_in branches)} slot base (lesser 16 known.last) 3 branches (used stage) split_is (λ _ is. is)).0.half
+
+ends-half : (branches : List Branch) (stage : Stage) {next : Stage} → each end_one branches (some stage) ≡ some next
+    → Unhalved stage.half (slots_in branches) → next.half ≡ stage.half
+ends-half [] stage {next} is _ =
+    let same : stage ≡ next = grind only is in
+    ap (λ (stage : Stage). stage.half) (sym same)
+ends-half (one ∷ rest) stage is (isnt, others) =
+    let (next, first, later) = first-step end_one one rest stage _ is in
+    let (_, made) = if-some (ltb one.slot (length stage.slots)) first in
+    let same : next.half ≡ stage.half = ap (λ (stage : Stage). stage.half) (sym made) ∙ ap (λ test. cond test none stage.half) isnt in
+    ends-half rest next later (subst (λ half. Unhalved half (slots_in rest)) (sym same) others) ∙ same
+
+wins-half : (slot winner kept : ℕ) (ran : Bool) (count : Maybe ℕ) (stage : Stage) {next : Stage} → is_half stage.half slot ≡ false
+    → win slot winner kept ran count stage ≡ some next → next.half ≡ stage.half
+wins-half _ _ _ _ none _ _ never = absurd (grind only never)
+wins-half slot _ kept ran (some count) stage isnt is =
+    let (_, made) = if-some (ran && (ltb 0 kept && (leb kept count && ltb slot (length stage.slots)))) is in
+    ap (λ (stage : Stage). stage.half) (sym made) ∙ ap (λ test. cond test none stage.half) isnt
+
+join-half : (slot : ℕ) (winner : Maybe ℕ) (kept : ℕ) (forked : Forked) (stage : Stage) {next : Stage} → stage.forked ≡ some forked
+    → is_half stage.half slot ≡ false → Unhalved stage.half (slots_in forked.branches)
+    → give (Order.Join slot winner kept) stage ≡ some next → next.half ≡ stage.half
+join-half slot winner kept forked stage {next} there isnt unhalved is =
+    let bare : Stage = record (used stage) { forked = none } in
+    let (_, ends) = if-given (eqb forked.slot slot) (ap (λ forked. end_fork forked slot winner kept bare) (sym there) ∙ is) in
+    on winner (chosen slot winner kept forked bare) refl ends
+  where
+    on : (winner : Maybe ℕ) (given : Maybe Stage) → chosen slot winner kept forked (record (used stage) { forked = none }) ≡ given
+        → each end_one forked.branches given ≡ some next → next.half ≡ stage.half
+    on _ none _ never = absurd (grind only (sym (nothing-more end_one forked.branches) ∙ never))
+    on none (some middle) first later =
+        let made : record (used stage) { forked = none } ≡ middle = grind only first in
+        let same : middle.half ≡ stage.half = ap (λ (stage : Stage). stage.half) (sym made) in
+        ends-half forked.branches middle later (subst (λ half. Unhalved half (slots_in forked.branches)) (sym same) unhalved) ∙ same
+    on (some winner) (some middle) first later =
+        let same : middle.half ≡ stage.half = wins-half slot winner kept forked.ran (length_of winner forked.branches)
+              (record (used stage) { forked = none }) isnt first in
+        ends-half forked.branches middle later (subst (λ half. Unhalved half (slots_in forked.branches)) (sym same) unhalved) ∙ same
+
 mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} {stage last : Stage} {own : Rows} {rows : List Rows}
     {branches : List Branch} {asked : List Asked} (agrees : Agrees world stage) (planned : Planned before [ part ])
     (tries : Tries stage last own rows branches asked)
@@ -998,6 +1059,15 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
       × (joined.forked ≡ none) × (length joined.slots ≡ length stage.slots) × Just_ran (known_of joined own.slot) own
   lost-joins =
       lost-taken {world = world} {stage = stage} {last = last} {own = own} {rows = rows} {branches = branches} agrees has_run
+
+  -- A chunk that waits stays where it is.
+  pub joins-half : (winner : Maybe ℕ) (kept : ℕ) {next : Stage} → give (Order.Join own.slot winner kept) last ≡ some next
+      → next.half ≡ last.half
+  joins-half winner kept is =
+      let (forked, there, are, _, _) = has_run.forked in
+      join-half own.slot winner kept forked last there (subst (λ half. is_half half own.slot ≡ false) (sym has_run.half) has_run.own_half)
+        (subst (λ half. Unhalved half (slots_in forked.branches)) (sym has_run.half)
+          (subst (λ branches. Unhalved stage.half (slots_in branches)) (sym are) has_run.unhalved)) is
 
   pub won-joins : {won : Part} {tokens : List ℕ} (winner kept : ℕ) → Wins won tokens rows winner kept
       → (joined : Stage) × (give (Order.Join own.slot (some winner) kept) last ≡ some joined)

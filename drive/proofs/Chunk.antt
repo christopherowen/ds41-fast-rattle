@@ -17,11 +17,11 @@ from Rattle.order.types use Order, Shape
 from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Job, Part, Want
 from Rattle.step.specs use
-    Does, asked, asked_first, asked_from, choice, choice_for, chunk_of, first_of, has_job as runs_any, if_begun, kind_for, long_one, makers_of, map, or_else, stop_or_go
+    Does, Runs_all, asked, asked_first, asked_from, choice, choice_for, chunk_of, first_of, has_job as runs_any, if_begun, kind_for, long_one, makers_of, map, or_else, stop_or_go
 from Rattle.step.types use Asked, Choice, Kind, Next, Running, Stepper, Times
 from Rattle.turn.specs use Turned, makes, stays, up_to, want_for
 from Rattle.turn.types use Waits
-from Rattle.weave.specs use chunk, part_from, wants_with
+from Rattle.weave.specs use begun_part, chunk, part_from, wants_with
 from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -122,7 +122,7 @@ cut-long pacer chunk from_ makers _ _ time {to} = on (may_stop pacer chunk from_
     on false _ never = absurd (grind only never)
 
 -- Only the chunk that was asked for stops, and only if it is long.
-stops-asked : (pacer : Pacer) (makers : ℕ) (times : Times) (this : Option Asked) (others : Bool) {one : Asked} {to : ℕ}
+pub stops-asked : (pacer : Pacer) (makers : ℕ) (times : Times) (this : Option Asked) (others : Bool) {one : Asked} {to : ℕ}
     → cond others Choice.Others (choice_for pacer makers times this) ≡ Choice.Stop one to
     → (this ≡ Some one) × (pacer.config.min_rows ≤ one.chunk.rows)
 stops-asked _ _ _ _ true never = absurd (grind only never)
@@ -240,10 +240,10 @@ nothing-of engine want slot {part} none is = on (job_of slot engine) is
         grind only (nothing, there)
 
 -- All that runs then is the rest of the chunk.
-parts-read : {pasts : Pasts} (inner : Loop) → inner.begun ≢ None → Chunk_fits pasts inner.begun inner.engine
-    → (at : ℕ) (part : Part) → get_elem? (parts_of inner.engine (wants_with inner.begun true []) inner.engine.memory.count) at ≡ Some part
-    → Reads inner.engine part
-parts-read inner some fits at part is =
+one-part : (inner : Loop) → inner.begun ≢ None → (at : ℕ) (part : Part)
+    → get_elem? (parts_of inner.engine (wants_with inner.begun true []) inner.engine.memory.count) at ≡ Some part
+    → begun_part inner ≡ Some part
+one-part inner some at part is =
     let all = wants_with inner.begun true [] in
     let (slot, inside, made) = each-one inner.engine all inner.engine.memory.count omega at part is in
     elim (with-get inner.begun true [] slot) [
@@ -251,11 +251,26 @@ parts-read inner some fits at part is =
       | inr rest ↦ elim rest [
           | inl zero_rows ↦ absurd (nothing-of inner.engine (get_or all slot nothing_wanted) slot zero_rows made)
           | inr (one, is_begun, same, is_chunk) ↦
-              (fits part (ap (λ begun. part_from begun inner.engine) is_begun
+              ap (λ begun. part_from begun inner.engine) is_begun
                 ∙ ap (λ slot. part_of (chunk one.rows) slot inner.engine) same
-                ∙ ap (λ want. part_of want slot inner.engine) (sym is_chunk) ∙ made)).2
+                ∙ ap (λ want. part_of want slot inner.engine) (sym is_chunk) ∙ made
         ]
     ]
+
+all-kind : (chunk : CutChunk) (from_ : ℕ) (asked_ : Option Asked) → kind_for None asked_ ≡ Kind.End chunk from_ → ⊥
+all-kind _ _ _ never = grind only never
+
+pub end-part : {this : Stepper} {asked_ : Option Asked} {wants : List Want} {after : Waits} {now : ℕ} {run : Running}
+    → Runs_all this asked_ wants after now run → this.inner.begun ≢ None → (at : ℕ) (part : Part)
+    → get_elem? run.step.pass.parts at ≡ Some part → begun_part this.inner ≡ Some part
+end-part {this} {wants = wants} all there at part found =
+    one-part this.inner there at part (ap (λ parts. get_elem? parts at) (sym (all.passes.parts ∙ with-begun this.inner.begun there)) ∙ found)
+  where
+    with-begun : (begun : Option Begun) → begun ≢ None
+        → parts_of this.inner.engine (wants_with begun (if_begun begun true false) (if_begun begun [] wants)) this.inner.engine.memory.count
+          ≡ parts_of this.inner.engine (wants_with begun true []) this.inner.engine.memory.count
+    with-begun None some = absurd (some refl)
+    with-begun (Some _) _ = refl
 
 pub ends-read : {self : Stepper} {asked_ : Option Asked} {wants : List Want} {after : Waits} {drafts : List (List ℕ)} {times : Times}
     {pasts : Pasts} {run : Running} (choice : Choice) → Does self asked_ wants after drafts times choice (Next.Pass run)
@@ -271,18 +286,6 @@ ends-read {self = self} {asked_ = asked_} {wants = wants} {pasts = pasts} {run =
     let engine_is : run.step.pass.engine ≡ this.inner.engine = ap (λ (run : Running). run.step.pass.engine) run_is ∙ all.passes.engine in
     let there : (begun : Option Begun) → this.inner.begun ≡ begun → begun ≢ None = λ begun is none.
       absurd (all-kind chunk from_ asked_ (ap (λ begun. kind_for begun asked_) (sym none ∙ sym is) ∙ kinds)) in
-    let parts_are : run.step.pass.parts ≡ parts_of this.inner.engine (wants_with this.inner.begun true []) this.inner.engine.memory.count =
-      ap (λ (run : Running). run.step.pass.parts) run_is ∙ all.passes.parts ∙ with-begun this.inner.begun (there this.inner.begun refl) in
-    subst (λ engine. Reads engine part) (sym engine_is)
-      (parts-read {pasts = pasts} this.inner (there this.inner.begun refl)
-        (subst (λ (inner : Loop). Chunk_fits pasts inner.begun inner.engine) (sym same.inner) old) at part
-        (ap (λ parts. get_elem? parts at) (sym parts_are) ∙ found))
-  where
-    all-kind : (chunk : CutChunk) (from_ : ℕ) (asked_ : Option Asked) → kind_for None asked_ ≡ Kind.End chunk from_ → ⊥
-    all-kind _ _ _ never = grind only never
-
-    with-begun : (begun : Option Begun) → begun ≢ None
-        → parts_of this.inner.engine (wants_with begun (if_begun begun true false) (if_begun begun [] wants)) this.inner.engine.memory.count
-          ≡ parts_of this.inner.engine (wants_with begun true []) this.inner.engine.memory.count
-    with-begun None some = absurd (some refl)
-    with-begun (Some _) _ = refl
+    let (_, many, reads) = subst (λ (inner : Loop). Chunk_fits pasts inner.begun inner.engine) (sym same.inner) old part
+          (end-part all (there this.inner.begun refl) at part (ap (λ (run : Running). get_elem? run.step.pass.parts at) (sym run_is) ∙ found)) in
+    (many, subst (λ engine. Reads engine part) (sym engine_is) reads)

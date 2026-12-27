@@ -7,6 +7,7 @@ from Rattle.begin.specs.Lemmas.Lists use both
 from Rattle.begin.specs.Lemmas.Runs use first-step, if-given, if-some, nothing-more
 from Rattle.drive.specs.Halves use
     Leaves_half, No_branch, No_branches, Then_half, half_after, half_by, without, without_all, without_cuts
+from Rattle.drive.specs.Queue use waiting
 from Rattle.orders.types use Cut, Order
 from Rattle.stage.specs use
     ahead, all_below, cut, each, forget, give, has_all, has_point, in_fork, is_half, is_shared, is_whole, known_of, map_one, may_choose, may_cut, may_draft, may_follow, point_of, put, ran_of, replay, reset, restore_point, unmap_one, used
@@ -187,7 +188,7 @@ all-half (order ∷ rest) stage {last} (first, more) is =
 
 -- ## More orders
 
-each-both : (first more : List Order) (given : Option Stage) → each give (first ++ more) given ≡ each give more (each give first given)
+pub each-both : (first more : List Order) (given : Option Stage) → each give (first ++ more) given ≡ each give more (each give first given)
 each-both first more none = nothing-more give (first ++ more) ∙ sym (nothing-more give more)
     ∙ ap (each give more) (sym (nothing-more give first))
 each-both [] _ (some _) = refl
@@ -231,3 +232,9 @@ pub leaves-both : {one two three : List Order} {a b c : Option Half} → Leaves_
 leaves-both {one} {a = a} (first, are, plain, leaves) (more, are', plain', leaves') =
     (first ++ more, are' ∙ ap (◌++ more) are ∙ append_assoc one first more, plain-both first more plain plain',
       after-both first more a ∙ ap (half_after more) leaves ∙ leaves')
+
+-- One goes out before them.
+pub leaves-held : (held : Option Order) {old new : List Order} {half half' : Option Half} → Leaves_half old new half half'
+    → Leaves_half (waiting held old) (waiting held new) half half'
+leaves-held none leaves = leaves
+leaves-held (some order) (later, are, plain, is) = (later, ap (order ∷◌) are, plain, is)

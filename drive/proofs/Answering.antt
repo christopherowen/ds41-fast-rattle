@@ -10,7 +10,10 @@ from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Blame use inside-of
-from Rattle.drive.crate.proofs.Landing use lands-lined, lands-settled
+from Rattle.drive.crate.proofs.Halfway use
+    asks-then, at-rest, halves-as, halves-at, halves-heard, halves-quiet, halves-refused, halves-slots, then-lands
+from Rattle.drive.crate.proofs.Halves use leaves-held, then-more
+from Rattle.drive.crate.proofs.Landing use joins-keep, lands-lined, lands-settled
 from Rattle.drive.crate.proofs.Lined use lined-with
 from Rattle.drive.crate.proofs.Mapped use sizes-stay
 from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
@@ -18,13 +21,14 @@ from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, ste
 from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
 from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
 from Rattle.drive.specs use engine_of, least_of
+from Rattle.drive.specs.Halves use Lands_half, Then_half, half_before, half_beside, half_in
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Masks use Between_so, wanted
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sizes use sized-as, sized-still
-from Rattle.drive.specs.Steps use Goes_so, Steps
+from Rattle.drive.specs.Steps use Goes_so, Steps, parts_in
 from Rattle.drive.specs.Taken use If_held
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.specs use No_memory
@@ -65,6 +69,8 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
     let plain : Plain (Matches old.books.pasts inner) old.stage (waiting old.held old.books.orders) =
       (now, agrees, last, told, fits last good) in
     record {
+      halves = then-more {stage = old.stage} (leaves-held old.held it.mapped.ensures.halves)
+          (halves-at old it.in-Rests.is it.in-Map.is refl it.ranges.self-invariant.halves);
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = _; paced = grind_qf;
       steps = settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
@@ -92,6 +98,9 @@ impl-Drive-heard-invariant_of-result-in-Full it =
     let (last, given, back) = maps-back old.stage maps in
     let same : last ≡ next = grind only (it.unwrap-stage.ensures.value, it.give.ensures.value, given, it.refused.ensures.slabs) in
     record {
+      halves = halves-as old.doing orders pasts
+          (halves-refused old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps) maps.0
+            (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value) (halves-at old refl it.in-Map.is refl it.ranges.self-invariant.halves));
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
       steps = subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
           (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
@@ -112,6 +121,8 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
     let old = it.args.self in
     let new = it.borrow-first.new in
     record {
+      halves = halves-as old.doing it.first.ensures.orders refl (halves-slots old.doing it.first.ensures.past.1
+          (halves-quiet old.doing {sent = Sent.First} tt tt (halves-at old refl it.in-First.is refl it.ranges.self-invariant.halves)));
       size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
           (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean, it.first.ensures.past.0, it.first.ensures.past.1)
@@ -142,6 +153,12 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
       steps = rests-then {Good = Matches new.pasts stepper.inner} asked.0 held settled;
       memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
           (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
+      halves = asks-then {new = new.orders} {half = half_beside old.books.pasts it.in-Asks.field-0} {half' = half_in new.pasts stepper} held none_wait
+          (then-lands none_wait (joins-keep {𝓁} {pasts = old.books.pasts} {flight = it.in-Asks.field-1} ran)
+            (subst (λ forks. Lands_half old.books.orders new.orders forks (parts_in it.in-Asks.field-0)
+                (half_beside old.books.pasts it.in-Asks.field-0) (half_in new.pasts stepper)) it.as_slice.ensures.value
+              (it.land-stepper.ensures.halves stepper it.in-Some.is)))
+          (halves-at old it.in-Asks.is it.in-Experts.is refl it.ranges.self-invariant.halves);
       taken = (asked.0, tt);
       masked = _;
       sized = sized-still {stage = old.stage} it.land-stepper.ensures.same it.ranges.self-invariant.sized;
@@ -181,6 +198,9 @@ impl-Drive-heard-invariant_of-result-in-Some it =
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
       memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
+      halves = subst (λ at. Then_half old.stage (waiting old.held old.books.orders) (half_before old.books.pasts run at)) (sym at)
+          (halves-heard {stage = old.stage} {orders = waiting old.held old.books.orders} {pasts = old.books.pasts} run it.in-Turn.field-1.at
+            (halves-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.halves));
       taken = (none-held none_held, tt);
       sized = it.ranges.self-invariant.sized;
       masked = subst (λ held. Between_so (wanted old.books.forms.all run.step.pass.engine flight) old.stage.masked held) (sym none_held)

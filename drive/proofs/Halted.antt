@@ -19,10 +19,11 @@ from Rattle.drive.crate.proofs.Layers use chunk-job, widened-slot
 from Rattle.drive.specs use has_drafts, unmaps
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cut_for, word
 from Rattle.drive.specs.Few use prompt_at
-from Rattle.drive.specs.Fitting use Lands, Waits_out
+from Rattle.drive.specs.Fitting use Lands
 from Rattle.drive.specs.Halves use
     Calm, Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_cuts, without_parts
 from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.specs.Sizes use Waits_out
 from Rattle.drive.specs.Split use cut_by, joins
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Asked, Cut, Order

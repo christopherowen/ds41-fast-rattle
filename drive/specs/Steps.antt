@@ -13,7 +13,7 @@ from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Flies, Runs_of
-from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Ends_read, Narrow, widest
+from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Ends_alone, Ends_read, Narrow, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
@@ -49,10 +49,12 @@ pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 wh
   pub narrow : Chunk_fits pasts run.step.begun (engine_in run)
   pub small : Narrow (widest pasts.rules) pasts (engine_in run) (parts_in run)
   pub ends : Ends_read run
+  pub alone : Ends_alone run
 
 pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
   pub planned : Planned (engine_in run) (parts_in run)
   pub inside : Small (engine_in run) (parts_in run)
+  pub waits : Waits_out run.step.begun (parts_in run)
   pub right : Turn_fits pasts run world
 
 -- `stage` has seen these passes of the turn.

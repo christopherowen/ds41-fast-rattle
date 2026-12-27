@@ -21,7 +21,7 @@ ghost {
 ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
-ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all };
+ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
@@ -32,7 +32,7 @@ ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use asked_well, prompts_go_on, run };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
-ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun, Waits_out };
+ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows, Of_size };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };

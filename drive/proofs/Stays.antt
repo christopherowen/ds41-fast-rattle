@@ -1,0 +1,210 @@
+-- What a pass leaves of the chunk that has stopped: nothing if it ends it, and else just what the driver has. Start at
+-- `turn-half`, `tries-half` and `slice-half`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stays {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.begin.specs use All_widened, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Halted use not-half, out-of, run-past, run-stops
+from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Passing use flies-run
+from Rattle.drive.crate.proofs.Sent use asked-prompt
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Few use prompt_at
+from Rattle.drive.specs.Halves use half_before, half_beside, half_first, half_in, stopped_at, without, without_parts
+from Rattle.drive.specs.Lines use All_run
+from Rattle.drive.specs.Sent use Flies, ends
+from Rattle.drive.specs.Steps use Begins_turn, engine_in, parts_in
+from Rattle.drive.types use request-Line as Line
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of, with_forks, work_of
+from Rattle.lead.types use Span
+from Rattle.orders.types use Asked
+from Rattle.pool.types use Copied
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.specs.Forks use Forked
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use is_half, prompt_of, rows_in, run
+from Rattle.stage.types use Half, Stage
+from Rattle.step.types use Kind, Running, Stepper
+from Rattle.weave.specs use begun_part, part_from
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Which slots run
+
+-- None of these rows is the chunk's.
+abbrev pub Apart_from : Option Half → List Rows → Type 0
+Apart_from half rows = (at : ℕ) (one : Rows) → get_elem? rows at ≡ Some one → is_half half one.slot ≡ false
+
+keeps-out : (half : Option Half) (rows : List Rows) → Apart_from half rows → without_parts rows half ≡ half
+keeps-out _ [] _ = refl
+keeps-out half (one ∷ rest) each =
+    ap (λ test. without_parts rest (cond test none half)) (each zero one refl) ∙ keeps-out half rest (λ at. each (suc at))
+
+without-both : (first more : List Rows) (half : Option Half)
+    → without_parts (first ++ more) half ≡ without_parts more (without_parts first half)
+without-both [] _ _ = refl
+without-both (one ∷ rest) more half = without-both rest more (without one.slot half)
+
+without-none : (rows : List Rows) → without_parts rows none ≡ none
+without-none [] = refl
+without-none (_ ∷ rest) = without-none rest
+
+-- A row of a pass is the one of some part of the turn.
+pass-slots : {engine : Engine} {parts rows : List Part} (which : List ℕ) → All_widened engine parts rows → All_run engine rows which
+    → (at : ℕ) (one : Rows) → get_elem? (all_rows engine (picked rows which)) at ≡ Some one
+    → (place : ℕ) × (part : Part) × (get_elem? parts place ≡ Some part) × (one.slot ≡ part.slot)
+pass-slots [] _ _ _ _ never = absurd (grind only never)
+pass-slots {engine} {parts} {rows} (place ∷ _) (same, each) ((row, _, found, _), _) zero one is =
+    let (below, item) = is-item {all = rows} {at = place} nobody found in
+    let part = get_or parts place nobody in
+    let there : get_elem? parts place ≡ Some part = is-there parts place nobody (omega only (below, same)) in
+    let (other, found', widens) = each place part there in
+    let own : rows_of engine (get_or rows place nobody) ≡ one = grind only is in
+    let slot : one.slot ≡ (get_or rows place nobody).slot = ap (λ (row : Rows). row.slot) (sym own) in
+    let alike : row ≡ other = grind only (found, found') in
+    (place, part, there, slot ∙ ap (λ (part : Part). part.slot) (item ∙ alike) ∙ widens.slot)
+pass-slots {engine} {parts} {rows} (_ ∷ rest) widens (_, later) (suc at) one is =
+    pass-slots {engine = engine} {parts = parts} {rows = rows} rest widens later at one is
+
+fork-slots : (forks : List Fork) (at : ℕ) (one : Rows) → get_elem? (fork_rows forks) at ≡ Some one
+    → (fork : Fork) × (get_elem? forks at ≡ Some fork) × (one.slot ≡ fork.part.slot)
+fork-slots [] _ _ never = absurd (grind only never)
+fork-slots (fork ∷ _) zero one is = (fork, refl, grind only is)
+fork-slots (_ ∷ rest) (suc at) one is = fork-slots rest at one is
+
+-- A pass has rows.
+some-rows : (asked : List Asked) (work : Work) {stage last : Stage} → run asked work stage ≡ some last → work.parts ≢ []
+some-rows asked work {stage} is none_there = absurd (grind only (ap (λ parts. ltb 0 (rows_in 0 parts)) none_there, is))
+
+-- ## A turn
+
+mod _ {pasts : Pasts} {turn : Running} {flight : Flight} {shapes : List Shape} {world : World} {forward : Forward} {stage last : Stage}
+    (begins : Begins_turn pasts turn world) (flies : Flies (engine_in turn) (parts_in turn) flight shapes)
+    (found : get_elem? flight.forwards flight.at ≡ Some forward) where
+  abbrev rows : List Rows
+  rows = all_rows (engine_in turn) (picked flight.parts forward.parts)
+
+  slots : (at : ℕ) (one : Rows) → get_elem? rows at ≡ Some one
+      → (place : ℕ) × (part : Part) × (get_elem? (parts_in turn) place ≡ Some part) × (one.slot ≡ part.slot)
+  slots = pass-slots {engine = engine_in turn} {parts = parts_in turn} {rows = flight.parts} forward.parts flies.widens
+        (flies-run begins.planned flies flight.at {forward = forward} found)
+
+  -- One that waits isn't in it.
+  beside : Apart_from (half_beside pasts turn) rows
+  beside at one is =
+      let (place, part, there, slot) = slots at one is in
+      not-half pasts (engine_in turn) turn.step.begun turn.layer one.slot
+        (λ _ own _. out-of turn.step.begun begins.waits one.slot own place part there slot)
+
+  pub tries-half : (forks : List Fork) (copies : List Copied) (span : Span) (asked : List Asked) → span.to ≡ 40
+      → Forked (engine_in turn) (parts_in turn) forks → stage.half ≡ half_beside pasts turn
+      → run asked (with_forks (work_of copies (engine_in turn) span (picked flight.parts forward.parts)) forks) stage ≡ some last
+      → last.half ≡ half_beside pasts turn
+  tries-half forks copies span asked far forked has is =
+      let half = half_beside pasts turn in
+      let branches : Apart_from half (fork_rows forks) = λ at one there.
+        let (fork, is_fork, slot) = fork-slots forks at one there in
+        let idle = (forked.each at fork is_fork).idle.0 in
+        not-half pasts (engine_in turn) turn.step.begun turn.layer one.slot
+          (λ _ _ has_job. absurd (grind only (idle, has_job, slot))) in
+      run-past asked (with_forks (work_of copies (engine_in turn) span (picked flight.parts forward.parts)) forks) {stage = stage}
+          (ap (λ to. ltb to 40) far) is
+        ∙ ap (without_parts (rows ++ fork_rows forks)) has ∙ without-both rows (fork_rows forks) half
+        ∙ ap (without_parts (fork_rows forks)) (keeps-out half rows beside) ∙ keeps-out half (fork_rows forks) branches
+
+  pub turn-half : (copies : List Copied) (span : Span) (asked : List Asked) → span.to ≡ 40
+      → stage.half ≡ half_before pasts turn flight.at
+      → run asked (work_of copies (engine_in turn) span (picked flight.parts forward.parts)) stage ≡ some last
+      → last.half ≡ half_beside pasts turn
+  turn-half copies span asked far has is = on flight.at refl
+    where
+      work : Work
+      work = work_of copies (engine_in turn) span (picked flight.parts forward.parts)
+
+      ran : last.half ≡ without_parts rows stage.half
+      ran = run-past asked work {stage = stage} (ap (λ to. ltb to 40) far) is
+
+      waits : stage.half ≡ half_beside pasts turn → last.half ≡ half_beside pasts turn
+      waits so = ran ∙ ap (without_parts rows) so ∙ keeps-out (half_beside pasts turn) rows beside
+
+      its-own : (from_ : ℕ) (part : Part) (slot : ℕ) → slot ≡ part.slot
+          → without slot (stopped_at pasts (engine_in turn) (Some part) from_) ≡ none
+      its-own zero _ _ _ = refl
+      its-own (suc _) part slot same =
+          let there = widened-slot (past_at part.slot pasts) (text_of part.slot (engine_in turn)) part in
+          let own : eqb (widened (past_at part.slot pasts) (text_of part.slot (engine_in turn)) part).slot slot ≡ true = grind only (there, same) in
+          grind only own
+
+      -- All that runs is the chunk, which ends.
+      gone : (from_ : ℕ) → ((at : ℕ) (one : Part) → get_elem? (parts_in turn) at ≡ Some one → get_elem? (parts_in turn) 0 ≡ Some one)
+          → (all : List Rows) → rows ≡ all → without_parts all (stopped_at pasts (engine_in turn) (get_elem? (parts_in turn) 0) from_) ≡ none
+      gone _ _ [] empty = absurd (some-rows asked work {stage = stage} is empty)
+      gone from_ alone (one ∷ rest) are =
+          let (place, part, there, slot) = slots 0 one (ap (λ rows. get_elem? rows 0) are) in
+          let chunk = alone place part there in
+          ap (λ part. without_parts (one ∷ rest) (stopped_at pasts (engine_in turn) part from_)) chunk
+            ∙ ap (without_parts rest) (its-own from_ part one.slot slot) ∙ without-none rest
+
+      first : (kind : Kind) → turn.kind ≡ kind → flight.at ≡ 0 → last.half ≡ half_beside pasts turn
+      first Kind.Others kind at = waits (has ∙ ap (half_before pasts turn) at ∙ ap (half_first pasts turn) kind)
+      first Kind.All kind at = waits (has ∙ ap (half_before pasts turn) at ∙ ap (half_first pasts turn) kind)
+      first (Kind.End chunk from_) kind at =
+          let (nobody_waits, alone) = begins.right.alone chunk from_ kind in
+          ran ∙ ap (without_parts rows) (has ∙ ap (half_before pasts turn) at ∙ ap (half_first pasts turn) kind) ∙ gone from_ alone rows refl
+            ∙ sym (ap (λ begun. stopped_at pasts (engine_in turn) (part_from begun (engine_in turn)) turn.layer) nobody_waits)
+
+      on : (at : ℕ) → flight.at ≡ at → last.half ≡ half_beside pasts turn
+      on zero at = first turn.kind refl at
+      on (suc before) at = waits (has ∙ ap (half_before pasts turn) at)
+
+-- ## A piece of a chunk
+
+-- A pass of one row of a prompt says how long that prompt is.
+pub says-prompt : (engine : Engine) (lines : List Line) (kind : ℕ) (row : Part) (asked : List Asked) {job : Job}
+    → job_of row.slot engine ≡ Some job → length engine.jobs ≡ engine.memory.count → kind ≤ 1 → Asks engine lines kind [ row ] [ 0 ] asked
+    → prompt_of asked ≡ prompt_at engine row.slot
+says-prompt engine lines kind row asked {job} its_job size reads (first, later, is, its, _) =
+    let prompt : first.prompt ≡ job.prompt =
+      asked-prompt {𝓁} engine lines kind [ row ] 0 first job omega its its_job
+        ∙ ap (λ test. cond test 0 job.prompt) {x = eqb kind 2} {y = false} (grind only reads) in
+    let slot_there : ltb row.slot engine.memory.count ≡ true = grind only (job-below engine.jobs row.slot its_job, size) in
+    let at_slot : prompt_at engine row.slot ≡ job.prompt =
+      ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) slot_there ∙ ap prompt_in its_job in
+    ap prompt_of is ∙ prompt ∙ sym at_slot
+
+pub slice-half : {pasts : Pasts} {stepper : Stepper} {part : Part} {stage last : Stage} (row : Part) (asked : List Asked) (work : Work)
+    → begun_part stepper.inner ≡ Some part → row ≡ widened (past_at part.slot pasts) (text_of part.slot stepper.inner.engine) part
+    → work.parts ≡ [ rows_of stepper.inner.engine row ] → 0 < work.to → work.to < 40 → work.to ≡ stepper.layer
+    → work.kind ≡ cond (ends stepper.inner.engine row) 1 0 → prompt_of asked ≡ prompt_at stepper.inner.engine row.slot
+    → run asked work stage ≡ some last → last.half ≡ half_in pasts stepper
+slice-half {pasts} {stepper} {part} {stage} row asked work chunk is parts begins less to kind prompt runs =
+    run-stops asked work {part = rows_of engine row} {stage = stage} (grind only less) parts runs
+      ∙ made stepper.layer to ∙ sym (ap (λ part. stopped_at pasts engine part stepper.layer) chunk)
+  where
+    engine : Engine
+    engine = stepper.inner.engine
+
+    made : (layer : ℕ) → work.to ≡ layer
+        → some (record { part = rows_of engine row; kind = work.kind; prompt = prompt_of asked; layer = work.to; }) ≡ stopped_at pasts engine (Some part) layer
+    made zero never = absurd (omega only (begins, never))
+    made (suc before) same =
+        ap (λ kind. some (record { part = rows_of engine row; kind = kind; prompt = prompt_of asked; layer = work.to; })) kind
+          ∙ ap (λ prompt. some (record { part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt; layer = work.to; })) prompt
+          ∙ ap (λ layer. some (record { part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt_at engine row.slot; layer = layer; }))
+              same
+          ∙ ap (λ row. some (record { part = rows_of engine row; kind = cond (ends engine row) 1 0; prompt = prompt_at engine row.slot; layer = suc before; }))
+              is

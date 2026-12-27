@@ -18,6 +18,7 @@ from Rattle.begin.specs.Settled use Settled
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun, sized-added
+from Rattle.drive.crate.proofs.Halfway use not-begun, then-starts
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
@@ -212,6 +213,8 @@ impl-Drive-new-invariant_of-result it =
             (it.new-books.ensures.knows engine (it.bare-stepper.ensures.none_mapped.0, it.bare-stepper.ensures.paged)));
       tried = tt;
       more = _;
+      halves = then-starts orders (ap (λ (stage : Stage). stage.half) it.new-stage.ensures.value) it.new-books.ensures.nothing.0 more neutral
+          (not-begun {pasts = it.borrow-open.new.pasts} it.bare-stepper.result.layer it.bare-stepper.ensures.start.0);
       steps = subst (λ pasts. Settled (Matches pasts inner) it.new-stage.result it.borrow-open.new.orders) (sym same)
           (subst (Settled (Matches books.pasts inner) it.new-stage.result)
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);

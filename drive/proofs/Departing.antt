@@ -5,8 +5,10 @@ mod Departing {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.begin.specs use Fits, all_widened
+from Rattle.begin.specs.Lemmas.Tried use forks-half
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Choosing use ahead-shows
+from Rattle.drive.crate.proofs.Halfway use fork-beside, keeps-half, then-alone
 from Rattle.drive.crate.proofs.More use has-pass
 from Rattle.drive.crate.proofs.Narrow use each-fits
 from Rattle.drive.crate.proofs.Sent use flies-so
@@ -14,15 +16,16 @@ from Rattle.drive.crate.proofs.Split use only-one
 from Rattle.drive.crate.proofs.Stepping use begins-ran, no-map-ahead
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Few use Few
+from Rattle.drive.specs.Halves use Then_half, half_before
 from Rattle.drive.specs.Masks use Between_so, Only_fork, wanted
-from Rattle.drive.specs.Sizes use Each_fits, widest
+from Rattle.drive.specs.Sizes use Each_fits, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use Forks_so, engine_in, parts_in
 from Rattle.orders.specs use kind
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned
 from Rattle.serve.types use Engine, Part
-from Rattle.stage.specs use used
+from Rattle.stage.specs use give, used
 from native.List use get_elem?, length
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -65,6 +68,7 @@ depart-say-requires-clause-steps it =
       begins = record {
         planned = subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned; right = right;
         inside = inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside;
+        waits = subst (Waits_out it.args.run.step.begun) it.parts.ensures.is it.parts.ensures.waits;
       };
       small = subst (Each_fits (widest it.args.books.pasts.rules))
         (sym (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0))
@@ -89,7 +93,8 @@ depart-say-in-Some-requires-clause-steps it =
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned)
-        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside) right agrees
+        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside)
+        (subst (Waits_out it.args.run.step.begun) it.parts.ensures.is it.parts.ensures.waits) right agrees
         (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
     let order = it.in-Some-ahead.field-0 in
     (empty, (it.args.stage, ran, (inl refl,
@@ -111,7 +116,8 @@ depart-fly-requires-clause-steps it =
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
         (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned)
-        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside) right agrees
+        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside)
+        (subst (Waits_out it.args.run.step.begun) it.parts.ensures.is it.parts.ensures.waits) right agrees
         (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
     (empty, (it.args.stage, ran, (inl refl, inl refl)))
 
@@ -166,3 +172,32 @@ pub depart-say-in-Some-requires-clause-taken : goal.depart-say-in-Some-requires-
 depart-say-in-Some-requires-clause-taken it =
     let order = it.in-Some-ahead.field-0 in
     (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3)), tt)
+
+-- ## A chunk that has stopped
+
+pub depart-say-requires-clause-halves : goal.depart-say-requires-clause-halves-goal
+depart-say-requires-clause-halves it =
+    let (_, _, right, empty) = it.requires.steps in
+    let some_there : it.branches-forks.result ≢ [] = λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none)) in
+    let order = it.in-Some.field-0 in
+    let is = it.branch_off.ensures.is order it.in-Some.is in
+    then-alone order empty (λ next given. forks-half it.element-value.value.slot it.element-value.value.from (said_of it.branches-forks.result) it.args.stage
+        (ap (λ order. give order it.args.stage)
+          (sym (is ∙ ap (λ forks. Order.Fork it.element-value.value.slot it.element-value.value.from (said_of forks)) it.as_slice-then-len-eq1.ensures.value))
+          ∙ given))
+      (subst (Then_half it.args.stage it.args.books.orders)
+        (fork-beside {pasts = it.args.books.pasts} {run = it.args.run} (it.branches-forks.ensures.fit some_there) right.ends) it.requires.halves)
+
+pub depart-say-in-Some-requires-clause-halves : goal.depart-say-in-Some-requires-clause-halves-goal
+depart-say-in-Some-requires-clause-halves it =
+    let (_, _, _, empty) = it.requires.steps in
+    let order = it.in-Some-ahead.field-0 in
+    let (slot, from_, tokens, is) = it.ahead.ensures.is order it.in-Some-ahead.is in
+    let at : it.new-flight.result.at ≡ 0 = it.new-flight.ensures.start.1 in
+    then-alone order empty (keeps-half order (Order.Ahead slot from_ tokens) is tt (λ _. refl))
+      (subst (λ at. Then_half it.args.stage it.args.books.orders (half_before it.args.books.pasts it.args.run at)) (sym at) it.requires.halves)
+
+pub depart-fly-requires-clause-halves : goal.depart-fly-requires-clause-halves-goal
+depart-fly-requires-clause-halves it =
+    let at : it.new-flight.result.at ≡ 0 = it.new-flight.ensures.start.1 in
+    subst (λ at. Then_half it.args.stage it.args.books.orders (half_before it.args.books.pasts it.args.run at)) (sym at) it.requires.halves

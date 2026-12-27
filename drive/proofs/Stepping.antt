@@ -19,7 +19,7 @@ from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped
-from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Narrow, widest
+from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Narrow, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use
     All_ran, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
@@ -200,12 +200,13 @@ ran-more {run = run} {flight = flight} ran masks (forward, one, _, _, is, _, sen
 -- ## A turn begins
 
 pub begins-ran : {pasts : Pasts} {run : Running} {flight : Flight} {shapes : List Shape} {world : World} {stage : Stage}
-    → flight.at ≡ 0 → Planned (engine_in run) (parts_in run) → Small (engine_in run) (parts_in run) → Turn_fits pasts run world → Agrees world stage
+    → flight.at ≡ 0 → Planned (engine_in run) (parts_in run) → Small (engine_in run) (parts_in run)
+    → Waits_out run.step.begun (parts_in run) → Turn_fits pasts run world → Agrees world stage
     → flight.parts ≡ all_widened pasts (engine_in run) (parts_in run) → Flies (engine_in run) (parts_in run) flight shapes → Ran_to pasts run flight (take flight.at flight.forwards) stage
-begins-ran {pasts} {run} {flight} {shapes} {world} {stage} start planned inside right agrees rows flies =
+begins-ran {pasts} {run} {flight} {shapes} {world} {stage} start planned inside waits right agrees rows flies =
     subst (λ done. Ran_to pasts run flight done stage) (sym (take-none flight.forwards) ∙ ap (λ at. take at flight.forwards) (sym start))
       (record {
-        first = world; start = stage; runs = []; agrees = agrees; begins = record { planned = planned; inside = inside; right = right };
+        first = world; start = stage; runs = []; agrees = agrees; begins = record { planned = planned; inside = inside; waits = waits; right = right };
         flies = (shapes, flies); flown = _; taken = refl;
         small = subst (Each_fits (widest pasts.rules)) (sym rows) (each-fits (widest pasts.rules) pasts (engine_in run) (parts_in run) right.small);
       })
@@ -251,12 +252,12 @@ matches-too {pasts} {pasts'} {inner} (fits, clean, rules, slots) world matches =
 begins-too : {pasts pasts' : Pasts} {run : Running} {world : World} → Fit_too pasts pasts' → Begins_turn pasts run world
     → Begins_turn pasts' run world
 begins-too {pasts} {pasts'} {run} {world} (fits, _, rules, slots) begins = record {
-  planned = begins.planned; inside = begins.inside;
+  planned = begins.planned; inside = begins.inside; waits = begins.waits;
   right = record {
     fits = fits (engine_in run) world begins.right.fits; shut = begins.right.shut; short = begins.right.short;
     narrow = narrow-too {pasts = pasts} {pasts' = pasts'} {begun = run.step.begun} {engine = engine_in run} rules slots begins.right.narrow;
     small = small-too {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} {parts = parts_in run} rules slots begins.right.small;
-    ends = begins.right.ends;
+    ends = begins.right.ends; alone = begins.right.alone;
   };
 }
 

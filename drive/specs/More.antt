@@ -5,11 +5,12 @@ from Rattle.drive.types use Doing
 from RattleGenerated.Prelude use None, ⊤
 from native.List use length
 from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
 
--- Whatever the driver is in the middle of has a next part.
+-- Whatever the driver is in the middle of has a next part. A piece of a chunk ends at the layer where the chunk is then.
 abbrev pub Has_more : Doing → Type 0
 Has_more (Doing.Rests _) = ⊤
-Has_more (Doing.Layers stepper _) = stepper.inner.begun ≢ None
+Has_more (Doing.Layers stepper piece) = (stepper.inner.begun ≢ None) × (piece.to ≡ stepper.layer)
 Has_more (Doing.Turn _ flight _) = flight.at < length flight.forwards
 Has_more (Doing.Tries _ flight _) = flight.at < length flight.forwards
 Has_more (Doing.Asks _ _ _ _ _) = ⊤

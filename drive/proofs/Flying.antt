@@ -1,45 +1,56 @@
 -- Each function of the driver leaves it as `Steps` says.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget, cond
 mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌+◌
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.drive.crate.proofs.Halfway use at-rest
+from Rattle.drive.crate.proofs.Halves use nothing-waits, then-now
 from Rattle.drive.crate.proofs.Masking use bare, in-none, in-part, in-same, rows-as, wanted-is, wanted-same
 from Rattle.drive.crate.proofs.Passing use flies-run, run-as
 from Rattle.drive.crate.proofs.Rows use fits-as-is, fits-in
+from Rattle.drive.crate.proofs.Sent use shape-at
+from Rattle.drive.crate.proofs.Stays use says-prompt, slice-half, tries-half, turn-half
 from Rattle.drive.crate.proofs.Stepping use ran-more
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.begin.specs.Settled use Settled
-from Rattle.drive.crate.proofs.Layers use slice-keeps, widened-slot
+from Rattle.drive.crate.proofs.Layers use chunk-job, slice-keeps, widened-slot
 from Rattle.drive.crate.proofs.Split use turn-split
 from Rattle.drive.crate.proofs.Waits use same-slabs, waits-same
-from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs use Asks
+from Rattle.drive.specs.Branches use alike, said_of
 from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Halves use Then_half, half_beside, half_in
 from Rattle.drive.specs.Limits use limited_in, limited_rows
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Masks use No_form, wanted
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so
-from Rattle.drive.specs.Sent use Flies, Sends_next
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sent use Flies, Sends_next, Shaped, ends
 from Rattle.drive.specs.Sizes use sized-as
 from Rattle.drive.specs.Split use Sends_tries
 from Rattle.drive.specs.Steps use Ran_to, Tried_out, engine_in, parts_in
 from Rattle.drive.types use books-Books as Books
 from Rattle.forms.types use Forms
-from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
+from Rattle.forwards.specs use nothing
+from Rattle.forwards.types use Shape
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of, with_forks, work_of
 from Rattle.lead.types use Span
 from Rattle.orders.types use Order
-from Rattle.serve.specs use Planned, text_of
+from Rattle.serve.specs use Planned, job_of, text_of
 from Rattle.serve.specs.Forks use Forked
 from Rattle.serve.types use Engine
-from Rattle.stage.specs use give
+from Rattle.stage.specs use give, run as runs_so
+from Rattle.stage.types use Half, Stage
+from Rattle.weave.specs use begun_part
 from native.Bool use eqb
 from native.List use get_or, length, take
 from std.Bool use Bool, false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A pass has nothing to do with memory.
@@ -47,6 +58,11 @@ passes : (a b : Books) {has mapped mapped' : List Bool} → mapped' ≡ mapped �
     → Waits_so a.mapping has mapped a.orders → Waits_so b.mapping has mapped' b.orders
 passes a b stays orders mapping waits =
     subst (λ mapped. Waits_so b.mapping _ mapped b.orders) (sym stays) (waits-same a b none (same-slabs a b orders mapping refl) waits)
+
+-- What `stage` has of the chunk, when nothing waits to go out.
+still-half : {stage : Stage} {orders : List Order} {half : Option Half} → orders ≡ [] → stage.half ≡ half
+    → Then_half stage (waiting none orders) half
+still-half {stage} {half = half} empty is = subst (λ orders. Then_half stage orders half) (sym empty) (then-now {stage = stage} is)
 
 -- Each row of the pass has a request.
 pub fly-pass-requires-clause-runs : goal.fly-pass-requires-clause-runs-goal
@@ -127,7 +143,14 @@ fly-invariant_of-result it =
     let goes : Sends_next (engine_in run) flight it.args.stage sent.1 sent.3 =
       (forward, (own, work), how, words, it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value, order_is,
         (books.lines, books.others.copies, it.match-kind.from, grind (asks), refl), grind (runs)) in
+    let went : runs_so own work it.args.stage ≡ some sent.1 = grind (runs) in
+    let has = nothing-waits {stage = it.args.stage} (at-rest {stage = it.args.stage} {held = none} refl empty it.requires.halves) in
+    let half = turn-half {𝓁} {pasts = it.args.books.pasts} {turn = run} {flight = flight} {forward = forward} {stage = it.args.stage} {last = sent.1}
+      ran.begins ran.flies.1 (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value) books.others.copies
+      (record { kind = forward.kind; from = it.match-kind.from; to = 40 }) own refl has went in
     record {
+      halves = still-half (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty)
+        (half ∙ ap (λ pasts. half_beside pasts run) (sym (it.pass.ensures.pasts sent sends ∙ same.1)));
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends ∙ kept));
       knows = subst (Follows sent.0.settings sent.0.others) it.engine-2.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty, (refl,
@@ -165,7 +188,17 @@ try_out-invariant_of-result it =
     let fit = subst (λ parts. Forked (engine_in run) parts it.args.forks) tries.only_part it.requires.fit in
     let (how, asked, words, one, _, written, goes, idle, takes) =
       turn-split {𝓁} {part = tries.part} planned flies_it fit {stage = tries.start} tries.has_some given goes_out in
+    let span : Span = record { kind = forward.kind; from = 0; to = 40 } in
+    let went : runs_so (own ++ alike own it.args.forks)
+        (with_forks (work_of books.others.copies (engine_in run) span (picked it.args.flight.parts forward.parts)) it.args.forks) it.args.stage
+      ≡ some sent.1 = grind (ran) in
+    let has = nothing-waits {stage = it.args.stage} (at-rest {stage = it.args.stage} {held = none} refl empty it.requires.halves) in
+    let half = tries-half {𝓁} {pasts = books.pasts} {turn = run} {flight = it.args.flight} {forward = forward} {stage = it.args.stage} {last = sent.1}
+      tries.begins tries.flies.1 (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value) it.args.forks
+      books.others.copies span (own ++ alike own it.args.forks) refl it.requires.fit has went in
     record {
+      halves = still-half (it.pass.ensures.orders sent sends ∙ empty)
+        (half ∙ ap (λ pasts. half_beside pasts run) (sym (it.pass.ensures.pasts sent sends)));
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
       knows = subst (Follows sent.0.settings sent.0.others) it.engine.ensures.value (it.pass.ensures.knows sent sends); tried = it.requires.fit; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ empty, (refl, tries.has_some,
@@ -192,7 +225,7 @@ slice-invariant_of-result it =
     let inner = it.args.stepper.inner in
     let part = it.unwrap.result in
     let (world, agrees, matches) = settled-now settled in
-    let (how, own, words, _, _, runs) = it.pass.ensures.runs sent sends refl in
+    let (how, own, words, _, asks, runs) = it.pass.ensures.runs sent sends refl in
     let row = widened (past_at part.slot books.pasts) (text_of part.slot inner.engine) part in
     let rows : it.as_slice-3.result.now ≡ [ row ] =
       it.as_slice-3.ensures.value ∙ it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
@@ -206,7 +239,38 @@ slice-invariant_of-result it =
       (ap (λ engine. all_rows engine (picked it.as_slice-3.result.now [ 0 ])) it.engine-3.ensures.value
         ∙ ap (λ rows. [ rows_of inner.engine (get_or rows 0 nobody) ]) rows)
       (omega only it.ranges.piece-invariant.inside) runs matches agrees in
+    let chunk : begun_part inner ≡ Some part = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let (job, has_job) = chunk-job inner.begun {engine = inner.engine} {part = part} chunk in
+    let is_job : job_of row.slot inner.engine ≡ Some job =
+      ap (λ slot. job_of slot inner.engine) (widened-slot (past_at part.slot books.pasts) (text_of part.slot inner.engine) part) ∙ has_job in
+    let engine_is = it.engine-3.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-3.range-invariant.sane.size.1 in
+    let small_kind : it.if-ends.kind ≤ 1 = elim it.if-ends.branch [
+        | inl way ↦ omega only way.kind-is
+        | inr way ↦ omega only way.kind-is
+      ] in
+    let asks_so : Asks inner.engine books.lines it.if-ends.kind [ row ] [ 0 ] own =
+      subst (λ rows. Asks inner.engine books.lines it.if-ends.kind rows [ 0 ] own) rows
+        (subst (λ engine. Asks engine books.lines it.if-ends.kind it.as_slice-3.result.now [ 0 ] own) engine_is asks) in
+    let shaped : Shaped inner.engine [ row ] it.shapes_of-shapes.result =
+      subst (λ rows. Shaped inner.engine rows it.shapes_of-shapes.result) (it.as_slice-2.ensures.value ∙ sym it.as_slice-3.ensures.value ∙ rows)
+        (subst (λ engine. Shaped engine it.as_slice-2.result.now it.shapes_of-shapes.result) it.engine-2.ensures.value it.shapes_of-shapes.ensures.shaped) in
+    let ends_is : it.element-value.value.ends ≡ ends inner.engine row =
+      ap (λ (shape : Shape). shape.ends) {x = it.element-value.value} {y = get_or it.shapes_of-shapes.result 0 nothing}
+          (grind only (it.element-value.is, it.deref.ensures.value))
+        ∙ (shape-at {𝓁} inner.engine [ row ] it.shapes_of-shapes.result 0 shaped omega).1 in
+    let kind_is : it.if-ends.kind ≡ cond (ends inner.engine row) 1 0 = elim it.if-ends.branch [
+        | inl way ↦ way.kind-is ∙ sym (ap (λ test. cond test 1 0) (sym ends_is ∙ way.if-ends.is))
+        | inr way ↦ way.kind-is ∙ sym (ap (λ test. cond test 1 0) (sym ends_is ∙ way.if-ends.is))
+      ] in
+    let half = slice-half {𝓁} {pasts = books.pasts} {stepper = it.args.stepper} {part = part} {stage = it.args.stage} {last = sent.1} row own work
+      chunk refl (ap (λ engine. all_rows engine (picked it.as_slice-3.result.now [ 0 ])) engine_is
+        ∙ ap (λ rows. [ rows_of inner.engine (get_or rows 0 nobody) ]) rows)
+      (omega only it.ranges.piece-invariant.inside) (omega only it.ranges.piece-invariant.inside) it.requires.more.1 kind_is
+      (says-prompt {𝓁} inner.engine books.lines it.if-ends.kind row own is_job size small_kind asks_so) runs in
     record {
+      halves = still-half (it.pass.ensures.orders sent sends ∙ empty)
+        (half ∙ ap (λ pasts. half_in pasts it.args.stepper) (sym (it.pass.ensures.pasts sent sends)));
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
       knows = subst (Follows sent.0.settings sent.0.others) it.engine-3.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ empty,

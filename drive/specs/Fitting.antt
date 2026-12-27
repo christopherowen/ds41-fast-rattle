@@ -17,7 +17,7 @@ from Rattle.serve.specs.Forks use Forked, branches_of, chosen
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Begun, Loop
-from native.List use get_elem?, length
+from native.List use length
 from RattleGenerated.Prelude use None, Option, Some
 from std.Bool use Bool, true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -34,11 +34,6 @@ abbrev pub Still_begun : Option Begun → Loop → Type 0
 Still_begun before after =
     ((slot : ℕ) → is_begun slot before ≡ true → (is_begun slot after.begun ≡ true) ⊎ (job_of slot after.engine ≡ None))
       × ((after.begun ≡ before) ⊎ (after.begun ≡ None))
-
--- The chunk that is under way has no part in a turn that doesn't end it.
-abbrev pub Waits_out : Option Begun → List Part → Type 0
-Waits_out begun parts =
-    (one : Begun) → begun ≡ Some one → (at : ℕ) (other : Part) → get_elem? parts at ≡ Some other → one.slot ≢ other.slot
 
 -- These orders make the records right again. `before` was the engine when they last were, and since then some requests have
 -- ended. If one had a chunk that stopped between two layers, an order before these has closed it.

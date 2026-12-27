@@ -5,6 +5,7 @@ mod Lining {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.drive.crate.proofs.Between use cancel-lets
+from Rattle.drive.crate.proofs.Halfway use halves-as
 from Rattle.drive.crate.proofs.Lined use
     alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
 from Rattle.drive.crate.proofs.Known use begun-again
@@ -196,6 +197,7 @@ impl-Drive-enter-invariant_of-self it =
     let was = it.ranges.self-invariant in
     let (orders, pasts) = it.enter.ensures.steps in
     record {
+      halves = halves-as old.doing orders pasts was.halves;
       size = grind_qf; knows = grind_qf; tried = was.tried; more = was.more; paced = was.paced;
       sized = sized-still {stage = old.stage} it.enter.ensures.same was.sized;
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.enter.ensures.lines) was.lined;

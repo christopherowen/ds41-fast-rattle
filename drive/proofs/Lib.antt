@@ -25,6 +25,7 @@ pub mod Flying
 pub mod Formed
 pub mod Gets
 pub mod Goals
+pub mod Halfway
 pub mod Halted
 pub mod Halves
 pub mod Halving
@@ -52,6 +53,7 @@ pub mod Shortening
 pub mod Slabs
 pub mod Spare
 pub mod Split
+pub mod Stays
 pub mod Stepping
 pub mod Stopped
 pub mod Taking

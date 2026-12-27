@@ -18,9 +18,9 @@ from Rattle.drive.crate.proofs.Halted use
     alike-both, alike-halves, alike-none, begins-halves, closes-half, closing-keeps, closing-plain, evict-alike, forget-keeps, forget-plain, half-stays, lands-half, looked-halves, not-half, runs-both, same-halves, slabs-half, unmaps-keeps, unmaps-plain, untouched-runs
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.specs use unmaps
-from Rattle.drive.specs.Fitting use Waits_out
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at
 from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.specs.Sizes use Waits_out
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order, Sampling
 from Rattle.serve.specs use Cancelled, job_of, text_of

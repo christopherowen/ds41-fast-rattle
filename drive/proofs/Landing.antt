@@ -10,7 +10,7 @@ from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Runs use first-step
 from Rattle.begin.specs.Lemmas.Slots use untouched-held
 from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
-from Rattle.begin.specs.Lemmas.Tried use lost-joins, lost-turn, won-joins, won-turn
+from Rattle.begin.specs.Lemmas.Tried use joins-half, lost-joins, lost-turn, won-joins, won-turn
 from Rattle.begin.specs.Lemmas.Turns use
     in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
 from Rattle.begin.specs.Mover use Passes, World, after as world_after
@@ -21,7 +21,9 @@ from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Between use chunk-still
+from Rattle.drive.crate.proofs.Halfway use at-rest, then-lands
 from Rattle.drive.crate.proofs.Halted use bare-beside, out-of
+from Rattle.drive.crate.proofs.Halves use one-stage
 from Rattle.drive.crate.proofs.Lined use lines-same
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
@@ -29,11 +31,12 @@ from Rattle.drive.crate.proofs.Split use turn-ends
 from Rattle.drive.crate.proofs.Taking use none-held
 from Rattle.drive.crate.proofs.Waits use waits-same
 from Rattle.drive.specs.Branches use join_of, winner_of
-from Rattle.drive.specs.Fitting use Lands, Still_begun, Waits_out
+from Rattle.drive.specs.Fitting use Lands, Still_begun
+from Rattle.drive.specs.Halves use Lands_half, Then_half, half_beside, half_in
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
-from Rattle.drive.specs.Sizes use sized-still
+from Rattle.drive.specs.Sizes use Waits_out, sized-still
 from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
 from Rattle.drive.specs.Steps use All_ran, Begins_turn, Goes_so, Ran_to, Tried_out, engine_in, parts_in
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
@@ -357,6 +360,34 @@ lands-settled {old} {new} {run} {flight} {inner} {stage = stage} same (orders, a
     subst (Settled (Matches new.pasts inner) stage) (sym (added ∙ ap (◌++ orders) none_wait))
       (turn-lands lands begun waits (subst (λ forks. All_ran old.pasts run flight forks stage) (sym same) ran))
 
+-- What ends the branches of a turn leaves a chunk that waits where it is.
+pub joins-keep : {pasts : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage}
+    → All_ran pasts run flight forks stage → (won : Option Won) (next : Stage)
+    → each give (joins forks (parts_in run) won) (some stage) ≡ some next → next.half ≡ stage.half
+joins-keep {run = run} {forks = forks} {stage = stage} (inl (none_tried, _)) won next is =
+    let same : some stage ≡ some next = ap (λ forks. each give (joins forks (parts_in run) won) (some stage)) (sym none_tried) ∙ is in
+    ap (λ (stage : Stage). stage.half) (sym (one-stage same))
+joins-keep {run = run} {flight = flight} {forks = forks} {stage = stage} (inr (_, ran)) won next is =
+    on forks won (ap (λ parts. each give (joins forks parts won) (some stage)) (sym ran.only_part) ∙ is)
+  where
+    planned : Planned (engine_in run) [ ran.part ]
+    planned = subst (Planned (engine_in run)) ran.only_part ran.begins.planned
+
+    ends : (winner : Option ℕ) (kept : ℕ) → give (Order.Join ran.part.slot winner kept) stage ≡ some next → next.half ≡ stage.half
+    ends winner kept given =
+        joins-half {after = engine_in run} {alone = []} ran.agrees planned ran.tries ran.idle ran.goes.slot ran.goes.from_ winner kept
+          (subst (λ slot. give (Order.Join slot winner kept) stage ≡ some next) (sym ran.goes.slot) given)
+
+    alone : (given : Option Stage) → each give [] given ≡ some next → given ≡ some next
+    alone none is = is
+    alone (some _) is = is
+
+    on : (forks : List Fork) (won : Option Won) → each give (joins forks [ ran.part ] won) (some stage) ≡ some next → next.half ≡ stage.half
+    on [] _ same = ap (λ (stage : Stage). stage.half) (sym (one-stage same))
+    on (_ ∷ _) None given = ends None 0 (alone (give (Order.Join ran.part.slot None 0) stage) given)
+    on (_ ∷ _) (Some won) given =
+        ends (Some won.slot) won.kept (alone (give (Order.Join ran.part.slot (Some won.slot) won.kept) stage) given)
+
 -- Nobody gets a slot in a turn.
 pub lands-lined : {old new : Books} {run : Running} {inner : Loop} {given : List (List (Option ℕ))} {forks : List Fork}
     {forked : List (List (Option ℕ))} → (orders : List Order) × (new.orders ≡ old.orders ++ orders)
@@ -379,6 +410,11 @@ end-invariant_of-result-2 it =
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
       memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;
+      halves = subst (λ held. Then_half it.args.stage (waiting held new.orders) (half_in new.pasts stepper)) (sym none_held)
+          (then-lands none_wait (joins-keep {pasts = it.args.books.pasts} {flight = it.args.flight} ran)
+            (subst (λ forks. Lands_half it.args.books.orders new.orders forks (parts_in it.args.run) (half_beside it.args.books.pasts it.args.run)
+                (half_in new.pasts stepper)) it.as_slice.ensures.value (it.land-stepper.ensures.halves stepper it.in-Some.is))
+            (at-rest none_held none_wait it.requires.halves));
       taken = (none-held none_held, tt); masked = _;
       sized = sized-still {stage = it.args.stage} it.land-stepper.ensures.same it.requires.sized;
       lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)

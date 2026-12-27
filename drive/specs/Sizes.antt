@@ -16,10 +16,11 @@ from Rattle.stage.types use Stage
 from Rattle.step.types use Kind, Running
 from Rattle.weave.specs use part_from
 from Rattle.weave.types use Begun
-from RattleGenerated.Prelude use Option, Some, cond
+from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb
 from native.List use get_elem?, get_or, length
 from std.List use List
+from std.Logic use ◌≢◌
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
 -- A turn asks for no more of a prompt than a whole chunk, and a pass may have that many rows.
@@ -74,11 +75,23 @@ Chunk_fits pasts begun engine =
     → (rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ pasts.rules.chunk) × (640 ≤ length part.tokens)
       × Reads engine part
 
--- What ends a chunk runs nothing else.
+-- What ends a chunk is as long as a chunk that may stop, and it is a piece of a prompt.
 abbrev pub Ends_read : Running → Type 0
 Ends_read run =
     (chunk : Chunk) (from_ : ℕ) → run.kind ≡ Kind.End chunk from_
-    → (at : ℕ) (part : Part) → get_elem? run.step.pass.parts at ≡ Some part → Reads run.step.pass.engine part
+    → (at : ℕ) (part : Part) → get_elem? run.step.pass.parts at ≡ Some part
+    → (640 ≤ length part.tokens) × Reads run.step.pass.engine part
+
+-- The chunk that is under way has no part in a turn that doesn't end it.
+abbrev pub Waits_out : Option Begun → List Part → Type 0
+Waits_out begun parts =
+    (one : Begun) → begun ≡ Some one → (at : ℕ) (other : Part) → get_elem? parts at ≡ Some other → one.slot ≢ other.slot
+
+-- And that chunk is all that runs then: none is under way any more.
+abbrev pub Ends_alone : Running → Type 0
+Ends_alone run =
+    (chunk : Chunk) (from_ : ℕ) → run.kind ≡ Kind.End chunk from_
+    → (run.step.begun ≡ None) × ((at : ℕ) (one : Part) → get_elem? run.step.pass.parts at ≡ Some one → get_elem? run.step.pass.parts 0 ≡ Some one)
 
 -- No part has more rows than this: a whole chunk, or what some short ones may have together.
 abbrev pub widest : Rules → ℕ

@@ -88,7 +88,8 @@ fly-pass-requires-clause-well it _ asked asks =
       ] in
     let reads_all : eqb forward.now.kind 2 ≡ true → from_ ≡ 0 = λ writes. elim it.match-kind.branch [
         | inl way ↦ absurd (no-end {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place writes
-            (ran.begins.right.ends way.in-End.field-0 way.in-End.field-1 (sym it.kind.ensures.value ∙ way.in-End.is)))
+            (λ at part found. (ran.begins.right.ends way.in-End.field-0 way.in-End.field-1 (sym it.kind.ensures.value ∙ way.in-End.is) at part
+              found).1))
         | inr way ↦ way.from-is
       ] in
     takes-as books.lines books.others.copies (record { kind = forward.now.kind; from = from_; to = 40 }) stage

@@ -1,0 +1,480 @@
+-- Where a chunk that has stopped is from one order to the next, for all that the driver does. Start at `halves-told`.
+
+from RattleGenerated.Prelude use Some, ThisTarget, cond
+mod Halfway ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.begin.specs.Lemmas.Lists use not-none, same-some
+from Rattle.begin.specs.Lemmas.Runs use nothing-more
+from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-out, settled-tells
+from Rattle.begin.specs.Mover use May, World
+from Rattle.begin.specs.Settled use Plain, Settled
+from Rattle.begin.specs.Told use All_neutral, Neutral, Told
+from Rattle.begin.types use Past, Pasts
+from Rattle.drive.crate.proofs.Chunk use end-part, stops-asked
+from Rattle.drive.crate.proofs.Halves use
+    after-none, all-half, each-both, gives-half, nothing-waits, one-stage, then-given, then-more, then-now
+from Rattle.drive.specs.Halves use
+    Halves_so, Lands_half, No_branch, No_branches, Then_half, gone_by, half_after, half_before, half_beside, half_by, half_first, half_in, layer_by, stopped_at
+from Rattle.drive.specs.Matches use Matches
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sizes use Ends_alone, Ends_read
+from Rattle.drive.specs.Split use joins
+from Rattle.drive.specs.Steps use Steps, awaited_by, engine_in, parts_in
+from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.order.types use Order as Rule
+from Rattle.orders.specs use No_memory
+from Rattle.orders.types use Order
+from Rattle.serve.specs.Forks use Forked
+from Rattle.serve.types use Engine, Fork, Part, Want, Won
+from Rattle.stage.specs use each, give
+from Rattle.stage.types use Half, Stage
+from Rattle.step.specs use Does, Legal_piece, asked, asked_from, asked_more, choice, if_begun, kind_for, makers_of
+from Rattle.step.types use Asked, Choice, Kind, Next, Piece, Running, Stepper, Times
+from Rattle.turn.types use Waits
+from Rattle.weave.specs use Goes_on_or_ends, begun_part, is_begun, part_from
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option as Maybe, ⊤
+from native.Bool use ltb
+from native.List use get_elem?
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What only the answer changes
+
+-- Any order but a pass.
+abbrev pub Quiet : Sent → Type 0
+Quiet Sent.Run = ⊥
+Quiet _ = ⊤
+
+gone-quiet : (sent : Sent) → Quiet sent → (at : ℕ) → gone_by sent at ≡ at
+gone-quiet Sent.Run never _ = absurd never
+gone-quiet Sent.Nothing _ _ = refl
+gone-quiet Sent.Plain _ _ = refl
+gone-quiet Sent.Map _ _ = refl
+gone-quiet Sent.First _ _ = refl
+gone-quiet Sent.Drafts _ _ = refl
+gone-quiet Sent.Follow _ _ = refl
+gone-quiet Sent.Experts _ _ = refl
+gone-quiet (Sent.Look _) _ _ = refl
+
+layer-quiet : (sent : Sent) → Quiet sent → (from_ to : ℕ) → layer_by sent from_ to ≡ from_
+layer-quiet Sent.Run never _ _ = absurd never
+layer-quiet Sent.Nothing _ _ _ = refl
+layer-quiet Sent.Plain _ _ _ = refl
+layer-quiet Sent.Map _ _ _ = refl
+layer-quiet Sent.First _ _ _ = refl
+layer-quiet Sent.Drafts _ _ _ = refl
+layer-quiet Sent.Follow _ _ _ = refl
+layer-quiet Sent.Experts _ _ _ = refl
+layer-quiet (Sent.Look _) _ _ _ = refl
+
+-- No other order has its answer read as a pass.
+pub awaited-quiet : (order : Order) → Quiet (awaited_by order)
+awaited-quiet (Order.Load _ _ _ _ _ _) = tt
+awaited-quiet (Order.Map _) = tt
+awaited-quiet (Order.Unmap _) = tt
+awaited-quiet Order.Warm = tt
+awaited-quiet (Order.Run _ _ _) = tt
+awaited-quiet (Order.RunScored _ _ _) = tt
+awaited-quiet (Order.Draft _ _) = tt
+awaited-quiet (Order.Shorten _) = tt
+awaited-quiet (Order.Fork _ _ _) = tt
+awaited-quiet (Order.Join _ _ _) = tt
+awaited-quiet (Order.Keep _ _ _) = tt
+awaited-quiet (Order.Restore _ _ _) = tt
+awaited-quiet (Order.Forget _) = tt
+awaited-quiet (Order.Reset _) = tt
+awaited-quiet (Order.Replay _ _ _) = tt
+awaited-quiet (Order.Choose _) = tt
+awaited-quiet (Order.Ahead _ _ _) = tt
+awaited-quiet Order.Stop = tt
+awaited-quiet Order.Experts = tt
+awaited-quiet (Order.Follow _ _ _) = tt
+awaited-quiet (Order.Look _ _ _ _) = tt
+awaited-quiet (Order.Place _ _ _) = tt
+awaited-quiet (Order.Discard _) = tt
+awaited-quiet (Order.Mask _ _) = tt
+awaited-quiet (Order.Row _) = tt
+
+pub halves-quiet : (doing : Doing) {sent sent' : Sent} {stage : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
+    → Quiet sent → Quiet sent' → Halves_so doing sent stage held orders pasts → Halves_so doing sent' stage held orders pasts
+halves-quiet (Doing.Rests _) _ _ so = so
+halves-quiet (Doing.Tries _ _ _) _ _ so = so
+halves-quiet (Doing.Asks _ _ _ _ _) _ _ so = so
+halves-quiet (Doing.Layers stepper piece) {sent} {sent'} {stage} {held} {orders} {pasts} one other so =
+    subst (λ layer. Then_half stage (waiting held orders)
+          (stopped_at pasts stepper.inner.engine (part_from stepper.inner.begun stepper.inner.engine) layer))
+      (layer-quiet sent one piece.from stepper.layer ∙ sym (layer-quiet sent' other piece.from stepper.layer)) so
+halves-quiet (Doing.Turn run flight _) {sent} {sent'} {stage} {held} {orders} {pasts} one other so =
+    subst (λ at. Then_half stage (waiting held orders) (half_before pasts run at))
+      (gone-quiet sent one flight.at ∙ sym (gone-quiet sent' other flight.at)) so
+
+-- An order goes out, and nobody has answered yet.
+pub halves-told : (doing : Doing) (order : Order) {stage next : Stage} {orders : List Order} {pasts : Pasts}
+    → Halves_so doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
+    → Halves_so doing (awaited_by order) next none orders pasts
+halves-told doing order {stage} {next} {orders} {pasts} so given =
+    halves-quiet doing {sent = Sent.Nothing} {sent' = awaited_by order} {stage = next} {held = none} {orders = orders} {pasts = pasts}
+      tt (awaited-quiet order) (on doing so)
+  where
+    on : (doing : Doing) → Halves_so doing Sent.Nothing stage (some order) orders pasts → Halves_so doing Sent.Nothing next none orders pasts
+    on (Doing.Rests stepper) = then-given order {orders = orders} {half = half_in pasts stepper} given
+    on (Doing.Layers stepper piece) = then-given order {orders = orders}
+      {half = stopped_at pasts stepper.inner.engine (part_from stepper.inner.begun stepper.inner.engine) piece.from} given
+    on (Doing.Turn run flight _) = then-given order {orders = orders} {half = half_before pasts run flight.at} given
+    on (Doing.Tries run _ _) = then-given order {orders = orders} {half = half_beside pasts run} given
+    on (Doing.Asks run _ _ _ _) = then-given order {orders = orders} {half = half_beside pasts run} given
+
+-- ## The driver's own facts
+
+pub halves-at : (drive : Drive) {doing : Doing} {sent : Sent} {held : Option Order} → drive.doing ≡ doing → drive.sent ≡ sent
+    → drive.held ≡ held → Halves_so drive.doing drive.sent drive.stage drive.held drive.books.orders drive.books.pasts
+    → Halves_so doing sent drive.stage held drive.books.orders drive.books.pasts
+halves-at drive {doing} {sent} {held} does out holds so =
+    subst (λ doing. Halves_so doing sent drive.stage held drive.books.orders drive.books.pasts) does
+      (subst (λ sent. Halves_so drive.doing sent drive.stage held drive.books.orders drive.books.pasts) out
+        (subst (λ held. Halves_so drive.doing drive.sent drive.stage held drive.books.orders drive.books.pasts) holds so))
+
+-- The same orders wait, and `begin` has the same records.
+pub halves-as : (doing : Doing) {sent : Sent} {stage : Stage} {held : Option Order} {orders orders' : List Order} {pasts pasts' : Pasts}
+    → orders' ≡ orders → pasts' ≡ pasts → Halves_so doing sent stage held orders pasts → Halves_so doing sent stage held orders' pasts'
+halves-as doing {sent} {stage} {held} {orders} {orders'} {pasts} one other so =
+    subst (λ pasts. Halves_so doing sent stage held orders' pasts) (sym other)
+      (subst (λ orders. Halves_so doing sent stage held orders pasts) (sym one) so)
+
+-- The records differ in what they say of other things than the slots.
+stopped-slots : {pasts pasts' : Pasts} {engine : Engine} (part : Maybe Part) (layer : ℕ) → pasts'.slots ≡ pasts.slots
+    → stopped_at pasts' engine part layer ≡ stopped_at pasts engine part layer
+stopped-slots None _ _ = refl
+stopped-slots (Some _) zero _ = refl
+stopped-slots {pasts} {pasts'} {engine} (Some part) (suc layer) same =
+    ap (λ (slots : List Past). stopped_at (record pasts { slots = slots }) engine (Some part) (suc layer)) same
+
+first-slots : {pasts pasts' : Pasts} (run : Running) (kind : Kind) → pasts'.slots ≡ pasts.slots
+    → half_first pasts' run kind ≡ half_first pasts run kind
+first-slots {pasts} {pasts'} run (Kind.End _ from_) same = stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (get_elem? (parts_in run) 0) from_ same
+first-slots {pasts} {pasts'} run Kind.Others same = stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (part_from run.step.begun (engine_in run)) run.layer same
+first-slots {pasts} {pasts'} run Kind.All same = stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (part_from run.step.begun (engine_in run)) run.layer same
+
+pub halves-slots : (doing : Doing) {sent : Sent} {stage : Stage} {held : Option Order} {orders : List Order} {pasts pasts' : Pasts}
+    → pasts'.slots ≡ pasts.slots → Halves_so doing sent stage held orders pasts → Halves_so doing sent stage held orders pasts'
+halves-slots (Doing.Rests stepper) {stage = stage} {held = held} {orders = orders} {pasts = pasts} {pasts' = pasts'} same so =
+    subst (Then_half stage (waiting held orders)) (sym (stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = stepper.inner.engine} (begun_part stepper.inner) stepper.layer same)) so
+halves-slots (Doing.Layers stepper piece) {sent} {stage} {held} {orders} {pasts} {pasts'} same so =
+    subst (Then_half stage (waiting held orders))
+      (sym (stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = stepper.inner.engine} (begun_part stepper.inner) (layer_by sent piece.from stepper.layer) same)) so
+halves-slots (Doing.Turn run flight _) {sent} {stage} {held} {orders} {pasts} {pasts'} same so =
+    subst (Then_half stage (waiting held orders)) (sym (on (gone_by sent flight.at))) so
+  where
+    on : (at : ℕ) → half_before pasts' run at ≡ half_before pasts run at
+    on zero = first-slots {pasts = pasts} {pasts' = pasts'} run run.kind same
+    on (suc _) = stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (part_from run.step.begun (engine_in run)) run.layer same
+halves-slots (Doing.Tries run _ _) {stage = stage} {held = held} {orders = orders} {pasts = pasts} {pasts' = pasts'} same so =
+    subst (Then_half stage (waiting held orders)) (sym (stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (part_from run.step.begun (engine_in run)) run.layer same)) so
+halves-slots (Doing.Asks run _ _ _ _) {stage = stage} {held = held} {orders = orders} {pasts = pasts} {pasts' = pasts'} same so =
+    subst (Then_half stage (waiting held orders)) (sym (stopped-slots {pasts = pasts} {pasts' = pasts'} {engine = engine_in run} (part_from run.step.begun (engine_in run)) run.layer same)) so
+
+-- ## Memory that some rank doesn't have
+
+-- What `begin` says never has to do with branches.
+may-plain : (order : Order) {world : World} → May order world → No_branch order
+may-plain (Order.Load _ _ _ _ _ _) _ = tt
+may-plain (Order.Map _) _ = tt
+may-plain (Order.Unmap _) _ = tt
+may-plain Order.Warm _ = tt
+may-plain (Order.Run _ _ _) _ = tt
+may-plain (Order.RunScored _ _ _) _ = tt
+may-plain (Order.Draft _ _) _ = tt
+may-plain (Order.Shorten _) _ = tt
+may-plain (Order.Fork _ _ _) never = absurd never
+may-plain (Order.Join _ _ _) never = absurd never
+may-plain (Order.Keep _ _ _) _ = tt
+may-plain (Order.Restore _ _ _) _ = tt
+may-plain (Order.Forget _) _ = tt
+may-plain (Order.Reset _) _ = tt
+may-plain (Order.Replay _ _ _) _ = tt
+may-plain (Order.Choose _) _ = tt
+may-plain (Order.Ahead _ _ _) _ = tt
+may-plain Order.Stop _ = tt
+may-plain Order.Experts _ = tt
+may-plain (Order.Follow _ _ _) _ = tt
+may-plain (Order.Look _ _ _ _) _ = tt
+may-plain (Order.Place _ _ _) _ = tt
+may-plain (Order.Discard _) _ = tt
+may-plain (Order.Mask _ _) _ = tt
+may-plain (Order.Row _) _ = tt
+
+neutral-plain : (order : Order) → Neutral order → No_branch order
+neutral-plain (Order.Load _ _ _ _ _ _) _ = tt
+neutral-plain (Order.Map _) _ = tt
+neutral-plain (Order.Unmap _) _ = tt
+neutral-plain Order.Warm _ = tt
+neutral-plain (Order.Run _ _ _) _ = tt
+neutral-plain (Order.RunScored _ _ _) _ = tt
+neutral-plain (Order.Draft _ _) _ = tt
+neutral-plain (Order.Shorten _) _ = tt
+neutral-plain (Order.Fork _ _ _) never = absurd never
+neutral-plain (Order.Join _ _ _) never = absurd never
+neutral-plain (Order.Keep _ _ _) _ = tt
+neutral-plain (Order.Restore _ _ _) _ = tt
+neutral-plain (Order.Forget _) _ = tt
+neutral-plain (Order.Reset _) _ = tt
+neutral-plain (Order.Replay _ _ _) _ = tt
+neutral-plain (Order.Choose _) _ = tt
+neutral-plain (Order.Ahead _ _ _) _ = tt
+neutral-plain Order.Stop _ = tt
+neutral-plain Order.Experts _ = tt
+neutral-plain (Order.Follow _ _ _) _ = tt
+neutral-plain (Order.Look _ _ _ _) _ = tt
+neutral-plain (Order.Place _ _ _) _ = tt
+neutral-plain (Order.Discard _) _ = tt
+neutral-plain (Order.Mask _ _) _ = tt
+neutral-plain (Order.Row _) _ = tt
+
+told-plain : {orders : List Order} {before after : World} → Told orders before after → No_branches orders
+told-plain Told.nothing_more = tt
+told-plain (Told.neutral order same later) = (neutral-plain order same, told-plain later)
+told-plain (Told.obeyed order may later) = (may-plain order may, told-plain later)
+told-plain (Told.masked _ _ _ _ _ later) = (tt, (tt, told-plain later))
+told-plain (Told.shortened _ _ later) = (tt, told-plain later)
+told-plain (Told.gets _ _ _ told) = told-plain told
+
+-- `stage` takes all that waits.
+all-out : {Good : World → Type 0} (orders : List Order) {stage : Stage} → Settled Good stage orders → No_memory orders
+    → (last : Stage) × (each give orders (some stage) ≡ some last)
+all-out [] {stage} _ _ = (stage, refl)
+all-out {Good} (order ∷ rest) {stage} settled (plain, others) =
+    let (next, given) = settled-out {Good = Good} order rest settled plain in
+    let (last, ends) = all-out {Good = Good} rest {stage = next} (settled-tells {Good = Good} order rest settled given) others in
+    (last, ap (each give rest) given ∙ ends)
+
+unmaps : {Good : World → Type 0} {stage next : Stage} {orders : List Order} {half : Option Half} (slabs : List ℕ)
+    → Plain Good stage orders → No_memory orders → give (Order.Unmap slabs) stage ≡ some next
+    → Then_half stage orders half → Then_half next orders half
+unmaps {Good} {stage} {next} {orders} slabs plain no_memory given has last is =
+    let (_, _, _, told, _) = plain in
+    let calm = told-plain told in
+    let (one, ends) = all-out {Good = Good} orders (settled-from {Good = Good} plain) no_memory in
+    all-half orders next calm is ∙ ap (half_after orders) (gives-half (Order.Unmap slabs) stage tt given)
+      ∙ sym (all-half orders stage calm ends) ∙ has one ends
+
+pub halves-refused : (doing : Doing) {stage next : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts} (slabs : List ℕ)
+    → Steps doing Sent.Map stage held orders pasts → No_memory (waiting held orders) → give (Order.Unmap slabs) stage ≡ some next
+    → Halves_so doing Sent.Map stage held orders pasts → Halves_so doing Sent.Nothing next held orders pasts
+halves-refused (Doing.Rests stepper) {pasts = pasts} slabs plain no_memory given so =
+    unmaps {Good = Matches pasts stepper.inner} slabs plain no_memory given so
+halves-refused (Doing.Layers stepper _) {stage} {held = held} {pasts = pasts} slabs (empty, plain) no_memory given so =
+    unmaps {Good = Matches pasts stepper.inner} slabs
+      (subst (λ orders. Plain (Matches pasts stepper.inner) stage (waiting held orders)) (sym empty) plain) no_memory given so
+halves-refused (Doing.Turn _ _ _) _ (_, never) _ _ _ = absurd never
+halves-refused (Doing.Tries _ _ _) _ (_, never) _ _ _ = absurd never
+halves-refused (Doing.Asks _ _ _ _ _) _ (_, never) _ _ _ = absurd never
+
+-- ## The end of a turn
+
+-- Nothing waited, and what ends the branches leaves the chunk alone. Then the later orders do as they say.
+pub then-lands : {stage : Stage} {old new : List Order} {forks : List Fork} {parts : List Part} {half half' : Option Half} → old ≡ []
+    → ((won : Maybe Won) (next : Stage) → each give (joins forks parts won) (some stage) ≡ some next → next.half ≡ stage.half)
+    → Lands_half old new forks parts half half' → Then_half stage [] half → Then_half stage new half'
+then-lands {stage} {old} {new} {forks} {parts} {half} {half'} empty keeps (won, later, are, plain, leaves) has last is =
+    let all : new ≡ joins forks parts won ++ later = are ∙ ap (λ old. old ++ (joins forks parts won ++ later)) empty in
+    on (each give (joins forks parts won) (some stage)) refl
+      (sym (each-both (joins forks parts won) later (some stage)) ∙ ap (λ orders. each give orders (some stage)) (sym all) ∙ is)
+  where
+    on : (given : Option Stage) → each give (joins forks parts won) (some stage) ≡ given → each give later given ≡ some last
+        → last.half ≡ half'
+    on none _ never = absurd (grind only (sym (nothing-more give later) ∙ never))
+    on (some middle) given more =
+        all-half later middle plain more ∙ ap (half_after later) (keeps won middle given ∙ nothing-waits {stage = stage} has) ∙ leaves
+
+pub at-rest : {stage : Stage} {held : Option Order} {orders : List Order} {half : Option Half} → held ≡ none → orders ≡ []
+    → Then_half stage (waiting held orders) half → Then_half stage [] half
+at-rest {stage} {held} {orders} {half} none_held empty =
+    subst (λ orders. Then_half stage orders half) (ap (λ held. waiting held orders) none_held ∙ empty)
+
+-- The question for the experts changes nothing.
+pub asks-then : {stage : Stage} {held : Option Order} {orders new : List Order} {half half' : Option Half}
+    → (held ≡ none) ⊎ (held ≡ some Order.Experts) → orders ≡ [] → (Then_half stage [] half → Then_half stage new half')
+    → Then_half stage (waiting held orders) half → Then_half stage (waiting held new) half'
+asks-then {stage} {held} {orders} {new} {half} {half'} (inl none_held) empty then has =
+    subst (λ held. Then_half stage (waiting held new) half') (sym none_held) (then (at-rest none_held empty has))
+asks-then {stage} {held} {orders} {new} {half} {half'} (inr asks) empty then has =
+    subst (λ held. Then_half stage (waiting held new) half') (sym asks)
+      (on (ltb 0 stage.routed) refl (subst (λ orders. Then_half stage orders half) (ap (λ held. waiting held orders) asks ∙ ap (Order.Experts ∷◌) empty) has))
+  where
+    on : (test : Bool) → ltb 0 stage.routed ≡ test → Then_half stage [ Order.Experts ] half → Then_half stage (Order.Experts ∷ new) half'
+    on true may first last is =
+        let same : give Order.Experts stage ≡ some stage = ap (λ test. cond test (some stage) none) may in
+        then (then-given Order.Experts {orders = []} {half = half} same first) last (ap (each give new) (sym same) ∙ is)
+    on false never _ last is =
+        let gone : give Order.Experts stage ≡ none = ap (λ test. cond test (some stage) none) never in
+        absurd (grind only (sym (nothing-more give new) ∙ ap (each give new) (sym gone) ∙ is))
+
+-- After a pass the flight is at the next one.
+pub halves-heard : {stage : Stage} {orders : List Order} {pasts : Pasts} (run : Running) (at : ℕ)
+    → Then_half stage orders (half_before pasts run (suc at)) → Then_half stage orders (half_before pasts run (at + 1))
+halves-heard {stage} {orders} {pasts} run at so =
+    let next : suc at ≡ at + 1 = omega in
+    subst (λ at. Then_half stage orders (half_before pasts run at)) next so
+
+-- An order that goes before all others and leaves `stage` as it is.
+pub then-before : (order : Order) {stage : Stage} {orders : List Order} {half : Option Half}
+    → ((next : Stage) → give order stage ≡ some next → next ≡ stage) → Then_half stage orders half → Then_half stage (order ∷ orders) half
+then-before order {stage} {orders} {half} same has last is = on (give order stage) refl is
+  where
+    on : (given : Option Stage) → give order stage ≡ given → each give orders given ≡ some last → last.half ≡ half
+    on none _ never = absurd (grind only (sym (nothing-more give orders) ∙ never))
+    on (some next) given more = has last (ap (λ stage. each give orders (some stage)) (sym (same next given)) ∙ more)
+
+-- An order that goes alone and leaves the chunk as it is.
+pub then-alone : (order : Order) {stage : Stage} {orders : List Order} {half : Option Half} → orders ≡ []
+    → ((next : Stage) → give order stage ≡ some next → next.half ≡ stage.half) → Then_half stage orders half
+    → Then_half stage (order ∷ orders) half
+then-alone order {stage} {orders} {half} empty same has =
+    subst (λ orders. Then_half stage (order ∷ orders) half) (sym empty)
+      (λ last is. on (give order stage) refl is ∙ nothing-waits {stage = stage} (subst (λ orders. Then_half stage orders half) empty has))
+  where
+    on : (given : Option Stage) → give order stage ≡ given → {last : Stage} → each give [] given ≡ some last → last.half ≡ stage.half
+    on none _ never = absurd (grind only never)
+    on (some next) given more = ap (λ (stage : Stage). stage.half) (sym (one-stage more)) ∙ same next given
+
+-- One of these isn't about branches, and leaves a chunk where it is.
+pub keeps-half : (order other : Order) {stage : Stage} → order ≡ other → No_branch other → ((half : Option Half) → half_by other half ≡ half)
+    → (next : Stage) → give order stage ≡ some next → next.half ≡ stage.half
+keeps-half _ other {stage} is plain keeps next given =
+    gives-half other stage plain (ap (λ order. give order stage) (sym is) ∙ given) ∙ keeps stage.half
+
+-- A turn with branches has a row of one token, so it isn't the end of a chunk: one that has stopped waits beside it.
+pub fork-beside : {pasts : Pasts} {run : Running} {forks : List Fork} → Forked (engine_in run) (parts_in run) forks → Ends_read run
+    → half_first pasts run run.kind ≡ half_beside pasts run
+fork-beside {pasts} {run} forked ends = on run.kind refl
+  where
+    on : (kind : Kind) → run.kind ≡ kind → half_first pasts run kind ≡ half_beside pasts run
+    on Kind.Others _ = refl
+    on Kind.All _ = refl
+    on (Kind.End chunk from_) is =
+        let (many, _) = ends chunk from_ is 0 forked.part (ap (λ parts. get_elem? parts 0) forked.alone) in
+        absurd (omega only (many, forked.one_token))
+
+-- What the driver says to begin with has nothing to do with a chunk, and there is none.
+neutrals-plain : (orders : List Order) → All_neutral orders → No_branches orders
+neutrals-plain [] _ = tt
+neutrals-plain (order ∷ rest) (one, others) = (neutral-plain order one, neutrals-plain rest others)
+
+pub then-starts : {stage : Stage} {old new : List Order} (orders : List Order) {half : Option Half} → stage.half ≡ none → old ≡ []
+    → new ≡ old ++ orders → All_neutral orders → half ≡ none → Then_half stage new half
+then-starts {stage} {old} {new} orders {half} bare empty is neutral none_half =
+    then-more {stage = stage} {old = []} {new = new} {half = none} {half' = half} (orders, is ∙ ap (◌++ orders) empty, neutrals-plain orders neutral, after-none orders ∙ sym none_half)
+      (then-now {stage = stage} bare)
+
+-- ## The next turn, or a piece of the chunk
+
+stopped-as : {pasts : Pasts} {one other : Engine} {begun begun' : Maybe Begun} {layer layer' : ℕ} → one ≡ other → begun ≡ begun'
+    → layer ≡ layer' → stopped_at pasts one (part_from begun one) layer ≡ stopped_at pasts other (part_from begun' other) layer'
+stopped-as {pasts} {one} {other} {begun} {begun'} {layer} {layer'} same same_too as_far =
+    ap (λ engine. stopped_at pasts engine (part_from begun engine) layer) same
+      ∙ ap (λ begun. stopped_at pasts other (part_from begun other) layer) same_too
+      ∙ ap (stopped_at pasts other (part_from begun' other)) as_far
+
+pub not-begun : {pasts : Pasts} {engine : Engine} {begun : Maybe Begun} (layer : ℕ) → begun ≡ None
+    → stopped_at pasts engine (part_from begun engine) layer ≡ none
+not-begun {pasts} {engine} layer is = ap (λ begun. stopped_at pasts engine (part_from begun engine) layer) is
+
+at-first : {pasts : Pasts} {engine : Engine} (part : Maybe Part) {layer : ℕ} → layer ≡ 0 → stopped_at pasts engine part layer ≡ none
+at-first {pasts} {engine} part is = ap (stopped_at pasts engine part) is ∙ on part
+  where
+    on : (part : Maybe Part) → stopped_at pasts engine part 0 ≡ none
+    on None = refl
+    on (Some _) = refl
+
+first-there : (parts : List Part) (at : ℕ) {part : Part} → get_elem? parts at ≡ Some part → (one : Part) × (get_elem? parts 0 ≡ Some one)
+first-there [] _ never = absurd (grind only never)
+first-there (one ∷ _) _ _ = (one, refl)
+
+mod _ {self : Stepper} {wants : List Want} {order : Rule} {after : Waits} {drafts : List (List ℕ)} {times : Times} (pasts : Pasts) where
+  -- The chunk waits beside the turn, or it goes on to its end in it, from where it stopped.
+  pub turn-from : {run : Running} (choice : Choice)
+      → Does self (asked self wants order times) wants after drafts times choice (Next.Pass run)
+      → Goes_on_or_ends self.inner.begun run.step → (half_first pasts run run.kind ≡ half_in pasts self) × Ends_alone run
+  turn-from {run} Choice.Others (this, made, is, same, others) _ =
+      let run_is : run ≡ made = grind only is in
+      let kind_is : run.kind ≡ Kind.Others = ap (λ (run : Running). run.kind) run_is ∙ others.kind in
+      let begun_is : run.step.begun ≡ self.inner.begun =
+        ap (λ (run : Running). run.step.begun) run_is ∙ others.passes.begun ∙ ap (λ (inner : Loop). inner.begun) same.inner in
+      let engine_is : run.step.pass.engine ≡ self.inner.engine =
+        ap (λ (run : Running). run.step.pass.engine) run_is ∙ others.passes.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+      let layer_is : run.layer ≡ self.layer = ap (λ (run : Running). run.layer) run_is ∙ others.layer ∙ same.layer in
+      (ap (half_first pasts run) kind_is ∙ stopped-as {pasts = pasts} engine_is begun_is layer_is,
+        λ chunk from_ kind. absurd (grind only (kind_is, kind)))
+  turn-from (Choice.Stop _ _) (_, _, never, _, _) _ = absurd (grind only never)
+  turn-from {run} Choice.Go (this, made, is, same, all) ends = on self.inner.begun refl
+    where
+      run_is : run ≡ made
+      run_is = grind only is
+
+      none_left : run.step.begun ≡ None
+      none_left = ap (λ (run : Running). run.step.begun) run_is ∙ all.passes.begun
+
+      its : this.inner.begun ≡ self.inner.begun
+      its = ap (λ (inner : Loop). inner.begun) same.inner
+
+      on : (begun : Maybe Begun) → self.inner.begun ≡ begun → (half_first pasts run run.kind ≡ half_in pasts self) × Ends_alone run
+      on None none_begun =
+          let kind_is : run.kind ≡ Kind.All = ap (λ (run : Running). run.kind) run_is ∙ all.kind
+                ∙ ap (λ begun. kind_for begun (asked self wants order times)) (its ∙ none_begun) in
+          (ap (half_first pasts run) kind_is ∙ not-begun {pasts = pasts} run.layer none_left ∙ sym (not-begun {pasts = pasts} self.layer none_begun),
+            λ chunk from_ kind. absurd (grind only (kind_is, kind)))
+      on (Some own) is_begun_ =
+          let asks : asked self wants order times ≡ Some (asked_more self order times own) =
+            ap (asked_from self wants order times) is_begun_ in
+          let kind_is : run.kind ≡ Kind.End (asked_more self order times own).chunk self.layer =
+            ap (λ (run : Running). run.kind) run_is ∙ all.kind ∙ ap (λ begun. kind_for begun (asked self wants order times)) (its ∙ is_begun_)
+              ∙ ap (kind_for (Some own)) asks in
+          let there : this.inner.begun ≢ None = λ never. absurd (not-none (sym (sym never ∙ its ∙ is_begun_))) in
+          let each_one : (at : ℕ) (one : Part) → get_elem? (parts_in run) at ≡ Some one → begun_part self.inner ≡ Some one = λ at one found.
+            ap begun_part (sym same.inner) ∙ end-part all there at one (ap (λ (run : Running). get_elem? run.step.pass.parts at) (sym run_is) ∙ found) in
+          let first : get_elem? (parts_in run) 0 ≡ begun_part self.inner = elim (ends own.slot (ap (is_begun own.slot) is_begun_ ∙ grind)) [
+              | inl still ↦ absurd (grind only (still, ap (is_begun own.slot) none_left))
+              | inr (at, part, found, _) ↦
+                  let (one, zeroth) = first-there (parts_in run) at found in
+                  zeroth ∙ sym (each_one 0 one zeroth)
+            ] in
+          let engine_is : engine_in run ≡ self.inner.engine =
+            ap engine_in run_is ∙ all.passes.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner in
+          (ap (half_first pasts run) kind_is ∙ ap (λ part. stopped_at pasts (engine_in run) part self.layer) first
+              ∙ ap (λ engine. stopped_at pasts engine (begun_part self.inner) self.layer) engine_is,
+            λ _ _ _. (none_left, λ at one found. first ∙ each_one at one found))
+
+  -- A chunk begins, or it goes on from where it stopped.
+  pub piece-from : {then : Stepper} {piece : Piece} (what : Choice) → choice self (asked self wants order times) times ≡ what
+      → Does self (asked self wants order times) wants after drafts times what (Next.Layers then piece)
+      → Legal_piece self (Next.Layers then piece)
+      → stopped_at pasts then.inner.engine (begun_part then.inner) piece.from ≡ half_in pasts self
+  piece-from Choice.Others _ (_, _, never, _, _) _ = absurd (grind only never)
+  piece-from Choice.Go _ (_, _, never, _, _) _ = absurd (grind only never)
+  piece-from {then} {piece} (Choice.Stop one to) stops (this, made, is, same, runs) (from_, _, _, _, _) = on self.inner.begun refl
+    where
+      then_is : then ≡ made
+      then_is = grind only is
+
+      asks : asked self wants order times ≡ Some one
+      asks =
+          let makers = makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count in
+          (stops-asked self.pacer makers times (asked self wants order times) (self.owed && ltb 0 makers) stops).0
+
+      on : (begun : Maybe Begun) → self.inner.begun ≡ begun
+          → stopped_at pasts then.inner.engine (begun_part then.inner) piece.from ≡ half_in pasts self
+      on None none_begun =
+          at-first {pasts = pasts} {engine = then.inner.engine} (begun_part then.inner)
+              (from_ ∙ ap (λ begun. if_begun begun self.layer 0) none_begun)
+            ∙ sym (not-begun {pasts = pasts} self.layer none_begun)
+      on (Some own) is_begun_ =
+          let own_is : one.own ≡ own =
+            ap (λ (one : Asked). one.own) (sym (same-some (sym (ap (asked_from self wants order times) is_begun_) ∙ asks))) in
+          stopped-as {pasts = pasts}
+            (ap (λ (then : Stepper). then.inner.engine) then_is ∙ runs.engine ∙ ap (λ (inner : Loop). inner.engine) same.inner)
+            (ap (λ (then : Stepper). then.inner.begun) then_is ∙ runs.begun ∙ ap Some own_is ∙ sym is_begun_)
+            (from_ ∙ ap (λ begun. if_begun begun self.layer 0) is_begun_)
