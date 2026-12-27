@@ -1,6 +1,7 @@
 # CRATE | KERNEL OF ds41-fast THAT READS THE NUMBER OF BLOCKS | OURS: WHAT KEEPS TOO FEW BLOCKS FROM LEAVING WORK OUT. Made by tests/ptx/rounds.py
 attention | rt_prefill_mxfp8_128x128_k64_s3_kernel | project_groups, project_queries, project_twice: round
 attention | rt_prefill_shared_w1w3_128x64_k64_s3_kernel | project_shared: round
+attention | score_kernel | score_1_early, score_2_early, score_4_early, score_6_early, score_8_early: round
 draft_body | dspark_mhc_project_sinkhorn_kernel | project_streams_narrow, project_streams_wide: round
 draft_body | dspark_moe_w1w3_fused_pdl_kernel | first_layers_16, first_layers_16_early, first_layers_8, first_layers_8_early: round
 draft_body | dspark_moe_w2_compact_pdl_kernel | all_last_layers_16_to_ring, all_last_layers_16_to_ring_1152, all_last_layers_16_to_ring_early, all_last_layers_16_to_ring_early_1152, all_last_layers_8_to_ring, all_last_layers_8_to_ring_1152, all_last_layers_8_to_ring_early, all_last_layers_8_to_ring_early_1152: round
