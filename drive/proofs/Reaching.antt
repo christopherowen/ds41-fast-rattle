@@ -8,24 +8,28 @@ from Rattle.begin.specs.Lemmas.Lists use append-more, append-nil
 from Rattle.begin.specs.Runs use prompt_in
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use job-below
-from Rattle.drive.crate.proofs.Feeding use Comes_next, Goes_well, parts-fit, parts-whole
+from Rattle.drive.crate.proofs.Feeding use Comes_next, Goes_well, parts-fit, parts-whole, shows-one
+from Rattle.drive.crate.proofs.Passing use in-turn
 from Rattle.drive.crate.proofs.Rowing use ran-row, row-begins
-from Rattle.drive.crate.proofs.Rows use all-writing, among, fine-at, fits-in, shape-is, writes-all
-from Rattle.drive.crate.proofs.Sent use for-part, not-before, places-take, slots-differ
+from Rattle.drive.crate.proofs.Rows use all-writing, among, fine-at, fits-in, only-one, shape-is, writes-all
+from Rattle.drive.crate.proofs.Seen use none-of, one-or-later
+from Rattle.drive.crate.proofs.Sent use either, for-part, not-before, places-take, slots-differ
 from Rattle.drive.specs.Few use Row_fits, Rows_fit, prompt_at
 from Rattle.drive.specs.Pictured use All_fed, One_of, Waits_right, first_row
 from Rattle.drive.specs.Pictures use are_whole, as_shown
 from Rattle.drive.specs.Sent use Flies
-from Rattle.drive.specs.Shown use In_midst, Shown_alone, rows_run, stepper_in
+from Rattle.drive.specs.Shown use Alone_with, In_midst, Shown_alone, rows_run, stepper_in
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use engine_in, parts_in
 from Rattle.drive.types use books-Books as Books, pictures-Album as Album, pictures-Owing as Owing
+from Rattle.forwards.specs use all_fine, all_plain, is_fine, is_short, is_single, nothing
+from Rattle.forwards.specs use all_parts as all_places
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
-from Rattle.lead.specs use all_rows, nobody, picked
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of
 from Rattle.serve.specs use Planned, job_of, text_of
-from Rattle.serve.types use Job, Part
-from Rattle.shown.specs use fits_parts
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.shown.specs use fits_parts, no_places
 from Rattle.shown.types use Place
 from Rattle.step.types use Running
 from Rattle.turn.specs use hold_of, is_free
@@ -124,6 +128,48 @@ mod _ {books : Books} {run : Running} {flight : Flight} {shapes : List Shape} {p
   pass-finds chunk =
       (parts-whole midst.pictured flight.parts forward.parts (λ at there. let (below, next, _) = near at there in (below, next)),
         parts-fit midst.pictured forward.kind chunk flight.parts forward.parts near)
+
+-- ## Rows with pictures are alone
+
+plain-alone : (shapes : List Shape) (which : List ℕ) → all_plain shapes which ≡ true → (at : ℕ) → has at which ≡ true
+    → ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).alone ≡ false)
+plain-alone _ [] _ _ never = absurd (grind only never)
+plain-alone shapes (one ∷ rest) all at there = on (eqb one at) refl (plain-alone shapes rest (grind only all) at)
+  where
+    on : (test : Bool) → eqb one at ≡ test
+        → (has at rest ≡ true → ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).alone ≡ false))
+        → ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).alone ≡ false)
+    on true same _ =
+        subst (λ at. ((get_or shapes at nothing).writes ≡ false) × ((get_or shapes at nothing).alone ≡ false)) {x = one} {y = at}
+          (grind only same) (grind only all, grind only all)
+    on false differs later = later (grind only (there, differs))
+
+has-place : (slot : ℕ) (places : List Place) {place : Place} → One_of place places → place.slot ≡ slot → no_places slot places ≡ false
+has-place _ [] there _ = absurd (none-of there)
+has-place slot (one ∷ rest) there same = elim (one-or-later there) [
+  | inl is ↦ let here : one.slot ≡ slot = ap (λ (one : Place). one.slot) (sym is) ∙ same in grind only here
+  | inr later ↦ let more = has-place slot rest later same in grind only more
+]
+
+pub shown-alone : {engine : Engine} {rows : List Part} {shapes : List Shape} {forwards : List Forward} {places : List Place}
+    → all_fine shapes forwards ≡ true → ((at : ℕ) → has at (all_places forwards) ≡ true → at < length rows)
+    → Alone_with places rows shapes → Shown_alone engine rows forwards places
+shown-alone {engine} {rows} {shapes} {forwards} {places} fine inside alone place forward at found there kind any =
+    let row = get_or rows at nobody in
+    let (one, among, over) = shows-one (rows_of engine row) places any in
+    let its : one.slot ≡ row.slot = grind only over in
+    let below = inside at (in-turn forwards place {forward = forward} found at there) in
+    let pictured = has-place row.slot places among its in
+    let is : is_fine shapes forward ≡ true = fine-at {𝓁} shapes forwards place {forward = forward} fine found in
+    elim (either {𝓁} (is_single shapes forward)) [
+      | inl single ↦ only-one {𝓁} shapes forward single
+      | inr more ↦ elim (either {𝓁} (is_short shapes forward)) [
+          | inl short ↦
+              let (reads, beside) = plain-alone shapes forward.parts (grind only short) at there in
+              absurd (grind only (alone at below pictured reads, beside))
+          | inr writes ↦ absurd (grind only (is, more, writes, kind))
+        ]
+    ]
 
 -- ## After it
 

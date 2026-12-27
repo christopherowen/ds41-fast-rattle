@@ -92,7 +92,7 @@ mod _ {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} {plac
 
 -- ## The mover takes the pass
 
-shows-one : (part : Rows) (places : List Place) → shows part places ≡ true → (place : Place) × One_of place places × (overlaps part place ≡ true)
+pub shows-one : (part : Rows) (places : List Place) → shows part places ≡ true → (place : Place) × One_of place places × (overlaps part place ≡ true)
 shows-one _ [] never = absurd (grind only never)
 shows-one part (one ∷ rest) shown = on (overlaps part one) refl shown (λ later. shows-one part rest later)
   where
