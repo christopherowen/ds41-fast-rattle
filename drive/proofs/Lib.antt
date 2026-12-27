@@ -7,6 +7,7 @@ pub mod Answering
 pub mod Asking
 pub mod Backed
 pub mod Beginning
+pub mod Below
 pub mod Between
 pub mod Blame
 pub mod Branching
@@ -30,6 +31,7 @@ pub mod Lined
 pub mod Lining
 pub mod Mapped
 pub mod Masking
+pub mod Midway
 pub mod More
 pub mod Named
 pub mod Narrow

@@ -808,3 +808,7 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
 from: piece.from, to: piece.to };
 =>
 from: piece.from, to: piece.to - 1 };
+----
+        let stage = if forks.len() == 0 {
+=>
+        let stage = if forks.len() <= 1 {

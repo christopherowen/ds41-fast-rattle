@@ -45,6 +45,7 @@ ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use Bool, false };
 ghost { from std.List use List, [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌≢◌ };
+ghost { from std.Option use none };
 
 use accept::{accept, Reason, Stop};
 use admit::Limits;
@@ -1070,6 +1071,7 @@ impl Books {
         requires masked {
             stage.masked ≡ limited_rows (limited_in self.forms.all engine.now span.now parts.now which.now) parts.now
         }
+        requires alone { forks.now ≡ [] → stage.forked ≡ none }
         requires well {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → asked_well stage asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true

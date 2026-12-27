@@ -29,6 +29,7 @@ ghost { from Rattle.pool.specs use count };
 ghost { from Rattle.share.specs use HaveTables };
 ghost { from native.List use get_or, length, set };
 ghost { from std.List use ◌∷◌ };
+ghost { from std.Option use none };
 
 use orders::{Asked, Branch, Cut, Drafting, Order, Sampling, LONGEST, SLOTS, VOCABULARY};
 use pool::{Copied, Slots};
@@ -224,18 +225,22 @@ impl Stage {
     pub fn run(self, asked: &[Asked], work: &Work) -> Option<Stage>
         ensures { result ≡ run asked.now work.now self }
     {
-        if !self.asked_well(asked, work) || !self.goes_with(asked, work) {
+        if !self.asked_well(asked, work) || !fork_takes(&self.forked, work)
+            || !all_below(heads_of(work), self.masked.as_slice()) || !self.goes_with(asked, work) {
             return None;
         }
         self.run_on(asked, work, false)
     }
 
-    /// The same for a pass that has the right form, if all pages are in tables of these slots. Then nobody looks at them one
-    /// by one: such a page has memory if the mover has given some to each slab that has it there.
+    /// The same for a pass that has the right form and no branches, if each mask is for one of its rows, and all pages are in
+    /// tables of these slots. Then nobody looks at them one by one: such a page has memory if the mover has given some to each
+    /// slab that has it there.
     #[total]
     pub fn run_held(self, asked: &[Asked], work: &Work, slots: &Slots) -> Option<Stage>
         requires held { HaveTables slots.now.pool.tables slots.now.pool.free work.now.parts }
         requires well { asked_well self asked.now work.now ≡ true }
+        requires alone { self.forked ≡ none }
+        requires masks { all_below (heads_of work.now) self.masked ≡ true }
         ensures { result ≡ run asked.now work.now self }
     {
         if !self.goes_with(asked, work) {
@@ -700,9 +705,8 @@ impl Stage {
     fn goes_with(&self, asked: &[Asked], work: &Work) -> bool
         ensures { result ≡ goes_with self.now asked.now work.now }
     {
-        half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
-            && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
-            && self.copies_there(work.copies.as_slice()) && all_below(heads_of(work), self.masked.as_slice())
+        half_takes(&self.half, asked, work) && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
+            && self.copies_there(work.copies.as_slice())
     }
 
     /// What doesn't depend on any slot. The mover can stop before some other layers too. Before 14 the rows of the

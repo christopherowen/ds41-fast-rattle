@@ -449,14 +449,15 @@ may-run stage asked work may =
     let same : Bool = eqb (length asked) (length work.parts) && unlike in
     let ends : Bool = leb work.to 40 && same in
     let begins : Bool = ltb work.from work.to && ends in
-    let masks : Bool = copies_there stage work.copies && all_below (heads_of work) stage.masked in
-    let on_all : Bool = prompts_go_on stage (eqb work.kind 2) asked work.parts && masks in
-    let forks : Bool = fork_takes stage.forked work && on_all in
-    let halves : Bool = half_takes stage.half asked work && forks in
-    let (asks, more) = both {a = asked_well stage asked work} {b = halves} may in
-    let (half, more) = both {a = half_takes stage.half asked work} {b = forks} more in
-    let (its_forks, more) = both {a = fork_takes stage.forked work} {b = on_all} more in
-    let (goes, _) = both {a = prompts_go_on stage (eqb work.kind 2) asked work.parts} {b = masks} more in
+    let on_all : Bool = prompts_go_on stage (eqb work.kind 2) asked work.parts && copies_there stage work.copies in
+    let halves : Bool = half_takes stage.half asked work && on_all in
+    let masks : Bool = all_below (heads_of work) stage.masked && halves in
+    let forks : Bool = fork_takes stage.forked work && masks in
+    let (asks, more) = both {a = asked_well stage asked work} {b = forks} may in
+    let (its_forks, more) = both {a = fork_takes stage.forked work} {b = masks} more in
+    let (_, more) = both {a = all_below (heads_of work) stage.masked} {b = halves} more in
+    let (half, more) = both {a = half_takes stage.half asked work} {b = on_all} more in
+    let (goes, _) = both {a = prompts_go_on stage (eqb work.kind 2) asked work.parts} {b = copies_there stage work.copies} more in
     let (_, more) = both {a = leb work.kind 2} {b = begins} asks in
     let (_, more) = both {a = ltb work.from work.to} {b = ends} more in
     let (last, more) = both {a = leb work.to 40} {b = same} more in

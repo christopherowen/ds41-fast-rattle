@@ -1,0 +1,38 @@
+-- In the middle of a turn `stage` agrees with what the mover has after the passes before. Start at `midway`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Midway {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Lemmas.Turns use runs-agree
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, texts_of
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Sent use some-well
+from Rattle.drive.specs.Steps use Ran_to, engine_in
+from Rattle.forwards.types use flight-Flight as Flight
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from native.List use take
+from std.Logic use inl, inr
+from std.Option use none
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub midway : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {stage : Stage}
+    → Ran_to pasts run flight (take count flight.forwards) stage → (world : World) × Agrees world stage
+midway {run = run} {flight = flight} count {stage = stage} ran =
+    (all_ran (texts_of (engine_in run)) (all_asked ran.runs) (all_parts ran.runs) ran.first,
+      runs-agree {texts = texts_of (engine_in run)} ran.runs {world = ran.first} {stage = ran.start} {last = stage} ran.taken
+        (some-well {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 count ran.runs ran.flown) ran.agrees)
+
+-- The masks change nothing else.
+pub masks-fork : {before ready : Stage} → With_masks before ready → ready.forked ≡ before.forked
+masks-fork (inl same) = ap (λ (stage : Stage). stage.forked) same
+masks-fork (inr (_, same)) = ap (λ (stage : Stage). stage.forked) same
+
+-- So there are no branches before a pass of a turn without any.
+pub alone : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {ran_out stage : Stage}
+    → Ran_to pasts run flight (take count flight.forwards) ran_out → With_masks ran_out stage → stage.forked ≡ none
+alone {pasts} {run} {flight} count {ran_out} {stage} ran masks =
+    masks-fork {before = ran_out} {ready = stage} masks
+      ∙ (midway {pasts = pasts} {run = run} {flight = flight} count {stage = ran_out} ran).1.forked

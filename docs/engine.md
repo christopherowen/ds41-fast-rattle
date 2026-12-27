@@ -294,9 +294,10 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
   nobody else (`Writers_last` in `forwards/specs/Turn.antt`), and only these have drafts. So each slot of a `Shorten` ran just
   before it, with the rows that the driver counts from (`drive/proofs/Shortening.antt`).
 
-For a `Run`, `stage` asks two things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), and that the
-slots are where it begins (`goes_with`). The first is proved for all passes but those with branches, so for these nobody looks at
-it any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
+For a `Run`, `stage` asks four things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
+branches that were ordered, that each mask is for one of its rows, and that the slots are where it begins (`goes_with`). The first
+three are proved for all passes but those with branches, so for these nobody looks at them any more (`Stage::run_held`,
+`drive/proofs/Formed.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -307,6 +308,8 @@ it any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
 - **Only a chunk with 640 rows or more stops between two layers, and only where the mover can.** Its rows are counted when it
   stops (`cut-long` in `drive/proofs/Chunk.antt`), and stay as they are until its last layer has run. The least number of rows
   comes from the settings, and nothing changes it later (`ghost paced` in `Drive`).
+- **No branch was ordered.** That holds before each pass of a turn, not only before the first (`drive/proofs/Midway.antt`).
+- **Each mask is for a row of this pass** (`drive/proofs/Below.antt`).
 
 What it doesn't say:
 

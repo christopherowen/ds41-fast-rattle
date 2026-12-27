@@ -26,7 +26,7 @@ from Rattle.share.types use Work
 from Rattle.stage.specs use is_in, once
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, length
+from native.List use get_elem?, get_or, length, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -182,6 +182,34 @@ asked-prompt engine lines kind rows at one job below is is_job =
     on None no_line = absurd (grind only (is, is-part rows at below, is_job, no_line))
     on (Some line) its = grind only (is, is-part rows at below, is_job, its)
 
+from-take : {A : Type 0} (count : ℕ) (all : List A) (at : ℕ) {one : A} → get_elem? (take count all) at ≡ Some one → get_elem? all at ≡ Some one
+from-take zero _ _ never = absurd (grind only never)
+from-take (suc _) [] _ never = absurd (grind only never)
+from-take (suc _) (_ ∷ _) zero found = found
+from-take (suc count) (_ ∷ rest) (suc at) found = from-take count rest at found
+
+has-either : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ true → (has at one ≡ true) ⊎ (has at rest ≡ true)
+has-either at one rest there = elim (either (has at one)) [
+    | inl here ↦ inl here
+    | inr not_here ↦ inr (elim (either (has at rest)) [
+        | inl later ↦ later
+        | inr nowhere ↦ absurd (grind only (there, has-neither at one rest not_here nowhere))
+      ])
+  ]
+  where
+    has-neither : (at : ℕ) (one rest : List ℕ) → has at one ≡ false → has at rest ≡ false → has at (one ++ rest) ≡ false
+    has-neither _ [] _ _ is = is
+    has-neither at (_ ∷ one) rest first second = grind only (first, has-neither at one rest (grind only first) second)
+
+places-take : (count : ℕ) (forwards : List Forward) (at : ℕ) → has at (all_places (take count forwards)) ≡ true
+    → has at (all_places forwards) ≡ true
+places-take zero _ _ never = absurd (grind only never)
+places-take (suc _) [] _ never = absurd (grind only never)
+places-take (suc count) (one ∷ rest) at there = elim (has-either at one.parts (all_places (take count rest)) there) [
+    | inl front ↦ has-front at one.parts (all_places rest) front
+    | inr back ↦ has-back at one.parts (all_places rest) (places-take count rest at back)
+  ]
+
 mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
     (small : Small engine parts) (flies : Flies engine parts flight shapes) where
   abbrev the_rows : List Part
@@ -265,6 +293,13 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
         subst (λ (work : Work). Asks_well work.kind (texts_of engine) asked work.parts) (sym is) own,
         runs-well rest more (λ at one found. go_on (suc at) one found)
           (λ at there. inside at (has-back at forward.parts (all_places rest) there)) others)
+
+  -- That holds for the first ones of a turn alone, too.
+  pub some-well : (count : ℕ) (runs : List Run_of) → Runs_of engine flight.parts (take count flight.forwards) runs
+      → Runs_well (texts_of engine) runs
+  some-well count runs sent =
+      runs-well (take count flight.forwards) runs (λ at one found. flies.go_on at one (from-take count flight.forwards at found))
+        (λ at there. omega only (flies.all.no_other at (places-take count flight.forwards at there), flies.count)) sent
 
   -- The `Run`s of a turn, one for each pass of its flight, have what `begin.proofs.Turns.turn-agrees` asks for.
   pub turn-sent : (runs : List Run_of) → Runs_of engine flight.parts flight.forwards runs

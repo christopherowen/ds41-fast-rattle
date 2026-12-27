@@ -152,9 +152,9 @@ one.position < known.length && known.length - one.position == 1
 =>
 one.position < known.length
 ----
-half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+|| !fork_takes(&self.forked, work)
 =>
-half_takes(&self.half, asked, work)
+|| !fork_takes(&self.forked, work) && self.forked.is_none()
 ----
 rows <= FEW && work.from == 0
 =>
@@ -370,9 +370,9 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 =>
         if row as u64 > most {
 ----
-&& all_below(heads_of(work), self.masked.as_slice())
+|| !all_below(heads_of(work), self.masked.as_slice())
 =>
-&& all_below(heads_of(work) + 1, self.masked.as_slice())
+|| !all_below(heads_of(work) + 1, self.masked.as_slice())
 ----
                 return false;
             }
@@ -385,9 +385,9 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 =>
         if !self.may_begin(slot, base, branches.len()) {
 ----
-        if !self.asked_well(asked, work) || !self.goes_with(asked, work) {
+        if !self.asked_well(asked, work) || !fork_takes
 =>
-        if !self.asked_well(asked, work) && !self.goes_with(asked, work) {
+        if !self.asked_well(asked, work) && !fork_takes
 ----
         if !self.goes_with(asked, work) {
             return None;

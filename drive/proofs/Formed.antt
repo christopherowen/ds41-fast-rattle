@@ -8,20 +8,25 @@ from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.drive.crate.proofs.Accepted use Takes, asks-right, no-end, piece-takes
+from Rattle.drive.crate.proofs.Below use masks-below
 from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Midway use alone
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-least, widened-most
 from Rattle.drive.crate.proofs.Sent use either
+from Rattle.drive.specs.Limits use limited_in, limited_rows
 from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Sizes use Takes_all, widest
 from Rattle.drive.types use books-Settings as Settings, request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.types use Shape
-from Rattle.lead.specs use nobody
+from Rattle.lead.specs use are_there, nobody, picked, work_of
 from Rattle.lead.types use Span
 from Rattle.pool.types use Copied
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Work
+from Rattle.stage.specs use all_below, heads_of
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use chunk, part_from
 from Rattle.weave.types use Begun
@@ -165,3 +170,42 @@ slice-pass-requires-clause-well it _ asked asks =
         books.lines books.others.copies span stage small_kind ends_so less first last not_there
         (omega only (widened-least past text part, long))
         (omega only (widened-most past text part, few, none_drafted, wide, (larger-is 2048 books.pasts.rules.chunk).1)) word) asked asks
+
+-- ## Branches
+
+pub fly-pass-requires-clause-alone : goal.fly-pass-requires-clause-alone-goal
+fly-pass-requires-clause-alone it _ =
+    let (_, (ran_out, ran, (masks, _))) = it.requires.steps in
+    alone {𝓁} {pasts = it.args.books.pasts} {run = it.args.run} {flight = it.args.flight} it.args.flight.at {ran_out = ran_out}
+      {stage = it.args.stage} ran masks
+
+pub try_out-pass-requires-clause-alone : goal.try_out-pass-requires-clause-alone-goal
+try_out-pass-requires-clause-alone it none_there =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none_there))
+
+pub slice-pass-requires-clause-alone : goal.slice-pass-requires-clause-alone-goal
+slice-pass-requires-clause-alone it _ =
+    let (_, settled) = it.requires.steps in
+    let (_, agrees, _) = settled-now settled in
+    agrees.forked
+
+-- ## Masks
+
+only-one : (test : Bool) {got : Option Work} {one other : Work} → got ≡ cond test (Some one) None → got ≡ Some other → one ≡ other
+only-one true is found = same-some (sym is ∙ found)
+only-one false is found = absurd (grind only (sym is ∙ found))
+
+pub books-impl-Books-pass-run_held-stage-requires-clause-masks : goal.books-impl-Books-pass-run_held-stage-requires-clause-masks-goal
+books-impl-Books-pass-run_held-stage-requires-clause-masks it =
+    let copies = it.args.self.others.copies in
+    let engine = it.args.engine.now in
+    let span = it.args.span.now in
+    let rows = it.args.parts.now in
+    let which = it.args.which.now in
+    let sent : Work = work_of copies engine span (picked rows which) in
+    let same : sent ≡ it.unwrap-work.result = only-one (are_there engine.memory.count rows which) it.work.ensures.is it.unwrap-work.ensures.value in
+    subst (λ (masked : List ℕ). all_below (heads_of it.unwrap-work.result) masked ≡ true) (sym it.requires.masked)
+      (subst (λ (work : Work). all_below (heads_of work) (limited_rows (limited_in it.args.self.forms.all engine span rows which) rows) ≡ true)
+        same
+        (masks-below {𝓁} it.args.self.forms.all engine span rows which copies it.requires.fits))

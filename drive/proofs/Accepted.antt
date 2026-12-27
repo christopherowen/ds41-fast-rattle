@@ -60,7 +60,7 @@ total [] = 0
 total (part ∷ rest) = rows_of part + total rest
 
 -- Nothing is so long that it is only called long.
-rows-total : (parts : List Rows) (before : ℕ) → before + total parts < 4294967296 → rows_in before parts ≡ before + total parts
+pub rows-total : (parts : List Rows) (before : ℕ) → before + total parts < 4294967296 → rows_in before parts ≡ before + total parts
 rows-total [] before _ = omega
 rows-total (part ∷ rest) before few =
     let one : ltb 4294967295 (length part.tokens) ≡ false = grind only few in
@@ -69,13 +69,13 @@ rows-total (part ∷ rest) before few =
     let later = rows-total rest (before + rows_of part) (omega only few) in
     grind only (one, two, three, later)
 
-total-all : (engine : Engine) (rows : List Part) (which : List ℕ) → total (all_rows engine (picked rows which)) ≡ heads_all true rows which
+pub total-all : (engine : Engine) (rows : List Part) (which : List ℕ) → total (all_rows engine (picked rows which)) ≡ heads_all true rows which
 total-all _ _ [] = refl
 total-all engine rows (at ∷ rest) =
     let part = get_or rows at nobody in
     ap (λ count. length part.tokens + length part.drafts + count) (total-all engine rows rest)
 
-count-all : (engine : Engine) (rows : List Part) (which : List ℕ) → length (all_rows engine (picked rows which)) ≡ length which
+pub count-all : (engine : Engine) (rows : List Part) (which : List ℕ) → length (all_rows engine (picked rows which)) ≡ length which
 count-all _ _ [] = refl
 count-all engine rows (_ ∷ rest) = ap suc (count-all engine rows rest)
 
