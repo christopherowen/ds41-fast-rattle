@@ -98,11 +98,12 @@ pub fn wait_for_bytes_multiblock(
     control: &Control, state: &State, bytes: u64, count: u64, spins: u32, block_x: u32,
 ) -> bool {
     let lane = warp::lane_id();
-    if block_x == 0 && lane == 0 {
-        state.settle(control);
+    if lane == 0 {
+        state.settle_once(control, block_x == 0);
     }
     warp::sync_mask(u32::MAX);
-    if state.sees_fault() {
+    // Another block may just note a fault. So one lane looks for all, or some would go on and wait for others' votes.
+    if warp::any_sync(u32::MAX, lane == 0 && state.sees_fault()) {
         return false;
     }
     let world = world_ranks(control.world.load(Relaxed));

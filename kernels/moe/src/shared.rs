@@ -429,8 +429,8 @@ pub mod shared {
     ) {
         let _ = launch;
         let out = Out::new(control, state, waves, slab, 0, op_code, flags, true);
-        out.wait();
         wait_for_kernel(true);
+        out.wait();
         let row = thread::blockIdx_y() as usize;
         let column = thread::blockIdx_x() as usize * 256 + thread::threadIdx_x() as usize;
         if row < m as usize && column < 1280 && !state.is_empty() && state[0].failed.get() == 0 {

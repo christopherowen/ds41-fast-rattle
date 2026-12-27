@@ -3,8 +3,8 @@ attention | rt_prefill_mxfp8_128x128_k64_s3_kernel | project_groups, project_que
 attention | rt_prefill_shared_w1w3_128x64_k64_s3_kernel | project_shared: round
 draft_body | dspark_mhc_project_sinkhorn_kernel | project_streams_narrow, project_streams_wide: round
 draft_body | dspark_moe_w1w3_fused_pdl_kernel | first_layers_16, first_layers_16_early, first_layers_8, first_layers_8_early: round
-draft_body | dspark_moe_w2_compact_pdl_kernel | all_last_layers_16_to_ring, all_last_layers_16_to_ring_early, all_last_layers_8_to_ring, all_last_layers_8_to_ring_early: round
-draft_body | dspark_moe_w2_fused_combine_kernel | last_layers_16, last_layers_32: contract Any grid: a block takes tasks until there are none.; last_layers_16_to_ring, last_layers_32_to_ring: round
+draft_body | dspark_moe_w2_compact_pdl_kernel | all_last_layers_16_to_ring, all_last_layers_16_to_ring_1152, all_last_layers_16_to_ring_early, all_last_layers_16_to_ring_early_1152, all_last_layers_8_to_ring, all_last_layers_8_to_ring_1152, all_last_layers_8_to_ring_early, all_last_layers_8_to_ring_early_1152: round
+draft_body | dspark_moe_w2_fused_combine_kernel | last_layers_16, last_layers_16_1152, last_layers_32, last_layers_32_1152: contract Any grid: a block takes tasks until there are none.; last_layers_16_to_ring, last_layers_16_to_ring_1152, last_layers_32_to_ring, last_layers_32_to_ring_1152: round
 draft_body | rt_dspark_compact_mtp2_act_fp8_kernel | keep_codes: round
 draft_body | rt_dspark_compact_mtp2_h4_meta_kernel | keep_streams: round
 draft_body | rt_dspark_compact_mtp2_rows_bf16_kernel | keep_rows: round
@@ -31,7 +31,7 @@ head | g16_stage2_kernel | scan_rests_16, scan_rests_32, scan_rests_48, scan_res
 head | g16d_scan_kernel | scan_draft_16, scan_draft_8: round
 head | g16d_scan_wide_kernel | scan_draft_32, scan_draft_48, scan_draft_64: round
 head | p17c_cert_int8_bounds_from_yhat_kernel | bound_logits, bound_logits_chained: round
-head | pb_cert_rescore_active_bf16_kernel | refine_likely: round
+head | pb_cert_rescore_active_bf16_kernel | refine_bf16_few: contract most <= 4 * grid.x, rows <= grid.y; refine_likely: round
 head | rt_cert_int8_bounds_from_yhat_kernel | bound_drafted: round
 moe | p20b_attn_window_l2pf_kernel | prefetch_two: round
 moe | rt_linear_mxfp8_mma_tiled_kernel | coded_128x128, coded_128x128_bf16, coded_128x128_codes, coded_64x64, coded_64x64_bf16, coded_64x64_codes: round
@@ -47,10 +47,13 @@ moe | rt_moe_decode_w2_lpt_kernel | down_16, down_32, down_32_mixed, down_8, dow
 moe | rt_moe_decode_w2_lpt_redasync_kernel | down_early_16, down_early_32, down_early_8: round
 moe | rt_moe_decode_w2_wormhole_p15o_kernel | last_16_waves, last_16_waves_early, last_32_waves: contract Any grid: the blocks go round with their tasks until there are none.; last_8_waves, last_8_waves_early: round
 moe | rt_moe_prefill_w1w3_p15m_m32_kernel | first_32: round
-moe | rt_moe_tc_decode_w1w3_kernel | up_tiles_16, up_tiles_32: contract Any grid: a block takes tasks until there are none.
+moe | rt_moe_tc_decode_w1w3_kernel | up_tiles_16, up_tiles_32: contract Any grid: a block takes tasks until there are none.; up_tiles_16_masked: other: blocks take their work from a counter
 moe | rt_moe_tc_decode_w2_fast576_kernel | down_tiles_16, down_tiles_32: contract Any grid: a block takes tasks until there are none.
 moe | rt_router_gemv_topk6_csr_fused_kernel | route_4_rows, route_6_rows, route_8_rows, route_one_row, route_to_8_rows: round
 moe | rt_shared_w1w3_swiglu_quant_kernel | gate_128_rows: round
+moe | rt_split_experts_kernel | split_experts_1152_early, split_experts_1152_group4, split_experts_1152_group4_precleared, split_experts_1152_precleared, split_experts_1152_reuse, split_experts_1152_staged, split_experts_1152_stride, split_experts_1152_unrolled: round
+moe | rt_split_w2_strips_kernel | down_tiles_16_1152, down_tiles_16_chunked, down_tiles_32_chunked: other: blocks take their work from a counter; down_tiles_16_1152_masked: round
+moe | rt_tp2_canonical_combine_f32_kernel | add_experts_direct: round
 moe | z2b_mxfp8_decode_seq16_kernel | few_8, few_8_early: round
 moe | z2b_mxfp8_decode_tide_sma_kernel | tide_16, tide_16_early, tide_16_odd, tide_16_odd_early, tide_8, tide_8_dense, tide_8_dense_early, tide_8_early, tide_8_odd, tide_8_odd_dense, tide_8_odd_dense_early, tide_8_odd_early: round
 moe | z2b_mxfp8_decode_wide_allwarp_kernel | many_16, many_16_early, many_32, many_32_any, many_48, many_48_any: round
@@ -109,37 +112,37 @@ prefill | rt_tma_256t_wob_128x128_k64_s2_zerows_kernel | mapped_sum_64: round
 prefill | rt_tma_256t_wq_a_wkv_kernel | mapped_two, mapped_two_wide: round
 prefill | rt_tma_ws_wob_128x128_k128_s3_6mb_kernel | mapped_sum_kept: round
 ring | ds41_ar_add4_and_bcast3_kernel | add_four, add_four_send_bf16: round
-ring | ds41_ar_add_mapped_f32_kernel | add_floats: round
+ring | ds41_ar_add_mapped_f32_kernel | wait_and_add_residual_rmsnorm_tp2: other: one block does it all; add_floats, wait_and_add_residual_rmsnorm_tp2_rows: round
 ring | ds41_ar_add_mapped_f32_to_bf16_kernel | add_floats_to_bf16: round
 ring | ds41_ar_bf16_to_f32_kernel | bf16_to_floats: round
 ring | ds41_ar_copy3_f4_kernel | copy_three: round
 ring | ds41_ar_copy_bytes_kernel | copy_bytes: round
 ring | ds41_ar_copy_f4_kernel | copy_floats: round
-ring | ds41_ar_f32_to_bf16_kernel | floats_to_bf16: round
+ring | ds41_ar_f32_to_bf16_kernel | wait_and_add_residual_rmsnorm_tp2: other: one block does it all; floats_to_bf16, wait_and_add_residual_rmsnorm_tp2_rows: round
 ring | ds41_ar_unpack3_from_rx_kernel | copy_three, widen_three: round
 ring | ds41_ring4_paired_partial_kernel | wait_for_band, wait_for_floats, wait_for_partner: other: one block does it all; add_pairs_to_rows, add_partner: round
 ring | ds41_ring4_paired_reduce_kernel | wait_for_band, wait_for_floats, wait_for_partner: other: one block does it all; add_pairs_to_rows, add_partner: round
-ring | ds41_ring_reduce4_f32_vec_kernel | add_floats_of_ranks: round
-ring | ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel | add_quarter_to_rows_of_band: round
-ring | ds41_ring_reduce_rs_f32_to_bf16_direct_kernel | add_pairs_to_rows, add_quarter_to_rows: round
-ring | ds41_ring_reduce_rs_f32_to_bf16_kernel | add_quarter_to_rows_of_band, add_quarters: round
-ring | ds41_ring_stage_prefill_rs_f32_kernel | stage_quarters: round
-ring | ds41_ring_stage_tx_alltoall_bytes_kernel | stage_swap: round
+ring | ds41_ring_reduce4_f32_vec_kernel | add_floats_of_ranks, add_floats_of_ranks_world: round
+ring | ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel | add_quarter_to_rows_of_band, add_quarter_to_rows_of_band_world: round
+ring | ds41_ring_reduce_rs_f32_to_bf16_direct_kernel | add_pairs_to_rows, add_quarter_to_rows, add_quarter_to_rows_world: round
+ring | ds41_ring_reduce_rs_f32_to_bf16_kernel | add_quarter_to_rows_of_band, add_quarters, add_quarters_world: round
+ring | ds41_ring_stage_prefill_rs_f32_kernel | stage_quarters, stage_quarters_world: round
+ring | ds41_ring_stage_tx_alltoall_bytes_kernel | stage_swap, stage_swap_world: round
 ring | ds41_ring_stage_tx_bf16_kernel | stage_bf16: round
 ring | ds41_ring_stage_tx_bytes_kernel | stage_bytes: round
 ring | ds41_ring_stage_tx_bytes_wide_kernel | stage_bytes_wide: round
 ring | ds41_ring_stage_tx_f32_kernel | stage_floats: round
 ring | ds41_ring_stage_tx_idx_q_a2a_kernel | stage_queries: round
 ring | ds41_ring_stage_tx_idx_topk_a2a_kernel | stage_found: round
-ring | ds41_ring_unpack_allgather_bf16_vec_kernel | gather_bf16: round
-ring | ds41_ring_unpack_allgather_bytes_kernel | gather_bytes: round
-ring | ds41_ring_unpack_allgather_bytes_wide_kernel | gather_bytes_wide: round
-ring | ds41_ring_unpack_alltoall_bytes_kernel | take_swap: round
-ring | ds41_ring_unpack_bcast_root0_bytes_kernel | take_from_first: round
-ring | ds41_ring_unpack_bf16ag_vec_kernel | widen_quarters: round
+ring | ds41_ring_unpack_allgather_bf16_vec_kernel | gather_bf16, gather_bf16_world: round
+ring | ds41_ring_unpack_allgather_bytes_kernel | gather_bytes, gather_bytes_world: round
+ring | ds41_ring_unpack_allgather_bytes_wide_kernel | gather_bytes_wide, gather_bytes_wide_world: round
+ring | ds41_ring_unpack_alltoall_bytes_kernel | take_swap, take_swap_world: round
+ring | ds41_ring_unpack_bcast_root0_bytes_kernel | take_from_first, take_from_first_world: round
+ring | ds41_ring_unpack_bf16ag_vec_kernel | widen_parts_world, widen_quarters: round
 ring | ds41_ring_unpack_idx_q_a2a_kernel | take_queries: round
 ring | ds41_ring_unpack_idx_topk_a2a_kernel | take_found: round
-ring | ds41_ring_wait_and_reduce4_f32_1cta_kernel | wait_and_add_floats: other: one block does it all
+ring | ds41_ring_wait_and_reduce4_f32_1cta_kernel | wait_and_add_floats, wait_and_add_residual_rmsnorm_tp2: other: one block does it all; wait_and_add_residual_rmsnorm_tp2_rows: round
 ring | ds41_ring_wait_and_unpack_allgather_bf16_1cta_kernel | wait_and_gather_bf16_512: other: one block does it all
 ring | ds41_ring_wait_and_unpack_allgather_bytes_1cta_kernel | wait_and_gather_bytes_256, wait_and_gather_bytes_32, wait_and_gather_bytes_512: other: one block does it all
 ring | ds41_ring_wait_bf16ag_1thread_kernel | wait_for_quarters, wait_for_quarters_and_fetch: other: one block does it all
@@ -155,7 +158,7 @@ streams | ds41_ring_wait_reduce4_f32_fused_mhc_1cta_kernel | end_after_wait: oth
 streams | rt_cyclic4_unpack_i32_rows_kernel | unpack_activations: contract rows * wide <= 256 * grid.x
 streams | rt_engram_weight_product_kernel | multiply_weights: round
 streams | rt_fused_qkv_shard_mxfp8_p12_kernel | project_queries_16, project_queries_16_early, project_queries_16_wide, project_queries_16_wide_early, project_queries_32, project_queries_32_early, project_queries_32_wide, project_queries_32_wide_early, project_queries_48_wide, project_queries_48_wide_early, project_queries_64_wide, project_queries_64_wide_early, project_queries_8, project_queries_8_deep, project_queries_8_deep_early, project_queries_8_early, project_queries_8_wide, project_queries_8_wide_early: round
-streams | rt_linear_mxfp8_tc_decode_p12_kernel | coarse_16, coarse_16_early, coarse_32, coarse_8, coarse_8_early, coded_16, coded_16_early, coded_16_wide, coded_16_wide_early, coded_32, coded_32_early, coded_32_wide, coded_32_wide_early, coded_48, coded_48_wide, coded_48_wide_early, coded_64_wide, coded_64_wide_early, coded_8, coded_8_deep, coded_8_deep_early, coded_8_early, coded_8_wide, coded_8_wide_early, floats_16_by_16, floats_16_by_16_early, floats_16_by_6, floats_16_by_6_early, floats_32_by_16, floats_32_by_6, floats_64_by_6, floats_64_by_8, floats_8_by_16, floats_8_by_16_early, floats_8_by_6, floats_8_by_6_early, sent_16, sent_16_early, sent_32, sent_64, sent_8, sent_8_early, turned_16, turned_16_in_three, turned_16_in_three_early, turned_16_wide, turned_16_wide_early, turned_32, turned_32_early, turned_32_wide, turned_32_wide_early, turned_48_wide, turned_48_wide_early, turned_64, turned_64_wide, turned_64_wide_early, turned_8_deep, turned_8_deep_early, turned_8_in_three, turned_8_in_three_early, turned_8_wide, turned_8_wide_early: round
+streams | rt_linear_mxfp8_tc_decode_p12_kernel | coarse_16, coarse_16_early, coarse_32, coarse_8, coarse_8_early, coded_16, coded_16_early, coded_16_wide, coded_16_wide_early, coded_32, coded_32_early, coded_32_wide, coded_32_wide_early, coded_48, coded_48_wide, coded_48_wide_early, coded_64_wide, coded_64_wide_early, coded_8, coded_8_deep, coded_8_deep_early, coded_8_early, coded_8_wide, coded_8_wide_early, floats_16_by_16, floats_16_by_16_early, floats_16_by_6, floats_16_by_6_early, floats_32_by_16, floats_32_by_6, floats_64_by_6, floats_64_by_8, floats_8_by_16, floats_8_by_16_early, floats_8_by_6, floats_8_by_6_early, sent_16, sent_16_early, sent_32, sent_64, sent_8, sent_8_early, sent_8_wide, sent_8_wide_early, turned_16, turned_16_in_three, turned_16_in_three_early, turned_16_wide, turned_16_wide_early, turned_32, turned_32_early, turned_32_wide, turned_32_wide_early, turned_48_wide, turned_48_wide_early, turned_64, turned_64_wide, turned_64_wide_early, turned_8_deep, turned_8_deep_early, turned_8_in_three, turned_8_in_three_early, turned_8_wide, turned_8_wide_early: round
 streams | rt_mhc_post_update_next_fused_mhc64_kernel | update_and_norm_32, update_and_norm_split_32, update_wide_and_norm_32, update_wide_and_norm_split_32: round
 streams | rt_mhc_post_update_next_fused_p13e_kernel | update_and_norm_exact, update_and_norm_split_exact, update_wide_and_norm_exact, update_wide_and_norm_split_exact: round
 streams | rt_mhc_post_update_next_fused_p13e_skip_h4b_kernel | update_twice_and_norm, update_twice_and_norm_split: round
@@ -170,3 +173,4 @@ streams | rt_sp_unpack_moe_ag_kernel | unpack_activations: contract rows * wide 
 streams | rt_sp_wo_a2a_pack_kernel | pack_output: contract packed.len() <= 256 * grid.x
 streams | rt_sp_wo_a2a_reduce4_to_bf16_kernel | add_ranks: contract writes_all_elems(sums)
 streams | rt_sp_wo_a2a_unpack_kernel | unpack_output: contract 528 * rows <= 256 * grid.x
+streams | rt_unpack_qkv_ag_bf16 | unpack_qkv_tp2: round

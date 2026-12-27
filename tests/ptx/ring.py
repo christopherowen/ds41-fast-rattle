@@ -715,4 +715,18 @@ for kind, size, threads in ('bf16', 2, 512), ('bytes', 1, 32), ('bytes', 1, 256)
                        Call(f'wait_and_gather_{kind}_{threads}', 1, threads, [CONTROL, STATE, SLAB, Slice('out', world * apart, off), n, apart, peers, 40]))
 
 
+# The original has no kernel that does all of this. But it has one for each step: the sum, the residual, the norm and bf16. It adds up the squares, which are f64, in another
+# order. That can only show if 1 / rms is so near to the middle between two f32 that the last bits of the f64 decide, about once in 10^7 rows.
+NORMED = [dict(rank=0), dict(settled=False), dict(rank=0, land=dict(but=(0, 0)), stops=True), dict(settled=False, land=dict(but=(0, 1)), balance_from=0, stops=True), dict(fault=2, land=dict(but=(0, 0)), stops=True), dict(failed=1, stops=True),
+          dict(direct=0, land=dict(done=0)), dict(direct=0, land=dict(done=3), stops=True), dict(balance=2), dict(balance=2, land=dict(but=(1, 1)), stops=True)]
+for name, cases in ('wait_and_add_residual_rmsnorm_tp2', NORMED + [dict(sizes=(300, 5000)), dict(sizes=(0, 5000), settled=False)]), ('wait_and_add_residual_rmsnorm_tp2_rows', [dict(it, m=m) for it, m in zip(NORMED, (3, 8, 2, 2, 3, 2, 3, 2, 2, 2))] + [dict(m=1), dict(m=2, sizes=(300, 5000), settled=False)]):
+    @test(name, module='engine', cases=cases, order=RELEASED, early='the kernels of the original start after the one before, and ours waits for it', seeds=1, flips=8)
+    def _(rng, m=1, sizes=(0, 0), land=None, spins=40, stops=False, name=name, **how):
+        n = m * HIDDEN; r = received(rng, 4 * n, data=floats, world=2, **how); r.begin(OPS['sum']); r.land(**(land or {})); hints = [Slice('first', sizes[0]), Slice('second', sizes[1])]
+        b = r.buffers(residual=floats(rng, (m, HIDDEN)), gamma=bf16(rng, HIDDEN), normed=junk(rng, n, np.uint16), sum=junk(rng, n, np.float32), wide=junk(rng, n, np.float32), first=raw(rng, max(sizes[0], 1)), second=raw(rng, max(sizes[1], 1)))
+        cpp = [Call('ds41_ring_wait_and_reduce4_f32_1cta_kernel<2>', 1, 512, ['control', 'sum', None, n, spins, 0, 'state', None, 'first' if sizes[0] else None, sizes[0], 'second' if sizes[1] else None, sizes[1]]),
+               Call('ds41_ar_add_mapped_f32_kernel', blocks(n), 256, ['residual', 'residual', 'sum', n]), Call('ds41_rmsnorm_bf16_kernel', m, 256, ['residual', 'gamma', 'wide', HIDDEN, 1e-20]), Call('ds41_ar_f32_to_bf16_kernel', blocks(n), 256, ['normed', 'wide', n])]
+        return r.sides(b, cpp[:1] if stops else cpp, Call(name, m, 512, [CONTROL, STATE, SLAB, Slice('residual'), Slice('gamma'), Slice('normed'), *hints, 1e-20, spins]), ('sum', 'wide'))
+
+
 if __name__ == '__main__': main('ring')

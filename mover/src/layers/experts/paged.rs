@@ -64,6 +64,8 @@ use std::time::{Duration, Instant};
 
 /// Doorbell word count (`kernels/moe/src/router.rs::doorbell_wait_cold`, supports all 384 experts).
 const DOORBELL_WORDS: usize = 800;
+/// How often a kernel looks whether the CPU has answered, before it gives up.
+const DOORBELL_LOOKS: u32 = 400_000_000;
 const DOORBELL_HINT_EIDS_BASE: usize = 8 + EXPERTS;
 const DOORBELL_HINT_LAYER_WORD: usize = DOORBELL_HINT_EIDS_BASE + EXPERTS;
 const DOORBELL_HINT_N_WORD: usize = DOORBELL_HINT_LAYER_WORD + 1;
@@ -5543,14 +5545,17 @@ impl Experts<Paged> {
             let proxy = self.few.proxy.as_ref().expect("checked is_some");
             let program = &kernels.moe.doorbell_wait_cold;
             let w1_ref = &self.few.resident_layers[layer][0];
+            let control = if ring.world_size() >= 2 { ring.memory()?.control()? } else { stream.nothing()? };
             program.doorbell_wait_cold(
                 stream,
                 &*kernels.one(1, 32, |shape| program.prepare_doorbell_wait_cold(shape))?,
                 &*stream.read(&p.active, ..)?,
-                &*stream.read(&p.actives, ..)?,
+                &*stream.write(&mut p.actives, ..)?.shared()?,
                 &*w1_ref.read(stream)?,
                 &*proxy.doorbell.read(..)?,
                 layer as u32,
+                &*control,
+                DOORBELL_LOOKS,
             )?;
             (true, PagingTelemetry::from_counts(pairs as u32, 0))
         } else {
@@ -6428,7 +6433,7 @@ impl Experts<Paged> {
         // 3. Run ONLY the 1..4 newly promoted cold experts (`cold_indices[0..cold_state[12]]`, instant
         //    `0.3 us` early exit on all-hit layers), chaining PDL straight into `add_experts_direct`!
         if use_cold_beside {
-            let cold_state = self.few.cold_state.as_ref().expect("checked is_some");
+            let cold_state = self.few.cold_state.as_mut().expect("checked is_some");
             let hot_indices = self.few.hot_indices.as_ref().expect("checked is_some");
             let cold_indices = self.few.cold_indices.as_ref().expect("checked is_some");
             let proxy = self.few.proxy.as_ref().expect("checked is_some");
@@ -6583,24 +6588,28 @@ impl Experts<Paged> {
             crate::decode_timing::mark(kernels, stream, layer, "moe_hot")?;
             // Both waits use the GPU's current request sequence. All-hit layers
             // return immediately from both waits because cold_state[12] is zero.
-            let wait_for_planes = |start: usize| -> Result<()> {
+            // After a fault they set it to zero, so that no expert without its weights is computed, and stop the ring.
+            let wait_for_planes = |start: usize, cold_state: &mut Buffer<u32>| -> Result<()> {
                 let wait_prog = &kernels.moe.doorbell_wait_done;
+                let control = if ring.world_size() >= 2 { ring.memory()?.control()? } else { stream.nothing()? };
                 wait_prog.doorbell_wait_done(
                     stream,
                     &*kernels.one(1, 32, |s| wait_prog.prepare_doorbell_wait_done(s))?,
                     &*proxy.doorbell.read(start..start + DOORBELL_WORDS)?,
-                    &*stream.read(cold_state, ..16)?,
+                    &*stream.write(cold_state, ..16)?.shared()?,
+                    &*control,
+                    DOORBELL_LOOKS,
                 )?;
                 crate::decode_timing::mark(kernels, stream, layer, "cold_wait")
             };
             let early_w13 = proxy.early_w13;
             if early_w13 {
-                wait_for_planes(DOORBELL_WORDS)?;
+                wait_for_planes(DOORBELL_WORDS, cold_state)?;
                 launch_first_subset!(cold_indices, 12..13, 2..3);
                 crate::decode_timing::mark(kernels, stream, layer, "moe_cold")?;
             }
             // W2 always waits for the original full completion, including on replay.
-            wait_for_planes(0)?;
+            wait_for_planes(0, cold_state)?;
             if use_decode_stream && !early_w13 {
                 launch_strip_subset!(cold_indices, 12..13, 2..4, ds41_moe::strips::MAX_GROUPS);
             } else {

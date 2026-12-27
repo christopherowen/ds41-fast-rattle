@@ -667,8 +667,8 @@ moe decode_96x32_bf16: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.asyn
 moe decode_96x32_codes: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc shfl.sync.bfly
 moe decode_96x32_two: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc
 moe doorbell_ring_cold_v2: atom.relaxed.sys.add bar.warp.sync fence.acq_rel.sys ld.acquire.sys ld.global.nc ld.relaxed.sys membar.sys st.relaxed.sys st.release.sys vote.sync.ballot
-moe doorbell_wait_cold: atom.relaxed.sys.add bar.warp.sync fence.acq_rel.sys ld.acquire.sys ld.global.nc ld.relaxed.sys membar.sys st.relaxed.sys st.release.sys vote.sync.ballot
-moe doorbell_wait_done: ld.acquire.sys ld.global.nc membar.sys st.release.sys
+moe doorbell_wait_cold: atom.relaxed.sys.add atom.relaxed.sys.cas atom.relaxed.sys.or bar.warp.sync fence.acq_rel.sys ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.gpu st.relaxed.sys st.release.sys vote.sync.ballot
+moe doorbell_wait_done: atom.relaxed.sys.cas atom.relaxed.sys.or fence.acq_rel.sys ld.acquire.sys ld.relaxed.gpu membar.sys st.relaxed.gpu
 moe down_16: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys
 moe down_32: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys
 moe down_32_mixed: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys

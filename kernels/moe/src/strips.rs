@@ -309,6 +309,8 @@ pub mod $name {
     #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 2)]
+    // No grid in the contract: any number of blocks goes round with the tasks until there are none, but the tests
+    // begin behind most tasks, which depends on their number of blocks. So they have a launch with one block.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), dynamic_shared = 44032, requires = (
         x.len() == 8 * x_scale.len(), rows.len() == shares.len(),
         w1.len() == s1.len(), w3.len() == s3.len(), w2.len() == s2.len(),

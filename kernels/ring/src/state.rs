@@ -33,6 +33,7 @@ pub mod op {
 
 /// Why the ring stopped, `kRingStatus*`.
 pub const OUT_OF_BOUNDS: u32 = 2;
+pub const TRANSPORT_FAILED: u32 = 3;
 pub const TOOK_TOO_LONG: u32 = 5;
 
 /// Flags of a collective, `kRingFlag*`.
@@ -564,6 +565,19 @@ impl State {
             self.balance.set(control.balance.load(Relaxed));
             self.balance_from.set(control.balance_from.load(Relaxed));
             self.direct.store(control.direct.load(Relaxed), Release);
+        }
+    }
+
+    /// `settle` for a kernel of several blocks. The first one copies the settings, and the others wait until it has.
+    /// They can't read them while it writes.
+    #[inline(always)]
+    pub fn settle_once(&self, control: &Control, first: bool) {
+        if first {
+            self.settle(control);
+        } else {
+            while self.direct.load(Acquire) == UNSET {
+                sleep(16);
+            }
         }
     }
 

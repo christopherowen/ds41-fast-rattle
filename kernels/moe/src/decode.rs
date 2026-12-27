@@ -709,6 +709,7 @@ pub mod down_tiles_16_1152_masked {
     #[programmatic_dependent_launch]
     #[kernel(launch_context = launch)]
     #[launch_bounds(128, 3)]
+    // Any grid: a block takes tasks until there are none.
     #[launch_contract(domain = 1, coordinates = u32, block = (128, 1, 1), requires = (
         codes.len() == 2 * scales.len(), w.len() == s.len(),
     ))]

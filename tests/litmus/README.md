@@ -58,6 +58,7 @@ doing. Nothing here ran on a GPU.
 | `03-last-rings-doorbell`, `09-doorbell` | Data, system fence, the bell of the slot or wave | `Slot::ready` and `Slot::wave_ready`, in each crate with a ring | never | GPU scope, no fence, no barrier |
 | `04-flag-between-blocks`, `05-ticket-*` | A flag or a turn for each part of a row, `Release` and `Acquire` | the experts and what adds up their results: `turns`, `arrived`, `READY` in `moe`, `prefill` and `draft_body` | never | One relaxed link, no barrier, no fence |
 | `14-flag-in-block` | One lane tells the others of its block to stop | `stop` in `ring` and `streams` | never | Relaxed store |
+| `09`, `32` and `34`, above | The request for experts from the disk, the CPU's answer, and the fault word | `doorbell_*` in `moe` | never | |
 
 `verify` proves the first row for each kernel: no two lanes touch a `SharedArray` slot without a barrier between, and
 all lanes reach every barrier. It also proves that lanes write to different places of a buffer, and, with our fork of

@@ -105,7 +105,7 @@ include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_partials_kernel off the offload t
 include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_partials_width_kernel off the offload to disk, for one or two nodes
 include/ds41_tp2_split_moe.cuh rt_tp2_split_w2_wave_accum_kernel off the offload to disk, for one or two nodes
 include/ds41_tp2_split_moe.cuh rt_tp2_stash_cold_w2_tail_kernel off the offload to disk, for one or two nodes
-include/ds41_tp2_split_moe.cuh rt_tp2_wait_cold_kernel ported router::doorbell_wait_{cold,done} off the offload to disk, for one or two nodes (our doorbell has another layout, and a fault leaves the number of cold experts as it is)
+include/ds41_tp2_split_moe.cuh rt_tp2_wait_cold_kernel ported router::doorbell_wait_{cold,done} off the offload to disk, for one or two nodes (our doorbell has another layout, and a fault ends the wait at once)
 include/ds41_tp2_split_moe.cuh rt_tp2_wait_cold_w13_kernel off the offload to disk, for one or two nodes
 src/runtime/12_moe_router_csr.cuh rt_router_mask_dead_rows_kernel never
 src/runtime/12_moe_router_csr.cuh rt_tp2_compute_dead_rows_mask_kernel never

@@ -6,3 +6,4 @@ count_map state+20 a fault. Only one thread looks and tells its block, and witho
 send_lost_bits state+20 a fault. Each thread only decides whether to go on, and none waits for another. Nobody uses what a stopped ring sends
 take_lost_bits state+20 a fault, as in send_lost_bits
 take_more state+20 a fault. Only one thread looks, and tells its block
+wait_and_add_residual_rmsnorm_tp2_rows state+20 a fault. Only one lane looks, and tells its warp

@@ -9,6 +9,7 @@
 
 use crate::each;
 use crate::linear::{add_eight, total};
+use crate::ring::{Control, TRANSPORT_FAILED};
 use crate::tools::{EXPERTS, PICKS, evict_first, load_16, load_past_l1, words};
 use cuda_device::atomic::{
     AtomicOrdering::{AcqRel, Acquire, Relaxed, Release},
@@ -788,6 +789,42 @@ fn hit_eids_base(doorbell: &[SystemAtomicU32]) -> usize {
     }
 }
 
+/// Why the CPU's answer doesn't count, `kTp2Fault*`. The CPU has 2 for a read that failed.
+const TOOK_TOO_LONG: u32 = 1;
+const BAD_REQUEST: u32 = 3;
+
+/// Waits until the CPU has answered request `seq`, and returns the fault, or 0. At the end it looks for one that was
+/// raised with the answer too. The CPU doesn't answer after a fault, so this looks for that on the way, which
+/// `rt_tp2_wait_cold_kernel` must not. Here the CPU's copies have ended when it raises one.
+#[inline(always)]
+fn wait_for_answer(doorbell: &[SystemAtomicU32], seq: u32, spins: u32) -> u32 {
+    let mut late = 0;
+    let mut looks = 0;
+    while doorbell[1].load(Acquire) != seq && doorbell[2].load(Acquire) == 0 {
+        looks += 1;
+        if looks >= spins {
+            late = TOOK_TOO_LONG;
+            break;
+        }
+    }
+    fence::threadfence_system();
+    let fault = doorbell[2].load(Acquire);
+    if fault != 0 { fault } else { late }
+}
+
+/// After a fault nobody knows what is in the places of the experts that were to come. So this notes the fault for the
+/// CPU, sets the number of experts to compute to 0, and stops the ring, so that no other rank adds up what it has.
+/// `fail_closed` in `rt_tp2_wait_cold_kernel` (include/ds41_tp2_split_moe.cuh:1814).
+#[inline(always)]
+fn give_up(doorbell: &[SystemAtomicU32], count: &DeviceAtomicU32, control: &[Control], fault: u32) {
+    doorbell[2].fetch_or(fault, AcqRel);
+    count.store(0, Relaxed);
+    if control.len() > 0 {
+        control[0].fail(TRANSPORT_FAILED);
+    }
+    fence::threadfence_system();
+}
+
 /// 1-warp GPU-side resident hit/miss check + coherent doorbell wait (`DS41_TP2_GPU_DOORBELL`).
 ///
 /// Doorbell layout (`&[SystemAtomicU32]`, at least 800 u32 words in host-mapped pinned memory, supporting
@@ -806,6 +843,8 @@ fn hit_eids_base(doorbell: &[SystemAtomicU32]) -> usize {
 /// - `778`: total distinct active experts summed over all-hit layers, including graph replays
 /// - `779`: host cursor when ordered hits are enabled
 /// - `1600..` when present replaces the single hint with 64 records of 384 ids, layer and count
+///
+/// `count` says how many experts the kernels behind this compute. After a fault it becomes 0, see `give_up`.
 #[cuda_module]
 pub mod doorbell_wait_cold {
     use super::*;
@@ -815,23 +854,24 @@ pub mod doorbell_wait_cold {
     const HINT_LAYER_WORD: usize = HINT_EIDS_BASE + MAX_DOORBELL_ACTIVE;
     const HINT_N_WORD: usize = HINT_LAYER_WORD + 1;
     const HIT_EXPERTS_WORD: usize = HINT_N_WORD + 1;
-    const MAX_SPIN_ITERS: u32 = 400_000_000;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        active.len() == 384, actives.len() == 1, w1.len() == 384, doorbell.len() >= 800,
+        active.len() == 384, count.len() == 1, w1.len() == 384, doorbell.len() >= 800, spins >= 1,
     ))]
     pub fn doorbell_wait_cold(
         active: &[u32],
-        actives: &[u32],
+        count: &[DeviceAtomicU32],
         w1: &[&[u128]],
         doorbell: &[SystemAtomicU32],
         layer: u32,
+        control: &[Control],
+        spins: u32,
     ) {
         let _ = launch;
         let lane = thread::threadIdx_x() as usize;
-        let n_raw = actives[0] as usize;
+        let n_raw = count[0].load(Relaxed) as usize;
         let n = if n_raw <= MAX_DOORBELL_ACTIVE { n_raw } else { MAX_DOORBELL_ACTIVE };
         let mut any_cold = n_raw == 0 || n_raw > MAX_DOORBELL_ACTIVE;
         let mut idx = lane;
@@ -873,32 +913,22 @@ pub mod doorbell_wait_cold {
         }
         warp::sync_mask(u32::MAX);
         if lane == 0 {
-            if doorbell[2].load(Acquire) != 0 {
-                return;
+            let mut fault = doorbell[2].load(Acquire);
+            if fault == 0 && (n_raw == 0 || n_raw > MAX_DOORBELL_ACTIVE) {
+                fault = BAD_REQUEST;
             }
-            if n_raw == 0 || n_raw > MAX_DOORBELL_ACTIVE {
-                doorbell[2].store(3, Release);
-                return;
+            if fault == 0 {
+                doorbell[3].store(layer, Relaxed);
+                doorbell[4].store(n as u32, Relaxed);
+                doorbell[6].fetch_add(1, Relaxed);
+                fence::threadfence_system();
+                let next_seq = doorbell[0].load(Relaxed).wrapping_add(1);
+                doorbell[0].store(next_seq, Release);
+                fault = wait_for_answer(doorbell, next_seq, spins);
             }
-            doorbell[3].store(layer, Relaxed);
-            doorbell[4].store(n as u32, Relaxed);
-            doorbell[6].fetch_add(1, Relaxed);
-            fence::threadfence_system();
-            let next_seq = doorbell[0].load(Relaxed).wrapping_add(1);
-            doorbell[0].store(next_seq, Release);
-
-            let mut spins = 0u32;
-            while doorbell[1].load(Acquire) != next_seq {
-                if doorbell[2].load(Acquire) != 0 {
-                    return;
-                }
-                spins = spins.wrapping_add(1);
-                if spins >= MAX_SPIN_ITERS {
-                    doorbell[2].store(1, Release);
-                    return;
-                }
+            if fault != 0 {
+                give_up(doorbell, &count[0], control, fault);
             }
-            fence::threadfence_system();
         }
     }
 }
@@ -1043,38 +1073,32 @@ pub mod doorbell_ring_cold {
 
 /// 1-warp wait completion partner for `doorbell_ring_cold`: exits immediately (`0.3 us`) on
 /// all-hit layers (`cold_state[12] == 0`), or waits for `doorbell[1] == cold_state[13]` AFTER
-/// all hot experts have already finished executing on GPU!
+/// all hot experts have already finished executing on GPU! After a fault `cold_state[12]` becomes 0, see `give_up`.
 #[cuda_module]
 pub mod doorbell_wait_done {
     use super::*;
 
-    const MAX_SPIN_ITERS: u32 = 400_000_000;
-
     #[kernel(launch_context = launch)]
     #[launch_bounds(32)]
     #[launch_contract(domain = 1, coordinates = u32, block = (32, 1, 1), requires = (
-        doorbell.len() >= 800, cold_state.len() >= 16,
+        doorbell.len() >= 800, cold_state.len() >= 16, spins >= 1,
     ))]
-    pub fn doorbell_wait_done(doorbell: &[SystemAtomicU32], cold_state: &[u32]) {
+    pub fn doorbell_wait_done(
+        doorbell: &[SystemAtomicU32], cold_state: &[DeviceAtomicU32], control: &[Control], spins: u32,
+    ) {
         let _ = launch;
         if thread::threadIdx_x() != 0 {
             return;
         }
-        if cold_state[12] == 0 {
-            return;
+        let cold = &cold_state[12];
+        // Without cold experts there is nothing to wait for, but a read for another layer may have failed.
+        let fault = if cold.load(Relaxed) == 0 {
+            doorbell[2].load(Acquire)
+        } else {
+            wait_for_answer(doorbell, cold_state[13].load(Relaxed), spins)
+        };
+        if fault != 0 {
+            give_up(doorbell, cold, control, fault);
         }
-        let target_seq = cold_state[13];
-        let mut spins = 0u32;
-        while doorbell[1].load(Acquire) != target_seq {
-            if doorbell[2].load(Acquire) != 0 {
-                return;
-            }
-            spins = spins.wrapping_add(1);
-            if spins >= MAX_SPIN_ITERS {
-                doorbell[2].store(1, Release);
-                return;
-            }
-        }
-        fence::threadfence_system();
     }
 }

@@ -1015,10 +1015,10 @@ def split(name, cases, zeroed=False, waves=False, **how):
     A launch takes tasks until there are none, for an expert 144 strips of the first two layers and 160 tiles of the last one. The test begins behind most of them, as if other blocks had done them."""
     @test(name, cases=cases, early=ALONE, handover='a warp counts a strip once its results are written, and who reads them has seen the number, with acquire and release', **dict(seeds=1, flips=4) | how)
     def _(rng, m, grid=4, some=1, up=112, down=100, second=False, **more):
-        it = Slots(rng, m, 1152, pool=6 * m if waves else 6, **more); b = it.b; pairs, n = it.pairs, it.n; rows = np.diff(b['starts'][:n + 1].astype(int)); picked = np.sort(np.argsort(-rows, kind='stable')[:some]); groups = int((-(-rows[picked] // 8)).sum()); strips, tiles = 144 * groups, 160 * groups
+        fours = waves and grid == 96; it = Slots(rng, m, 1152, pool=6 * m if fours else 6, **more); b = it.b; pairs, n = it.pairs, it.n; rows = np.diff(b['starts'][:n + 1].astype(int)); picked = np.sort(np.argsort(-rows, kind='stable')[:some]); groups = int((-(-rows[picked] // 8)).sum()); strips, tiles = 144 * groups, 160 * groups
         b |= dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), codes=fp8(rng, (pairs, 1152)), scales=scales(rng, (pairs, 36)), sums=junk(rng, (pairs, HIDDEN), np.float32), some=np.concatenate([picked, np.full(384 - some, 9999)]).astype(np.uint32), number=np.array([some], np.uint32))
-        # In waves a ticket is for four tasks. The first two tasks of a block, or four, are its own. Only the first 16 of the 96 blocks run then.
-        own, theirs = (384, 64) if waves else (2 * grid,) * 2; tasks = np.arange(tiles); left = tasks[(tasks >= theirs) & (tasks < own + down)]; ready = np.bincount(np.arange(up // 4) // 36, minlength=groups); done = np.bincount(left // 160, minlength=groups); per = 4 if waves else 1
+        # In waves a ticket is for four tasks. The first two tasks of a block, or four, are its own. Only the first 16 of the 96 blocks run then. One block does all, as any number of them does.
+        own, theirs = (384, 64) if fours else (2 * grid,) * 2; tasks = np.arange(tiles); left = tasks[(tasks >= theirs) & (tasks < own + down)]; ready = np.bincount(np.arange(up // 4) // 36, minlength=groups); done = np.bincount(left // 160, minlength=groups); per = 4 if fours else 1
         b['work_'][:2] = up, own + down - theirs; b['counts'] = np.array([up // per, down // per], np.uint32); b['counters_'][0, :groups] = ready; first = 96 * second; words = np.zeros(3648, np.uint32); ups = rng.integers(0, 2 ** 30, 3456) * 4; words[192:] = ups; words[first:first + groups] = ready
         if zeroed: words[96 * (not second):][:96] = 5  # The other launch has these.
         else: words[:groups][done == 160] = 0; words[96:96 + groups] = done % 160  # Who does the last tile of a group leaves zeros.
@@ -1026,13 +1026,13 @@ def split(name, cases, zeroed=False, waves=False, **how):
         if not zeroed: after[96:192] = 0
         b['counters'] = expects(words, (0, after)); _, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3', 'w2', 's2', 'o2')
         return b, it.launch('rt_split_experts_kernel', theirs // 2, 'some', 'number', 0, 'sums'), \
-            port(b, name, grid, 128, [*map(Slice, ['x', 'xs', 'rows', 'shares', 'starts', 'active', 'some', 'number']), *mine, Slice('codes'), Slice('scales'), Slice('sums'), Slice('counts'), Slice('counters', 3648 - first, 4 * first)], memory=44032, x=16, xs=4, **dict(only=range(16)) if waves else {}), ('counts', 'work_', 'counters_'), it.links
+            port(b, name, grid, 128, [*map(Slice, ['x', 'xs', 'rows', 'shares', 'starts', 'active', 'some', 'number']), *mine, Slice('codes'), Slice('scales'), Slice('sums'), Slice('counts'), Slice('counters', 3648 - first, 4 * first)], memory=44032, x=16, xs=4, **dict(only=range(16)) if fours else {}), ('counts', 'work_', 'counters_'), it.links
 
 
-for name in 'early', 'staged', 'unrolled', 'reuse': split('split_experts_1152_' + name, [dict(m=3)] + [dict(m=11, up=256, down=260)] * (name == 'early'))
-split('split_experts_1152_precleared', [dict(m=3), dict(m=2, second=True)], zeroed=True); split('split_experts_1152_stride', [dict(m=3, kinds=('packed',)), dict(m=1, kinds=('packed', 'mixed'), some=2, up=256, down=260)])
+for name in 'early', 'staged', 'unrolled', 'reuse': split('split_experts_1152_' + name, [dict(m=3), dict(m=2, grid=1)] + [dict(m=11, up=256, down=260)] * (name == 'early'))
+split('split_experts_1152_precleared', [dict(m=3), dict(m=2, second=True), dict(m=2, grid=1)], zeroed=True); split('split_experts_1152_stride', [dict(m=3, kinds=('packed',)), dict(m=1, kinds=('packed',), grid=1), dict(m=1, kinds=('packed', 'mixed'), some=2, up=256, down=260)])
 # Blocks take four tasks at once if there are 96 of them and at least eight experts.
-WAVES = dict(m=2, grid=96, some=8, up=1120, down=752, kinds=('packed',)); split('split_experts_1152_group4', [WAVES], waves=True, flips=2); split('split_experts_1152_group4_precleared', [WAVES], zeroed=True, waves=True, flips=2)
+WAVES = dict(m=2, grid=96, some=8, up=1120, down=752, kinds=('packed',)); split('split_experts_1152_group4', [WAVES, dict(m=2, grid=1)], waves=True, flips=2); split('split_experts_1152_group4_precleared', [WAVES, dict(m=2, grid=1)], zeroed=True, waves=True, flips=2)
 
 
 @test('add_experts_direct', cases=[dict(), dict(m=1), dict(m=16, shared=False), dict(m=3, failed=1)], seeds=1, handover=SENT, early=ALONE)
@@ -1077,14 +1077,40 @@ def door(rng, n, cold, waits=None, records=False, ready=384, layer=23, asked=2):
     cpp = [Call('rt_tp2_split_hot_cold_csr_kernel', 1, 256, ['active', None, None, None, 'actives', 'w_of', None, 'hot', 'chosen', 'ids', At('bell', at + 56), At('bell', at + 48), At('bell', at + 52), 'needs', None, 'work', 'bell', 'seq', 5, layer, 0, 0, 0, False, None, 0, 1000, None, None, None, 0.0, 'ready'])]
     first = [Slice('active'), Slice('actives'), Slice('w_of', 384, 3072), Slice('door')]; port_ = [port(b, 'doorbell_ring_cold_v2', 1, 32, [*first, Slice('bell', 16, at), Slice('work'), Slice('ready', ready), Slice('hot'), Slice('chosen'), layer])]
     if waits: cpp.append(Call('rt_tp2_wait_cold_kernel', 1, 32, ['bell', 'seq', 'needs', At('bell', at + 48), 'fault', 1000, None, None, None, None, None]))
-    if waits == 'after': port_.append(port(b, 'doorbell_wait_done', 1, 32, [Slice('door'), Slice('bell', 16, at)]))
-    return b, cpp, [port(b, 'doorbell_wait_cold', 1, 32, [*first, layer])] if waits == 'asks' else port_, (), dict(w_of=links)
+    if waits == 'after': port_.append(port(b, 'doorbell_wait_done', 1, 32, [Slice('door'), Slice('bell', 16, at), *EMPTY, 1000]))
+    return b, cpp, [port(b, 'doorbell_wait_cold', 1, 32, [*first, layer, *EMPTY, 1000])] if waits == 'asks' else port_, (), dict(w_of=links)
 
 
 ASKS = [dict(n=30, cold=5), dict(n=30, cold=0), dict(n=30, cold=0, records=True), dict(n=384, cold=200), dict(n=1, cold=1), dict(n=60, cold=60, records=True)]
 test('doorbell_ring_cold_v2', cases=[*ASKS, dict(n=31, cold=3, ready=0)], order=DOOR, bells={'bell+0': 'door+0'})(door)
 test('doorbell_wait_done', cases=ASKS[:2], seeds=1, order=DOOR, bells={'bell+0': 'door+0'})(lambda rng, **how: door(rng, waits='after', **how))
 test('doorbell_wait_cold', cases=ASKS, order=DOOR, bells={'bell+0': 'door+0'})(lambda rng, **how: door(rng, waits='asks', **how))
+
+
+FAILED = dict(order=DOOR, bells={'bell+136': 'door+8'})
+
+
+def waited(rng, name, cold, doorbell, words, count, args, spins, alone, asks=True):
+    """`rt_tp2_wait_cold_kernel`, which has its own doorbell and notes a fault in ours too, and our kernel. Both have the number of experts at `count`."""
+    r = Ring(rng, send=64, receive=64, aux=64, world=2); word = np.uint32; bell = np.zeros(1024, word); bell[32] = words['door'][1]
+    b = words | dict(control=np.array(r.control), bell=spared(bell), needs=np.array([cold > 0], word), seq=np.array([int(words['door'][0]) + asks], np.uint64))
+    return b, Call('rt_tp2_wait_cold_kernel', 1, 32, [doorbell, 'seq', 'needs', count, At('door', 8), spins, None if alone else At('control', 28), None, None, None, None]), port(b, name, 1, 32, [*args, *(EMPTY if alone else [Slice('control', 1)]), spins])
+
+
+@test('doorbell_wait_done, faults', cases=[dict(), dict(cold=0), dict(cold=0, fault=2), dict(fault=2, answered=False), dict(fault=2), dict(fault=5, alone=True), dict(answered=False), dict(answered=False, spins=1, alone=True)], **FAILED)
+def _(rng, cold=3, fault=0, answered=True, spins=50, alone=False):
+    """A read has failed, or takes too long. Then no expert that isn't in memory may be computed, and the ring stops."""
+    state, bell = junk(rng, 16, np.uint32), junk(rng, 800, np.uint32); state[12:14] = cold, 7; bell[:3] = 7, 6 + answered, fault
+    return waited(rng, 'doorbell_wait_done', cold, 'bell', dict(door=bell, cold_state=state), At('cold_state', 48), [Slice('door'), Slice('cold_state')], spins, alone, asks=False)
+
+
+@test('doorbell_wait_cold, faults', cases=[dict(fault=2), dict(), dict(alone=True, spins=1), dict(n=0), dict(n=385), dict(n=385, fault=2)], **FAILED)
+def _(rng, n=30, fault=0, spins=50, alone=False, layer=23):
+    """The same for the kernel that asks and waits, behind which all active experts are computed. It also refuses a number of them that can't be."""
+    word = np.uint32; active = rng.permutation(384).astype(word); bell = junk(rng, 800, word); bell[:8] = 6, 6, fault, 9, 9, 100, 200, 5; its = [(32, active[:n])] if n else []
+    if not fault and 0 < n < 385: its += [(0, word(7)), (12, np.array([layer, n], word)), (24, word(201))]
+    b = dict(door=expects(bell, *its), active=active, actives=np.array([n], word), w_of=np.zeros(3 * 384, np.uint64))
+    return waited(rng, 'doorbell_wait_cold', 1, 'bell' if fault or 0 < n < 385 else None, b, At('actives', 0), [Slice('active'), Slice('actives'), Slice('w_of', 384, 3072), Slice('door'), layer], spins, alone)
 
 
 if __name__ == '__main__':

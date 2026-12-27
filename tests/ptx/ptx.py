@@ -184,6 +184,14 @@ def expects(array, *its):
     it = np.asarray(array).view(Spared); it.expected = [(at, np.asarray(more).reshape(-1).view(np.uint8)) for at, more in its]; return it
 
 
+def corrected(result, buffers):
+    """What the C++ left, but with the bytes that `spared` and `expects` have for ours."""
+    for n, b in buffers.items():
+        for at, size in getattr(b, 'spared', ()): result[n][at:at + size] = np.asarray(b).reshape(-1).view(np.uint8)[at:at + size]
+        for at, more in getattr(b, 'expected', ()): result[n][at:at + len(more)] = more
+    return result
+
+
 def fresh(array):
     """A copy at an address that is a multiple of 128."""
     raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
@@ -287,9 +295,7 @@ class Pair:
                 for n, bits in module.early.items(): soon[k][n] = soon[k].get(n, 0) | bits
                 if races: self.races[module is self.rust] |= {n for n in module.notes.split('\n') if n.startswith('unordered')}; self.unsent[k] |= {n.split(':')[0][7:] for n in module.notes.split('\n') if n.startswith('unsent')}; self.bells[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('bell ')}; self.loose[k] |= {(it.name, n[6:]) for n in module.notes.split('\n') if n.startswith('loose ')}; self.overs[k] |= {n[5:] for n in module.notes.split('\n') if n.startswith('over ')}; self.notes |= {f'in {"Rust" if k else "C++"}: {n}' for n in module.notes.split('\n') if n and not n.startswith(('unordered', 'unsent', 'bell ', 'loose ', 'over ', 'still: '))}; self.stills[k] |= {n[7:] for n in module.notes.split('\n') if n.startswith('still: ')}
             sides.append(listed(unlinked(mine, links), buffers, self.lists))
-            for n, b in buffers.items() if module is self.cuda else ():
-                for at, size in getattr(b, 'spared', ()): sides[-1][n][at:at + size] = np.asarray(b).reshape(-1).view(np.uint8)[at:at + size]
-                for at, more in getattr(b, 'expected', ()): sides[-1][n][at:at + len(more)] = more
+            if module is self.cuda: corrected(sides[-1], buffers)
         self.kept = sides[0], hinted[0]; self.port = port; self.cpp = cpp; self.compared |= {x.name.split('<')[0].split('::')[-1] for x in cpp}; self.variants |= {self.cuda.kernel(x.name) for x in cpp}
         if self.hints and (hinted[0] - hinted[1]) % 2 ** 64: return 'the two prefetch different lines'
         if go[0] != go[1] and not flip and not self.early: return f'only the {"C++" if go[0] else "Rust"} lets the next kernel start early (griddepcontrol.launch_dependents)'

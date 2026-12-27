@@ -288,6 +288,7 @@ pub mod unpack_qkv_tp2 {
     /// Each rank's slab payload is `[q_local (rows * 80 Quads) ; kv_local (rows * 32 Quads)]`.
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
+    // Any grid: the blocks go round until all is done.
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
         state.len() == 1, q.len() == 160 * rows, kv.len() == 64 * rows,
     ))]

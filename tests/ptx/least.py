@@ -112,7 +112,7 @@ def main(crate, *only):
             wider = [(at, k) for at, k in wider if answers[ours[at].name.split('<')[0].split('::')[-1]]['xyz'[k]] is None]
             if not smaller and not wider and not changed: continue
             if part not in cuda: cuda[part] = ptx.Module(f'{os.environ["CPP"]}/{part}.ptx')
-            cpp = run(cuda[part], theirs, buffers, links); n += 1
+            cpp = ptx.corrected(run(cuda[part], theirs, buffers, links), buffers); n += 1
             try: mine = run(rust, ours, buffers, links)
             except ptx.Wrong as error: wrong.append(f'{sizes}: with the fewest blocks, {[call.grid for call in ours]}: {error}'); mine = None
             if not LOOPS:
@@ -125,7 +125,7 @@ def main(crate, *only):
                 # to leave what the C++ kernel does with as few, and nothing as it was that the C++ kernel changes with the test's grid.
                 grids_of_theirs = [(it.grid, it.only) for it in theirs]
                 for a, b in zip(theirs, ours): a.grid, a.only = b.grid, b.only
-                few_of_theirs = run(cuda[part], theirs, buffers, links)
+                few_of_theirs = ptx.corrected(run(cuda[part], theirs, buffers, links), buffers)
                 for a, (grid, some) in zip(theirs, grids_of_theirs): a.grid, a.only = grid, some
                 for it in buffers:
                     old = np.ascontiguousarray(buffers[it]); done = ~same(cpp[it], old)
