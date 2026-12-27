@@ -278,6 +278,7 @@ impl Stepper {
             (then : _) × Begins slot (Some hold) self.old.waits then × (result ≡ stays_there slot self.old.inner.engine then.holds)
         }
         ensures begins { Begins slot (cond result (Some hold) None) self.old.waits self.new.waits }
+        ensures stays { result ≡ true → stays_there slot self.new.inner.engine self.new.waits.holds ≡ true }
     {
         self.waits.begins(slot, Some(hold));
         let waits = stays(self.inner.engine(), self.waits.holds.as_slice(), slot);

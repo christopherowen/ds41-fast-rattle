@@ -302,7 +302,7 @@ pub record Comes_in (was now : Album) (old new : Pasts) (before after : Stepper)
 one-job : {one other : Job} {job : Option Job} → job ≡ Some one → job ≡ Some other → one ≡ other
 one-job is is_too = grind only (is, is_too)
 
-none-or : {A : Type 0} (one : Option A) → (one ≡ None) ⊎ ((other : A) × (one ≡ Some other))
+pub none-or : {A : Type 0} (one : Option A) → (one ≡ None) ⊎ ((other : A) × (one ≡ Some other))
 none-or None = inl refl
 none-or (Some one) = inr (one, refl)
 

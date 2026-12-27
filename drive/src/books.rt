@@ -25,7 +25,7 @@ ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
-ghost { from Rattle.drive.specs.Pictured use One_of, Still_shows };
+ghost { from Rattle.drive.specs.Pictured use Goes_over, One_of, Still_shows };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -44,6 +44,7 @@ ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.turn.specs use hold_of };
 ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word };
 ghost { from Rattle.weave.specs use begun_part };
 ghost { from native.Bool use eqb };
@@ -341,6 +342,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures shows { Goes_over self.old self.new stepper.old stepper.new 0 stepper.new.inner.engine.memory.count }
     {
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
         while slot < count {
@@ -735,6 +737,8 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        requires waited { hold_of slot stepper.old.waits.holds ≢ None }
+        ensures shows { Goes_over self.old self.new stepper.old stepper.new slot (slot + 1) }
     {
         let Some(job) = stepper.engine().job(slot) else {
             return;
@@ -786,6 +790,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures shows { (count : ℕ) → Goes_over self.old self.new stepper.old stepper.new count count }
     {
         while self.waiting.len() > 0 {
             let one = &self.waiting[0];

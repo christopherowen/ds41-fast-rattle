@@ -10,12 +10,13 @@ from Rattle.begin.specs use
     starts_with, way_at
 from Rattle.begin.specs.Lemmas.Lists use at-drop, long-drop, long-set, set-beside, set-here
 from Rattle.begin.types use Past, Pasts, Way
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use swept-same
 from Rattle.drive.crate.proofs.Halted use runs-held
 from Rattle.drive.crate.proofs.Seen use drops-both, drops-none, is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
 from Rattle.drive.crate.proofs.Showing use Comes_in, Goes_on, elsewhere-stays, elsewhere-was, forget-drops
 from Rattle.drive.specs use cached_by, spans_in
-from Rattle.drive.specs.Pictured use All_cover, Covers, One_of, Owed, Pictured, Waits_right, drops_any, first_row, mark_end
+from Rattle.drive.specs.Pictured use All_cover, Covers, None_over, One_of, Owed, Pictured, Waits_right, drops_any, first_row, mark_end
 from Rattle.drive.specs.Pictures use all_moved, left_by, marks_at, marks_in, moves, needed, owes_new, put_marks, those_elsewhere
 from Rattle.drive.types use pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture
 from Rattle.gallery.types use prefix_image-Mark as Mark
@@ -25,7 +26,7 @@ from Rattle.serve.specs use Runs_on, held_by, job_of, text_of
 from Rattle.serve.types use Job
 from Rattle.shown.types use Place
 from Rattle.step.types use Stepper
-from Rattle.turn.specs use hold_of
+from Rattle.turn.specs use hold_of, is_free, is_reading, stays, stays_for
 from Rattle.turn.types use Hold
 from Rattle.weave.specs use is_begun
 from RattleGenerated.Prelude use None, Option, Some
@@ -570,3 +571,63 @@ takes-in {was} {now} {old} {new} {before} {after} {own} {ways} {choice} {one = o
     its_marks : marks_at now own ≡ marks_in pictures
     its_marks = ap (λ marks. get_or marks own []) marks
         ∙ marks-put was.marks own (marks_in pictures) (omega only (there.wide, inside))
+
+-- ## Who goes on waiting
+
+free-is : {hold : Option Hold} → is_free hold ≡ true → hold ≡ None
+free-is {hold = None} _ = refl
+free-is {hold = Some _} never = absurd (grind only never)
+
+reads-for : {id held : ℕ} (job : Option Job) → is_reading id held job ≡ true → (one : Job) × (job ≡ Some one)
+reads-for None never = absurd (grind only never)
+reads-for (Some one) _ = (one, refl)
+
+-- One that waits still does if the slot that it waits for runs on.
+stays-on : {before after : Stepper} {slot : ℕ} → hold_of slot after.waits.holds ≡ hold_of slot before.waits.holds
+    → Runs_on slot before.inner.engine after.inner.engine
+    → ((donor : ℕ) (one : Job) → job_of donor before.inner.engine ≡ Some one → hold_of donor before.waits.holds ≡ None
+      → Runs_on donor before.inner.engine after.inner.engine × (hold_of donor after.waits.holds ≡ hold_of donor before.waits.holds))
+    → stays slot before.inner.engine before.waits.holds ≡ true → stays slot after.inner.engine after.waits.holds ≡ true
+stays-on {before} {after} {slot} hold runs donors is =
+    ap (stays_for slot after.inner.engine after.waits.holds) hold ∙ on (hold_of slot before.waits.holds) is
+  where
+    on : (hold : Option Hold) → stays_for slot before.inner.engine before.waits.holds hold ≡ true
+        → stays_for slot after.inner.engine after.waits.holds hold ≡ true
+    on None never = absurd (grind only never)
+    on (Some hold) is =
+        let own : is_reading hold.request (held_by slot before.inner.engine) (job_of slot before.inner.engine) ≡ true = grind only is in
+        let its : is_reading hold.donor (held_by hold.slot before.inner.engine) (job_of hold.slot before.inner.engine) ≡ true = grind only is in
+        let less : ltb (held_by hold.slot before.inner.engine) hold.kept ≡ true = grind only is in
+        let free : is_free (hold_of hold.slot before.waits.holds) ≡ true = grind only is in
+        let (one, there) = reads-for (job_of hold.slot before.inner.engine) its in
+        let (donor, its_hold) = donors hold.slot one there (free-is free) in
+        let own' : is_reading hold.request (held_by slot after.inner.engine) (job_of slot after.inner.engine) ≡ true =
+          ap (λ held. is_reading hold.request held (job_of slot after.inner.engine)) (runs-held runs)
+            ∙ ap (is_reading hold.request (held_by slot before.inner.engine)) runs.job ∙ own in
+        let its' : is_reading hold.donor (held_by hold.slot after.inner.engine) (job_of hold.slot after.inner.engine) ≡ true =
+          ap (λ held. is_reading hold.donor held (job_of hold.slot after.inner.engine)) (runs-held donor)
+            ∙ ap (is_reading hold.donor (held_by hold.slot before.inner.engine)) donor.job ∙ its in
+        let less' : ltb (held_by hold.slot after.inner.engine) hold.kept ≡ true =
+          ap (λ held. ltb held hold.kept) (runs-held donor) ∙ less in
+        let free' : is_free (hold_of hold.slot after.waits.holds) ≡ true = ap is_free its_hold ∙ free in
+        grind only (own', its', less', free')
+
+-- A request has got a slot, and all others still wait for the same ones. `first` and `later` say how many slots are looked at.
+pub gets-over : {old new : Pasts} {before after : Stepper} {own : ℕ} {ways : List Way} {choice salt : ℕ} {one : Job}
+    {orders : List Order} {first later : ℕ} → Gets_slot old new before after own ways choice salt one orders
+    → ((donor : ℕ) (one : Job) → job_of donor before.inner.engine ≡ Some one → hold_of donor before.waits.holds ≡ None
+      → Runs_on donor before.inner.engine after.inner.engine × (donor ≢ own))
+    → (hold_of own after.waits.holds ≡ None) ⊎ (stays own after.inner.engine after.waits.holds ≡ true)
+    → ((slot : ℕ) (one : Job) → slot < later → slot ≢ own → job_of slot after.inner.engine ≡ Some one → slot < first)
+    → None_over before first → None_over after later
+gets-over {before = before} {after = after} {own = own} it donors its fewer over slot one below is = elim (same_or_not slot own) [
+  | inl same ↦ subst (λ slot. (hold_of slot after.waits.holds ≡ None) ⊎ (stays slot after.inner.engine after.waits.holds ≡ true))
+      (sym same) its
+  | inr apart ↦
+      let (was, runs) = it.others slot one apart is in
+      elim (over slot one (fewer slot one below apart is) was) [
+        | inl none ↦ inl (it.hold slot apart ∙ none)
+        | inr waits ↦ inr (stays-on {before = before} {after = after} (it.hold slot apart) runs
+            (λ donor job runs free. let (on, differs) = donors donor job runs free in (on, it.hold donor differs)) waits)
+      ]
+]

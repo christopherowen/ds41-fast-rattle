@@ -5,6 +5,7 @@ from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.specs.Few use writing
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, half_in
 from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines, Lines_below, Waiting_below
+from Rattle.drive.specs.Pictured use Goes_over
 from Rattle.drive.types use Sent, pictures-Held as Held, pictures-Owing as Owing
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
@@ -112,7 +113,8 @@ books-impl-Books-go_on = record {
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
         (half_in now.self.old.pasts now.stepper.old)
       × (now.self.old.waiting ≡ now.args.self.old.waiting)
-      × (length now.self.old.album.owing ≤ length now.args.self.old.album.owing);
+      × (length now.self.old.album.owing ≤ length now.args.self.old.album.owing)
+      × Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old 0 now.slot;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 

@@ -53,6 +53,7 @@ pub mod Places
 pub mod Picturing
 pub mod Preparing
 pub mod Queue
+pub mod Restarting
 pub mod Resumes
 pub mod Rows
 pub mod Seen

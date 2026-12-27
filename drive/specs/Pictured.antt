@@ -3,7 +3,10 @@
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use past_at
+from Rattle.begin.specs.Mover use World
 from Rattle.begin.types use Pasts
+from Rattle.drive.specs.Lines use Has_lines
+from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Pictures use marks_at, number_of
 from Rattle.drive.specs.Taken use length_for
 from Rattle.drive.types use
@@ -174,6 +177,16 @@ Ready album stepper = None_over stepper stepper.inner.engine.memory.count × All
 abbrev pub Shows_right : Books → Stepper → List Place → Type 0
 Shows_right books stepper places =
     Pictured books.album books.pasts stepper.inner.engine [] books.orders places × Waits_right books.album books.pasts stepper
+
+-- What the mover has, and that all requests have lines, is known as well.
+abbrev pub Known_there : Books → Stepper → World → List Place → Type 0
+Known_there books stepper world places =
+    Matches books.pasts stepper.inner world × Has_lines books.lines stepper.inner.engine × Shows_right books stepper places
+
+-- `Shows_right` still holds, and whoever could go on in the slots before `later` has begun anew.
+abbrev pub Goes_over : (old new : Books) → (before after : Stepper) → (first later : ℕ) → Type 0
+Goes_over old new before after first later = (world : World) (places : List Place) → Known_there old before world places
+    → Shows_right new after places × (None_over before first → None_over after later)
 
 abbrev pub Still_shows : (old new : Books) → (before after : Stepper) → Type 0
 Still_shows old new before after = (places : List Place) → Shows_right old before places → Shows_right new after places
