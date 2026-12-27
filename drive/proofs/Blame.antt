@@ -86,7 +86,7 @@ blamed-all {parts = parts} {answers = answers} ends before at part answer _ is_p
 
 pub books-impl-Books-blame-loop-at-preserved : goal.books-impl-Books-blame-loop-at-preserved-goal
 books-impl-Books-blame-loop-at-preserved it =
-    let (settings, slots, many, before, fits, clean) = it.loop-at.invariant in
+    let (settings, slots, many, before, fits, clean, rules) = it.loop-at.invariant in
     let old = it.loop-at.self-pasts.origins.slots in
     let parts = it.args.parts.now in
     let answers = it.args.answers.now in
@@ -95,7 +95,8 @@ books-impl-Books-blame-loop-at-preserved it =
         × (length pasts.origins.slots ≡ length it.args.self.old.pasts.origins.slots)
         × Blamed it.at.result parts answers pasts.origins.slots
         × ((engine : Engine) (world : World) → Fits it.args.self.old.pasts engine world → Fits pasts engine world)
-        × ((engine : Engine) → Is_clean it.args.self.old.pasts engine → Is_clean pasts engine) in
+        × ((engine : Engine) → Is_clean it.args.self.old.pasts engine → Is_clean pasts engine)
+        × (pasts.rules ≡ it.args.self.old.pasts.rules) in
     elim it.after-match-reason.branch [
       | inl way ↦
           let family = way.family-family.result in
@@ -107,7 +108,7 @@ books-impl-Books-blame-loop-at-preserved it =
               subst (λ count. Blamed count parts answers way.borrow-fault.new.origins.slots) (sym it.at.is)
                 (subst (λ slots. Blamed (it.loop-at.at + 1) parts answers slots) (sym marks) more),
               λ engine world first. way.fault.ensures.right engine world (fits engine world first),
-              λ engine first. way.fault.ensures.clean engine (clean engine first))
+              λ engine first. way.fault.ensures.clean engine (clean engine first), way.fault.ensures.same.0 ∙ rules)
       | inr way ↦
           let none : it.element-answers.value.reason ≡ Some Reason.Fault → ⊥ = λ fault. elim way.not-in-Some.branch [
               | inl way ↦ cc only (fault, way.in-None.is)
@@ -120,12 +121,12 @@ books-impl-Books-blame-loop-at-preserved it =
             (settings, slots, many,
               subst (λ count. Blamed count parts answers old) (sym it.at.is)
                 (blamed-on {parts = parts} {slots = old} it.element-answers.value it.element-answers.is none before),
-              fits, clean)
+              fits, clean, rules)
     ]
 
 pub books-impl-Books-blame-returns-clause-bad : goal.books-impl-Books-blame-returns-clause-bad-goal
 books-impl-Books-blame-returns-clause-bad it =
-    let (_, _, _, before, _, _) = it.loop-at.invariant in
+    let (_, _, _, before, _, _, _) = it.loop-at.invariant in
     let parts = it.args.parts.now in
     let answers = it.args.answers.now in
     let ends : (length parts ≤ it.loop-at.at) ⊎ (length answers ≤ it.loop-at.at) = elim it.not-then-at-len.branch [

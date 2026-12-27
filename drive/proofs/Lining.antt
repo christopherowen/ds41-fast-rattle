@@ -13,6 +13,7 @@ from Rattle.drive.crate.proofs.Numbers use
     line-below, lines-more, lines-push, lines-set, waiting-more, waiting-push, waiting-without
 from Rattle.drive.specs use engine_of
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, No_more, Waiting_below
+from Rattle.drive.specs.Sizes use sized-still
 from Rattle.drive.specs.Steps use Steps
 from Rattle.drive.types use books-Books as Books, request-Line as Line
 from Rattle.forms.specs use session_of
@@ -165,7 +166,7 @@ books-impl-Books-enter-invariant_of-self it =
     let was = it.ranges.self-invariant in
     let next = it.args.self.old.next_id in
     record {
-      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = was.known; waits = was.waits;
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
       numbered = (lines-more {next = next} {more = next + 1} it.args.self.old.lines omega was.numbered.0,
         subst (Waiting_below (next + 1)) (sym it.push.ensures.value)
           (waiting-push it.args.self.old.waiting _ (waiting-more {next = next} {more = next + 1} it.args.self.old.waiting omega was.numbered.1) omega));
@@ -175,7 +176,7 @@ pub books-impl-Books-end_one-invariant_of-self : goal.books-impl-Books-end_one-i
 books-impl-Books-end_one-invariant_of-self it =
     let was = it.ranges.self-invariant in
     record {
-      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = was.known; waits = was.waits;
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; takes = was.takes; right = was.right; known = was.known; waits = was.waits;
       numbered = (was.numbered.0, subst (Waiting_below it.args.self.old.next_id) (sym it.remove.ensures.rest)
         (waiting-without it.args.self.old.waiting it.loop-at.at was.numbered.1));
     }
@@ -196,6 +197,7 @@ impl-Drive-enter-invariant_of-self it =
     let (orders, pasts) = it.enter.ensures.steps in
     record {
       size = grind_qf; knows = grind_qf; tried = was.tried; more = was.more;
+      sized = sized-still {stage = old.stage} it.enter.ensures.same was.sized;
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.enter.ensures.lines) was.lined;
       steps = subst (λ orders. Steps old.doing old.sent old.stage old.held orders it.borrow-enter.new.pasts) (sym orders)
           (subst (Steps old.doing old.sent old.stage old.held old.books.orders) (sym pasts) was.steps);

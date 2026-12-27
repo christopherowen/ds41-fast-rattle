@@ -163,7 +163,8 @@ books-impl-Books-blame = record {
       × (length now.self.old.pasts.origins.slots ≡ length now.args.self.old.pasts.origins.slots)
       × Blamed now.at now.parts.now now.answers.now now.self.old.pasts.origins.slots
       × ((engine : Engine) (world : World) → Fits now.args.self.old.pasts engine world → Fits now.self.old.pasts engine world)
-      × ((engine : Engine) → Is_clean now.args.self.old.pasts engine → Is_clean now.self.old.pasts engine);
+      × ((engine : Engine) → Is_clean now.args.self.old.pasts engine → Is_clean now.self.old.pasts engine)
+      × (now.self.old.pasts.rules ≡ now.args.self.old.pasts.rules);
   loop-at-measure = λ now. length now.parts - now.at;
 }
 

@@ -1,7 +1,7 @@
 //! What the original begins with, wherever its launcher says nothing. Nobody has needed another value yet, so these are no
 //! settings here.
 
-ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from Prim.Native.Nat use ◌≤◌ };
 
 use begin::limits;
 use cut::Config;
@@ -22,13 +22,15 @@ pub const ROOM: u64 = 3586;
 /// What the loop of the engine goes by, if a pass has `rows` rows at most.
 #[total]
 pub fn settings(settings: &Settings, rows: u32) -> books::Settings
-    requires { 0 < rows }
+    requires { 2048 ≤ rows }
     ensures { (result.slots ≡ settings.now.slots) × (result.pages ≡ settings.now.tokens) × (result.slab ≡ 2048) }
+    ensures takes { (result.most ≡ rows) × (result.turn.chunk ≡ rows) × (result.turn.short ≡ 512) }
 {
     books::Settings {
         slots: settings.slots,
         pages: settings.tokens,
         longest: settings.longest,
+        most: rows,
         rule: Order { shortest_first: true, max_turns: 24 },
         turn: Shape { short: 512, max_short: if settings.slots < 16 { 16 } else { settings.slots }, chunk: rows },
         // A prompt that is done in 1.5 s isn't stopped.

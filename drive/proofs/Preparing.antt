@@ -104,14 +104,14 @@ pub books-impl-Books-prepare-loop-self-init : goal.books-impl-Books-prepare-loop
 books-impl-Books-prepare-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.requires.size, it.requires.knows, refl,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
       nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl, λ has. has)
 
 pub books-impl-Books-prepare-loop-self-preserved : goal.books-impl-Books-prepare-loop-self-preserved-goal
 books-impl-Books-prepare-loop-self-preserved it =
     let whole = it.ranges-returned-self.self-invariant in
     let (_, _, _, settings, says, slabs, lines) = it.loop-self.invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.end_one.ensures.size, it.end_one.ensures.knows,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.end_one.ensures.size, it.end_one.ensures.knows,
       it.end_one.ensures.same ∙ settings,
       counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says,
       same-then it.args.self.old it.loop-self.self it.borrow-end_one.new slabs it.end_one.ensures.slabs,
@@ -127,7 +127,7 @@ books-impl-Books-prepare-loop-self-2-init it =
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
           (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties) in
     let three = agreed-then stage old it.borrow-tidy.new it.borrow-go_on-2.new two it.go_on.ensures.says in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some, it.admit.ensures.size,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some, it.admit.ensures.size,
       it.admit.ensures.knows, it.admit.ensures.same ∙ it.go_on.ensures.same ∙ it.tidy.ensures.same ∙ settings,
       agreed-then stage old it.borrow-go_on-2.new it.borrow-admit-2.new three it.admit.ensures.says,
       may-waits old it.borrow-admit-2.new
@@ -199,7 +199,7 @@ books-impl-Books-prepare-loop-self-2-preserved it =
                 (λ mapped none. inl (end_none mapped none)), end_lines))
     ] in
     let whole = it.ranges-if-len-eq0-in-Refuse.self-invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), whole.right, whole.some,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), whole.right, whole.some,
       now.0, now.1, now.2, now.3, now.4, now.5)
   where
     old : Books

@@ -20,6 +20,7 @@ ghost {
 };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
+ghost { from Rattle.drive.specs.Sizes use Same_sizes, Takes_all };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in };
@@ -91,6 +92,8 @@ pub struct Settings {
     pub pages: u32,
     /// How many tokens a text may have.
     pub longest: u32,
+    /// How many rows the mover takes in a pass.
+    pub most: u32,
     pub rule: Rule,
     pub turn: Turn,
     pub cuts: Config,
@@ -165,6 +168,7 @@ pub struct Books {
     ghost limited: { length limits ≡ settings.slots },
     ghost bounded: { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) },
     ghost some: { 0 < settings.slab },
+    ghost takes: { Takes_all settings pasts.rules },
     ghost right: { Right guesses },
     ghost known: { Sized others settings.slots },
     /// No order waits here that only fits one moment, such as `Draft`, `Fork` or `Run`.
@@ -178,6 +182,7 @@ impl Books {
         requires chunk { (0 < rules.chunk) × (rules.chunk < 2 ^ 31) }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires some { 0 < settings.slab }
+        requires takes { Takes_all settings rules }
         ensures same { result.settings ≡ settings }
         ensures knows { (engine : _) → Follows result.others engine }
         ensures unmapped { result.mapping ≡ [] }
@@ -1067,6 +1072,7 @@ impl Books {
         ensures given { (sent : _) → result ≡ Some sent → Given sent.3 stage sent.1 shown sent.2 }
         ensures forms { (sent : _) → result ≡ Some sent → sent.0.forms ≡ self.forms }
         ensures masked { (sent : _) → result ≡ Some sent → sent.1.masked ≡ [] }
+        ensures sized { (sent : _) → result ≡ Some sent → Same_sizes sent.1 stage }
         ensures pictures {
             (sent : _) → result ≡ Some sent
             → (are_whole self.album shown.places parts.now which.now ≡ true)
@@ -1124,6 +1130,7 @@ impl Books {
         ensures same { self.new.settings ≡ self.old.settings }
         ensures limits { self.new.limits ≡ self.old.limits }
         ensures slots { self.new.pasts.slots ≡ self.old.pasts.slots }
+        ensures rules { self.new.pasts.rules ≡ self.old.pasts.rules }
         ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }

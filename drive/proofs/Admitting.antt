@@ -28,6 +28,7 @@ from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
+from Rattle.drive.specs.Sizes use Takes_all
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
 from Rattle.forms.specs use Limits, all_masks, session_of
 from Rattle.masks.types use session-Session as Session
@@ -65,10 +66,11 @@ books-impl-Books-admit-loop-self-preserved-2 it =
       ] in
     let now = both {𝓁} {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
-    let (sizes, bounded, limited, sized, wait) = whole in
+    let (sizes, bounded, limited, sized, wait, takes) = whole in
     ((grind (auto, sizes, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), bounded, limited,
         (ap (λ (tables : Tables). length tables.lists) begins.same.0 ∙ sized.0, begins.same.1 ∙ sized.1), subst All_wait (sym it.append-2.ensures.elements)
-        (wait-in-both it.loop-self.self-orders it.begins-begun.result.orders wait it.begins-begun.ensures.waits)), count, now, settings,
+        (wait-in-both it.loop-self.self-orders it.begins-begun.result.orders wait it.begins-begun.ensures.waits),
+        subst (Takes_all old.settings) (sym it.begins-begun.ensures.rules) takes), count, now, settings,
       says-then it.args.self.old was_books now_books says given,
       same-then it.args.self.old was_books now_books slabs
         (it.begins-begun.result.orders, it.append-2.ensures.elements, it.begins-begun.ensures.plain, refl,
@@ -221,7 +223,7 @@ pub books-impl-Books-admit-loop-self-init : goal.books-impl-Books-admit-loop-sel
 books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
-    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.requires.size, it.requires.knows, refl,
+    ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal

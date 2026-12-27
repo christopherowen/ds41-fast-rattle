@@ -1,0 +1,27 @@
+-- How much the mover takes, and what the settings ask of it. Start at `Sizes_so`.
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.drive.types use books-Settings as Settings
+from Rattle.resume.types use Engine as Rules
+from Rattle.stage.types use Stage
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+-- Neither a chunk nor a short prompt has more rows than a pass may have, and nor have several short ones together.
+abbrev pub Takes_all : Settings → Rules → Type 0
+Takes_all settings rules =
+    (2048 ≤ settings.most) × (settings.turn.chunk ≤ settings.most) × (settings.turn.short ≤ settings.most)
+      × (rules.chunk ≤ settings.most)
+
+abbrev pub Sizes_so : Settings → Stage → Type 0
+Sizes_so settings stage = (stage.most ≡ settings.most) × (stage.slab ≡ settings.slab)
+
+-- No order changes how much the mover takes, nor how many pages there are.
+abbrev pub Same_sizes : (next stage : Stage) → Type 0
+Same_sizes next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab)
+
+pub sized-as : {old new : Settings} {stage next : Stage} → new ≡ old → Same_sizes next stage → Sizes_so old stage → Sizes_so new next
+sized-as {next = next} same (most, _, slab) (all, slabs) =
+    subst (λ settings. Sizes_so settings next) (sym same) (most ∙ all, slab ∙ slabs)
+
+pub sized-still : {old new : Settings} {stage : Stage} → new ≡ old → Sizes_so old stage → Sizes_so new stage
+sized-still {stage = stage} same sized = subst (λ settings. Sizes_so settings stage) (sym same) sized

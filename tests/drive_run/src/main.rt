@@ -86,9 +86,12 @@ fn main() -> u8 {
     if turn.max_short == 0 || turn.chunk == 0 {
         return 2;
     }
+    if most < 2048 || turn.chunk > most || turn.short > most || rules.chunk > most {
+        return 2;
+    }
     let forms = Forms::new(read_vocabulary(&first, &mut at), MASK as usize);
-    let settings = Settings { slots, pages, longest, rule, turn, cuts, slab, memory, parked };
-    let mut drive = Drive::new(settings, rules, most, forms);
+    let settings = Settings { slots, pages, longest, most, rule, turn, cuts, slab, memory, parked };
+    let mut drive = Drive::new(settings, rules, forms);
     if !write_message(&Vec::new()) {
         return 3;
     }

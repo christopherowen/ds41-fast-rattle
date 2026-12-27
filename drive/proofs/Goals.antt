@@ -16,6 +16,7 @@ from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.specs.Lines use Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Sizes use Takes_all
 from Rattle.lead.specs use Sized
 from Rattle.lead.specs.Owed use Separate, is_owed, submitted-separate
 from Rattle.orders.specs use All_wait
@@ -85,6 +86,7 @@ books-impl-Books-land-invariant_of-self it =
       limited = it.ranges-returned-self-2.self-invariant.limited;
       bounded = it.ranges-returned-self-2.self-invariant.bounded;
       some = it.ranges-returned-self-2.self-invariant.some;
+      takes = subst (λ rules. Takes_all old.settings rules) (sym goes.rules) it.ranges-returned-self-2.self-invariant.takes;
       right = it.ranges-returned-self-2.self-invariant.right;
       known = it.ranges-returned-self-2.self-invariant.known;
       waits = subst All_wait (sym it.append.ensures.elements)
@@ -112,6 +114,8 @@ books-impl-Books-land-invariant_of-self-2 it =
           limited = subst limits_of (sym way.self-is) way.ranges-returned-self-4.self-invariant.limited;
           bounded = subst Bounded (sym way.self-is) way.ranges-returned-self-4.self-invariant.bounded;
           some = subst Some_pages (sym way.self-is) way.ranges-returned-self-4.self-invariant.some;
+          takes = subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.self-is)
+            way.ranges-returned-self-4.self-invariant.takes;
           right = it.loop-one.invariant.0;
           known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
             way.ranges-returned-self-4.self-invariant.known;
@@ -134,6 +138,10 @@ books-impl-Books-land-invariant_of-self-2 it =
                 it.ranges-returned-self-2.self-invariant.bounded);
             some = subst Some_pages (sym way.self-is)
               (subst (λ (settings : Settings). 0 < settings.slab) (sym same) it.ranges-returned-self-2.self-invariant.some);
+            takes = subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.self-is)
+              (subst (λ settings. Takes_all settings it.borrow-blame.new.pasts.rules) (sym same)
+                (subst (λ rules. Takes_all old.settings rules) (sym (it.blame.ensures.rules ∙ goes.rules))
+                  it.ranges-returned-self-2.self-invariant.takes));
             right = it.loop-one.invariant.0;
             known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
               (subst (Sized it.borrow-blame.new.others) (sym (ap (λ (settings : Settings). settings.slots) same))

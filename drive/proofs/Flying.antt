@@ -22,6 +22,7 @@ from Rattle.drive.specs.Masks use No_form, wanted
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so
 from Rattle.drive.specs.Sent use Flies, Sends_next
+from Rattle.drive.specs.Sizes use sized-as
 from Rattle.drive.specs.Split use Sends_tries
 from Rattle.drive.specs.Steps use Ran_to, Tried_out, engine_in, parts_in
 from Rattle.drive.types use books-Books as Books
@@ -135,6 +136,7 @@ fly-invariant_of-result it =
       memory = passes it.args.books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends ∙ same.0)
           ((it.pass.ensures.slabs sent sends).0 ∙ mapping) it.requires.memory;
       taken = (tt, tt); masked = it.pass.ensures.masked sent sends;
+      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends ∙ kept) (it.pass.ensures.sized sent sends) it.requires.sized;
       lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends ∙ lines)) it.requires.lined;
     }
 
@@ -174,6 +176,7 @@ try_out-invariant_of-result it =
           })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
       taken = (tt, tt);
+      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends) (it.pass.ensures.sized sent sends) it.requires.sized;
       masked = (subst (λ (forms : Forms). No_form forms.all (engine_in run) (parts_in run)) (sym (it.pass.ensures.forms sent sends)) it.requires.masked.0, tt);
       lined = subst (λ lines. Has_lines lines (engine_in run)) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
     }
@@ -208,6 +211,7 @@ slice-invariant_of-result it =
         subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;
       taken = (tt, tt); masked = _;
+      sized = sized-as {stage = it.args.stage} {next = sent.1} (it.pass.ensures.same sent sends) (it.pass.ensures.sized sent sends) it.requires.sized;
       lined = subst (λ lines. Has_lines lines inner.engine) (sym (it.pass.ensures.lines sent sends)) it.requires.lined;
     }
 

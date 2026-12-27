@@ -15,7 +15,7 @@ from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Settled use Settled
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
-from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps
+from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.crate.proofs.Turned use all-bare, few-slabs, length-bare
 from Rattle.drive.specs.Branches use capped
@@ -67,7 +67,7 @@ books-impl-Books-pass-invariant_of-books it =
     let lent = it.work.ensures.lent it.unwrap-work.result it.unwrap-work.ensures.value in
     let was = it.ranges.self-invariant in
     let known = it.sent.ensures.size it.args.self.settings.slots (lent.size.0 ∙ was.known.0, lent.size.1 ∙ was.known.1) in
-    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
+    record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; takes = was.takes; right = was.right; known = known; waits = was.waits; numbered = was.numbered }
 
 pub books-impl-Books-land-tell-requires-clause-knows : goal.books-impl-Books-land-tell-requires-clause-knows-goal
 books-impl-Books-land-tell-requires-clause-knows it =
@@ -146,15 +146,15 @@ small count few = grind only few
 pub impl-Drive-new-invariant_of-result : goal.impl-Drive-new-invariant_of-result-goal
 unfolding nothing_yet
 impl-Drive-new-invariant_of-result it =
-    let inner = it.bare.result.inner in
+    let inner = it.bare-stepper.result.inner in
     let engine = inner.engine in
     let settings = it.args.settings in
     let few = it.requires.bounded.0 in
     let no_job : (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → ⊥ =
-      λ slot job runs. absurd (grind only (it.bare.ensures.nobody slot, runs)) in
+      λ slot job runs. absurd (grind only (it.bare-stepper.ensures.nobody slot, runs)) in
     let unused : Unused engine nothing_yet = record {
-      few = subst (◌≤ 64) (sym it.bare.ensures.size) few;
-      slots = λ slot. grind only (it.bare.ensures.nobody slot, it.bare.ensures.empty slot);
+      few = subst (◌≤ 64) (sym it.bare-stepper.ensures.size) few;
+      slots = λ slot. grind only (it.bare-stepper.ensures.nobody slot, it.bare-stepper.ensures.empty slot);
       checks = λ _. refl;
     } in
     let books = it.new-books.result in
@@ -162,7 +162,7 @@ impl-Drive-new-invariant_of-result it =
     let agrees : Agrees nothing_yet it.new-stage.result =
       subst (Agrees nothing_yet) (sym it.new-stage.ensures.value) (start-agrees _ _ _ _ ((λ _. (refl, refl, refl)), (λ _. refl))) in
     let matches : Matches books.pasts inner nothing_yet = record {
-      fits = it.new-books.ensures.right engine nothing_yet it.bare.ensures.size unused;
+      fits = it.new-books.ensures.right engine nothing_yet it.bare-stepper.ensures.size unused;
       clean = λ slot _. it.new-books.ensures.nothing.1 slot;
       shut = λ _ _ _ _. refl;
       short = λ slot job runs. absurd (no_job slot job runs);
@@ -171,7 +171,7 @@ impl-Drive-new-invariant_of-result it =
       settled-from (nothing_yet, agrees, nothing_yet, told-neutral orders neutral, matches) in
     let entries = pages ((5 * settings.pages + 1) / 2) + 4 * settings.slots in
     let all = slabs_of entries settings.slab in
-    let bare : mapped_in engine ≡ all_away all = it.bare.ensures.none_mapped.1 in
+    let bare : mapped_in engine ≡ all_away all = it.bare-stepper.ensures.none_mapped.1 in
     let few_enough : all ≤ 4294967295 = omega only (few-slabs entries settings.slab it.requires.some, few, it.requires.bounded.1) in
     let seen : it.backing-backing.result.now.mapped ≡ mapped_in engine =
       grind (it.backing-backing.ensures, it.memory.ensures, it.engine.ensures) in
@@ -180,7 +180,7 @@ impl-Drive-new-invariant_of-result it =
     let begins_bare : it.new-stage.result.mapped ≡ mapped_in engine =
       ap (λ (stage : Stage). stage.mapped) it.new-stage.ensures.value ∙ ap (λ count. many count false) count ∙ all-bare all ∙ sym bare in
     record {
-      size = it.bare.ensures.size ∙ sym (ap (λ settings. settings.slots) (it.open.ensures.same ∙ it.new-books.ensures.same));
+      size = it.bare-stepper.ensures.size ∙ sym (ap (λ settings. settings.slots) (it.open.ensures.same ∙ it.new-books.ensures.same));
       knows = subst (λ others. Follows others engine) (sym it.open.ensures.others) (it.new-books.ensures.knows engine);
       tried = tt;
       more = _;
@@ -192,6 +192,7 @@ impl-Drive-new-invariant_of-result it =
       taken = (tt, tt);
       lined = λ slot job runs. absurd (no_job slot job runs);
       masked = _;
+      sized = grind only (it.open.ensures.same, it.new-books.ensures.same, it.new-stage.ensures.value);
     }
 
 pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal
@@ -210,6 +211,13 @@ books-impl-Books-pass-returns-2-clause-slabs it sent is =
       | inl way ↦ run-keeps it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
     ])
+
+pub books-impl-Books-pass-returns-2-clause-sized : goal.books-impl-Books-pass-returns-2-clause-sized-goal
+books-impl-Books-pass-returns-2-clause-sized it sent is =
+    elim it.if-len-eq0.branch [
+      | inl way ↦ run-sizes it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
+      | inr way ↦ run-sizes way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
+    ]
 
 -- It uses up the masks.
 pub books-impl-Books-pass-returns-2-clause-masked : goal.books-impl-Books-pass-returns-2-clause-masked-goal

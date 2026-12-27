@@ -426,6 +426,7 @@ impl Pasts {
             → Restarted slot (all_starts ways.now) got.now before engine.now
             → Begins_well self.new engine.now got.now ways.now salt result world
         }
+        ensures rules { self.new.rules ≡ self.old.rules }
         ensures clean { Is_clean self.new engine.now }
         ensures origins {
             self.new.origins.slots

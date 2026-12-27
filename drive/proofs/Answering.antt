@@ -10,6 +10,7 @@ from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Landing use lands-lined, lands-settled
 from Rattle.drive.crate.proofs.Lined use lined-with
+from Rattle.drive.crate.proofs.Mapped use sizes-stay
 from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
 from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
@@ -20,6 +21,7 @@ from Rattle.drive.specs.Masks use Between_so, wanted
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sizes use sized-as, sized-still
 from Rattle.drive.specs.Steps use Goes_so, Steps
 from Rattle.drive.specs.Taken use If_held
 from Rattle.drive.types use Doing, Drive, Sent
@@ -68,6 +70,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
           (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
       taken = (none-held (taken-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.taken).0, tt);
       masked = _;
+      sized = sized-still {stage = old.stage} it.mapped.ensures.same it.ranges.self-invariant.sized;
       lined = it.mapped.ensures.lines (lined-with old it.in-Rests.is it.ranges.self-invariant.lined);
     }
 
@@ -96,6 +99,8 @@ impl-Drive-heard-invariant_of-result-in-Full it =
         subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
       taken = (none-held (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0,
         maps-between old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps));
+      sized = sized-as {stage = old.stage} {next = next} it.refused.ensures.same (sizes-stay (Order.Unmap it.refused.result) old.stage next
+        (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value)) it.ranges.self-invariant.sized;
       masked = masks-elsewhere old.doing Sent.Map Sent.Nothing tt (masks-at old refl it.in-Map.is refl it.ranges.self-invariant.masked);
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.refused.ensures.lines) it.ranges.self-invariant.lined;
     }
@@ -112,6 +117,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
       memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
           (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
       taken = taken-with old refl it.in-First.is it.ranges.self-invariant.taken;
+      sized = sized-still {stage = old.stage} it.first.ensures.same it.ranges.self-invariant.sized;
       masked = masks-elsewhere old.doing Sent.First Sent.Nothing tt (masks-at old refl it.in-First.is refl it.ranges.self-invariant.masked);
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.first.ensures.lines) it.ranges.self-invariant.lined;
     }
@@ -133,6 +139,7 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
           (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
       taken = (asked.0, tt);
       masked = _;
+      sized = sized-still {stage = old.stage} it.land-stepper.ensures.same it.ranges.self-invariant.sized;
       lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks.field-0} (it.land-stepper.ensures.lands stepper it.in-Some.is)
           (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is)
           (lined-with old it.in-Asks.is it.ranges.self-invariant.lined);
@@ -169,6 +176,7 @@ impl-Drive-heard-invariant_of-result-in-Some it =
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
       memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
       taken = (none-held none_held, tt);
+      sized = it.ranges.self-invariant.sized;
       masked = subst (λ held. Between_so (wanted old.books.forms.all run.step.pass.engine flight) old.stage.masked held) (sym none_held)
           (inl (masks-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.masked));
       lined = lined-with old it.in-Turn.is it.ranges.self-invariant.lined;

@@ -28,6 +28,7 @@ from Rattle.drive.specs.Fitting use Lands, Still_begun
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sizes use sized-still
 from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
 from Rattle.drive.specs.Steps use All_ran, Begins_turn, Goes_so, Ran_to, Tried_out, engine_in, parts_in
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
@@ -360,6 +361,7 @@ end-invariant_of-result-2 it =
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
       memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;
       taken = (none-held none_held, tt); masked = _;
+      sized = sized-still {stage = it.args.stage} it.land-stepper.ensures.same it.requires.sized;
       lined = lands-lined {old = it.args.books} {new = new} {run = it.args.run} (it.land-stepper.ensures.lands stepper it.in-Some.is)
           (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.lines stepper it.in-Some.is) it.requires.lined;
     }

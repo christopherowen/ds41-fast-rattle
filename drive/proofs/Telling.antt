@@ -6,12 +6,14 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌<◌
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Mapped use sizes-stay
 from Rattle.drive.crate.proofs.Masking use masks-at, masks-told
 from Rattle.drive.crate.proofs.Stepping use steps-map, steps-sent, steps-tell
 from Rattle.drive.crate.proofs.Taking use none-taken, taken-with
 from Rattle.drive.crate.proofs.Waits use waits-told
 from Rattle.drive.specs.Masks use Masks_so
 from Rattle.drive.specs.Memory use Slabs_so
+from Rattle.drive.specs.Sizes use sized-as
 from Rattle.drive.specs.Steps use Steps, awaited_by
 from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so
 from Rattle.drive.types use Doing, Drive, Sent
@@ -96,6 +98,7 @@ tell-invariant_of-result it =
     let given = sym it.give.ensures.value ∙ it.unwrap.ensures.value in
     record {
       size = grind_qf; knows = grind_qf; lined = it.ranges.drive-invariant.lined; tried = grind_qf; more = it.ranges.drive-invariant.more;
+      sized = sized-as {old = drive.books.settings} {new = drive.books.settings} {stage = drive.stage} {next = next} refl (sizes-stay order drive.stage next given) it.ranges.drive-invariant.sized;
       steps = subst (λ sent. Steps drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
           (steps-out drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given);
       memory = subst (λ sent. Slabs_so drive.doing sent next none drive.books) (sym it.awaited.ensures.value)
