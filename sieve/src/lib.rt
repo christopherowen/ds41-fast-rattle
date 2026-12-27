@@ -1,0 +1,118 @@
+//! Requests that let only the likeliest tokens come: `top_k`, `min_p` and `top_p`.
+//!
+//! The tokens of a row stand in an order: first the one with the largest logit, and of equal ones first the smaller. First
+//! a grammar takes tokens out. Of the others, `top_k` keeps so many of the first. `min_p` keeps those that are at least so
+//! likely, measured by the best one. Of what is left, `top_p` keeps each token that has less than so much of all chances
+//! ahead of it. What is kept draws as if there were no filter: the best score wins. So a token that was drawn from all
+//! tokens is the answer if it is kept.
+//!
+//! How likely a token is, is a whole number: 2 ^ 45 for the best one. So sums don't depend on their order.
+//!
+//! The mover has the logits, and says for each row what `Weighed` has. `pick` chooses by it. If the answer is true to the
+//! row, that is the token that the definition names (`picks` in `sieve/lemmas/Picks.antt`).
+//!
+//! The original is `include/ds41_sampler.hpp`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Rattle.sieve.specs use border, filter_of, heat_of, picked };
+
+/// The bits of 1.
+const ONE: u32 = 1_065_353_216;
+/// The bits of 2 ^ -20.
+const COLDEST: u32 = 897_581_056;
+/// The bits of -0.
+const MINUS: u32 = 2_147_483_648;
+/// The bits of the least `f32` that has all its digits.
+const LEAST: u32 = 8_388_608;
+
+/// Which tokens may come. `top_p` and `min_p` are the bits of floats.
+#[derive(Clone, Copy, Drop)]
+pub struct Filter {
+    /// 1 leaves out none.
+    pub top_p: u32,
+    /// 0 leaves out none.
+    pub top_k: u32,
+    /// 0 leaves out none.
+    pub min_p: u32,
+}
+
+/// The token with the best score of those that a row keeps.
+#[derive(Clone, Copy, Drop)]
+pub struct Best {
+    pub token: u32,
+    /// How much stands ahead of it.
+    pub ahead: u64,
+    /// How much stands ahead of the first token with a better score, or more than all have together if there is none.
+    pub next: u64,
+}
+
+/// What the mover says of a row.
+#[derive(Clone, Copy, Drop)]
+pub struct Weighed {
+    /// Some number of the row isn't finite.
+    pub faulty: bool,
+    /// How much all tokens have together that `top_k` and `min_p` leave.
+    pub total: u64,
+    /// How much stands ahead of the token that the row gives without a filter, if they leave it.
+    pub own: Option<u64>,
+    pub best: Option<Best>,
+}
+
+/// The temperature that a request draws with, and its filter. The original is `take_filter`.
+///
+/// A temperature above 0 is at least 2 ^ -20. Lower ones would hide the noise behind the logits. A `top_k` of 1 leaves only the
+/// best token, which is what a temperature of 0 draws.
+#[total]
+pub fn take(temperature: u32, filter: Filter) -> (u32, Option<Filter>)
+    ensures { result ≡ (heat_of temperature filter.top_k, filter_of temperature filter) }
+{
+    if temperature == 0 || temperature >= MINUS || filter.top_k == 1 {
+        return (0, None);
+    }
+    let heat = if temperature < COLDEST { COLDEST } else { temperature };
+    if filter.top_p < ONE || filter.top_k > 0 || filter.min_p > 0 { (heat, Some(filter)) } else { (heat, None) }
+}
+
+/// A token is kept if less than this stands ahead of it: `top_p` of all, rounded up. The original is
+/// `TokenFilter::border`.
+#[total]
+pub fn border(top_p: u32, total: u64) -> u64
+    ensures { result ≡ border top_p total }
+{
+    if top_p >= ONE {
+        return 18_446_744_073_709_551_615;
+    }
+    let (digits, parts) = if top_p < LEAST { (top_p, 149) } else { (LEAST + top_p % LEAST, 150 - top_p / LEAST) };
+    if parts > 100 {
+        // It is above 0, and less than 1.
+        return if digits == 0 || total == 0 { 0 } else { 1 };
+    }
+    let whole = 1_u128 << parts;
+    ((digits as u128 * total as u128 + (whole - 1)) / whole) as u64
+}
+
+#[total]
+fn best_in(border: u64, best: Option<Best>) -> Option<u32>
+    ensures { result ≡ specs.best_in border best }
+{
+    let it = best?;
+    if it.ahead < border && border <= it.next { Some(it.token) } else { None }
+}
+
+/// The token that a row gives. `own` is the one that it gives without a filter, if it may come. `None` means that the row has
+/// a fault, or that no token may come. The original is `draw_filtered`.
+#[total]
+pub fn pick(top_p: u32, own: Option<u32>, said: Weighed) -> Option<u32>
+    ensures { result ≡ picked top_p own said }
+{
+    if said.faulty {
+        return None;
+    }
+    let border = border(top_p, said.total);
+    match said.own {
+        Some(ahead) if ahead < border => own,
+        _ => best_in(border, said.best),
+    }
+}

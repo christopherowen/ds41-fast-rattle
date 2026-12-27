@@ -1,0 +1,163 @@
+-- Which token a row gives to a request that lets only its likeliest tokens come. Start at `drawn`.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.sieve.types use Best, Filter, Weighed
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ## What a request asks for
+
+-- The bits of 2 ^ -20. No temperature above 0 is lower.
+abbrev pub coldest : ℕ
+coldest = 897581056
+
+-- The bits of a temperature that isn't above 0 are 0, or those of -0.
+abbrev pub is_cold : (temperature : ℕ) → Bool
+is_cold temperature = eqb temperature 0 || leb 2147483648 temperature
+
+abbrev pub heat_of : (temperature top_k : ℕ) → ℕ
+heat_of temperature top_k =
+    cond (is_cold temperature || eqb top_k 1) 0 (cond (ltb temperature coldest) coldest temperature)
+
+-- Whether a filter leaves out any token: `top_p` is below 1, or there is a `top_k` or a `min_p`.
+abbrev pub acts : Filter → Bool
+acts filter = ltb filter.top_p 1065353216 || (ltb 0 filter.top_k || ltb 0 filter.min_p)
+
+-- Where the likeliest token comes anyway, there is no filter.
+abbrev pub filter_of : (temperature : ℕ) → Filter → Option Filter
+filter_of temperature filter =
+    cond (eqb (heat_of temperature filter.top_k) 0) None (cond (acts filter) (Some filter) None)
+
+-- ## How much of all chances may stand ahead of a token
+
+-- An `f32` from 0 to 1 is `digits / 2 ^ parts`, if its bits are such.
+abbrev pub digits : (bits : ℕ) → ℕ
+digits bits = cond (ltb bits 8388608) bits (8388608 + bits % 8388608)
+
+abbrev pub parts : (bits : ℕ) → ℕ
+parts bits = cond (ltb bits 8388608) 149 (150 - bits / 8388608)
+
+-- `top_p` of `total`, rounded up. If `top_p` is 1, no token has so much ahead of it.
+abbrev pub border : (top_p total : ℕ) → ℕ
+border top_p total =
+    cond (leb 1065353216 top_p) 18446744073709551615
+      ((digits top_p * total + (2 ^ parts top_p - 1)) / 2 ^ parts top_p)
+
+-- ## A row
+
+-- What the numbers of a row say of its tokens. Where a function gives the place of a float among all floats, a larger
+-- float has a larger place.
+pub record Row : Type 0 where
+  -- Some number of the row isn't finite.
+  pub faulty : Bool
+  -- The place of each token's logit.
+  pub logit : ℕ → ℕ
+  -- The place of each token's score: its logit over the temperature, and the noise that the seed and the position give it.
+  pub score : ℕ → ℕ
+  -- Whether a token is at least `min_p` times as likely as the best one.
+  pub near : (min_p best token : ℕ) → Bool
+  -- How likely a token is. The best one has 2 ^ 45.
+  pub mass : (best token : ℕ) → ℕ
+
+-- The tokens stand in an order: first the one with the largest logit, and of equal ones first the smaller.
+abbrev pub is_ahead : Row → (one other : ℕ) → Bool
+is_ahead row one other =
+    ltb (row.logit other) (row.logit one) || (eqb (row.logit one) (row.logit other) && ltb one other)
+
+abbrev pub beats : Row → (one other : ℕ) → Bool
+beats row one other =
+    ltb (row.score other) (row.score one) || (eqb (row.score one) (row.score other) && ltb one other)
+
+-- How much the tokens below `size` have together that `which` names.
+abbrev pub sum : (size : ℕ) (which : ℕ → Bool) (of : ℕ → ℕ) → ℕ
+sum zero _ _ = 0
+sum (suc size) which of = sum size which of + cond (which size) (of size) 0
+
+-- The one of them that is `over` all others.
+abbrev pub first : (size : ℕ) (which : ℕ → Bool) (over : ℕ → ℕ → Bool) → Option ℕ
+first zero _ _ = None
+first (suc size) which over =
+    cond (which size)
+      (elim (first size which over) [ None ↦ Some size | Some other ↦ cond (over size other) (Some size) (Some other) ])
+      (first size which over)
+
+mod _ (size : ℕ) (row : Row) (may : ℕ → Bool) (filter : Filter) where
+  -- How many of the tokens that may come stand ahead of this one.
+  abbrev pub place : (token : ℕ) → ℕ
+  place token = sum size (λ other. may other && is_ahead row other token) (λ _. 1)
+
+  abbrev pub best : ℕ
+  best = elim (first size may (is_ahead row)) [ None ↦ 0 | Some token ↦ token ]
+
+  -- The tokens that `top_k` and `min_p` leave.
+  abbrev pub is_left : (token : ℕ) → Bool
+  is_left token =
+      ltb token size && (may token && ((eqb filter.top_k 0 || ltb (place token) filter.top_k)
+        && (eqb filter.min_p 0 || row.near filter.min_p best token)))
+
+  abbrev pub ahead : (token : ℕ) → ℕ
+  ahead token = sum size (λ other. is_left other && is_ahead row other token) (row.mass best)
+
+  abbrev pub total : ℕ
+  total = sum size is_left (row.mass best)
+
+  -- The tokens that `top_p` leaves too: less than `top_p` of what is left stands ahead of them.
+  abbrev pub is_kept : (token : ℕ) → Bool
+  is_kept token = is_left token && ltb (ahead token) (border filter.top_p total)
+
+  -- `own` is the token that the row gives without a filter, if it may come. It is the answer if it is kept. Otherwise the
+  -- answer is the token with the best score of those that are kept. `None` means that the row has a fault, or that no
+  -- token may come.
+  abbrev pub drawn : (own : Option ℕ) → Option ℕ
+  drawn own =
+      cond row.faulty None
+        (elim own [
+          | Some token ↦ cond (is_kept token) (Some token) (first size is_kept (beats row))
+          | None ↦ first size is_kept (beats row)
+        ])
+
+  -- ## What rank 0 hears of a row
+
+  abbrev pub own_ahead : (own : Option ℕ) → Option ℕ
+  own_ahead None = None
+  own_ahead (Some token) = cond (is_left token) (Some (ahead token)) None
+
+  -- No token that is kept is better than this one. It is enough that it beats all with less than `next` ahead of them.
+  abbrev pub IsBest : Best → Type 0
+  IsBest it =
+      (is_left it.token ≡ true) × (it.ahead ≡ ahead it.token) × (it.ahead < border filter.top_p total)
+        × (border filter.top_p total ≤ it.next)
+        × ((other : ℕ) → is_left other ≡ true → ahead other < it.next → (other ≡ it.token) ⊎ (beats row it.token other ≡ true))
+
+  abbrev pub TellsBest : Option Best → Type 0
+  TellsBest None = (token : ℕ) → is_left token ≡ false
+  TellsBest (Some it) = IsBest it
+
+  abbrev pub is_kept_in : Option ℕ → Bool
+  is_kept_in None = false
+  is_kept_in (Some ahead) = ltb ahead (border filter.top_p total)
+
+  -- The answer is true to the row. If `own` is kept, nobody asks for the best one.
+  abbrev pub Tells : (own : Option ℕ) → Weighed → Type 0
+  Tells own said =
+      (said.faulty ≡ row.faulty) × (said.total ≡ total) × (said.own ≡ own_ahead own)
+        × (is_kept_in said.own ≡ false → TellsBest said.best)
+
+-- ## What rank 0 makes of it
+
+abbrev pub best_in : (border : ℕ) → Option Best → Option ℕ
+best_in _ None = None
+best_in border (Some it) = cond (ltb it.ahead border && leb border it.next) (Some it.token) None
+
+abbrev pub picked : (top_p : ℕ) (own : Option ℕ) → Weighed → Option ℕ
+picked top_p own said =
+    cond said.faulty None
+      (elim said.own [
+        | None ↦ best_in (border top_p said.total) said.best
+        | Some ahead ↦ cond (ltb ahead (border top_p said.total)) own (best_in (border top_p said.total) said.best)
+      ])

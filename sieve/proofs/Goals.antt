@@ -1,0 +1,109 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.sieve.crate.needs {𝓁} as goal
+from Rattle.sieve.specs use border, digits, parts
+from native.Nat use div-eq_of_lt, div-eq_of_lt-le, div-lt_iff_lt-mul, mod-eq_of_lt, mul-le-mul_left, mul-le-mul_right, pow-le-pow_right
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+power-up : (one other : ℕ) → one ≤ other → 2 ^ one ≤ 2 ^ other
+power-up one other few = pow-le-pow_right (omega only) few
+
+-- A part of 1 that is above 0 is 1, rounded up.
+one-up : (some whole : ℕ) → 0 < some → some ≤ whole → (some + (whole - 1)) / whole ≡ 1
+one-up some whole there less =
+    div-eq_of_lt-le {k = 1} whole {m = some + (whole - 1)} (omega only (there, less)) (omega only (there, less))
+
+-- At most `whole` times a word, over `whole`, stays a word.
+stays-short : (digits total whole : ℕ) → digits ≤ whole → 0 < whole → total < 18446744073709551616
+    → (digits * total + (whole - 1)) / whole < 18446744073709551616
+stays-short digits total whole few there short =
+    let less : digits * total ≤ whole * total = mul-le-mul_right total few in
+    let most : whole * total ≤ whole * 18446744073709551615 = mul-le-mul_left whole (omega only (short)) in
+    (div-lt_iff_lt-mul there).1 (omega only (less, most, there))
+
+few-digits : (bits : ℕ) → digits bits < 16777216
+few-digits bits = grind
+
+-- The digits lie behind the point, as `top_p` is below 1.
+some-parts : (bits : ℕ) → bits < 1065353216 → 24 ≤ parts bits
+some-parts bits less = grind (less)
+
+product-short : (digits total : ℕ) → digits < 16777216 → total < 18446744073709551616
+    → digits * total < 309485009821345068724781056
+product-short digits total few short =
+    let less : digits * total ≤ 16777215 * total = mul-le-mul_right total (omega only few) in
+    omega only (less, short)
+
+product-there : (one other : ℕ) → 0 < one → 0 < other → 0 < one * other
+product-there (suc one) (suc other) _ _ = omega
+product-there zero _ never _ = absurd (omega never)
+product-there _ zero _ never = absurd (omega never)
+
+-- With so many parts, `top_p` of a word is less than 1.
+all-behind : (bits total : ℕ) → total < 18446744073709551616 → 100 < parts bits → 0 < digits bits → 0 < total
+    → (digits bits * total + (2 ^ parts bits - 1)) / 2 ^ parts bits ≡ 1
+all-behind bits total short many some there =
+    let large : 2 ^ 100 ≤ 2 ^ parts bits = power-up 100 (parts bits) (omega only (many)) in
+    one-up (digits bits * total) (2 ^ parts bits) (product-there (digits bits) total some there)
+      (omega only (product-short (digits bits) total (few-digits bits) short, large))
+
+nothing-up : (whole : ℕ) → 0 < whole → (0 + (whole - 1)) / whole ≡ 0
+nothing-up whole there = div-eq_of_lt (omega only (there))
+
+-- What the code has of `top_p`.
+mod _ (bits total some many whole : ℕ) (below : bits < 1065353216) (short : total < 18446744073709551616)
+    (is-some : some ≡ digits bits) (is-many : many ≡ parts bits) (few : many ≤ 100)
+    (is : whole ≡ (1 * 2 ^ many) % 2 ^ 128) where
+  power : whole ≡ 2 ^ many
+  power =
+      let small : 1 * 2 ^ many < 2 ^ 128 = omega only (power-up many 100 few) in
+      is ∙ (mod-eq_of_lt small ∙ omega only)
+
+  large : 16777216 ≤ whole
+  large = omega only (power, power-up 24 many (omega only (some-parts bits below, is-many)))
+
+  small : whole ≤ 1267650600228229401496703205376
+  small = omega only (power, power-up many 100 few)
+
+  some-few : some < 16777216
+  some-few = omega only (few-digits bits, is-some)
+
+  no-carry : some * total + (whole - 1) < 340282366920938463463374607431768211456
+  no-carry = omega only (product-short some total some-few short, small)
+
+  is-short : (some * total + (whole - 1)) / whole < 18446744073709551616
+  is-short = stays-short some total whole (omega only (some-few, large)) (omega only (large)) short
+
+  is-border : (some * total + (whole - 1)) / whole ≡ border bits total
+  is-border = grind (is-some, is-many, power, below)
+
+pub border-returns-then-parts-gt100 : goal.border-returns-then-parts-gt100-goal
+border-returns-then-parts-gt100 it =
+    let digits_are : it.if-top_p-lt8388608.value-field-0 ≡ digits it.args.top_p = grind in
+    let parts_are : it.if-top_p-lt8388608.value-field-1 ≡ parts it.args.top_p = grind in
+    let some : 0 < digits it.args.top_p → 0 < it.args.total
+        → (digits it.args.top_p * it.args.total + (2 ^ parts it.args.top_p - 1)) / 2 ^ parts it.args.top_p ≡ 1 =
+      all-behind it.args.top_p it.args.total it.ranges.total (omega only (parts_are, it.if-parts-gt100.is)) in
+    let none = nothing-up (2 ^ parts it.args.top_p) (omega only (power-up 0 (parts it.args.top_p) (omega only))) in
+    grind (digits_are, some, none)
+
+pub border-overflow_sub-result : goal.border-overflow_sub-result-goal
+border-overflow_sub-result it = omega only (large it.args.top_p it.args.total it.if-top_p-lt8388608.value-field-0
+    it.if-top_p-lt8388608.value-field-1 it.whole.result it.if-top_p-ge1065353216.is it.ranges.total grind grind it.if-parts-gt100.is it.whole.is)
+
+pub border-overflow_add-result : goal.border-overflow_add-result-goal
+border-overflow_add-result it = no-carry it.args.top_p it.args.total it.if-top_p-lt8388608.value-field-0
+    it.if-top_p-lt8388608.value-field-1 it.whole.result it.if-top_p-ge1065353216.is it.ranges.total grind grind it.if-parts-gt100.is it.whole.is
+
+pub border-nonzero_div-result : goal.border-nonzero_div-result-goal
+border-nonzero_div-result it = omega only (large it.args.top_p it.args.total it.if-top_p-lt8388608.value-field-0
+    it.if-top_p-lt8388608.value-field-1 it.whole.result it.if-top_p-ge1065353216.is it.ranges.total grind grind it.if-parts-gt100.is it.whole.is)
+
+pub border-cast-result-3 : goal.border-cast-result-3-goal
+border-cast-result-3 it = is-short it.args.top_p it.args.total it.if-top_p-lt8388608.value-field-0
+    it.if-top_p-lt8388608.value-field-1 it.whole.result it.if-top_p-ge1065353216.is it.ranges.total grind grind it.if-parts-gt100.is it.whole.is
+
+pub border-returns : goal.border-returns-goal
+border-returns it = is-border it.args.top_p it.args.total it.if-top_p-lt8388608.value-field-0
+    it.if-top_p-lt8388608.value-field-1 it.whole.result it.if-top_p-ge1065353216.is it.ranges.total grind grind it.if-parts-gt100.is it.whole.is

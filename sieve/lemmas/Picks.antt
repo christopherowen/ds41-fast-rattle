@@ -1,0 +1,104 @@
+-- If the mover's answer is true to a row, rank 0 picks the token that the definition names. Start at `picks`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.sieve.specs use
+    IsBest, Row, Tells, TellsBest, ahead, beats, best_in, border, drawn, first, is_kept, is_kept_in,
+    is_left, picked, total
+from Rattle.sieve.types use Best, Filter, Weighed
+from RattleGenerated.Prelude use None, Option, Some
+from native.Bool use ltb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+-- The one that is `over` all others is one of them.
+first-in : (size : ℕ) (which : ℕ → Bool) (over : ℕ → ℕ → Bool) {one : ℕ} → first size which over ≡ Some one
+  → (which one ≡ true) × (one < size)
+first-in zero _ _ never = absurd (grind (never))
+first-in (suc size) which over is = grind (first-in size which over, is)
+
+first-none : (size : ℕ) (which : ℕ → Bool) (over : ℕ → ℕ → Bool) → ((one : ℕ) → which one ≡ false)
+  → first size which over ≡ None
+first-none zero _ _ _ = refl
+first-none (suc size) which over none = grind (none size, first-none size which over none)
+
+one-way : (row : Row) (one other : ℕ) → beats row one other ≡ true → beats row other one ≡ false
+one-way row one other is = grind (is)
+
+last : (one size : ℕ) → one < suc size → (one ≡ size) ⊎ (one < size)
+last one size less = omega (less)
+
+-- One that beats all others is the first.
+first-is : (row : Row) (size : ℕ) (which : ℕ → Bool) (one : ℕ) → which one ≡ true → one < size
+  → ((other : ℕ) → which other ≡ true → (other ≡ one) ⊎ (beats row one other ≡ true))
+  → first size which (beats row) ≡ Some one
+first-is _ zero _ _ _ never _ = absurd (omega never)
+first-is row (suc size) which one is less all =
+    at (last one size less) (λ lower. first-is row size which one is lower all) where
+    before : (found : Option ℕ) → first size which (beats row) ≡ found → one ≡ size
+      → first (suc size) which (beats row) ≡ Some one
+    before None none here = grind (none, here, is)
+    before (Some other) there here =
+        let (which_other, lower) = first-in size which (beats row) there in
+        elim (all other which_other) [
+          | inl same ↦ absurd (omega (same, lower, here))
+          | inr wins ↦ grind (there, here, is, wins)
+        ]
+
+    later : (here : Bool) → which size ≡ here → one < size → first size which (beats row) ≡ Some one
+      → first (suc size) which (beats row) ≡ Some one
+    later false gone _ so_far = grind (gone, so_far)
+    later true there lower so_far = elim (all size there) [
+        | inl same ↦ absurd (omega (same, lower))
+        | inr wins ↦ grind (there, so_far, one-way row one size wins)
+      ]
+
+    at : (one ≡ size) ⊎ (one < size) → (one < size → first size which (beats row) ≡ Some one)
+      → first (suc size) which (beats row) ≡ Some one
+    at (inl here) _ = before (first size which (beats row)) refl here
+    at (inr lower) so_far = later (which size) refl lower (so_far lower)
+
+mod _ (size : ℕ) (row : Row) (may : ℕ → Bool) (filter : Filter) where
+  best-wins : (it : Best) → IsBest size row may filter it
+    → first size (is_kept size row may filter) (beats row) ≡ Some it.token
+  best-wins it (left, same, below, next, wins) =
+      first-is row size (is_kept size row may filter) it.token (grind (left, same, below)) (grind (left))
+        (λ other kept. wins other (grind (kept)) (omega (grind-under other kept, next))) where
+    grind-under : (other : ℕ) → is_kept size row may filter other ≡ true
+      → ahead size row may filter other < border filter.top_p (total size row may filter)
+    grind-under other kept = grind (kept)
+
+  none-left : ((token : ℕ) → is_left size row may filter token ≡ false)
+    → first size (is_kept size row may filter) (beats row) ≡ None
+  none-left none = first-none size (is_kept size row may filter) (beats row) (λ token. grind (none token))
+
+  chosen : (best : Option Best) → TellsBest size row may filter best
+    → best_in (border filter.top_p (total size row may filter)) best
+      ≡ first size (is_kept size row may filter) (beats row)
+  chosen None none = grind (none-left none)
+  chosen (Some it) is = grind (best-wins it is, is)
+
+  not-own : (own : Option ℕ) (said : Weighed) → Tells size row may filter own said
+    → is_kept_in size row may filter said.own ≡ false
+    → best_in (border filter.top_p said.total) said.best ≡ first size (is_kept size row may filter) (beats row)
+  not-own own said (_, sums, _, best) out = grind (chosen said.best (best out), sums)
+
+  pub picks : (own : Option ℕ) (said : Weighed) → Tells size row may filter own said
+    → picked filter.top_p own said ≡ drawn size row may filter own
+  picks None said tells =
+      let (faulty, _, own_same, _) = tells in
+      grind (faulty, own_same, not-own None said tells (grind (own_same)))
+  picks (Some token) said tells = by (is_kept size row may filter token) refl where
+    by : (kept : Bool) → is_kept size row may filter token ≡ kept
+      → picked filter.top_p (Some token) said ≡ drawn size row may filter (Some token)
+    by true is = let (faulty, sums, own_same, _) = tells in grind (faulty, sums, own_same, is)
+    by false is =
+        let (faulty, sums, own_same, _) = tells in
+        let out : is_kept_in size row may filter said.own ≡ false = grind (own_same, is) in
+        grind (faulty, sums, own_same, is, not-own (Some token) said tells out)
+
+  -- No token comes that the grammar or a filter takes out.
+  pub drawn-kept : (own : Option ℕ) {token : ℕ} → drawn size row may filter own ≡ Some token
+    → is_kept size row may filter token ≡ true
+  drawn-kept None is = grind (first-in size (is_kept size row may filter) (beats row), is)
+  drawn-kept (Some one) is = grind (first-in size (is_kept size row may filter) (beats row), is)
