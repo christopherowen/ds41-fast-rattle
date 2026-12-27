@@ -204,13 +204,14 @@ impl Stepper {
         got
     }
 
-    /// As `Loop::submit_text`: the text is the prompt, and tokens that the request has already.
+    /// As `Loop::submit_text`: the text is the prompt, and its first token if the request has that already.
     #[total]
     pub fn submit_text(
         &mut self, id: u64, text: Vec<u32>, prompt: u32, most: u32, stop: Option<u32>, choices: &[Start],
     ) -> Option<Admitted>
         requires some { (0 < prompt) × (prompt ≤ length text) }
         requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
+        requires single { length text ≤ prompt + 1 }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old.inner.engine }
         ensures admitted {
             (got : _) → result ≡ Some got

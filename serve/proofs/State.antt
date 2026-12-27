@@ -149,6 +149,8 @@ others-set {all} {slot} {one} other is at differs =
 pub sane-one : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs jobs' : List (Option Job)} (slot : ℕ)
     → Sane memory texts jobs → memory'.count ≡ memory.count
     → ((other : ℕ) → other ≢ slot → tokens_in other memory'.slots.entries ≤ tokens_in other memory.slots.entries)
+    → ((other : ℕ) → other ≢ slot → (one : Active) → active_of other memory.active ≡ Some one
+        → tokens_in other memory.slots.entries ≤ tokens_in other memory'.slots.entries)
     → ((other : ℕ) → other ≢ slot → active_of other memory'.active ≡ active_of other memory.active)
     → length texts' ≡ length texts → length jobs' ≡ length jobs
     → Others slot [] texts texts' → Others slot None jobs jobs'
@@ -156,7 +158,7 @@ pub sane-one : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs 
     → ((job : Job) → get_or jobs' slot None ≡ Some job → Runs job slot memory' (get_or texts' slot []))
     → (get_or jobs' slot None ≡ None → active_of slot memory'.active ≡ None)
     → Sane memory' texts' jobs'
-sane-one {memory} {memory'} {texts} {texts'} {jobs} {jobs'} slot sane count fewer active size size' same_texts same_jobs known runs idle =
+sane-one {memory} {memory'} {texts} {texts'} {jobs} {jobs'} slot sane count fewer no_fewer active size size' same_texts same_jobs known runs idle =
     record {
       size = (size ∙ sane.size.0 ∙ sym count, size' ∙ sane.size.1 ∙ sym count);
       known = λ other inside. elim (same_or_not other slot) [
@@ -178,6 +180,7 @@ sane-one {memory} {memory'} {texts} {texts'} {jobs} {jobs'} slot sane count fewe
               waits = omega only (fewer other differs, was.waits, text);
               prompt = (was.prompt.0, omega only (was.prompt.1, text));
               more = omega only (was.more, text);
+              single = λ long. omega only (was.single (omega only (long, no_fewer other differs was.one was.active, text)), text);
             }
       ];
       idle = λ other is. elim (same_or_not other slot) [
@@ -189,6 +192,11 @@ sane-one {memory} {memory'} {texts} {texts'} {jobs} {jobs'} slot sane count fewe
 pub fewer-entries : {slot : ℕ} {before after : Memory} → Keeps slot before after → (other : ℕ) → other ≢ slot
     → tokens_in other after.slots.entries ≤ tokens_in other before.slots.entries
 fewer-entries keeps other differs = omega only (keeps.entries (4 * other + 3) (λ same. differs (omega only same)))
+
+pub no-fewer : {slot : ℕ} {before after : Memory} → Keeps slot before after → (other : ℕ) → other ≢ slot
+    → (one : Active) → active_of other before.active ≡ Some one
+    → tokens_in other before.slots.entries ≤ tokens_in other after.slots.entries
+no-fewer keeps other differs _ _ = omega only (keeps.entries (4 * other + 3) (λ same. differs (omega only same)))
 
 -- Whether a slot may go on to so many tokens.
 pub went : {slot tokens : ℕ} {before after : Memory} (result : Bool) → (result ≡ true → Advanced slot tokens before after)
@@ -206,13 +214,14 @@ pub sane-went : {memory memory' : Memory} {texts texts' : List (List ℕ)} {jobs
     → Sane memory texts jobs → get_or jobs slot None ≡ Some one → Advanced slot n memory memory'
     → length texts' ≡ length texts → Others slot [] texts texts' → n < length (get_or texts' slot [])
     → length (get_or texts slot []) ≤ length (get_or texts' slot []) → length (get_or texts' slot []) < one.end
+    → (n + 1 < length (get_or texts' slot []) → length (get_or texts' slot []) ≤ one.prompt + 1)
     → Sane memory' texts' jobs
-sane-went {memory} {memory'} {texts} {texts'} {jobs} slot n one sane is_job done size same_texts few grown more =
+sane-went {memory} {memory'} {texts} {texts'} {jobs} slot n one sane is_job done size same_texts few grown more single =
     let keeps = keeps-advanced done in
     let was = sane.runs slot one is_job in
     let holds : tokens_in slot memory'.slots.entries ≡ n = done.holds 3 omega in
     let active : active_of slot memory'.active ≡ Some was.one = ap (active_of slot) done.same_lists.0 ∙ was.active in
-    sane-one slot sane keeps.count (fewer-entries keeps) keeps.active size refl same_texts (λ _ _. refl) (omega only (holds, few))
+    sane-one slot sane keeps.count (fewer-entries keeps) (no-fewer keeps) keeps.active size refl same_texts (λ _ _. refl) (omega only (holds, few))
       (λ job is.
         let same : one ≡ job = same-some (sym is_job ∙ is) in
         record {
@@ -224,6 +233,7 @@ sane-went {memory} {memory'} {texts} {texts'} {jobs} slot n one sane is_job done
           prompt = (subst (λ (it : Job). 0 < it.prompt) same was.prompt.0,
             omega only (was.prompt.1, grown, ap (λ (it : Job). it.prompt) same));
           more = omega only (more, ap (λ (it : Job). it.end) same);
+          single = λ long. omega only (single (omega only (long, holds)), ap (λ (it : Job). it.prompt) same);
         })
       (λ none. absurd (not-none (sym is_job ∙ none)))
 
@@ -234,7 +244,7 @@ pub sane-ended : {memory memory' : Memory} {texts texts' : List (List ℕ)} {job
     → tokens_in slot memory'.slots.entries ≤ length (get_or texts' slot [])
     → Sane memory' texts' jobs'
 sane-ended slot sane keeps idle size size' same_texts same_jobs none few =
-    sane-one slot sane keeps.count (fewer-entries keeps) keeps.active size size' same_texts same_jobs few
+    sane-one slot sane keeps.count (fewer-entries keeps) (no-fewer keeps) keeps.active size size' same_texts same_jobs few
       (λ _ is. absurd (not-none (sym is ∙ none))) (λ _. idle)
 
 pub finish-holds : {stays keep : Bool} {slot : ℕ} {before after : Memory} {one : Active} → Finished stays slot keep before after

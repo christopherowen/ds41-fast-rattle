@@ -46,6 +46,8 @@ pub record Runs (job : Job) (slot : ℕ) (memory : Memory) (text : List ℕ) : T
   pub waits : tokens_in slot memory.slots.entries < length text
   pub prompt : (0 < job.prompt) × (job.prompt ≤ length text)
   pub more : length text < job.end
+  -- Behind the prompt only one token hasn't run.
+  pub single : tokens_in slot memory.slots.entries + 1 < length text → length text ≤ job.prompt + 1
 
 pub record Sane (memory : Memory) (texts : List (List ℕ)) (jobs : List (Option Job)) : Type 0 where
   pub size : (length texts ≡ memory.count) × (length jobs ≡ memory.count)

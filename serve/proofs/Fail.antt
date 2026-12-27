@@ -51,7 +51,7 @@ impl-Engine-fail-invariant_of-self it =
     let runs = it.ranges.self-invariant.sane.runs slot over.one over.is_job in
     let inside : slot < middle.memory.count = omega only (runs.inside, it.cancel.ensures.others.same_size.0) in
     record {
-      sane = sane-one slot sane refl (λ _ _. omega) (λ _ _. refl) (ap length texts ∙ length-set middle.texts slot _) refl
+      sane = sane-one slot sane refl (λ _ _. omega) (λ _ _ _ _. omega) (λ _ _. refl) (ap length texts ∙ length-set middle.texts slot _) refl
         (others-set [] texts) (λ _ _. refl)
         (omega only (sane.known slot inside,
           ap length (ap (λ those. get_or those slot []) texts ∙ get_or-set_same middle.texts slot _ [] (omega only (inside, sane.size.0))),

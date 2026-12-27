@@ -250,7 +250,8 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
     (granted : Granted start end slot copies last after.memory)
     (texts : after.texts ≡ set before.texts slot prompt)
     (jobs : after.jobs ≡ set before.jobs slot (Some job))
-    (is_job : (job.end ≡ end) × ((0 < job.prompt) × (job.prompt ≤ length prompt)) × (length prompt < job.end)) where
+    (is_job : (job.end ≡ end) × ((0 < job.prompt) × (job.prompt ≤ length prompt)) × (length prompt < job.end))
+    (single : length prompt ≤ job.prompt + 1) where
 
   abbrev new_active : Active
   new_active = record { slot = slot; end = end; donor = donor_number start last.parked; shared = donor_tokens start }
@@ -305,6 +306,13 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
     | inr (none, _, _) ↦ omega only none
   ]
 
+  as-many : (other : ℕ) (one : Active) → active_of other before.memory.active ≡ Some one
+      → held_by other before ≤ tokens_in other last.slots.entries
+  as-many other one runs = elim (rest.slots other) [
+    | inl ((_, entries), _) ↦ omega only (entries (4 * other + 3) omega)
+    | inr (_, parked, _) ↦ absurd (not-none (sym runs ∙ (no-parked other parked).1))
+  ]
+
   runs-on : (other : ℕ) (one : Job) → job_of other before ≡ Some one → Runs_on other before after
   runs-on other one is =
       let differs : other ≢ slot = λ same. not-none (sym is ∙ ap (λ it. job_of it before) same ∙ no-job) in
@@ -334,6 +342,7 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
   now-sane = sane-one {memory = before.memory} {memory' = after.memory} {texts = before.texts} {texts' = after.texts}
       {jobs = before.jobs} {jobs' = after.jobs} slot sane same-count
       (λ other differs. omega only (other-entries other differs, fewer other))
+      (λ other differs one runs. omega only (other-entries other differs, as-many other one runs))
       (λ other differs. ap (active_of other) granted.runs
         ∙ active-append other last.active new_active (λ same. differs (sym same)) ∙ ap (active_of other) rest.active)
       (ap length texts ∙ length-set before.texts slot prompt) (ap length jobs ∙ length-set before.jobs slot (Some job))
@@ -350,6 +359,7 @@ mod _ {before after : Engine} {last : Memory} {prompt : List ℕ} {job : Job} {s
           waits = omega only (held-is, begins.some (omega only is_job.1), ap length text-is);
           prompt = (is_job.1.0, omega only (is_job.1, ap length text-is));
           more = omega only (is_job.2, ap length text-is);
+          single = λ _. omega only (single, ap length text-is);
         }))
       (λ none. absurd (not-none (sym job-is ∙ none)))
 
@@ -485,7 +495,7 @@ impl-Engine-submit_text-in_bounds-value it =
       memory = it.borrow-admit.new; texts = set old.texts got.slot text; jobs = set old.jobs got.slot (Some job);
     } in
     omega only (it.slot.is, ap length it.deref_mut.ensures.before, job-inside {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good)
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good it.requires.single)
 
 pub impl-Engine-submit_text-in_bounds-value-2 : goal.impl-Engine-submit_text-in_bounds-value-2-goal
 impl-Engine-submit_text-in_bounds-value-2 it =
@@ -503,7 +513,7 @@ impl-Engine-submit_text-in_bounds-value-2 it =
       memory = it.borrow-admit.new; texts = set old.texts got.slot text; jobs = set old.jobs got.slot (Some job);
     } in
     omega only (it.slot.is, ap length it.deref_mut-2.ensures.before, text-inside {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good)
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted refl refl good it.requires.single)
 
 pub impl-Engine-submit_text-invariant_of-self-2 : goal.impl-Engine-submit_text-invariant_of-self-2-goal
 impl-Engine-submit_text-invariant_of-self-2 it =
@@ -530,7 +540,7 @@ impl-Engine-submit_text-invariant_of-self-2 it =
     let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
     record {
       sane = now-sane {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single;
     }
 
 pub impl-Engine-submit_text-returns-clause-admitted : goal.impl-Engine-submit_text-returns-clause-admitted-goal
@@ -565,9 +575,9 @@ impl-Engine-submit_text-returns-clause-admitted it other is =
       texts = is_texts;
       jobs = is_jobs;
       was_free = no-job {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single;
       elsewhere = stays-or-goes {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-        it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good;
+        it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single;
     }))
 
 pub impl-Engine-submit_text-returns-clause-running : goal.impl-Engine-submit_text-returns-clause-running-goal
@@ -594,7 +604,7 @@ impl-Engine-submit_text-returns-clause-running it other one is =
         ∙ ap (λ i. set old.texts i text) it.slot.is in
     let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
     rw it.end-self (runs-on {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good other one is)
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single other one is)
 
 pub impl-Engine-submit_text-returns-clause-right : goal.impl-Engine-submit_text-returns-clause-right-goal
 impl-Engine-submit_text-returns-clause-right it other is model rows cells cells' says right made =
@@ -621,7 +631,7 @@ impl-Engine-submit_text-returns-clause-right it other is model rows cells cells'
     let after : Engine = record { memory = it.borrow-admit.new; texts = it.borrow-deref_mut-2.new; jobs = it.borrow-deref_mut.new } in
     let same : got ≡ other = same-some is in
     rw it.end-self (submit-right {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
-      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good
+      it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single
       {model = model} {rows = rows} {cells = cells} {cells' = cells'} right (subst (λ (it' : Admitted). Made it'.copies cells cells') (sym same) made) says)
 
 -- ## A request without any token yet

@@ -760,3 +760,10 @@ stage.may_follow(*before, 0),
 shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown)
 =>
 shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
+----
+            if let Some(token) = first {
+                text.push(token);
+=>
+            if let Some(token) = first {
+                text.push(token);
+                text.push(token);

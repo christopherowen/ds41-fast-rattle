@@ -230,14 +230,15 @@ impl Engine {
         self.submit_text(id, prompt, count, most, stop, choices)
     }
 
-    /// As `submit`, for a request that has some of its tokens already: `text` is its prompt, and then these. So a choice may
-    /// have the whole prompt.
+    /// As `submit`, for a request that may have its first token already: `text` is its prompt, and then that one. So a choice
+    /// may have the whole prompt.
     #[total]
     pub fn submit_text(
         &mut self, id: u64, text: Vec<u32>, prompt: u32, most: u32, stop: Option<u32>, choices: &[Start],
     ) -> Option<Admitted>
         requires some { (0 < prompt) × (prompt ≤ length text) }
         requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
+        requires single { length text ≤ prompt + 1 }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old }
         ensures admitted {
             (got : _) → result ≡ Some got

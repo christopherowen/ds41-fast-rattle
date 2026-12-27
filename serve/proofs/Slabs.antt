@@ -36,6 +36,7 @@ still-sane un sane = record {
       waits = rw un.entries runs.waits;
       prompt = runs.prompt;
       more = runs.more;
+      single = rw un.entries runs.single;
     };
   idle = λ slot none. rw un.lists.0 (sane.idle slot none);
 }

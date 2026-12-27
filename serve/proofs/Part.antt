@@ -142,7 +142,8 @@ impl-Engine-take_part-invariant_of-self it =
         (omega only (few, facts.known, facts.runs.more))) in
     record {
       sane = sane-went it.args.part.now.slot (it.args.part.now.from + it.len.result) it.in-Some.field-0 sane facts.is_job done
-        refl (λ _ _. refl) (omega only (few, facts.known)) omega facts.runs.more;
+        refl (λ _ _. refl) (omega only (few, facts.known)) omega facts.runs.more
+        (λ long. facts.runs.single (omega only (long, good.from, good.some, it.len.ensures.value)));
     }
 
 pub impl-Engine-take_part-returns-then-rows-known-clause-took : goal.impl-Engine-take_part-returns-then-rows-known-clause-took-goal
@@ -390,7 +391,8 @@ impl-Engine-take_part-invariant_of-self-2 it =
               (ap (λ m. why lacking (record { end = one.stop; left = one.end - m }) tokens) (sym facts.known)
                 ∙ sym is_reason ∙ way.in-None-reason-2.is) in
             let good = sane-went slot (part.from + length part.tokens + (length tokens - 1)) one sane facts.is_job step.done step.size
-              (others-set [] step.is_texts) (omega only (size, step.all, step.some)) (omega only size) (omega only (size, more)) in
+              (others-set [] step.is_texts) (omega only (size, step.all, step.some)) (omega only size) (omega only (size, more))
+              (λ long. absurd (omega only (long, size, step.all, step.some))) in
             rw (way.self-memory-is, way.self-jobs-is) good
       ];
     }
