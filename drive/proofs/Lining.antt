@@ -3,36 +3,51 @@
 from RattleGenerated.Prelude use Some, ThisTarget
 mod Lining {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.drive.crate.proofs.Between use cancel-lets
 from Rattle.drive.crate.proofs.Lined use
     alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
 from Rattle.drive.crate.proofs.Known use begun-again
-from Rattle.drive.specs.Lines use Has_line, Keeps_lines, No_more
-from Rattle.drive.types use books-Books as Books
+from Rattle.drive.crate.proofs.Numbers use lines-more, lines-push, lines-set, waiting-more, waiting-push, waiting-without
+from Rattle.drive.specs.Lines use Has_line, Keeps_lines, Lines_below, No_more, Waiting_below
+from Rattle.drive.types use books-Books as Books, request-Line as Line
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Engine
 from Rattle.step.types use Stepper
 from Rattle.weave.types use Loop
-from native.List use set
-from std.List use [], ◌++◌, ◌∷◌
+from native.List use get_elem?, set
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## The lines
 
 pub books-note-loop-at-preserved : goal.books-note-loop-at-preserved-goal
-books-note-loop-at-preserved it one has = elim it.if-id-id.branch [
-    | inl way ↦
-        let now : it.if-id-id.lines ≡ set it.loop-at.lines it.loop-at.at (record way.element-value-2.value { cached = it.args.cached }) =
-          grind only (way.lines-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
-        subst (λ lines. Has_line lines one) (sym now)
-          (line-set it.loop-at.lines it.loop-at.at {was = way.element-value-2.value} _ one
-            (grind only (way.element-value-2.is, way.deref_mut.ensures.before)) refl (it.loop-at.invariant one has))
-    | inr way ↦ subst (λ lines. Has_line lines one) (sym way.lines-is) (it.loop-at.invariant one has)
-  ]
+books-note-loop-at-preserved it = (kept_line, below)
+  where
+    now_with : (Good : List Line → Type 0)
+        → ((was : Line) → get_elem? it.loop-at.lines it.loop-at.at ≡ Some was
+          → Good (set it.loop-at.lines it.loop-at.at (record was { cached = it.args.cached })))
+        → Good it.loop-at.lines → Good it.if-id-id.lines
+    now_with Good changed same = elim it.if-id-id.branch [
+        | inl way ↦ subst Good
+            (sym (grind only (way.lines-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value)))
+            (changed way.element-value-2.value (grind only (way.element-value-2.is, way.deref_mut.ensures.before)))
+        | inr way ↦ subst Good (sym way.lines-is) same
+      ]
+
+    kept_line : (one : ℕ) → Has_line it.args.lines.old one → Has_line it.if-id-id.lines one
+    kept_line one has = now_with (λ lines. Has_line lines one)
+        (λ was found. line-set it.loop-at.lines it.loop-at.at {was = was} _ one found refl (it.loop-at.invariant.0 one has))
+        (it.loop-at.invariant.0 one has)
+
+    below : (next : ℕ) → Lines_below next it.args.lines.old → Lines_below next it.if-id-id.lines
+    below next all = now_with (Lines_below next)
+        (λ was found. lines-set it.loop-at.lines it.loop-at.at {was = was} found refl (it.loop-at.invariant.1 next all))
+        (it.loop-at.invariant.1 next all)
 
 pub books-kept-loop-line-preserved : goal.books-kept-loop-line-preserved-goal
-books-kept-loop-line-preserved it slot job below there has =
+books-kept-loop-line-preserved it = (λ slot job below there has.
     let one = it.in-Some.field-0.now in
     let grown : (it.after-match-slot_of.all ≡ it.loop-line.all ++ [ one ]) ⊎ ((it.after-match-slot_of.all ≡ it.loop-line.all) × (one.id ≢ job.id)) =
       elim it.after-match-slot_of.branch [
@@ -42,7 +57,14 @@ books-kept-loop-line-preserved it slot job below there has =
     line-next one {rest = it.borrow-next.new} job.id grown
       (subst (λ left. Has_line it.loop-line.all job.id ⊎ Has_line left job.id) {y = one ∷ it.borrow-next.new}
         (grind only (it.next.ensures.value, it.in-Some.is))
-        (it.loop-line.invariant slot job below there has))
+        (it.loop-line.invariant.0 slot job below there has)), λ next all.
+    let one = it.in-Some.field-0.now in
+    let (kept, left) = it.loop-line.invariant.1 next all in
+    let (here, later) = subst (Lines_below next) {y = one ∷ it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) left in
+    (elim it.after-match-slot_of.branch [
+      | inl way ↦ subst (Lines_below next) (sym (way.all-is ∙ way.push.ensures.value)) (lines-push it.loop-line.all one kept here)
+      | inr way ↦ subst (Lines_below next) (sym way.all-is) kept
+    ], later))
 
 -- ## The slots
 
@@ -129,3 +151,25 @@ books-impl-Books-restart-returns-clause-lines it =
         it.note.ensures.value in
     subst (λ (books : Books). Keeps_lines old.lines books.lines before it.args.stepper.new.inner.engine) (sym it.end-self)
       (subst (λ (inner : Loop). Keeps_lines old.lines it.borrow-note.new before inner.engine) (sym same) again)
+
+-- ## Numbers
+
+pub books-impl-Books-enter-invariant_of-self : goal.books-impl-Books-enter-invariant_of-self-goal
+books-impl-Books-enter-invariant_of-self it =
+    let was = it.ranges.self-invariant in
+    let next = it.args.self.old.next_id in
+    record {
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = was.known; waits = was.waits;
+      numbered = (lines-more {next = next} {more = next + 1} it.args.self.old.lines omega was.numbered.0,
+        subst (Waiting_below (next + 1)) (sym it.push.ensures.value)
+          (waiting-push it.args.self.old.waiting _ (waiting-more {next = next} {more = next + 1} it.args.self.old.waiting omega was.numbered.1) omega));
+    }
+
+pub books-impl-Books-end_one-invariant_of-self : goal.books-impl-Books-end_one-invariant_of-self-goal
+books-impl-Books-end_one-invariant_of-self it =
+    let was = it.ranges.self-invariant in
+    record {
+      sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = was.known; waits = was.waits;
+      numbered = (was.numbered.0, subst (Waiting_below it.args.self.old.next_id) (sym it.remove.ensures.rest)
+        (waiting-without it.args.self.old.waiting it.loop-at.at was.numbered.1));
+    }

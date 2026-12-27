@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
 from Rattle.drive.specs.Few use writing
-from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines
+from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
@@ -169,7 +169,8 @@ books-impl-Books-blame = record {
 
 abbrev pub books-note {𝓁} : given.books-note-given {𝓁, _}
 books-note = record {
-  loop-at = λ now. (one : ℕ) → Has_line now.args.lines.old one → Has_line now.lines.old one;
+  loop-at = λ now. ((one : ℕ) → Has_line now.args.lines.old one → Has_line now.lines.old one)
+      × ((next : ℕ) → Lines_below next now.args.lines.old → Lines_below next now.lines.old);
   loop-at-measure = λ now. length now.lines - now.at;
 }
 
@@ -187,7 +188,8 @@ books-impl-Books-admit = record {
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
-      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+      × Lines_below now.self.old.next_id now.self.old.lines × Waiting_below now.self.old.next_id now.self.old.waiting;
   loop-self-measure = λ now. length now.self.waiting;
 }
 
@@ -401,6 +403,7 @@ limits-limited = record {
 
 abbrev pub books-kept {𝓁} : given.books-kept-given {𝓁, _}
 books-kept = record {
-  loop-line = λ now. (slot : ℕ) (job : Job) → slot < now.engine.now.memory.count → job_of slot now.engine.now ≡ Some job
-    → Has_line now.lines.now job.id → Has_line now.all job.id ⊎ Has_line now.line-iterator job.id;
+  loop-line = λ now. ((slot : ℕ) (job : Job) → slot < now.engine.now.memory.count → job_of slot now.engine.now ≡ Some job
+        → Has_line now.lines.now job.id → Has_line now.all job.id ⊎ Has_line now.line-iterator job.id)
+      × ((next : ℕ) → Lines_below next now.lines.now → Lines_below next now.all × Lines_below next now.line-iterator);
 }

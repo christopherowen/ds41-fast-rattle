@@ -1,9 +1,9 @@
 -- What the driver notes of each request that has a slot: how its tokens are to be chosen. Without such a line there could be no
 -- pass for the slot. Start at `Has_lines`.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.drive.specs use line_of
-from Rattle.drive.types use request-Line as Line
+from Rattle.drive.types use request-Line as Line, request-Waiting as Waiting
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Engine, Job, Part
 from RattleGenerated.Prelude use Some, ⊤
@@ -20,6 +20,15 @@ Has_lines lines engine = (slot : ℕ) (job : Job) → job_of slot engine ≡ Som
 -- Whoever has a slot afterwards has a line, if that was so before.
 abbrev pub Keeps_lines : (old new : List Line) → (before after : Engine) → Type 0
 Keeps_lines old new before after = Has_lines old before → Has_lines new after
+
+-- Each of these requests got its number before `next` was the next one. So a new request has a number of its own.
+abbrev pub Lines_below : (next : ℕ) → List Line → Type 0
+Lines_below _ [] = ⊤
+Lines_below next (line ∷ rest) = (line.id < next) × Lines_below next rest
+
+abbrev pub Waiting_below : (next : ℕ) → List Waiting → Type 0
+Waiting_below _ [] = ⊤
+Waiting_below next (one ∷ rest) = (one.id < next) × Waiting_below next rest
 
 -- Nobody has got a slot.
 abbrev pub No_more : (before after : Engine) → Type 0

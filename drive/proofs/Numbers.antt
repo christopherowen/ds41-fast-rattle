@@ -1,0 +1,46 @@
+-- No request that is here has the number that the next one gets.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Numbers ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs.Lines use Lines_below, Waiting_below
+from Rattle.drive.types use request-Line as Line, request-Waiting as Waiting
+from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use subst, ◌≡◌
+
+pub lines-more : {next : ℕ} {more : ℕ} (all : List Line) → next ≤ more → Lines_below next all → Lines_below more all
+lines-more [] _ _ = _
+lines-more (_ ∷ rest) few (here, later) = (omega only (here, few), lines-more rest few later)
+
+pub waiting-more : {next : ℕ} {more : ℕ} (all : List Waiting) → next ≤ more → Waiting_below next all → Waiting_below more all
+waiting-more [] _ _ = _
+waiting-more (_ ∷ rest) few (here, later) = (omega only (here, few), waiting-more rest few later)
+
+pub lines-push : {next : ℕ} (all : List Line) (one : Line) → Lines_below next all → one.id < next → Lines_below next (all ++ [ one ])
+lines-push [] _ _ small = (small, _)
+lines-push (_ ∷ rest) one (here, later) small = (here, lines-push rest one later small)
+
+pub waiting-push : {next : ℕ} (all : List Waiting) (one : Waiting) → Waiting_below next all → one.id < next
+    → Waiting_below next (all ++ [ one ])
+waiting-push [] _ _ small = (small, _)
+waiting-push (_ ∷ rest) one (here, later) small = (here, waiting-push rest one later small)
+
+waiting-gone : {next : ℕ} (all : List Waiting) (at : ℕ) → Waiting_below next all → Waiting_below next (take at all ++ drop (suc at) all)
+waiting-gone [] zero _ = _
+waiting-gone [] (suc _) _ = _
+waiting-gone (_ ∷ _) zero (_, later) = later
+waiting-gone (_ ∷ rest) (suc at) (here, later) = (here, waiting-gone rest at later)
+
+pub waiting-without : {next : ℕ} (all : List Waiting) (at : ℕ) → Waiting_below next all
+    → Waiting_below next (take at all ++ drop (at + 1) all)
+waiting-without {next} all at below =
+    subst (λ after. Waiting_below next (take at all ++ drop after all)) {x = suc at} {y = at + 1} omega (waiting-gone all at below)
+
+-- The cached tokens of a line don't change whose it is.
+pub lines-set : {next : ℕ} (all : List Line) (at : ℕ) {was one : Line} → get_elem? all at ≡ Some was → one.id ≡ was.id
+    → Lines_below next all → Lines_below next (set all at one)
+lines-set [] _ never _ _ = absurd (grind only never)
+lines-set (first ∷ _) zero {was} {one} found same (here, later) = (grind only (found, same, here), later)
+lines-set (_ ∷ rest) (suc at) found same (here, later) = (here, lines-set rest at found same later)

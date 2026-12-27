@@ -23,9 +23,10 @@ from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
 from Rattle.drive.crate.proofs.Known use begun, known-begun
 from Rattle.drive.crate.proofs.Lined use line-begins
+from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines
+from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
 from Rattle.forms.specs use Limits, all_masks, session_of
@@ -52,7 +53,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -73,7 +74,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         (it.begins-begun.result.orders, it.append-2.ensures.elements, it.begins-begun.ensures.plain, refl,
           ap (λ (inner : Loop). mapped_in inner.engine) same
             ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing),
-      λ has. subst (λ (inner : Loop). Has_lines it.borrow-push-2.new inner.engine) (sym same) (gets_line (lines has)))
+      λ has. subst (λ (inner : Loop). Has_lines it.borrow-push-2.new inner.engine) (sym same) (gets_line (lines has)),
+      lines_below numbers waiting_numbers, waiting_below waiting_numbers)
   where
     old : Books
     old = it.args.self.old
@@ -118,6 +120,17 @@ books-impl-Books-admit-loop-self-preserved-2 it =
 
     waiting : it.loop-self.self-waiting ≡ one ∷ drop 1 it.loop-self.self-waiting
     waiting = drop-found it.loop-self.self-waiting 0 it.remove-one-2.ensures.value
+
+    lines_below : Lines_below old.next_id it.loop-self.self-lines → Waiting_below old.next_id it.loop-self.self-waiting
+        → Lines_below old.next_id it.borrow-push-2.new
+    lines_below lines waits = subst (Lines_below old.next_id) (sym it.push-2.ensures.value)
+        (lines-push it.kept-lines.result _
+          (it.kept-lines.ensures.below old.next_id (subst (Lines_below old.next_id) (sym it.as_slice-6.ensures.value) lines))
+          (subst (Waiting_below old.next_id) waiting waits).0)
+
+    waiting_below : Waiting_below old.next_id it.loop-self.self-waiting → Waiting_below old.next_id it.borrow-remove-2.new
+    waiting_below waits = subst (Waiting_below old.next_id) (sym it.remove-one-2.ensures.rest)
+        (waiting-without it.loop-self.self-waiting 0 waits)
 
     same_ways : ways ≡ it.after-match.ways
     same_ways = it.as_slice-9.ensures.value
@@ -209,7 +222,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =

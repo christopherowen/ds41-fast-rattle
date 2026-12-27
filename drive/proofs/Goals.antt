@@ -13,6 +13,7 @@ from Rattle.begin.types use Past
 from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
+from Rattle.drive.specs.Lines use Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.specs.Follows use Follows
 from Rattle.lead.specs use Sized
@@ -88,6 +89,7 @@ books-impl-Books-land-invariant_of-self it =
       known = it.ranges-returned-self-2.self-invariant.known;
       waits = subst All_wait (sym it.append.ensures.elements)
         (wait-in-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.waits it.ran-orders.ensures.waits);
+      numbered = it.ranges-returned-self-2.self-invariant.numbered;
     }
 
 -- The same after the parked slots that are too many were emptied.
@@ -114,6 +116,8 @@ books-impl-Books-land-invariant_of-self-2 it =
           known = subst (λ (books : Books). Sized books.others books.settings.slots) (sym way.self-is)
             way.ranges-returned-self-4.self-invariant.known;
           waits = subst (λ (books : Books). All_wait books.orders) (sym way.self-is) way.ranges-returned-self-4.self-invariant.waits;
+          numbered = subst (λ (books : Books). Lines_below books.next_id books.lines × Waiting_below books.next_id books.waiting)
+            (sym way.self-is) way.ranges-returned-self-4.self-invariant.numbered;
         }
       | inr way ↦
           let same = it.blame.ensures.same in
@@ -137,6 +141,8 @@ books-impl-Books-land-invariant_of-self-2 it =
             waits = subst (λ (books : Books). All_wait books.orders) (sym way.self-is)
               (subst All_wait (sym (it.blame.ensures.orders ∙ it.append.ensures.elements))
                 (wait-in-both old.orders it.ran-orders.result it.ranges-returned-self-2.self-invariant.waits it.ran-orders.ensures.waits));
+            numbered = subst (λ (books : Books). Lines_below books.next_id books.lines × Waiting_below books.next_id books.waiting)
+              (sym way.self-is) (grind only (it.blame.ensures.lines, it.blame.ensures.numbers, it.ranges-returned-self-2.self-invariant.numbered));
           }
     ]
 

@@ -204,7 +204,7 @@ limits-limited-loop-at-preserved it =
         ∙ ap (λ left. it.loop-at.all ++ limited_from forms engine it.writes.result rows left it.loop-at.row) (sym now) ∙ all in
     let after : it.after-match-whom.all ++ later ≡ limited_from forms engine it.writes.result rows it.args.which.now 0 =
       elim it.after-match-whom.branch [
-        | inl way ↦ 
+        | inl way ↦
             let head : ℕ = it.loop-at.row + way.first_in.result in
             let one : Limited = record { id = way.in-Some-whom.field-0; row = head; at = at; } in
             let added : it.after-match-whom.all ≡ it.loop-at.all ++ [ one ] = way.all-is ∙ way.push.ensures.value in

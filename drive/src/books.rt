@@ -31,7 +31,7 @@ ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows };
-ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines };
+ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -167,6 +167,7 @@ pub struct Books {
     ghost known: { Sized others settings.slots },
     /// No order waits here that only fits one moment, such as `Draft`, `Fork` or `Run`.
     ghost waits: { All_wait orders },
+    ghost numbered: { Lines_below next_id lines × Waiting_below next_id waiting },
 }
 
 impl Books {
@@ -1130,6 +1131,7 @@ impl Books {
         }
         ensures clean { (engine : _) → Is_clean self.old.pasts engine → Is_clean self.new.pasts engine }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures numbers { (self.new.next_id ≡ self.old.next_id) × (self.new.waiting ≡ self.old.waiting) }
     {
         let mut at = 0;
         while at < parts.len() && at < answers.len() {
@@ -1365,6 +1367,7 @@ fn origin(ways: &[Way], choice: usize) -> Option<Origin>
 #[total]
 fn note(lines: &mut Vec<Line>, id: u64, cached: u32)
     ensures { (one : ℕ) → Has_line lines.old one → Has_line lines.new one }
+    ensures below { (next : ℕ) → Lines_below next lines.old → Lines_below next lines.new }
 {
     let mut at = 0;
     while at < lines.len() {
@@ -1445,6 +1448,7 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line>
         (slot : ℕ) (job : _) → slot < engine.now.memory.count → job_of slot engine.now ≡ Some job → Has_line lines.now job.id
         → Has_line result job.id
     }
+    ensures below { (next : ℕ) → Lines_below next lines.now → Lines_below next result }
 {
     let mut all = Vec::new();
     for &line in lines {
