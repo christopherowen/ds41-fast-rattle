@@ -834,15 +834,15 @@ let (stage, shown) = if forks.len() <= 1 {
 =>
         let longest = self.settings.longest;
 ----
-        if shown.has_places(slot) {
-            if let None
+            if let None = stopped {
+                stopped = Some(stage.known(slot).length);
 =>
-        if shown.has_places(slot) && 0 < stage.known(slot).length {
-            if let None
+            if let None = stopped {
+                stopped = if stage.known(slot).length == 0 { None } else { Some(stage.known(slot).length) };
 ----
 (begun.orders, if let None = first { begun.hold } else { None })
 =>
-(begun.orders, begun.hold)
+(begun.orders, if let None = first { begun.hold } else { begun.hold })
 ----
 if one.mark.start as u64 + one.mark.count as u64 > kept as u64 {
 =>
@@ -881,6 +881,7 @@ Order::Place { slot, from: 0, number }
                 books.album.looked();
 =>
                 books.album.refused();
+                books.album.looked();
 ----
         self.go_on(stepper);
         self.admit(stepper);
