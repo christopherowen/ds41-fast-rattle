@@ -1,0 +1,100 @@
+-- What a pass needs is there: each of its rows has a slot with a request, and that has a line. Start at `flies-run`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Passing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.begin.specs use All_widened, widened
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there
+from Rattle.begin.types use Past
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Layers use chunk-job, widened-slot
+from Rattle.drive.specs.Lines use All_run, Runs_at
+from Rattle.drive.specs.Sent use Flies
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use are_there, nobody
+from Rattle.serve.specs use Planned, job_of
+from Rattle.serve.types use Engine, Part
+from Rattle.weave.specs use begun_part
+from Rattle.weave.types use Loop
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The places of a pass
+
+all-run : {engine : Engine} {rows : List Part} (which : List ℕ) → ((at : ℕ) → has at which ≡ true → Runs_at engine rows at)
+    → All_run engine rows which
+all-run [] _ = _
+all-run {engine} {rows} (one ∷ rest) each =
+    (each one (grind), all-run {engine = engine} {rows = rows} rest (λ at there. each at (grind only there)))
+
+in-first : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
+in-first _ [] _ never = absurd (grind only never)
+in-first at (first ∷ more) rest there = elim (same_or_not first at) [
+    | inl same ↦ grind only same
+    | inr differs ↦
+        let later = in-first at more rest (grind only (there, differs)) in
+        grind only later
+  ]
+
+in-later : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
+in-later _ [] _ there = there
+in-later at (first ∷ more) rest there = let later = in-later at more rest there in grind only later
+
+in-turn : (forwards : List Forward) (place : ℕ) {forward : Forward} → get_elem? forwards place ≡ Some forward
+    → (at : ℕ) → has at forward.parts ≡ true → has at (all_places forwards) ≡ true
+in-turn [] _ never _ _ = absurd (grind only never)
+in-turn (first ∷ rest) zero {forward} found at there =
+    in-first at first.parts (all_places rest) (ap (λ (forward : Forward). has at forward.parts) {x = first} {y = forward} (grind only found) ∙ there)
+in-turn (first ∷ rest) (suc place) {forward} found at there =
+    in-later at first.parts (all_places rest) (in-turn rest place {forward = forward} found at there)
+
+-- ## Rows of a planned turn
+
+widened-runs : {engine : Engine} {parts rows : List Part} → Planned engine parts → All_widened engine parts rows
+    → (at : ℕ) → at < length rows → Runs_at engine rows at
+widened-runs {engine} {parts} planned (same_length, each) at inside =
+    let part = get_or parts at nobody in
+    let there : get_elem? parts at ≡ Some part = is-there parts at nobody (omega only (inside, same_length)) in
+    let (row, found, widens) = each at part there in
+    let is_part = planned.each at part there in
+    (row, is_part.one, found, ap (λ slot. job_of slot engine) widens.slot ∙ is_part.is_job)
+
+pub flies-run : {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} → Planned engine parts
+    → Flies engine parts flight shapes → (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward
+    → All_run engine flight.parts forward.parts
+flies-run {engine} {parts} {flight} planned flies place {forward} found =
+    all-run {engine = engine} {rows = flight.parts} forward.parts (λ at there.
+      widened-runs {engine = engine} {parts = parts} {rows = flight.parts} planned flies.widens at
+        (omega only (flies.all.no_other at (in-turn flight.forwards place {forward = forward} found at there), flies.count)))
+
+-- The chunk that has stopped between two layers.
+pub chunk-runs : {inner : Loop} {part : Part} (past : Past) (text : List ℕ) → begun_part inner ≡ Some part
+    → All_run inner.engine [ widened past text part ] [ 0 ]
+chunk-runs {inner} {part} past text is =
+    let (job, has_it) = chunk-job inner.begun is in
+    ((widened past text part, job, grind, ap (λ slot. job_of slot inner.engine) (widened-slot past text part) ∙ has_it), _)
+
+-- ## What `lead` and the driver ask
+
+pub all-there : {engine : Engine} {rows : List Part} (which : List ℕ) → length engine.jobs ≡ engine.memory.count → All_run engine rows which
+    → are_there engine.memory.count rows which ≡ true
+all-there [] _ _ = refl
+all-there {engine} {rows} (at ∷ rest) size ((part, job, found, is_job), later) =
+    let (inside, is) = is-item {all = rows} {at = at} nobody found in
+    let below = job-below engine.jobs part.slot is_job in
+    let small : (get_or rows at nobody).slot < engine.memory.count = omega only (below, size, ap (λ (part : Part). part.slot) is) in
+    let others = all-there {engine = engine} {rows = rows} rest size later in
+    grind only (inside, small, others)
+
+pub run-as : {engine engine' : Engine} {rows rows' : List Part} {which which' : List ℕ} → engine' ≡ engine → rows' ≡ rows → which' ≡ which
+    → All_run engine rows which → All_run engine' rows' which'
+run-as {engine} {rows = rows} {rows' = rows'} {which' = which'} one two three run =
+    subst (λ engine. All_run engine rows' which') (sym one) (subst (λ rows. All_run engine rows which') (sym two)
+      (subst (All_run engine rows) (sym three) run))

@@ -38,7 +38,7 @@ has-job : (want : Want) (slot from_ : ℕ) (text : List ℕ) (job : Option Job) 
 has-job _ _ _ _ None never = absurd (grind only never)
 has-job _ _ _ _ (Some one) _ = (one, refl)
 
-chunk-job : (begun : Option Begun) {engine : Engine} {part : Part} → part_from begun engine ≡ Some part
+pub chunk-job : (begun : Option Begun) {engine : Engine} {part : Part} → part_from begun engine ≡ Some part
     → (job : Job) × (job_of part.slot engine ≡ Some job)
 chunk-job None never = absurd (grind only never)
 chunk-job (Some one) {engine} {part} is =

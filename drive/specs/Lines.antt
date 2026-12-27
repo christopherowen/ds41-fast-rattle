@@ -5,9 +5,10 @@ from Prim.Native.Nat use ℕ
 from Rattle.drive.specs use line_of
 from Rattle.drive.types use request-Line as Line
 from Rattle.serve.specs use job_of
-from Rattle.serve.types use Engine, Job
-from RattleGenerated.Prelude use Some
-from std.List use List
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use Some, ⊤
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
 abbrev pub Has_line : List Line → (id : ℕ) → Type 0
@@ -23,3 +24,13 @@ Keeps_lines old new before after = Has_lines old before → Has_lines new after
 -- Nobody has got a slot.
 abbrev pub No_more : (before after : Engine) → Type 0
 No_more before after = (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job
+
+-- ## The rows of a pass
+
+-- At this place there is a row, and its slot has a request.
+abbrev pub Runs_at : Engine → (rows : List Part) → (at : ℕ) → Type 0
+Runs_at engine rows at = (part : Part) × (job : Job) × (get_elem? rows at ≡ Some part) × (job_of part.slot engine ≡ Some job)
+
+abbrev pub All_run : Engine → (rows : List Part) → (which : List ℕ) → Type 0
+All_run _ _ [] = ⊤
+All_run engine rows (at ∷ rest) = Runs_at engine rows at × All_run engine rows rest

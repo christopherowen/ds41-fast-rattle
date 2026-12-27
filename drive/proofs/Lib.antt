@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Admitting
 pub mod Anew
 pub mod Answering
+pub mod Asking
 pub mod Backed
 pub mod Beginning
 pub mod Between
@@ -28,6 +29,7 @@ pub mod More
 pub mod Named
 pub mod Others
 pub mod Owed
+pub mod Passing
 pub mod Preparing
 pub mod Queue
 pub mod Sent

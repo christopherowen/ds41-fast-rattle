@@ -30,7 +30,7 @@ ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Right, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
 ghost { from Rattle.drive.specs.Follows use Follows };
-ghost { from Rattle.drive.specs.Lines use Has_line, Keeps_lines };
+ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
@@ -1032,6 +1032,8 @@ impl Books {
         requires whole { forks.now ≢ [] → (span.now.from ≡ 0) × (span.now.to ≡ 40) }
         requires size { engine.now.memory.count ≡ self.settings.slots }
         requires knows { Follows self.others engine.now }
+        requires runs { All_run engine.now parts.now which.now }
+        requires lined { Has_lines self.lines engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
         ensures slabs { (sent : _) → result ≡ Some sent → (sent.0.mapping ≡ self.mapping) × (sent.1.mapped ≡ stage.mapped) }
@@ -1085,9 +1087,9 @@ impl Books {
             return None;
         }
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);
-        let mut asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which)?;
+        let mut asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which);
         let words = books.others.message(engine, span, parts, which, forks)?;
-        let mut work = books.others.work(engine, span, parts, which)?;
+        let mut work = books.others.work(engine, span, parts, which).unwrap();
         let stage = if forks.len() == 0 {
             stage.run_held(asked.as_slice(), &work, engine.memory().slots())?
         } else {

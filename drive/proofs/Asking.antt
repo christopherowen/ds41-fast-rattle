@@ -1,0 +1,58 @@
+-- What the mover is told of each row beside its tokens. Each row has a request, and each request a line.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Asking {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.begin.specs.Lemmas.Lists use is-item, not-none
+from Rattle.drive.crate.proofs.Between use job-below
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs use Asks, line_of
+from Rattle.drive.specs.Lines use All_run
+from Rattle.lead.specs use nobody
+from Rattle.orders.types use Asked
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from std.List use List, [], append-nil, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The row that is next, its place, and its request.
+found : {engine : Engine} {rows : List Part} {at : ℕ} {rest left : List ℕ} → left ≡ at ∷ rest → All_run engine rows left
+    → (at < length rows) × ((part : Part) → get_elem? rows at ≡ Some part → (job : Job) × (job_of part.slot engine ≡ Some job))
+found {engine} {rows} {at} now run =
+    let ((part, job, there, is_job), _) = subst (All_run engine rows) now run in
+    ((is-item {all = rows} nobody there).0, λ one is.
+      (job, ap (λ (part : Part). job_of part.slot engine) {x = one} {y = part} (grind only (is, there)) ∙ is_job))
+
+pub flying-asked_for-in_bounds-parts : goal.flying-asked_for-in_bounds-parts-goal
+flying-asked_for-in_bounds-parts it =
+    (found {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) it.loop-at.invariant.0).0
+
+pub flying-asked_for-job-requires : goal.flying-asked_for-job-requires-goal
+flying-asked_for-job-requires it =
+    let part = it.element-parts.value in
+    let (_, runs) = found {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) it.loop-at.invariant.0 in
+    let (_, is_job) = runs part it.element-parts.is in
+    omega only (job-below it.args.engine.now.jobs part.slot is_job, it.ranges.engine-invariant.sane.size)
+
+pub flying-asked_for-unwrap-job-allowed : goal.flying-asked_for-unwrap-job-allowed-goal
+flying-asked_for-unwrap-job-allowed it never =
+    let (_, runs) = found {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) it.loop-at.invariant.0 in
+    let (_, is_job) = runs it.element-parts.value it.element-parts.is in
+    absurd (not-none (sym is_job ∙ sym it.job.ensures.is ∙ never))
+
+pub flying-asked_for-unwrap-line-allowed : goal.flying-asked_for-unwrap-line-allowed-goal
+flying-asked_for-unwrap-line-allowed it never =
+    let part = it.element-parts.value in
+    let job = it.unwrap-job.result in
+    let (_, is) = it.requires.lined part.slot job (sym it.job.ensures.is ∙ it.unwrap-job.ensures.value) in
+    absurd (not-none (sym is ∙ sym it.line_of.ensures.value ∙ never))
+
+-- At the end of the loop there is nothing left to ask for.
+pub flying-asked_for-returns-clause-own : goal.flying-asked_for-returns-clause-own-goal
+flying-asked_for-returns-clause-own it =
+    let asks : List ℕ → List Asked → Type 0 = Asks it.args.engine.now it.args.lines.now it.args.kind it.args.parts.now in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let every = it.loop-at.invariant.2 [] (subst (λ rest. asks rest []) (sym done) refl) in
+    subst (asks it.args.which.now) (append-nil it.loop-at.all) every

@@ -64,7 +64,7 @@ books-impl-Books-restart-returns-clause-knows it =
 
 pub books-impl-Books-pass-invariant_of-books : goal.books-impl-Books-pass-invariant_of-books-goal
 books-impl-Books-pass-invariant_of-books it =
-    let lent = it.work-work.ensures.lent it.in_ok-work.field-0 it.in_ok-work.is in
+    let lent = it.work.ensures.lent it.unwrap-work.result it.unwrap-work.ensures.value in
     let was = it.ranges.self-invariant in
     let known = it.sent.ensures.size it.args.self.settings.slots (lent.size.0 ∙ was.known.0, lent.size.1 ∙ was.known.1) in
     record { sizes = was.sizes; limited = was.limited; bounded = was.bounded; some = was.some; right = was.right; known = known; waits = was.waits }
@@ -198,7 +198,7 @@ books-impl-Books-pass-returns-2-clause-given it sent is =
     let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
     let words = it.in_ok-words.field-0 in
     elim it.if-len-eq0.branch [
-      | inl way ↦ inr (how, it.in_ok-asked.field-0, words, it.in_ok-work.field-0, grind_qf, grind_qf, grind_qf)
+      | inl way ↦ inr (how, it.asked_for-asked.result, words, it.unwrap-work.result, grind_qf, grind_qf, grind_qf)
       | inr way ↦ inr (how, way.borrow-ask_alike.new, words, way.borrow-add_branches.new, grind_qf, grind_qf, grind_qf)
     ]
 
@@ -206,6 +206,6 @@ books-impl-Books-pass-returns-2-clause-given it sent is =
 pub books-impl-Books-pass-returns-2-clause-slabs : goal.books-impl-Books-pass-returns-2-clause-slabs-goal
 books-impl-Books-pass-returns-2-clause-slabs it sent is =
     (grind only is, elim it.if-len-eq0.branch [
-      | inl way ↦ run-keeps it.in_ok-asked.field-0 it.in_ok-work.field-0 it.args.stage sent.1 grind_qf
+      | inl way ↦ run-keeps it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
     ])

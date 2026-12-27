@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use Some, ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
-from Rattle.drive.specs.Lines use Has_line, Keeps_lines
+from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
@@ -341,7 +341,8 @@ flying-shapes_of = record {
 
 abbrev pub flying-asked_for {𝓁} : given.flying-asked_for-given {𝓁, _}
 flying-asked_for = record {
-  loop-at = λ now. (length now.all + length now.at-iterator ≡ length now.which.now)
+  loop-at = λ now. All_run now.engine.now now.parts.now now.at-iterator
+      × (length now.all + length now.at-iterator ≡ length now.which.now)
       × ((rest : List Asked) → Asks now.engine.now now.lines.now now.kind now.parts.now now.at-iterator rest
         → Asks now.engine.now now.lines.now now.kind now.parts.now now.which.now (now.all ++ rest));
 }

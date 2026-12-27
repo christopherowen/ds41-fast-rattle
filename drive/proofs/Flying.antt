@@ -4,6 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌+◌
+from Rattle.drive.crate.proofs.Passing use flies-run, run-as
 from Rattle.drive.crate.proofs.Stepping use ran-more
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
@@ -37,6 +38,21 @@ passes : (a b : Books) {has mapped mapped' : List Bool} → mapped' ≡ mapped �
     → Waits_so a.mapping has mapped a.orders → Waits_so b.mapping has mapped' b.orders
 passes a b stays orders mapping waits =
     subst (λ mapped. Waits_so b.mapping _ mapped b.orders) (sym stays) (waits-same a b none (same-slabs a b orders mapping refl) waits)
+
+-- Each row of the pass has a request.
+pub fly-pass-requires-clause-runs : goal.fly-pass-requires-clause-runs-goal
+fly-pass-requires-clause-runs it =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    run-as {engine = engine_in it.args.run} it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (flies-run ran.begins.planned ran.flies.1 it.args.flight.at (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
+
+pub try_out-pass-requires-clause-runs : goal.try_out-pass-requires-clause-runs-goal
+try_out-pass-requires-clause-runs it =
+    let (_, tries) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    run-as {engine = engine_in it.args.run} it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (flies-run tries.begins.planned tries.flies.1 it.args.flight.at (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
 
 pub fly-invariant_of-result : goal.fly-invariant_of-result-goal
 fly-invariant_of-result it =

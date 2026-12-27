@@ -14,7 +14,7 @@ from Rattle.serve.types use Engine
 from Rattle.step.types use Stepper
 from Rattle.weave.types use Loop
 from native.List use set
-from std.List use ◌++◌, ◌∷◌
+from std.List use [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
