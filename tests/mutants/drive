@@ -545,13 +545,15 @@ Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
             if part.slot != slot {
                 let mut parts = Vec::new();
 ----
-                let known = stage.known(slot);
+stopped = Some(stage.known(slot).length);
 =>
-                let known = stage.known(0);
+stopped = Some(stage.known(0).length);
 ----
-        while self.orders.len() == 0 && tries > 0 {
+        while self.orders.len() == 0 {
+            match
 =>
-        while self.orders.len() <= 1 && tries > 0 {
+        while self.orders.len() <= 1 {
+            match
 ----
         if !self.pasts.past(slot).waits {
 =>
@@ -671,25 +673,25 @@ if !stage.is_whole(slot) || !shown.may_place(
 =>
 if !shown.may_place(
 ----
-number, stage.known(slot).length) {
+shown.may_place(slot, mark.start, number, stage.known(slot).length)
 =>
-number, 0) {
+shown.may_place(slot, mark.start, number, 0)
 ----
         if shown.has(number) {
-            return self.give_up(at);
+            return Step::Refuse(slot);
 =>
         if self.holds(number) {
-            return self.give_up(at);
+            return Step::Refuse(slot);
 ----
 if is_older && shown.has(one.number) && !shown
 =>
 if is_older && !shown
 ----
-        let Owing { id, .. } = self.owing.remove(at);
-        Step::Refuse(id)
+let Some(number) = self.oldest(shown) else {
+                return Step::Refuse(slot);
 =>
-        let Owing { id, .. } = &self.owing[at];
-        Step::Refuse(*id)
+let Some(number) = self.oldest(shown) else {
+                return Step::Refuse(0);
 ----
 branches.as_slice())
         && !shown.has_places(part.slot) && shown
@@ -704,9 +706,12 @@ stage.may_follow(*before, *wanted),
 =>
 stage.may_follow(*before, 0),
 ----
-        while self.orders.len() == 0 && tries > 0 {
+                        self.go_on(stepper);
+                        self.admit(stepper);
+                    }
 =>
-        while self.orders.len() < 2 && tries > 0 {
+                        self.admit(stepper);
+                    }
 ----
                 Some(job) => job.prompt <= part.from,
 =>
@@ -813,9 +818,9 @@ from: piece.from, to: piece.to };
 =>
 from: piece.from, to: piece.to - 1 };
 ----
-        let stage = if forks.len() == 0 {
+let (stage, shown) = if forks.len() == 0 {
 =>
-        let stage = if forks.len() <= 1 {
+let (stage, shown) = if forks.len() <= 1 {
 ----
         self.pages = backing.pages;
 =>
@@ -828,3 +833,62 @@ from: piece.from, to: piece.to - 1 };
         let longest = if self.settings.longest < LONGEST { self.settings.longest } else { LONGEST };
 =>
         let longest = self.settings.longest;
+----
+        if shown.has_places(slot) {
+            if let None
+=>
+        if shown.has_places(slot) && 0 < stage.known(slot).length {
+            if let None
+----
+(begun.orders, if let None = first { begun.hold } else { None })
+=>
+(begun.orders, begun.hold)
+----
+if one.mark.start as u64 + one.mark.count as u64 > kept as u64 {
+=>
+if one.mark.start as u64 > kept as u64 {
+----
+self.album.begins_anew(slot, got.slot, job.id, waits, had);
+=>
+self.album.begins_anew(slot, got.slot, job.id, false, had);
+----
+self.album.begins(got.slot, id, waits, kept, pictures);
+=>
+self.album.begins(got.slot, id, false, kept, pictures);
+----
+if !self.owing[at].waits && self.owing[at].left.len() > 0 {
+=>
+if !self.owing[at].waits && self.owing[at].left.len() > 1 {
+----
+Order::Place { slot, from: mark.start, number }
+=>
+Order::Place { slot, from: 0, number }
+----
+                || shown.rows_of(number) != mark.count as u64
+
+=>
+                || shown.rows_of(number) < mark.count as u64
+
+----
+            if !books.album.are_whole(&shown, parts, which) {
+=>
+            if forks.len() > 64 && !books.album.are_whole(&shown, parts, which) {
+----
+(stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
+=>
+(stage.run_held(asked.as_slice(), &work), shown)
+----
+                books.album.looked();
+=>
+                books.album.refused();
+----
+        self.go_on(stepper);
+        self.admit(stepper);
+        // Whoever
+=>
+        self.admit(stepper);
+        // Whoever
+----
+has_pictures && !writes;
+=>
+has_pictures && writes;

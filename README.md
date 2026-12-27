@@ -300,6 +300,13 @@ of today in none.
 Since then the loop sends orders that need no answer [in one message with the next one](docs/engine.md#several-orders-in-one-message).
 In 300 more schedules it sent 131,069 such messages, the longest with 52 orders, and each request got the right tokens.
 
+The proof that every pass has its pictures found two more faults of this loop. No schedule had shown them:
+
+- A request had its first token from a checkpoint, and then the checkpoint was gone. It could be told to wait for another request,
+  but one with its first token can't begin anew. So its pictures were never sent, and the engine stopped at its next pass.
+- A request was cancelled after its pictures were placed and before its first pass. Its slot kept them until another request got it,
+  and with them their memory.
+
 The test also breaks something on purpose, once in a schedule, and has to notice it. Each kind had the same 240 schedules
 of 40 requests. In some of them there was nothing of that kind to break.
 

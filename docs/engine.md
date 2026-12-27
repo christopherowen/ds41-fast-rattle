@@ -332,10 +332,24 @@ engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.
   both look at it: `enter` lets no prompt in with another number, and `orders` takes no such answer from the mover. From there on
   each type that holds tokens says it of its own: a text, a request that waits, a guess, a draft, a branch, a part of a pass.
 
+`shown` asks three things of a `Run`: that a slot that writes has no picture to come, that a row of a picture is in a pass of its
+own, and that a picture is there for all rows for pictures that its slot's places cover. The driver asks one more, since the mover
+couldn't notice (see "Pictures"): that each row for a picture shows that very picture. For the passes without branches all of this
+is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
+
+- **Each picture has a place before the pass that needs it.** `ghost shows` in `Drive` says at each moment of each request with a
+  slot, and of each of its pictures from the row on where its next pass begins: the driver still owes it, or its place is there, or
+  a pass of this turn has just run its last row (`Pictured` in `drive/specs/Pictured.antt`). Before a pass nothing is owed but to
+  requests that wait for another one, and those don't run (`Waits_right`).
+- **No other place is in the way.** Each place is that of a picture of the request that has the slot now. A slot that is empty
+  has none, or an order that takes them away goes out first.
+- **A row of a picture is alone**, since the turn is planned so (`shapes_of` in `drive/src/flying.rt`).
+
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because of a
-  picture or of a pass with branches. The other is that the mover's answer doesn't fit its order. In both cases the engine ends.
+- That the driver never stops with an error. Two are left. One is that a pass can't go out: `stage` or `shown` doesn't take one with
+  branches, or a list in its message is too long for its count. No list ever comes near that, but it isn't proved. The other is that
+  the mover's answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |

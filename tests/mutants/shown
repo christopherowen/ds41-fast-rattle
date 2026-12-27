@@ -27,14 +27,12 @@ self.fits_parts(as_shown, work.kind == DECODE, parts.len() == 1, parts)
 self.fits_parts(as_shown, work.kind == DECODE, parts.len() >= 1, parts)
 ----
         if work.to != LAYERS {
-            return Some(self);
+            return self;
         }
-
 =>
         if work.to == LAYERS {
-            return Some(self);
+            return self;
         }
-
 ----
             if one.number != number {
                 kept.push(one);
