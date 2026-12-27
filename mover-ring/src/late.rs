@@ -405,6 +405,9 @@ mod tests {
             slot.request.items.store(3072, Relaxed);
             slot.request.width.store(2, Relaxed);
             slot.ready.0.store(1, Relaxed);
+            // All say first that they have begun, whoever has something to send.
+            assert!(in_slab(&slab, None).unwrap().contains(&format!("from rank {}", (me + 1) % 3)));
+            slot.phase[..2].iter().for_each(|flag| flag.0.store(1, Relaxed));
             if me != 2 {
                 assert!(in_slab(&slab, None).unwrap().contains("from rank 2"));
                 let area = crate::topology::peer_index(me, 2, WorldSize::Tp3).unwrap();
