@@ -97,6 +97,7 @@ steps-tell (Doing.Tries run flight forks) {stage} {next} {order} (empty, tries) 
       record {
         first = tries.first; start = tries.start; part = tries.part; agrees = tries.agrees; begins = tries.begins;
         only_part = tries.only_part; flies = tries.flies; small = tries.small; has_some = tries.has_some;
+        at_start = tries.at_start; rows = tries.rows; written = tries.written; plain = tries.plain;
         waits = inr (refl, ap (give (Order.Fork tries.part.slot tries.part.from (said_of forks))) (sym same)
           ∙ ap (λ order. give order stage) (sym is) ∙ given);
       }
@@ -290,9 +291,11 @@ tried-too {pasts} {pasts'} {flight = flight} too ran = record {
 
 forks-too : {pasts pasts' : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} {held : Option Order}
     → Fit_too pasts pasts' → Forks_so stage held pasts run flight forks → Forks_so stage held pasts' run flight forks
-forks-too {pasts} {pasts'} {flight = flight} too tries = record {
+forks-too {pasts} {pasts'} {run = run} {flight = flight} too tries = record {
   first = tries.first; start = tries.start; part = tries.part; agrees = tries.agrees; begins = begins-too too tries.begins;
   only_part = tries.only_part; has_some = tries.has_some; flies = tries.flies; waits = tries.waits;
+  at_start = tries.at_start; written = tries.written; plain = tries.plain;
+  rows = tries.rows ∙ sym (all-as-before {pasts = pasts} {pasts' = pasts'} (engine_in run) (parts_in run) too.3);
   small = each-too {pasts = pasts} {pasts' = pasts'} {rows = flight.parts} too tries.small;
 }
 

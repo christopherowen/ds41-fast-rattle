@@ -9,7 +9,7 @@ from Rattle.begin.specs.Runs use All_idle, Not_in, Run_of, Sent as Goes_out, Tak
 from Rattle.begin.specs.Settled use No_map, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use said_of
-from Rattle.drive.specs.Few use writes
+from Rattle.drive.specs.Few use is_writing, writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Flies, Runs_of
@@ -27,7 +27,7 @@ from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use Some, ⊤
-from native.List use get_or, take
+from native.List use get_or, length, take
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌≢◌, ◌⊎◌
@@ -119,6 +119,11 @@ pub record Forks_so (stage : Stage) (held : Option Order) (pasts : Pasts) (run :
   pub begins : Begins_turn pasts run first
   pub only_part : parts_in run ≡ [ part ]
   pub has_some : forks ≢ []
+  pub at_start : flight.at ≡ 0
+  pub rows : flight.parts ≡ all_widened pasts (engine_in run) (parts_in run)
+  -- Its slot has read its prompt, and nothing runs again.
+  pub written : is_writing (engine_in run) part.slot ≡ true
+  pub plain : ((get_or flight.parts 0 nobody).from ≡ part.from) × (length (get_or flight.parts 0 nobody).tokens ≡ 1)
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
   pub small : Each_fits (widest pasts.rules) flight.parts
   pub waits : ((held ≡ some (Order.Fork part.slot part.from (said_of forks))) × (stage ≡ start))

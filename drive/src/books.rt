@@ -38,7 +38,7 @@ ghost { from Rattle.stage.specs use asked_well, half_takes, prompts_go_on, run }
 ghost { from Rattle.forwards.specs.Turn use has };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
-ghost { from Rattle.drive.specs.Few use Fits_in, writing };
+ghost { from Rattle.drive.specs.Few use Fits_in, is_writing, writing };
 ghost { from Rattle.drive.specs.Follows use Follows, Of_size };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };
 ghost { from Rattle.lead.specs use Idle, Sized, all_rows, nobody as no_part, picked, with_forks, work_of };
@@ -1070,6 +1070,11 @@ impl Books {
         requires lined { Has_lines self.now.lines run.now.step.pass.engine }
         ensures fit { result ≢ [] → Forked run.now.step.pass.engine run.now.step.pass.parts result }
         ensures free { result ≢ [] → No_form self.now.forms.all run.now.step.pass.engine run.now.step.pass.parts }
+        ensures plain {
+            result ≢ [] → (part : _) → run.now.step.pass.parts ≡ [ part ]
+            → (is_writing run.now.step.pass.engine part.slot ≡ true)
+              × (row : _) × (rows.now ≡ [ row ]) × (row.from ≡ part.from) × (length row.tokens ≡ 1)
+        }
     {
         let ([part], [row]) = (run.parts(), rows) else {
             return Vec::new();

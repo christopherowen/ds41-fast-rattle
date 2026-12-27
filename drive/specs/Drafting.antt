@@ -2,6 +2,7 @@
 
 from Prim.Native.Nat use ◌-◌, ◌≤◌
 from Rattle.drive.specs use can_draft
+from Rattle.drive.specs.Few use is_writing
 from Rattle.guesses.types use Writer
 from Rattle.serve.specs use job_of, text_of
 from Rattle.serve.types use Engine, Job
@@ -21,7 +22,7 @@ Writes engine stage shown writer =
     (writer.text.now ≡ text_of writer.slot engine)
       × (writer.can ≡ true → length writer.text.now ≤ 4294967295
         → (can_draft stage writer.slot (length writer.text.now - 1) ≡ true) × (no_places writer.slot shown.places ≡ true))
-      × ((job : Job) → job_of writer.slot engine ≡ Some job → writer.id ≡ job.id)
+      × ((job : Job) → job_of writer.slot engine ≡ Some job → writer.id ≡ job.id) × (is_writing engine writer.slot ≡ true)
 
 abbrev pub All_write : Engine → Stage → Shown → List Writer → Type 0
 All_write _ _ _ [] = ⊤
