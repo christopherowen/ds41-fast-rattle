@@ -2,19 +2,30 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Narrow ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.begin.specs.Lemmas.Lists use same-some
-from Rattle.drive.crate.proofs.Counting use in-either
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Fits, Of_slot, Placed, firsts_of, has_job, is_kept, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use long-append, same-some
+from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Past, Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Counting use each-one, in-either
+from Rattle.drive.specs.Few use Few, prompt_at, writes
+from Rattle.drive.specs.Sizes use Chunk_narrow, Narrow, rows_again
 from Rattle.order.specs use Alone, Planned, Shorts
 from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
-from Rattle.serve.specs use held_by, job_of
-from Rattle.serve.types use Engine, Job
-from Rattle.turn.specs use chunk_of, queue_of, stays, unblocks, waits_for
-from Rattle.turn.types use Hold
+from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.specs use Does, Passes, if_begun
+from Rattle.step.types use Asked, Choice, Next, Running, Stepper, Times
+from Rattle.turn.specs use Turned, chunk_of, queue_of, stays, unblocks, up_to, waits_for, want_for
+from Rattle.turn.types use Hold, Waits
+from Rattle.weave.specs use chunk, idle, part_from, wants_with
+from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or
-from std.Bool use Bool, false, not, true, ◌&&◌
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -89,3 +100,333 @@ slices-most {shape} {engine} {turns} {holds} {count} {most} {turn} (long, _, way
           turn.slices all id
       | inr (_, alone, _) ↦ alone-most {shape = shape} {most = most} queue chunk long turn.slices alone id
     ]
+
+-- ## The part of one slot
+
+up-most : (first chunk : ℕ) → (up_to first chunk ≤ chunk) × (0 < first → up_to first chunk ≤ first)
+up-most zero _ = (omega, λ never. absurd (omega only never))
+up-most (suc _) _ = (omega, λ _. omega)
+
+take-few : (count : ℕ) (all : List ℕ) → length (take count all) ≤ count
+take-few zero _ = omega
+take-few (suc _) [] = omega
+take-few (suc count) (_ ∷ rest) = omega only (take-few count rest)
+
+-- How many tokens a row has once the rows that run again are before it.
+widened-long : (past : Past) (text : List ℕ) (part : Part)
+    → ((past.again ≡ 0) × (length (widened past text part).tokens ≡ length part.tokens))
+      ⊎ ((0 < past.again) × (length (widened past text part).tokens ≤ (part.from - past.again) + length part.tokens))
+widened-long past text part = on (eqb past.again 0) refl
+  where
+    again : List ℕ
+    again = take (part.from - past.again) (drop past.again text)
+
+    longer : Part
+    longer = record { slot = part.slot; from = past.again; tokens = again ++ part.tokens; drafts = part.drafts }
+
+    on : (test : Bool) → eqb past.again 0 ≡ test
+        → ((past.again ≡ 0) × (length (cond test part longer).tokens ≡ length part.tokens))
+          ⊎ ((0 < past.again) × (length (cond test part longer).tokens ≤ (part.from - past.again) + length part.tokens))
+    on true is = inl (grind only is, refl)
+    on false is = inr (grind only is, omega only (long-append again part.tokens, take-few (part.from - past.again) (drop past.again text)))
+
+widened-most : (past : Past) (text : List ℕ) (part : Part)
+    → length (widened past text part).tokens ≤ rows_again past part.from + length part.tokens
+widened-most past text part = on (eqb past.again 0) refl
+  where
+    on : (test : Bool) → eqb past.again 0 ≡ test
+        → length (widened past text part).tokens ≤ cond test 0 (part.from - past.again) + length part.tokens
+    on true is = elim (widened-long past text part) [
+        | inl (_, same) ↦ omega only same
+        | inr (some, _) ↦ absurd (grind only (some, is))
+      ]
+    on false is = elim (widened-long past text part) [
+        | inl (none, _) ↦ absurd (grind only (none, is))
+        | inr (_, most) ↦ omega only most
+      ]
+
+-- The rows of a slot that reads its prompt: all of its chunk, or up to where the first chunk ends.
+rows-narrow : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) (part : Part) {rows chunk most limit : ℕ}
+    → Placed past held prompt text place → (0 < past.again → past.until ≤ past.again + limit) → part.from ≡ held
+    → length part.tokens ≤ rows → rows ≤ up_to (past.until - held) chunk → chunk ≤ most → limit ≤ most
+    → length (widened past text part).tokens ≤ most
+rows-narrow past held _ text (Place.Has _) part {chunk} (none, _) _ _ long rows few _ =
+    elim (widened-long past text part) [
+      | inl (_, same) ↦ omega only (same, long, rows, (up-most (past.until - held) chunk).0, few)
+      | inr (never, _) ↦ absurd (omega only (never, none))
+    ]
+rows-narrow past held _ text (Place.Again _ _ _) part {chunk} placed within from_ long rows few limited =
+    elim (widened-long past text part) [
+      | inl (_, same) ↦ omega only (same, long, rows, (up-most (past.until - held) chunk).0, few)
+      | inr (some, most) ↦
+          omega only (most, from_, long, rows, (up-most (past.until - held) chunk).1 (omega only placed.6), within some, limited, placed.0,
+            placed.4, placed.6)
+    ]
+
+-- What a part of a slot is.
+part-is : (engine : Engine) (want : Want) (slot : ℕ) (part : Part) → part_of want slot engine ≡ Some part
+    → (job : Job) × (job_of slot engine ≡ Some job) × (part.slot ≡ slot) × (part.from ≡ held_by slot engine)
+      × (length part.tokens ≤ want.rows)
+part-is engine want slot part is = on (job_of slot engine) refl is
+  where
+    rows : ℕ
+    rows = min want.rows (length (text_of slot engine) - held_by slot engine)
+
+    made : Job → Part
+    made job = record {
+      slot = slot; from = held_by slot engine; tokens = take rows (drop (held_by slot engine) (text_of slot engine));
+      drafts = cond (eqb rows (length (text_of slot engine) - held_by slot engine))
+        (take (job.end - length (text_of slot engine) - 1) want.drafts) [];
+    }
+
+    cut : (test : Bool) (job : Job) → cond test None (Some (made job)) ≡ Some part → part ≡ made job
+    cut true _ never = absurd (grind only never)
+    cut false _ is = same-some (sym is)
+
+    on : (job : Option Job) → job_of slot engine ≡ job
+        → part_for want slot (held_by slot engine) (text_of slot engine) job ≡ Some part
+        → (job : Job) × (job_of slot engine ≡ Some job) × (part.slot ≡ slot) × (part.from ≡ held_by slot engine)
+          × (length part.tokens ≤ want.rows)
+    on None _ never = absurd (grind only never)
+    on (Some job) has there =
+        let is_part : part ≡ made job = cut (eqb rows 0) job there in
+        (job, has, ap (λ (part : Part). part.slot) is_part, ap (λ (part : Part). part.from) is_part,
+          omega only (ap (λ (part : Part). length part.tokens) is_part, take-few rows (drop (held_by slot engine) (text_of slot engine))))
+
+mod _ {pasts : Pasts} {engine : Engine} {world : World} (fits : Fits pasts engine world) {most : ℕ} (enough : 2048 ≤ most)
+    (limited : pasts.rules.chunk ≤ most) where
+  -- A slot that writes has a token and up to eight drafts, and none of its rows runs again.
+  writer-narrow : (want : Want) (slot : ℕ) (part : Part) → slot < engine.memory.count → part_of want slot engine ≡ Some part
+      → writes engine part ≡ true → length part.tokens ≡ 1 → length part.drafts ≤ 8
+      → length (widened (past_at part.slot pasts) (text_of part.slot engine) part).tokens + length part.drafts ≤ most
+  writer-narrow want slot part inside is write one few =
+      let (job, has, same, from_, _) = part-is engine want slot part is in
+      subst (λ slot. length (widened (past_at slot pasts) (text_of slot engine) part).tokens + length part.drafts ≤ most) (sym same)
+        (omega only (on (world.places slot) ((of-slot job has).place job has).0 (read job has same from_), one, few, enough))
+    where
+      of-slot : (job : Job) → job_of slot engine ≡ Some job → Of_slot pasts.rules slot (past_at slot pasts) engine world
+      of-slot job has = (fits.slots slot inside).used (ap (λ job. has_job job || is_kept slot engine) has)
+
+      read : (job : Job) → job_of slot engine ≡ Some job → part.slot ≡ slot → part.from ≡ held_by slot engine → job.prompt ≤ held_by slot engine
+      read job has same from_ =
+          let there : ltb slot engine.memory.count ≡ true = grind only inside in
+          let at : prompt_at engine slot ≡ job.prompt =
+            ap (λ test. cond test (prompt_in (job_of slot engine)) 0) there ∙ ap prompt_in has in
+          grind only (write, ap (prompt_at engine) same, at, from_)
+
+      on : (place : Place) {prompt : ℕ} → Placed (past_at slot pasts) (held_by slot engine) prompt (text_of slot engine) place
+          → prompt ≤ held_by slot engine
+          → length (widened (past_at slot pasts) (text_of slot engine) part).tokens ≤ length part.tokens
+      on (Place.Has _) (none, _) _ = elim (widened-long (past_at slot pasts) (text_of slot engine) part) [
+          | inl (_, same) ↦ omega only same
+          | inr (never, _) ↦ absurd (omega only (never, none))
+        ]
+      on (Place.Again _ _ _) placed done = absurd (omega only (placed.5, done))
+
+  reader-narrow : (want : Want) (slot : ℕ) (part : Part) → slot < engine.memory.count → part_of want slot engine ≡ Some part
+      → want.rows ≤ up_to ((past_at slot pasts).until - held_by slot engine) most
+      → length (widened (past_at part.slot pasts) (text_of part.slot engine) part).tokens ≤ most
+  reader-narrow want slot part inside is few =
+      let (job, has, same, from_, long) = part-is engine want slot part is in
+      let of = (fits.slots slot inside).used (ap (λ job. has_job job || is_kept slot engine) has) in
+      subst (λ slot. length (widened (past_at slot pasts) (text_of slot engine) part).tokens ≤ most) (sym same)
+        (rows-narrow (past_at slot pasts) (held_by slot engine) job.prompt (text_of slot engine) (world.places slot) part
+          {chunk = most} (of.place job has).0 of.within from_ long few omega limited)
+
+-- ## What is wanted of each slot
+
+set-get : (all : List Want) (at slot : ℕ) (one : Want)
+    → (get_or (set all at one) slot nothing_wanted ≡ get_or all slot nothing_wanted)
+      ⊎ ((at ≡ slot) × (get_or (set all at one) slot nothing_wanted ≡ one))
+set-get [] _ _ _ = inl refl
+set-get (_ ∷ _) zero zero _ = inr (refl, refl)
+set-get (_ ∷ _) zero (suc _) _ = inl refl
+set-get (_ ∷ _) (suc _) zero _ = inl refl
+set-get (_ ∷ rest) (suc at) (suc slot) one = elim (set-get rest at slot one) [
+    | inl same ↦ inl same
+    | inr (same, is) ↦ inr (ap suc same, is)
+  ]
+
+idle-get : (all : List Want) (count slot : ℕ) → get_or (all ++ idle count) slot nothing_wanted ≡ get_or all slot nothing_wanted
+idle-get [] zero _ = refl
+idle-get [] (suc _) zero = refl
+idle-get [] (suc count) (suc slot) = idle-get [] count slot
+idle-get (_ ∷ _) _ zero = refl
+idle-get (_ ∷ rest) count (suc slot) = idle-get rest count slot
+
+-- What a pass runs of a slot: what was wanted, or the chunk that is under way, or nothing.
+with-get : (begun : Option Begun) (ends : Bool) (wants : List Want) (slot : ℕ)
+    → (get_or (wants_with begun ends wants) slot nothing_wanted ≡ get_or wants slot nothing_wanted)
+      ⊎ (((get_or (wants_with begun ends wants) slot nothing_wanted).rows ≡ 0)
+      ⊎ ((one : Begun) × (begun ≡ Some one) × (one.slot ≡ slot) × (get_or (wants_with begun ends wants) slot nothing_wanted ≡ chunk one.rows)))
+with-get None _ _ _ = inl refl
+with-get (Some one) true wants slot = elim (set-get (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (chunk one.rows)) [
+    | inl same ↦ inl (same ∙ idle-get wants (one.slot + 1 - length wants) slot)
+    | inr (at, is) ↦ inr (inr (one, refl, at, is))
+  ]
+with-get (Some one) false wants slot = elim (set-get (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (chunk 0)) [
+    | inl same ↦ inl (same ∙ idle-get wants (one.slot + 1 - length wants) slot)
+    | inr (_, is) ↦ inr (inl (ap (λ (want : Want). want.rows) is))
+  ]
+
+up-more : (first : ℕ) {one other : ℕ} → one ≤ other → up_to first one ≤ up_to first other
+up-more zero few = few
+up-more (suc _) few = omega only few
+
+-- ## All parts
+
+-- What is wanted of a slot that still reads its prompt.
+abbrev Wants_few : (most : ℕ) → Pasts → Engine → List Want → Type 0
+Wants_few most pasts engine wants =
+    (slot : ℕ) (job : Job) → slot < engine.memory.count → job_of slot engine ≡ Some job → held_by slot engine < job.prompt
+    → (get_or wants slot nothing_wanted).rows ≤ up_to ((past_at slot pasts).until - held_by slot engine) most
+
+mod _ {pasts : Pasts} {inner : Loop} {world : World} (fits : Fits pasts inner.engine world) {most : ℕ} (enough : 2048 ≤ most)
+    (limited : pasts.rules.chunk ≤ most) where
+  pub parts-narrow : (wants : List Want) (ends : Bool) → Wants_few most pasts inner.engine wants
+      → Chunk_narrow most pasts inner.begun inner.engine
+      → Few inner.engine (parts_of inner.engine (wants_with inner.begun ends wants) inner.engine.memory.count)
+      → Narrow most pasts inner.engine (parts_of inner.engine (wants_with inner.begun ends wants) inner.engine.memory.count)
+  parts-narrow wants ends each begun few at part is =
+      let engine = inner.engine in
+      let all = wants_with inner.begun ends wants in
+      let (slot, inside, made) = each-one engine all engine.memory.count omega at part is in
+      let want = get_or all slot nothing_wanted in
+      on (writes engine part) refl slot inside want refl made
+    where
+      on : (test : Bool) → writes inner.engine part ≡ test → (slot : ℕ) → slot < inner.engine.memory.count → (want : Want)
+          → want ≡ get_or (wants_with inner.begun ends wants) slot nothing_wanted → part_of want slot inner.engine ≡ Some part
+          → length (widened (past_at part.slot pasts) (text_of part.slot inner.engine) part).tokens + length part.drafts ≤ most
+      on true write slot inside want _ made =
+          let (one, eight) = few.each at part is write in
+          writer-narrow fits enough limited want slot part inside made write one eight
+      on false reads slot inside want is_want made =
+          let none = few.none at part is reads in
+          let long : length (widened (past_at part.slot pasts) (text_of part.slot inner.engine) part).tokens ≤ most =
+              elim (with-get inner.begun ends wants slot) [
+            | inl same ↦ reader-narrow fits enough limited want slot part inside made (small slot inside want made (is_want ∙ same))
+            | inr rest ↦ elim rest [
+                | inl zero_rows ↦ reader-narrow fits enough limited want slot part inside made
+                    (omega only (ap (λ (want : Want). want.rows) is_want, zero_rows))
+                | inr (one, is_begun, same, is_chunk) ↦
+                    omega only (widened-most (past_at part.slot pasts) (text_of part.slot inner.engine) part,
+                      begun part (ap (λ begun. part_from begun inner.engine) is_begun
+                        ∙ ap (λ slot. part_of (chunk one.rows) slot inner.engine) same
+                        ∙ ap (λ want. part_of want slot inner.engine) (sym (is_want ∙ is_chunk)) ∙ made))
+              ]
+          ] in
+          omega only (none, long)
+        where
+          small : (slot : ℕ) → slot < inner.engine.memory.count → (want : Want) → part_of want slot inner.engine ≡ Some part
+              → want ≡ get_or wants slot nothing_wanted
+              → want.rows ≤ up_to ((past_at slot pasts).until - held_by slot inner.engine) most
+          small slot inside want made is_want =
+              let (job, has, same, from_, _) = part-is inner.engine want slot part made in
+              let there : ltb slot inner.engine.memory.count ≡ true = grind only inside in
+              let at : prompt_at inner.engine slot ≡ job.prompt =
+                ap (λ test. cond test (prompt_in (job_of slot inner.engine)) 0) there ∙ ap prompt_in has in
+              let left : held_by slot inner.engine < job.prompt = grind only (reads, ap (prompt_at inner.engine) same, at, from_) in
+              omega only (ap (λ (want : Want). want.rows) is_want, each slot job inside has left)
+
+-- ## What `step` makes of them
+
+firsts-at : (pasts : Pasts) (engine : Engine) (count slot : ℕ) → slot < count
+    → get_or (firsts_of pasts engine count) slot 0 ≡ (past_at slot pasts).until - held_by slot engine
+firsts-at _ _ zero _ never = absurd (omega only never)
+firsts-at pasts engine (suc count) slot inside = elim (same_or_not slot count) [
+    | inl same ↦ grind only (get_or-append-last (firsts_of pasts engine count) ((past_at count pasts).until - held_by count engine),
+        firsts-long pasts engine count, same)
+    | inr differs ↦ get_or-append-before (firsts_of pasts engine count) [ (past_at count pasts).until - held_by count engine ] slot
+          (omega only (inside, differs, firsts-long pasts engine count))
+        ∙ firsts-at pasts engine count slot (omega only (inside, differs))
+  ]
+  where
+    firsts-long : (pasts : Pasts) (engine : Engine) (count : ℕ) → length (firsts_of pasts engine count) ≡ count
+    firsts-long _ _ zero = refl
+    firsts-long pasts engine (suc count) = omega only (firsts-long pasts engine count,
+      long-append (firsts_of pasts engine count) [ (past_at count pasts).until - held_by count engine ])
+
+    get_or-append-before : (one other : List ℕ) (at : ℕ) → at < length one → get_or (one ++ other) at 0 ≡ get_or one at 0
+    get_or-append-before [] _ _ never = absurd (omega only never)
+    get_or-append-before (_ ∷ _) _ zero _ = refl
+    get_or-append-before (_ ∷ rest) other (suc at) inside = get_or-append-before rest other at (omega only inside)
+
+    get_or-append-last : (one : List ℕ) (last : ℕ) → get_or (one ++ [ last ]) (length one) 0 ≡ last
+    get_or-append-last [] _ = refl
+    get_or-append-last (_ ∷ rest) last = get_or-append-last rest last
+
+-- What a turn wants of a slot that reads its prompt: some of its slice, or nothing if it waits for another.
+want-few : {slices : List Slice} {first held most : ℕ} {drafts : List ℕ} {stays : Bool} {want : Want} (job : Job)
+    → want ≡ want_for slices first drafts stays held (Some job) → held < job.prompt → ((id : ℕ) → chunk_of id slices ≤ most)
+    → want.rows ≤ up_to first most
+want-few {slices} {first} {held} {most} {drafts} {stays} {want} job is reads few =
+    on (ltb held job.prompt) (grind only reads) stays is
+  where
+    on : (test : Bool) → test ≡ true → (stays : Bool)
+        → want ≡ cond test (record { rows = cond stays 0 (up_to first (chunk_of job.id slices)); drafts = [] })
+          (record { rows = job.end; drafts = drafts })
+        → want.rows ≤ up_to first most
+    on false never _ _ = absurd (grind only never)
+    on true _ true is = omega only (ap (λ (want : Want). want.rows) is)
+    on true _ false is = omega only (ap (λ (want : Want). want.rows) is, up-more first (few job.id))
+
+same-pass : {run made : Running} → Next.Pass run ≡ Next.Pass made → run ≡ made
+same-pass is = grind only is
+
+-- The parts that `made` has are those of `run`.
+passes-narrow : {this : Stepper} {wants : List Want} {one : Option Begun} {ends : Bool} {run made : Running} {pasts : Pasts}
+    {world : World} {most : ℕ} → run ≡ made → Passes this wants one ends made → Fits pasts this.inner.engine world → 2048 ≤ most
+    → pasts.rules.chunk ≤ most → Wants_few most pasts this.inner.engine wants → Chunk_narrow most pasts this.inner.begun this.inner.engine
+    → Few run.step.pass.engine run.step.pass.parts → Narrow most pasts run.step.pass.engine run.step.pass.parts
+passes-narrow {this} {wants} {ends} {run} {made} {pasts} {world} {most} is passes fits enough limited small begun few =
+    let engine_is : run.step.pass.engine ≡ this.inner.engine = ap (λ (run : Running). run.step.pass.engine) is ∙ passes.engine in
+    let parts_are : run.step.pass.parts
+        ≡ parts_of this.inner.engine (wants_with this.inner.begun ends wants) this.inner.engine.memory.count =
+      ap (λ (run : Running). run.step.pass.parts) is ∙ passes.parts in
+    subst (λ engine. Narrow most pasts engine run.step.pass.parts) (sym engine_is)
+      (subst (Narrow most pasts this.inner.engine) (sym parts_are)
+        (parts-narrow {pasts = pasts} {inner = this.inner} {world = world} fits enough limited wants ends small begun
+          (subst (Few this.inner.engine) parts_are (subst (λ engine. Few engine run.step.pass.parts) engine_is few))))
+
+either-rows : (begun : Option Begun) (wants : List Want) (slot : ℕ)
+    → (get_or (if_begun begun [] wants) slot nothing_wanted).rows ≤ (get_or wants slot nothing_wanted).rows
+either-rows None _ _ = omega
+either-rows (Some _) _ _ = omega
+
+-- The parts of a pass, if the chunk that was under way fits.
+pub turn-narrow : {self : Stepper} {asked_ : Option Asked} {order : Order} {shape : Shape} {drafts : List (List ℕ)} {firsts : List ℕ}
+    {wants : List Want} {before after : Waits} {times : Times} (choice : Choice) {run : Running} {pasts : Pasts} {world : World} {most : ℕ}
+    → Turned self.inner.engine order shape drafts firsts wants before after → Does self asked_ wants after drafts times choice (Next.Pass run)
+    → Fits pasts self.inner.engine world → firsts ≡ firsts_of pasts self.inner.engine self.inner.engine.memory.count
+    → 2048 ≤ most → pasts.rules.chunk ≤ most → shape.chunk ≤ most → shape.short ≤ most
+    → Chunk_narrow most pasts self.inner.begun self.inner.engine → Few run.step.pass.engine run.step.pass.parts
+    → Narrow most pasts run.step.pass.engine run.step.pass.parts
+turn-narrow {drafts = drafts} Choice.Others {run} {pasts} {world} {most} _ (this, made, is, same, others) fits _ enough limited _ _ begun few =
+    passes-narrow {this = this} {wants = others.wants} {ends = false} {run = run} {made = made} {pasts = pasts} {world = world}
+      (same-pass is) others.passes (subst (λ (inner : Loop). Fits pasts inner.engine world) (sym same.inner) fits) enough limited
+      (λ slot job inside has left.
+        let none : (get_or others.wants slot nothing_wanted).rows ≤ up_to 0 0 =
+          want-few {slices = []} {first = 0} {most = 0} {drafts = get_or drafts slot []} {stays = true} job
+            (others.each slot inside ∙ ap (want_for [] 0 (get_or drafts slot []) true (held_by slot this.inner.engine)) has) left
+            (λ _. omega) in
+        omega only none)
+      (subst (λ (inner : Loop). Chunk_narrow most pasts inner.begun inner.engine) (sym same.inner) begun) few
+turn-narrow (Choice.Stop _ _) _ (_, _, never, _, _) _ _ _ _ _ _ _ _ = absurd (grind only never)
+turn-narrow {self} {shape = shape} {drafts} {firsts} {wants} {before} Choice.Go {run} {pasts} {world} {most} turned (this, made, is, same, all) fits
+    firsts_are enough limited chunk short begun few =
+    passes-narrow {this = this} {wants = if_begun this.inner.begun [] wants} {ends = if_begun this.inner.begun true false} {run = run}
+      {made = made} {pasts = pasts} {world = world} (same-pass is) all.passes
+      (subst (λ (inner : Loop). Fits pasts inner.engine world) (sym same.inner) fits) enough limited
+      (subst (λ (inner : Loop). Wants_few most pasts inner.engine (if_begun this.inner.begun [] wants)) (sym same.inner)
+        (λ slot job inside has left.
+          let first : get_or firsts slot 0 ≡ (past_at slot pasts).until - held_by slot self.inner.engine =
+            ap (λ firsts. get_or firsts slot 0) firsts_are ∙ firsts-at pasts self.inner.engine self.inner.engine.memory.count slot inside in
+          let one : (get_or wants slot nothing_wanted).rows ≤ up_to (get_or firsts slot 0) most =
+            want-few {slices = turned.turn.slices} {first = get_or firsts slot 0} {most = most} {drafts = get_or drafts slot []} {stays = stays slot self.inner.engine before.holds} job
+              (turned.each slot inside
+                ∙ ap (want_for turned.turn.slices (get_or firsts slot 0) (get_or drafts slot []) (stays slot self.inner.engine before.holds)
+                    (held_by slot self.inner.engine)) has)
+              left (slices-most {shape = shape} {engine = self.inner.engine} {turns = before.turns} {holds = before.holds}
+                {count = self.inner.engine.memory.count} {turn = turned.turn} turned.planned chunk short) in
+          omega only (either-rows this.inner.begun wants slot, one, ap (λ first. up_to first most) first)))
+      (subst (λ (inner : Loop). Chunk_narrow most pasts inner.begun inner.engine) (sym same.inner) begun) few

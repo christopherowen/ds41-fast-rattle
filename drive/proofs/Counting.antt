@@ -215,6 +215,18 @@ if-few engine true (Some part) most each = on (writes engine part) (each part re
     on true few = omega only (few refl)
     on false _ = omega
 
+-- Each part of a pass is of a slot that is there, and is what was wanted of it.
+pub each-one : (engine : Engine) (wants : List Want) (count : ℕ) → count ≤ engine.memory.count → (at : ℕ) (part : Part)
+    → get_elem? (parts_of engine wants count) at ≡ Some part
+    → (slot : ℕ) × (slot < engine.memory.count) × (part_of (get_or wants slot nothing_wanted) slot engine ≡ Some part)
+each-one _ _ zero _ _ _ never = absurd (grind only never)
+each-one engine wants (suc slot) inside at part is =
+    elim (in-either (parts_of engine wants slot) at is) [
+      | inl first ↦ each-one engine wants slot (omega only inside) at part first
+      | inr (_, last) ↦ (slot, omega only inside,
+          only-one (ltb slot (length wants)) (part_of (get_or wants slot nothing_wanted) slot engine) _ last)
+    ]
+
 -- What was wanted of each slot, and what comes of it.
 mod _ (engine : Engine) (sane : Sane engine.memory engine.texts engine.jobs) (wants : List Want) (drafts : List (List ℕ))
     (each : (slot : ℕ) → slot < engine.memory.count
@@ -241,27 +253,17 @@ mod _ (engine : Engine) (sane : Sane engine.memory engine.texts engine.jobs) (wa
         (cond (ltb slot (length wants)) (if_some (part_of (get_or wants slot nothing_wanted) slot engine)) []),
       rows-few slot (omega only inside), slot-few slot (omega only inside))
 
-  each-one : (count : ℕ) → count ≤ engine.memory.count → (at : ℕ) (part : Part) → get_elem? (parts_of engine wants count) at ≡ Some part
-      → (slot : ℕ) × (slot < engine.memory.count) × (part_of (get_or wants slot nothing_wanted) slot engine ≡ Some part)
-  each-one zero _ _ _ never = absurd (grind only never)
-  each-one (suc slot) inside at part is =
-      elim (in-either (parts_of engine wants slot) at is) [
-        | inl first ↦ each-one slot (omega only inside) at part first
-        | inr (_, last) ↦ (slot, omega only inside,
-            only-one (ltb slot (length wants)) (part_of (get_or wants slot nothing_wanted) slot engine) _ last)
-      ]
-
   pub few-parts : engine.memory.count ≤ 64 → all_of drafts ≤ 192 - writing engine engine.memory.count → Each_short drafts
       → Few engine (parts_of engine wants engine.memory.count)
   few-parts small all short = record {
     all = omega only (rows-few engine.memory.count omega, drafts-most drafts engine.memory.count, all, small,
       writing-most engine engine.memory.count);
     each = λ at part is write.
-      let (slot, inside, made) = each-one engine.memory.count omega at part is in
+      let (slot, inside, made) = each-one engine wants engine.memory.count omega at part is in
       let (_, tokens, few) = part-one engine sane (get_or wants slot nothing_wanted) slot part made write in
       (tokens, omega only (few, few-at slot inside, short-at drafts slot short));
     none = λ at part is other.
-      let (slot, inside, made) = each-one engine.memory.count omega at part is in
+      let (slot, inside, made) = each-one engine wants engine.memory.count omega at part is in
       let (same, few) = part-as engine sane (get_or wants slot nothing_wanted) slot part made in
       let nobody = ap (λ test. cond test (length (get_or drafts slot [])) 0) (same ∙ other) in
       omega only (few, each slot inside, nobody);

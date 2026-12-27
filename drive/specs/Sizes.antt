@@ -1,9 +1,19 @@
 -- How much the mover takes, and what the settings ask of it. Start at `Sizes_so`.
 
-from Prim.Native.Nat use ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.begin.specs use past_at, widened
+from Rattle.begin.types use Past, Pasts
 from Rattle.drive.types use books-Settings as Settings
 from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use text_of
+from Rattle.serve.types use Engine, Part
 from Rattle.stage.types use Stage
+from Rattle.weave.specs use part_from
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use Option, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.List use List
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
 -- Neither a chunk nor a short prompt has more rows than a pass may have, and nor have several short ones together.
@@ -25,3 +35,19 @@ sized-as {next = next} same (most, _, slab) (all, slabs) =
 
 pub sized-still : {old new : Settings} {stage : Stage} → new ≡ old → Sizes_so old stage → Sizes_so new stage
 sized-still {stage = stage} same sized = subst (λ settings. Sizes_so settings stage) (sym same) sized
+
+-- No part has more rows than the mover takes, with those that run again and its drafts.
+abbrev pub Narrow : (most : ℕ) → Pasts → Engine → List Part → Type 0
+Narrow most pasts engine parts =
+    (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+    → length (widened (past_at part.slot pasts) (text_of part.slot engine) part).tokens + length part.drafts ≤ most
+
+-- The rows of a slot that run again before those of its part.
+abbrev pub rows_again : Past → (from_ : ℕ) → ℕ
+rows_again past from_ = cond (eqb past.again 0) 0 (from_ - past.again)
+
+-- The same for the chunk that is under way.
+abbrev pub Chunk_narrow : (most : ℕ) → Pasts → Option Begun → Engine → Type 0
+Chunk_narrow most pasts begun engine =
+    (part : Part) → part_from begun engine ≡ Some part
+    → rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ most
