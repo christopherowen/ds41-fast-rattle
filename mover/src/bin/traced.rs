@@ -22,8 +22,8 @@ use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
 use mover::kernels::{Kernels, On};
 use mover::memory::{Read, Write};
-use mover::model::{HIDDEN, LAYERS, PAGE};
-use mover::mover::Mover;
+use mover::model::{HIDDEN, LAYERS, PAGE, RANKS};
+use mover::mover::{Connect, Mover};
 use mover::orders::{Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sample, Sampling};
 use mover::pictures::{PATCH, Size};
 use mover::pipe::Obey;
@@ -912,7 +912,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mover = Mover::new(Some(names), Ok(connect));
+    let mover = Mover::new(Some(names), Ok(Connect { world: RANKS as u8, now: connect }));
     let shows = std::env::var("TRACE_DIGESTS").is_ok_and(|text| !text.is_empty());
     let mover: Box<dyn Obey> = if shows { Box::new(Shows(mover)) } else { Box::new(mover) };
     let mut all = Engine::new(recorder, mover);

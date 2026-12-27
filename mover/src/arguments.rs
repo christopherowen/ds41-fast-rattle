@@ -5,7 +5,9 @@ use crate::check;
 use crate::cluster::Cluster;
 use crate::engram::disk::{Disk, Links};
 use crate::engram::store::{Missing, Store};
+use crate::device::Device;
 use crate::error::{Error, Result};
+use crate::kernels::Kernels;
 use crate::mover::Connect;
 use crate::ring::{LocalIdentity, Ring, TransportMode};
 use std::path::PathBuf;
@@ -53,7 +55,7 @@ fn paths() -> Result<[PathBuf; 2]> {
 
 /// Connects the ranks for an explicit `TransportMode`, with optional Engram disk files.
 pub fn connect_for_mode(mode: TransportMode, engram: Option<[PathBuf; 2]>) -> Result<Connect> {
-    Ok(Box::new(move |device, kernels, rank, rows| {
+    let now = Box::new(move |device: &Device, kernels: &Rc<Kernels>, rank: u32, rows: usize| {
         if mode == TransportMode::LocalIdentity {
             check!(rank == 0, "TP1 LocalIdentity only supports rank 0, got rank {rank}");
             let ring: Rc<dyn Ring> = Rc::new(LocalIdentity);
@@ -70,7 +72,8 @@ pub fn connect_for_mode(mode: TransportMode, engram: Option<[PathBuf; 2]>) -> Re
             None => Rc::new(Missing),
         };
         Ok((ring as Rc<dyn Ring>, store))
-    }))
+    });
+    Ok(Connect { world: mode.world().as_u8(), now })
 }
 
 /// Connects the ranks with the real cards (selected via `DS41_WORLD_SIZE`), and opens these files.

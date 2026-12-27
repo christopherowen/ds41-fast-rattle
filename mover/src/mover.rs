@@ -33,10 +33,15 @@ use ds41_core::slots::Candidate;
 use std::path::Path;
 use std::rc::Rc;
 
-/// Connects the ranks. That needs the GPU, whose memory the network card reads and writes, and it comes after the
-/// weights are there. The numbers are that of this rank and the most rows of a pass. The Engram's store brings its rows
-/// by way of the ring's memory.
-pub type Connect = Box<dyn FnOnce(&Device, &Rc<Kernels>, u32, usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>;
+/// Connects the ranks. That needs the GPU, whose memory the network card reads and writes. If all experts are on the GPU
+/// it comes after the weights are there: ranks that load for a while don't let each other wait in the ring. The numbers
+/// are that of this rank and the most rows of a pass. The Engram's store brings its rows by way of the ring's memory.
+pub struct Connect {
+    /// How many ranks there will be.
+    pub world: u8,
+    #[allow(clippy::type_complexity)]
+    pub now: Box<dyn FnOnce(&Device, &Rc<Kernels>, u32, usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>,
+}
 
 /// Synchronous, rank-ordered TP2 exchange during Load. No callback survives boot.
 pub(crate) type CapExchange<'a> = dyn FnMut(&[u32]) -> Result<Vec<Vec<u32>>> + 'a;
@@ -102,6 +107,14 @@ pub struct MoverPagingSummary {
 pub struct MoverGraphStats {
     pub decode: (usize, u64, u64, u64),
     pub draft: (usize, u64, u64, u64),
+}
+
+impl Connect {
+    fn all(self, device: &Device, kernels: &Rc<Kernels>, rank: u32, rows: usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)> {
+        let (ring, store) = (self.now)(device, kernels, rank, rows)?;
+        check!(ring.world_size() == self.world, "{} ranks instead of {}", ring.world_size(), self.world);
+        Ok((ring, store))
+    }
 }
 
 impl Mover {
@@ -259,14 +272,15 @@ impl Loaded {
 
     /// `Ds41Tp4Runtime::init`, and before that the weights.
     #[allow(clippy::too_many_arguments)]
-    fn new_connected(
-        device: Device, kernels: Rc<Kernels>, ring: Rc<dyn Ring>, store: Rc<dyn Store>, rank: u32, rows: u32,
-        pages: u32, slab: u32, checks: bool, pack: &str,
+    fn new(
+        device: Device, kernels: Rc<Kernels>, connect: Connect, rank: u32, rows: u32, pages: u32, slab: u32,
+        checks: bool, pack: &str,
     ) -> Result<Self> {
         let pack = Pack::load(&device, Path::new(pack), checks)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
         let most = rows as usize;
         let weights = Weights::bind(&pack, &kernels, most)?;
+        let (ring, store) = connect.all(&device, &kernels, rank, most)?;
         let (stream, side) = (device.stream("stream", 0, true)?, Side::new(&device)?);
         let slots = Slots::new(&device, pages as usize, slab as usize)?;
         let pass = Pass::new(&device, most)?;
@@ -807,16 +821,15 @@ fn load_mover(
     };
     let device = Device::new(names)?;
     let kernels = Rc::new(Kernels::load(&device)?);
-    let most = rows as usize;
-    let (ring, store) = connect(&device, &kernels, rank, most)?;
-    let world_size = ring.world_size();
+    let world_size = connect.world;
     check!(exchange.is_none() || world_size == 2, "boot cap exchange requires TP2");
     let has_external = ExpbFile::discover(Path::new(&pack), rank as usize).is_some();
     if world_size <= 2 || has_external {
+        let (ring, store) = connect.all(&device, &kernels, rank, rows as usize)?;
         let paged = PagedLoaded::new(device, kernels, ring, store, rank, rows, pages, slab, &pack, exchange)?;
         Ok(Mover::Paged(Box::new(paged)))
     } else {
-        let loaded = Loaded::new_connected(device, kernels, ring, store, rank, rows, pages, slab, checks, &pack)?;
+        let loaded = Loaded::new(device, kernels, connect, rank, rows, pages, slab, checks, &pack)?;
         Ok(Mover::Has(Box::new(loaded)))
     }
 }

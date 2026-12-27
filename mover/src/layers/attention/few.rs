@@ -491,7 +491,9 @@ impl Attention {
             let rem = cap.saturating_sub(woa);
             (4usize, woa, if attn_wob_l2pf_enabled() { rem } else { 0 })
         } else {
-            (1usize, bytes / RANKS, if attn_wob_l2pf_enabled() { WO_B_PREFETCH_BYTES } else { 0 })
+            // Four ranks bring only `wo_a`, as ds41-fast does.
+            let wob = world_size != RANKS && attn_wob_l2pf_enabled();
+            (1usize, bytes / RANKS, if wob { WO_B_PREFETCH_BYTES } else { 0 })
         };
         stream.record(&self.few.begins)?;
         side.aux.wait_for(&self.few.begins)?;
@@ -807,9 +809,12 @@ impl Attention {
                 )?
             }};
         }
-        // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once.
+        // Fewer heads for a block if there are few rows, so that the GPU has as many blocks as it can run at once. Four
+        // ranks run a single row as ds41-fast does, until somebody has measured the other way there.
+        let four = own_heads == OWN;
         let heads = match (m, source.is_some()) {
             (13.., _) if own_heads % 16 == 0 => 16,
+            (1, false) if four => 8,
             (..=4, true) | (1..=8, false) => 4,
             (5..=7, true) if !alike.some_far => 4,
             _ => 8,

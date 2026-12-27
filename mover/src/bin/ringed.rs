@@ -605,11 +605,12 @@ fn serve() -> Result<()> {
     let exam = Shared::default();
     let connect: Connect = {
         let exam = Rc::clone(&exam);
-        Box::new(move |device, kernels, rank, _| {
+        let now = Box::new(move |device: &Device, kernels: &Rc<Kernels>, rank: u32, _: usize| {
             let ring = Rc::new(Cluster::new(device, kernels, rank)?);
             *exam.borrow_mut() = Some(Exam::new(device, kernels, &ring, rank)?);
-            Ok((ring, Rc::new(store::Missing)))
-        })
+            Ok((ring as Rc<dyn Ring>, Rc::new(store::Missing) as Rc<dyn store::Store>))
+        });
+        Connect { world: RANKS as u8, now }
     };
     pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, Ok(connect)), exam })
 }
