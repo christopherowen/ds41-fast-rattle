@@ -13,14 +13,14 @@ def each(buffers, lengths):
 def snapshot_win_ring(l):
     # A block is a row of a layer, and not half of one.
     ring, saved, slot, base, rows, layers = l.arguments
-    assert (l.grid, layers) == (f'2x40x{rows}', '40')
+    assert (l.grid, layers) == ('2x40' if rows == '1' else f'2x40x{rows}', '40')
     l.grid = str(40 * int(rows))
     return 'snapshot_win_ring', [ring, SLOTS * RING, saved, SLOTS * SAVED, slot, base, rows]
 
 @same.launch('rt_kv_win_ring_restore_kernel')
 def restore_win_ring(l):
     saved, ring, slot, base, length, rows, layers = l.arguments
-    assert (l.grid, layers) == (f'2x40x{rows}', '40')
+    assert (l.grid, layers) == ('2x40' if rows == '1' else f'2x40x{rows}', '40')
     l.grid = str(40 * int(rows))
     return 'restore_win_ring', [saved, SLOTS * SAVED, ring, SLOTS * RING, slot, base, length, rows]
 
