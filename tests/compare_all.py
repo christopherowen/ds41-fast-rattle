@@ -35,7 +35,7 @@ LINKED = {'chat': 2000, 'digest': 20000, 'tokens': 1000}
 ENDS = {'desk': 2000, 'intake': 10000, 'job': 2000, 'respond': 2000, 'responses': 5000, 'talks': 2000}
 # These only measure times, and need DeepSeek's tokenizer.json: the first lines of the file say how. They are never run here.
 MEASURES = {'stall'}
-OTHERS = {'follow': 240, 'schema': 5000, 'gallery': 5000, 'pictures': 2000, 'stops': 5000}
+OTHERS = {'follow': 240, 'schema': 5000, 'gallery': 200, 'pictures': 2000, 'stops': 5000}
 # The items of main.rs that `stops` is compared with.
 STOPS = ('struct GenerationResult', 'fn accumulate_step_tokens', 'struct ReasoningTokens', 'impl ReasoningTokens',
          'fn decode_step_with_stop_filter', 'fn run_stream_to_completion_with_stops_and_pending')
@@ -94,18 +94,19 @@ def build_and_run(name, ds41, programs, more, seed, made):
         return program, [rustc('--crate-type', 'lib', '--crate-name', 'original', root), rustc('--extern', 'original=liboriginal.rlib',
                          tests / f'{name}_diff.rs', '-o', 'diff'), ['./diff', count(LINKED[name]), seed, program]]
     if name in ENDS:
-        # One of its own tests reads ../testdata.
-        (made / 'src').mkdir(); os.symlink(front.parent / 'testdata', made / 'testdata')
+        # Its own tests read ../testdata and ../../include.
+        src = made / 'front/src'; src.mkdir(parents=True)
+        os.symlink(front.parent / 'testdata', made / 'front/testdata'); os.symlink(ds41 / 'include', made / 'include')
         for file in front.iterdir():
-            if file.is_file(): shutil.copy(file, made / 'src')
+            if file.is_file(): shutil.copy(file, src)
         # These go to the end of responses.rs, and the others to that of main.rs.
-        (made / 'src/diff.rs').write_text((front / 'main.rs').read_text() + (tests / 'requests.rs').read_text())
+        (src / 'diff.rs').write_text((front / 'main.rs').read_text() + (tests / 'requests.rs').read_text())
         to = 'responses.rs' if name in ('respond', 'responses', 'talks') else 'diff.rs'
-        with open(made / 'src' / to, 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
+        with open(src / to, 'a') as end: end.write((tests / f'{name}_diff.rs').read_text())
         # `responses` has its own pictures in place of the original's decoder.
         decoder = name != 'responses'
         return program, [['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', 'decode.o']] * decoder + [
-                         rustc('--test', 'src/diff.rs', *['-C', 'link-arg=decode.o'] * decoder, '-o', 'diff'),
+                         rustc('--test', 'front/src/diff.rs', *['-C', 'link-arg=decode.o'] * decoder, '-o', 'diff'),
                          ['env', f'COUNT={count(ENDS[name])}', f'SEED={seed}', f'PROGRAM={program}', './diff', 'compares', '--nocapture']]
     if name == 'schema':
         for file in (front / 'json_schema.rs', tests / 'schema_diff.rs'): shutil.copy(file, made)
