@@ -1,8 +1,8 @@
 //! Lockstep expert residency directory, GPU-resident hit fast path, pin non-eviction,
 //! and weight-identity (losslessness) invariants.
 //!
-//! Corresponds 1:1 to `mover_paging::directory::{LayerDirectory, SplitSlotTable}` and
-//! `mover_paging::prefetch::PromoStream` in-flight slot pinning.
+//! A model of one layer of `mover_paging::directory::LayerDirectory`: which expert is in which slot, and which
+//! slots are pinned. It evicts the first unpinned entry, where the Rust has an eviction policy.
 
 ghost {
     from Rattle.paging.specs.Residency use
@@ -10,6 +10,7 @@ ghost {
         entry_of, evict_idx, first_free, put, slot_of, unused_slot
 };
 ghost { from native.List use get_elem?, length };
+ghost { from std.Bool use not };
 
 use std::vec::Vec;
 
@@ -92,7 +93,8 @@ impl Directory {
     ///    weights into `slot` (`put memory eid slot`), `slot_of self.new.entries eid ≡ Some slot`
     ///    AND `Right (put memory eid slot) self.new.entries` holds for EVERY resident expert.
     /// 2. **Pin Non-Eviction (`pin_safe`)**: every pinned `(pe, ps)` in `self.old.entries` stays
-    ///    resident at the exact same `(pe, ps)` in `self.new.entries` and `slot ≢ ps`.
+    ///    resident at the exact same `(pe, ps)` in `self.new.entries`. As the slots there are distinct (`fine`),
+    ///    no other expert gets `ps`.
     /// 3. **Fail-Closed Preservation (`fail_closed`)**: `result ≡ None → self.new.entries ≡ self.old.entries`.
     #[total]
     pub fn admit_miss(&mut self, eid: u32, protect_eid: u32) -> Option<usize>
@@ -141,7 +143,7 @@ fn lookup_slot(entries: &[Entry], eid: u32) -> Option<usize>
 
 #[total]
 fn slot_used(entries: &[Entry], slot: usize) -> bool
-    ensures { result ≡ !unused_slot entries.now slot }
+    ensures { result ≡ not (unused_slot entries.now slot) }
 {
     let mut i: usize = 0;
     while i < entries.len() {

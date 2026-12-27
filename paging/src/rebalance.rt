@@ -1,28 +1,37 @@
-//! Verified lockstep cross-layer resident slot rebalancing (`CrossLayerRebalancer`).
+//! Moves one unpinned resident slot from a donor layer (`cap[src] > min_cap`) to a receiver layer
+//! (`cap[dst] < 384`), as `mover_paging::rebalance::CrossLayerRebalancer` does at the end of an epoch.
 //!
-//! Proves that transferring one unpinned physical resident slot from a donor layer
-//! (`cap[src] > min_cap`) to a receiver layer (`cap[dst] < 384`):
-//!   1. Strictly conserves the total GPU/RAM slot budget (`sum_caps` invariant).
-//!   2. Preserves `[min_cap, 384]` bounds on every layer.
-//!   3. Removes the migrated physical slot from the donor directory before handoff
-//!      (zero cross-layer slot aliasing, zero pinned-slot eviction, weight identity preserved).
+//! Proves:
+//!   1. The sum of the capacities stays the same.
+//!   2. Each layer stays within `[min_cap, 384]`.
+//!   3. The donor's directory has no entry with the slot any more, so no two layers share it. No pinned entry goes,
+//!      and each entry that stays keeps its expert and its slot.
+
+ghost { from Prim.Native.Nat use ℕ, ◌<◌ };
+ghost { from Rattle.paging.specs.Budget use All_bounded, sum_caps };
+ghost { from Rattle.paging.specs.Rebalance use remove_at, transfer_caps };
+ghost { from Rattle.paging.specs.Residency use Distinct, Fine, Pinned_preserved, Right, unused_slot };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use get_elem? };
+ghost { from std.Bool use false, true };
+ghost { from std.Logic use ◌≢◌ };
+ghost { from std.Path use ◌≡◌ };
 
 use crate::residency::Entry;
+use std::vec::Vec;
 
-/// Removes the unpinned victim at `idx` from a donor layer's resident directory prior to
-/// transferring its physical slot to a receiver layer.
-#[requires(
-    fine: Fine(room, *entries),
-    at_idx: get_elem?(*entries, idx) == Some(v),
-    unpinned: v.pinned == false,
-)]
-#[ensures(
-    slot_free: unused_slot(*entries, v.slot) == true,
-    pin_safe: Pinned_preserved(old(*entries), *entries),
-    still_distinct: Distinct(*entries),
-    preserves_right: forall |memory| Right(memory, old(*entries)) -> Right(memory, *entries),
-)]
-pub fn vacate_donor_slot(entries: &mut Vec<Entry>, idx: usize, room: usize, v: Entry) {
+/// Takes the unpinned entry `v` at `idx` out of a donor layer's directory, before its slot goes to a receiver layer.
+#[total]
+pub fn vacate_donor_slot(entries: &mut Vec<Entry>, idx: usize, room: usize, v: Entry)
+    requires fine { Fine room entries.old }
+    requires at_idx { get_elem? entries.old idx ≡ Some v }
+    requires unpinned { v.pinned ≡ false }
+    ensures is { entries.new ≡ remove_at entries.old idx }
+    ensures slot_free { unused_slot entries.new v.slot ≡ true }
+    ensures pin_safe { Pinned_preserved entries.old entries.new }
+    ensures still_distinct { Distinct entries.new }
+    ensures preserves_right { (memory : ℕ → ℕ) → Right memory entries.old → Right memory entries.new }
+{
     let mut out = Vec::new();
     let mut i: usize = 0;
     while i < entries.len() {
@@ -34,27 +43,19 @@ pub fn vacate_donor_slot(entries: &mut Vec<Entry>, idx: usize, room: usize, v: E
     *entries = out;
 }
 
-/// Transfers one capacity unit from `src` to `dst` in `caps`.
-#[requires(
-    bounded: All_bounded(min_cap, 384, *caps),
-    diff: src != dst,
-    has_src: get_elem?(*caps, src) == Some(src_cap),
-    has_dst: get_elem?(*caps, dst) == Some(dst_cap),
-    above_floor: min_cap < src_cap,
-    below_ceil: dst_cap < 384,
-)]
-#[ensures(
-    same_sum: sum_caps(*caps) == sum_caps(old(*caps)),
-    still_bounded: All_bounded(min_cap, 384, *caps),
-)]
-pub fn transfer_layer_cap(
-    caps: &mut Vec<usize>,
-    src: usize,
-    dst: usize,
-    min_cap: usize,
-    src_cap: usize,
-    dst_cap: usize,
-) {
+/// Moves one unit of capacity from `src` to `dst`.
+#[total]
+pub fn transfer_layer_cap(caps: &mut Vec<usize>, src: usize, dst: usize, min_cap: usize, src_cap: usize, dst_cap: usize)
+    requires bounded { All_bounded min_cap 384 caps.old }
+    requires diff { src ≢ dst }
+    requires has_src { get_elem? caps.old src ≡ Some src_cap }
+    requires has_dst { get_elem? caps.old dst ≡ Some dst_cap }
+    requires above_floor { min_cap < src_cap }
+    requires below_ceil { dst_cap < 384 }
+    ensures is { caps.new ≡ transfer_caps caps.old src dst src_cap dst_cap }
+    ensures same_sum { sum_caps caps.new ≡ sum_caps caps.old }
+    ensures still_bounded { All_bounded min_cap 384 caps.new }
+{
     caps[src] = src_cap - 1;
     caps[dst] = dst_cap + 1;
 }

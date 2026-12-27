@@ -1,7 +1,8 @@
 //! `WS_LOAN` workspace ownership and non-aliasing state machine (`DS41_TP2_WS_LOAN`).
 //!
-//! Corresponds 1:1 to `mover_paging::ws_loan::{WsLoanOwner, claim_rows}` and
-//! `mover_paging::directory::LayerDirectory::reclaim_loan_keep_hot`.
+//! `LoanState` takes the same steps as `mover_paging::ws_loan::WsLoanOwner::next_pass`, and keeps the number of
+//! loaned slots as well. `reclaim_loan_entries` is a simpler `LayerDirectory::reclaim_loan_keep_hot`: it drops
+//! every loaned entry, where the Rust moves the hot ones to free base slots.
 //!
 //! Proves:
 //! 1. **Workspace Exclusivity (`workspace_exclusive`)**: ANY pass with
@@ -149,6 +150,7 @@ pub fn has_pinned_loan_slot(entries: &[Entry], base_cap: usize) -> bool
 pub fn reclaim_loan_entries(entries: &mut Vec<Entry>, base_cap: usize, room: usize) -> bool
     requires fine { Fine room entries.old }
     requires base_in { base_cap ≤ room }
+    ensures kept { result ≡ true → entries.new ≡ keep_base base_cap entries.old }
     ensures non_aliasing { result ≡ true → Below base_cap entries.new }
     ensures still_distinct { result ≡ true → Distinct entries.new }
     ensures preserves_right {
@@ -191,6 +193,7 @@ pub fn cut_tail_region(
         (0 < stride)
           × (rows * row_bytes ≤ 1_099_511_627_776)
           × (base + rows * row_bytes ≤ 18_446_744_073_709_547_520)
+          × (head_rows ≤ 4_294_967_295)
     }
     ensures non_aliasing {
         (first slots : ℕ) → result ≡ Some (first, slots)

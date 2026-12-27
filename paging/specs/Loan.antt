@@ -1,9 +1,7 @@
 -- Formal specification of `WS_LOAN` ownership exclusivity and non-aliasing reclamation.
 
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.paging.types use
-    loan-Keep as Keep, loan-Lend as Lend, loan-LoanState as LoanState,
-    loan-LoanStep as LoanStep, loan-TakeBack as TakeBack, residency-Entry as Entry
+from Rattle.paging.types use loan-LoanState as LoanState, loan-LoanStep as LoanStep, residency-Entry as Entry
 from RattleGenerated.Prelude use Some, cond, leb
 from native.Bool use eqb, ltb
 from native.List use get_elem?
@@ -70,10 +68,10 @@ abbrev pub Step_spec :
 Step_spec s rows split sliced parked _ =
     let demand = claim_rows_spec rows split sliced in
     cond (ltb s.head_rows demand)
-      (cond s.lent TakeBack Keep)
+      (cond s.lent LoanStep.TakeBack LoanStep.Keep)
       (cond (s.lent || (ltb 0 s.large || parked))
-        Keep
-        (cond (ltb (next_streak s.streak) 2) Keep Lend))
+        LoanStep.Keep
+        (cond (ltb (next_streak s.streak) 2) LoanStep.Keep LoanStep.Lend))
 
 abbrev pub No_pinned_loan : (base_cap : ℕ) → List Entry → Type 0
 No_pinned_loan base_cap entries =

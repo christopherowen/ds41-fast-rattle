@@ -6,6 +6,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Loan {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.paging.crate.proofs.Residency {𝓁} use append-below
 from Rattle.paging.specs.Loan use
     Loan_valid, No_pinned_loan, Step_spec, Tail_non_aliasing, align_down_4096, align_up_4096,
     claim_rows_spec, effective_cap, enter_state, keep_base, max_nat, next_streak
@@ -15,8 +16,8 @@ from RattleGenerated.Prelude use Some, cond, ⊤
 from native.Bool use ltb
 from native.List use get_elem?
 from std.Bool use Bool, false, true, ◌||◌
-from std.List use List, [], ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- Theorem 1 (Workspace Exclusivity):
 -- Whenever a pass demands more rows than `head_rows` (including ANY split or sliced prefill),
@@ -76,8 +77,10 @@ enter-preserves-valid s rows split sliced parked grant (not_lent_zero, cap_le, h
           where
             by_streak : (short : Bool)
                 → Loan_valid (cond short
-                    (record { lent = s.lent; large = s.large; streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = s.loaned_cap; })
-                    (record { lent = true; large = s.large; streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = grant; }))
+                    (record { lent = s.lent; large = s.large;
+                      streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = s.loaned_cap; })
+                    (record { lent = true; large = s.large;
+                      streak = next_streak s.streak; head_rows = s.head_rows; base_cap = s.base_cap; loaned_cap = grant; }))
             by_streak true = (not_lent_zero, cap_le, h_lo, h_hi)
             by_streak false = ((λ never. absurd (grind only never)), grant_fit, h_lo, h_hi)
 
@@ -113,6 +116,15 @@ keep-base-below base_cap (first ∷ rest) at one is =
     by_case true lt zero is _ = grind only (lt, is)
     by_case true _ (suc at) is deeper = deeper at one is
     by_case false _ at is deeper = deeper at one is
+
+-- One step of the loop: an entry is kept or left out.
+pub kept-below : (base_cap : ℕ) (kept : List Entry) (one : Entry) {after : List Entry}
+    → Below base_cap kept → after ≡ cond (ltb one.slot base_cap) (kept ++ [ one ]) kept → Below base_cap after
+kept-below base_cap kept one {after} below is = by_case (ltb one.slot base_cap) refl is
+  where
+    by_case : (keeps : Bool) → ltb one.slot base_cap ≡ keeps → after ≡ cond keeps (kept ++ [ one ]) kept → Below base_cap after
+    by_case true fits is = subst (Below base_cap) (sym is) (append-below base_cap kept one below (grind only fits))
+    by_case false _ is = subst (Below base_cap) (sym is) below
 
 -- Theorem 4 (`keep_base` preserves `Distinct` bijection).
 pub free-among : (one : Entry) (some all : List Entry) → Among some all → Free one all → Free one some

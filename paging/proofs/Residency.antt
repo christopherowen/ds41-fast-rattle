@@ -537,3 +537,152 @@ admit-miss-weight-identity memory room entries eid protect_eid slot fine right g
                     grind only (ge_b, ev_is, at_v, slot_eq) in
                 (subst (λ es. slot_of es eid ≡ Some slot) (sym eq_es) (slot-of-set-fresh entries idx eid slot v is_none at_v),
                  subst (Right (put memory eid slot)) (sym eq_es) (set-preserves-right memory entries idx eid slot v fine.1 right at_v slot_eq))
+
+-- The same for whatever equals what `admit_miss` has to give back and to leave.
+pub admitted :
+    (room : ℕ) (old : List Entry) (eid protect_eid : ℕ) {new : List Entry} {result : Option ℕ}
+    → Fine room old
+    → result ≡ admit_slot room old eid protect_eid
+    → new ≡ admit_entries room old eid protect_eid
+    → (memory : ℕ → ℕ) (slot : ℕ) → Right memory old → result ≡ Some slot
+    → (slot_of new eid ≡ Some slot) × Right (put memory eid slot) new
+admitted room old eid protect_eid fine is_slot is_new memory slot right got =
+    subst (λ all. (slot_of all eid ≡ Some slot) × Right (put memory eid slot) all) (sym is_new)
+      (admit-miss-weight-identity memory room old eid protect_eid slot fine right (sym is_slot ∙ got))
+
+pub pins-kept :
+    (room : ℕ) (old : List Entry) (eid protect_eid : ℕ) {new : List Entry}
+    → new ≡ admit_entries room old eid protect_eid → Pinned_preserved old new
+pins-kept room old eid protect_eid is_new =
+    subst (Pinned_preserved old) (sym is_new) (admit-miss-pin-safe room old eid protect_eid)
+
+-- ## 7. A directory stays `Fine`
+
+-- All entries but the one at `idx` have another expert and another slot than `one`.
+abbrev Apart : Entry → (idx : ℕ) → List Entry → Type 0
+Apart one idx all =
+    (at : ℕ) (other : Entry) → at ≢ idx → get_elem? all at ≡ Some other → (other.eid ≢ one.eid) × (other.slot ≢ one.slot)
+
+pub apart-in : (entries : List Entry) (idx : ℕ) (one : Entry)
+    → Distinct entries → get_elem? entries idx ≡ Some one → Apart one idx entries
+apart-in [] _ _ _ never _ _ _ _ = absurd (grind only never)
+apart-in (_ ∷ _) zero _ _ _ zero _ differs _ = absurd (differs refl)
+apart-in (first ∷ rest) zero one (free, _) is (suc at) other _ there =
+    let same : first ≡ one = grind only is in
+    subst (λ it. (other.eid ≢ it.eid) × (other.slot ≢ it.slot)) same (free at other there)
+apart-in (first ∷ rest) (suc idx) one (free, _) is zero other _ there =
+    let same : first ≡ other = grind only there in
+    let (eids, slots) = free idx one is in
+    subst (λ it. (it.eid ≢ one.eid) × (it.slot ≢ one.slot)) same ((λ eq. eids (sym eq)), (λ eq. slots (sym eq)))
+apart-in (_ ∷ rest) (suc idx) one (_, distinct) is (suc at) other differs there =
+    apart-in rest idx one distinct is at other (λ eq. differs (ap suc eq)) there
+
+-- What is at `idx` after `set`.
+pub set-is : (entries : List Entry) (idx at : ℕ) (one other : Entry)
+    → at ≡ idx → get_elem? (set entries idx one) at ≡ Some other → other ≡ one
+set-is [] _ _ _ _ _ never = absurd (grind only never)
+set-is (_ ∷ _) zero _ _ _ same there = grind only (same, there)
+set-is (_ ∷ _) (suc _) zero _ _ never _ = absurd (grind only never)
+set-is (_ ∷ rest) (suc idx) (suc at) one other same there = set-is rest idx at one other (omega only same) there
+
+pub set-distinct : (entries : List Entry) (idx : ℕ) (one : Entry)
+    → Distinct entries → Apart one idx entries → Distinct (set entries idx one)
+set-distinct [] _ _ _ _ = tt
+set-distinct (_ ∷ rest) zero one (_, distinct) apart =
+    ((λ at other there. apart (suc at) other (λ never. absurd (grind only never)) there), distinct)
+set-distinct (first ∷ rest) (suc idx) one (free, distinct) apart =
+    (free-set, set-distinct rest idx one distinct (λ at other differs. apart (suc at) other (λ eq. differs (omega only eq))))
+  where
+    free-set : Free first (set rest idx one)
+    free-set at other there = by_case (eqb at idx) refl
+      where
+        by_case : (same : Bool) → eqb at idx ≡ same → (other.eid ≢ first.eid) × (other.slot ≢ first.slot)
+        by_case true eq =
+            let (eids, slots) = apart 0 first (λ never. absurd (grind only never)) refl in
+            let is_one : other ≡ one = set-is rest idx at one other (grind only eq) there in
+            subst (λ it. (it.eid ≢ first.eid) × (it.slot ≢ first.slot)) (sym is_one)
+              ((λ same. eids (sym same)), (λ same. slots (sym same)))
+        by_case false neq =
+            free at other (sym (get-set-other rest at idx one (λ same. absurd (grind only (neq, same)))) ∙ there)
+
+pub set-length : (entries : List Entry) (idx : ℕ) (one : Entry) → length (set entries idx one) ≡ length entries
+set-length [] _ _ = refl
+set-length (_ ∷ _) zero _ = refl
+set-length (_ ∷ rest) (suc idx) one = ap suc (set-length rest idx one)
+
+pub set-below : (room : ℕ) (entries : List Entry) (idx : ℕ) (one : Entry)
+    → Below room entries → one.slot < room → Below room (set entries idx one)
+set-below room entries idx one below fits at other there = by_case (eqb at idx) refl
+  where
+    by_case : (same : Bool) → eqb at idx ≡ same → other.slot < room
+    by_case true eq =
+        subst (λ it. it.slot < room) (sym (set-is entries idx at one other (grind only eq) there)) fits
+    by_case false neq =
+        below at other (sym (get-set-other entries at idx one (λ same. absurd (grind only (neq, same)))) ∙ there)
+
+pub set-fine : (room : ℕ) (entries : List Entry) (idx : ℕ) (one : Entry)
+    → Fine room entries → Apart one idx entries → one.slot < room → Fine room (set entries idx one)
+set-fine room entries idx one (few, distinct, below) apart fits =
+    (subst (λ n. n ≤ room) (sym (set-length entries idx one)) few, set-distinct entries idx one distinct apart,
+      set-below room entries idx one below fits)
+
+-- `set_pin`: the entry keeps its expert and its slot.
+pub pin-fine : (room : ℕ) (entries : List Entry) (idx : ℕ) (old : Entry) (pinned : Bool)
+    → Fine room entries → get_elem? entries idx ≡ Some old → Fine room (set entries idx (entry_of old.eid old.slot pinned))
+pin-fine room entries idx old pinned (few, distinct, below) is =
+    set-fine room entries idx (entry_of old.eid old.slot pinned) (few, distinct, below) (apart-in entries idx old distinct is)
+      (below idx old is)
+
+-- `admit_miss` with a victim: the new expert was nowhere, and gets the victim's slot.
+pub evict-fine : (room : ℕ) (entries : List Entry) (eid idx : ℕ) (victim : Entry)
+    → Fine room entries → slot_of entries eid ≡ None → get_elem? entries idx ≡ Some victim
+    → Fine room (set entries idx (entry_of eid victim.slot false))
+evict-fine room entries eid idx victim (few, distinct, below) nowhere is =
+    set-fine room entries idx (entry_of eid victim.slot false) (few, distinct, below)
+      (λ at other differs there.
+        (none-there entries eid at other nowhere there, (apart-in entries idx victim distinct is at other differs there).1))
+      (below idx victim is)
+
+pub append-distinct : (entries : List Entry) (one : Entry)
+    → Distinct entries
+    → ((at : ℕ) (other : Entry) → get_elem? entries at ≡ Some other → (other.eid ≢ one.eid) × (other.slot ≢ one.slot))
+    → Distinct (entries ++ [ one ])
+append-distinct [] _ _ _ = ((λ _ _ never. absurd (grind only never)), tt)
+append-distinct (first ∷ rest) one (free, distinct) apart =
+    (free-end, append-distinct rest one distinct (λ at other there. apart (suc at) other there))
+  where
+    free-end : Free first (rest ++ [ one ])
+    free-end at other there = by_case (ltb at (length rest)) refl
+      where
+        by_case : (inside : Bool) → ltb at (length rest) ≡ inside → (other.eid ≢ first.eid) × (other.slot ≢ first.slot)
+        by_case true lt = free at other (sym (get-append-lt rest one at (grind only lt)) ∙ there)
+        by_case false ge =
+            let (eids, slots) = apart 0 first refl in
+            let is_one : other ≡ one = get-append-ge rest one at other (grind only ge) there in
+            subst (λ it. (it.eid ≢ first.eid) × (it.slot ≢ first.slot)) (sym is_one)
+              ((λ same. eids (sym same)), (λ same. slots (sym same)))
+
+pub append-below : (room : ℕ) (entries : List Entry) (one : Entry)
+    → Below room entries → one.slot < room → Below room (entries ++ [ one ])
+append-below room entries one below fits at other there = by_case (ltb at (length entries)) refl
+  where
+    by_case : (inside : Bool) → ltb at (length entries) ≡ inside → other.slot < room
+    by_case true lt = below at other (sym (get-append-lt entries one at (grind only lt)) ∙ there)
+    by_case false ge =
+        subst (λ it. it.slot < room) (sym (get-append-ge entries one at other (grind only ge) there)) fits
+
+pub append-length : (entries : List Entry) (one : Entry) → length (entries ++ [ one ]) ≡ suc (length entries)
+append-length [] _ = refl
+append-length (_ ∷ rest) one = ap suc (append-length rest one)
+
+-- `admit_miss` with room: the new expert was nowhere, and gets a slot that nobody has.
+pub free-fine : (room : ℕ) (entries : List Entry) (eid : ℕ)
+    → Fine room entries → slot_of entries eid ≡ None → length entries < room
+    → Fine room (entries ++ [ entry_of eid (first_free room entries 0) false ])
+free-fine room entries eid (_, distinct, below) nowhere space =
+    let slot = first_free room entries 0 in
+    let found = first-free-sound room entries space in
+    (subst (λ n. n ≤ room) (sym (append-length entries (entry_of eid slot false))) (omega only space),
+      append-distinct entries (entry_of eid slot false) distinct
+        (λ at other there. (none-there entries eid at other nowhere there, unused-differs entries slot at other found.1 there)),
+      append-below room entries (entry_of eid slot false) below found.0)

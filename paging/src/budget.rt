@@ -6,7 +6,7 @@
 
 ghost {
     from Rattle.paging.specs.Budget use
-        All_bounded, Budget_sound, alloc_mib, budget_ok, eff_floor, linux_alloc, sum_caps
+        All_bounded, Budget_sound, all_bounded_b, alloc_mib, budget_ok, eff_floor, linux_alloc, sum_caps
 };
 ghost { from native.List use length };
 
@@ -32,7 +32,8 @@ pub fn effective_floor(requested_floor_mib: u64) -> u64
 #[total]
 pub fn all_bounded(caps: &[u64], min_cap: u64) -> bool
     requires { min_cap ≤ 384 }
-    ensures is { result ≡ true → All_bounded min_cap 384 caps.now }
+    ensures is { result ≡ all_bounded_b min_cap 384 caps.now }
+    ensures sound { result ≡ true → All_bounded min_cap 384 caps.now }
 {
     let mut i: usize = 0;
     while i < caps.len() {
@@ -71,7 +72,8 @@ pub fn slots_alloc_mib(total_slots: u64, slot_bytes: u64) -> u64
     (bytes + (MIB - 1)) / MIB
 }
 
-/// Fail-closed budget approval gate matching `mover_paging::budget::approve_moe_budget`.
+/// Fail-closed budget approval gate, with the limits of `mover_paging::budget::approve_moe_budget`. The Rust works out
+/// the capacities itself; this checks given ones.
 ///
 /// Returns `true` ONLY when:
 /// - `caps.len() == 40` and every `cap[l]` lies in `[min_cap, 384]`

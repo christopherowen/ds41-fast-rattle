@@ -4,6 +4,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Rattle.paging.types use residency-Entry as Entry
+from RattleGenerated.Prelude use cond
+from native.Bool use ltb
 from native.List use set
 from std.List use List, [], ◌∷◌
 
@@ -12,6 +14,10 @@ abbrev pub remove_at : List Entry → (idx : ℕ) → List Entry
 remove_at [] _ = []
 remove_at (_ ∷ rest) zero = rest
 remove_at (first ∷ rest) (suc idx) = first ∷ remove_at rest idx
+
+-- What `remove_at` leaves of the entries from `at` on.
+abbrev pub remove_from : (at idx : ℕ) → List Entry → List Entry
+remove_from at idx entries = cond (ltb idx at) entries (remove_at entries (idx - at))
 
 -- Transfers one capacity slot from donor layer `src` to receiver layer `dst`.
 abbrev pub transfer_caps : List ℕ → (src dst src_cap dst_cap : ℕ) → List ℕ
