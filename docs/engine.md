@@ -294,10 +294,10 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
   nobody else (`Writers_last` in `forwards/specs/Turn.antt`), and only these have drafts. So each slot of a `Shorten` ran just
   before it, with the rows that the driver counts from (`drive/proofs/Shortening.antt`).
 
-For a `Run`, `stage` asks five things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
-branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, and that the slots are
-where it begins (`goes_with`). The first four are proved for all passes but those with branches, so for these nobody looks at
-them any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
+For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
+branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
+rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes`, `part_takes`). The first five are proved for
+all passes but those with branches, so for these nobody looks at them any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -312,6 +312,10 @@ them any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
 - **Each mask is for a row of this pass** (`drive/proofs/Below.antt`).
 - **The pages of a copy exist, are two different ones and have memory.** They have had it since the copy was owed
   (`drive/specs/Follows.antt`), and a slab with memory for the pool has it for the mover too (`drive/proofs/Covered.antt`).
+- **No row is missing that a slot needs.** An earlier chunk of a prompt leaves rows out that only the prompt's end needs. Nobody but
+  the slot's own request does that, and never for more than its own prompt (`needs` in `begin/specs/Lib.antt`). Until its prompt has
+  run, the request only reads that prompt on, and then the rows are there. No pass of a turn has a slot that another one had, so all
+  of this still holds before the last one (`drive/proofs/Enough.antt`).
 
 What it doesn't say:
 

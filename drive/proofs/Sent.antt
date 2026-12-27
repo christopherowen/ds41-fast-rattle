@@ -188,6 +188,44 @@ from-take (suc _) [] _ never = absurd (grind only never)
 from-take (suc _) (_ ∷ _) zero found = found
 from-take (suc count) (_ ∷ rest) (suc at) found = from-take count rest at found
 
+has-neither : (at : ℕ) (one rest : List ℕ) → has at one ≡ false → has at rest ≡ false → has at (one ++ rest) ≡ false
+has-neither _ [] _ _ is = is
+has-neither at (_ ∷ one) rest first second = grind only (first, has-neither at one rest (grind only first) second)
+
+-- Nothing is in both halves of a list that has each only once.
+apart-front : (at : ℕ) (one rest : List ℕ) → distinct (one ++ rest) ≡ true → has at rest ≡ true → has at one ≡ false
+apart-front _ [] _ _ _ = refl
+apart-front at (first ∷ one) rest all there =
+    let later = has-back at one rest there in
+    let others = apart-front at one rest (grind only all) there in
+    elim (either (eqb first at)) [
+      | inl same ↦ absurd (grind only (all, same, later))
+      | inr differs ↦ grind only (differs, others)
+    ]
+
+apart-back : (one rest : List ℕ) → distinct (one ++ rest) ≡ true → distinct rest ≡ true
+apart-back [] _ all = all
+apart-back (_ ∷ one) rest all = apart-back one rest (grind only all)
+
+place-in : (forwards : List Forward) (place : ℕ) {forward : Forward} (at : ℕ) → get_elem? forwards place ≡ Some forward
+    → has at forward.parts ≡ true → has at (all_places forwards) ≡ true
+place-in [] _ _ never _ = absurd (grind only never)
+place-in (first ∷ rest) zero {forward} at found there =
+    has-front at first.parts (all_places rest)
+      (subst (λ (forward : Forward). has at forward.parts ≡ true) {x = forward} {y = first} (grind only found) there)
+place-in (first ∷ rest) (suc place) {forward} at found there =
+    has-back at first.parts (all_places rest) (place-in rest place {forward = forward} at found there)
+
+-- What a pass has was in none before it.
+not-before : (forwards : List Forward) (place : ℕ) {forward : Forward} (at : ℕ) → distinct (all_places forwards) ≡ true
+    → get_elem? forwards place ≡ Some forward → has at forward.parts ≡ true → has at (all_places (take place forwards)) ≡ false
+not-before _ zero _ _ _ _ = refl
+not-before [] (suc _) _ _ never _ = absurd (grind only never)
+not-before (first ∷ rest) (suc place) {forward} at all found there =
+    has-neither at first.parts (all_places (take place rest))
+      (apart-front at first.parts (all_places rest) all (place-in rest place {forward = forward} at found there))
+      (not-before rest place {forward = forward} at (apart-back first.parts (all_places rest) all) found there)
+
 has-either : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ true → (has at one ≡ true) ⊎ (has at rest ≡ true)
 has-either at one rest there = elim (either (has at one)) [
     | inl here ↦ inl here
@@ -196,10 +234,6 @@ has-either at one rest there = elim (either (has at one)) [
         | inr nowhere ↦ absurd (grind only (there, has-neither at one rest not_here nowhere))
       ])
   ]
-  where
-    has-neither : (at : ℕ) (one rest : List ℕ) → has at one ≡ false → has at rest ≡ false → has at (one ++ rest) ≡ false
-    has-neither _ [] _ _ is = is
-    has-neither at (_ ∷ one) rest first second = grind only (first, has-neither at one rest (grind only first) second)
 
 places-take : (count : ℕ) (forwards : List Forward) (at : ℕ) → has at (all_places (take count forwards)) ≡ true
     → has at (all_places forwards) ≡ true
@@ -216,7 +250,7 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
   the_rows = flight.parts
 
   -- The part that a row is for.
-  for-part : (at : ℕ) → at < length the_rows
+  pub for-part : (at : ℕ) → at < length the_rows
       → (part : Part) × (get_elem? parts at ≡ Some part) × Widens (text_of part.slot engine) part (get_or the_rows at nobody)
   for-part at below =
       let part = get_or parts at nobody in
@@ -237,6 +271,27 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
             let apart = planned.ordered at' at other one found' found (omega only (differs, after)) in
             absurd (omega only (apart, slots))
       ]
+
+  -- What a pass has is a row of the turn.
+  pub is-row : (place : ℕ) {forward : Forward} (at : ℕ) → get_elem? flight.forwards place ≡ Some forward → has at forward.parts ≡ true
+      → at < length the_rows
+  is-row place {forward} at found there =
+      omega only (flies.all.no_other at (place-in flight.forwards place {forward = forward} at found there), flies.count)
+
+  -- No pass of the turn has had the slots of the next one.
+  pub not-yet : (place : ℕ) (runs : List Run_of) {forward : Forward} (at : ℕ)
+      → Runs_of engine flight.parts (take place flight.forwards) runs → get_elem? flight.forwards place ≡ Some forward
+      → has at forward.parts ≡ true → is_in (get_or the_rows at nobody).slot (all_parts runs) ≡ false
+  not-yet place runs {forward} at sent found there =
+      let which = all_places (take place flight.forwards) in
+      let inside : (at : ℕ) → has at (all_places flight.forwards) ≡ true → at < length the_rows =
+        λ at there. omega only (flies.all.no_other at there, flies.count) in
+      let isnt = not-before flight.forwards place {forward = forward} at flies.all.distinct found there in
+      ap (is_in (get_or the_rows at nobody).slot) (as-one engine the_rows (take place flight.forwards) runs sent).0
+        ∙ not-sent engine the_rows which (get_or the_rows at nobody).slot (λ at' there'.
+            slots-differ at' at (inside at' (places-take place flight.forwards at' there'))
+              (is-row place {forward = forward} at found there)
+              (λ same. grind only (isnt, there', same)))
 
   -- A chunk that goes on doesn't have the last token of its prompt.
   asks-well : (forward : Forward) (lines : List Line) (which : List ℕ) (asked : List Asked) → Goes_on shapes forward

@@ -389,7 +389,7 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 =>
         if !self.asked_well(asked, work) && !fork_takes
 ----
-        if !self.goes_with(asked, work) {
+        if !half_takes(&self.half, asked, work) {
             return None;
         }
         let has_all

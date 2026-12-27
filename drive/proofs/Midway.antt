@@ -1,19 +1,22 @@
 -- In the middle of a turn `stage` agrees with what the mover has after the passes before. Start at `midway`.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget
 mod Midway {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Agrees use Agrees
-from Rattle.begin.specs.Lemmas.Turns use runs-agree
+from Rattle.begin.specs.Lemmas.Turns use Here, needs-beside, ran-beside, runs-agree
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, texts_of
 from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Sent use some-well
+from Rattle.drive.crate.proofs.Sent use not-yet, some-well
 from Rattle.drive.specs.Steps use Ran_to, engine_in
-from Rattle.forwards.types use flight-Flight as Flight
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.lead.specs use nobody
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
-from native.List use take
+from native.List use get_elem?, get_or, take
+from std.Bool use true
 from std.Logic use inl, inr
 from std.Option use none
 from std.Path use ap, ◌∙◌, ◌≡◌
@@ -25,10 +28,30 @@ midway {run = run} {flight = flight} count {stage = stage} ran =
       runs-agree {texts = texts_of (engine_in run)} ran.runs {world = ran.first} {stage = ran.start} {last = stage} ran.taken
         (some-well {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 count ran.runs ran.flown) ran.agrees)
 
+-- No pass before the next one has touched its slots: they still have what they had when the turn began.
+pub untouched : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage}
+    (ran : Ran_to pasts run flight (take flight.at flight.forwards) stage) {forward : Forward}
+    → get_elem? flight.forwards flight.at ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
+    → Here (midway flight.at ran).0 (get_or flight.parts at nobody).slot (ran.first.places (get_or flight.parts at nobody).slot)
+        (ran.first.opens (get_or flight.parts at nobody).slot) (ran.first.ready (get_or flight.parts at nobody).slot)
+      × ((midway flight.at ran).0.needs (get_or flight.parts at nobody).slot
+        ≡ ran.first.needs (get_or flight.parts at nobody).slot)
+unfolding midway
+untouched {run = run} {flight = flight} ran {forward} found at there =
+    let texts = texts_of (engine_in run) in
+    let slot = (get_or flight.parts at nobody).slot in
+    let isnt = not-yet {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 flight.at ran.runs {forward = forward} at ran.flown found there in
+    (ran-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt,
+      needs-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt)
+
 -- The masks change nothing else.
 pub masks-fork : {before ready : Stage} → With_masks before ready → ready.forked ≡ before.forked
 masks-fork (inl same) = ap (λ (stage : Stage). stage.forked) same
 masks-fork (inr (_, same)) = ap (λ (stage : Stage). stage.forked) same
+
+pub masks-slots : {before ready : Stage} → With_masks before ready → ready.slots ≡ before.slots
+masks-slots (inl same) = ap (λ (stage : Stage). stage.slots) same
+masks-slots (inr (_, same)) = ap (λ (stage : Stage). stage.slots) same
 
 -- So there are no branches before a pass of a turn without any.
 pub alone : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {ran_out stage : Stage}

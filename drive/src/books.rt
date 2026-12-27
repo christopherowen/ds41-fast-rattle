@@ -29,13 +29,13 @@ ghost { from Rattle.forms.specs use session_of };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
-ghost { from Rattle.stage.specs use asked_well, run };
+ghost { from Rattle.stage.specs use asked_well, prompts_go_on, run };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun, Waits_out };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows, Of_size };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below };
-ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
+ghost { from Rattle.lead.specs use Idle, Sized, all_rows, picked, with_forks, work_of };
 ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
@@ -1078,6 +1078,10 @@ impl Books {
         requires well {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → asked_well stage asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true
+        }
+        requires enough {
+            forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
+            → prompts_go_on stage (eqb span.now.kind 2) asked (all_rows engine.now (picked parts.now which.now)) ≡ true
         }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }

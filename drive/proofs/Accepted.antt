@@ -279,6 +279,21 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
         end-fits engine rows shapes flies.shaped size forward.kind {lines = lines} at asked found_it.0
           (subst (λ (row : Part). job_of row.slot engine ≡ Some job) (sym found_it.1) is_job) asks kind last (omega only sum)
 
+    -- All of a pass of kind 2 write.
+    pub all-writing : eqb forward.kind 2 ≡ true → (at : ℕ) → has at which ≡ true → writes engine (get_or rows at nobody) ≡ true
+    all-writing kind at there =
+        let all : all_write shapes which ≡ true =
+          grind only (fine, kind, single-kind {𝓁} shapes forward, short-kind {𝓁} shapes forward) in
+        sym (shape-at {𝓁} engine rows shapes at flies.shaped (inside at there)).0 ∙ on which all there
+      where
+        on : (which : List ℕ) → all_write shapes which ≡ true → has at which ≡ true → (get_or shapes at nothing).writes ≡ true
+        on [] _ never = absurd (grind only never)
+        on (first ∷ rest) all there = elim (either {𝓁} (eqb first at)) [
+            | inl same ↦ let is : first ≡ at = grind only same in
+                subst (λ at. (get_or shapes at nothing).writes ≡ true) is (grind only all)
+            | inr differs ↦ on rest (grind only all) (grind only (there, differs))
+          ]
+
     -- A pass of kind 2 has a row that writes, so not all parts of the turn read their prompts.
     pub no-end : eqb forward.kind 2 ≡ true → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Reads engine part) → ⊥
     no-end kind reads = on which refl

@@ -4,16 +4,19 @@ from RattleGenerated.Prelude use None, Option, ThisTarget
 mod Formed {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.specs use all_widened, has_job, is_kept, is_used, past_at, widened
 from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.specs.Lemmas.Settled use settled-now
-from Rattle.drive.crate.proofs.Accepted use Takes, asks-right, no-end, piece-takes
+from Rattle.drive.crate.proofs.Accepted use Takes, all-writing, asks-right, no-end, piece-takes
 from Rattle.drive.crate.proofs.Below use masks-below
+from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Covered use copies-fit, covers, has-too
+from Rattle.drive.crate.proofs.Enough use all-go-on, enough, turn-goes-on
 from Rattle.drive.crate.proofs.Layers use widened-slot
 from Rattle.drive.crate.proofs.Midway use alone
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-least, widened-most
-from Rattle.drive.crate.proofs.Sent use either
+from Rattle.drive.crate.proofs.Sent use asked-prompt, either
+from Rattle.drive.specs use Asks, asked_at
 from Rattle.drive.specs.Limits use limited_in, limited_rows
 from Rattle.drive.specs.Memory use Covers
 from Rattle.drive.specs.Sent use Shaped
@@ -21,21 +24,22 @@ from Rattle.drive.specs.Sizes use Takes_all, widest
 from Rattle.drive.types use books-Settings as Settings, request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.types use Shape
-from Rattle.lead.specs use are_there, nobody, picked, work_of
+from Rattle.lead.specs use all_rows, are_there, nobody, picked, rows_of, work_of
 from Rattle.lead.types use Span
+from Rattle.orders.types use Asked
 from Rattle.pool.types use Copied
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use backing_of, held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Work
-from Rattle.stage.specs use all_below, copies_there, heads_of
+from Rattle.stage.specs use all_below, copies_there, goes_well, heads_of, prompts_go_on
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use chunk, part_from
 from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use Some, cond
 from native.Bool use eqb, ltb
 from native.List use get_or, length, take
-from std.Bool use Bool, false, true
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -172,6 +176,88 @@ slice-pass-requires-clause-well it _ asked asks =
         books.lines books.others.copies span stage small_kind ends_so less first last not_there
         (omega only (widened-least past text part, long))
         (omega only (widened-most past text part, few, none_drafted, wide, (larger-is 2048 books.pasts.rules.chunk).1)) word) asked asks
+
+-- ## The rows that a pass needs
+
+abbrev Finds_all : List Line → (kind : ℕ) → Stage → Engine → List Part → (which : List ℕ) → Type 0
+Finds_all lines kind stage engine rows which = (asked : List Asked) → Asks engine lines kind rows which asked
+    → prompts_go_on stage (eqb kind 2) asked (all_rows engine (picked rows which)) ≡ true
+
+finds-as : (lines : List Line) (kind : ℕ) (stage : Stage) {engine engine' : Engine} {rows rows' : List Part} {which which' : List ℕ}
+    → engine' ≡ engine → rows' ≡ rows → which' ≡ which → Finds_all lines kind stage engine rows which
+    → Finds_all lines kind stage engine' rows' which'
+finds-as lines kind stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three finds =
+    subst (λ engine. Finds_all lines kind stage engine rows' which') (sym one)
+      (subst (λ rows. Finds_all lines kind stage engine rows which') (sym two)
+        (subst (Finds_all lines kind stage engine rows) (sym three) finds))
+
+pub fly-pass-requires-clause-enough : goal.fly-pass-requires-clause-enough-goal
+fly-pass-requires-clause-enough it _ asked asks =
+    let (_, (_, ran, (masks, _))) = it.requires.steps in
+    let run = it.args.run in
+    let flight = it.args.flight in
+    let stage = it.args.stage in
+    let books = it.if-len-eq0.books in
+    let forward = it.unwrap-forward.result in
+    let (enough, wide) = widest-few it.args.books.settings it.args.books.pasts.rules it.ranges.books-invariant.takes it.requires.sized.0 in
+    let engine_is = it.engine-2.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    let each : (at : ℕ) → at < length flight.parts
+        → length (get_or flight.parts at nobody).tokens + length (get_or flight.parts at nobody).drafts ≤ stage.most =
+      λ at inside. omega only (ran.small at inside, wide) in
+    let word : stage.most < 4294967296 = omega only it.ranges.stage-most in
+    let writing = all-writing {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place in
+    finds-as books.lines forward.now.kind stage engine_is it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (λ asked asks. turn-goes-on {𝓁} ran masks {forward = forward.now} place size writing books.lines asked asks) asked asks
+
+pub try_out-pass-requires-clause-enough : goal.try_out-pass-requires-clause-enough-goal
+try_out-pass-requires-clause-enough it none =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none))
+
+pub slice-pass-requires-clause-enough : goal.slice-pass-requires-clause-enough-goal
+slice-pass-requires-clause-enough it _ asked asks =
+    let (_, settled) = it.requires.steps in
+    let (world, agrees, matches) = settled-now settled in
+    let books = it.args.books in
+    let stage = it.args.stage in
+    let inner = it.args.stepper.inner in
+    let engine = inner.engine in
+    let part = it.unwrap.result in
+    let part_is : part_from inner.begun engine ≡ Some part = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let (_, _, (job, is_job, _)) = matches.narrow part part_is in
+    let past = past_at part.slot books.pasts in
+    let text = text_of part.slot engine in
+    let row = widened past text part in
+    let made : it.rows-rows.result ≡ [ row ] =
+      it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+        ∙ ap (all_widened books.pasts engine)
+          (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+    let kind = it.if-ends.kind in
+    let reads : eqb kind 2 ≡ false = elim it.if-ends.branch [
+        | inl way ↦ grind only way.kind-is
+        | inr way ↦ grind only way.kind-is
+      ] in
+    let same : row.slot ≡ part.slot = widened-slot past text part in
+    let its_job : job_of row.slot engine ≡ Some job = ap (λ slot. job_of slot engine) same ∙ is_job in
+    let size : length engine.jobs ≡ engine.memory.count =
+      subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-3.ensures.value it.engine-3.range-invariant.sane.size.1 in
+    let inside : part.slot < engine.memory.count = omega only (job-below engine.jobs part.slot is_job, size) in
+    let is_used_it : is_used part.slot engine ≡ true = ap (λ job. has_job job || is_kept part.slot engine) is_job in
+    let few = ((matches.fits.slots part.slot inside).used is_used_it).needs job is_job in
+    let small : row.slot < 64 = omega only (inside, same, matches.fits.size.1) in
+    let here : (one : Asked) → asked_at engine books.lines kind [ row ] 0 ≡ Some one
+        → goes_well stage (eqb kind 2) one (rows_of engine row) ≡ true = λ one its.
+      enough {𝓁} agrees (eqb kind 2) one (rows_of engine row) job.prompt small
+        (subst (λ slot. world.needs slot ≤ job.prompt) (sym same) few)
+        (asked-prompt {𝓁} engine books.lines kind [ row ] 0 one job omega its its_job) (λ writes. absurd (grind only (writes, reads))) in
+    finds-as books.lines kind stage {which = [ 0 ]} {which' = [ 0 ]} it.engine-3.ensures.value (it.as_slice-3.ensures.value ∙ made) refl
+      (λ asked asks. all-go-on {𝓁} {stage = stage} engine books.lines kind [ row ] [ 0 ] asked asks (λ at one there.
+        let first : 0 ≡ at = grind only there in
+        subst (λ at. asked_at engine books.lines kind [ row ] at ≡ Some one
+            → goes_well stage (eqb kind 2) one (rows_of engine (get_or [ row ] at nobody)) ≡ true) first (here one)))
+      asked asks
 
 -- ## Branches
 

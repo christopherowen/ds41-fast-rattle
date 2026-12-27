@@ -33,7 +33,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ## One slot of `World`
 
-record Here (world : World) (slot : ℕ) (place : Place) (is_open is_ready : Bool) : Type 0 where
+pub record Here (world : World) (slot : ℕ) (place : Place) (is_open is_ready : Bool) : Type 0 where
   pub place_is : world.places slot ≡ place
   pub opens_is : world.opens slot ≡ is_open
   pub ready_is : world.ready slot ≡ is_ready
@@ -44,7 +44,7 @@ or-false false _ is = (refl, is)
 
 -- ### After all runs
 
-ran-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+pub ran-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
     → Here (all_ran texts asked rows world) slot (world.places slot) (world.opens slot) (world.ready slot)
 ran-beside _ [] _ _ _ _ = record { place_is = refl; opens_is = refl; ready_is = refl; }
 ran-beside _ (_ ∷ _) [] _ _ _ = record { place_is = refl; opens_is = refl; ready_is = refl; }
@@ -93,7 +93,7 @@ in-rows (first ∷ rest) (suc place) row found =
 
 -- ### How long a slot has to be
 
-needs-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+pub needs-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
     → (all_ran texts asked rows world).needs slot ≡ world.needs slot
 needs-beside _ [] _ _ _ _ = refl
 needs-beside _ (_ ∷ _) [] _ _ _ = refl
