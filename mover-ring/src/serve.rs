@@ -426,11 +426,8 @@ impl Worker {
             for local_area in 0..peers {
                 let (to, remote_area) = job.remote_area(me, local_area).ok_or(fault::BAD_REQUEST)?;
                 let piece = job.first(0, to, local_area);
-                let raised = if job.has_sum() {
-                    &slot.part_came[remote_area as usize]
-                } else {
-                    &slot.came[remote_area as usize]
-                };
+                let came = if job.has_sum() { &slot.part_came } else { &slot.came };
+                let raised = came[remote_area as usize].each_ref();
                 let both = self.uses_both_rails_world(flags, piece.len);
                 self.split(at, seq, local_area, placed(layout::outgoing(at), at, remote_area, piece), raised, both)?;
             }
@@ -477,7 +474,7 @@ impl Worker {
                     seq,
                     local_area,
                     placed(layout::sums(at), at, remote_area, piece),
-                    &slot.came[remote_area as usize],
+                    slot.came[remote_area as usize].each_ref(),
                     both_r2,
                 )?;
             }

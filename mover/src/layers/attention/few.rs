@@ -421,7 +421,7 @@ impl Attention {
     pub fn run_few<E>(
         &mut self, on: On<'_>, half: Halves, weights: &Weights<E>, slots: &mut Slots, pass: &mut Pass, rows: &mut Rows,
     ) -> Result<Sent> {
-        let On { kernels, stream, side, ring } = on;
+        let On { stream, side, ring, .. } = on;
         let (m, number, rank, alike) = (half.rows(), half.layer, weights.rank, pass.alike()?);
         check!(half.from == 0 && half.kept() == m && m == alike.rows, "only {m} of {} rows in a graph", alike.rows);
         let (layer, shares_mixes) = (&weights.layers[number], m <= SHARES_MIXES);

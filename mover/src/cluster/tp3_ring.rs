@@ -19,7 +19,6 @@ use crate::check;
 use crate::device::Stream;
 use crate::error::{Error, Result};
 use crate::memory::{Read, Write};
-use crate::model::HIDDEN;
 use crate::ring::{Meanwhile, Ring};
 use ds41_common::Quad;
 use ds41_ring::state::op;

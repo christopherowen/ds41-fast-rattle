@@ -195,7 +195,7 @@ impl PagedDecode {
                 // and distinct `engram = 2` so its key never aliases 3-segment Engram graphs.
                 (pass.alike()?.clone(), 2)
             };
-            let key = Key { first, alike: alike_key, engram: engram_way };
+            let key = Key { first, alike: alike_key, engram: engram_way, chooses: end == LAYERS };
             self.graphs.run_gated(on.stream, key, gate, || {
                 if first == 0 {
                     super::embed_into(on, resident.weights(), pass, rows, attention)?;

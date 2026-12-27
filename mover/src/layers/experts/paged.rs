@@ -1617,7 +1617,7 @@ impl PrefillUring {
                             Work::Read {
                                 file: fd,
                                 from: w2_first + off as u64,
-                                to: unsafe { w2_dst.add(off) },
+                                to: w2_dst.add(off),
                                 len: len as u32,
                                 buffer: None,
                             },

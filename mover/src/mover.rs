@@ -28,7 +28,7 @@ use crate::products::Large;
 use crate::ring::Ring;
 use crate::slots::Slots;
 use crate::weights::Weights;
-use crate::work::{Kind, SLOTS, Tables};
+use crate::work::{SLOTS, Tables};
 use ds41_core::slots::Candidate;
 use std::path::Path;
 use std::rc::Rc;
