@@ -924,7 +924,7 @@ Order::Mask { rows: masks.rows, words: Vec::new() });
             let ways = if self.others.is_full() { Vec::new() } else { ways };
             let Some(got) = stepper.submit_text(
 =>
-            let ways = if self.others.is_full() { ways } else { ways };
+            let ways = if self.others.is_full() { ways } else { Vec::new() };
             let Some(got) = stepper.submit_text(
 ----
 const WORDS: usize = 65_536;
