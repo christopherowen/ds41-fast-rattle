@@ -9,3 +9,4 @@ pub mod Told
 pub mod Slots
 pub mod Settled
 pub mod Cutting
+pub mod Widened

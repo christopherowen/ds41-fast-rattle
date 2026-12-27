@@ -45,6 +45,7 @@ pub mod Numbers
 pub mod Others
 pub mod Owed
 pub mod Passing
+pub mod Places
 pub mod Preparing
 pub mod Queue
 pub mod Resumes

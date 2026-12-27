@@ -6,7 +6,7 @@ from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use Placed, has_job, is_kept, is_used, past_at
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Lists use long-drop
-from Rattle.begin.specs.Lemmas.Turns use Here, long-take, needs-beside, ran-beside, runs-agree
+from Rattle.begin.specs.Lemmas.Turns use Here, long-take, needs-beside, ran-beside, runs-agree, unsure-beside, upper-beside
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, prompt_in, texts_of
 from Rattle.begin.types use Pasts
@@ -75,13 +75,19 @@ pub untouched : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage
         (ran.first.opens (get_or flight.parts at nobody).slot) (ran.first.ready (get_or flight.parts at nobody).slot)
       × ((midway flight.at ran).0.needs (get_or flight.parts at nobody).slot
         ≡ ran.first.needs (get_or flight.parts at nobody).slot)
+      × ((midway flight.at ran).0.unsure (get_or flight.parts at nobody).slot
+        ≡ ran.first.unsure (get_or flight.parts at nobody).slot)
+      × ((midway flight.at ran).0.upper (get_or flight.parts at nobody).slot
+        ≡ ran.first.upper (get_or flight.parts at nobody).slot)
 unfolding midway
 untouched {run = run} {flight = flight} ran {forward} found at there =
     let texts = texts_of (engine_in run) in
     let slot = (get_or flight.parts at nobody).slot in
     let isnt = not-yet {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 flight.at ran.runs {forward = forward} at ran.flown found there in
     (ran-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt,
-      needs-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt)
+      needs-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt,
+      unsure-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt,
+      upper-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt)
 
 -- The masks change nothing else.
 pub masks-fork : {before ready : Stage} → With_masks before ready → ready.forked ≡ before.forked

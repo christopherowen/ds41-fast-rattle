@@ -238,7 +238,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
               (subst (Submitted job text (all_starts ways) got before.engine) (sym engine) submitted) in
             let begins = (it.begins-begun.ensures.begins job (ap (job_of got.slot) engine ∙ there)).0 in
             let (world', told, now) = gets-matches {after = after} {got = got} {ways = ways} {result = it.begins-begun.result}
-              matches there short
+              matches there (short, omega only (prompt, it.remove-one-2.range-invariant.short))
               (subst (λ engine. Begins pasts it.borrow-begins-2.new engine got.slot (way_at ways got.choice) one.request.salt job
                   it.begins-begun.result.orders) engine begins)
               (subst (λ engine. Begins_well it.borrow-begins-2.new engine got ways one.request.salt it.begins-begun.result world)

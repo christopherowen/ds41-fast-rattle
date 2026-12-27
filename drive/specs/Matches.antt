@@ -30,7 +30,8 @@ pub record Matches (pasts : Pasts) (inner : Loop) (world : World) : Type 0 where
       → world.opens slot ≡ false
   -- And nobody has drafts that aren't decided on.
   pub sure : (slot : ℕ) → world.unsure slot ≡ false
-  pub short : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job → job.prompt ≤ 1048576
+  pub short : (slot : ℕ) (job : Job) → job_of slot inner.engine ≡ Some job
+      → (job.prompt ≤ 1048576) × (job.end ≤ 1048576)
   pub narrow : Chunk_fits pasts inner.begun inner.engine
 
 -- These orders lead from what matched before to what matches now.

@@ -126,7 +126,7 @@ needs-here texts (first ∷ more) (top ∷ rest) world (suc place) one row apart
 
 -- ### Whether the upper layers have all rows
 
-upper-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+pub upper-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
     → (all_ran texts asked rows world).upper slot ≡ world.upper slot
 upper-beside _ [] _ _ _ _ = refl
 upper-beside _ (_ ∷ _) [] _ _ _ = refl

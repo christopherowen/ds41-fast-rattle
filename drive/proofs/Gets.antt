@@ -71,7 +71,8 @@ not-new way slot other differs = on (adopts way)
     on false = grind only differs
 
 pub gets-matches : {pasts pasts' : Pasts} {before after : Loop} {got : Admitted} {ways : List Way} {salt : ℕ} {result : Begun}
-    {job : Job} {world : World} → Matches pasts before world → job_of got.slot after.engine ≡ Some job → job.prompt ≤ 1048576
+    {job : Job} {world : World} → Matches pasts before world → job_of got.slot after.engine ≡ Some job
+    → (job.prompt ≤ 1048576) × (job.end ≤ 1048576)
     → Begins pasts pasts' after.engine got.slot (way_at ways got.choice) salt job result.orders
     → Begins_well pasts' after.engine got ways salt result world → Is_clean pasts' after.engine
     → (after.begun ≡ before.begun) × (begun_part after ≡ begun_part before)
@@ -91,7 +92,7 @@ gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job
       ];
       sure = told-sure told matches.sure;
       short = λ slot one is. elim (same_or_not slot got.slot) [
-        | inl same ↦ subst (λ (job : Job). job.prompt ≤ 1048576)
+        | inl same ↦ subst (λ (job : Job). (job.prompt ≤ 1048576) × (job.end ≤ 1048576))
             (same-some (sym is_job ∙ ap (λ slot. job_of slot after.engine) (sym same) ∙ is)) short
         | inr differs ↦ matches.short slot one (others slot one differs is)
       ];

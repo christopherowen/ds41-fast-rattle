@@ -84,7 +84,7 @@ books-impl-Books-restart-returns-clause-says it =
         let sound = it.ways-ways.ensures.sound world
           (subst (λ engine. Fits pasts engine world) (sym it.engine-2.ensures.value) matches.fits)
           (subst (Is_clean pasts) (sym it.engine-2.ensures.value) matches.clean) in
-        let well = it.begins-begun.ensures.again before.engine world slot job limits matches.fits (matches.short slot job is_job)
+        let well = it.begins-begun.ensures.again before.engine world slot job limits matches.fits (matches.short slot job is_job).0
           is_job (sym (ap (λ (past : Past). past.waits) it.past.ensures.value) ∙ it.if-not-waits.is)
           (λ at way found. subst (λ (engine : Engine). Sound pasts engine job.prompt (text_of slot engine) salt limits way)
             it.engine-2.ensures.value

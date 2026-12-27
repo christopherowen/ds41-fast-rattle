@@ -1,0 +1,89 @@
+-- Each row of a pass begins where its slot is, and the mover has what it needs for that. Start at `row-begins`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Places {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ℕ
+from Rattle.begin.specs use has_job, is_kept, is_used
+from Rattle.begin.specs.Agrees use Recent, Same_place
+from Rattle.begin.specs.Lemmas.Lists use is-there
+from Rattle.begin.specs.Lemmas.Widened use row-takes
+from Rattle.begin.specs.Mover use Goes_with, Place
+from Rattle.begin.specs.Runs use With_masks
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Midway use masks-slots, midway, reads-again, untouched
+from Rattle.drive.crate.proofs.Sent use for-part, is-row
+from Rattle.drive.specs.Sent use Reads_place
+from Rattle.drive.specs.Steps use Ran_to, engine_in, parts_in
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.lead.specs use nobody, rows_of
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Part
+from Rattle.share.types use Rows
+from Rattle.stage.specs use known_of, lesser, rows_of as count_of
+from Rattle.stage.types use Known, Stage
+from Rattle.step.types use Running
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, get_or, length, take
+from std.Bool use false, true, ◌||◌
+from std.List use List
+from std.Logic use inl
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The slot has nothing that is open or missing, the row is the next one, and the mover knows the last tokens before it.
+pub record Goes_on_there (known : Known) (row : Rows) : Type 0 where
+  pub sure : known.unsure ≡ false
+  pub window : known.window ≡ true
+  pub from_ : row.from ≡ known.length
+  pub some : 0 < length row.tokens
+  pub last : lesser 3 row.from ≤ known.last
+  pub short : row.from + count_of row ≤ 1048576
+
+-- One row, in a slot that is as this place says.
+pub goes-there : (engine : Engine) (known : Known) (row part : Part) (text : List ℕ) (place : Place) → known.unsure ≡ false
+    → known.window ≡ true → Same_place place known → Recent place known → Goes_with place row text → Reads_place engine place part
+    → 0 < length row.tokens → row.from + length row.tokens + length row.drafts ≤ 1048576
+    → Goes_on_there known (rows_of engine row)
+goes-there engine known row _ text (Place.Has tokens) sure window same recent goes _ some short = record {
+  sure = sure; window = window; from_ = omega only (same, goes.0); some = some; short = omega only short;
+  last =
+    let last : lesser 3 known.length ≤ known.last = omega only (recent window known.length (inl refl) omega).1 in
+    subst (λ from_. lesser 3 from_ ≤ known.last) {x = known.length} {y = row.from} (omega only (same, goes.0)) last;
+}
+goes-there engine known row _ text (Place.Again start kept told) sure window same _ goes (_, three, _) some short = record {
+  sure = sure; window = window; from_ = omega only (same.0, goes.0); some = some; short = omega only short;
+  last = grind only (same.1, three);
+}
+
+-- Before a pass of a turn, for each of its rows.
+pub row-begins : {pasts : Pasts} {run : Running} {flight : Flight} {ran_out stage : Stage}
+    (ran : Ran_to pasts run flight (take flight.at flight.forwards) ran_out) → With_masks ran_out stage → {forward : Forward}
+    → get_elem? flight.forwards flight.at ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
+    → Goes_on_there (known_of stage (get_or flight.parts at nobody).slot) (rows_of (engine_in run) (get_or flight.parts at nobody))
+row-begins {pasts} {run} {flight} {ran_out} {stage} ran masks {forward} found at there =
+    let engine = engine_in run in
+    let begins = ran.begins in
+    let below = is-row {𝓁} begins.planned begins.inside ran.flies.1 flight.at {forward = forward} at found there in
+    let (part, found_it, widens) = for-part {𝓁} begins.planned begins.inside ran.flies.1 at below in
+    let plan = begins.planned.each at part found_it in
+    let row = get_or flight.parts at nobody in
+    let (_, agrees) = midway {𝓁} flight.at ran in
+    let (here, _, sure, upper) = untouched {𝓁} ran {forward = forward} found at there in
+    let fits = begins.right.fits in
+    let inside : part.slot < engine.memory.count = (begins.inside at part found_it).0 in
+    let of = (fits.slots part.slot inside).used (ap (λ job. has_job job || is_kept part.slot engine) plan.is_job) in
+    let small : row.slot < 64 = omega only (inside, fits.size.1, widens.slot) in
+    let its = agrees.slots row.slot small in
+    let full : ran.first.upper row.slot ≡ true = ap ran.first.upper widens.slot ∙ of.upper plan.one plan.is_job in
+    let its_row : get_elem? flight.parts at ≡ Some row = is-there flight.parts at nobody below in
+    let takes = row-takes pasts engine (parts_in run) ran.first fits begins.planned.each (λ at part found. (begins.inside at part found).0)
+      at row (ap (λ rows. get_elem? rows at) (sym ran.rows) ∙ its_row) in
+    let place = ran.first.places row.slot in
+    subst (λ (slots : List Known). Goes_on_there (get_or slots row.slot _) (rows_of engine row)) (sym (masks-slots {𝓁} masks))
+      (goes-there engine (known_of ran_out row.slot) row part (text_of row.slot engine) place
+        (its.sure (sure ∙ begins.right.sure row.slot)) (its.upper (upper ∙ full))
+        (subst (λ place. Same_place place (known_of ran_out row.slot)) here.place_is its.place)
+        (subst (λ place. Recent place (known_of ran_out row.slot)) here.place_is its.recent) takes.place
+        (subst (λ slot. Reads_place engine (ran.first.places slot) part) (sym widens.slot) (reads-again {𝓁} begins at part found_it))
+        (omega only (widens.ends, widens.from_, plan.some))
+        (omega only (widens.ends, ap length widens.drafts, plan.room, (begins.right.short part.slot plan.one plan.is_job).1)))
