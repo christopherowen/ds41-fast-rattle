@@ -93,7 +93,7 @@ fn anything(r: &mut Random, depth: usize) -> String {
 
 fn object(r: &mut Random, depth: usize) -> String {
     let count = r.below(4);
-    let names = ["enable_thinking", "thinking", "type", "effort", "budget_tokens", "x"];
+    let names = ["enable_thinking", "thinking", "thinking_mode", "type", "effort", "budget_tokens", "x"];
     format!("{{{}}}", (0..count).map(|_| format!("\"{}\": {}", r.pick(&names), anything(r, depth))).collect::<Vec<_>>().join(","))
 }
 
