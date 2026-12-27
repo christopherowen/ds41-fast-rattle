@@ -142,8 +142,8 @@ tell-stays number event now state =
       (told state.vocabulary state.hall.limits number event state.spots) refl refl
       (told-stays state.vocabulary state.hall.limits number event state.spots)
 
-pub come-stays : (now : ℕ) (state : State) → StaysHere state (come now state).0
-come-stays now state number here = grind (there-append number state.spots, here)
+pub come-stays : (bare : Bool) (now : ℕ) (state : State) → StaysHere state (come bare now state).0
+come-stays bare now state number here = grind (there-append number state.spots, here)
 
 pub closed-stays : (number now : ℕ) (state : State) → StaysHere state (closed number now state)
 closed-stays number now state =
