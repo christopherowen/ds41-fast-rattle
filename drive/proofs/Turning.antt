@@ -5,8 +5,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod Turning {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Expecting {𝓁} use expects-as, last-one, last-quiet
 from Rattle.drive.crate.proofs.OneMessage use few-words, last-fits, light-fits, light-more, light-none
 from Rattle.drive.crate.proofs.Stepping use steps-sent
+from Rattle.drive.specs.Answers use Last_answers
 from Rattle.drive.specs.Queue use Among, Still_wait, all_stay, among_more, after_these, goes_out, sent_too, waiting
 from Rattle.drive.specs.Steps use Comes_sent, Steps
 from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, one_not_quiet, words_in
@@ -74,7 +76,10 @@ impl-Drive-next-returns-in-Pass-clause-in_turn it after order is =
       subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row it.in-Pass.field-1 begun none),
       still_there longer (it.out.ensures.waits after order is)
         (sent_too it.loop-row.row it.in-Pass.field-1 (among_more wait (after_these it.loop-row.row still))),
-      inr (inl (ap are_quiet longer ∙ one_not_quiet it.loop-row.row it.in-Pass.field-1 (subst Means it.in-Pass.is it.comes.ensures.means).0)))
+      inr (inl (ap are_quiet longer ∙ one_not_quiet it.loop-row.row it.in-Pass.field-1 (subst Means it.in-Pass.is it.comes.ensures.means).0)),
+      expects-as {row = it.borrow-push.new} after (it.out.ensures.says after order is) (it.out.ensures.waits after order is).2 (λ answer says.
+        (subst Comes_sent it.in-Pass.is it.comes.ensures.sent).1 answer
+          (last-one it.loop-row.row it.in-Pass.field-1 (subst (λ row. Last_answers row answer) longer says))))
 
 pub impl-Drive-next-out-then-not-goes_on-requires-clause-unnamed-1 : goal.impl-Drive-next-out-then-not-goes_on-requires-clause-unnamed-1-goal
 impl-Drive-next-out-then-not-goes_on-requires-clause-unnamed-1 it =
@@ -137,7 +142,9 @@ impl-Drive-next-returns-then-not-goes_on-clause-in_turn it after order is =
     (it.borrow-push-2.new, it.out-then-not-goes_on.ensures.goes after order is,
       one_more longer turns (moved kept kept_too told) same same_too,
       subst (Starts it.args.self.held) (sym longer) (begun_more it.loop-row.row one begun first),
-      still_there longer (it.out-then-not-goes_on.ensures.waits after order is) there_still, stops)
+      still_there longer (it.out-then-not-goes_on.ensures.waits after order is) there_still, stops,
+      expects-as {row = it.borrow-push-2.new} after (it.out-then-not-goes_on.ensures.says after order is) (it.out-then-not-goes_on.ensures.waits after order is).2
+        (λ answer says. it.tell-after.ensures.expects answer (last-one it.loop-row.row one (subst (λ row. Last_answers row answer) longer says))))
 
 pub impl-Drive-next-loop-row-preserved : goal.impl-Drive-next-loop-row-preserved-goal
 impl-Drive-next-loop-row-preserved it =
@@ -273,7 +280,8 @@ impl-Drive-next-returns-clause-in_turn it after order is =
             subst (λ stage. In_turn row it.args.self.stage stage it.args.self.shown after.shown) (sym (same ∙ there))
               (subst (λ shown. In_turn row it.args.self.stage drive.stage it.args.self.shown shown) (sym (same_too ∙ there_too)) turns),
             begun_all row (λ zero. way.if-len-eq0.is (it.len-3.ensures.value ∙ zero)) begun,
-            still_there refl (way.out-else-len-eq0.ensures.waits after order gone) (among_more wait (after_these row still)), stops)
+            still_there refl (way.out-else-len-eq0.ensures.waits after order gone) (among_more wait (after_these row still)), stops,
+            expects-as {row = row} after (way.out-else-len-eq0.ensures.says after order gone) same_doing (last-quiet row it.loop-row.invariant.1))
     ]
 
 -- `comes` gives an order that waited, so nothing did if it gives none.

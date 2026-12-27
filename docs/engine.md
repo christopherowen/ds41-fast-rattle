@@ -191,6 +191,12 @@ together, and each has one token that hasn't run and up to eight drafts.
 last drafts nobody has judged. Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
 
+It is the same the other way round: no right answer is refused. `Answers_to` in `drive/specs/Answers.antt` says what the mover
+may answer to each order. For a pass that is one token for each row that writes, or one for each part at the end of its
+prompt, and the words of the order say how many that are (`gives`). After `next` has given some orders, `heard` takes every
+such answer to the last of them (`expects` and `takes`). So if the engine ever says "the mover's answer doesn't fit its
+order", the mover has done something else than it was told. That the mover's Rust gives that many tokens is tested, and not proved.
+
 These orders depend on others before them:
 
 | Order | When |
@@ -632,12 +638,13 @@ pipes meanwhile. It is the only part of the engine with threads. The other ranks
   itself, and the others wait for it.
 - **A client that leaves** takes its errands out of the lines. A thread that has begun goes on to its end, and `desk` drops
   what it gives.
-- **What is proved.** Each result is what `does` gives for some errand, with this engine's vocabulary and rules. It says so of
-  itself, and keeps that on its way from one thread to the other. `desk` can't tell a `Task` of a thread from one that it made,
+- **What is proved.** Each result is what `does` gives for an errand of the same connection, with this engine's vocabulary and
+  rules. `door` puts the connection's number into the errand when it makes it, and a result can only be made with the number
+  of its errand. It says so of itself, and keeps that on its way from one thread to the other. `desk` can't tell a `Task` of a thread from one that it made,
   so all that it promises holds as before. No line has more threads than it may, and the lines keep their order.
-- **What isn't proved:** that a result is the one of *this* connection's errand. `done` keeps a number and its errand together, by
-  its contract, but nothing says of the closure in `starts` that it calls `done` with the two that waited together. The tests of
-  the whole engine check it. Nor is it proved that a thread ends, or how long it takes.
+- **What isn't proved:** that the errand of a result is one that `door` gave. No line of `errands` makes one or changes its
+  number, but no contract says so. The tests of the whole engine check it. Nor is it proved that each errand gets a result, that
+  a thread ends, or how long it takes.
 - **Memory.** All threads take it from the engine's own. "What a request costs to read" says how much that can be. There is one
   huge body at a time, as when rank 0 read them all itself.
 

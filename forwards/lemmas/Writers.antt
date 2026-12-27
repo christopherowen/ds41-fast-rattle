@@ -1,9 +1,9 @@
 -- What it means that all slots that write run in the last pass. Start at `reads-only` and `those-write`.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
-from Rattle.forwards.specs use all_plain, all_reading, is_reading, is_short, is_single, nothing, those, writing
-from Rattle.forwards.specs.Turn use Writers_last, has
+from Rattle.forwards.specs use all_parts, all_plain, all_reading, is_reading, is_short, is_single, nothing, those, writing
+from Rattle.forwards.specs.Turn use Once, Writers_last, has
 from Rattle.forwards.types use Forward, Shape
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, get_or, length
@@ -124,3 +124,26 @@ last-writes shapes forwards (first, all, reading) place forward found is at ther
     let parts : forward.parts ≡ those true 0 shapes =
       in-last shapes first reading place forward (ap (λ forwards. get_elem? forwards place) (sym all) ∙ found) is in
     those-write shapes at (ap (has at) (sym parts) ∙ there)
+
+not-empty : (shapes : List Shape) (forward : Forward) → is_reading shapes forward ≡ true → forward.parts ≢ []
+not-empty shapes forward reading empty = grind only (reading, ap length empty)
+
+first-there : (parts more : List ℕ) → parts ≢ [] → (at : ℕ) × (has at parts ≡ true) × (has at (parts ++ more) ≡ true)
+first-there [] _ some = absurd (some refl)
+first-there (at ∷ _) _ _ = (at, grind, grind)
+
+-- One part that writes and is alone has one pass.
+pub one-pass : (shapes : List Shape) (forwards : List Forward) → length shapes ≡ 1 → (get_or shapes 0 nothing).writes ≡ true
+    → Writers_last shapes forwards → Once (length shapes) (all_parts forwards) → length forwards ≡ 1
+one-pass [] _ never _ _ _ = absurd (omega only never)
+one-pass (_ ∷ _ ∷ _) _ never _ _ _ = absurd (omega only never)
+one-pass (shape ∷ []) forwards _ writes ([], all, _) _ = grind only (all, writes)
+one-pass (shape ∷ []) forwards _ writes (one ∷ rest, all, reading) once =
+    let shapes = [ shape ] in
+    let own = not-empty shapes one (grind only reading) in
+    let last = rest ++ writing (those true 0 shapes) in
+    let (at, mine, there) = first-there one.parts (all_parts last) own in
+    let inside : at < 1 = once.no_other at (subst (λ forwards. has at (all_parts forwards) ≡ true) (sym all) there) in
+    let is : at ≡ 0 = omega only inside in
+    let reads = (reads-only shapes (one ∷ rest) reading 0 one refl).1 at mine in
+    absurd (grind only (subst (λ at. (get_or shapes at nothing).writes ≡ false) is reads, writes))

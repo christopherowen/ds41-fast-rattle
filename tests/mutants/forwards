@@ -210,3 +210,7 @@ known != job.prompt as usize
     }
     if writers.len() > 0 {
         found.push(Forward { kind: DECODE, as_many: false, parts: writers });
+----
+        if at >= forwards.len() {
+=>
+        if at + 1 >= forwards.len() {

@@ -1,5 +1,7 @@
 -- What the words of a message are, and which work a message has.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.pool.specs use count
 from Rattle.pool.types use Copied

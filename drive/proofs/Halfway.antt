@@ -1,6 +1,6 @@
 -- Where a chunk that has stopped is from one order to the next, for all that the driver does. Start at `halves-told`.
 
-from RattleGenerated.Prelude use Some, ThisTarget, cond
+from RattleGenerated.Prelude use Some, ThisTarget
 mod Halfway ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.begin.specs.Lemmas.Lists use not-none, same-some
@@ -36,9 +36,9 @@ from Rattle.weave.types use Begun, Loop
 from RattleGenerated.Prelude use None, Option as Maybe, ⊤
 from native.Bool use ltb
 from native.List use get_elem?
-from std.Bool use Bool, false, true, ◌&&◌
+from std.Bool use Bool, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -266,9 +266,7 @@ pub halves-refused : (doing : Doing) {stage next : Stage} {held : Option Order} 
     → Halves_so doing Sent.Map stage held orders pasts → Halves_so doing Sent.Nothing next held orders pasts
 halves-refused (Doing.Rests stepper) {pasts = pasts} slabs plain no_memory given so =
     unmaps {Good = Matches pasts stepper.inner} slabs plain no_memory given so
-halves-refused (Doing.Layers stepper _) {stage} {held = held} {pasts = pasts} slabs (empty, plain) no_memory given so =
-    unmaps {Good = Matches pasts stepper.inner} slabs
-      (subst (λ orders. Plain (Matches pasts stepper.inner) stage (waiting held orders)) (sym empty) plain) no_memory given so
+halves-refused (Doing.Layers _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Turn _ _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Tries _ _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Asks _ _ _ _ _) _ (_, never) _ _ _ = absurd never
@@ -295,23 +293,12 @@ pub at-rest : {stage : Stage} {held : Option Order} {orders : List Order} {half 
 at-rest {stage} {held} {orders} {half} none_held empty =
     subst (λ orders. Then_half stage orders half) (ap (λ held. waiting held orders) none_held ∙ empty)
 
--- The question for the experts changes nothing.
+-- With the experts' answer nothing is held.
 pub asks-then : {stage : Stage} {held : Option Order} {orders new : List Order} {half half' : Option Half}
-    → (held ≡ none) ⊎ (held ≡ some Order.Experts) → orders ≡ [] → (Then_half stage [] half → Then_half stage new half')
+    → held ≡ none → orders ≡ [] → (Then_half stage [] half → Then_half stage new half')
     → Then_half stage (waiting held orders) half → Then_half stage (waiting held new) half'
-asks-then {stage} {held} {orders} {new} {half} {half'} (inl none_held) empty then has =
+asks-then {stage} {held} {orders} {new} {half} {half'} none_held empty then has =
     subst (λ held. Then_half stage (waiting held new) half') (sym none_held) (then (at-rest none_held empty has))
-asks-then {stage} {held} {orders} {new} {half} {half'} (inr asks) empty then has =
-    subst (λ held. Then_half stage (waiting held new) half') (sym asks)
-      (on (ltb 0 stage.routed) refl (subst (λ orders. Then_half stage orders half) (ap (λ held. waiting held orders) asks ∙ ap (Order.Experts ∷◌) empty) has))
-  where
-    on : (test : Bool) → ltb 0 stage.routed ≡ test → Then_half stage [ Order.Experts ] half → Then_half stage (Order.Experts ∷ new) half'
-    on true may first last is =
-        let same : give Order.Experts stage ≡ some stage = ap (λ test. cond test (some stage) none) may in
-        then (then-given Order.Experts {orders = []} {half = half} same first) last (ap (each give new) (sym same) ∙ is)
-    on false never _ last is =
-        let gone : give Order.Experts stage ≡ none = ap (λ test. cond test (some stage) none) never in
-        absurd (grind only (sym (nothing-more give new) ∙ ap (each give new) (sym gone) ∙ is))
 
 -- After a pass the flight is at the next one.
 pub halves-heard : {stage : Stage} {orders : List Order} {pasts : Pasts} (run : Running) (at : ℕ)

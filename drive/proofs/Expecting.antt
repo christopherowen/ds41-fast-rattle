@@ -1,0 +1,253 @@
+-- What the mover may answer to an order is an answer that the driver takes. Start at `words-give` and `awaits`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Expecting {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.admit.specs.Memory use Sound
+from Rattle.admit.types use memory-Memory as Memory
+from Rattle.begin.specs.Lemmas.Settled use settled-no-experts
+from Rattle.begin.specs.Settled use No_ask
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Others {𝓁} use each-few
+from Rattle.drive.crate.proofs.Saying use can-say
+from Rattle.drive.specs.Answers use
+    Answers_to, Expects, Is_experts, Is_tokens, Last_answers, Right_answer, Right_experts, all_given, gives
+from Rattle.drive.specs.Branches use rows_all
+from Rattle.drive.specs.Steps use Steps, awaited_by
+from Rattle.drive.specs.Turns use are_quiet
+from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.forwards.specs use asked_for
+from Rattle.forwards.specs.Turn use has
+from Rattle.lead.specs use Sized, all_rows, fork_rows, nobody, picked, with_forks, work_of
+from Rattle.lead.specs.Lemmas.Both use fit-both
+from Rattle.lead.types use Span
+from Rattle.orders.specs use Made, is_quiet, kind
+from Rattle.orders.types use Answer, Order
+from Rattle.pool.types use Copied
+from Rattle.serve.types use Engine, Fork, Part
+from Rattle.share.specs use part_rest, parts_fit, read_parts, read_work, work_words
+from Rattle.share.specs.Lemmas.Again use work_again
+from Rattle.share.types use Rows
+from Rattle.stage.specs use give
+from Rattle.stage.types use Stage
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use true, ◌&&◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## How many tokens a pass gives
+
+-- That doesn't depend on the tables that a rank has.
+as-many : (tables other : List (List ℕ)) (count : ℕ) (words : List ℕ)
+    → length (read_parts tables count words) ≡ length (read_parts other count words)
+as-many _ _ zero _ = refl
+as-many _ _ (suc _) [] = refl
+as-many tables other (suc count) (word ∷ words) = ap suc (as-many tables other count (part_rest (word ∷ words)))
+
+same-given : (tables other : List (List ℕ)) (count : ℕ) (words : List ℕ)
+    → all_given (read_parts tables count words) ≡ all_given (read_parts other count words)
+same-given _ _ zero _ = refl
+same-given _ _ (suc _) [] = refl
+same-given tables other (suc count) (word ∷ words) = grind only (same-given tables other count (part_rest (word ∷ words)))
+
+gives-any : (tables other : List (List ℕ)) (words : List ℕ) → gives (read_work tables words) ≡ gives (read_work other words)
+gives-any tables other words =
+    let one = read_work tables words in
+    let two = read_work other words in
+    let many : length one.parts ≡ length two.parts = as-many tables other _ _ in
+    let same : all_given one.parts ≡ all_given two.parts = same-given tables other _ _ in
+    ap (λ count. cond (eqb one.kind 0) 0 (cond (eqb one.kind 1) (cond (ltb one.to 40) 0 count) (all_given one.parts))) many
+      ∙ ap (λ count. cond (eqb one.kind 0) 0 (cond (eqb one.kind 1) (cond (ltb one.to 40) 0 (length two.parts)) count)) same
+
+both-given : (one other : List Rows) → all_given (one ++ other) ≡ all_given one + all_given other
+both-given [] _ = omega
+both-given (part ∷ rest) other = omega only (both-given rest other)
+
+-- Each part of a pass has some tokens.
+own-given : (kind : ℕ) (engine : Engine) (rows : List Part) (which : List ℕ)
+    → ((at : ℕ) → has at which ≡ true → 0 < length (get_or rows at nobody).tokens)
+    → cond (eqb kind 0) 0 (cond (eqb kind 1) (length (all_rows engine (picked rows which))) (all_given (all_rows engine (picked rows which))))
+      ≡ asked_for kind rows which
+own-given kind engine rows [] _ = grind
+own-given kind engine rows (at ∷ rest) full =
+    grind only (own-given kind engine rows rest (λ later there. full later (grind only there)), full at (grind))
+
+-- And a branch has one.
+forks-given : (forks : List Fork) → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → length fork.part.tokens ≡ 1)
+    → all_given (fork_rows forks) ≡ rows_all forks
+forks-given [] _ = refl
+forks-given (fork ∷ rest) each = omega only (each 0 fork refl, forks-given rest (λ at. each (suc at)))
+
+pub words-give : (tables : List (List ℕ)) (copies : List Copied) (engine : Engine) (span : Span) (rows : List Part) (which : List ℕ)
+    (forks : List Fork)
+    → parts_fit tables (with_forks (work_of copies engine span (picked rows which)) forks).parts ≡ true
+    → ((at : ℕ) → has at which ≡ true → 0 < length (get_or rows at nobody).tokens)
+    → (forks ≢ [] → span.kind ≡ 2)
+    → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → length fork.part.tokens ≡ 1)
+    → gives (read_work [] (work_words tables (with_forks (work_of copies engine span (picked rows which)) forks)))
+      ≡ cond (eqb span.kind 1 && ltb span.to 40) 0 (asked_for span.kind rows which) + rows_all forks
+words-give tables copies engine span rows which forks fits full writes each =
+    let work = with_forks (work_of copies engine span (picked rows which)) forks in
+    gives-any [] tables (work_words tables work) ∙ ap gives (work_again tables work fits) ∙ on forks writes each
+  where
+    own : cond (eqb span.kind 0) 0
+        (cond (eqb span.kind 1) (length (all_rows engine (picked rows which))) (all_given (all_rows engine (picked rows which))))
+      ≡ asked_for span.kind rows which
+    own = own-given span.kind engine rows which full
+
+    on : (forks : List Fork) → (forks ≢ [] → span.kind ≡ 2)
+        → ((at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → length fork.part.tokens ≡ 1)
+        → gives (with_forks (work_of copies engine span (picked rows which)) forks)
+          ≡ cond (eqb span.kind 1 && ltb span.to 40) 0 (asked_for span.kind rows which) + rows_all forks
+    on [] _ _ = grind only (own, append-nil (all_rows engine (picked rows which)))
+    on (fork ∷ rest) writes each =
+        let two : span.kind ≡ 2 = writes (λ never. absurd (grind only never)) in
+        grind only (own, two, both-given (all_rows engine (picked rows which)) (fork_rows (fork ∷ rest)), forks-given (fork ∷ rest) each)
+
+-- ## Every other order
+
+-- Only a turn that asks for its experts has that order.
+experts-asked : (doing : Doing) {stage : Stage} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (some Order.Experts) orders pasts → (answer : Answer) → Is_experts answer → Right_experts doing answer
+experts-asked (Doing.Rests _) steps _ _ = absurd (settled-no-experts steps)
+experts-asked (Doing.Layers _ _) (_, (never, _)) _ _ = absurd never
+experts-asked (Doing.Turn _ _ _) (_, (_, _, (_, waits))) _ _ = elim waits [
+  | inl never ↦ absurd (grind only never)
+  | inr (one, are, no_ask, _) ↦
+      let is : one ≡ Order.Experts = grind only are in
+      absurd (subst (λ one. No_ask [ one ]) is no_ask)
+]
+experts-asked (Doing.Tries _ _ _) (_, tries) _ _ = elim tries.waits [
+  | inl (never, _) ↦ absurd (grind only never)
+  | inr (never, _) ↦ absurd (grind only never)
+]
+experts-asked (Doing.Asks _ _ _ _ _) _ _ experts = experts
+
+pub awaits : (doing : Doing) (order : Order) {stage next : Stage} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next → Made order
+    → (answer : Answer) → Answers_to order answer → Right_answer (awaited_by order) doing answer
+awaits _ (Order.Load _ _ _ _ _ _) _ _ _ _ is = is
+awaits _ (Order.Map _) _ _ _ _ is = is
+awaits _ (Order.Unmap _) _ _ _ _ is = is
+awaits _ Order.Warm _ _ _ _ is = is
+awaits _ (Order.Run _ _ _) _ never _ _ _ = absurd (grind only never)
+awaits _ (Order.RunScored _ _ _) _ never _ _ _ = absurd (grind only never)
+awaits _ (Order.Draft _ _) _ _ _ _ is = is
+awaits _ (Order.Shorten _) _ _ _ _ is = is
+awaits _ (Order.Fork _ _ _) _ _ _ _ is = is
+awaits _ (Order.Join _ _ _) _ _ _ _ is = is
+awaits _ (Order.Keep _ _ _) _ _ _ _ is = is
+awaits _ (Order.Restore _ _ _) _ _ _ _ is = is
+awaits _ (Order.Forget _) _ _ _ _ is = is
+awaits _ (Order.Reset _) _ _ _ _ is = is
+awaits _ (Order.Replay _ _ _) _ _ _ _ is = is
+awaits _ (Order.Choose _) _ _ (one, _, _) answer is = subst (λ count. Is_tokens count answer) one is
+awaits _ (Order.Ahead _ _ _) _ _ _ _ is = is
+awaits _ Order.Stop _ _ _ _ is = is
+awaits doing Order.Experts steps _ _ answer is = experts-asked doing steps answer is
+awaits _ (Order.Follow _ _ _) _ _ _ _ is = is
+awaits _ (Order.Look _ _ _ _) _ _ _ _ is = is
+awaits _ (Order.Place _ _ _) _ _ _ _ is = is
+awaits _ (Order.Discard _) _ _ _ _ is = is
+awaits _ (Order.Mask _ _) _ _ _ _ is = is
+awaits _ (Order.Row _) _ never _ _ _ = absurd (grind only never)
+
+-- Nobody waits for the answers to these, since they say nothing.
+pub quiet-done : (order : Order) → is_quiet (kind order) ≡ true → (answer : Answer) → Answers_to order answer → answer ≡ Answer.Done
+quiet-done (Order.Run _ _ _) never _ _ = absurd (grind only never)
+quiet-done (Order.RunScored _ _ _) never _ _ = absurd (grind only never)
+quiet-done (Order.Map _) never _ _ = absurd (grind only never)
+quiet-done (Order.Look _ _ _ _) never _ _ = absurd (grind only never)
+quiet-done (Order.Choose _) never _ _ = absurd (grind only never)
+quiet-done (Order.Draft _ _) never _ _ = absurd (grind only never)
+quiet-done (Order.Follow _ _ _) never _ _ = absurd (grind only never)
+quiet-done Order.Experts never _ _ = absurd (grind only never)
+quiet-done _ _ _ is = is
+
+-- ## Orders in a row
+
+pub last-one : (row : List Order) (order : Order) {answer : Answer} → Last_answers (row ++ [ order ]) answer → Answers_to order answer
+last-one [] _ says = says
+last-one (_ ∷ []) _ says = says
+last-one (_ ∷ next ∷ rest) order says = last-one (next ∷ rest) order says
+
+pub last-quiet : (row : List Order) → are_quiet row ≡ true → (answer : Answer) → Last_answers row answer → answer ≡ Answer.Done
+last-quiet [] _ _ never = absurd never
+last-quiet (order ∷ []) are answer says = quiet-done order (grind only are) answer says
+last-quiet (_ ∷ next ∷ rest) are answer says = last-quiet (next ∷ rest) (grind only are) answer says
+
+pub expects-as : {row : List Order} {sent : Sent} {doing : Doing} (after : Drive) → after.sent ≡ sent → after.doing ≡ doing
+    → ((answer : Answer) → Last_answers row answer → Right_answer sent doing answer) → Expects row after
+expects-as {sent = sent} after out does right answer says =
+    subst (λ sent. Right_answer sent after.doing answer) (sym out)
+      (subst (λ doing. Right_answer sent doing answer) (sym does) (right answer says))
+
+-- ## What each pass says
+
+pub books-impl-Books-pass-returns-clause-gives : goal.books-impl-Books-pass-returns-clause-gives-goal
+books-impl-Books-pass-returns-clause-gives it answer says =
+    let forks = it.args.forks.now in
+    let engine = it.args.engine.now in
+    let rows = it.args.parts.now in
+    let which = it.args.which.now in
+    let (_, _, _, own, theirs) =
+      can-say rows which forks it.ranges.engine-invariant.sane
+        (subst (λ (memory : Memory). Sound memory.slots memory.parked memory.active memory.count memory.capacity) it.memory.ensures.value
+          it.memory.range-invariant.sound) it.requires.ends
+        (subst (Sized it.args.self.others) (sym it.requires.size) it.ranges.self-invariant.known) it.ranges.self-invariant.owed it.requires.runs
+        it.requires.fits (each-few it.args.self.settings it.args.self.pasts.rules it.ranges.self-invariant.takes it.requires.small) it.requires.beside in
+    let tables = it.args.self.others.tables.lists in
+    let fits = fit-both tables (all_rows engine (picked rows which)) (fork_rows forks) ∙ grind only (own, theirs) in
+    let one : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → length fork.part.tokens ≡ 1 =
+      λ at fork found.
+        let (_, forked) = it.requires.beside (λ none_there. absurd (grind only (none_there, found))) in
+        ap length (forked.each at fork found).token in
+    let count = ap (λ words. gives (read_work [] words)) it.message-words.ensures.value
+      ∙ words-give tables it.args.self.others.copies engine it.args.span.now rows which forks fits (λ at there. (it.requires.goes at there).some)
+        (λ some_forks. (it.requires.splits some_forks).writes) one in
+    subst (λ count. Is_tokens count answer) count says
+
+all-layers : {kind count more : ℕ} → cond (eqb kind 1 && ltb 40 40) 0 count + more ≡ count + more
+all-layers = grind
+
+pub fly-returns-clause-sent : goal.fly-returns-clause-sent-goal
+fly-returns-clause-sent it = (refl, λ answer says forward found.
+    let own = it.unwrap-forward.result.now in
+    let same : own ≡ forward = grind only (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value, found) in
+    let count : asked_for own.kind it.as_slice.result.now it.as_slice-2.result.now ≡ asked_for forward.kind it.args.flight.parts forward.parts =
+      grind only (same, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    subst (λ count. Is_tokens count answer) (all-layers {kind = own.kind} ∙ ap (◌+ 0) count) (it.pass-books.ensures.gives answer says))
+
+pub try_out-returns-clause-sent : goal.try_out-returns-clause-sent-goal
+try_out-returns-clause-sent it = (refl, λ answer says forward found.
+    let own = it.unwrap-forward.result.now in
+    let same : own ≡ forward = grind only (it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value, found) in
+    let count : asked_for own.kind it.as_slice.result.now it.as_slice-2.result.now ≡ asked_for forward.kind it.args.flight.parts forward.parts =
+      grind only (same, it.as_slice.ensures.value, it.as_slice-2.ensures.value) in
+    subst (λ count. Is_tokens count answer)
+      (all-layers {kind = own.kind} ∙ ap (◌+ rows_all it.as_slice-3.result.now) count
+        ∙ ap (λ forks. asked_for forward.kind it.args.flight.parts forward.parts + rows_all forks) it.as_slice-3.ensures.value)
+      (it.pass-books.ensures.gives answer says))
+
+-- A piece of a chunk ends before the last layer.
+asks-none : (kind to count : ℕ) → (kind ≡ 0) ⊎ (kind ≡ 1) → to < 40 → (kind ≡ 0 → count ≡ 0) → cond (eqb kind 1 && ltb to 40) 0 count + 0 ≡ 0
+asks-none kind to count (inl first) _ none_then = grind only (first, none_then first)
+asks-none kind to count (inr second) before _ = grind only (second, before)
+
+reads-none : (rows : List Part) (which : List ℕ) → asked_for 0 rows which ≡ 0
+reads-none _ [] = refl
+reads-none rows (at ∷ rest) = grind only (reads-none rows rest)
+
+pub slice-returns-clause-sent : goal.slice-returns-clause-sent-goal
+slice-returns-clause-sent it = (refl, λ answer says.
+    let kind = it.if-ends.kind in
+    let ends : (kind ≡ 0) ⊎ (kind ≡ 1) = elim it.if-ends.branch [ | inl way ↦ inr way.kind-is | inr way ↦ inl way.kind-is ] in
+    subst (λ count. Is_tokens count answer)
+      (asks-none kind it.args.piece.to _ ends (omega only (it.requires.more.1, it.ranges.piece-invariant.inside))
+        (λ first. ap (λ kind. asked_for kind it.as_slice-3.result.now [ 0 ]) first ∙ reads-none it.as_slice-3.result.now [ 0 ]))
+      (it.pass-books.ensures.gives answer says))

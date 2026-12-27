@@ -390,7 +390,7 @@ books-impl-Books-tell-tell-requires-clause-knows it =
 -- ## Every pass has a message
 
 -- No row is longer than the longest pass.
-each-few : {rows : List Part} (settings : Settings) (rules : Rules) → Takes_all settings rules → Each_fits (widest rules) rows
+pub each-few : {rows : List Part} (settings : Settings) (rules : Rules) → Takes_all settings rules → Each_fits (widest rules) rows
     → Each_fits 16384 rows
 each-few settings rules takes small at inside =
     let (_, wide) = widest-few {𝓁} settings rules takes refl in
@@ -453,7 +453,7 @@ try_out-pass-books-requires-clause-ends it =
 
 pub slice-pass-books-requires-clause-ends : goal.slice-pass-books-requires-clause-ends-goal
 slice-pass-books-requires-clause-ends it =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     subst Short_jobs (sym it.engine-3.ensures.value) matches.short
 
@@ -474,7 +474,7 @@ try_out-pass-books-requires-clause-small it =
 
 pub slice-pass-books-requires-clause-small : goal.slice-pass-books-requires-clause-small-goal
 slice-pass-books-requires-clause-small it =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
     let inner = it.args.stepper.inner in

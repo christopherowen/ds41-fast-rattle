@@ -1,7 +1,7 @@
 -- What an errand has to give.
 
 from Prim.Native.Nat use ℕ
-from Rattle.errands.types use Done, Errand, Line, Rules, Waiting
+from Rattle.errands.types use Done, Errand, Line, Rules, Waiting, What
 from Rattle.intake.specs use IsTask, settled
 from Rattle.intake.types use Draft, Task
 from Rattle.tokens.specs.Words use Vocabulary
@@ -21,15 +21,18 @@ without_pictures vocabulary room (Task.Look draft) =
     cond (is_none draft.shown) (settled vocabulary draft [] room) (Task.Look draft)
 without_pictures _ _ task = task
 
-abbrev pub Does : Vocabulary → Rules → Errand → Task → Type 0
-Does vocabulary rules (Errand.Read request) task =
+abbrev pub Gives : Vocabulary → Rules → What → Task → Type 0
+Gives vocabulary rules (What.Read request) task =
     (it : Task) × IsTask vocabulary rules.room rules.sees rules.keeps rules.remote request it
       × (task ≡ without_pictures vocabulary rules.room it)
-Does vocabulary rules (Errand.Settle draft sizes) task = task ≡ settled vocabulary draft sizes rules.room
+Gives vocabulary rules (What.Settle draft sizes) task = task ≡ settled vocabulary draft sizes rules.room
 
--- What was done is this errand, for this connection.
-abbrev pub IsDone : (number : ℕ) → Errand → Vocabulary → Rules → Done → Type 0
-IsDone number errand vocabulary rules it = (it.number ≡ number) × Does vocabulary rules errand it.task
+abbrev pub Does : Vocabulary → Rules → Errand → Task → Type 0
+Does vocabulary rules errand task = Gives vocabulary rules errand.what task
+
+-- What was done is this errand, for its connection.
+abbrev pub IsDone : Errand → Vocabulary → Rules → Done → Type 0
+IsDone errand vocabulary rules it = (it.number ≡ errand.number) × Does vocabulary rules errand it.task
 
 -- ## The three lines
 
@@ -52,4 +55,4 @@ next_of short long huge (one ∷ rest) = cond (has_room short long huge one.line
 -- A client is gone.
 abbrev pub without : (number : ℕ) → List Waiting → List Waiting
 without _ [] = []
-without number (one ∷ rest) = cond (eqb one.number number) (without number rest) (one ∷ without number rest)
+without number (one ∷ rest) = cond (eqb one.errand.number number) (without number rest) (one ∷ without number rest)

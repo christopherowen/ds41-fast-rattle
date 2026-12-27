@@ -1,0 +1,99 @@
+-- What the mover may answer to the order on its way: as the engine sees it, `Right_answer`, and by what the order says,
+-- `Answers_to`.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.drive.specs.Branches use rows_all
+from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.forwards.specs use asked_for
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.orders.types use Answer, Order
+from Rattle.share.specs use read_work
+from Rattle.share.types use Rows, Work
+from RattleGenerated.Prelude use Some, cond, ⊤
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- So many tokens, and nothing else.
+abbrev pub Is_tokens : (count : ℕ) → Answer → Type 0
+Is_tokens count (Answer.Tokens tokens) = length tokens ≡ count
+Is_tokens _ _ = ⊥
+
+abbrev pub Is_drafts : Answer → Type 0
+Is_drafts (Answer.Drafts _ _ _ _ _) = ⊤
+Is_drafts _ = ⊥
+
+abbrev pub Is_scored : Answer → Type 0
+Is_scored (Answer.Scored _) = ⊤
+Is_scored _ = ⊥
+
+abbrev pub Is_experts : Answer → Type 0
+Is_experts (Answer.Experts _) = ⊤
+Is_experts _ = ⊥
+
+-- The tokens of the flight's pass now, and so many more.
+abbrev pub Of_flight : Flight → (more : ℕ) → Answer → Type 0
+Of_flight flight more answer =
+    (forward : Forward) → get_elem? flight.forwards flight.at ≡ Some forward
+    → Is_tokens (asked_for forward.kind flight.parts forward.parts + more) answer
+
+-- A piece of a chunk gives nothing by itself.
+abbrev pub Right_pass : Doing → Answer → Type 0
+Right_pass (Doing.Rests _) _ = ⊥
+Right_pass (Doing.Layers _ _) answer = Is_tokens 0 answer
+Right_pass (Doing.Turn _ flight _) answer = Of_flight flight 0 answer
+Right_pass (Doing.Tries _ flight forks) answer = Of_flight flight (rows_all forks) answer
+Right_pass (Doing.Asks _ _ _ _ _) _ = ⊥
+
+abbrev pub Right_experts : Doing → Answer → Type 0
+Right_experts (Doing.Asks _ _ _ _ _) answer = Is_experts answer
+Right_experts _ _ = ⊥
+
+abbrev pub Right_answer : Sent → Doing → Answer → Type 0
+Right_answer Sent.Nothing _ _ = ⊥
+Right_answer Sent.Plain _ answer = answer ≡ Answer.Done
+Right_answer Sent.Map _ answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
+Right_answer Sent.Run doing answer = Right_pass doing answer
+Right_answer Sent.First _ answer = Is_tokens 1 answer
+Right_answer Sent.Drafts _ answer = Is_drafts answer
+Right_answer Sent.Follow _ answer = Is_drafts answer
+Right_answer Sent.Experts doing answer = Right_experts doing answer
+Right_answer (Sent.Look _) _ answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
+
+-- ## What the mover may answer
+
+-- A pass gives a token for each row that writes.
+abbrev pub all_given : List Rows → ℕ
+all_given [] = 0
+all_given (part ∷ rest) = length part.tokens + length part.drafts + all_given rest
+
+-- So many tokens the mover gives for this work: none in the midst of a prompt, one for each part at the end of its prompt,
+-- if all 40 layers have run then, and else one for each row. `pass_for_world` in `mover/src/passes.rs`.
+abbrev pub gives : Work → ℕ
+gives work =
+    cond (eqb work.kind 0) 0 (cond (eqb work.kind 1) (cond (ltb work.to 40) 0 (length work.parts)) (all_given work.parts))
+
+-- What the mover may say to an order, if all goes well. The number of tokens is in the words of a pass, whatever tables the
+-- rank has.
+abbrev pub Answers_to : Order → Answer → Type 0
+Answers_to (Order.Run _ _ words) answer = Is_tokens (gives (read_work [] words)) answer
+Answers_to (Order.RunScored _ _ _) answer = Is_scored answer
+Answers_to (Order.Map _) answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
+Answers_to (Order.Look _ _ _ _) answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
+Answers_to (Order.Choose slots) answer = Is_tokens (length slots) answer
+Answers_to (Order.Draft _ _) answer = Is_drafts answer
+Answers_to (Order.Follow _ _ _) answer = Is_drafts answer
+Answers_to Order.Experts answer = Is_experts answer
+Answers_to _ answer = answer ≡ Answer.Done
+
+-- For orders in a row the mover gives the answer to the last one.
+abbrev pub Last_answers : List Order → Answer → Type 0
+Last_answers [] _ = ⊥
+Last_answers [ order ] answer = Answers_to order answer
+Last_answers (_ ∷ next ∷ rest) answer = Last_answers (next ∷ rest) answer
+
+-- The engine takes all that the mover may answer to the orders that have just gone out.
+abbrev pub Expects : List Order → Drive → Type 0
+Expects orders after = (answer : Answer) → Last_answers orders answer → Right_answer after.sent after.doing answer

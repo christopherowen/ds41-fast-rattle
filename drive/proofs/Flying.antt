@@ -252,7 +252,7 @@ try_out-invariant_of-result it =
 
 pub slice-invariant_of-result : goal.slice-invariant_of-result-goal
 slice-invariant_of-result it =
-    let (empty, settled) = it.requires.steps in
+    let (empty, (_, settled)) = it.requires.steps in
     let sent = it.pass-books.result in
     let books = it.args.books in
     let inner = it.args.stepper.inner in
@@ -313,8 +313,8 @@ slice-invariant_of-result it =
         (half ∙ ap (λ pasts. half_in pasts it.args.stepper) (sym it.pass-books.ensures.pasts));
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) it.pass-books.ensures.same);
       knows = subst (Follows sent.0.settings sent.0.others) it.engine-3.ensures.value it.pass-books.ensures.knows; tried = _; more = it.requires.more;
-      steps = (it.pass-books.ensures.orders ∙ empty,
-        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym it.pass-books.ensures.pasts) last);
+      steps = (it.pass-books.ensures.orders ∙ empty, (tt,
+        subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym it.pass-books.ensures.pasts) last));
       memory = passes books sent.0 it.pass-books.ensures.slabs.1 it.pass-books.ensures.orders
           it.pass-books.ensures.slabs.0 it.requires.memory;
       taken = (tt, tt); masked = _;
@@ -383,7 +383,7 @@ try_out-pass-books-requires-clause-masked it =
 
 pub slice-pass-books-requires-clause-masked : goal.slice-pass-books-requires-clause-masked-goal
 slice-pass-books-requires-clause-masked it =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (_, agrees, _) = settled-now settled in
     let span : Span = record { kind = it.if-ends.kind; from = it.args.piece.from; to = it.args.piece.to } in
     let reads : eqb it.if-ends.kind 2 ≡ false = elim it.if-ends.branch [

@@ -10,7 +10,7 @@ from Rattle.drive.types use Sent, pictures-Held as Held, pictures-Owing as Owing
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote
-from Rattle.drive.specs.Branches use Rows_of, alike, said_of
+from Rattle.drive.specs.Branches use Rows_of, alike, rows_all, said_of
 from Rattle.drive.specs.Limits use heads_all, limited_from
 from Rattle.drive.specs.Pictures use
     all_moved, all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_at, marks_in, names, needed, number_of, prompt_fits,
@@ -56,7 +56,13 @@ abbrev pub branching-apart {𝓁} : given.branching-apart-given {𝓁, _}
 branching-apart = record {
   loop-fork = λ now. (length now.forked + length now.fork-iterator ≡ length now.forks.now)
       × ((later : _) → Rows_of now.rest.now now.fork-iterator later → Rows_of now.behind.now now.forks.now (now.forked ++ later))
-      × Tells now.rest.now × All_tell now.forked;
+      × Tells now.rest.now × All_tell now.forked
+      × (rows_all now.forks.now ≤ 4294967295 → length now.rest.now ≡ rows_all now.fork-iterator);
+}
+
+abbrev pub branching-all_rows {𝓁} : given.branching-all_rows-given {𝓁, _}
+branching-all_rows = record {
+  loop-fork = λ now. rows_all now.forks.now ≤ 4294967295 → now.all + rows_all now.fork-iterator ≡ rows_all now.forks.now;
 }
 
 abbrev pub branching-branch_off {𝓁} : given.branching-branch_off-given {𝓁, _}

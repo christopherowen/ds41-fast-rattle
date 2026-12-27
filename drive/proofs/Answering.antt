@@ -4,8 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Answering {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, ◌≤◌
-from Rattle.begin.specs.Lemmas.Runs use if-some
-from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
+from Rattle.begin.specs.Lemmas.Settled use settled-from
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
 from Rattle.begin.types use Pasts
@@ -31,17 +30,14 @@ from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sizes use sized-as, sized-still
 from Rattle.drive.specs.Steps use Goes_so, Steps, parts_in
-from Rattle.drive.specs.Taken use If_held
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.specs use No_memory
 from Rattle.orders.types use Order
-from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
 from Rattle.step.types use Stepper
-from native.Bool use ltb
 from native.List use take
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr
 from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -54,13 +50,10 @@ pub goes-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing �
 goes-with drive {doing} {sent} does out goes = subst (λ doing. In_all drive doing sent) does (subst (In_all drive drive.doing) out goes)
 
 -- The turn's rows have been counted, and nothing more goes out for it.
-rests-then : {Good : World → Type 0} {stage : Stage} {shown : Shown} {held : Option Order} {orders : List Order}
-    → If_held stage shown held → (held ≡ none) ⊎ (held ≡ some Order.Experts) → Settled Good stage orders → Settled Good stage (waiting held orders)
-rests-then {Good} {stage} {held} {orders} _ (inl none_held) settled =
+rests-then : {Good : World → Type 0} {stage : Stage} {held : Option Order} {orders : List Order}
+    → held ≡ none → Settled Good stage orders → Settled Good stage (waiting held orders)
+rests-then {Good} {stage} {held} {orders} none_held settled =
     subst (λ held. Settled Good stage (waiting held orders)) (sym none_held) settled
-rests-then {Good} {stage} {shown} {held} {orders} taken (inr experts) settled =
-    subst (λ held. Settled Good stage (waiting held orders)) (sym experts)
-      (settled-before Order.Experts _ (subst (If_held stage shown) experts taken).0 (λ next given. sym (if-some (ltb 0 stage.routed) given).1) settled)
 
 pub impl-Drive-heard-invariant_of-result-in-Rests : goal.impl-Drive-heard-invariant_of-result-in-Rests-goal
 impl-Drive-heard-invariant_of-result-in-Rests it =
@@ -165,7 +158,7 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
       paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some.is))
           (subst (λ doing. 640 ≤ least_of doing) it.in-Asks.is it.ranges.self-invariant.paced);
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
-      steps = rests-then {Good = Matches new.pasts stepper.inner} asked.0 held settled;
+      steps = rests-then {Good = Matches new.pasts stepper.inner} held settled;
       memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
           (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
       halves = asks-then {new = new.orders} {half = half_beside old.books.pasts it.in-Asks.field-0} {half' = half_in new.pasts stepper} held none_wait

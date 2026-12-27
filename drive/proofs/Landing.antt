@@ -15,7 +15,7 @@ from Rattle.begin.specs.Lemmas.Turns use
     in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, after as world_after
 from Rattle.begin.specs.Runs use All_stay, Follows, Just_ran, Settles, Shortens, Stays, texts_of
-from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
+from Rattle.begin.specs.Settled use All_get_out, No_ask, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
@@ -103,7 +103,7 @@ stopped-held job stopped is_job = elim stopped.left [
 -- The chunk that is under way isn't in the pass.
 -- ## What `stage` makes of the cuts
 
-cuts-nothing : (cuts : List Cut) → No_map (cut_by cuts)
+cuts-nothing : (cuts : List Cut) → No_ask (cut_by cuts)
 cuts-nothing [] = _
 cuts-nothing (_ ∷ _) = _
 

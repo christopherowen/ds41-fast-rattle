@@ -141,7 +141,7 @@ no-drafts (Some own) engine part is = on (job_of own.slot engine) is
 
 pub slice-pass-books-requires-clause-well : goal.slice-pass-books-requires-clause-well-goal
 slice-pass-books-requires-clause-well it _ asked asks =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
     let stage = it.args.stage in
@@ -225,7 +225,7 @@ try_out-pass-books-requires-clause-enough it none_there =
 
 pub slice-pass-books-requires-clause-enough : goal.slice-pass-books-requires-clause-enough-goal
 slice-pass-books-requires-clause-enough it _ asked asks =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (world, agrees, matches) = settled-now settled in
     let books = it.args.books in
     let stage = it.args.stage in
@@ -312,7 +312,7 @@ try_out-pass-books-requires-clause-half it none_there =
 
 pub slice-pass-books-requires-clause-half : goal.slice-pass-books-requires-clause-half-goal
 slice-pass-books-requires-clause-half it _ asked asks =
-    let (empty, settled) = it.requires.steps in
+    let (empty, (_, settled)) = it.requires.steps in
     let (_, _, matches) = settled-now settled in
     let books = it.args.books in
     let stage = it.args.stage in
@@ -369,7 +369,7 @@ try_out-pass-books-requires-clause-alone it none_there =
 
 pub slice-pass-books-requires-clause-alone : goal.slice-pass-books-requires-clause-alone-goal
 slice-pass-books-requires-clause-alone it _ =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (_, agrees, _) = settled-now settled in
     agrees.forked
 

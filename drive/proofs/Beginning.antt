@@ -206,11 +206,12 @@ begin-say-in-Some-2-requires-clause-steps it =
         (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
         (subst (Next_narrow now.pasts) it.in-Layers.is narrow) matches in
     let order = it.in-Some-ahead.field-0 in
-    (it.guess.ensures.orders ∙ none_left,
+    let no_map = no-map-ahead order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3) in
+    (it.guess.ensures.orders ∙ none_left, (no_map,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage [ order ]) (sym it.guess.ensures.pasts)
-        (settled-uses {now = world} order (no-map-ahead order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3))
+        (settled-uses {now = world} order no_map
           (_, it.ahead.ensures.value order it.in-Some-ahead.is) (λ next given.
-          let uses = it.ahead.ensures.value order it.in-Some-ahead.is in grind only (uses, given)) agrees layers))
+          let uses = it.ahead.ensures.value order it.in-Some-ahead.is in grind only (uses, given)) agrees layers)))
 
 pub begin-slice-requires-clause-steps : goal.begin-slice-requires-clause-steps-goal
 begin-slice-requires-clause-steps it =
@@ -244,9 +245,9 @@ begin-slice-requires-clause-steps it =
         (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
         (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
         (subst (Next_narrow now.pasts) it.in-Layers.is narrow) matches in
-    (it.guess.ensures.orders ∙ none_left,
+    (it.guess.ensures.orders ∙ none_left, (tt,
       subst (λ pasts. Settled (Matches pasts it.in-Layers.field-0.inner) it.args.stage []) (sym it.guess.ensures.pasts)
-        (settled-from (world, agrees, world, Told.nothing_more, layers)))
+        (settled-from (world, agrees, world, Told.nothing_more, layers))))
 
 pub begin-depart-requires-clause-few : goal.begin-depart-requires-clause-few-goal
 begin-depart-requires-clause-few it =

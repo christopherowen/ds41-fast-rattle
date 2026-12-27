@@ -107,6 +107,11 @@ abbrev pub old_for : (kind : ℕ) → Part → ℕ
 old_for kind part =
     cond (eqb kind 0 || eqb (length part.tokens) 0) 0 (cond (eqb kind 1) 0 (length part.tokens - 1))
 
+-- So many tokens the mover gives for a pass.
+abbrev pub asked_for : (kind : ℕ) → List Part → (which : List ℕ) → ℕ
+asked_for _ _ [] = 0
+asked_for kind parts (at ∷ rest) = rows_for kind (get_or parts at nobody) + asked_for kind parts rest
+
 -- `which` are the parts of a pass, in its order.
 abbrev pub place : (kind : ℕ) → List Part → (which : List ℕ) → List (Option ℕ) → (given : List (List (Option ℕ)))
     → Option (List (List (Option ℕ)))

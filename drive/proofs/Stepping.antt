@@ -11,7 +11,7 @@ from Rattle.begin.specs.Lemmas.Settled use settled-as, settled-from, settled-map
 from Rattle.begin.specs.Lemmas.Told use neutral-agrees
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Runs use Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
-from Rattle.begin.specs.Settled use No_map, Plain, Settled
+from Rattle.begin.specs.Settled use No_ask, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use chunk-still
 from Rattle.drive.crate.proofs.Narrow use each-fits
@@ -89,7 +89,7 @@ pub steps-tell : (doing : Doing) {stage next : Stage} {order : Order} {orders : 
     → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
     → Steps doing Sent.Nothing next none orders pasts
 steps-tell (Doing.Rests _) {order = order} {orders = orders} settled given = settled-tells order orders settled given
-steps-tell (Doing.Layers _ _) {order = order} (empty, settled) given = (empty, settled-tells order [] settled given)
+steps-tell (Doing.Layers _ _) {order = order} (empty, (_, settled)) given = (empty, (tt, settled-tells order [] settled given))
 steps-tell (Doing.Turn run flight _) (empty, turn) given = (empty, turns-tell {run = run} {flight = flight} turn given)
 steps-tell (Doing.Tries run flight forks) {stage} {next} {order} (empty, tries) given = (empty, elim tries.waits [
   | inl (are, same) ↦
@@ -116,12 +116,12 @@ pub steps-map : (doing : Doing) {stage next : Stage} {slabs : List ℕ} {orders 
     → Steps doing Sent.Nothing stage (some (Order.Map slabs)) orders pasts → give (Order.Map slabs) stage ≡ some next
     → Steps doing Sent.Map next none orders pasts
 steps-map (Doing.Rests _) {slabs = slabs} {orders = orders} settled given = settled-map slabs orders settled given
-steps-map (Doing.Layers _ _) {slabs = slabs} (empty, settled) given = (empty, settled-map slabs [] settled given)
+steps-map (Doing.Layers _ _) (_, (never, _)) _ = absurd never
 steps-map (Doing.Turn run flight _) {slabs = slabs} (empty, (_, _, (_, waits))) given = (empty, elim waits [
   | inl never ↦ absurd (grind only never)
   | inr (one, are, no_map, _) ↦
       let is : one ≡ Order.Map slabs = grind only are in
-      subst (λ one. No_map [ one ]) is no_map
+      subst (λ one. No_ask [ one ]) is no_map
 ])
 steps-map (Doing.Tries run flight forks) (empty, tries) given = (empty, elim tries.waits [
   | inl (never, _) ↦ absurd (grind only never)
@@ -136,23 +136,35 @@ steps-map (Doing.Asks run flight forks _ _) (empty, (are, _)) given = (empty, el
 abbrev pub Is_other : Sent → Type 0
 Is_other Sent.Run = ⊥
 Is_other Sent.Map = ⊥
+Is_other Sent.Experts = ⊥
 Is_other _ = ⊤
 
 pub steps-sent : (doing : Doing) (sent : Sent) {stage : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
     → Is_other sent → Steps doing Sent.Nothing stage held orders pasts → Steps doing sent stage held orders pasts
 steps-sent _ Sent.Run never _ = absurd never
 steps-sent _ Sent.Map never _ = absurd never
+steps-sent _ Sent.Experts never _ = absurd never
 steps-sent (Doing.Rests _) _ _ steps = steps
 steps-sent (Doing.Layers _ _) _ _ steps = steps
 steps-sent (Doing.Turn _ _ _) _ _ steps = steps
 steps-sent (Doing.Tries _ _ _) _ _ steps = steps
 steps-sent (Doing.Asks _ _ _ _ _) _ _ steps = steps
 
+-- Nothing waits behind the question for the experts.
+pub steps-asked : (doing : Doing) {stage : Stage} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Nothing stage none orders pasts → Steps doing Sent.Experts stage none orders pasts
+steps-asked (Doing.Rests _) steps = steps
+steps-asked (Doing.Layers _ _) steps = steps
+steps-asked (Doing.Turn _ _ _) steps = steps
+steps-asked (Doing.Tries _ _ _) steps = steps
+steps-asked (Doing.Asks _ _ _ _ _) (empty, (_, ran)) = (empty, (refl, ran))
+
 -- With the answer nothing is on its way any more.
 pub steps-answered : (doing : Doing) (sent : Sent) {stage : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
     → Is_other sent → Steps doing sent stage held orders pasts → Steps doing Sent.Nothing stage held orders pasts
 steps-answered _ Sent.Run never _ = absurd never
 steps-answered _ Sent.Map never _ = absurd never
+steps-answered _ Sent.Experts never _ = absurd never
 steps-answered (Doing.Rests _) _ _ steps = steps
 steps-answered (Doing.Layers _ _) _ _ steps = steps
 steps-answered (Doing.Turn _ _ _) _ _ steps = steps
@@ -212,8 +224,9 @@ begins-ran {pasts} {run} {flight} {shapes} {world} {stage} start planned inside 
         small = subst (Each_fits (widest pasts.rules)) (sym rows) (each-fits (widest pasts.rules) pasts (engine_in run) (parts_in run) right.small);
       })
 
-pub no-map-ahead : (order : Order) → kind order ≡ kind (Order.Ahead 0 0 []) → No_map [ order ]
+pub no-map-ahead : (order : Order) → kind order ≡ kind (Order.Ahead 0 0 []) → No_ask [ order ]
 no-map-ahead (Order.Map _) never = absurd (grind only never)
+no-map-ahead Order.Experts never = absurd (grind only never)
 no-map-ahead _ _ = _
 
 -- ## Answers
@@ -308,7 +321,7 @@ all-too too (inr (some_tried, ran)) = inr (some_tried, tried-too too ran)
 pub steps-too : (doing : Doing) {stage : Stage} {held : Option Order} {orders : List Order} {pasts pasts' : Pasts}
     → Fit_too pasts pasts' → Steps doing Sent.Nothing stage held orders pasts → Steps doing Sent.Nothing stage held orders pasts'
 steps-too (Doing.Rests _) too settled = settled-as (matches-too too) settled
-steps-too (Doing.Layers _ _) too (empty, settled) = (empty, settled-as (matches-too too) settled)
+steps-too (Doing.Layers _ _) too (empty, (no_map, settled)) = (empty, (no_map, settled-as (matches-too too) settled))
 steps-too (Doing.Turn _ _ _) too (empty, (ran_out, ran, waits)) = (empty, (ran_out, ran-too too ran, waits))
 steps-too (Doing.Tries _ _ _) too (empty, tries) = (empty, forks-too too tries)
 steps-too (Doing.Asks _ _ _ _ _) too (empty, (are, ran)) = (empty, (are, all-too too ran))
@@ -323,7 +336,7 @@ pub steps-unmap : (doing : Doing) {stage next : Stage} {held : Option Order} {or
     → Steps doing Sent.Map stage held orders pasts → give (Order.Unmap slabs) stage ≡ some next
     → Steps doing Sent.Nothing next held orders pasts
 steps-unmap (Doing.Rests _) slabs plain given = plain-unmap slabs plain given
-steps-unmap (Doing.Layers _ _) slabs (empty, plain) given = (empty, plain-unmap slabs plain given)
+steps-unmap (Doing.Layers _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Turn _ _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Tries _ _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Asks _ _ _ _ _) _ (_, never) _ = absurd never

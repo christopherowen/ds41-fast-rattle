@@ -33,9 +33,9 @@ const LONG_ONES: u32 = 3;
                 at += 1;
             } else {
 ----
-if self.waiting[at].number == number {
+if self.waiting[at].errand.number == number {
 =>
-if self.waiting[at].number >= number {
+if self.waiting[at].errand.number >= number {
 ----
 Line::Short => self.short < SHORT_ONES,
 =>
@@ -73,7 +73,17 @@ self.short == 0 && self.long == 0
     Done { number: 0, task, vocabulary, rules }
 }
 ----
-        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));
+        self.here.push(done(errand, self.vocabulary.clone(), self.rules));
 =>
         self.here = Vec::new();
-        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));
+        self.here.push(done(errand, self.vocabulary.clone(), self.rules));
+----
+                    through.lock().push(Through { line, done });
+=>
+                    through.lock().push(Through { line, done: Done { number: 0, ..done } });
+----
+    let number = errand.number;
+    let task = does(errand, &vocabulary, rules);
+=>
+    let task = does(errand, &vocabulary, rules);
+    let number = 0;

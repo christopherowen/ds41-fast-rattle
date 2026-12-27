@@ -10,10 +10,9 @@
 //! An errand without any text is done at once. So `/health` has its answer even if all threads are busy. If Linux has no
 //! thread for an errand, it is done here too, and the others wait for it.
 //!
-//! `does` is all that a thread computes. A `Done` can only be made with what `does` gave for some errand: that is its
-//! invariant, and so it still holds when another thread has it. `done` has a contract that its number belongs to that
-//! errand. A closure's contract can't be seen from here, so it isn't proved that `starts` calls `done` with the two that
-//! waited together. That is one line there.
+//! `does` is all that a thread computes. An errand has the number of its connection in it from the start, and nothing here
+//! makes one or takes one apart. A `Done` can only be made with what `does` gave for an errand with the same number: that is
+//! its invariant, and so it still holds when another thread has it.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -45,9 +44,15 @@ const SHORT_ONES: u32 = 6;
 const LONG_ONES: u32 = 2;
 const HUGE_ONES: u32 = 1;
 
-/// What has to be done.
+/// What has to be done, and for which connection.
 #[derive(Drop)]
-pub enum Errand {
+pub struct Errand {
+    pub number: u64,
+    pub what: What,
+}
+
+#[derive(Drop)]
+pub enum What {
     /// To read a request, up to its prompt if it has no pictures.
     Read(Request),
     /// To make the prompt of a conversation. Its pictures need so many tokens.
@@ -75,7 +80,7 @@ pub struct Done {
     task: Task,
     vocabulary: Arc<Vocabulary>,
     rules: Rules,
-    ghost right: { (errand : Errand) × Does vocabulary rules errand task },
+    ghost right: { (errand : Errand) × (errand.number ≡ number) × Does vocabulary rules errand task },
 }
 
 /// A conversation without pictures needn't wait for them.
@@ -97,7 +102,7 @@ impl Done {
     /// What came of it.
     #[total]
     pub fn task(self) -> Task
-        ensures { (errand : Errand) × Does self.vocabulary self.rules errand result }
+        ensures { (errand : Errand) × (errand.number ≡ self.number) × Does self.vocabulary self.rules errand result }
     {
         let Done { task, .. } = self;
         task
@@ -109,19 +114,20 @@ impl Done {
 pub fn does(errand: Errand, vocabulary: &Vocabulary, rules: Rules) -> Task
     ensures { Does vocabulary.now rules errand result }
 {
-    match errand {
-        Errand::Read(request) => {
+    match errand.what {
+        What::Read(request) => {
             let task = read(&request, vocabulary, rules.room, rules.sees, rules.keeps, rules.remote);
             without_pictures(task, vocabulary, rules.room)
         }
-        Errand::Settle(draft, sizes) => draft.settle(vocabulary, &sizes, rules.room),
+        What::Settle(draft, sizes) => draft.settle(vocabulary, &sizes, rules.room),
     }
 }
 
 #[total]
-fn done(number: u64, errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) -> Done
-    ensures { IsDone number errand vocabulary rules result }
+fn done(errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) -> Done
+    ensures { IsDone errand vocabulary rules result }
 {
+    let number = errand.number;
     let task = does(errand, &vocabulary, rules);
     Done { number, task, vocabulary, rules }
 }
@@ -129,9 +135,9 @@ fn done(number: u64, errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) 
 /// How many bytes an errand is about, more or less.
 #[total]
 fn size_of(errand: &Errand) -> usize {
-    match errand {
-        Errand::Read(request) => request.body.len(),
-        Errand::Settle(draft, _) => {
+    match &errand.what {
+        What::Read(request) => request.body.len(),
+        What::Settle(draft, _) => {
             let mut all: usize = 0;
             for part in &draft.parts {
                 all = all.saturating_add(part.text.len());
@@ -159,7 +165,6 @@ fn line_of(size: usize) -> Line
 /// An errand that waits for a thread.
 #[derive(Drop)]
 struct Waiting {
-    number: u64,
     line: Line,
     errand: Errand,
 }
@@ -216,16 +221,16 @@ impl Errands {
         self.short == 0 && self.long == 0 && self.huge == 0
     }
 
-    /// Takes an errand for this connection. It begins at once if there is room in its line.
+    /// Takes an errand. It begins at once if there is room in its line.
     #[partial]
     #[never_panics]
-    pub fn give(&mut self, number: u64, errand: Errand, now: u64) {
+    pub fn give(&mut self, errand: Errand, now: u64) {
         let size = size_of(&errand);
         if size == 0 {
-            self.does_here(number, errand);
+            self.does_here(errand);
             return;
         }
-        self.waiting.push(Waiting { number, line: line_of(size), errand });
+        self.waiting.push(Waiting { line: line_of(size), errand });
         self.starts(now);
     }
 
@@ -237,7 +242,7 @@ impl Errands {
     {
         let mut at = 0;
         while at < self.waiting.len() {
-            if self.waiting[at].number == number {
+            if self.waiting[at].errand.number == number {
                 self.waiting.remove(at);
             } else {
                 at += 1;
@@ -246,13 +251,13 @@ impl Errands {
     }
 
     #[total]
-    fn does_here(&mut self, number: u64, errand: Errand)
+    fn does_here(&mut self, errand: Errand)
         ensures {
-            (it : _) × IsDone number errand self.old.vocabulary self.old.rules it
+            (it : _) × IsDone errand self.old.vocabulary self.old.rules it
               × (self.new ≡ record self.old { here = self.old.here ++ [ it ]; })
         }
     {
-        self.here.push(done(number, errand, self.vocabulary.clone(), self.rules));
+        self.here.push(done(errand, self.vocabulary.clone(), self.rules));
     }
 
     /// The first errand that there is room for. The others keep their order.
@@ -283,20 +288,20 @@ impl Errands {
     #[never_panics]
     fn starts(&mut self, now: u64) {
         while let Some(next) = self.next() {
-            let Waiting { number, line, errand } = next;
+            let Waiting { line, errand } = next;
             let (vocabulary, rules, through) = (self.vocabulary.clone(), self.rules, self.through.clone());
             // If there is no thread, its closure is gone, but not what is in here.
             let mine = Arc::new(Mutex::new(Some(errand)));
             let theirs = mine.clone();
             let work = move || {
                 if let Some(errand) = theirs.lock().take() {
-                    let done = done(number, errand, vocabulary, rules);
+                    let done = done(errand, vocabulary, rules);
                     through.lock().push(Through { line, done });
                 }
             };
             if Builder::new().spawn(work).is_err() {
                 if let Some(errand) = mine.lock().take() {
-                    self.does_here(number, errand);
+                    self.does_here(errand);
                 }
                 continue;
             }
