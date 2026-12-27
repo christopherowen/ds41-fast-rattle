@@ -1,0 +1,61 @@
+-- What a turn keeps of its passes is what the rows gave. Start at `place-tells`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.forwards.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.vocabulary.specs.Lemmas.Words use drop-tells, none-tell, set-tells, take-tells
+from Rattle.vocabulary.specs use All_tell, Tells
+from Rattle.forwards.specs use nobody, old_for, place, rows_for
+from Rattle.forwards.specs.Turn use empties
+from Rattle.serve.types use Part
+from RattleGenerated.Prelude use Option, Some, cond
+from native.Bool use leb
+from native.List use drop, get_or, length, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+place-tells : (kind : ℕ) (parts : List Part) (which : List ℕ) (tokens : List (Option ℕ)) (given : List (List (Option ℕ)))
+    {placed : List (List (Option ℕ))} → Tells tokens → All_tell given → place kind parts which tokens given ≡ Some placed → All_tell placed
+place-tells _ _ [] [] given _ all is = subst All_tell (grind only is) all
+place-tells _ _ [] (_ ∷ _) _ _ _ never = absurd (grind only never)
+place-tells kind parts (at ∷ rest) tokens given {placed} tells all is =
+    let part = get_or parts at nobody in
+    let rows = rows_for kind part in
+    let own = drop (old_for kind part) (take rows tokens) in
+    on (leb rows (length tokens)) is (place-tells kind parts rest (drop rows tokens) (set given at own) {placed = placed}
+      (drop-tells rows tokens tells)
+      (set-tells given at all (drop-tells (old_for kind part) (take rows tokens) (take-tells rows tokens tells))))
+  where
+    on : (test : Bool) {later : Option (List (List (Option ℕ)))} → cond test later none ≡ Some placed → (later ≡ Some placed → All_tell placed)
+        → All_tell placed
+    on true found next = next found
+    on false never _ = absurd (grind only never)
+
+none-yet : (count : ℕ) → All_tell (empties count)
+none-yet zero _ = none-tell
+none-yet (suc _) zero = none-tell
+none-yet (suc count) (suc at) = none-yet count at
+
+pub flight-impl-Flight-new-invariant_of-result : goal.flight-impl-Flight-new-invariant_of-result-goal
+flight-impl-Flight-new-invariant_of-result it =
+    let count = length it.args.parts in
+    let none_left : it.loop-left.left ≡ 0 = omega only it.loop-left-test.is in
+    let same : it.loop-left.given ≡ empties count =
+      sym (append-nil it.loop-left.given) ∙ ap (λ left. it.loop-left.given ++ empties left) (sym none_left) ∙ it.loop-left.invariant in
+    record {
+      inside = omega;
+      words = subst All_tell (sym same) (none-yet count);
+    }
+
+pub flight-impl-Flight-heard-invariant_of-result : goal.flight-impl-Flight-heard-invariant_of-result-goal
+flight-impl-Flight-heard-invariant_of-result it =
+    let forward = it.element-value.value in
+    record {
+      inside = omega only (it.if-at-len.is, it.len.ensures.value);
+      words = place-tells forward.kind it.as_slice.result.now forward.parts it.args.tokens.now it.args.self.given
+        {placed = it.in_ok-given.field-0} it.requires.words it.ranges.self-invariant.words
+        (sym (it.place-given.ensures.value) ∙ it.in_ok-given.is);
+    }

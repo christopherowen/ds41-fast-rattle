@@ -1,0 +1,27 @@
+-- An answer that fits has only tokens. Start at `fits-tells`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌<◌
+from Rattle.orders.specs use each_fits, token_fits, tokens_fit
+from Rattle.vocabulary.specs use Maybe_word, Tells, Words
+from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ◌≡◌, ◌∷◌
+from std.Bool use true
+from std.Path use refl
+
+pub fits-maybe : (one : Option ℕ) → token_fits one ≡ true → Maybe_word one
+fits-maybe None _ _ never = absurd (grind only never)
+fits-maybe (Some one) fits token is = grind only (fits, is)
+
+pub fits-tells : (tokens : List (Option ℕ)) → each_fits token_fits tokens ≡ true → Tells tokens
+fits-tells [] _ _ _ never = absurd (grind only never)
+fits-tells (one ∷ _) fits zero token is = fits-maybe one (grind only fits) token is
+fits-tells (_ ∷ rest) fits (suc at) token is = fits-tells rest (grind only fits) at token is
+
+-- The other way round, for an order.
+pub words-fit : (tokens : List ℕ) → Words tokens → tokens_fit tokens ≡ true
+words-fit [] _ = refl
+words-fit (one ∷ rest) words =
+    let first : one < 129280 = words 0 in
+    let later : tokens_fit rest ≡ true = words-fit rest (λ at. words (suc at)) in
+    grind only (first, later)

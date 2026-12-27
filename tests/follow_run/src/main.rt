@@ -13,6 +13,7 @@ use masks::vocabulary::Vocabulary;
 use schema::compile::compile;
 use json::{Entry, Json};
 use serve::{Engine, Want};
+use spelled::{all_tell, tells};
 use std::io;
 use std::vec::Vec;
 
@@ -378,13 +379,14 @@ fn batch(
     let mut given = Vec::new();
     given.push(winner(32));
     given.push(winner(first));
+    let given = all_tell(given)?;
     if pass.parts().len() != given.len() { return None; }
     let (engine, _) = pass.take(given.as_slice(), false);
 
     if engine.memory().count() != 2 { return None; }
     let mut parts = Vec::new();
     let plain = Want { rows: 1, drafts: Vec::new() };
-    let target = Want { rows: 1, drafts };
+    let target = Want { rows: 1, drafts: spelled::words(drafts)? };
     parts.push(engine.begin(0, &plain)?);
     parts.push(engine.begin(1, &target)?);
     let mut shapes = Vec::new();
@@ -412,7 +414,7 @@ fn batch(
     tokens.push(optional(checked(words, 3, 0)?.0));
     tokens.push(optional(checked(words, 3, 1)?.0));
     tokens.push(optional(checked(words, 3, 2)?.0));
-    let received = flight.heard(tokens.as_slice())?;
+    let received = flight.heard(tells(tokens)?.as_slice())?;
     if received.given.len() != pass.parts().len() { return None; }
     let (mut after, mut answers) = pass.take(received.given.as_slice(), true);
     let answer = answers.pop()?;

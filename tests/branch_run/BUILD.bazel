@@ -8,6 +8,7 @@ rattle_binary(
         "//chances",
         "//misses",
         "//routes",
+        "//tests/spelled",
         "@rattle//library/std",
     ],
 )

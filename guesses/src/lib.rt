@@ -13,12 +13,13 @@ ghost { from Rattle.drafts.specs use All_there, Each_few, Whole, count_of, draft
 ghost { from Rattle.alone.specs use Right as Alone_right };
 ghost { from Rattle.earns.specs use Right as Earned_right };
 ghost { from Rattle.limbs.specs use Choice_fits, Right_question };
-ghost { from Rattle.orders.specs use message_fits };
+ghost { from Rattle.orders.specs use in_vocabulary, message_fits };
 ghost { from Rattle.orders.types use Order as OrderOf };
 ghost { from Rattle.routes.specs use Right as Known };
+ghost { from Rattle.vocabulary.specs use All_words, Tells, Words };
 ghost {
     from Rattle.guesses.specs use
-        All_able, All_left, All_served, Asked_right, Each_inside, Each_short, Empty, Good, Inside, Learns, New_beside, Plans, Question_there, Ran,
+        All_able, All_left, All_served, Asked_right, Each_inside, Each_short, Empty, Good, Inside, Learns, Likely_words, New_beside, Plans, Question_there, Ran,
         Right, Served, Was_open, all_of, as_planned, base_of, by_chance, certain_of, chosen_of, counted_of,
         drafting_of, drawn, ends_same, first_source, fits, flat, follow_of, followed_of, guessed, heard_of,
         is_there_tree, known, last_of,
@@ -76,6 +77,7 @@ pub struct Writer<'a> {
     pub can: bool,
     /// The prompt and all tokens after it.
     pub text: &'a [u32],
+    ghost words: { Words text.now },
 }
 
 /// What there is of a slot beside its `Request`.
@@ -104,6 +106,7 @@ struct Plan {
     own: u32,
     /// Its eight numbers of `Cut`, or none if it writes alone.
     chances: Vec<u32>,
+    ghost words: { Words drafts },
 }
 
 /// What goes with the plan of a slot that writes alone, if its drafts are those of a tree.
@@ -125,6 +128,7 @@ struct Open {
     /// All that it said at first.
     drafts: Vec<u32>,
     question: Question,
+    ghost words: { Words drafts },
 }
 
 /// What the drafter was asked.
@@ -157,6 +161,7 @@ pub struct Pass<'a> {
     pub experts: &'a [Option<u32>],
     /// The time of rows that ran for it elsewhere, in microseconds.
     pub more: u32,
+    ghost words: { Words tokens.now },
 }
 
 #[derive(Drop)]
@@ -281,7 +286,7 @@ fn empty(id: u64) -> Beside
 /// several passes. Until then they say nothing.
 #[total]
 fn study(request: &mut Request, beside: &mut Beside, text: &[u32])
-    requires { Whole request.old × Good beside.old }
+    requires { Whole request.old × Good beside.old × Words text.now }
     ensures whole { Whole request.new }
     ensures right { Good beside.new }
     ensures is {
@@ -447,6 +452,7 @@ fn known(tokens: &[Option<u32>]) -> Vec<u32>
 /// The drafter's tokens with how likely it finds them, and the second and the third choice.
 #[total]
 fn guessed(drafts: &[u32], seen: &[u32], others: &[Likely]) -> Vec<Guess>
+    requires words { Words drafts.now × Likely_words others.now }
     ensures { result ≡ guessed drafts.now seen.now others.now }
 {
     let (mut all, mut seen, mut others) = (Vec::new(), seen, others);
@@ -550,7 +556,7 @@ fn likeliest(
     lonely: bool,
     free: bool,
 ) -> Option<Choice>
-    requires { Good beside.now }
+    requires { Good beside.now × Likely_words others.now }
     ensures is { result ≡ likeliest beside.now at drafts.now sure.now seen.now others.now lonely free }
 {
     let count = drafts.len();
@@ -614,7 +620,7 @@ fn by_chance(
     lonely: bool,
     free: bool,
 ) -> (Option<Choice>, Option<Question>)
-    requires { Good beside.now }
+    requires { Good beside.now × Words drafts.now × Likely_words others.now × Likely_words after.now }
     ensures is {
         result
           ≡ by_chance request.now beside.now temperature drafts.now sure.now seen.now others.now after.now lonely free
@@ -649,7 +655,7 @@ fn chosen_of(
     others: &[Likely],
     after: &[Likely],
 ) -> (Option<Choice>, Option<Question>)
-    requires { Good beside.now }
+    requires { Good beside.now × Words drafts.now × Likely_words others.now × Likely_words after.now }
     ensures is {
         result ≡ chosen_of request.now beside.now asked.now drafts.now sure.now seen.now others.now after.now
     }
@@ -692,8 +698,10 @@ fn raised(guesses: &[Guess]) -> Vec<Option<u32>>
 /// The drafts of a slot that its source has: `count` of them, or fewer if the drafter has a token missing.
 #[total]
 fn base_of(request: &Request, source: Source, count: u32, heard: &[Option<u32>]) -> Vec<u32>
+    requires words { Tells heard.now }
     ensures is { result ≡ base_of request.now source count heard.now }
     ensures few { length result ≤ count }
+    ensures words { Words result }
 {
     match source {
         Source::Nothing => Vec::new(),
@@ -708,6 +716,7 @@ fn base_of(request: &Request, source: Source, count: u32, heard: &[Option<u32>])
 fn tail_from(request: &Request, drafts: &[u32], limits: Limits, rows: u32) -> Vec<u32>
     requires { Whole request.now }
     ensures is { result ≡ tail_from request.now drafts.now limits rows }
+    ensures words { Words result }
 {
     if drafts.len() > DRAFTS as usize {
         return Vec::new();
@@ -763,7 +772,7 @@ impl Asked {
     ) -> Vec<Plan>
         requires {
             All_there requests.now self.now.who × (length self.now.sources ≡ length self.now.who)
-              × (length counts.now ≡ length self.now.who)
+              × (length counts.now ≡ length self.now.who) × Tells heard.now
         }
         ensures is { result ≡ planned self.now requests.now limits counts.now chances.now heard.now whole }
     {
@@ -999,6 +1008,7 @@ fn no_plan() -> Plan
 /// So many of these drafts are the plan now.
 #[total]
 fn change(plan: &mut Plan, drafts: &[u32], count: u32)
+    requires words { Words drafts.now }
     ensures { plan.new ≡ replanned drafts.now count plan.old }
 {
     plan.drafts = copied(part(drafts, 0, count as usize));
@@ -1142,7 +1152,9 @@ impl Guesses {
         others: &[Likely],
         after: &[Likely],
     ) -> Counted
-        requires { Right self.now × Asked_right asked.now }
+        requires {
+            Right self.now × Asked_right asked.now × Tells heard.now × Likely_words others.now × Likely_words after.now
+        }
         ensures is { result ≡ counted_of self.now asked.now heard.now sure.now seen.now others.now after.now }
         ensures count { length result.counts ≡ length asked.now.who }
         ensures opened { Was_open result.opened }
@@ -1193,7 +1205,9 @@ impl Guesses {
         others: &[Likely],
         after: &[Likely],
     ) -> Settled
-        requires { Right self.now × Asked_right asked.now }
+        requires {
+            Right self.now × Asked_right asked.now × Tells heard.now × Likely_words others.now × Likely_words after.now
+        }
         ensures is { result ≡ settled self.now asked.now heard.now sure.now seen.now others.now after.now }
         ensures opened { Was_open result.opened }
     {
@@ -1208,7 +1222,7 @@ impl Guesses {
     /// if there was no order. After a wrong answer no slot has drafts.
     #[total]
     pub fn heard(&mut self, answer: &Answer) -> bool
-        requires { Right self.old }
+        requires { Right self.old × (in_vocabulary answer.now ≡ true) }
         ensures right { Right self.new }
         ensures is { (self.new ≡ (heard_of self.old answer.now).0) × (result ≡ (heard_of self.old answer.now).1) }
     {
@@ -1256,7 +1270,7 @@ impl Guesses {
     /// if there was no question. If a token is missing, the plan stays as it is.
     #[total]
     pub fn followed(&mut self, answer: &Answer) -> bool
-        requires { Right self.old }
+        requires { Right self.old × (in_vocabulary answer.now ≡ true) }
         ensures right { Right self.new }
         ensures is { (self.new ≡ (followed_of self.old answer.now).0) × (result ≡ (followed_of self.old answer.now).1) }
     {
@@ -1294,6 +1308,7 @@ impl Guesses {
         ensures rows { all_of result ≤ lesser 192 self.now.limits.rows - length writers.now }
         ensures inside { Each_inside self.now.limits.places writers.now 0 result }
         ensures short { Each_short result }
+        ensures words { All_words result }
     {
         let mut rows = less(lesser(ROWS, self.limits.rows), at_most(writers.len(), ROWS));
         let (mut all, mut slot) = (Vec::new(), 0);
@@ -1316,6 +1331,7 @@ impl Guesses {
         ensures is { result ≡ of_one self.now writer.now slot rows }
         ensures few { length result ≤ lesser 8 rows }
         ensures inside { Inside self.now.limits.places writer.now result }
+        ensures words { Words result }
     {
         let place = slot as usize;
         let Some(at) = plan_of(self.plans.as_slice(), place) else {

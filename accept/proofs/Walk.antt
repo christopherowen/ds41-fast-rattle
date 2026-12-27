@@ -6,6 +6,8 @@ from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs use
     AllFollow, Follows, Kept, KeptOf, Model, Rest, Whole, ends, healthy, last, lacks, other, reason, run, unless, walked, why
 from Rattle.accept.specs.Along use has-all, listed, unless-goes, unless-some, walked-healthy, walked-some
+from Rattle.vocabulary.specs.Lemmas.Words use join-words, more-words, no-words
+from Rattle.vocabulary.specs use Tells, Words
 from Rattle.accept.types use Branch, Reason, Step, Stop
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, length, not, take, ℕ, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
@@ -98,6 +100,23 @@ inputs-join _ [] _ some = absurd (omega only some)
 inputs-join _ (one ∷ []) more _ = refl
 inputs-join before (one ∷ two ∷ first) more _ = ap (λ rest. before ∷ rest) (inputs-join one (two ∷ first) more (omega only))
 
+-- Nothing comes from a walk that the rows didn't give.
+none-or : (stops : Bool) {tokens : List ℕ} → Words tokens → Words (cond stops [] tokens)
+none-or true _ = no-words
+none-or false words = words
+
+walked-words : (end : Option ℕ) (left : ℕ) (drafts : List ℕ) (given : List (Option ℕ)) → Tells given
+    → Words (walked end left drafts given)
+walked-words _ zero _ _ _ = no-words
+walked-words _ (suc _) _ [] _ = no-words
+walked-words _ (suc _) _ (None ∷ _) _ = no-words
+walked-words _ (suc _) [] (Some token ∷ _) tells = more-words {token = token} {rest = []} (tells 0 token refl) no-words
+walked-words end (suc left) (draft ∷ drafts) (Some token ∷ given) tells =
+    let later = walked end left drafts given in
+    let stops = ends end token || not (eqb draft token) in
+    more-words {token = token} {rest = cond stops [] later} (tells 0 token refl)
+      (none-or stops (walked-words end left drafts given (λ at. tells (suc at))))
+
 -- ## The step
 
 mod _ {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {stop : Stop} {it : Step} (some_left : 0 < stop.left)
@@ -139,6 +158,19 @@ mod _ {drafts : List ℕ} {given : List (Option ℕ)} {branches : List Branch} {
               ∙ ap (λ text. run model history (length first) ++ text)
                   (is_more ∙ ap (λ text. run model (history ++ text) (length more)) is_first)
               ∙ sym (run-more model history (length first) (length more))))
+
+  -- What a pass gives is all that a slot takes.
+  pub step-words : Tells given → ((place : ℕ) (branch : Branch) → get_elem? branches place ≡ Some branch → Tells branch.given)
+      → Words it.tokens
+  step-words tells all = by_branch (other ended branches first) refl whole.1
+    where
+      by_branch : (chosen : Option Branch) → other ended branches first ≡ chosen → Rest stop first ended chosen it → Words it.tokens
+      by_branch None _ (is, _, _) = subst Words (sym is) (walked-words stop.end stop.left drafts given tells)
+      by_branch (Some branch) chosen (is, _, _) =
+          let (place, at, _, _) = listed (length first - 1) (last first) branches branch (unless-some ended _ branch chosen) in
+          let more = walked stop.end (stop.left - length first) branch.drafts branch.given in
+          subst Words (sym is) (join-words first more (walked-words stop.end stop.left drafts given tells)
+            (walked-words stop.end (stop.left - length first) branch.drafts branch.given (all place branch at)))
 
   pub step-kept : (before : ℕ) → Kept before drafts branches it
   step-kept before = by_branch (other ended branches first) refl whole.1

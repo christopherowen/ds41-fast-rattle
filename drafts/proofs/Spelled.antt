@@ -1,0 +1,11 @@
+-- A request's text has only tokens. Start at `add_all-add-requires`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drafts.crate.needs {𝓁} as goal
+from Rattle.vocabulary.specs.Lemmas.Words use read-word
+
+pub add_all-add-requires : goal.add_all-add-requires-goal
+add_all-add-requires it =
+    (it.loop-index.invariant.0,
+      read-word it.args.tokens.now it.loop-index.index it.element-tokens.is it.requires.1)

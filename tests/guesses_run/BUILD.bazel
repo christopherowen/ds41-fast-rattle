@@ -7,6 +7,7 @@ rattle_binary(
         "//guesses",
         "//limbs",
         "//orders",
+        "//tests/spelled",
         "@rattle//library/std",
     ],
 )

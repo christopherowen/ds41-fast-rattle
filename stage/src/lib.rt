@@ -15,13 +15,13 @@
 
 ghost {
     from Rattle.stage.specs use
-        ahead, all_below, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork,
-        fork_takes, fresh, give, goes_on, goes_with, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in,
-        is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_begin,
-        may_choose, may_draft, may_follow, may_fork, may_run, may_split, once, pages_for, part_known, part_one,
-        part_goes, parts_go, point_of, prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run,
-        same_part, same_tables, same_words, split_one, start, stops_well, tokens_fit, unmap_one, used, without,
-        without_rows
+        ahead, all_below, all_mapped, all_spelled, asked_well, branches_run, copies_there, cover, cut, cut_known,
+        each, forget, fork, fork_takes, fresh, give, goes_on, goes_with, half_takes, has_memory, has_point, heads_of,
+        in_fork, is_branch, is_half, is_in, is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of,
+        longest, many, map_one, may_begin, may_choose, may_draft, may_follow, may_fork, may_run, may_split, once,
+        pages_for, part_goes, part_known, part_one, part_takes, parts_go, point_of, prompt_of, prompts_go_on, put,
+        reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run, same_part, same_tables, same_words,
+        split_one, start, stops_well, tokens_fit, unmap_one, used, without, without_rows
 };
 ghost { from Rattle.stage.types use Stage };
 ghost { from Rattle.orders.types use Order };
@@ -232,10 +232,10 @@ impl Stage {
     }
 
     /// The same for a pass that has the right form and no branches, if each mask is for one of its rows, its slots have all rows
-    /// they need, the pages of its copies have memory, and each part goes on where its slot is and has all its pages.
-    /// Then only the tokens are looked at.
+    /// they need, the pages of its copies have memory, and each part goes on where its slot is, with all its pages and with
+    /// tokens that the model has. Then nothing is looked at.
     #[total]
-    pub fn run_held(self, asked: &[Asked], work: &Work) -> Option<Stage>
+    pub fn run_held(self, asked: &[Asked], work: &Work) -> Stage
         requires goes { parts_go self (eqb work.now.kind 2) (eqb work.now.from 0) work.now.parts ≡ true }
         requires well { asked_well self asked.now work.now ≡ true }
         requires alone { self.forked ≡ none }
@@ -243,17 +243,20 @@ impl Stage {
         requires copies { copies_there self work.now.copies ≡ true }
         requires enough { prompts_go_on self (eqb work.now.kind 2) asked.now work.now.parts ≡ true }
         requires half { half_takes self.half asked.now work.now ≡ true }
-        ensures { result ≡ run asked.now work.now self }
+        requires tokens { all_spelled work.now.parts ≡ true }
+        ensures { run asked.now work.now self ≡ Some result }
     {
-        self.run_on(asked, work, true)
+        self.run_on(asked, work, true).unwrap()
     }
 
-    /// `goes` says that each part is known to go on where its slot is, with all its pages.
+    /// `goes` says that each part is known to go on where its slot is, with all its pages and only tokens.
     #[total]
     fn run_on(self, asked: &[Asked], work: &Work, goes: bool) -> Option<Stage>
         requires goes { goes ≡ true → parts_go self (eqb work.now.kind 2) (eqb work.now.from 0) work.now.parts ≡ true }
+        requires tokens { goes ≡ true → all_spelled work.now.parts ≡ true }
         requires may { may_run self asked.now work.now ≡ true }
-        ensures { result ≡ run asked.now work.now self }
+        ensures is { result ≡ run asked.now work.now self }
+        ensures held { goes ≡ true → (next : Stage) × (result ≡ Some next) }
     {
         let parts = work.parts.as_slice();
         let mut this = self;
@@ -760,11 +763,12 @@ impl Stage {
 
     #[total]
     fn part_one(self, kind: u32, from: u32, to: u32, prompt: u32, whole: u32, part: &Rows, goes: bool) -> Option<Stage>
-        requires { goes ≡ true → part_goes self (eqb kind 2) (eqb from 0) part.now ≡ true }
-        ensures { result ≡ part_one kind from to prompt whole part.now self }
+        requires { goes ≡ true → part_takes self (eqb kind 2) (eqb from 0) part.now ≡ true }
+        ensures is { result ≡ part_one kind from to prompt whole part.now self }
+        ensures held { goes ≡ true → (next : Stage) × (result ≡ Some next) }
     {
-        if !(goes || self.part_goes(kind == DECODE, from == 0, part))
-            || !(tokens_fit(part.tokens.as_slice()) && tokens_fit(part.drafts.as_slice()))
+        if !(goes || self.part_goes(kind == DECODE, from == 0, part) && tokens_fit(part.tokens.as_slice())
+            && tokens_fit(part.drafts.as_slice()))
         {
             return None;
         }

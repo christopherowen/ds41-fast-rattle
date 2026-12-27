@@ -12,6 +12,7 @@ use branch::{Drafted, Plan};
 use chances::read;
 use misses::{Guess, Miss};
 use routes::Routes;
+use spelled::{maybe, word};
 use std::io;
 use std::vec::Vec;
 
@@ -37,6 +38,7 @@ fn main() -> u8 {
             let (token, one) = (next(&input, &mut at), chance(next(&input, &mut at)));
             let (second, two) = (there(next(&input, &mut at)), chance(next(&input, &mut at)));
             let (third, three) = (there(next(&input, &mut at)), chance(next(&input, &mut at)));
+            let (token, second, third) = (word(token).unwrap(), maybe(second).unwrap(), maybe(third).unwrap());
             guesses.push(Guess { token, second, third, one, two, three });
             left -= 1;
         }

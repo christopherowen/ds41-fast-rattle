@@ -11,6 +11,7 @@
 ghost { from Rattle.weave.specs use Goes_on_or_ends, begun_part, chunk, is_begun, wants_with };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.accept.specs.Along use given_on };
+ghost { from Rattle.vocabulary.specs use All_tell, Tells, Words };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost {
@@ -161,6 +162,7 @@ impl Loop {
     pub fn submit(&mut self, id: u64, prompt: Vec<u32>, most: u32, stop: Option<u32>, choices: &[Start]) -> Option<Admitted>
         requires some { (0 < length prompt) × (0 < most) }
         requires fits { length prompt + most < 2 ^ 32 }
+        requires words { Words prompt }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (length prompt + most) self.old.engine }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -186,6 +188,7 @@ impl Loop {
         requires some { (0 < prompt) × (prompt ≤ length text) }
         requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
         requires single { length text ≤ prompt + 1 }
+        requires words { Words text }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old.engine }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -353,6 +356,7 @@ impl Step {
     #[total]
     pub fn take(self, given: &[Vec<Option<u32>>], keep: bool) -> (Loop, Vec<Answer>)
         requires all { length given.now ≡ length self.pass.parts }
+        requires words { All_tell given.now }
         ensures passed { Passed keep self.pass.parts given.now result.1 self.pass.engine result.0.engine }
         ensures nearer {
             0 < length self.pass.parts
@@ -403,6 +407,7 @@ impl Step {
     ) -> (Loop, Answer, Option<Won>)
         requires fit { Forked self.pass.engine self.pass.parts forks.now }
         requires all { length forked.now ≡ length forks.now }
+        requires words { Tells given.now × All_tell forked.now }
         ensures took {
             (part : _) → self.pass.parts ≡ [ part ]
             → let won = chosen (job_of part.slot self.pass.engine) part (text_of part.slot self.pass.engine) given.now

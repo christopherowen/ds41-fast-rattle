@@ -11,6 +11,7 @@
 
 #![targets("x86_64-linux")]
 
+ghost { from Rattle.vocabulary.specs use All_words };
 ghost { from Rattle.turn.specs use Turned, chunk_of, hold_of, is_reading, makes, queue_of, stays, turns_for, unblocks, up_to, want_for };
 ghost { from Rattle.serve.specs use Reaches_end, held_by, job_of, nothing_wanted, part_of, parts_of };
 ghost { from native.List use get_or, length };
@@ -93,6 +94,7 @@ impl Waits {
 pub fn wishes(
     engine: &Engine, waits: &mut Waits, order: &Order, shape: &Shape, drafts: &[Vec<u32>], firsts: &[u32],
 ) -> Vec<Want>
+    requires words { All_words drafts.now }
     ensures turned { Turned engine.now order.now shape.now drafts.now firsts.now result waits.old waits.new }
     ensures tokens {
         (slot : _) (job : _) → job_of slot engine.now ≡ Some job → job.prompt ≤ held_by slot engine.now
@@ -123,6 +125,7 @@ pub fn wishes(
 /// What a pass runs that is only for the requests whose prompt is read: all of these, and nothing of a prompt.
 #[total]
 pub fn others(engine: &Engine, drafts: &[Vec<u32>]) -> Vec<Want>
+    requires words { All_words drafts.now }
     ensures each {
         (length result ≡ engine.now.memory.count) × ((slot : _) → slot < engine.now.memory.count
             → get_or result slot nothing_wanted ≡ want_for [] 0 (get_or drafts.now slot []) true (held_by slot engine.now) (job_of slot engine.now))
@@ -279,6 +282,7 @@ fn up_to(first: u32, chunk: u32) -> u32
 #[total]
 fn want(engine: &Engine, slices: &[Slice], first: u32, drafts: &[Vec<u32>], stays: bool, slot: u32) -> Want
     requires { slot < engine.now.memory.count }
+    requires words { All_words drafts.now }
     ensures { result ≡ want_for slices.now first (get_or drafts.now slot []) stays (held_by slot engine.now) (job_of slot engine.now) }
 {
     let Some(job) = engine.job(slot) else {

@@ -1,5 +1,6 @@
 //! The passes of a turn, one after another, and what the mover has said to them.
 
+ghost { from Rattle.vocabulary.specs use All_tell, Tells };
 ghost { from Rattle.forwards.specs use all_fine, all_parts, place, those };
 ghost { from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last, empties };
 ghost { from native.List use get_elem?, length };
@@ -18,6 +19,7 @@ pub struct Flight {
     /// For each part the tokens that the mover gave to it.
     pub given: Vec<Vec<Option<u32>>>,
     ghost inside: { at ≤ length forwards },
+    ghost words: { All_tell given },
 }
 
 impl Flight {
@@ -53,6 +55,7 @@ impl Flight {
     /// tokens than it needs, or fewer.
     #[total]
     pub fn heard(self, tokens: &[Option<u32>]) -> Option<Flight>
+        requires words { Tells tokens.now }
         ensures none {
             result ≡ None → (forward : _) → get_elem? self.forwards self.at ≡ Some forward
             → place forward.kind self.parts forward.parts tokens.now self.given ≡ None

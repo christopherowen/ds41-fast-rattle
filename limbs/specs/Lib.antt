@@ -1,7 +1,8 @@
 -- What a slot that writes alone checks. The numbers are those of `tree` and `branch`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.branch.specs use Fits, Right as Right_drafts, ask, best, followed, most_of, nothing, or_eight, other, read_drafts
+from Rattle.branch.specs use
+    Fits, Right as Right_drafts, ask, best, followed, most_of, nothing, or_eight, other, read_drafts
 from Rattle.branch.types use Branch, Drafted, Plan
 from Rattle.limbs.types use Choice, Question, Side, Terms
 from Rattle.misses.types use Guess
@@ -42,6 +43,10 @@ choice_of guesses tokens plan =
     }
 
 -- ## If the tokens are the likeliest ones
+
+-- Each draft has four numbers here, and the first is another token or 4294967295.
+abbrev pub Others_words : (other : List ℕ) → Type 0
+Others_words other = (at : ℕ) → ¬ (get_or other (4 * at) 0 ≡ 4294967295) → get_or other (4 * at) 0 < 129280
 
 abbrev pub plain_side : (other : List ℕ) → Option ℕ → Option Side
 plain_side other None = None

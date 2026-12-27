@@ -16,6 +16,7 @@ ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.serve.specs use Passed, job_of, on_branch, text_of };
 ghost { from Rattle.serve.specs.Forks use Forked, branches_of, chosen };
 ghost { from Rattle.weave.specs use begun_part, part_from };
+ghost { from Rattle.vocabulary.specs use All_tell, Tells };
 ghost { from std.Bool use true };
 ghost { from Rattle.serve.types use Answer };
 
@@ -94,11 +95,13 @@ pub fn ask_alike(asked: &mut Vec<Asked>, forks: &[Fork])
 /// What the model gave for the slot's own rows, and for those of each branch. Nothing if there are more or fewer.
 #[total]
 pub fn apart(tokens: &[Option<u32>], forks: &[Fork]) -> Option<(Vec<Option<u32>>, Vec<Vec<Option<u32>>>)>
+    requires words { Tells tokens.now }
     ensures { (own : _) (forked : _) → result ≡ Some (own, forked) → length forked ≡ length forks.now }
     ensures theirs {
         (own : _) (forked : _) → result ≡ Some (own, forked)
         → (rest : _) × (tokens.now ≡ own ++ rest) × Rows_of rest forks.now forked
     }
+    ensures words { (own : _) (forked : _) → result ≡ Some (own, forked) → Tells own × All_tell forked }
 {
     let theirs = all_rows(forks) as usize;
     if tokens.len() < theirs {
@@ -138,6 +141,7 @@ pub fn take(
     requires all { length given.now ≡ length run.step.pass.parts }
     requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
     requires each { length forked.now ≡ length forks.now }
+    requires words { All_tell given.now × All_tell forked.now }
     ensures size { result.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count }
     ensures paced { result.0.pacer.config ≡ run.pacer.config }
     ensures knows { (settings : _) (others : _) → Follows settings others run.step.pass.engine → Follows settings others result.0.inner.engine }

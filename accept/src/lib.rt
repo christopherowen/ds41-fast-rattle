@@ -10,6 +10,7 @@
 
 #![targets("x86_64-linux")]
 
+ghost { from Rattle.vocabulary.specs use Tells, Words };
 ghost { from native.List use get_elem?, take };
 ghost { from std.Bool use false };
 
@@ -67,6 +68,10 @@ pub fn accept(drafts: &[u32], given: &[Option<u32>], branches: &[Branch], stop: 
           → result.tokens ≡ specs.run model history (length result.tokens)
     }
     ensures rows { (last : _) → specs.Kept last drafts.now branches.now result }
+    ensures words {
+        Tells given.now → ((place : _) (branch : _) → get_elem? branches.now place ≡ Some branch → Tells branch.given)
+        → Words result.tokens
+    }
 {
     let mut tokens = Vec::new();
     let mut lacks = walk(drafts, given, stop, &mut tokens);

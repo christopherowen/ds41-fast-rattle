@@ -7,6 +7,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+ghost { from Rattle.vocabulary.specs use Maybe_word };
 ghost {
     from Rattle.misses.specs use
         Each_within, Same_tokens, Within, chosen_at, inside, is_token, lesser, raised, raised_all, together
@@ -41,6 +42,7 @@ pub struct Guess {
     pub one: u32,
     pub two: u32,
     pub three: u32,
+    ghost words: { (token < 129280) × Maybe_word second × Maybe_word third },
 }
 
 /// `WrongPathReuseState`: the tokens that the model chose after a wrong draft.

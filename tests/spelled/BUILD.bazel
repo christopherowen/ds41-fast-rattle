@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Looks at the tokens that a program reads, for those that are compared with the original. The engine doesn't have it.
+rattle_library(
+    name = "spelled",
+    visibility = ["//tests:__subpackages__"],
+    deps = [
+        "//vocabulary",
+        "@rattle//library/std",
+    ],
+)

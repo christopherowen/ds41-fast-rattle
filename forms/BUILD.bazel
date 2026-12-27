@@ -6,6 +6,7 @@ rattle_library(
         "//accept",
         "//grammar",
         "//masks",
+        "//vocabulary",
         "@rattle//library/std",
     ],
 )

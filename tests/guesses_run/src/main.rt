@@ -16,7 +16,8 @@ ghost { from Rattle.guesses.specs use Right };
 use drafts::Limits;
 use guesses::{Guesses, Pass, Writer};
 use limbs::Side;
-use orders::{Answer, Likely, Order, Sample};
+use orders::{in_vocabulary, Answer, Likely, Order, Sample};
+use spelled::{known, words};
 use std::io;
 use std::vec::Vec;
 
@@ -55,7 +56,7 @@ fn main() -> u8 {
                 others: likely(&input, &mut at),
                 after: likely(&input, &mut at),
             };
-            put(&mut output, if order.is_some() { guesses.heard(&answer) as u32 } else { 1 });
+            put(&mut output, if order.is_some() { (in_vocabulary(&answer) && guesses.heard(&answer)) as u32 } else { 1 });
             follow(&input, &mut at, &mut guesses, &mut output);
         } else if command == 4 {
             let writers = writers(&input, &mut at, &texts);
@@ -75,7 +76,7 @@ fn main() -> u8 {
             let (checked, more) = (next(&input, &mut at), next(&input, &mut at));
             let (beside, won) = (next(&input, &mut at), next(&input, &mut at) == 1);
             let (chosen, tokens, experts) =
-                (options(&input, &mut at), list(&input, &mut at), options(&input, &mut at));
+                (options(&input, &mut at), words(list(&input, &mut at)).unwrap(), options(&input, &mut at));
             let (chosen, tokens, experts) = (chosen.as_slice(), tokens.as_slice(), experts.as_slice());
             guesses.ran(slot, id, Pass { checked, chosen, tokens, beside, won, experts, more });
         }
@@ -98,7 +99,7 @@ fn follow(input: &Vec<u8>, at: &mut usize, guesses: &mut Guesses, output: &mut V
     if next(input, at) == 1 {
         let (tokens, sure, seen) = (options(input, at), Vec::new(), list(input, at));
         let answer = Answer::Drafts { tokens, sure, seen, others: Vec::new(), after: Vec::new() };
-        put(output, guesses.followed(&answer) as u32);
+        put(output, (in_vocabulary(&answer) && guesses.followed(&answer)) as u32);
     }
 }
 
@@ -135,7 +136,7 @@ fn writers<'a>(input: &Vec<u8>, at: &mut usize, texts: &'a Vec<Vec<u32>>) -> Vec
         let (slot, id) = (next(input, at), next(input, at) as u64);
         let sample = Sample { seed: 1, temperature: next(input, at), top_p: next(input, at), top_k: next(input, at) };
         let (may, can) = (next(input, at), next(input, at) == 1);
-        all.push(Writer { slot, id, sample, left: may, can, text: texts[slot as usize % 64].as_slice() });
+        all.push(Writer { slot, id, sample, left: may, can, text: known(texts[slot as usize % 64].as_slice()).unwrap() });
         left -= 1;
     }
     all

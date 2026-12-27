@@ -5,6 +5,7 @@ rattle_binary(
     name = "misses_run",
     deps = [
         "//misses",
+        "//tests/spelled",
         "@rattle//library/std",
     ],
 )

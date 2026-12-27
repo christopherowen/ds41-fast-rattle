@@ -40,15 +40,15 @@ first_of-returns generics it = elim it.if-count-len.branch [
       ap (λ s. s.now) way.value-is ∙ sym (take-all it.args.count it.args.all.now few)
 ]
 
-pub token_at-returns-then-len-at : goal.token_at-returns-then-len-at-goal
-token_at-returns-then-len-at it =
+pub token_at-returns-then-len-at-clause-is : goal.token_at-returns-then-len-at-clause-is-goal
+token_at-returns-then-len-at-clause-is it =
     let guesses = it.args.guesses.now in
     let past : length guesses ≤ it.args.at = omega only (it.if-len-at.is, it.len.ensures.value) in
     sym (ap (λ (g : Guess). token_of g it.args.third) (guess-past guesses it.args.at past)
       ∙ no-token it.args.third)
 
-pub token_at-returns : goal.token_at-returns-goal
-token_at-returns it =
+pub token_at-returns-clause-is : goal.token_at-returns-clause-is-goal
+token_at-returns-clause-is it =
     let guess : get_or it.args.guesses.now it.args.at nothing ≡ it.element-guesses.value =
         guess-found it.args.guesses.now it.args.at it.element-guesses.is in
     elim it.if-third.branch [
@@ -247,7 +247,7 @@ drawn-returns-clause-asks it question is =
           ∙ ap (λ (g : List Guess). read_drafts it.args.last g kept routes) it.as_slice.ensures.value in
     let second : (get_or guesses before nothing).second ≡ Some token =
         ap (λ (g : List Guess). (get_or g before nothing).second) (sym it.as_slice-3.ensures.value)
-          ∙ sym it.token_at-token.ensures.value ∙ it.in-Some-token_at.is in
+          ∙ sym it.token_at-token.ensures.is ∙ it.in-Some-token_at.is in
     let same : Same_drafts guesses drafted =
         subst (λ (d : Drafted). Same_drafts guesses d) (sym drafted-is) (same-drafts it.args.last guesses kept routes) in
     let few : length drafted.first ≤ kept =

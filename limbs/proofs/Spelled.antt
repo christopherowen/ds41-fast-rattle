@@ -1,0 +1,37 @@
+-- A branch has only tokens. Start at `side_of-invariant_of-result`.
+
+from RattleGenerated.Prelude use Option, ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.limbs.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+from Rattle.limbs.crate.proofs.Sides use number-found
+from Rattle.tree.specs use Real
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use no-words, take-words
+from native.List use get_or
+from std.Path use subst, sym, ◌≡◌
+
+pub side_of-invariant_of-result : goal.side_of-invariant_of-result-goal
+side_of-invariant_of-result it =
+    record {
+      words = (it.token_at-token.ensures.word it.in-Some.field-0 it.in-Some.is,
+        subst Words (sym it.copied.ensures.value)
+          (subst Words (sym it.first_of.ensures.value)
+            (take-words it.args.branch.after it.args.tokens.now it.requires.words)));
+    }
+
+pub plain-invariant_of-side : goal.plain-invariant_of-side-goal
+plain-invariant_of-side it =
+    let before = it.in-Some.field-0 in
+    let other = it.args.other.now in
+    let found : get_or other (4 * before) 0 ≡ it.element-other.value =
+      number-found other (4 * before) it.element-other.is in
+    let real = subst (λ (b : Option ℕ). Real it.args.token.now other b) it.in-Some.is it.greedy-plan.ensures.real in
+    record {
+      words = (subst (λ one. one < 129280) found (it.requires.words before (λ is. absurd (grind only (real.0, is)))),
+        subst Words (sym it.new.ensures.value) no-words);
+    }
+
+pub drawn-choice_of-then-wanted-len-requires-clause-words : goal.drawn-choice_of-then-wanted-len-requires-clause-words-goal
+drawn-choice_of-then-wanted-len-requires-clause-words it =
+    subst Words (sym it.first_of.ensures.value) (take-words it.in-Some.field-0.1 it.args.tokens.now it.requires.7)

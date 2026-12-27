@@ -1,0 +1,34 @@
+-- What comes of tokens that the model has are such tokens. Start at `told-words`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc
+from Rattle.accept.types use Reason
+from Rattle.forms.specs use NextOf, goes, then, told
+from Rattle.masks.specs use advanced
+from Rattle.masks.types use session-Session as Session
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words
+from RattleGenerated.Prelude use None, Option, Some, ℕ
+from std.List use List, [], ◌∷◌
+
+goes-words : (words : List (List ℕ)) (end : ℕ) (session : Session) (tokens : List ℕ) → Words tokens
+    → Words (goes words end session tokens).0
+goes-words _ _ _ [] _ = no-words
+goes-words words end session (token ∷ rest) all =
+    after (advanced words end session token) (λ next. goes-words words end next rest (λ at. all (suc at)))
+  where
+    after : (next : NextOf) → ((session : Session) → Words (goes words end session rest).0)
+        → Words (elim next as (λ _. List ℕ × NextOf) [
+            | NextOf.Continue next ↦ then token (goes words end next rest)
+            | NextOf.Complete ↦ ([ token ], NextOf.Complete)
+            | NextOf.DeadEnd ↦ ([], NextOf.DeadEnd)
+          ]).0
+    after (NextOf.Continue next) later = more-words {token = token} {rest = (goes words end next rest).0} (all 0) (later next)
+    after NextOf.Complete _ = more-words {token = token} {rest = []} (all 0) no-words
+    after NextOf.DeadEnd _ = no-words
+
+pub told-words : (words : List (List ℕ)) (end : ℕ) (session : Option Session) (tokens : List ℕ) (reason : Option Reason) → Words tokens
+    → Words (told words end session tokens reason).tokens
+told-words _ _ None _ _ all = all
+told-words words end (Some session) tokens _ all = goes-words words end session tokens all

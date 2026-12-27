@@ -6,7 +6,9 @@ ghost {
         missing_from, missing_in, nobody, only_others, own_in, settles, undoes, waits
 };
 ghost { from Rattle.crew.types use reply-Did as Did, root-News as News, root-Phase as Phase, root-Sent as Sent };
+ghost { from Rattle.orders.specs use in_vocabulary };
 ghost { from native.List use length };
+ghost { from std.Bool use true };
 
 use crate::follower::{copy, has_room};
 use crate::reply::{Did, Reply};
@@ -22,6 +24,7 @@ struct Round {
     own: Option<Answer>,
     /// This is the `Unmap` after a `Map` that some rank had no memory for.
     back: bool,
+    ghost words: { (answer : _) → own ≡ Some answer → in_vocabulary answer ≡ true },
 }
 
 #[derive(Drop)]
@@ -119,10 +122,12 @@ impl Root {
     /// What its own mover answered.
     #[total]
     pub fn own_answer(&mut self, answer: Answer) -> News
-        ensures {
+        requires { in_vocabulary answer ≡ true }
+        ensures is {
             let outcome = own_in self.old self.old.phase answer in
             (result ≡ outcome.0) × (self.new ≡ outcome.1)
         }
+        ensures words { (answer : _) → result ≡ News.Done answer → in_vocabulary answer ≡ true }
     {
         let phase = mem::replace(&mut self.phase, Phase::Ended);
         let Phase::Waiting(round) = phase else {
@@ -138,10 +143,11 @@ impl Root {
     /// What another rank replied.
     #[total]
     pub fn heard(&mut self, rank: u32, reply: Reply) -> News
-        ensures {
+        ensures is {
             let outcome = hears_in self.old self.old.phase rank reply in
             (result ≡ outcome.0) × (self.new ≡ outcome.1)
         }
+        ensures words { (answer : _) → result ≡ News.Done answer → in_vocabulary answer ≡ true }
     {
         let phase = mem::replace(&mut self.phase, Phase::Ended);
         let Phase::Waiting(round) = phase else {
@@ -244,10 +250,12 @@ impl Root {
     /// Goes on with this order once nothing is missing.
     #[total]
     fn settle(&mut self, order: Order, own: Option<Answer>, back: bool) -> News
-        ensures {
+        requires { (answer : _) → own ≡ Some answer → in_vocabulary answer ≡ true }
+        ensures is {
             let outcome = settles self.old order own back in
             (result ≡ outcome.0) × (self.new ≡ outcome.1)
         }
+        ensures words { (answer : _) → result ≡ News.Done answer → in_vocabulary answer ≡ true }
     {
         let Some(answer) = own else {
             self.phase = Phase::Waiting(Round { order, own: None, back });

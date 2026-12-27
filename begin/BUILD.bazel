@@ -12,6 +12,7 @@ rattle_library(
         "//serve",
         "//stage",
         "//turn",
+        "//vocabulary",
         "@rattle//library/std",
     ],
 )

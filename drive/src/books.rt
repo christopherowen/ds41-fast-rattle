@@ -43,6 +43,7 @@ ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word };
 ghost { from Rattle.weave.specs use begun_part };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
@@ -838,6 +839,7 @@ impl Books {
     /// numbers that aren't any, the request ends.
     #[total]
     pub fn first(&mut self, token: Option<u32>)
+        requires word { Maybe_word token }
         ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
@@ -1032,6 +1034,7 @@ impl Books {
         requires lined { Has_lines self.now.lines engine.now }
         ensures few { all_of result ≤ 192 - writing engine.now engine.now.memory.count }
         ensures short { Each_short result }
+        ensures words { All_words result }
     {
         let all = self.guesses.ready(writers(engine, self.lines.as_slice(), stage, shown).as_slice());
         let (mut fitting, mut slot) = (Vec::new(), 0);
@@ -1159,7 +1162,7 @@ impl Books {
         let stage = if forks.len() == 0 {
             // Every page of a slot has memory, so `stage` need not look.
             let _ = engine.memory().backing();
-            stage.run_held(asked.as_slice(), &work)?
+            stage.run_held(asked.as_slice(), &work)
         } else {
             // No slot has the pages of a branch, so here they are looked at one by one.
             ask_alike(&mut asked, forks);
@@ -1290,6 +1293,7 @@ impl Books {
     pub fn land(
         &mut self, run: Running, flight: Flight, forks: &[Fork], forked: &[Vec<Option<u32>>], experts: &[Option<u32>], us: u64,
     ) -> Option<Stepper>
+        requires words { All_tell forked.now }
         ensures slabs { (it : _) → result ≡ Some it → Same_slabs self.old self.new (mapped_in run.step.pass.engine) (mapped_in it.inner.engine) }
         requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
         requires all { length forked.now ≡ length forks.now }

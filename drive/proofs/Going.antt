@@ -1,4 +1,4 @@
--- Each part of a pass goes on where its slot is, so `stage` looks at nothing but its tokens. Start at `fly-pass-requires-clause-goes`.
+-- Each part of a pass goes on where its slot is, so `stage` needn't look at that. Start at `fly-pass-requires-clause-goes`.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Going {𝓁} ⦃this_target : ThisTarget⦄ where

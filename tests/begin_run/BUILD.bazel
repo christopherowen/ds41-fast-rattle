@@ -19,6 +19,7 @@ rattle_binary(
         "//shown",
         "//stage",
         "//tests/known",
+        "//tests/spelled",
         "//turn",
         "@rattle//library/std",
     ],

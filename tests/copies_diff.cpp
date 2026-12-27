@@ -36,7 +36,7 @@ void more(Words& text, size_t count, uint32_t kinds) {
             size_t from = below(4) ? text.size() - 1 - below(std::min<size_t>(text.size(), 400)) : below(text.size());
             for (size_t left = 1 + below(90); left && text.size() < start + count; --left) text.push_back(text[from++]);
         } else {
-            text.push_back(below(50) ? uint32_t(below(kinds)) : uint32_t(rng()));
+            text.push_back(below(50) ? uint32_t(below(kinds)) : uint32_t(below(129280)));  // The model has no others.
         }
     }
 }

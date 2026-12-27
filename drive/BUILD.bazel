@@ -27,6 +27,7 @@ rattle_library(
         "//stage",
         "//step",
         "//turn",
+        "//vocabulary",
         "//weave",
         "@rattle//library/std",
     ],

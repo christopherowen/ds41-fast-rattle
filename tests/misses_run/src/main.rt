@@ -8,6 +8,7 @@
 #![targets("x86_64-linux")]
 
 use misses::{Guess, Miss};
+use spelled::{maybe, word};
 use std::io;
 use std::vec::Vec;
 
@@ -50,9 +51,9 @@ fn guesses(input: &Vec<u8>, at: &mut usize) -> Vec<Guess> {
         let (token, second, third) = (next(input, at), next(input, at), next(input, at));
         let (one, two, three) = (next(input, at), next(input, at), next(input, at));
         found.push(Guess {
-            token,
-            second: if second == NONE { None } else { Some(second) },
-            third: if third == NONE { None } else { Some(third) },
+            token: word(token).unwrap(),
+            second: maybe(if second == NONE { None } else { Some(second) }).unwrap(),
+            third: maybe(if third == NONE { None } else { Some(third) }).unwrap(),
             one,
             two,
             three,

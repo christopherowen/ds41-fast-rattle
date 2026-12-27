@@ -15,6 +15,7 @@ ghost {
 ghost { from Rattle.step.types use Choice, Kind, Next };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.accept.specs.Along use given_on };
+ghost { from Rattle.vocabulary.specs use All_tell, All_words, Tells, Words };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.cut.specs use Legal, at_first, has_tail, with_piece, with_stop };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
@@ -181,6 +182,7 @@ impl Stepper {
     pub fn submit(&mut self, id: u64, prompt: Vec<u32>, most: u32, stop: Option<u32>, choices: &[Start]) -> Option<Admitted>
         requires some { (0 < length prompt) × (0 < most) }
         requires fits { length prompt + most < 2 ^ 32 }
+        requires words { Words prompt }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (length prompt + most) self.old.inner.engine }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -212,6 +214,7 @@ impl Stepper {
         requires some { (0 < prompt) × (prompt ≤ length text) }
         requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
         requires single { length text ≤ prompt + 1 }
+        requires words { Words text }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old.inner.engine }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -362,6 +365,7 @@ impl Stepper {
     /// for `turn::wishes`.
     #[total]
     pub fn next(self, order: &Order, shape: &Shape, drafts: &[Vec<u32>], firsts: &[u32], times: &Times) -> Next
+        requires words { All_words drafts.now }
         ensures does {
             (wants : _) × (after : _) × Turned self.inner.engine order.now shape.now drafts.now firsts.now wants self.waits after
                 × Does self (asked self wants order.now times.now) wants after drafts.now times.now
@@ -454,6 +458,7 @@ impl Stepper {
     /// Only the requests that make tokens run, and the turn of the prompts isn't taken.
     #[total]
     fn let_others(self, drafts: &[Vec<u32>]) -> Running
+        requires words { All_words drafts.now }
         ensures does { Lets_others self drafts.now result }
         ensures some {
             0 < makers_of self.inner.engine self.inner.begun self.inner.engine.memory.count → 0 < length result.step.pass.parts
@@ -589,6 +594,7 @@ impl Running {
     #[total]
     pub fn take(self, given: &[Vec<Option<u32>>], keep: bool, us: u32) -> (Stepper, Vec<Answer>)
         requires all { length given.now ≡ length self.step.pass.parts }
+        requires words { All_tell given.now }
         ensures passed { Passed keep self.step.pass.parts given.now result.1 self.step.pass.engine result.0.inner.engine }
         ensures nearer {
             0 < length self.step.pass.parts → left result.0.inner result.0.layer < left_before self.step.pass.engine
@@ -641,6 +647,7 @@ impl Running {
     ) -> (Stepper, Answer, Option<Won>)
         requires fit { Forked self.step.pass.engine self.step.pass.parts forks.now }
         requires all { length forked.now ≡ length forks.now }
+        requires words { Tells given.now × All_tell forked.now }
         ensures took {
             (part : _) → self.step.pass.parts ≡ [ part ]
             → let won = chosen (job_of part.slot self.step.pass.engine) part (text_of part.slot self.step.pass.engine) given.now

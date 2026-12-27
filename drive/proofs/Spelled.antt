@@ -1,0 +1,157 @@
+-- What waits, what a pass gives and what the clients get are tokens that the model has. Start at
+-- `books-impl-Books-admit-submit_text-got-requires-clause-words`.
+
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Formed use only-one
+from Rattle.lead.specs use all_rows, are_there, nobody, picked, work_of
+from Rattle.serve.types use Engine, Part
+from Rattle.share.types use Work
+from Rattle.stage.specs use all_spelled, tokens_fit
+from RattleChecker.Goals.EachItem {𝓁} use EachItem
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.drive.specs.Pictures use prompt_fits
+from Rattle.drive.types use pictures-Picture as Picture
+from Rattle.forms.specs.Lemmas.Words use told-words
+from Rattle.orders.specs use in_vocabulary
+from Rattle.orders.specs.Lemmas.Words use fits-tells
+from Rattle.orders.types use Answer
+from Rattle.vocabulary.specs use Maybe_word, Tells, Words
+from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words, push-word
+from native.List use get_or
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
+
+-- ## The mover's answer
+
+answer-tells : {answer : Answer} (tokens : List (Option ℕ)) → answer ≡ Answer.Tokens tokens → in_vocabulary answer ≡ true
+    → Tells tokens
+answer-tells tokens is fits = fits-tells tokens (ap in_vocabulary (sym is) ∙ fits)
+
+pub impl-Drive-heard-heard-flight-requires-clause-words : goal.impl-Drive-heard-heard-flight-requires-clause-words-goal
+impl-Drive-heard-heard-flight-requires-clause-words it =
+    subst Tells (sym it.as_slice-in-Turn.ensures.value)
+      (answer-tells it.in-Tokens-2.tokens it.in-Tokens-2.is it.requires.answer)
+
+pub impl-Drive-heard-apart-own-requires-clause-words : goal.impl-Drive-heard-apart-own-requires-clause-words-goal
+impl-Drive-heard-apart-own-requires-clause-words it =
+    subst Tells (sym it.as_slice-in-Tries.ensures.value)
+      (answer-tells it.in-Tokens-2.tokens it.in-Tokens-2.is it.requires.answer)
+
+pub branching-take-take_branched-stepper-requires-clause-words : goal.branching-take-take_branched-stepper-requires-clause-words-goal
+branching-take-take_branched-stepper-requires-clause-words it =
+    (subst Tells (grind only (it.element-given.is, it.as_slice.ensures.value)) (it.requires.words.0 0), it.requires.words.1)
+
+-- ## A request that waits
+
+prompt-words : (at : ℕ) (pictures : List Picture) (prompt : List ℕ) → prompt_fits at pictures prompt ≡ true → Words prompt
+prompt-words _ _ [] _ = no-words
+prompt-words at pictures (token ∷ rest) fits =
+    let word : token < 129280 = grind only fits in
+    let others : prompt_fits (at + 1) pictures rest ≡ true = grind only fits in
+    more-words {token = token} {rest = rest} word (prompt-words (at + 1) pictures rest others)
+
+pub books-impl-Books-enter-invariant_of : goal.books-impl-Books-enter-invariant_of-goal
+books-impl-Books-enter-invariant_of it =
+    let can = it.could_run.ensures.runs it.if-not-could_run.is in
+    record {
+      some = (can.0, can.1);
+      fits = it.could_run.ensures.fits it.if-not-could_run.is;
+      short = can.4;
+      more = λ _ never. absurd (grind only never);
+      words = (prompt-words 0 it.args.request.pictures it.args.request.prompt can.5, λ _ never. absurd (grind only never));
+    }
+
+one-more : (one : Option ℕ) {prompt text : List ℕ} → Maybe_word one → Words prompt
+    → ((token : ℕ) → one ≡ Some token → text ≡ prompt ++ (token ∷ [])) → (one ≡ None → text ≡ prompt) → Words text
+one-more None _ words _ same = subst Words (sym (same refl)) words
+one-more (Some token) {prompt} word words longer _ =
+    subst Words (sym (longer token refl)) (push-word prompt {token = token} words (word token refl))
+
+pub books-impl-Books-admit-submit_text-got-requires-clause-words
+    : goal.books-impl-Books-admit-submit_text-got-requires-clause-words-goal
+books-impl-Books-admit-submit_text-got-requires-clause-words it =
+    let one = it.remove-one-2.result in
+    let (prompt, first) = it.remove-one-2.range-invariant.words in
+    one-more one.first first prompt
+      (λ token is. elim it.after-match-first-2.branch [
+        | inl way ↦
+            let same : way.in-Some-first.field-0 ≡ token = grind only (way.in-Some-first.is, is) in
+            way.text-is ∙ way.push-in-Some-3.ensures.value ∙ ap (λ token. one.request.prompt ++ (token ∷ [])) same
+        | inr way ↦ absurd (grind only (way.in-None-first.is, is))
+      ])
+      (λ none. elim it.after-match-first-2.branch [
+        | inl way ↦ absurd (grind only (way.in-Some-first.is, none))
+        | inr way ↦ way.text-is
+      ])
+
+-- ## What a request gets
+
+one-tells : (one : Option ℕ) → Maybe_word one → Tells [ one ]
+one-tells _ word zero token is = word token is
+one-tells _ _ (suc _) _ never = absurd (grind only never)
+
+pub books-impl-Books-first-invariant_of : goal.books-impl-Books-first-invariant_of-goal
+books-impl-Books-first-invariant_of it =
+    let given : it.as_slice.result.now ≡ [ it.args.token ] =
+        it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ it.args.token ]) it.new-given.ensures.value in
+    let step = it.accept-step.ensures.words (subst Tells (sym given) (one-tells it.args.token it.requires.word))
+        (λ place branch never. absurd (grind only never)) in
+    record { words = subst Words (ap (λ told. told.tokens) (sym it.heard-tokens.ensures.unnamed-2)) (told-words _ _ _ it.accept-step.result.tokens it.accept-step.result.reason step); }
+
+pub books-impl-Books-tell-invariant_of : goal.books-impl-Books-tell-invariant_of-goal
+books-impl-Books-tell-invariant_of it =
+    let answer = it.element-answers.value in
+    let copy : it.borrow-extend_from_copies.new ≡ answer.tokens =
+        it.extend_from_copies.ensures.value ∙ ap (◌++ it.as_slice.result.now) it.new-tokens.ensures.value ∙ it.as_slice.ensures.value in
+    record {
+      words = subst Words (ap (λ told. told.tokens) (sym it.heard-tokens.ensures.unnamed-2))
+          (told-words _ _ _ it.borrow-extend_from_copies.new answer.reason (subst Words (sym copy) it.ranges-answer.answer-invariant.words));
+    }
+
+-- ## What a pass has
+
+abbrev Spelled_part : Part → Type 0
+Spelled_part part = Words part.tokens × Words part.drafts
+
+nobody-spelled : Spelled_part nobody
+nobody-spelled = (no-words, no-words)
+
+part-spelled : {Holds : Part → Type 0} → ((part : Part) → Holds part → Spelled_part part) → (parts : List Part)
+    → EachItem Part Holds parts → (at : ℕ) → Spelled_part (get_or parts at nobody)
+part-spelled _ [] _ _ = nobody-spelled
+part-spelled so (part ∷ _) each zero = so part (each 0 part refl)
+part-spelled {Holds} so (_ ∷ rest) each (suc at) =
+    part-spelled {Holds = Holds} so rest (λ index item is. each (suc index) item is) at
+
+all-fit : (tokens : List ℕ) → Words tokens → tokens_fit tokens ≡ true
+all-fit [] _ = refl
+all-fit (one ∷ rest) words =
+    let first : one < 129280 = words 0 in
+    let later = all-fit rest (λ at. words (suc at)) in
+    grind only (first, later)
+
+rows-spelled : (engine : Engine) (parts : List Part) (which : List ℕ) → ((at : ℕ) → Spelled_part (get_or parts at nobody))
+    → all_spelled (all_rows engine (picked parts which)) ≡ true
+rows-spelled _ _ [] _ = refl
+rows-spelled engine parts (at ∷ rest) all =
+    let (tokens, drafts) = all at in
+    let one : tokens_fit (get_or parts at nobody).tokens ≡ true = all-fit (get_or parts at nobody).tokens tokens in
+    let two : tokens_fit (get_or parts at nobody).drafts ≡ true = all-fit (get_or parts at nobody).drafts drafts in
+    let others = rows-spelled engine parts rest all in
+    grind only (one, two, others)
+
+pub books-impl-Books-pass-run_held-stage-requires-clause-tokens : goal.books-impl-Books-pass-run_held-stage-requires-clause-tokens-goal
+books-impl-Books-pass-run_held-stage-requires-clause-tokens it =
+    let engine = it.args.engine.now in
+    let span = it.args.span.now in
+    let parts = it.args.parts.now in
+    let which = it.args.which.now in
+    let sent : Work = work_of it.args.self.others.copies engine span (picked parts which) in
+    let same : sent ≡ it.unwrap-work.result =
+      only-one {𝓁} (are_there engine.memory.count parts which) it.work.ensures.is it.unwrap-work.ensures.value in
+    subst (λ (work : Work). all_spelled work.parts ≡ true) same
+      (rows-spelled engine parts which (part-spelled (λ _ held. held.words) parts it.ranges.parts-items-invariant))

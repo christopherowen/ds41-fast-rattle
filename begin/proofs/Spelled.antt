@@ -1,0 +1,27 @@
+-- A widened row has only tokens of its text, and its drafts. Start at `impl-Pasts-widened-invariant_of-result`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.begin.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌-◌
+from Rattle.vocabulary.specs.Lemmas.Words use join-words, no-words, slice-words
+from Rattle.vocabulary.specs use Words
+from std.List use ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub impl-Pasts-widened-invariant_of-result : goal.impl-Pasts-widened-invariant_of-result-goal
+impl-Pasts-widened-invariant_of-result it =
+    let part = it.args.part.now in
+    let before : Words it.if-again-ne0.all = elim it.if-again-ne0.branch [
+        | inl way ↦ subst Words (sym way.all-is) (slice-words it.past-again.result.again (part.from - it.past-again.result.again) way.text.result.now
+            way.tokens-all.ensures.value (subst Words (sym way.text.ensures.value) (it.ranges.engine-invariant.words part.slot)))
+        | inr way ↦ subst Words (sym (way.all-is ∙ it.new-all.ensures.value)) no-words
+      ] in
+    record {
+      words = (subst Words (sym it.extend_from_copies.ensures.value)
+          (join-words it.if-again-ne0.all it.as_slice.result.now before
+            (subst Words (sym it.as_slice.ensures.value) it.ranges.part-invariant.words.0)),
+        subst Words (sym (it.extend_from_copies-2.ensures.value ∙ ap (◌++ it.as_slice-2.result.now) it.new-drafts.ensures.value))
+          (subst Words (sym it.as_slice-2.ensures.value) it.ranges.part-invariant.words.1));
+    }

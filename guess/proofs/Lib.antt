@@ -7,4 +7,5 @@ mod Tables
 mod Rounds
 mod Numbers
 pub mod Goals
+pub mod Spelled
 pub ruleset default_tactic = (auto, append-nil, append_assoc)

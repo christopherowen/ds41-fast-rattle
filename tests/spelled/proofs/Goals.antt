@@ -1,0 +1,100 @@
+-- Each list is made anew, one token after another.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.spelled.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ◌<◌
+from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word, Tells, Words
+from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words, none-tell, push-tells, push-word, push-words
+from RattleGenerated.Prelude use Option, ℕ
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- One more goes over from the front of the rest to the end of those that were looked at.
+goes-over : {A : Type 0} (all : List A) {one : A} {rest left new tokens : List A} → all ++ left ≡ tokens → left ≡ one ∷ rest
+    → new ≡ all ++ (one ∷ []) → new ++ rest ≡ tokens
+goes-over all {one} {rest} so is new-is =
+    ap (◌++ rest) new-is ∙ append_assoc all (one ∷ []) rest ∙ ap (all ++◌) (sym is) ∙ so
+
+none-left : {A : Type 0} (all : List A) {left tokens : List A} → all ++ left ≡ tokens → left ≡ [] → all ≡ tokens
+none-left all so is = sym (append-nil all) ∙ ap (all ++◌) (sym is) ∙ so
+
+-- One more that a row gave, or none.
+push-one : (given : List (Option ℕ)) {one : Option ℕ} → Tells given → Maybe_word one → Tells (given ++ (one ∷ []))
+push-one [] _ word zero = word
+push-one [] _ _ (suc at) = none-tell at
+push-one (_ ∷ _) tells _ zero = tells zero
+push-one (_ ∷ rest) tells word (suc at) = push-one rest (λ at. tells (suc at)) word at
+
+pub words-loop-token-preserved : goal.words-loop-token-preserved-goal
+words-loop-token-preserved it =
+    let (so, known) = it.loop-token.invariant in
+    let old = it.loop-token.all in
+    let one = it.in_ok-token.field-0 in
+    let (same, good) = it.word-token.ensures.value one it.in_ok-token.is in
+    let next : it.borrow-push.new ≡ old ++ (one ∷ []) = it.push.ensures.value in
+    (goes-over old {one = one} so (grind only (it.next.ensures, it.in-Some.is, same)) next, subst Words (sym next) (push-word old known good))
+
+pub words-returns : goal.words-returns-goal
+words-returns it all is =
+    let same : it.loop-token.all ≡ all = grind only is in
+    subst (λ all. (all ≡ it.args.tokens) × Words all) same
+      (none-left it.loop-token.all it.loop-token.invariant.0 (grind only (it.next.ensures, it.in-None.is)), it.loop-token.invariant.1)
+
+pub known-loop-token-preserved : goal.known-loop-token-preserved-goal
+known-loop-token-preserved it rest =
+    let left : it.loop-token.token-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures, it.in-Some.is) in
+    let (same, good) = it.word.ensures.value it.in_ok-word.field-0 it.in_ok-word.is in
+    it.loop-token.invariant (subst Words (sym left)
+      (more-words {token = it.in-Some.field-0.now} {rest = it.borrow-next.new} (subst (λ one. one < 129280) same good) rest))
+
+pub known-returns : goal.known-returns-goal
+known-returns it all is =
+    let none : it.loop-token.token-iterator ≡ [] = grind only (it.next.ensures, it.in-None.is) in
+    let same : it.args.tokens.now ≡ all.now = grind only is in
+    (sym same, subst Words same (it.loop-token.invariant (subst Words (sym none) no-words)))
+
+pub tells-loop-token-preserved : goal.tells-loop-token-preserved-goal
+tells-loop-token-preserved it =
+    let (so, known) = it.loop-token.invariant in
+    let old = it.loop-token.all in
+    let one = it.in_ok-token.field-0 in
+    let (same, good) = it.maybe-token.ensures.value one it.in_ok-token.is in
+    let next : it.borrow-push.new ≡ old ++ (one ∷ []) = it.push.ensures.value in
+    (goes-over old {one = one} so (grind only (it.next.ensures, it.in-Some.is, same)) next, subst Tells (sym next) (push-one old known good))
+
+pub tells-returns : goal.tells-returns-goal
+tells-returns it all is =
+    let same : it.loop-token.all ≡ all = grind only is in
+    subst (λ all. (all ≡ it.args.given) × Tells all) same
+      (none-left it.loop-token.all it.loop-token.invariant.0 (grind only (it.next.ensures, it.in-None.is)), it.loop-token.invariant.1)
+
+pub all_words-loop-text-preserved : goal.all_words-loop-text-preserved-goal
+all_words-loop-text-preserved it =
+    let (so, known) = it.loop-text.invariant in
+    let old = it.loop-text.all in
+    let one = it.in_ok-text.field-0 in
+    let (same, good) = it.words-text.ensures.value one it.in_ok-text.is in
+    let next : it.borrow-push.new ≡ old ++ (one ∷ []) = it.push.ensures.value in
+    (goes-over old {one = one} so (grind only (it.next.ensures, it.in-Some.is, same)) next, subst All_words (sym next) (push-words old one known good))
+
+pub all_words-returns : goal.all_words-returns-goal
+all_words-returns it all is =
+    let same : it.loop-text.all ≡ all = grind only is in
+    subst (λ all. (all ≡ it.args.texts) × All_words all) same
+      (none-left it.loop-text.all it.loop-text.invariant.0 (grind only (it.next.ensures, it.in-None.is)), it.loop-text.invariant.1)
+
+pub all_tell-loop-one-preserved : goal.all_tell-loop-one-preserved-goal
+all_tell-loop-one-preserved it =
+    let (so, known) = it.loop-one.invariant in
+    let old = it.loop-one.all in
+    let one = it.in_ok-one.field-0 in
+    let (same, good) = it.tells-one.ensures.value one it.in_ok-one.is in
+    let next : it.borrow-push.new ≡ old ++ (one ∷ []) = it.push.ensures.value in
+    (goes-over old {one = one} so (grind only (it.next.ensures, it.in-Some.is, same)) next, subst All_tell (sym next) (push-tells old one known good))
+
+pub all_tell-returns : goal.all_tell-returns-goal
+all_tell-returns it all is =
+    let same : it.loop-one.all ≡ all = grind only is in
+    subst (λ all. (all ≡ it.args.given) × All_tell all) same
+      (none-left it.loop-one.all it.loop-one.invariant.0 (grind only (it.next.ensures, it.in-None.is)), it.loop-one.invariant.1)

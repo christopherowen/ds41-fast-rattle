@@ -4,7 +4,7 @@ from Rattle.orders.specs use No_memory
 from Rattle.orders.specs.Lemmas.Memory use none-in-both
 from RattleGenerated.Prelude use ThisTarget
 mod Branching {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Backed use still-follows
 from Rattle.drive.crate.proofs.Known use passed, passed-one
@@ -12,6 +12,8 @@ from Rattle.drive.types use books-Books as Books
 from Rattle.drive.specs.Branches use Rows_of, join_of
 from Rattle.orders.types use Order
 from Rattle.serve.types use Fork, Won
+from Rattle.vocabulary.specs use All_tell, Tells
+from Rattle.vocabulary.specs.Lemmas.Words use drop-tells, none-tell, push-tells, take-tells
 from RattleGenerated.Prelude use None, Some
 from native.List use drop, get_elem?, length, length-append, length-take_of_le, take, take-append-drop
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
@@ -37,6 +39,13 @@ branching-take-returns-clause-knows it settings others knows =
     still-follows {settings = settings} {others = others} {before = before} {after = after} (passed it.take-stepper.ensures.passed) it.take-stepper.ensures.backing knows
 
 -- The answer is split where the rows of a branch end.
+pub branching-apart-loop-fork-init : goal.branching-apart-loop-fork-init-goal
+branching-apart-loop-fork-init it =
+    (grind, grind,
+      subst Tells (sym it.split_at-own.ensures.rest)
+        (drop-tells (it.len-2.result - it.theirs.result) it.args.tokens.now it.requires.words),
+      subst All_tell (sym it.new.ensures.value) (λ _. none-tell))
+
 pub branching-apart-loop-fork-preserved : goal.branching-apart-loop-fork-preserved-goal
 branching-apart-loop-fork-preserved it =
     let now = it.loop-fork in
@@ -54,7 +63,10 @@ branching-apart-loop-fork-preserved it =
         let before = now.invariant.1 (mine ∷ later)
           (subst (λ forks. Rows_of now.rest.now forks (mine ∷ later)) (sym is)
             (mine, it.split_at-one.result.1.now, later, whole, count ∙ it.rows_of-count.ensures.value, refl, rows)) in
-        subst (Rows_of it.split_at-own.result.1.now it.args.forks.now) (grind only (pushed, append_assoc now.forked [ mine ] later)) before )
+        subst (Rows_of it.split_at-own.result.1.now it.args.forks.now) (grind only (pushed, append_assoc now.forked [ mine ] later)) before,
+      subst Tells (sym it.split_at-one.ensures.rest) (drop-tells it.rows_of-count.result now.rest.now now.invariant.2),
+      subst All_tell (sym pushed) (push-tells now.forked mine now.invariant.3
+        (subst Tells (sym it.split_at-one.ensures.front) (take-tells it.rows_of-count.result now.rest.now now.invariant.2))) )
 
 pub branching-apart-returns-clause-theirs : goal.branching-apart-returns-clause-theirs-goal
 branching-apart-returns-clause-theirs it own forked is =
@@ -67,6 +79,13 @@ branching-apart-returns-clause-theirs it own forked is =
       grind only (same.1, it.split_at-own.ensures.front, it.split_at-own.ensures.rest,
         take-append-drop (it.len-2.result - it.theirs.result) it.args.tokens.now),
       subst (Rows_of it.split_at-own.result.1.now it.args.forks.now) (grind only (same.0, append-nil now.forked)) all )
+
+pub branching-apart-returns-clause-words : goal.branching-apart-returns-clause-words-goal
+branching-apart-returns-clause-words it own forked is =
+    let same : (it.loop-fork.forked ≡ forked) × (it.split_at-own.result.0.now ≡ own) = grind only (is, it.copied-2.ensures.value) in
+    ( subst Tells (sym it.split_at-own.ensures.front ∙ same.1)
+        (take-tells (it.len-2.result - it.theirs.result) it.args.tokens.now it.requires.words),
+      subst All_tell same.0 it.loop-fork.invariant.3 )
 
 long : {A : Type 0} (all : List A) → all ≢ [] → 0 < length all
 long [] none = absurd (none refl)

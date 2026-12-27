@@ -1,0 +1,25 @@
+-- Numbers that the model has a token for: 129,280 of them. Start at `Words`.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ◌<◌
+from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ◌≡◌
+from native.List use get_or
+
+abbrev pub Words : List ℕ → Type 0
+Words tokens = (at : ℕ) → get_or tokens at 0 < 129280
+
+-- One token, or none.
+abbrev pub Maybe_word : Option ℕ → Type 0
+Maybe_word one = (token : ℕ) → one ≡ Some token → token < 129280
+
+-- What the rows of a pass gave. A row whose numbers aren't any gave nothing.
+abbrev pub Tells : List (Option ℕ) → Type 0
+Tells given = (at token : ℕ) → get_or given at None ≡ Some token → token < 129280
+
+-- The same of several lists.
+abbrev pub All_words : List (List ℕ) → Type 0
+All_words texts = (slot : ℕ) → Words (get_or texts slot [])
+
+abbrev pub All_tell : List (List (Option ℕ)) → Type 0
+All_tell given = (at : ℕ) → Tells (get_or given at [])

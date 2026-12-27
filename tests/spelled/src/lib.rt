@@ -1,0 +1,82 @@
+//! Tokens that a program has read. The engine proves that all its tokens are some that the model has. The programs that use
+//! this read theirs from a file, so they are looked at here. There is nothing if any is no token.
+
+#![targets("x86_64-linux")]
+#![never_panics]
+
+ghost { from Rattle.vocabulary.specs use All_tell, All_words, Maybe_word, Tells, Words };
+
+use std::vec::Vec;
+
+/// How many tokens the model has.
+const VOCABULARY: u32 = 129_280;
+
+pub fn word(token: u32) -> Option<u32>
+    ensures { (one : _) → result ≡ Some one → (one ≡ token) × (one < 129280) }
+{
+    if token < VOCABULARY { Some(token) } else { None }
+}
+
+pub fn maybe(token: Option<u32>) -> Option<Option<u32>>
+    ensures { (one : _) → result ≡ Some one → (one ≡ token) × Maybe_word one }
+{
+    let Some(token) = token else {
+        return Some(None);
+    };
+    let token = word(token)?;
+    Some(Some(token))
+}
+
+pub fn words(tokens: Vec<u32>) -> Option<Vec<u32>>
+    ensures { (all : _) → result ≡ Some all → (all ≡ tokens) × Words all }
+{
+    let mut all = Vec::new();
+    for &token in tokens.as_slice() {
+        let token = word(token)?;
+        all.push(token);
+    }
+    Some(all)
+}
+
+/// The same without a copy.
+pub fn known(tokens: &[u32]) -> Option<&[u32]>
+    ensures { (all : _) → result ≡ Some all → (all.now ≡ tokens.now) × Words all.now }
+{
+    for &token in tokens {
+        word(token)?;
+    }
+    Some(tokens)
+}
+
+pub fn tells(given: Vec<Option<u32>>) -> Option<Vec<Option<u32>>>
+    ensures { (all : _) → result ≡ Some all → (all ≡ given) × Tells all }
+{
+    let mut all = Vec::new();
+    for &token in given.as_slice() {
+        let token = maybe(token)?;
+        all.push(token);
+    }
+    Some(all)
+}
+
+pub fn all_words(texts: Vec<Vec<u32>>) -> Option<Vec<Vec<u32>>>
+    ensures { (all : _) → result ≡ Some all → (all ≡ texts) × All_words all }
+{
+    let mut all = Vec::new();
+    for text in texts {
+        let text = words(text)?;
+        all.push(text);
+    }
+    Some(all)
+}
+
+pub fn all_tell(given: Vec<Vec<Option<u32>>>) -> Option<Vec<Vec<Option<u32>>>>
+    ensures { (all : _) → result ≡ Some all → (all ≡ given) × All_tell all }
+{
+    let mut all = Vec::new();
+    for one in given {
+        let one = tells(one)?;
+        all.push(one);
+    }
+    Some(all)
+}

@@ -297,9 +297,8 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
 For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
 branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
 rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes` for a chunk that has stopped, `part_takes`
-for all others). For the passes without branches all of this is proved, except that the tokens of a part are numbers the model has.
-So for these passes nobody looks at anything but the tokens (`Stage::run_held`, `drive/proofs/Formed.antt`,
-`drive/proofs/Going.antt`):
+for all others). For the passes without branches all of this is proved, so nobody looks at any of it while the
+engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.antt`, `drive/proofs/Spelled.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -329,11 +328,14 @@ So for these passes nobody looks at anything but the tokens (`Stage::run_held`, 
   (`ghost short` in `drive/src/request.rt`, `drive/proofs/Places.antt`).
 - **Each part has all its pages, and each page has memory.** A request gets the pages for all its tokens when it begins. The pool
   gives out only pages with memory, and takes none back from a slab that has some in use (`drive/proofs/Pages.antt`).
+- **Each token is one of the 129,280 that the model has** (`Words` in `vocabulary/specs`). A token comes in at two places, and
+  both look at it: `enter` lets no prompt in with another number, and `orders` takes no such answer from the mover. From there on
+  each type that holds tokens says it of its own: a text, a request that waits, a guess, a draft, a branch, a part of a pass.
 
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because of a token, of a
-  picture, or of a pass with branches. The other is that the mover's answer doesn't fit its order. In both cases the engine ends.
+- That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because of a
+  picture or of a pass with branches. The other is that the mover's answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 
 | Choice | From | Orders before the first pass |

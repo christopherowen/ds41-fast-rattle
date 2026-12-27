@@ -476,9 +476,15 @@ abbrev pub parts_go : Stage → (decodes begins : Bool) → List Rows → Bool
 parts_go _ _ _ [] = true
 parts_go stage decodes begins (part ∷ rest) = part_goes stage decodes begins part && parts_go stage decodes begins rest
 
+abbrev pub is_spelled : Rows → Bool
+is_spelled part = tokens_fit part.tokens && tokens_fit part.drafts
+
+abbrev pub all_spelled : List Rows → Bool
+all_spelled [] = true
+all_spelled (part ∷ rest) = is_spelled part && all_spelled rest
+
 abbrev pub part_takes : Stage → (decodes begins : Bool) → Rows → Bool
-part_takes stage decodes begins part =
-    part_goes stage decodes begins part && (tokens_fit part.tokens && tokens_fit part.drafts)
+part_takes stage decodes begins part = part_goes stage decodes begins part && is_spelled part
 
 -- What is known of the slot after all layers. `whole` is the prompt's length if rows were left out, or 0.
 abbrev pub part_known : (kind whole : ℕ) → (branch : Bool) → Rows → Known → Known

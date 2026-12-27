@@ -31,7 +31,9 @@ from Rattle.accept.types use Reason
 from Rattle.begin.specs.Faults use origin_at
 from Rattle.begin.types use Way, faults-Origin as Origin
 from Rattle.drive.specs.Sizes use Takes_all
-from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, pictures-Picture as Picture, request-Line as Line, request-Request as Request
+from Rattle.drive.types use
+    Doing, books-Books as Books, books-Settings as Settings, counts-Origin as Begins, pictures-Picture as Picture,
+    request-Line as Line, request-Request as Request
 from Rattle.drive.specs.Pictures use are_pictures, prompt_fits
 from Rattle.images.specs use fits, rows_in
 from Rattle.images.types use spans-Span as Span
@@ -51,6 +53,7 @@ from Rattle.share.specs use after as tables_after, work_words
 from Rattle.share.types use Work
 from Rattle.stage.specs use is_whole, known_of
 from Rattle.stage.types use Stage
+from Rattle.vocabulary.specs use All_tell
 from RattleGenerated.Prelude use None, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -76,6 +79,7 @@ Tried (Doing.Turn _ _ _) = ⊤
 Tried (Doing.Tries run _ forks) = Forked run.step.pass.engine run.step.pass.parts forks
 Tried (Doing.Asks run _ forks forked _) =
     (forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks) × (length forked ≡ length forks)
+      × All_tell forked
 
 -- How many slots it has.
 abbrev pub slots_of : Doing → ℕ

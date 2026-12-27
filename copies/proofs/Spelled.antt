@@ -1,0 +1,19 @@
+-- A text has only tokens. Start at `impl-Text-add-invariant_of-self-2`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.copies.crate.needs {𝓁} as goal
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use push-word, read-word
+from std.Path use subst, sym
+
+pub impl-Text-new-add-requires : goal.impl-Text-new-add-requires-goal
+impl-Text-new-add-requires it =
+    (it.loop-at.invariant.0, read-word it.args.prompt.now it.loop-at.at it.element-prompt.is it.requires.words)
+
+pub impl-Text-add-invariant_of-self-2 : goal.impl-Text-add-invariant_of-self-2-goal
+impl-Text-add-invariant_of-self-2 it =
+    record {
+      words = subst Words (sym it.push.ensures.value)
+          (push-word it.args.self.old.tokens it.ranges.self-invariant.words it.requires.1);
+    }

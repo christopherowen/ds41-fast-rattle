@@ -6,6 +6,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+ghost { from Rattle.vocabulary.specs use Words };
 ghost { from native.List use drop, get_elem?, length, replicate };
 ghost {
     from Rattle.copies.specs use
@@ -48,6 +49,7 @@ pub struct Text {
     before: Vec<u32>,
     /// For each bucket the last place whose group is in it. Empty until there is a group.
     last: Vec<u32>,
+    ghost words: { Words tokens },
 }
 
 /// `hash4`: the bucket of four tokens.
@@ -90,6 +92,7 @@ impl Text {
     /// A text with the last tokens of the prompt, as many as a copy may come from.
     #[total]
     pub fn new(prompt: &[u32]) -> Text
+        requires words { Words prompt.now }
         ensures right { Right result }
         ensures is { result.tokens ≡ drop (length prompt.now - 65536) prompt.now }
     {
@@ -104,7 +107,8 @@ impl Text {
 
     #[total]
     pub fn tokens(&self) -> &[u32]
-        ensures { result.now ≡ self.now.tokens }
+        ensures is { result.now ≡ self.now.tokens }
+        ensures words { Words result.now }
     {
         self.tokens.as_slice()
     }
@@ -112,7 +116,7 @@ impl Text {
     /// `append`: the text goes on with this token. Nothing happens if there is no room for it.
     #[total]
     pub fn add(&mut self, token: u32)
-        requires { Right self.old }
+        requires { Right self.old × token < 129280 }
         ensures right { Right self.new }
         ensures is { self.new.tokens ≡ add self.old.tokens token }
     {

@@ -307,15 +307,15 @@ rows,
 =>
             if table.len() > TABLE {
 ----
-        if !(goes || self.part_goes(kind == DECODE, from == 0, part))
-            || !(tokens_fit
+ && tokens_fit(part.tokens.as_slice())
+            && tokens_fit(part.drafts.as_slice()))
 =>
-        if !goes && !self.part_goes(kind == DECODE, from == 0, part)
-            || !goes && !(tokens_fit
+
+            && tokens_fit(part.drafts.as_slice()))
 ----
-        if !(goes || self.part_goes(kind == DECODE, from == 0, part))
+self.part_goes(kind == DECODE, from == 0, part)
 =>
-        if !(goes || self.part_goes(kind == DECODE, true, part))
+self.part_goes(kind == DECODE, true, part)
 ----
         self.run_on(asked, work, false)
 =>

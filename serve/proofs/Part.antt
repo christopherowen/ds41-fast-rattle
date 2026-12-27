@@ -5,6 +5,8 @@ mod Part {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.accept.specs use lacks, other, reason, walked, why
 from Rattle.accept.specs.Along use as-one, drafts_on, given_on, which-one
+from Rattle.vocabulary.specs.Lemmas.Words use set-words, join-words
+from Rattle.vocabulary.specs use All_words
 from Rattle.accept.types use Branch, End, Fault, Length, Reason, Stop
 from Rattle.admit.specs.Memory use Advanced, Allowed, Finished, active_of, is_parked, tokens_in
 from Rattle.admit.types use memory-Active as Active, memory-Memory as Memory
@@ -144,6 +146,7 @@ impl-Engine-take_part-invariant_of-self it =
       sane = sane-went it.args.part.now.slot (it.args.part.now.from + it.len.result) it.in-Some.field-0 sane facts.is_job done
         refl (λ _ _. refl) (omega only (few, facts.known)) omega facts.runs.more
         (λ long. facts.runs.single (omega only (long, good.from, good.some, it.len.ensures.value)));
+      words = it.ranges.self-invariant.words;
     }
 
 pub impl-Engine-take_part-returns-then-rows-known-clause-took : goal.impl-Engine-take_part-returns-then-rows-known-clause-took-goal
@@ -368,6 +371,9 @@ impl-Engine-take_part-invariant_of-self-2 it =
     let size : length (get_or it.borrow-deref_mut.new slot []) ≡ length (text_of slot old) + length tokens =
       ap length step.text ∙ length-append (text_of slot old) tokens in
     record {
+      words = subst All_words (sym step.is_texts) (set-words old.texts slot it.ranges.self-invariant.words
+        (join-words (text_of slot old) tokens (it.ranges.self-invariant.words slot)
+          (it.accept-step.ensures.words it.requires.words it.requires.branches)));
       sane = elim it.after-match-reason-2.branch [
         | inl way ↦
             let ended = way.finish.ensures.value in

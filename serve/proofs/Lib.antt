@@ -17,6 +17,7 @@ pub mod Restart
 pub mod Sizes
 pub mod Slabs
 pub mod Plan
+pub mod Spelled
 pub mod State
 pub mod Steps
 pub mod Submit

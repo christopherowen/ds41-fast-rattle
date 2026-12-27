@@ -6,6 +6,7 @@ rattle_library(
         "//accept",
         "//admit",
         "//pool",
+        "//vocabulary",
         "@rattle//library/std",
     ],
 )

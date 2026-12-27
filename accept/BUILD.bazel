@@ -2,5 +2,8 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "accept",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//vocabulary",
+        "@rattle//library/std",
+    ],
 )

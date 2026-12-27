@@ -12,6 +12,7 @@ rattle_binary(
         "//pace",
         "//replies",
         "//talks",
+        "//tests/spelled",
         "//tokens",
         "@rattle//library/std",
     ],

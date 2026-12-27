@@ -1,0 +1,75 @@
+-- The drafter's answer has only tokens, and so have the lists that are made of it. Start at `known-words`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌*◌, ◌<◌
+from Rattle.guesses.specs use Likely_words, flat, known, later_tokens, or_absent, token_in, with_token
+from Rattle.limbs.specs use Others_words
+from Rattle.orders.specs use each_fits, likely_fits
+from Rattle.orders.specs.Lemmas.Words use fits-maybe
+from Rattle.orders.types use Likely
+from Rattle.vocabulary.specs use Maybe_word, Tells, Words
+from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words
+from RattleGenerated.Prelude use List, None, Option, Some, [], ℕ, ◌∷◌, ◌≡◌
+from native.List use drop, get_or, take
+from std.Bool use true
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub known-words : (tokens : List (Option ℕ)) → Tells tokens → Words (known tokens)
+known-words [] _ = no-words
+known-words (None ∷ _) _ = no-words
+known-words (Some token ∷ rest) tells =
+    more-words {token = token} {rest = known rest} (tells 0 token refl) (known-words rest (λ at. tells (suc at)))
+
+pub no-likely : Likely_words []
+no-likely _ _ never = absurd (grind only never)
+
+pub take-likely : (count : ℕ) (others : List Likely) → Likely_words others → Likely_words (take count others)
+take-likely zero _ _ at token = no-likely at token
+take-likely (suc _) [] _ at token = no-likely at token
+take-likely (suc _) (_ ∷ _) words zero token = words 0 token
+take-likely (suc count) (_ ∷ rest) words (suc at) token = take-likely count rest (λ other. words (suc other)) at token
+
+pub drop-likely : (count : ℕ) (others : List Likely) → Likely_words others → Likely_words (drop count others)
+drop-likely zero _ words = words
+drop-likely (suc _) [] _ = no-likely
+drop-likely (suc count) (_ ∷ rest) words = drop-likely count rest (λ at. words (suc at))
+
+pub first-word : (others : List Likely) → Likely_words others → Maybe_word (token_in others)
+first-word [] _ _ never = absurd (grind only never)
+first-word (_ ∷ _) words token is = words 0 token is
+
+pub later-words : (after : List Likely) → Likely_words after → Words (later_tokens after)
+later-words [] _ = no-words
+later-words (likely ∷ rest) words = later-one likely.token (words 0) (later-words rest (λ at. words (suc at)))
+  where
+    later-one : (one : Option ℕ) {tokens : List ℕ} → Maybe_word one → Words tokens
+        → Words (with_token one (or_absent one) tokens)
+    later-one None _ _ = no-words
+    later-one (Some token) {tokens} word words = more-words {token = token} {rest = tokens} (word token refl) words
+
+flat-word : (others : List Likely) (at : ℕ) → Likely_words others → ¬ (get_or (flat others) (2 * at) 0 ≡ 4294967295)
+    → get_or (flat others) (2 * at) 0 < 129280
+flat-word [] at _ _ = omega
+flat-word (likely ∷ _) zero words there = here likely.token (words 0) there
+  where
+    here : (one : Option ℕ) → Maybe_word one → ¬ (or_absent one ≡ 4294967295) → or_absent one < 129280
+    here None _ never = absurd (never refl)
+    here (Some token) word _ = word token refl
+flat-word (likely ∷ rest) (suc at) words there =
+    let list = or_absent likely.token ∷ likely.chance ∷ flat rest in
+    let two : 2 * suc at ≡ suc (suc (2 * at)) = omega in
+    let same : get_or list (2 * suc at) 0 ≡ get_or (flat rest) (2 * at) 0 = ap (λ n. get_or list n 0) two in
+    subst (λ n. n < 129280) (sym same)
+      (flat-word rest at (λ other. words (suc other)) (λ is. there (same ∙ is)))
+
+pub flat-words : (others : List Likely) → Likely_words others → Others_words (flat others)
+flat-words others words at there =
+    let four : 4 * at ≡ 2 * (2 * at) = omega in
+    let same = ap (λ n. get_or (flat others) n 0) four in
+    subst (λ n. n < 129280) (sym same) (flat-word others (2 * at) words (λ is. there (same ∙ is)))
+
+pub fits-likely : (others : List Likely) → each_fits likely_fits others ≡ true → Likely_words others
+fits-likely [] _ at = no-likely at
+fits-likely (one ∷ _) fits zero = fits-maybe one.token (grind only fits)
+fits-likely (_ ∷ rest) fits (suc at) = fits-likely rest (grind only fits) at

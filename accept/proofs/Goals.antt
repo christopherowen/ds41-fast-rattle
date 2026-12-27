@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ◌+◌, ◌-◌, ◌≤◌
 use Rattle.accept.crate.needs {𝓁} as goal
-from Rattle.accept.crate.proofs.Walk use last-of, step-exact, step-kept, walked-goes
+from Rattle.accept.crate.proofs.Walk use last-of, step-exact, step-kept, step-words, walked-goes
 from Rattle.accept.specs use Rest, Whole, ends, find, lacks, last, other, reason, unless, walked, why
 from Rattle.accept.types use Reason, Step
 from RattleGenerated.Prelude use List, None, Option, Some, [], cond, length, ℕ, ◌++◌, ◌∷◌, ◌≡◌
@@ -174,3 +174,6 @@ accept-returns-clause-exact it model history follow all =
 pub accept-returns-clause-rows : goal.accept-returns-clause-rows-goal
 accept-returns-clause-rows it before =
     step-kept it.requires.some (accept-returns-clause-whole it) before
+
+pub accept-returns-clause-words : goal.accept-returns-clause-words-goal
+accept-returns-clause-words it tells all = step-words it.requires.some (accept-returns-clause-whole it) tells all

@@ -96,6 +96,7 @@ impl-Engine-evict-invariant_of-self it =
     record {
       sane = now-sane {before = old} {after = after} {slot = it.args.slot} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound
         (sym it.is_parked.ensures.value ∙ it.if-not-is_parked.is) (out did.goes did.empty did.others did.loses_none did.same) (refl, refl);
+      words = it.ranges.self-invariant.words;
     }
 
 pub impl-Engine-evict-returns-clause-others : goal.impl-Engine-evict-returns-clause-others-goal

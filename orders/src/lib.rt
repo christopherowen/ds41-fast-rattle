@@ -1247,7 +1247,7 @@ fn lists_short(answer: &Answer) -> bool
 }
 
 #[total]
-fn in_vocabulary(answer: &Answer) -> bool
+pub fn in_vocabulary(answer: &Answer) -> bool
     ensures { result ≡ in_vocabulary answer.now }
 {
     match answer {

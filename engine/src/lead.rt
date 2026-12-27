@@ -6,7 +6,10 @@
 //! waits as little as it can. But `look` sees to it that the clients have their turn after each order.
 
 ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from Rattle.engine.types use lead-Heard as Heard };
+ghost { from Rattle.orders.specs use in_vocabulary };
 ghost { from Rattle.settings.specs use Fits };
+ghost { from std.Bool use true };
 
 use crate::log::{copy, digit, say};
 use crate::{files, look, net_of, shown, tell, usual, CARDS, FROM_PICTURES, MESSAGE, PIPES, TO_PICTURES};
@@ -189,6 +192,7 @@ enum Heard {
 /// Takes what the ranks have said. `there` says which of `Guide::interests` are ready. After `until` or `Guide::due`, who
 /// hasn't done the order is late.
 fn hear(guide: &mut Guide, there: &[bool], until: u64) -> Heard
+    ensures words { (answer : _) → result ≡ Heard.Answer answer → in_vocabulary answer ≡ true }
     always io { ⊤ }
 {
     if there.len() > guide.ranks() {
@@ -243,6 +247,7 @@ pub fn give(guide: &mut Guide, order: Order, most: u64, grace: u64) -> Option<bo
 /// Gives an order, and waits until all ranks have done it, but not after `until`. If something can be read from `stop`, the
 /// engine has to end.
 fn answer_to(guide: &mut Guide, order: Order, most: u64, grace: u64, until: u64, stop: u32) -> Option<Answer>
+    ensures words { (answer : _) → result ≡ Some answer → in_vocabulary answer ≡ true }
     always io { ⊤ }
 {
     if !give(guide, order, most, grace)? {
@@ -482,6 +487,7 @@ fn greater(one: u64, other: u64) -> u64 {
 
 /// The engine after an answer.
 fn took(drive: Drive, answer: &Answer, us: u32) -> Option<Drive>
+    requires { in_vocabulary answer.now ≡ true }
     always io { ⊤ }
 {
     match drive.heard(answer, us) {

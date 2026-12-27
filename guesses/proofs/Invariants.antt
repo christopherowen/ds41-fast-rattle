@@ -6,6 +6,7 @@ from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.drafts.specs as drafts-specs
 from Rattle.drafts.types use Request
 from Rattle.guesses.types use Beside, Guesses, Writer
+from Rattle.vocabulary.specs use All_words, Tells, Words
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb
 from native.List use drop, get_elem?, length
@@ -55,8 +56,9 @@ later = record {
 abbrev pub guessed {𝓁} : given.guessed-given {𝓁, _}
 guessed = record {
   loop-token = λ now.
-      now.all ++ specs.guessed now.token-iterator now.seen.now now.others.now
-      ≡ specs.guessed now.drafts.now now.args.seen.now now.args.others.now;
+      (now.all ++ specs.guessed now.token-iterator now.seen.now now.others.now
+          ≡ specs.guessed now.drafts.now now.args.seen.now now.args.others.now)
+        × Words now.token-iterator × specs.Likely_words now.others.now;
 }
 
 abbrev pub numbers {𝓁} : given.numbers-given {𝓁, _}
@@ -96,7 +98,8 @@ impl-Asked-plans = record {
               (drafts-specs.picked now.requests.now who) who (drop now.index self.sources)
               (drop now.index now.counts.now) now.chances.now now.heard.now
           ≡ specs.planned self now.requests.now now.limits now.counts.now now.args.chances.now now.args.heard.now
-              now.whole);
+              now.whole)
+        × Tells now.heard.now;
   loop-index-measure = λ now. length now.self.who - now.index;
 }
 
@@ -160,6 +163,7 @@ impl-Guesses-ready = record {
       (now.slot ≤ 64) × (length now.all ≡ now.slot) × (specs.all_of now.all + now.rows ≤ free)
         × (now.all ++ specs.ready_from self writers now.slot (64 - now.slot) now.rows
           ≡ specs.ready_from self writers 0 64 free)
-        × specs.Each_inside self.limits.places writers 0 now.all × specs.Each_short now.all;
+        × specs.Each_inside self.limits.places writers 0 now.all × specs.Each_short now.all
+        × All_words now.all;
   loop-slot-measure = λ now. 64 - now.slot;
 }

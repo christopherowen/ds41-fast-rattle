@@ -55,6 +55,7 @@ use resume::Engine as Rules;
 use serve::{Engine, Part, Want};
 use share::Tables;
 use shown::Shown;
+use spelled::{all_tell, words};
 use stage::{Stage, DECODE, LAYERS};
 use std::io;
 use std::vec::Vec;
@@ -269,7 +270,7 @@ fn submit(
     let ways = pasts.ways(engine, text.as_slice(), count as u32, marks.as_slice(), salt, limits.as_slice());
     write_ways(answer, ways.as_slice());
     let stop = if has_stop { Some(stop) } else { None };
-    let got = engine.submit_text(id, text, count as u32, most, stop, starts(ways.as_slice()).as_slice());
+    let got = engine.submit_text(id, words(text)?, count as u32, most, stop, starts(ways.as_slice()).as_slice());
     let mut more = begun(engine, pasts, mover, &got, ways.as_slice(), marks, salt, answer)?;
     orders.append(&mut more);
     Some(orders)
@@ -309,7 +310,7 @@ fn pass(
     engine: Engine, pasts: &mut Pasts, mover: Mover, wants: &[Want], answer: &mut Vec<u32>,
 ) -> Option<(Engine, Mover)> {
     let plan = engine.plan(wants);
-    let parts = copies(plan.parts());
+    let parts = copies(plan.parts())?;
     let count = plan.engine().memory().count();
     if parts.len() == 0 || parts.len() != plan.parts().len() || !are_inside(plan.parts(), count) {
         return None;
@@ -341,7 +342,7 @@ fn pass(
     let message = read_message()?;
     let mut at = 0;
     let keep = next(&message, &mut at) != 0;
-    let given = read_rows(&message, &mut at);
+    let given = all_tell(read_rows(&message, &mut at))?;
     if given.len() != plan.parts().len() {
         return None;
     }
@@ -388,17 +389,17 @@ fn are_inside(parts: &[Part], count: u32) -> bool
     true
 }
 
-fn copies(parts: &[Part]) -> Vec<Part> {
+fn copies(parts: &[Part]) -> Option<Vec<Part>> {
     let (mut all, mut at) = (Vec::new(), 0);
     while at < parts.len() {
         let part = &parts[at];
         all.push(Part {
-            slot: part.slot, from: part.from, tokens: copied(part.tokens.as_slice()),
-            drafts: copied(part.drafts.as_slice()),
+            slot: part.slot, from: part.from, tokens: words(copied(part.tokens.as_slice()))?,
+            drafts: words(copied(part.drafts.as_slice()))?,
         });
         at += 1;
     }
-    all
+    Some(all)
 }
 
 fn copied(list: &[u32]) -> Vec<u32> {

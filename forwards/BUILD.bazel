@@ -6,9 +6,10 @@ rattle_library(
         "//accept",
         "//masks",
         "//pool",
-        "//stage",
-        "//wire",
         "//serve",
+        "//stage",
+        "//vocabulary",
+        "//wire",
         "@rattle//library/std",
     ],
 )

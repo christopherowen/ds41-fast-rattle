@@ -25,6 +25,7 @@ ghost { from Rattle.serve.specs use backing_of };
 ghost { from Rattle.serve.specs.Right use Apart, Clear, Partly, Ran, Right, Says };
 ghost { from Rattle.accept.specs use Model, run };
 ghost { from Rattle.accept.specs.Along use given_on };
+ghost { from Rattle.vocabulary.specs use All_tell, All_words, Tells, Words };
 ghost { from Rattle.admit.specs.Memory use Evicted, is_parked };
 ghost { from Rattle.pool.specs.Cells use Cells, Made, Rows };
 ghost { from Rattle.pool.specs.Lent use Spare };
@@ -59,6 +60,7 @@ pub struct Part {
     pub from: u32,
     pub tokens: Vec<u32>,
     pub drafts: Vec<u32>,
+    ghost words: { Words tokens × Words drafts },
 }
 
 /// What the plan for a pass wants of a slot.
@@ -68,6 +70,7 @@ pub struct Want {
     pub rows: u32,
     /// And these after them, if the text ends there.
     pub drafts: Vec<u32>,
+    ghost words: { Words drafts },
 }
 
 /// What a request gets from a pass.
@@ -77,6 +80,7 @@ pub struct Answer {
     pub tokens: Vec<u32>,
     /// Why its text ends here, if it does.
     pub reason: Option<Reason>,
+    ghost words: { Words tokens },
 }
 
 /// Another token to try in place of the draft after `depth` others, and what may follow it.
@@ -85,6 +89,7 @@ pub struct Try {
     pub depth: u32,
     pub token: u32,
     pub drafts: Vec<u32>,
+    ghost words: { (token < 129280) × Words drafts },
 }
 
 /// A branch of the request that runs, for one pass. Its slot and its pages stay free for all others.
@@ -131,6 +136,8 @@ pub struct Engine {
     texts: Vec<Vec<u32>>,
     jobs: Vec<Option<Job>>,
     ghost sane: { Sane memory texts jobs },
+    /// All of it is what the model has tokens for.
+    ghost words: { All_words texts },
 }
 
 /// An engine whose GPU runs a pass. Until its answers are there, nothing else can happen to it.
@@ -207,6 +214,7 @@ impl Engine {
     pub fn submit(&mut self, id: u64, prompt: Vec<u32>, most: u32, stop: Option<u32>, choices: &[Start]) -> Option<Admitted>
         requires some { (0 < length prompt) × (0 < most) }
         requires fits { length prompt + most < 2 ^ 32 }
+        requires words { Words prompt }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (length prompt + most) self.old }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -239,6 +247,7 @@ impl Engine {
         requires some { (0 < prompt) × (prompt ≤ length text) }
         requires fits { (length text < prompt + most) × (prompt + most < 2 ^ 32) }
         requires single { length text ≤ prompt + 1 }
+        requires words { Words text }
         ensures refused { result ≡ None → (self.new ≡ self.old) × Refused (prompt + most) self.old }
         ensures admitted {
             (got : _) → result ≡ Some got
@@ -537,6 +546,8 @@ impl Engine {
     #[total]
     fn take_part(&mut self, part: &Part, given: &[Option<u32>], branches: &[Branch], keep: bool) -> (Answer, Option<Won>)
         requires is_part { IsPart self.old part.now }
+        requires words { Tells given.now }
+        requires branches { (at : _) (branch : _) → get_elem? branches.now at ≡ Some branch → Tells branch.given }
         ensures took {
             let won = chosen (job_of part.now.slot self.old) part.now (text_of part.now.slot self.old) given.now branches.now in
             Took keep (on_branch won part.now) (given_on won given.now) result.0 self.old self.new
@@ -589,6 +600,7 @@ impl Engine {
     #[total]
     fn fail(&mut self, slot: u32, tokens: &[u32])
         requires runs { (job : _) × (job_of slot self.old ≡ Some job) }
+        requires words { Words tokens.now }
         ensures failed { Failed slot tokens.now self.old self.new }
         ensures others { Beside slot self.old self.new }
         ensures backing { backing_of self.new ≡ backing_of self.old }
@@ -641,6 +653,7 @@ impl Pass {
     #[total]
     pub fn take(self, given: &[Vec<Option<u32>>], keep: bool) -> (Engine, Vec<Answer>)
         requires all { length given.now ≡ length self.parts }
+        requires words { All_tell given.now }
         ensures passed { Passed keep self.parts given.now result.1 self.engine result.0 }
         ensures nearer {
             0 < length self.parts → work result.0 result.0.memory.count < work self.engine self.engine.memory.count
@@ -720,6 +733,7 @@ impl Pass {
     ) -> (Engine, Answer, Option<Won>)
         requires fit { Forked self.engine self.parts forks.now }
         requires all { length forked.now ≡ length forks.now }
+        requires words { Tells given.now × All_tell forked.now }
         ensures took {
             (part : _) → self.parts ≡ [ part ]
             → let won = chosen (job_of part.slot self.engine) part (text_of part.slot self.engine) given.now

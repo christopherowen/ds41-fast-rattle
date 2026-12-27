@@ -13,6 +13,7 @@ ghost { from Rattle.drafts.specs use Each_whole };
 
 use chances::heat_of;
 use drafts::{cut, plan, Cut, Limits, Request, Source};
+use spelled::words;
 use std::io;
 use std::vec::Vec;
 
@@ -38,7 +39,7 @@ fn main() -> u8 {
             let slot = next(&input, &mut at) as usize;
             let heat = heat_of(next(&input, &mut at));
             let (place, left) = (next(&input, &mut at), next(&input, &mut at));
-            let request = Request::new(list(&input, &mut at).as_slice(), heat, place, left);
+            let request = Request::new(words(list(&input, &mut at)).unwrap().as_slice(), heat, place, left);
             if slot < all.len() {
                 all[slot] = request;
             } else {
@@ -67,7 +68,7 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
     }
     let mut index = 0;
     while index < who.len() {
-        let certain = list(input, at);
+        let certain = words(list(input, at)).unwrap();
         all[who[index]].tell(certain);
         index += 1;
     }
@@ -107,7 +108,7 @@ fn pass(input: &Vec<u8>, at: &mut usize, limits: Limits, all: &mut Vec<Request>,
         next(input, at);
         next(input, at);
         let (checked, accepted, more) = (next(input, at) % 9, next(input, at), next(input, at) % 1_000_001);
-        let tokens = list(input, at);
+        let tokens = words(list(input, at)).unwrap();
         let from = if 8 * index <= is.chances.len() { 8 * index } else { is.chances.len() };
         let rest = is.chances.as_slice().split_at(from).1;
         if index < sources.len() {

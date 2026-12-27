@@ -45,7 +45,7 @@ fn main() -> u8 {
             put(&mut output, keep(sure.as_slice(), first.as_slice(), two));
         } else {
             let drafts = words(&input, &mut at, one as usize % 9);
-            let text = Text::new(words(&input, &mut at, extra as usize).as_slice());
+            let text = Text::new(spelled::words(words(&input, &mut at, extra as usize)).unwrap().as_slice());
             let copy = go_on(&text, drafts.as_slice(), two, three);
             put(&mut output, copy.count);
             let tokens = text.tokens();

@@ -12,6 +12,7 @@
 use std::vec::Vec;
 use wire::words::starts_with;
 
+ghost { from Rattle.vocabulary.specs use Maybe_word, Words };
 ghost {
     from Rattle.guess.specs use
         Inside, Fitting, Right, add, aged, best, certain, changed, compared, drafts, entry_at, first_empty, first_unused,
@@ -74,6 +75,7 @@ struct Entry {
     sure: u8,
     /// 0 to 3: how often it was right where a shorter text was wrong.
     used: u8,
+    ghost word: { token < 129280 },
 }
 
 const EMPTY: Entry = Entry { token: 0, tag: 0, sure: 4, used: 0 };
@@ -198,6 +200,7 @@ fn told(sure: u8, right: bool) -> u8
 #[total]
 fn changed(entry: Entry, token: u32, shorter: bool) -> Entry
     requires { entry.sure ≤ 7 × entry.used ≤ 3 }
+    requires word { token < 129280 }
     ensures is { result ≡ changed entry token shorter }
     ensures few { result.sure ≤ 7 × result.used ≤ 3 }
 {
@@ -315,7 +318,7 @@ impl Guess {
     /// table two further on, for at least five tokens, has an empty one. If all are in use, they lose some of it.
     #[total]
     fn add(&mut self, places: &[Place], start: usize, token: u32)
-        requires { Right self.old × Inside places.now × start ≤ length places.now × length places.now ≤ 8 }
+        requires { Right self.old × Inside places.now × start ≤ length places.now × length places.now ≤ 8 × token < 129280 }
         ensures right { Right self.new }
         ensures is { self.new ≡ add self.old places.now start token }
     {
@@ -358,7 +361,7 @@ impl Guess {
     /// The entry of the longest text learns which token came.
     #[total]
     fn correct(&mut self, places: &[Place], table: usize, token: u32)
-        requires { Right self.old × Inside places.now × table < length places.now }
+        requires { Right self.old × Inside places.now × table < length places.now × token < 129280 }
         ensures right { Right self.new }
         ensures is {
             self.new ≡ taught_long self.old places.now table token (longest self.old.entries places.now table)
@@ -377,7 +380,7 @@ impl Guess {
     /// `update_tage_tables`: after a text that leads to these places came `token`.
     #[total]
     fn teach(&mut self, places: &[Place], token: u32)
-        requires { Right self.old × Inside places.now × length places.now ≤ 8 }
+        requires { Right self.old × Inside places.now × length places.now ≤ 8 × token < 129280 }
         ensures right { Right self.new }
         ensures is { self.new ≡ taught self.old places.now token }
     {
@@ -414,7 +417,8 @@ impl Guess {
     #[total]
     fn next(&self, places: &[Place]) -> Option<u32>
         requires { Right self.now × Inside places.now }
-        ensures { result ≡ certain (best self.now.entries self.now.trust places.now) }
+        ensures is { result ≡ certain (best self.now.entries self.now.trust places.now) }
+        ensures word { Maybe_word result }
     {
         if let Some((table, entry)) = self.best(places) {
             if 3 <= table && entry.sure == 7 && 0 < entry.used {
@@ -483,7 +487,8 @@ impl Learner {
     /// also those of the prompt.
     #[total]
     pub fn learn(&mut self, text: &[u32], from: usize)
-        requires { Fitting self.old }
+        requires fitting { Fitting self.old }
+        requires words { Words text.now }
         ensures right { Fitting self.new }
         ensures is { self.new ≡ further_on self.old text.now from }
     {
@@ -509,6 +514,7 @@ impl Learner {
         requires { Fitting self.now }
         ensures is { result ≡ drafts self.now.guess text.now most }
         ensures few { length result ≤ most × length result ≤ 8 × (length result ≡ 0 ⊎ 4 ≤ length result) }
+        ensures words { Words result }
     {
         // What was guessed so far is a part of the text too.
         let mut recent = tail(text);

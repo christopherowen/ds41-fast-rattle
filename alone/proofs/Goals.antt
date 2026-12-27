@@ -178,12 +178,12 @@ go_on-returns-clause-is it =
           ∙ ap (λ n. n - it.count.result) it.lesser.ensures.value ∙ ap (λ n. lesser 8 it.args.most - n) count)) in
     let start : it.if-len.start ≡ length tokens - 65 = elim it.if-len.branch [
       | inl way ↦ omega only (way.start-is, way.start.is, way.len-then-len.ensures.value,
-          ap length it.tokens-tokens.ensures.value)
+          ap length it.tokens-tokens.ensures.is)
       | inr way ↦ omega only (way.start-is, way.if-len.is, it.len-2.ensures.value,
-          ap length it.tokens-tokens.ensures.value)
+          ap length it.tokens-tokens.ensures.is)
     ] in
     let front = it.extend_from_copies.ensures.value ∙ ap (λ l. l ++ it.split_at.result.1.now) it.new-tail.ensures.value
-        ∙ it.split_at.ensures.rest ∙ ap (drop it.if-len.start) it.tokens-tokens.ensures.value
+        ∙ it.split_at.ensures.rest ∙ ap (drop it.if-len.start) it.tokens-tokens.ensures.is
         ∙ ap (λ n. drop n tokens) start in
     let tail : it.as_slice.result.now ≡ tail_of tokens drafts =
         it.as_slice.ensures.value ∙ it.extend_from_copies-2.ensures.value ∙ ap (λ l. l ++ drafts) front in

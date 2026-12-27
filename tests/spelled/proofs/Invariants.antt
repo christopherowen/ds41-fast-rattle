@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.spelled.crate.given as given
+from Rattle.vocabulary.specs use All_tell, All_words, Tells, Words
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub words {𝓁} : given.words-given {𝓁, _}
+words = record { loop-token = λ now. (now.all ++ now.token-iterator ≡ now.tokens) × Words now.all; }
+
+abbrev pub known {𝓁} : given.known-given {𝓁, _}
+known = record { loop-token = λ now. Words now.token-iterator → Words now.tokens.now; }
+
+abbrev pub tells {𝓁} : given.tells-given {𝓁, _}
+tells = record { loop-token = λ now. (now.all ++ now.token-iterator ≡ now.given) × Tells now.all; }
+
+abbrev pub all_words {𝓁} : given.all_words-given {𝓁, _}
+all_words = record { loop-text = λ now. (now.all ++ now.text-iterator ≡ now.args.texts) × All_words now.all; }
+
+abbrev pub all_tell {𝓁} : given.all_tell-given {𝓁, _}
+all_tell = record { loop-one = λ now. (now.all ++ now.one-iterator ≡ now.args.given) × All_tell now.all; }

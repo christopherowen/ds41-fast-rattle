@@ -12,13 +12,14 @@ use routes::Routes;
 use std::vec::Vec;
 use tree::greedy;
 
+ghost { from Rattle.vocabulary.specs use Maybe_word, Words };
 ghost { from Rattle.branch.specs use Right as Right_drafts, nothing, read_drafts };
 ghost { from Rattle.misses.specs use Each_within };
 ghost { from Rattle.routes.specs use Right as Known };
 ghost {
     from Rattle.limbs.specs use
-        Behind, Choice_fits, Question_fits, Real_side, Right_question, answered, choice_of, drawn_of, ended,
-        learned_rows, plain_of, side_of, token_of
+        Behind, Choice_fits, Others_words, Question_fits, Real_side, Right_question, answered, choice_of, drawn_of,
+        ended, learned_rows, plain_of, side_of, token_of
 };
 ghost { from native.List use drop, get_or, length, take };
 
@@ -32,6 +33,7 @@ pub struct Side {
     pub before: u32,
     pub token: u32,
     pub after: Vec<u32>,
+    ghost words: { (token < 129280) × Words after },
 }
 
 /// What a pass checks.
@@ -71,6 +73,7 @@ pub struct Question {
     drafted: Drafted,
     best: Plan,
     terms: Terms,
+    ghost word: { token < 129280 },
 }
 
 /// The first `count` of these, or all if there are fewer.
@@ -93,7 +96,8 @@ fn copied(all: &[u32]) -> Vec<u32>
 /// The second or the third token of a place, if there is one.
 #[total]
 fn token_at(guesses: &[Guess], at: u32, third: bool) -> Option<u32>
-    ensures { result ≡ token_of (get_or guesses.now at nothing) third }
+    ensures is { result ≡ token_of (get_or guesses.now at nothing) third }
+    ensures word { Maybe_word result }
 {
     if guesses.len() <= at as usize {
         return None;
@@ -105,6 +109,7 @@ fn token_at(guesses: &[Guess], at: u32, third: bool) -> Option<u32>
 /// The tokens of a branch. `tokens` are those that follow the second token that was asked for.
 #[total]
 fn side_of(guesses: &[Guess], branch: Branch, tokens: &[u32]) -> Option<Side>
+    requires words { Words tokens.now }
     ensures { result ≡ side_of guesses.now tokens.now (Some branch) }
 {
     let Some(token) = token_at(guesses, branch.before, branch.third) else {
@@ -115,6 +120,7 @@ fn side_of(guesses: &[Guess], branch: Branch, tokens: &[u32]) -> Option<Side>
 
 #[total]
 fn choice_of(guesses: &[Guess], plan: Plan, tokens: &[u32]) -> Choice
+    requires words { Words tokens.now }
     ensures { result ≡ choice_of guesses.now tokens.now plan }
 {
     let side = if let Some(branch) = plan.tree.branch { side_of(guesses, branch, tokens) } else { None };
@@ -135,10 +141,11 @@ fn ended(drafted: &Drafted, terms: Terms, plan: Plan) -> Plan
 /// The choice for a slot whose tokens are the likeliest ones. The lists are those of `tree::greedy`.
 #[total]
 pub fn plain(token: &[u32], sure: &[u32], seen: &[u32], other: &[u32], terms: Terms) -> Choice
-    requires {
+    requires sizes {
         length token.now ≤ 8 × (length sure.now ≡ length token.now) × (length seen.now ≡ length token.now)
             × (length other.now ≡ 4 * length token.now) × terms.worth ≤ 268435456 × terms.extra ≤ 1000000
     }
+    requires words { Others_words other.now }
     ensures is { result ≡ plain_of token.now sure.now seen.now other.now terms }
     ensures few { result.count ≤ length token.now }
     ensures real { Real_side token.now other.now terms.free result }
@@ -169,7 +176,7 @@ pub fn drawn(
 ) -> (Choice, Option<Question>)
     requires {
         length guesses ≤ 8 × Each_within guesses × Known routes.now × (length seen.now ≡ length tokens.now)
-            × length tokens.now ≤ 4294967295 × terms.worth ≤ 268435456 × terms.extra ≤ 999920
+            × length tokens.now ≤ 4294967295 × terms.worth ≤ 268435456 × terms.extra ≤ 999920 × Words tokens.now
     }
     ensures is { result ≡ drawn_of last guesses kept routes.now tokens.now seen.now terms }
     ensures fits { Choice_fits guesses kept terms.free result.0 }
@@ -206,7 +213,7 @@ impl Question {
     pub fn answered(&self, routes: &Routes, tokens: &[u32], seen: &[u32]) -> Choice
         requires {
             Right_question self.now × Known routes.now × (length tokens.now ≡ self.now.wanted)
-                × (length seen.now ≡ self.now.wanted)
+                × (length seen.now ≡ self.now.wanted) × Words tokens.now
         }
         ensures is { result ≡ answered self.now routes.now tokens.now seen.now }
         ensures fits { Choice_fits self.now.guesses (length self.now.drafted.first) true result }

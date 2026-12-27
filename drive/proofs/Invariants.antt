@@ -31,6 +31,7 @@ from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
 from Rattle.orders.types use Asked
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.vocabulary.specs use All_tell, All_words, Tells
 from RattleGenerated.Prelude use cond, false, true, ⊤
 from native.Bool use eqb
 from native.List use get_or, length
@@ -51,7 +52,8 @@ branching-has_idle = record {
 abbrev pub branching-apart {𝓁} : given.branching-apart-given {𝓁, _}
 branching-apart = record {
   loop-fork = λ now. (length now.forked + length now.fork-iterator ≡ length now.forks.now)
-      × ((later : _) → Rows_of now.rest.now now.fork-iterator later → Rows_of now.behind.now now.forks.now (now.forked ++ later));
+      × ((later : _) → Rows_of now.rest.now now.fork-iterator later → Rows_of now.behind.now now.forks.now (now.forked ++ later))
+      × Tells now.rest.now × All_tell now.forked;
 }
 
 abbrev pub branching-branch_off {𝓁} : given.branching-branch_off-given {𝓁, _}
@@ -395,7 +397,8 @@ writing-that_write = record { loop-part = λ now. now.all ++ all_wrote now.engin
 abbrev pub books-impl-Books-drafts {𝓁} : given.books-impl-Books-drafts-given {𝓁, _}
 books-impl-Books-drafts = record {
   loop-one = λ now.
-      (all_of now.fitting + all_of now.one-iterator ≤ all_of now.one-iterator-initial) × Each_short now.fitting × Each_short now.one-iterator;
+      (all_of now.fitting + all_of now.one-iterator ≤ all_of now.one-iterator-initial) × Each_short now.fitting
+        × Each_short now.one-iterator × All_words now.fitting × All_words now.one-iterator;
 }
 
 abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}

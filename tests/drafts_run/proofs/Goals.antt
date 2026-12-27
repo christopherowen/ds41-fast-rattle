@@ -5,6 +5,7 @@ use Rattle.drafts_run.crate.needs {𝓁} as goal
 from Rattle.drafts.specs use All_there, Each_few, Each_whole, One_there, Whole
 from Rattle.drafts.types use Request
 from Rattle.drafts_run.crate.proofs.Below use All_below
+from Rattle.vocabulary.specs use Words
 from RattleGenerated.Prelude use None, Option, Some
 from native.List use get_elem?, length, set
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -99,8 +100,9 @@ pass-in_bounds-value-2 it =
 pub pass-tell-requires : goal.pass-tell-requires-goal
 pass-tell-requires it =
     let (whole, _, _) = it.loop-index.invariant in
-    each-at it.loop-index.all it.element-value.value whole
-      (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut.ensures.before) ∙ it.element-value-2.is)
+    (each-at it.loop-index.all it.element-value.value whole
+        (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut.ensures.before) ∙ it.element-value-2.is),
+      (it.words.ensures.value it.unwrap-certain.result it.unwrap-certain.ensures.value).1)
 
 pub pass-loop-index-preserved : goal.pass-loop-index-preserved-goal
 pass-loop-index-preserved it =
@@ -145,7 +147,8 @@ pass-learn-requires it =
     let (whole, _) = it.loop-index-3.invariant in
     (each-at it.loop-index-3.all it.element-value.value whole
         (ap (λ l. get_elem? l it.element-value.value) (sym it.deref_mut-then-index-len.ensures.before) ∙ it.element-value-2.is),
-      omega only, omega only)
+      omega only, omega only, subst Words (sym it.as_slice-then-index-len.ensures.value)
+        (it.words-2.ensures.value it.unwrap-tokens.result it.unwrap-tokens.ensures.value).1)
 
 pub pass-loop-index-3-preserved : goal.pass-loop-index-3-preserved-goal
 pass-loop-index-3-preserved it =

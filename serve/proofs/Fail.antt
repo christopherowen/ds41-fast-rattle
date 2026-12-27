@@ -4,6 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Fail {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌
 use Rattle.serve.crate.needs {𝓁} as goal
+from Rattle.vocabulary.specs.Lemmas.Words use set-words, join-words
+from Rattle.vocabulary.specs use All_words
 from Rattle.serve.crate.proofs.Lists use not-none, read, which
 from Rattle.serve.crate.proofs.State use others-set, sane-one
 from Rattle.serve.specs use Cancelled, Ends, job_of, text_of
@@ -13,7 +15,7 @@ from native.List use get_elem?, get_or, get_or-set_same, length, length-append, 
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌
 from std.Logic use inl, inr
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- After a fault it doesn't matter how much the slot had.
 pub fault-ends : {held held' slot : ℕ} {before after : Engine} → Ends false held slot before after → Ends false held' slot before after
@@ -58,6 +60,8 @@ impl-Engine-fail-invariant_of-self it =
           length-append (text_of slot middle) it.args.tokens.now))
         (λ _ has. absurd (not-none (sym has ∙ over.ends.job)))
         (λ _. sane.idle slot over.ends.job);
+      words = subst All_words (sym texts) (set-words middle.texts slot it.ranges-returned-self.self-invariant.words
+        (join-words (text_of slot middle) it.args.tokens.now (it.ranges-returned-self.self-invariant.words slot) it.requires.words));
     }
 
 pub impl-Engine-fail-returns-clause-failed : goal.impl-Engine-fail-returns-clause-failed-goal

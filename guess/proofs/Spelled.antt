@@ -1,0 +1,23 @@
+-- What follows is a token of the text that was learned. Start at `impl-Learner-drafts-returns-clause-words`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.guess.crate.needs {𝓁} as goal
+from Rattle.guess.specs use Inside
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use no-words, read-word
+from native.List use length
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub impl-Learner-learn-teach-requires : goal.impl-Learner-learn-teach-requires-goal
+impl-Learner-learn-teach-requires it =
+    (it.loop-at.invariant.3, subst Inside (sym it.as_slice-2.ensures.value) it.places.ensures.inside.0,
+      omega only (ap length it.as_slice-2.ensures.value, it.places.ensures.inside.1),
+      read-word it.args.text.now it.loop-at.at it.element-text.is it.requires.words)
+
+pub impl-Learner-drafts-returns-clause-words : goal.impl-Learner-drafts-returns-clause-words-goal
+impl-Learner-drafts-returns-clause-words it = elim it.if-len-lt4.branch [
+  | inl way ↦ subst Words (sym (way.value-is ∙ way.new.ensures.value)) no-words
+  | inr way ↦ subst Words (sym way.value-is) it.loop-drafts.invariant.4
+]

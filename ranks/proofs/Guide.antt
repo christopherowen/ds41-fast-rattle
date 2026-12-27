@@ -8,7 +8,9 @@ from Rattle.crew.specs.Reply use is_reply, reply_words
 from Rattle.crew.specs.Root use
     all_in, any_full, counts, did_of, gives_in, has_room_for, hears_in, is_full, may_come, misses, nobody, only_others, own_in,
     settles, undoes
-from Rattle.crew.types use inbox-Fed as Fed, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root, root-Sent as Sent
+from Rattle.crew.types use
+    inbox-Fed as Fed, reply-Reply as Reply, root-News as News, root-Phase as Phase, root-Root as Root,
+    root-Sent as Sent
 from Rattle.links.specs.Relay use Comes, PassesOn
 from Rattle.links.specs.Round use after_turn
 from Rattle.links.specs.Silent use Silent, comes_is_silent, passes_is_silent, silent_then, timely_is_silent
@@ -294,7 +296,10 @@ guide-impl-Guide-from_mover-take-piece-always it =
 
 pub guide-impl-Guide-from_mover-returns-else-take : goal.guide-impl-Guide-from_mover-returns-else-take-goal
 guide-impl-Guide-from_mover-returns-else-take it = record {
-  plain = record { same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self) };
+  plain = record {
+    same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self);
+    words = λ _ never. absurd (grind only never);
+  };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self) (took_is_silent _ it.take-piece.ensures.io),
     record {
       said = none;
@@ -307,7 +312,10 @@ guide-impl-Guide-from_mover-returns-else-take it = record {
 
 pub guide-impl-Guide-from_mover-returns-in-More : goal.guide-impl-Guide-from_mover-returns-in-More-goal
 guide-impl-Guide-from_mover-returns-in-More it = record {
-  plain = record { same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self) };
+  plain = record {
+    same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self);
+    words = λ _ never. absurd (grind only never);
+  };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self) (took_is_silent _ it.take-piece.ensures.io),
     record {
       said = some Fed.More;
@@ -324,7 +332,10 @@ guide-impl-Guide-from_mover-returns-in-More it = record {
 
 pub guide-impl-Guide-from_mover-returns-in-Wrong : goal.guide-impl-Guide-from_mover-returns-in-Wrong-goal
 guide-impl-Guide-from_mover-returns-in-Wrong it = record {
-  plain = record { same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self) };
+  plain = record {
+    same = (ap (λ (me : Guide). me.pipes) it.end-self, ap (λ (me : Guide). me.links.ranks) it.end-self);
+    words = λ _ never. absurd (grind only never);
+  };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self) (took_is_silent _ it.take-piece.ensures.io),
     record {
       said = some Fed.Wrong;
@@ -342,7 +353,7 @@ guide-impl-Guide-from_mover-returns-in-Wrong it = record {
 pub guide-impl-Guide-from_mover-invariant_of-self-2 : goal.guide-impl-Guide-from_mover-invariant_of-self-2-goal
 guide-impl-Guide-from_mover-invariant_of-self-2 it =
     let old = it.args.self.old in
-    let long = ap (λ (root : Root). length root.replies) it.own_answer-news.ensures.value.1
+    let long = ap (λ (root : Root). length root.replies) it.own_answer-news.ensures.is.1
       ∙ own_as_many old.root old.root.phase it.in-Answer.field-0 in
     record {
       leads = it.ranges.self-invariant.leads;
@@ -352,7 +363,7 @@ guide-impl-Guide-from_mover-invariant_of-self-2 it =
 pub guide-impl-Guide-from_mover-goes_on-always : goal.guide-impl-Guide-from_mover-goes_on-always-goal
 guide-impl-Guide-from_mover-goes_on-always it =
     let old = it.args.self.old.root in
-    let (is, stands) = it.own_answer-news.ensures.value in
+    let (is, stands) = it.own_answer-news.ensures.is in
     let quiet = took_is_silent _ it.take-piece.ensures.io in
     own_steps λ _ (left, out). (it.borrow-own_answer.new, left,
       answered (RootMet.Own it.in-Answer.field-0) (own_in old old.phase it.in-Answer.field-0) it.own_answer-news.result
@@ -361,13 +372,14 @@ guide-impl-Guide-from_mover-goes_on-always it =
 pub guide-impl-Guide-from_mover-returns : goal.guide-impl-Guide-from_mover-returns-goal
 guide-impl-Guide-from_mover-returns it =
     let old = it.args.self.old.root in
-    let (is, stands) = it.own_answer-news.ensures.value in
+    let (is, stands) = it.own_answer-news.ensures.is in
     let quiet = took_is_silent _ it.take-piece.ensures.io in
     let ((pipes, ranks), root) = it.goes_on.ensures.plain.same in
     let (left, done, out, concludes) = it.goes_on.ensures.io in
     record {
       plain = record {
         same = (ap (λ (me : Guide). me.pipes) it.end-self ∙ pipes, ap (λ (me : Guide). me.links.ranks) it.end-self ∙ ranks);
+        words = it.goes_on.ensures.plain.words;
       };
       io = (left, done,
         answered (RootMet.Own it.in-Answer.field-0) (own_in old old.phase it.in-Answer.field-0) it.own_answer-news.result
@@ -403,6 +415,7 @@ guide-impl-Guide-from_rank-returns-in-Nothing it = record {
   plain = record {
     same = (ap (λ (me : Guide). me.pipes) it.end-self,
       ap (λ (me : Guide). me.links.ranks) it.end-self ∙ (comes_same _ it.heard_from.ensures.io).1);
+    words = λ _ never. absurd (grind only never);
   };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self)
     (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.heard_from.ensures.io)),
@@ -424,6 +437,7 @@ guide-impl-Guide-from_rank-returns-in-Broken it = record {
   plain = record {
     same = (ap (λ (me : Guide). me.pipes) it.end-self,
       ap (λ (me : Guide). me.links.ranks) it.end-self ∙ (comes_same _ it.heard_from.ensures.io).1);
+    words = λ _ never. absurd (grind only never);
   };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self)
     (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.heard_from.ensures.io)),
@@ -445,6 +459,7 @@ guide-impl-Guide-from_rank-returns-else-decode it = record {
   plain = record {
     same = (ap (λ (me : Guide). me.pipes) it.end-self,
       ap (λ (me : Guide). me.links.ranks) it.end-self ∙ (comes_same _ it.heard_from.ensures.io).1);
+    words = λ _ never. absurd (grind only never);
   };
   io = ([], λ _. refl, unmoved (ap (λ (me : Guide). me.root) it.end-self)
     (silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.heard_from.ensures.io)),
@@ -465,7 +480,7 @@ pub guide-impl-Guide-from_rank-invariant_of-self-2 : goal.guide-impl-Guide-from_
 guide-impl-Guide-from_rank-invariant_of-self-2 it =
     let old = it.args.self.old in
     let (rank, ranks) = comes_same _ it.heard_from.ensures.io in
-    let long = ap (λ (root : Root). length root.replies) it.heard-news.ensures.value.1
+    let long = ap (λ (root : Root). length root.replies) it.heard-news.ensures.is.1
       ∙ hears_as_many old.root old.root.phase it.args.rank it.in-Some.field-0 in
     record {
       leads = rank ∙ it.ranges.self-invariant.leads;
@@ -475,7 +490,7 @@ guide-impl-Guide-from_rank-invariant_of-self-2 it =
 pub guide-impl-Guide-from_rank-goes_on-always : goal.guide-impl-Guide-from_rank-goes_on-always-goal
 guide-impl-Guide-from_rank-goes_on-always it =
     let old = it.args.self.old.root in
-    let (is, stands) = it.heard-news.ensures.value in
+    let (is, stands) = it.heard-news.ensures.is in
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.heard_from.ensures.io) in
     own_steps λ _ (left, out). (it.borrow-heard.new, left,
       answered (RootMet.Hears it.args.rank it.in-Some.field-0) (hears_in old old.phase it.args.rank it.in-Some.field-0)
@@ -484,7 +499,7 @@ guide-impl-Guide-from_rank-goes_on-always it =
 pub guide-impl-Guide-from_rank-returns : goal.guide-impl-Guide-from_rank-returns-goal
 guide-impl-Guide-from_rank-returns it =
     let old = it.args.self.old.root in
-    let (is, stands) = it.heard-news.ensures.value in
+    let (is, stands) = it.heard-news.ensures.is in
     let quiet = silent_then (after_is_silent it.after.ensures.io) (comes_is_silent _ it.heard_from.ensures.io) in
     let ((pipes, ranks), root) = it.goes_on.ensures.plain.same in
     let (left, done, out, concludes) = it.goes_on.ensures.io in
@@ -493,6 +508,7 @@ guide-impl-Guide-from_rank-returns it =
       plain = record {
         same = (ap (λ (me : Guide). me.pipes) it.end-self ∙ pipes,
           ap (λ (me : Guide). me.links.ranks) it.end-self ∙ ranks ∙ (comes_same _ it.heard_from.ensures.io).1);
+        words = it.goes_on.ensures.plain.words;
       };
       io = (left, done,
         answered (RootMet.Hears it.args.rank it.in-Some.field-0) (hears_in old old.phase it.args.rank it.in-Some.field-0)
@@ -715,6 +731,7 @@ guide-impl-Guide-hears-returns-in_default it =
             plain = record {
               same = (ap (λ (me : Guide). me.pipes) now ∙ same_pipes ∙ pipes,
                 ap (λ (me : Guide). me.links.ranks) now ∙ same_ranks ∙ ranks);
+              words = λ answer is. way.from_mover-now.ensures.plain.words answer (sym way.now-is ∙ is);
             };
             io = (left, λ fine. done (sym (ap breaks way.now-is) ∙ fine),
               subst (λ (new : Guide). Leads old.pipes.orders old.root new.root it.io.old it.if-rank-eq0.io left) (sym now)
@@ -737,6 +754,7 @@ guide-impl-Guide-hears-returns-in_default it =
             plain = record {
               same = (ap (λ (me : Guide). me.pipes) now ∙ same_pipes ∙ pipes,
                 ap (λ (me : Guide). me.links.ranks) now ∙ same_ranks ∙ ranks);
+              words = λ answer is. way.from_rank-now.ensures.plain.words answer (sym way.now-is ∙ is);
             };
             io = (left, λ fine. done (sym (ap breaks way.now-is) ∙ fine),
               subst (λ (new : Guide). Leads old.pipes.orders old.root new.root it.io.old it.if-rank-eq0.io left) (sym now)
@@ -803,7 +821,10 @@ guide-impl-Guide-hears-returns it =
     let all : it.loop-rank.rank ≡ length it.args.there.now = omega only (within, it.loop-rank-test.is, it.len.ensures.value) in
     let now = it.end-self in
     record {
-      plain = record { same = (ap (λ (me : Guide). me.pipes) now ∙ pipes, ap (λ (me : Guide). me.links.ranks) now ∙ ranks) };
+      plain = record {
+        same = (ap (λ (me : Guide). me.pipes) now ∙ pipes, ap (λ (me : Guide). me.links.ranks) now ∙ ranks);
+        words = λ _ never. absurd (grind only never);
+      };
       io = ([], λ _. refl,
         subst (λ (new : Guide). Leads old.pipes.orders old.root new.root it.io.old it.loop-rank.io []) (sym now) so_far,
         inl (refl,
@@ -844,7 +865,10 @@ guide-impl-Guide-goes_on-returns it =
               let only : (old.own && only_others old.root.phase) ≡ true =
                 grind only (one.if-own.is, one.only_others.ensures.value, one.if-only_others.is) in
               record {
-                plain = record { same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now) };
+                plain = record {
+                  same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now);
+                  words = λ _ is. absurd (grind only (way.value-is, is));
+                };
                 io = finished {result = Now.Wait} way.in-Wait.is way.value-is (way.io-is ∙ one.io-is) (λ _. refl)
                   (nothing_written (after_is_silent one.after-due.ensures.io))
                   (refl, subst (λ only. Waits only old new it.io.old one.after-due.io) (sym only) (one.after-due.result, one.after-due.ensures.io, now));
@@ -856,7 +880,10 @@ guide-impl-Guide-goes_on-returns it =
                 | inr its ↦ grind only (its.if-own.is, its.only_others.ensures.value, its.if-only_others.is)
               ] in
               record {
-                plain = record { same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now) };
+                plain = record {
+                  same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now);
+                  words = λ _ is. absurd (grind only (way.value-is, is));
+                };
                 io = finished {result = Now.Wait} way.in-Wait.is way.value-is (way.io-is ∙ one.io-is) (λ _. refl) quiet
                   (refl, subst (λ only. Waits only old new it.io.old it.io.old) (sym none) (now, refl));
               }
@@ -865,7 +892,10 @@ guide-impl-Guide-goes_on-returns it =
           let now : new ≡ record old { links = after_turn old.links } =
             it.end-self ∙ way.self-is ∙ ap (λ links. record old { links = links }) way.all_heard.ensures.value in
           record {
-            plain = record { same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now) };
+            plain = record {
+              same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now);
+              words = λ answer is. it.requires.plain answer (grind only (way.in-Done.is, way.value-is, is));
+            };
             io = finished {result = Now.Done way.in-Done.field-0} way.in-Done.is way.value-is way.io-is (λ _. refl) quiet (refl, now, refl);
           }
       | inr (inr (inl way)) ↦ 
@@ -887,6 +917,7 @@ guide-impl-Guide-goes_on-returns it =
               same = ((ap (λ (me : Guide). me.pipes) now ∙ pipes,
                 ap (λ (me : Guide). me.links.ranks) now ∙ ranks ∙ ap (λ (links : Links). links.ranks) turned),
                 ap (λ (me : Guide). me.root) now ∙ root);
+              words = λ _ is. absurd (grind only (result, is));
             };
             io = finished {result = cond all Now.Wait Now.Broken} way.in-Undo.is result way.io-is (λ fine. done (all_got all fine))
               (subst (λ words. Writes old.pipes.orders (cond own [ words ] []) it.io.old way.send.io left) same_words writes)
@@ -896,13 +927,19 @@ guide-impl-Guide-goes_on-returns it =
           let now : new ≡ record old { links = after_turn old.links } =
             it.end-self ∙ way.self-is ∙ ap (λ links. record old { links = links }) way.all_heard-in-Full.ensures.value in
           record {
-            plain = record { same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now) };
+            plain = record {
+              same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now);
+              words = λ _ is. absurd (grind only (way.value-is, is));
+            };
             io = finished {result = Now.Full} way.in-Full.is way.value-is way.io-is (λ _. refl) quiet (refl, now, refl);
           }
       | inr (inr (inr (inr way))) ↦ 
           let now : new ≡ old = it.end-self ∙ way.self-is in
           record {
-            plain = record { same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now) };
+            plain = record {
+              same = ((ap (λ (me : Guide). me.pipes) now, ap (λ (me : Guide). me.links.ranks) now), ap (λ (me : Guide). me.root) now);
+              words = λ _ is. absurd (grind only (way.value-is, is));
+            };
             io = finished {result = Now.Failed way.in-Failed.field-0} way.in-Failed.is way.value-is way.io-is (λ _. refl) quiet (refl, now, refl);
           }
     ]

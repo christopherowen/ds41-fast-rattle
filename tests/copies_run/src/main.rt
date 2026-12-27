@@ -12,6 +12,7 @@
 #![targets("x86_64-linux")]
 
 use copies::{Copy, Text};
+use spelled::{word, words};
 use std::io;
 use std::vec::Vec;
 
@@ -29,7 +30,7 @@ fn main() -> u8 {
 }
 
 fn go_through(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
-    let prompt = list(input, at);
+    let prompt = words(list(input, at)).unwrap();
     let mut text = Text::new(prompt.as_slice());
     let mut left = next(input, at);
     while 0 < left && *at < input.len() / 4 {
@@ -37,7 +38,7 @@ fn go_through(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
         if kind == 0 {
             let more = list(input, at);
             for &token in more.as_slice() {
-                text.add(token);
+                text.add(word(token).unwrap());
             }
         } else if kind == 1 {
             let most = next(input, at);

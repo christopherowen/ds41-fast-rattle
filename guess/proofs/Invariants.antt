@@ -3,6 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.guess.crate.given as given
 use Rattle.guess.specs as specs
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from Rattle.vocabulary.specs use Words
 from native.List use length, replicate
 from std.Bool use false
 from std.List use ◌++◌
@@ -109,6 +110,7 @@ impl-Learner-drafts = record {
       (length now.drafts ≤ now.end) × (now.sums ≡ specs.sums_of now.recent (length now.recent))
         × (length now.recent ≤ 34 + length now.drafts)
         × (now.drafts ++ specs.chain now.self.now.guess now.recent (now.end - length now.drafts)
-            ≡ specs.chain now.self.now.guess (specs.recent now.text.now) now.end);
+            ≡ specs.chain now.self.now.guess (specs.recent now.text.now) now.end)
+        × Words now.drafts;
   loop-drafts-measure = λ now. now.end - length now.drafts;
 }

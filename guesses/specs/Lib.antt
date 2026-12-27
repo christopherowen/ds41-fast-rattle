@@ -26,6 +26,7 @@ from Rattle.orders.types use Answer, Drafting, Likely, Order, Sample
 from Rattle.orders.specs use message_fits
 use Rattle.routes.specs as routes-specs
 from Rattle.routes.types use Routes
+from Rattle.vocabulary.specs use Maybe_word
 from RattleGenerated.Prelude use None, Option, Some, ⊤, cond, leb
 from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, take
@@ -341,6 +342,13 @@ known (Some token ∷ rest) = token ∷ known rest
 abbrev pub token_in : List Likely → Option ℕ
 token_in [] = None
 token_in (likely ∷ _) = likely.token
+
+abbrev pub no_likely : Likely
+no_likely = record { token = None; chance = 0; }
+
+-- Where the drafter names a token, the model has it.
+abbrev pub Likely_words : List Likely → Type 0
+Likely_words others = (at : ℕ) → Maybe_word (get_or others at no_likely).token
 
 abbrev pub or_none : Option ℕ → ℕ
 or_none None = 0

@@ -17,6 +17,7 @@ ghost {
 ghost { from Rattle.chances.specs use Within };
 ghost { from Rattle.copies.specs use Right };
 ghost { from Rattle.shares.specs use sum_of };
+ghost { from Rattle.vocabulary.specs use Words };
 ghost { from native.List use drop, length };
 ghost { from std.List use ◌++◌ };
 
@@ -65,6 +66,7 @@ pub struct Request {
     accepted: u32,
     /// What comes next, as far as that is certain without the drafter. `guess` says so.
     certain: Vec<u32>,
+    ghost words: { Words certain },
 }
 
 /// Where the drafts of a slot come from.
@@ -161,7 +163,7 @@ impl Request {
     /// These tokens come next, as far as that is certain without the drafter. It holds until the text goes on.
     #[total]
     pub fn tell(&mut self, certain: Vec<u32>)
-        requires { Whole self.old }
+        requires { Whole self.old × Words certain }
         ensures whole { Whole self.new }
         ensures is { self.new ≡ with_certain self.old certain }
     {
@@ -170,7 +172,8 @@ impl Request {
 
     #[total]
     pub fn certain(&self) -> &[u32]
-        ensures { result.now ≡ self.now.certain }
+        ensures is { result.now ≡ self.now.certain }
+        ensures words { Words result.now }
     {
         self.certain.as_slice()
     }
@@ -591,7 +594,7 @@ fn between(part: u32, whole: u32, low: u32, high: u32) -> u32
 
 #[total]
 fn add_all(text: &mut Text, tokens: &[u32])
-    requires { Right text.old }
+    requires { Right text.old × Words tokens.now }
     ensures right { Right text.new }
     ensures is { text.new.tokens ≡ added text.old.tokens tokens.now }
 {
@@ -606,6 +609,7 @@ impl Request {
     /// A request that has read its prompt. The next token is at `at`, and up to `left` more may come.
     #[total]
     pub fn new(prompt: &[u32], heat: Heat, at: u32, left: u32) -> Request
+        requires words { Words prompt.now }
         ensures whole { Whole result }
         ensures is { result ≡ fresh prompt.now heat at left result.text }
         ensures text { result.text.tokens ≡ drop (length prompt.now - 65536) prompt.now }
@@ -629,7 +633,7 @@ impl Request {
         more: u32,
         tokens: &[u32],
     )
-        requires { Whole self.old × checked ≤ 8 × more ≤ 1000000 }
+        requires { Whole self.old × checked ≤ 8 × more ≤ 1000000 × Words tokens.now }
         ensures whole { Whole self.new }
         ensures is { Learnt self.old source chances.now checked accepted won more tokens.now self.new }
     {

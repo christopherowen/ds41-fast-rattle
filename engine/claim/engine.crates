@@ -71,5 +71,6 @@ digest ../../digest
 admit ../../admit
 pool ../../pool
 accept ../../accept
+vocabulary ../../vocabulary
 std library/std
 core library/core

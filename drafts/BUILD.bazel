@@ -7,6 +7,7 @@ rattle_library(
         "//copies",
         "//habits",
         "//shares",
+        "//vocabulary",
         "@rattle//library/std",
     ],
 )

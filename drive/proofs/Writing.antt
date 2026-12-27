@@ -13,6 +13,8 @@ from Rattle.guesses.types use Writer
 from Rattle.serve.types use Engine
 from Rattle.shown.types use Shown
 from Rattle.stage.types use Stage
+from Rattle.vocabulary.specs use All_words, Words
+from Rattle.vocabulary.specs.Lemmas.Words use push-words, take-words
 from native.List use length
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -72,7 +74,7 @@ short-push (_ ∷ rest) one (here, later) few = (here, short-push rest one later
 
 pub books-impl-Books-drafts-loop-one-preserved : goal.books-impl-Books-drafts-loop-one-preserved-goal
 books-impl-Books-drafts-loop-one-preserved it =
-    let (sum, short, later) = it.loop-one.invariant in
+    let (sum, short, later, words, waiting) = it.loop-one.invariant in
     let one = it.in-Some.field-0 in
     let drafts = it.if-slot-count.drafts in
     let now : it.loop-one.one-iterator ≡ one ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
@@ -85,6 +87,16 @@ books-impl-Books-drafts-loop-one-preserved it =
         | inr way ↦ omega only (ap length way.drafts-is)
       ] in
     let (here, rest) = subst Each_short now later in
+    let waiting-too : All_words (one ∷ it.borrow-next.new) = subst All_words now waiting in
+    let spelled : Words drafts = elim it.if-slot-count.branch [
+        | inl way ↦ elim way.after-match-job.branch [
+            | inl some ↦ subst Words (sym (way.drafts-is ∙ some.drafts-is ∙ some.truncate.ensures.keeps))
+                (take-words some.fitting-count.result one (waiting-too 0))
+            | inr none ↦ subst Words (sym (way.drafts-is ∙ none.drafts-is)) (waiting-too 0)
+          ]
+        | inr way ↦ subst Words (sym way.drafts-is) (waiting-too 0)
+      ] in
     let is = it.push.ensures.value in
     (omega only (ap all_of is, all-push it.loop-one.fitting drafts, fewer, ap all_of now, sum),
-      subst Each_short (sym is) (short-push it.loop-one.fitting drafts short (omega only (fewer, here))), rest)
+      subst Each_short (sym is) (short-push it.loop-one.fitting drafts short (omega only (fewer, here))), rest,
+      subst All_words (sym is) (push-words it.loop-one.fitting drafts words spelled), λ slot. waiting-too (suc slot))

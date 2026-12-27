@@ -22,12 +22,13 @@ ghost { from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, words_in };
 ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so, length_for };
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
-ghost { from Rattle.orders.specs use kind, may_end };
+ghost { from Rattle.orders.specs use in_vocabulary, kind, may_end };
 ghost { from Rattle.drive.specs.Few use Few };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use Has_lines };
 ghost { from Rattle.serve.specs use job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
+ghost { from Rattle.vocabulary.specs use All_tell };
 ghost { from native.List use length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌≢◌ };
@@ -350,6 +351,7 @@ impl Drive {
     /// The mover's answer to the last order, after so many microseconds.
     #[total]
     pub fn heard(self, answer: &Answer, us: u32) -> Result<Drive, Fault>
+        requires answer { in_vocabulary answer.now ≡ true }
         ensures { (after : _) → result ≡ Ok after → after.held ≡ self.held }
     {
         let Drive { mut books, doing, stage, shown, sent, held } = self;
@@ -456,6 +458,7 @@ fn end(
     requires lined { Has_lines books.lines run.step.pass.engine }
     requires fit { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks }
     requires all { length forked ≡ length forks }
+    requires words { All_tell forked }
     ensures { (after : _) → result ≡ Ok after → after.held ≡ held }
     requires steps { (held ≡ none) × (books.orders ≡ []) × All_ran books.pasts run flight forks stage }
     requires memory { Waits_so books.mapping (mapped_in run.step.pass.engine) stage.mapped (waiting held books.orders) }

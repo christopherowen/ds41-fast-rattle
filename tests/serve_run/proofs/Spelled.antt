@@ -1,0 +1,33 @@
+-- What the model gives with branches are tokens.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.serve_run.crate.needs {𝓁} as goal
+
+from Prim.Native.Nat use suc, zero
+from Rattle.vocabulary.specs use All_tell, Tells
+from RattleGenerated.Prelude use Option, Some, ℕ
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Path use subst, sym, ◌≡◌
+
+-- One of the lists.
+one-tells : (given : List (List (Option ℕ))) (at : ℕ) {own : List (Option ℕ)} → All_tell given → get_elem? given at ≡ Some own
+    → Tells own
+one-tells [] _ _ never = absurd (grind only never)
+one-tells (one ∷ _) zero all is = subst Tells (grind only is) (all 0)
+one-tells (_ ∷ rest) (suc at) all is = one-tells rest at (λ place. all (suc place)) is
+
+pub main-take_branched-after-requires-clause-words : goal.main-take_branched-after-requires-clause-words-goal
+main-take_branched-after-requires-clause-words it =
+    let (given, forked) = it.read_given-given.ensures.plain.words it.in-Some-read_given.field-0 it.in-Some-read_given.is in
+    (subst Tells (sym it.as_slice-then-len-gt0-2.ensures.value)
+        (one-tells it.as_slice-own.result.now 0 (subst All_tell (sym it.as_slice-own.ensures.value) given) it.element-value.is),
+      subst All_tell (sym it.as_slice-then-len-gt0-3.ensures.value) forked)
+
+pub main-take_branched-after-then-len-gt0-requires-clause-words : goal.main-take_branched-after-then-len-gt0-requires-clause-words-goal
+main-take_branched-after-then-len-gt0-requires-clause-words it =
+    let (given, forked) = it.read_given-us.ensures.plain.words it.in-Some-read_given-2.field-0 it.in-Some-read_given-2.is in
+    (subst Tells (sym it.as_slice-then-len-gt0-5.ensures.value)
+        (one-tells it.as_slice-own-then-len-gt0.result.now 0 (subst All_tell (sym it.as_slice-own-then-len-gt0.ensures.value) given) it.element-value.is),
+      subst All_tell (sym it.as_slice-then-len-gt0-6.ensures.value) forked)

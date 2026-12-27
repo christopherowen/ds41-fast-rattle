@@ -1,5 +1,6 @@
 //! What a request is, and what it gets.
 
+ghost { from Rattle.vocabulary.specs use Maybe_word, Words };
 ghost { from native.List use length };
 
 use grammar::node::Grammar;
@@ -43,6 +44,7 @@ pub struct Waiting {
     ghost short: { length request.prompt + request.most ≤ 1048576 },
     /// It isn't the only one that the request gets.
     ghost more: { (token : _) → first ≡ Some token → 1 < request.most },
+    ghost words: { Words request.prompt × Maybe_word first },
 }
 
 /// What there is to know of a request that has a slot, beside its text. It goes by the request's number and not by its
@@ -84,4 +86,5 @@ pub struct News {
     /// How many tokens of its prompt didn't have to run, because another request had left them. This is 0 if it was
     /// cancelled.
     pub cached: u32,
+    ghost words: { Words tokens },
 }

@@ -1,0 +1,161 @@
+-- Every draft is a token that the model has. Start at `impl-Guesses-ready-returns-clause-words`.
+
+from RattleGenerated.Prelude use List, Option, Some, ThisTarget, ℕ
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.guesses.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌*◌
+from Rattle.guesses.crate.proofs.Steps use below-at, split-true
+from Rattle.guesses.crate.proofs.Words use drop-likely, first-word, fits-likely, flat-words, known-words, take-likely
+from Rattle.guesses.specs use Asked_right, Likely_words, Right_beside, Was_asked, Was_open, known
+from Rattle.limbs.specs use Others_words
+from Rattle.orders.specs use each_fits, in_vocabulary, likely_fits, token_fits
+from Rattle.orders.specs.Lemmas.Words use fits-tells
+from Rattle.orders.types use Answer, Likely
+from Rattle.vocabulary.specs use Maybe_word, Tells, Words
+from Rattle.vocabulary.specs.Lemmas.Words use join-words, no-words, slice-words, take-tells
+from native.List use drop, get_elem?, length, take
+from std.Bool use true
+from std.List use ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- The drafter's tokens for one slot.
+counted-drafts : {count : ℕ} (heard : List (Option ℕ)) {own : List (Option ℕ)} {drafts : List ℕ}
+    → own ≡ take count (drop 0 heard) → drafts ≡ known own → Tells heard → Words drafts
+counted-drafts {count} heard {own} own-is drafts-is tells =
+    subst Words (sym drafts-is) (known-words own (subst Tells (sym own-is) (take-tells count heard tells)))
+
+drafts-fit : (tokens : List (Option ℕ)) (sure seen : List ℕ) (others after : List Likely)
+    → in_vocabulary (Answer.Drafts tokens sure seen others after) ≡ true
+    → Tells tokens × Likely_words others × Likely_words after
+drafts-fit tokens _ _ others after fits =
+    let (one, both) = split-true (each_fits token_fits tokens) fits in
+    let (two, three) = split-true (each_fits likely_fits others) both in
+    (fits-tells tokens one, fits-likely others two, fits-likely after three)
+
+pub study-learn-requires-clause-words : goal.study-learn-requires-clause-words-goal
+study-learn-requires-clause-words it =
+    slice-words 0 it.end.result it.args.text.now it.part.ensures.value it.requires.2
+
+pub guessed-invariant_of : goal.guessed-invariant_of-goal
+guessed-invariant_of it =
+    let (own, rest) : ℕ × List ℕ = (it.in-Some.field-0.now, it.borrow-next.new) in
+    let others : List Likely = it.loop-token.others.now in
+    let next : it.loop-token.token-iterator ≡ own ∷ rest = grind (it.next.ensures.value, it.in-Some.is) in
+    let (_, words, likely) = it.loop-token.invariant in
+    record {
+      words = (subst Words next words 0,
+        subst Maybe_word (sym it.token_in.ensures.value)
+          (first-word it.part-two.result.now
+            (subst Likely_words (sym it.part-two.ensures.value) (take-likely 1 others likely))),
+        subst Maybe_word (sym it.token_in-2.ensures.value)
+          (first-word it.part-three.result.now
+            (subst Likely_words (sym it.part-three.ensures.value)
+              (take-likely 1 (drop 1 others) (drop-likely 1 others likely)))));
+    }
+
+pub likeliest-plain-requires-clause-words : goal.likeliest-plain-requires-clause-words-goal
+likeliest-plain-requires-clause-words it =
+    let few = it.part-3.result.now in
+    subst Others_words (sym (it.as_slice.ensures.value ∙ it.flat.ensures.is))
+      (flat-words few
+        (subst Likely_words (sym it.part-3.ensures.value)
+          (take-likely (2 * it.len-count.result) it.args.others.now it.requires.1)))
+
+pub base_of-returns-clause-words : goal.base_of-returns-clause-words-goal
+base_of-returns-clause-words it = elim it.match-source.branch [
+  | inl way ↦ subst Words (sym (way.value-is ∙ way.new.ensures.value)) no-words
+  | inr (inl way) ↦
+      subst Words (sym (way.value-is ∙ way.copied.ensures.value))
+        (slice-words way.in-Copy.field-0.from it.args.count way.tokens.result.now way.part.ensures.value
+          way.tokens.ensures.words)
+  | inr (inr (inl way)) ↦
+      subst Words (sym (way.value-is ∙ way.copied-in-Table.ensures.value))
+        (slice-words 0 it.args.count way.certain.result.now way.part-in-Table.ensures.value way.certain.ensures.words)
+  | inr (inr (inr way)) ↦
+      subst Words (sym way.value-is)
+        (counted-drafts it.args.heard.now way.part-in-Drafter.ensures.value way.known.ensures.value it.requires.words)
+]
+
+pub tail_from-returns-clause-words : goal.tail_from-returns-clause-words-goal
+tail_from-returns-clause-words it =
+    let copy = it.go_on-copy.result in
+    subst Words (sym it.copied.ensures.value)
+      (slice-words copy.from copy.count it.tokens.result.now it.part.ensures.value it.tokens.ensures.words)
+
+pub impl-Asked-plans-base_of-drafts-requires-clause-words : goal.impl-Asked-plans-base_of-drafts-requires-clause-words-goal
+impl-Asked-plans-base_of-drafts-requires-clause-words it = it.loop-index.invariant.2
+
+pub impl-Asked-plans-invariant_of : goal.impl-Asked-plans-invariant_of-goal
+impl-Asked-plans-invariant_of it =
+    let base : Words it.base_of-drafts.result = it.base_of-drafts.ensures.words in
+    record {
+      words = elim it.after-match-source.branch [
+        | inl way ↦ elim way.after-if-whole.branch [
+            | inl on ↦
+                subst Words (sym (way.drafts-is ∙ on.drafts-is ∙ on.extend_from_copies.ensures.value))
+                  (join-words it.base_of-drafts.result on.as_slice-then-own-2.result.now base
+                    (subst Words (sym on.as_slice-then-own-2.ensures.value) on.tail_from-tail.ensures.words))
+            | inr off ↦ subst Words (sym (way.drafts-is ∙ off.drafts-is)) base
+          ]
+        | inr way ↦ subst Words (sym way.drafts-is) base
+      ];
+    }
+
+pub change-invariant_of-plan : goal.change-invariant_of-plan-goal
+change-invariant_of-plan it =
+    record {
+      words = subst Words (sym it.copied-drafts.ensures.value)
+          (slice-words 0 it.args.count it.args.drafts.now it.part.ensures.value it.requires.words);
+    }
+
+pub impl-Guesses-counted-chosen_of-choice-requires : goal.impl-Guesses-counted-chosen_of-choice-requires-goal
+impl-Guesses-counted-chosen_of-choice-requires it =
+    let ((_, _, _, beside, _, _), (below, _, _, _), tells, likely, after) = it.requires in
+    let found = ap (λ l. get_elem? l it.element-value-field-0.value) (sym it.deref-2.ensures.value) ∙ it.element-value-2.is in
+    let slot = below-at it.args.asked.now.who 0 below
+        (ap (λ who. get_elem? who 0) (sym it.as_slice.ensures.value) ∙ it.element-value-field-0.is) in
+    (subst Right_beside found (beside it.element-value-field-0.value slot),
+      subst Words (sym it.as_slice-3.ensures.value)
+        (counted-drafts it.args.heard.now it.part.ensures.value it.known-drafts.ensures.value tells),
+      likely, after)
+
+pub impl-Guesses-counted-invariant_of-opened : goal.impl-Guesses-counted-invariant_of-opened-goal
+impl-Guesses-counted-invariant_of-opened it =
+    record { words = counted-drafts it.args.heard.now it.part.ensures.value it.known-drafts.ensures.value it.requires.2; }
+
+pub impl-Guesses-heard-settle-settled-requires : goal.impl-Guesses-heard-settle-settled-requires-goal
+impl-Guesses-heard-settle-settled-requires it =
+    let ((requests, places, each, beside, was, _), fits) = it.requires in
+    let (tokens, others, after) = drafts-fit it.in-Drafts.tokens it.in-Drafts.sure it.in-Drafts.seen it.in-Drafts.others
+        it.in-Drafts.after (ap in_vocabulary (sym it.in-Drafts.is) ∙ fits) in
+    let taken : it.args.self.old.asked ≡ Some it.in-Some.field-0 = sym it.take-asked.ensures.value ∙ it.in-Some.is in
+    let asked : Asked_right it.in-Some.field-0 = subst Was_asked taken was in
+    ((requests, places, each, beside, subst Was_asked (sym it.take-asked.ensures.unnamed-2) tt, tt), asked, subst Tells (sym it.as_slice-5.ensures.value) tokens,
+      subst Likely_words (sym it.as_slice-6.ensures.value) others,
+      subst Likely_words (sym it.as_slice-7.ensures.value) after)
+
+pub impl-Guesses-followed-answered-count-requires : goal.impl-Guesses-followed-answered-count-requires-goal
+impl-Guesses-followed-answered-count-requires it =
+    let ((_, _, _, beside, _, was), fits) = it.requires in
+    let (tokens, _, _) = drafts-fit it.in-Drafts.tokens it.in-Drafts.sure it.in-Drafts.seen it.in-Drafts.others
+        it.in-Drafts.after (ap in_vocabulary (sym it.in-Drafts.is) ∙ fits) in
+    let taken : it.args.self.old.opened ≡ Some it.in-Some.field-0 = sym it.take-open.ensures.value ∙ it.in-Some.is in
+    let (slot, question) = subst Was_open taken was in
+    let place = ap (λ l. get_elem? l it.in-Some.field-0.slot) (sym it.deref.ensures.value) ∙ it.element-value.is in
+    let known-is = it.as_slice-2.ensures.value ∙ it.known-tokens.ensures.value in
+    (question, (subst Right_beside place (beside it.in-Some.field-0.slot slot)).2,
+      ap length it.as_slice-2.ensures.value ∙ sym it.len-2.ensures.value ∙ it.if-len-wanted-2.is ∙ it.wanted.is,
+      ap length it.as_slice-3.ensures.value ∙ sym it.len-else-len-wanted.ensures.value
+        ∙ it.if-len-wanted-else-len-wanted.is ∙ it.wanted.is,
+      subst Words (sym known-is)
+        (known-words it.as_slice.result.now (subst Tells (sym it.as_slice.ensures.value) tokens)))
+
+pub impl-Guesses-ready-returns-clause-words : goal.impl-Guesses-ready-returns-clause-words-goal
+impl-Guesses-ready-returns-clause-words it = it.loop-slot.invariant.6
+
+pub impl-Guesses-of-returns-clause-words : goal.impl-Guesses-of-returns-clause-words-goal
+impl-Guesses-of-returns-clause-words it =
+    subst Words (sym it.copied.ensures.value)
+      (slice-words 0 it.lesser-most.result it.as_slice-2.result.now it.part.ensures.value
+        (subst Words (sym it.as_slice-2.ensures.value) it.invariant_of-value.words))

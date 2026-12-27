@@ -7,7 +7,8 @@ from Rattle.alone.types use Alone
 from Rattle.copies.specs use copied as found_by
 from Rattle.copies.types use Copy, Text
 use Rattle.drafts.specs as drafts-specs
-from Rattle.drafts.specs use All_there, All_work, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of, uncopied
+from Rattle.drafts.specs use
+    All_there, All_work, Each_few, One_there, Whole, drafting, is_drafter, picked, room_of, uncopied
 from Rattle.drafts.types use Cut, Limits, Request, Source
 use Rattle.guess.specs as guess-specs
 from Rattle.guess.types use Learner
@@ -22,14 +23,23 @@ from Rattle.guesses.crate.proofs.Steps use
     take-all, take-few, take-length, there, whole-at, whole-in, zero-most
 from Rattle.guesses.crate.proofs.Trees use
     change-first, change-none, found-or, last-false, mine, others, past-or, side-here, side-is, side-there, without-plan
+from Rattle.guesses.crate.proofs.Words use drop-likely, later-words, no-likely, take-likely
 from Rattle.guesses.specs use
-    Able, All_able, All_below, All_served, Asked_right, Each_beside, Each_inside, Each_short, Each_there, Inside, Inside_at, Nobody, Right, Right_beside, Served_at, all_of, base_of, certain_of, change, closed, drafting_of, drafting_one, first_depth, first_most, fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from, ready_from, replanned, routes_of, same_back, side_with, slots_fit, slots_of, sources_of, studied, tables_or_new, tail_from, tail_of, taught, tree_at, tree_from, tree_without, with_answer, without, writer_at
+    Able, All_able, All_below, All_served, Asked_right, Each_beside, Each_inside, Each_short, Each_there, Inside,
+    Inside_at, Likely_words, Nobody, Right, Right_beside, Served_at, all_of, base_of, certain_of, change, closed,
+    drafting_of, drafting_one, first_depth, first_most, fits, followed_of, from_open, guessed, is_same, is_there,
+    is_there_tree, known, last_of, lesser, live, matching, no_plan, not, numbered, of_writer, one_ready, place_of,
+    plan_at, plan_of, plan_or_none, plans_from, ready_from, replanned, routes_of, same_back, side_with, slots_fit,
+    slots_of, sources_of, studied, tables_or_new, tail_from, tail_of, taught, tree_at, tree_from, tree_without,
+    with_answer, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Tree, Writer
 from Rattle.limbs.specs use answered, learned_rows
 from Rattle.limbs.types use Choice, Side
 from Rattle.misses.types use Guess
 from Rattle.orders.types use Likely
 from Rattle.routes.types use Routes
+from Rattle.vocabulary.specs use All_words, Tells, Words
+from Rattle.vocabulary.specs.Lemmas.Words use drop-tells, drop-words, no-words, none-tell, push-words
 from Rattle.wire.specs use starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
 from native.Bool use eqb, ltb
@@ -236,10 +246,12 @@ guessed-loop-token-preserved it =
         it.token_in.ensures.value it.token_in-2.ensures.value it.chance_in.ensures.value it.likely_in.ensures.value
         it.likely_in-2.ensures.value in
     let all = it.borrow-push.new in
-    ap (λ l. all ++ guessed rest l it.part-others.result.now) seen-is
-      ∙ ap (λ l. all ++ guessed rest (drop 1 seen) l) others-is
-      ∙ push-on (it.push.ensures.value ∙ ap (λ g. it.loop-token.all ++ (g ∷ [])) one)
-        (ap (λ l. guessed l seen others) next) it.loop-token.invariant
+    let (same, words, likely) = it.loop-token.invariant in
+    (ap (λ l. all ++ guessed rest l it.part-others.result.now) seen-is
+        ∙ ap (λ l. all ++ guessed rest (drop 1 seen) l) others-is
+        ∙ push-on (it.push.ensures.value ∙ ap (λ g. it.loop-token.all ++ (g ∷ [])) one)
+          (ap (λ l. guessed l seen others) next) same,
+      drop-words 1 (own ∷ rest) (subst Words next words), subst Likely_words (sym others-is) (drop-likely 2 others likely))
 
 -- ## The tree of a slot that writes alone
 
@@ -297,10 +309,14 @@ by_chance-drawn-choice-requires it =
     ] in
     let short = take-few it.args.after.now it.if-same_token.known in
     let part = ap length it.part-2.ensures.value in
-    (omega only (count, few), it.raise-guesses.ensures.within, it.requires.2,
+    (omega only (count, few), it.raise-guesses.ensures.within, it.requires.0.2,
       ap length it.as_slice-6.ensures.value ∙ it.later-tokens.ensures.same ∙ sym tokens,
       omega only (tokens, it.later-tokens.ensures.few, part, short, known), it.terms_of.ensures.few.0,
-      it.terms_of.ensures.few.1)
+      it.terms_of.ensures.few.1,
+      subst Words (sym (it.as_slice-5.ensures.value ∙ it.later-tokens.ensures.is.0))
+        (later-words it.part-2.result.now
+          (subst Likely_words (sym it.part-2.ensures.value)
+            (take-likely it.if-same_token.known it.args.after.now it.requires.3))))
 
 -- ## The drafts
 
@@ -471,7 +487,7 @@ impl-Asked-plans-loop-index-preserved it =
     let (slot, count, rows, deep) : ℕ × ℕ × ℕ × ℕ =
         (it.element-value.value, it.element-counts.value, it.loop-index.rows, it.deep.result) in
     let (request, source) : Request × Source = (it.element-requests.value, it.element-value-2.value) in
-    let (_, same) = it.loop-index.invariant in
+    let (_, same, tells) = it.loop-index.invariant in
     let after = it.after-match-source in
     let found-slot : get_elem? who at ≡ Some slot =
         ap (λ l. get_elem? l at) (sym it.deref.ensures.value) ∙ it.element-value.is in
@@ -581,7 +597,8 @@ impl-Asked-plans-loop-index-preserved it =
       ap (λ n. all ++ later n it.part-chances.result.now after.heard.now) left-is
         ∙ ap (λ l. all ++ later left l after.heard.now) chances-is
         ∙ ap (λ h. all ++ later left (drop 8 chances) h) heard-is
-        ∙ push-on (it.push.ensures.value ∙ ap (λ p. it.loop-index.plans ++ (p ∷ [])) plan-is) step same)
+        ∙ push-on (it.push.ensures.value ∙ ap (λ p. it.loop-index.plans ++ (p ∷ [])) plan-is) step same,
+      subst Tells (sym heard-is) (drop-tells (cond (is_drafter source) deep 0) heard tells))
 
 -- ## The whole
 
@@ -677,22 +694,23 @@ impl-Guesses-ready-loop-slot-preserved it =
     let (slot, rows, places) : ℕ × ℕ × ℕ = (it.loop-slot.slot, it.loop-slot.rows, self.limits.places) in
     let (all, new, drafts) : List (List ℕ) × List (List ℕ) × List ℕ =
         (it.loop-slot.all, it.borrow-push.new, it.match-place_of.drafts) in
-    let (_, long, free, same, each, short) = it.loop-slot.invariant in
-    let (is, few, own) : (drafts ≡ of_writer self (writer_at slot writers) slot rows) × (length drafts ≤ lesser 8 rows)
-          × Inside_at places (writer_at slot writers) drafts = elim it.match-place_of.branch [
+    let (_, long, free, same, each, short, words) = it.loop-slot.invariant in
+    let (is, few, own, spelled) : (drafts ≡ of_writer self (writer_at slot writers) slot rows)
+          × (length drafts ≤ lesser 8 rows) × Inside_at places (writer_at slot writers) drafts × Words drafts = elim it.match-place_of.branch [
         | inl way ↦
             let writer = place-first slot writers way.in-Some.field-0
                 (sym it.place_of.ensures.is ∙ way.in-Some.is) way.element-writers.is in
             (way.drafts-is ∙ way.of-drafts.ensures.is ∙ ap (λ w. of_writer self w slot rows) (sym writer),
               subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym way.drafts-is) way.of-drafts.ensures.few,
               subst (λ w. Inside_at places w drafts) (sym writer)
-                (subst (Inside places way.element-writers.value) (sym way.drafts-is) way.of-drafts.ensures.inside))
+                (subst (Inside places way.element-writers.value) (sym way.drafts-is) way.of-drafts.ensures.inside),
+              subst Words (sym way.drafts-is) way.of-drafts.ensures.words)
         | inr way ↦
             let nobody = place-none slot 0 writers (sym it.place_of.ensures.is ∙ way.in-None.is) in
             let nothing : drafts ≡ [] = way.drafts-is ∙ way.new-drafts.ensures.value in
             (nothing ∙ ap (λ w. of_writer self w slot rows) (sym nobody),
               subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym nothing) (zero-most (lesser 8 rows)),
-              subst (λ w. Inside_at places w drafts) (sym nobody) nothing)
+              subst (λ w. Inside_at places w drafts) (sym nobody) nothing, subst Words (sym nothing) no-words)
       ] in
     let left-is : it.less-rows-2.result ≡ rows - lesser (length drafts) 8 =
         it.less-rows-2.ensures.value
@@ -708,7 +726,8 @@ impl-Guesses-ready-loop-slot-preserved it =
         ∙ push-on it.push.ensures.value (ready-on self writers slot rows it.loop-slot-test.is is) same,
       subst (Each_inside places writers 0) (sym it.push.ensures.value)
         (inside-more places writers 0 slot all drafts (omega only long) each own),
-      subst Each_short (sym it.push.ensures.value) (short-more all drafts short (grind only few)))
+      subst Each_short (sym it.push.ensures.value) (short-more all drafts short (grind only few)),
+      subst All_words (sym it.push.ensures.value) (push-words all drafts words spelled))
 
 pub impl-Guesses-plan-settle-settled-requires : goal.impl-Guesses-plan-settle-settled-requires-goal
 impl-Guesses-plan-settle-settled-requires it =
@@ -720,7 +739,7 @@ impl-Guesses-plan-settle-settled-requires it =
     (it.serve.ensures.right, (subst All_below (sym who-is) (slots-few writers all),
       it.sources-sources.ensures.count ∙ sym (ap length who-is ∙ long),
       omega only (ap length who-is, long, most-writers {rows = it.args.self.old.limits.rows} few),
-      it.sources-sources.ensures.few))
+      it.sources-sources.ensures.few), none-tell, no-likely, no-likely)
 
 pub impl-Guesses-plan-returns-clause-able : goal.impl-Guesses-plan-returns-clause-able-goal
 impl-Guesses-plan-returns-clause-able it _ =
@@ -808,7 +827,7 @@ impl-Guesses-sources-returns-clause-count it =
 
 pub impl-Guesses-counted-cut-counts-requires : goal.impl-Guesses-counted-cut-counts-requires-goal
 impl-Guesses-counted-cut-counts-requires it =
-    let ((_, _, there-all, _, _, _), (below, same, few, each)) = it.requires in
+    let ((_, _, there-all, _, _, _), (below, same, few, each), _, _, _) = it.requires in
     let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
     let who-is = it.as_slice-else-len-eq1-2.ensures.value in
     let sources-is = it.as_slice-else-len-eq1-3.ensures.value in
@@ -822,7 +841,7 @@ counted_by cut = record { counts = cut.counts; chances = cut.chances; whole = tr
 
 pub impl-Guesses-counted-returns-else-len-eq1-clause-is : goal.impl-Guesses-counted-returns-else-len-eq1-clause-is-goal
 impl-Guesses-counted-returns-else-len-eq1-clause-is it =
-    let (_, (_, same, _, _)) = it.requires in
+    let (_, (_, same, _, _), _, _, _) = it.requires in
     let (self, asked) : Guesses × Asked = (it.args.self.now, it.args.asked.now) in
     let (sure, seen, turn) : List ℕ × List ℕ × ℕ = (it.args.sure.now, it.args.seen.now, self.turn % 4294967296) in
     let (who, sources) : List ℕ × List Source =
@@ -843,11 +862,11 @@ impl-Guesses-counted-returns-else-len-eq1-clause-is it =
 
 pub impl-Guesses-settle-plans-plans-requires : goal.impl-Guesses-settle-plans-plans-requires-goal
 impl-Guesses-settle-plans-plans-requires it =
-    let ((_, _, there-all, _, _, _), (below, same, _, _)) = it.requires in
+    let ((_, _, there-all, _, _, _), (below, same, _, _), tells, _, _) = it.requires in
     let (requests, who) : List Request × List ℕ = (it.args.self.now.requests, it.args.asked.now.who) in
     (subst (λ l. All_there l who) (sym it.as_slice-requests.ensures.value) (all-there requests who there-all below),
      same,
-      ap length it.as_slice.ensures.value ∙ it.counted-counts.ensures.count)
+      ap length it.as_slice.ensures.value ∙ it.counted-counts.ensures.count, tells)
 
 pub impl-Guesses-of-returns-else-plan_of-clause-is : goal.impl-Guesses-of-returns-else-plan_of-clause-is-goal
 impl-Guesses-of-returns-else-plan_of-clause-is it =

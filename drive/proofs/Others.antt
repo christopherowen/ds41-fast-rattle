@@ -227,8 +227,8 @@ impl-Drive-new-invariant_of-result it =
       sized = grind only (it.open.ensures.same, it.new-books.ensures.same, it.new-stage.ensures.value, it.open.ensures.pages, it.bare-stepper.ensures.paged);
     }
 
-pub books-impl-Books-pass-returns-2-clause-given : goal.books-impl-Books-pass-returns-2-clause-given-goal
-books-impl-Books-pass-returns-2-clause-given it sent is =
+pub books-impl-Books-pass-returns-clause-given : goal.books-impl-Books-pass-returns-clause-given-goal
+books-impl-Books-pass-returns-clause-given it sent is =
     let how : How = record { as_many = it.args.as_many; as_shown = it.as_shown-as_shown.result; } in
     let words = it.in_ok-words.field-0 in
     elim it.if-len-eq0.branch [
@@ -237,23 +237,23 @@ books-impl-Books-pass-returns-2-clause-given it sent is =
     ]
 
 -- A pass gives and takes no memory.
-pub books-impl-Books-pass-returns-2-clause-slabs : goal.books-impl-Books-pass-returns-2-clause-slabs-goal
-books-impl-Books-pass-returns-2-clause-slabs it sent is =
+pub books-impl-Books-pass-returns-clause-slabs : goal.books-impl-Books-pass-returns-clause-slabs-goal
+books-impl-Books-pass-returns-clause-slabs it sent is =
     (grind only is, elim it.if-len-eq0.branch [
       | inl way ↦ run-keeps it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-keeps way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
     ])
 
-pub books-impl-Books-pass-returns-2-clause-sized : goal.books-impl-Books-pass-returns-2-clause-sized-goal
-books-impl-Books-pass-returns-2-clause-sized it sent is =
+pub books-impl-Books-pass-returns-clause-sized : goal.books-impl-Books-pass-returns-clause-sized-goal
+books-impl-Books-pass-returns-clause-sized it sent is =
     elim it.if-len-eq0.branch [
       | inl way ↦ run-sizes it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-sizes way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf
     ]
 
 -- It uses up the masks.
-pub books-impl-Books-pass-returns-2-clause-masked : goal.books-impl-Books-pass-returns-2-clause-masked-goal
-books-impl-Books-pass-returns-2-clause-masked it sent is =
+pub books-impl-Books-pass-returns-clause-masked : goal.books-impl-Books-pass-returns-clause-masked-goal
+books-impl-Books-pass-returns-clause-masked it sent is =
     elim it.if-len-eq0.branch [
       | inl way ↦ run-clears it.asked_for-asked.result it.unwrap-work.result it.args.stage sent.1 grind_qf
       | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage sent.1 grind_qf

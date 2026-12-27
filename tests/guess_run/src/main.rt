@@ -7,6 +7,7 @@
 #![targets("x86_64-linux")]
 
 use guess::Learner;
+use spelled::known;
 use std::io;
 use std::vec::Vec;
 
@@ -23,7 +24,7 @@ fn main() -> u8 {
         while text.len() < all as usize && at < input.len() / 4 {
             text.push(next(&input, &mut at));
             if prompt as usize <= text.len() {
-                guess.learn(text.as_slice(), if text.len() == prompt as usize { 0 } else { text.len() - 1 });
+                guess.learn(known(text.as_slice()).unwrap(), if text.len() == prompt as usize { 0 } else { text.len() - 1 });
                 let drafts = guess.drafts(text.as_slice(), most as usize);
                 put(&mut output, drafts.len() as u32);
                 let mut told = 0;

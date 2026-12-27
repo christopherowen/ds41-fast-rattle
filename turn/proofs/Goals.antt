@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.vocabulary.specs.Lemmas.Words use no-words
+from Rattle.vocabulary.specs use Words
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.order.specs use Alone, First, FirstShort, Planned, Shorts, streak
@@ -13,7 +15,9 @@ from Rattle.turn.specs use
 from Rattle.turn.types use Hold
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use drop, get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-append, length-set, set, take
+from native.List use
+    drop, get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length, length-append, length-set, set,
+    take
 from std.Bool use Bool, false, not, true, ◌&&◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -247,6 +251,17 @@ hold_of-returns it = elim it.if-slot-len.branch [
   | inl way ↦ way.value-is ∙ sym (is-item {all = it.args.holds.now} {at = it.args.slot} None way.element-holds.is).1
   | inr way ↦ way.value-is ∙ sym (beyond it.args.holds.now it.args.slot None (omega only (way.if-slot-len.is, it.len.ensures.value)))
 ]
+
+pub want-invariant_of-result-2 : goal.want-invariant_of-result-2-goal
+want-invariant_of-result-2 it = record {
+  words = elim it.if-slot-len.branch [
+    | inl way ↦ subst Words
+        (sym (way.own-is ∙ way.extend_from_copies.ensures.value ∙ ap (◌++ way.as_slice.result.now) it.new-own.ensures.value
+          ∙ way.as_slice.ensures.value ∙ sym (is-item {all = it.args.drafts.now} {at = it.args.slot} [] way.element-drafts.is).1))
+        (it.requires.words it.args.slot)
+    | inr way ↦ subst Words (sym (way.own-is ∙ it.new-own.ensures.value)) no-words
+  ];
+}
 
 pub want-returns : goal.want-returns-goal
 want-returns it =

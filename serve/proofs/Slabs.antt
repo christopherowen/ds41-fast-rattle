@@ -71,6 +71,7 @@ right-beside {engine} {rows = rows} {cells} {later} slab sane sound kept unused 
 pub slabs-impl-Engine-add_slab-invariant_of-self : goal.slabs-impl-Engine-add_slab-invariant_of-self-goal
 slabs-impl-Engine-add_slab-invariant_of-self it = record {
   sane = still-sane it.add_slab.ensures.same it.ranges.self-invariant.sane;
+  words = it.ranges.self-invariant.words;
 }
 
 pub slabs-impl-Engine-add_slab-returns-clause-right : goal.slabs-impl-Engine-add_slab-returns-clause-right-goal
@@ -83,6 +84,7 @@ slabs-impl-Engine-add_slab-returns-clause-right it added model rows cells later 
 pub slabs-impl-Engine-take_slab-invariant_of-self : goal.slabs-impl-Engine-take_slab-invariant_of-self-goal
 slabs-impl-Engine-take_slab-invariant_of-self it = record {
   sane = still-sane it.take_slab.ensures.same it.ranges.self-invariant.sane;
+  words = it.ranges.self-invariant.words;
 }
 
 pub slabs-impl-Engine-take_slab-returns-clause-right : goal.slabs-impl-Engine-take_slab-returns-clause-right-goal
@@ -105,6 +107,7 @@ slabs-impl-Engine-bare-invariant_of-engine it =
         runs = λ slot job has. absurd (not-none (sym has ∙ it.new-engine.ensures.nobody slot));
         idle = λ _ _. rw no_active refl;
       };
+      words = it.new-engine.range-invariant.words;
     }
 
 pub slabs-impl-Engine-bare-returns-clause-empty : goal.slabs-impl-Engine-bare-returns-clause-empty-goal

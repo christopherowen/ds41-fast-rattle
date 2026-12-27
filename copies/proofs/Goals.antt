@@ -211,7 +211,7 @@ add-more text token {value = value} {bucket = own} (same, _, room, last, before)
 
 pub impl-Text-add-returns-then-at-lt3-clause-right : goal.impl-Text-add-returns-then-at-lt3-clause-right-goal
 impl-Text-add-returns-then-at-lt3-clause-right it =
-    grind (add-few it.args.self.old it.args.token it.requires (grind))
+    grind (add-few it.args.self.old it.args.token it.requires.0 (grind))
 
 -- ## The nearest place
 
@@ -279,7 +279,7 @@ impl-Text-add-returns-clause-right it =
         grind (one, two, three, get-last old.tokens it.args.token) in
     let is = or-found (heads old.last at) it.bucket-bucket.result {one = it.element-value-4.value} (grind) in
     grind (add-more old it.args.token {value = it.element-value-4.value} {bucket = it.bucket-bucket.result}
-      it.requires (grind) (grind) (grind) here (sym is))
+      it.requires.0 (grind) (grind) (grind) here (sym is))
 
 pub impl-Text-nearest-returns-clause-is : goal.impl-Text-nearest-returns-clause-is-goal
 impl-Text-nearest-returns-clause-is it =

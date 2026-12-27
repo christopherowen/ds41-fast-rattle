@@ -56,6 +56,7 @@ pub mod Sent
 pub mod Shortening
 pub mod Slabs
 pub mod Spare
+pub mod Spelled
 pub mod Split
 pub mod Stays
 pub mod Stepping

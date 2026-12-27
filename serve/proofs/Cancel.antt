@@ -61,6 +61,7 @@ impl-Engine-cancel-invariant_of-self it =
           | inl same ↦ omega only (same, sane.known slot runs.inside)
           | inr none ↦ omega only none
         ]);
+      words = it.ranges.self-invariant.words;
     }
 
 pub impl-Engine-cancel-returns-clause-others : goal.impl-Engine-cancel-returns-clause-others-goal

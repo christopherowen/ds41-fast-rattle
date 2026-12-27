@@ -4,6 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Submit {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.accept.specs use Model, run
+from Rattle.vocabulary.specs.Lemmas.Words use set-words
+from Rattle.vocabulary.specs use All_words
 from Rattle.admit.specs use parked_at
 from Rattle.admit.specs.Memory use
     Evicted, Fits, Granted, HasPages, IsNext, Reaches, Sound, Usable, active_of, active_slots, donor_number, donor_tokens, is_parked, later,
@@ -12,19 +14,23 @@ from Rattle.admit.types use
     memory-Admitted as Admitted, memory-Active as Active, memory-Memory as Memory, memory-Start as Start, parked-Parked as Parked
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.pool.specs use count
-from Rattle.pool.specs.Cells use Cells, Made, Reads, Rows, clean-none, page_of, reads-beside, reads-carried, reads-fewer, reads-none, reads-same
+from Rattle.pool.specs.Cells use
+    Cells, Made, Reads, Rows, clean-none, page_of, reads-beside, reads-carried, reads-fewer, reads-none, reads-same
 from Rattle.pool.specs.Slots use Carries, Clean, HasRoom, Holds, Kept, Only, entries_of
 from Rattle.pool.types use Copied
 use Rattle.serve.crate.needs {𝓁} as goal
 from Rattle.serve.crate.proofs.Exact use more-entries, slot-room
 from Rattle.serve.crate.proofs.Lists use both, not-none, same-long, same-some, which
 from Rattle.serve.crate.proofs.State use active-append, active-new, others-set, sane-one
-from Rattle.serve.specs use Runs, Runs_on, Sane, Stays_or_goes, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same, text_of
+from Rattle.serve.specs use
+    Runs, Runs_on, Sane, Stays_or_goes, Submitted, held_by, is_sensible, job_of, sensible, shares, starts_same,
+    text_of
 from Rattle.serve.specs.Right use Right, Says
 from Rattle.serve.types use Engine, Job
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
-from native.List use get_elem?, get_or, get_or-set_same, length, length-set, length-take_of_le, set, take, take-take, take_of_length-le
+from native.List use
+    get_elem?, get_or, get_or-set_same, length, length-set, length-take_of_le, set, take, take-take, take_of_length-le
 from std.Bool use Bool, false, true, ◌&&◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -541,6 +547,7 @@ impl-Engine-submit_text-invariant_of-self-2 it =
     record {
       sane = now-sane {before = old} {after = after} {job = job} it.ranges.self-invariant.sane it.ranges.self-memory-invariant.sound it.ranges.self-memory-invariant.kept
       it.ranges-returned-self-memory.self-memory-invariant.kept (left step.reaches) step.begins step.granted is_texts is_jobs good it.requires.single;
+      words = subst All_words (sym is_texts) (set-words old.texts got.slot it.ranges.self-invariant.words it.requires.words);
     }
 
 pub impl-Engine-submit_text-returns-clause-admitted : goal.impl-Engine-submit_text-returns-clause-admitted-goal

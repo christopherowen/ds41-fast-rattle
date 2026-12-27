@@ -1,0 +1,90 @@
+-- Parts of lists of words, and lists made of some. Start at `join-words`.
+
+from RattleGenerated.Prelude use Some, ThisTarget, ◌≡◌
+mod Words ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ◌<◌
+from Rattle.vocabulary.specs use All_tell, All_words, Tells, Words
+from RattleGenerated.Prelude use List, Option, [], ℕ, ◌++◌, ◌∷◌
+from native.List use drop, get_elem?, set, take
+from std.Path use subst, sym
+
+pub no-words : Words []
+no-words _ = omega
+
+pub more-words : {token : ℕ} {rest : List ℕ} → token < 129280 → Words rest → Words (token ∷ rest)
+more-words first _ zero = first
+more-words _ rest (suc at) = rest at
+
+pub read-word : (all : List ℕ) (at : ℕ) {token : ℕ} → get_elem? all at ≡ Some token → Words all → token < 129280
+read-word [] _ never _ = absurd (grind only never)
+read-word (_ ∷ _) zero found words = subst (λ one. one < 129280) (grind only found) (words 0)
+read-word (_ ∷ rest) (suc at) found words = read-word rest at found (λ other. words (suc other))
+
+pub join-words : (one other : List ℕ) → Words one → Words other → Words (one ++ other)
+join-words [] _ _ words = words
+join-words (token ∷ one) other first words = more-words {token = token} {rest = one ++ other} (first zero)
+    (join-words one other (λ at. first (suc at)) words)
+
+-- One more at the end.
+pub push-word : (all : List ℕ) {token : ℕ} → Words all → token < 129280 → Words (all ++ (token ∷ []))
+push-word all {token} words word = join-words all (token ∷ []) words (more-words {token = token} {rest = []} word no-words)
+
+pub take-words : (count : ℕ) (tokens : List ℕ) → Words tokens → Words (take count tokens)
+take-words zero _ _ = no-words
+take-words (suc _) [] _ = no-words
+take-words (suc count) (token ∷ rest) words = more-words {token = token} {rest = take count rest} (words zero)
+    (take-words count rest (λ at. words (suc at)))
+
+pub drop-words : (count : ℕ) (tokens : List ℕ) → Words tokens → Words (drop count tokens)
+drop-words zero _ words = words
+drop-words (suc _) [] _ = no-words
+drop-words (suc count) (_ ∷ rest) words = drop-words count rest (λ at. words (suc at))
+
+-- A copy of a part of them.
+pub slice-words : (from_ count : ℕ) (all : List ℕ) {some : List ℕ} → some ≡ take count (drop from_ all) → Words all → Words some
+slice-words from_ count all is words = subst Words (sym is) (take-words count (drop from_ all) (drop-words from_ all words))
+
+-- One more list.
+pub push-words : (texts : List (List ℕ)) (text : List ℕ) → All_words texts → Words text → All_words (texts ++ (text ∷ []))
+push-words [] _ _ word zero = word
+push-words [] _ _ _ (suc slot) = no-words
+push-words (_ ∷ _) _ words _ zero = words 0
+push-words (_ ∷ rest) text words word (suc slot) = push-words rest text (λ other. words (suc other)) word slot
+
+pub set-words : (texts : List (List ℕ)) (slot : ℕ) {text : List ℕ} → All_words texts → Words text → All_words (set texts slot text)
+set-words [] _ _ _ _ = no-words
+set-words (_ ∷ _) zero _ words zero = words
+set-words (_ ∷ _) zero all _ (suc slot) = all (suc slot)
+set-words (_ ∷ _) (suc _) all _ zero = all zero
+set-words (_ ∷ rest) (suc at) all words (suc slot) = set-words rest at (λ slot. all (suc slot)) words slot
+
+-- ## The same of what rows gave
+
+pub none-tell : Tells []
+none-tell _ _ never = absurd (grind only never)
+
+pub take-tells : (count : ℕ) (given : List (Option ℕ)) → Tells given → Tells (take count given)
+take-tells zero _ _ at = none-tell at
+take-tells (suc _) [] _ at = none-tell at
+take-tells (suc _) (_ ∷ _) tells zero = tells zero
+take-tells (suc count) (_ ∷ rest) tells (suc at) = take-tells count rest (λ at. tells (suc at)) at
+
+pub drop-tells : (count : ℕ) (given : List (Option ℕ)) → Tells given → Tells (drop count given)
+drop-tells zero _ tells = tells
+drop-tells (suc _) [] _ = none-tell
+drop-tells (suc count) (_ ∷ rest) tells = drop-tells count rest (λ at. tells (suc at))
+
+pub push-tells : (given : List (List (Option ℕ))) (own : List (Option ℕ)) → All_tell given → Tells own
+    → All_tell (given ++ (own ∷ []))
+push-tells [] _ _ tells zero = tells
+push-tells [] _ _ _ (suc at) = none-tell
+push-tells (_ ∷ _) _ all _ zero = all 0
+push-tells (_ ∷ rest) own all tells (suc at) = push-tells rest own (λ other. all (suc other)) tells at
+
+pub set-tells : (given : List (List (Option ℕ))) (at : ℕ) {own : List (Option ℕ)} → All_tell given → Tells own
+    → All_tell (set given at own)
+set-tells [] _ _ _ _ = none-tell
+set-tells (_ ∷ _) zero _ tells zero = tells
+set-tells (_ ∷ _) zero all _ (suc place) = all (suc place)
+set-tells (_ ∷ _) (suc _) all _ zero = all zero
+set-tells (_ ∷ rest) (suc at) all tells (suc place) = set-tells rest at (λ place. all (suc place)) tells place

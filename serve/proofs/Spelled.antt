@@ -1,0 +1,68 @@
+-- All that serve gives and keeps is what the model has tokens for. Start at `impl-Engine-part-invariant_of-result`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.serve.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.vocabulary.specs.Lemmas.Words use more-words, no-words, slice-words
+from Rattle.vocabulary.specs use All_tell, Tells, Words
+from Rattle.accept.types use Branch
+from Rattle.serve.crate.proofs.Lists use read
+from Rattle.serve.specs use text_of
+from Rattle.serve.specs.Forks use branches_of
+from Rattle.serve.types use Fork
+from RattleGenerated.Prelude use Option, Some
+from native.List use get_elem?, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub impl-Engine-part-invariant_of-result : goal.impl-Engine-part-invariant_of-result-goal
+impl-Engine-part-invariant_of-result it =
+    let engine = it.args.self.now in
+    let text = it.as_slice-text.result.now in
+    let known : Words text = subst Words
+      (sym (it.as_slice-text.ensures.value ∙ read [] it.deref-2.ensures.value refl it.element-value-2.is))
+      (it.ranges.self-invariant.words it.args.slot) in
+    record {
+      words = (slice-words it.count-from.result it.if-rows-left.rows text it.copy_of-tokens.ensures.value known,
+        elim it.if-rows-left-2.branch [
+          | inl way ↦ subst Words (sym way.drafts-is) (slice-words 0 it.if-room-len.count it.args.want.now.drafts
+              (way.copy_of-drafts.ensures.value ∙ ap (take it.if-room-len.count) way.as_slice.ensures.value) it.ranges.want-invariant.words)
+          | inr way ↦ subst Words (sym (way.drafts-is ∙ way.new-drafts.ensures.value)) no-words
+        ]);
+    }
+
+pub impl-Engine-try_one-invariant_of-mine : goal.impl-Engine-try_one-invariant_of-mine-goal
+impl-Engine-try_one-invariant_of-mine it =
+    let one = it.args.one.now in
+    let tokens : it.borrow-push.new ≡ [ one.token ] = it.push.ensures.value ∙ ap (◌++ [ one.token ]) it.new-tokens.ensures.value in
+    record {
+      words = (subst Words (sym tokens) (more-words {token = one.token} {rest = []} it.ranges.one-invariant.words.0 no-words),
+        slice-words 0 it.if-most-len.count one.drafts
+          (it.copy_of.ensures.value ∙ ap (take it.if-most-len.count) it.as_slice-2.ensures.value) it.ranges.one-invariant.words.1);
+    }
+
+pub impl-Engine-restart-submit-requires-clause-words : goal.impl-Engine-restart-submit-requires-clause-words-goal
+impl-Engine-restart-submit-requires-clause-words it =
+    let text = text_of it.args.slot it.args.self.old in
+    slice-words 0 it.len-count.result text (it.copy_of-prompt.ensures.value
+        ∙ ap (take it.len-count.result) (it.as_slice.ensures.value ∙ read [] it.deref-3.ensures.value it.at.is it.element-value-3.is))
+      (it.ranges.self-invariant.words it.args.slot)
+
+pub impl-Pass-take-take_part-answer-requires-clause-words : goal.impl-Pass-take-take_part-answer-requires-clause-words-goal
+impl-Pass-take-take_part-answer-requires-clause-words it =
+    subst Tells (sym (it.as_slice.ensures.value ∙ read {all = it.args.given.now} {at = it.loop-at.at} [] refl refl it.element-given.is))
+      (it.requires.words it.loop-at.at)
+
+branches-tell : (at : ℕ) (forks : List Fork) (forked : List (List (Option ℕ))) → All_tell forked → (place : ℕ) (branch : Branch)
+    → get_elem? (branches_of at forks forked) place ≡ Some branch → Tells branch.given
+branches-tell _ [] _ _ _ _ never = absurd (grind only never)
+branches-tell at (_ ∷ _) forked tells zero branch is = subst Tells (grind only is) (tells at)
+branches-tell at (_ ∷ rest) forked tells (suc place) branch is = branches-tell (at + 1) rest forked tells place branch is
+
+pub impl-Pass-take_branched-take_part-answer-requires-clause-branches :
+    goal.impl-Pass-take_branched-take_part-answer-requires-clause-branches-goal
+impl-Pass-take_branched-take_part-answer-requires-clause-branches it at branch is =
+    branches-tell 0 it.args.forks.now it.args.forked.now it.requires.words.1 at branch
+      (ap (λ all. get_elem? all at) (sym (it.as_slice.ensures.value ∙ it.branches_of-branches.ensures.value)) ∙ is)

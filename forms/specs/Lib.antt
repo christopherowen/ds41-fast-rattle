@@ -1,11 +1,14 @@
 -- What the clients get whose answers have to follow a grammar.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Rattle.accept.types use Reason
 from Rattle.forms.types use End, Form, Told
 from Rattle.grammar.specs use Accepts, Begun, GoodGrammar
 from Rattle.grammar.types use node-Grammar as Grammar, state-State as State
-from Rattle.masks.specs use IsAt, RowFor, SeenRight, advanced, after_drafts, allows, answer, begin, if_any, inside, is_begun, may_come
+from Rattle.masks.specs use
+    IsAt, RowFor, SeenRight, advanced, after_drafts, allows, answer, begin, if_any, inside, is_begun, may_come
 pub from Rattle.masks.types use session-Advance as NextOf
 from Rattle.masks.types use session-Session as Session
 from RattleGenerated.Prelude use None, Option, Some, cond

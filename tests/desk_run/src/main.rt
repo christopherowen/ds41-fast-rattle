@@ -12,6 +12,7 @@ use drive::request::{End, News, Request};
 use errands::{does, Errand, Rules};
 use pace::rule::Rule;
 use replies::Limits;
+use spelled::words;
 use std::io;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -189,7 +190,7 @@ fn some_news(input: &[u8], at: &mut usize) -> News {
         tokens.push(next(input, at));
         left -= 1;
     }
-    News { id, tokens, end, cached }
+    News { id, tokens: words(tokens).unwrap(), end, cached }
 }
 
 /// The client's socket takes some bytes.

@@ -1,0 +1,4 @@
+//! Which numbers are tokens. The model has 129,280 of them, and a row for each. A number beyond them would have the mover
+//! read past its table, so every list of tokens says of itself that it has none (`Words` in `specs/Lib.antt`).
+
+#![targets("x86_64-linux")]

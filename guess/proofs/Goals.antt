@@ -17,6 +17,8 @@ from Rattle.guess.specs use
     mod64, next, nowhere, number, older, one_aged, or_one, own, places_by, places_of, powers, put, put_second, reached,
     recent, salts, says, second_start, sums_of, sums_to, symbol, taught, taught_long, told, told_short, trusted,
     with_entries
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use push-word
 from Rattle.wire.specs use starts_with
 from Rattle.guess.types use Entry, Guess, Learner, Place
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -529,8 +531,8 @@ impl-Guess-correct-in_bounds-value it =
       (in-range it.args.places.now it.args.table it.requires.0.0 it.requires.1 it.deref-long.ensures.value
         it.element-places.is)
 
-pub impl-Guess-correct-changed-deref_mut-requires : goal.impl-Guess-correct-changed-deref_mut-requires-goal
-impl-Guess-correct-changed-deref_mut-requires it =
+pub impl-Guess-correct-changed-deref_mut-requires-clause-unnamed-1 : goal.impl-Guess-correct-changed-deref_mut-requires-clause-unnamed-1-goal
+impl-Guess-correct-changed-deref_mut-requires-clause-unnamed-1 it =
     let entries = it.args.self.old.entries in
     let places = it.args.places.now in
     let long =
@@ -796,7 +798,7 @@ impl-Learner-drafts-loop-drafts-preserved it =
         it.as_slice-3.ensures.value ∙ it.places.ensures.is
           ∙ led-all before (length before) (it.as_slice-2.ensures.value ∙ it.loop-drafts.invariant.1) in
     let some : next guess before ≡ Some token =
-        ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym it.next-token.ensures.value
+        ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym it.next-token.ensures.is
           ∙ it.in-Some.is in
     let text-is : it.as_slice-5.result.now ≡ it.borrow-push.new = it.as_slice-5.ensures.value in
     let longer : length it.borrow-push.new ≡ suc (length before) =
@@ -815,7 +817,9 @@ impl-Learner-drafts-loop-drafts-preserved it =
         ∙ ap (λ r. (old ++ [ token ]) ++ chain guess r (end - length it.borrow-push-2.new)) it.push.ensures.value
         ∙ ap (λ n. (old ++ [ token ]) ++ chain guess (before ++ [ token ]) (end - n)) more
         ∙ sym (chain-more guess old before (end - suc (length old)) some)
-        ∙ ap (λ n. old ++ chain guess before n) one ∙ it.loop-drafts.invariant.3)
+        ∙ ap (λ n. old ++ chain guess before n) one ∙ it.loop-drafts.invariant.3,
+      subst Words (sym it.push-2.ensures.value)
+        (push-word old it.loop-drafts.invariant.4 (it.next-token.ensures.word token it.in-Some.is)))
 
 pub impl-Learner-drafts-returns-clause-is : goal.impl-Learner-drafts-returns-clause-is-goal
 impl-Learner-drafts-returns-clause-is it =
@@ -834,7 +838,7 @@ impl-Learner-drafts-returns-clause-is it =
               way.as_slice-3.ensures.value ∙ way.places.ensures.is
                 ∙ led-all before (length before) (way.as_slice-2.ensures.value ∙ it.loop-drafts.invariant.1) in
           chain-ends guess list before (end - length list)
-            (ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym way.next-token.ensures.value
+            (ap (λ p. certain (best guess.entries guess.trust p)) (sym places-are) ∙ sym way.next-token.ensures.is
               ∙ way.in-None.is)
       | inr way ↦
           let none : end - length list ≡ 0 = omega only (way.loop-drafts-test.is, it.len-2.ensures.value) in

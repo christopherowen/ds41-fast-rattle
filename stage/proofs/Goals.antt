@@ -4,8 +4,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌≤◌
 use Rattle.stage.crate.needs {𝓁} as goal
 from Rattle.share.types use Rows
 from Rattle.stage.specs use
-    all_mapped, count_fits, cover, fresh, has_memory, is_branch, is_half, is_in, known_of, lesser, part_goes,
-    part_known, part_one, part_takes, parts_go, prompt_of, put, reach_of, rows_of, tables_there, without_rows
+    all_mapped, all_spelled, count_fits, cover, fresh, has_memory, is_branch, is_half, is_in, known_of, lesser,
+    part_goes, part_known, part_one, part_takes, parts_go, prompt_of, put, reach_of, rows_of, tables_there,
+    without_rows
 from Rattle.stage.types use Forked, Half, Known, Stage
 from native.Bool use eqb, leb, ltb
 from native.List use
@@ -131,11 +132,13 @@ impl-Stage-run_on-loop-part-init it =
     let slots : first.slots ≡ without_rows self.slots = it.without_rows-slots.ensures.value ∙ ap without_rows it.as_slice.ensures.value in
     let parts : it.into_iter.result ≡ it.args.work.now.parts = grind in
     let goes : it.args.goes ≡ true
-        → parts_go first (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) it.into_iter.result ≡ true = λ goes.
-      subst (λ parts. parts_go first (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) parts ≡ true) (sym parts)
-        (begin-alike (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) it.args.work.now.parts self first
-          (record { pages = refl; slab = refl; mapped = refl; forked = refl; size = ap length slots ∙ as-many self.slots; }) slots
-          (it.requires.goes goes)) in
+        → (parts_go first (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) it.into_iter.result ≡ true)
+          × (all_spelled it.into_iter.result ≡ true) = λ goes.
+      (subst (λ parts. parts_go first (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) parts ≡ true) (sym parts)
+          (begin-alike (eqb it.args.work.now.kind 2) (eqb it.args.work.now.from 0) it.args.work.now.parts self first
+            (record { pages = refl; slab = refl; mapped = refl; forked = refl; size = ap length slots ∙ as-many self.slots; }) slots
+            (it.requires.goes goes)),
+        subst (λ parts. all_spelled parts ≡ true) (sym parts) (it.requires.tokens goes)) in
     (grind, goes, grind (it.requires.may, parts), grind)
 
 pub impl-Stage-run_on-loop-part-preserved : goal.impl-Stage-run_on-loop-part-preserved-goal
@@ -151,6 +154,6 @@ impl-Stage-run_on-loop-part-preserved it =
     let keeps = one-keeps work.kind work.from work.to (prompt_of it.args.asked.now) it.leaves_out-whole.result part it.loop-part.this one in
     let isnt : is_in part.slot rest ≡ false = grind only (head, apart) in
     ( omega only (some_slab, keeps.alike.slab)
-    , λ known. later-go (eqb work.kind 2) (eqb work.from 0) part.slot rest it.loop-part.this next keeps.alike keeps.others isnt
-        (grind only (head, goes known))
+    , λ known. (later-go (eqb work.kind 2) (eqb work.from 0) part.slot rest it.loop-part.this next keeps.alike keeps.others isnt
+          (grind only (head, (goes known).0)), grind only (head, (goes known).1))
     , grind only (head, apart), grind )

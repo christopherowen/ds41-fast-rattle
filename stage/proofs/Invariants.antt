@@ -23,7 +23,8 @@ impl-Stage-run_on = record {
   loop-part = λ now.
       (0 < now.this.slab)
       × (now.goes ≡ true
-        → specs.parts_go now.this (eqb now.work.now.kind 2) (eqb now.work.now.from 0) now.part-iterator ≡ true)
+        → (specs.parts_go now.this (eqb now.work.now.kind 2) (eqb now.work.now.from 0) now.part-iterator ≡ true)
+          × (specs.all_spelled now.part-iterator ≡ true))
       × (specs.once now.part-iterator ≡ true)
       × (specs.each
           (specs.part_one now.work.now.kind now.work.now.from now.work.now.to (specs.prompt_of now.asked.now) now.whole)
