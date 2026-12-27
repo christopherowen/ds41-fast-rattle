@@ -36,6 +36,11 @@ for f in gb10_display_carveout tp2_expert_offload vision_nvme_offload; do
     [ -f src/$f.cpp ] || continue
     g++ -std=c++17 -O1 -g $defs $inc -I. -Iinclude -c src/$f.cpp -o "$out/$f.o"; more="$more $out/$f.o"
 done
+# And v0.20.0's needs the kernels that find out which pages of memory are fast together.
+if [ -f src/ds41_page_kinds.cu ]; then
+    [ -f "$obj/kinds.o" ] || "$here/host_only.sh" src/ds41_page_kinds.cu "$obj/kinds.o"
+    more="$more $obj/kinds.o"
+fi
 INC="-I$out -I$here" "$here/host_only.sh" "$here/original.cu" "$out/original.o"
 if [ -n "$RING" ]; then
     sed '/06_cluster_mesh.cuh/q' src/ds41_engine.cu > "$out/mesh.inc"
