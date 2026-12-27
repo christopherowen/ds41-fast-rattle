@@ -1,0 +1,91 @@
+-- No part of a turn has more rows than the mover takes, with those that run again. Start at `part-narrow`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Narrow ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.drive.crate.proofs.Counting use in-either
+from Rattle.order.specs use Alone, Planned, Shorts
+from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
+from Rattle.serve.specs use held_by, job_of
+from Rattle.serve.types use Engine, Job
+from Rattle.turn.specs use chunk_of, queue_of, stays, unblocks, waits_for
+from Rattle.turn.types use Hold
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The slices of a turn
+
+-- What is left of a prompt is no more than all of it.
+abbrev Whole_ones : List Waiting → Type 0
+Whole_ones queue = (at : ℕ) (item : Waiting) → get_elem? queue at ≡ Some item → item.remaining ≤ item.total
+
+waits-whole : (turns held unblock : ℕ) (stays : Bool) (job : Option Job) → Whole_ones (waits_for turns held unblock stays job)
+waits-whole _ _ _ _ None = λ _ _ never. absurd (grind only never)
+waits-whole turns held unblock stays (Some job) = on (ltb held job.prompt && not stays)
+  where
+    on : (test : Bool) → Whole_ones (cond test
+        [ record { id = job.id; remaining = job.prompt - held; total = job.prompt; turns = turns; unblock = unblock } ] [])
+    on false _ _ never = absurd (grind only never)
+    on true zero item is = omega only (ap (λ (all : Option Waiting). left all) is, ap (λ (all : Option Waiting). whole all) is)
+      where
+        left : Option Waiting → ℕ
+        left None = 0
+        left (Some item) = item.remaining
+
+        whole : Option Waiting → ℕ
+        whole None = 0
+        whole (Some item) = item.total
+    on true (suc _) _ never = absurd (grind only never)
+
+queue-whole : (engine : Engine) (turns : List ℕ) (holds : List (Option Hold)) (count : ℕ) → Whole_ones (queue_of engine turns holds count)
+queue-whole _ _ _ zero _ _ never = absurd (grind only never)
+queue-whole engine turns holds (suc slot) at item is =
+    elim (in-either (queue_of engine turns holds slot) at is) [
+      | inl first ↦ queue-whole engine turns holds slot at item first
+      | inr (place, last) ↦ waits-whole (get_or turns slot 0) (held_by slot engine) (unblocks engine holds slot engine.memory.count)
+          (stays slot engine holds) (job_of slot engine) place item last
+    ]
+
+shorts-most : {short most : ℕ} (queue : List Waiting) → Whole_ones queue → short ≤ most → (after : Option ℕ) (room : ℕ) (slices : List Slice)
+    → Shorts short queue after room slices → (id : ℕ) → chunk_of id slices ≤ most
+shorts-most _ _ _ _ _ [] _ _ = omega
+shorts-most {short} {most} queue whole few after room (slice ∷ rest) (_, (at, chosen, first, there, is), later) id =
+    on (eqb slice.id id) (shorts-most {short = short} {most = most} queue whole few (Some slice.id) (room - 1) rest later id)
+  where
+    one : slice.chunk ≤ most
+    one =
+        let (same, found, (_, fits, _), _) = first in
+        let is_it : same.total ≡ chosen.total = ap (λ (item : Waiting). item.total) (same-some (sym found ∙ there)) in
+        omega only (ap (λ (slice : Slice). slice.chunk) is, whole at chosen there, few, fits, is_it)
+
+    on : (test : Bool) → chunk_of id rest ≤ most → cond test slice.chunk (chunk_of id rest) ≤ most
+    on true _ = one
+    on false others = others
+
+alone-most : {shape : Shape} {most : ℕ} (queue : List Waiting) → shape.chunk ≤ most → (long : Option ℕ) (slices : List Slice)
+    → Alone shape queue long slices → (id : ℕ) → chunk_of id slices ≤ most
+alone-most _ _ None slices is id = omega only (ap (chunk_of id) is)
+alone-most {shape} {most} _ few (Some _) slices (chosen, _, is) id =
+    omega only (ap (chunk_of id) is, on (eqb chosen.id id))
+  where
+    on : (test : Bool) → cond test (min chosen.remaining shape.chunk) 0 ≤ most
+    on true = omega only few
+    on false = omega
+
+-- A turn's slices have no more rows than a chunk, or than a short prompt.
+pub slices-most : {order : Order} {shape : Shape} {engine : Engine} {turns : List ℕ} {holds : List (Option Hold)} {count most : ℕ}
+    {short_turns : Option ℕ} {turn : Turn} → Planned order shape (queue_of engine turns holds count) short_turns turn → shape.chunk ≤ most
+    → shape.short ≤ most → (id : ℕ) → chunk_of id turn.slices ≤ most
+slices-most {shape} {engine} {turns} {holds} {count} {most} {turn} (long, _, ways) chunk short id =
+    let queue = queue_of engine turns holds count in
+    elim ways [
+      | inl (_, _, all, _) ↦ shorts-most {short = shape.short} {most = most} queue (queue-whole engine turns holds count) short None shape.max_short
+          turn.slices all id
+      | inr (_, alone, _) ↦ alone-most {shape = shape} {most = most} queue chunk long turn.slices alone id
+    ]

@@ -30,6 +30,7 @@ pub mod Mapped
 pub mod Masking
 pub mod More
 pub mod Named
+pub mod Narrow
 pub mod Numbers
 pub mod Others
 pub mod Owed
