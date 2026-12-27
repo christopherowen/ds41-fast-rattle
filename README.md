@@ -12,10 +12,14 @@ Much has come since, and has only run with stand-ins for the GPUs: pictures, ans
 cables, branches that try other tokens beside the drafts, drafts from the tables of all requests, orders over the network
 cards, threads that read the requests, and [several orders in one message](docs/engine.md#several-orders-in-one-message).
 
+**The engine is for four Sparks.** The mover has much for one, two and three by now, most of it by
+[christomitov](https://github.com/christomitov), and a program of its own that runs it on two. The engine can't start that yet.
+[What there is, and what hasn't been compared](docs/port.md#fewer-than-four-sparks).
+
 Until 24 December 2026, four kernels of the prefill left rows out in long prompts, or stopped the mover. They are
 repaired. On 25 December four kernels of the drafter stopped the GPU: they write 16 bytes at once to an array that was aligned
 to 4. That is repaired too, and the tests see such places now. A launch with too few blocks, which had left
-the rows out, is refused by the kernel's contract now. 27 of the 1,255 contracts can't say how many are needed, as only the launch or
+the rows out, is refused by the kernel's contract now. 27 of the contracts can't say how many are needed, as only the launch or
 the GPU knows it, and they give the reason. [What each check can't see](mover/README.md#what-each-check-cant-see)
 says how this could go unnoticed.
 
@@ -111,7 +115,11 @@ What there is:
 | `masks` | Which tokens may come next in such an answer: exactly those after which it can still be completed, and the end only when it is complete. Also after a few drafts, and as a message for the other ranks | Proved |
 | `forms` | Which requests have to follow a grammar, and where each is in its answer. Whatever the GPUs give, the client only gets the beginning of a right text, and all of one if the answer ends as a whole one | Proved |
 | `passes` | A program around `plan`: if it exits with 0, it has read all its input and written the whole plan of it | Proved down to its ARM64 machine code |
-| `kernels` | 1,255 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx), and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
+| `paging` | Where the experts of a model lie that doesn't fit into memory: how many places each layer gets, which expert goes when another one comes, and when memory that was lent has to be back. A model of what `mover-paging` does, and nothing runs it | Proved of the model, not of the Rust |
+| `tp_exec` | The rules of `mover-exec` for one to four Sparks: which drafts are taken, how a prompt is cut up, and from where it may go on. Nothing runs it | Proved of the model, not of the Rust |
+| `tp_collective` | What two to four Sparks send each other and add up, in which order, and when a slot may be written again. Nothing runs it, and `rounds` has the schedule that the engine uses | Proved of the model, not of the Rust |
+| `mover-paging`, `mover-exec` | The mover's rules for experts that are read from the disk, and for passes on fewer than four Sparks, in Rust | Tested by themselves, and not compared with ds41-fast |
+| `kernels` | 1,318 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx) for the 1,255 that four Sparks need, and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
 | `gallery` | Which rows of an earlier prompt with images can be used again, and which image is which. It also has a cache of images' features as the original has it, which the engine doesn't use: `drive` says what stays on the GPUs. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |

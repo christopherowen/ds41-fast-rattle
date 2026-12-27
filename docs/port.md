@@ -730,8 +730,8 @@ first step of the experts for up to 8 rows.
 
 ## What v0.19.0 changes
 
-v0.19.0 (`471610f`, 25 December 2026) runs on one and on two Sparks too, and nearly all that is new is only for these. The port is
-for four. With four nodes the setting of each new default is off, or does nothing. What is left are corrections, and the
+v0.19.0 (`471610f`, 25 December 2026) runs on one and on two Sparks too, and nearly all that is new is only for these. This section
+is about four, and [the next one](#fewer-than-four-sparks) about the others. With four nodes the setting of each new default is off, or does nothing. What is left are corrections, and the
 engine has them:
 
 - **Memory that comes too slowly** counts as none, and then the requests go on without it for a while:
@@ -769,6 +769,32 @@ table about v0.18.0 says of such a ring. `tests/trace/mesh.cu` connects the cabl
 engine does. The block of a pass has 64 bytes more, always 0, where the original keeps a setting of the offload.
 `tests/trace/compare.py` knows which launches have one more argument, and what four nodes pass there. Each kernel that
 v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours.
+
+## Fewer than four Sparks
+
+Most of this is the work of [christomitov](https://github.com/christomitov). The mover can cut the weights up for one to four Sparks,
+send and add up among two to four, read experts from the disk where they don't all fit into memory, and draft there.
+`mover/src/bin/tp2_bench.rs` runs a prompt that way on two Sparks and times it.
+
+What is missing, or not known:
+
+- **The engine can't start it.** `engine` and all that is proved about its orders are for four ranks.
+- **63 kernels have not been compared with ds41-fast's.** They are only for fewer Sparks, or only launched there, and
+  `tests/ptx/tested.py` names them. The other 1,255 have the bytes of the original's.
+- **`paging`, `tp_exec` and `tp_collective` are models.** Their proofs check, and say what the rules in `mover-paging`, `mover-exec` and
+  `mover-ring` have to do. No test compares the models with that Rust, and no planted bugs show what the contracts would miss.
+- **No launch was compared** with ds41-fast's on fewer Sparks, as `tests/trace` does it for four.
+
+Where both sides had changed the same code, four Sparks do what they did before: they launch the same kernels, in the same order
+and with the same arguments. Three things were put back or repaired for that:
+
+- The attention of a pass with one row takes eight heads at a time on four Sparks, as in ds41-fast, and doesn't fetch the last
+  matrix ahead. Other numbers may be better, but nobody has measured them on four.
+- The mover loads the weights first and connects its cards after that, as ds41-fast does. Where experts come from the disk, it is the
+  other way round, for the ranks have to agree on the places.
+- With two and three Sparks a rank waits until the others have begun an operation, before it writes to a slot that they
+  may still read: ds41-fast's `ring_uses_rx_credit_for_op`. The code that writes counted on that, and the one that sends left it
+  out for most operations.
 
 ## Rules
 
