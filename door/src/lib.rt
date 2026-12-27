@@ -31,7 +31,7 @@ ghost { from std.List use map };
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
-use errands::{Errand, Errands, Rules};
+use errands::{Errand, Errands, Rules, What};
 use gauges::Front;
 use links::wait::{Interest, READABLE, WRITABLE};
 use looks::ask::Shot;
@@ -315,7 +315,9 @@ impl Door {
                 Act::Cancel(id) => self.asked.push(Asked::Cancel { id }),
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
                 Act::Look(key) => self.asked.push(Asked::Look { key }),
-                Act::Settle(number, draft) => self.errands.give(number, Errand::Settle(draft, Vec::new()), now),
+                Act::Settle(number, draft) => {
+                    self.errands.give(Errand { number, what: What::Settle(draft, Vec::new()) }, now);
+                }
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
@@ -496,7 +498,7 @@ impl Door {
                     sizes.push(shot.grid.tokens);
                 }
                 self.shots.push((number, shots));
-                self.errands.give(number, Errand::Settle(draft, sizes), now);
+                self.errands.give(Errand { number, what: What::Settle(draft, sizes) }, now);
             }
             Err(wrong) => self.refuses(number, wrong, now),
         }
@@ -524,7 +526,7 @@ impl Door {
         always io { ⊤ }
     {
         while let Some((number, request)) = self.desk.unread() {
-            self.errands.give(number, Errand::Read(request), now);
+            self.errands.give(Errand { number, what: What::Read(request) }, now);
         }
         for done in self.errands.hears(now) {
             self.desk.go_on(done.number, done.task(), now, today(), random());

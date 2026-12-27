@@ -25,7 +25,7 @@ impl-Errands-hears = record { loop-one = λ now. (now.self.old.short ≤ 6) × (
 abbrev pub impl-Errands-forget {𝓁} : given.impl-Errands-forget-given {𝓁, _}
 impl-Errands-forget = record {
   loop-at = λ now.
-    ((at : ℕ) (one : _) → get_elem? now.self.old.waiting at ≡ Some one → at < now.at → (one.number ≡ now.number → ⊥))
+    ((at : ℕ) (one : _) → get_elem? now.self.old.waiting at ≡ Some one → at < now.at → (one.errand.number ≡ now.number → ⊥))
       × (without now.number now.self.old.waiting ≡ without now.number now.args.self.old.waiting);
   loop-at-measure = λ now. length now.self.waiting - now.at;
 }

@@ -98,7 +98,7 @@ What there is:
 | `talks` | The conversations of `/v1/responses`: which stored response a request goes on from, and what a client gets that fetches, deletes or cancels one. While a request runs, the conversation that it goes on with stays as the model saw it, whatever others delete. A response that is stored can be fetched at once, if there is room for it at all | Proved |
 | `clerk` | What `desk` wants of `talks`, one thing after the other, until nothing is left. A conversation is only kept for a connection that is there: when that goes, so does its conversation, whatever the clients do | Proved |
 | `intake` | What a request wants: a page, an error in the format of its own interface, or something for the engine, with its prompt in tokens. It is exactly what `specs` says for the bytes of the request, and a conversation waits there until its pictures are read | Proved |
-| `errands` | What takes long in a request: its JSON, and the tokens of its prompt. Threads do that, so the engine goes on with all others. There are three lines by size, and in each the first to come is the first to begin. What a thread gives is what `intake` says for some request, with this engine's vocabulary and rules | Proved. Not proved: that a thread was given the number and the request that waited together, and that it ends |
+| `errands` | What takes long in a request: its JSON, and the tokens of its prompt. Threads do that, so the engine goes on with all others. There are three lines by size, and in each the first to come is the first to begin. What a thread gives is what `intake` says for a request of the same connection, with this engine's vocabulary and rules | Proved. Not proved: that each request gets its result, and that a thread ends |
 | `job` | What the client of a running request gets for the engine's tokens, by way of `tokens`, `stops`, `calls` and `answers`. However many tokens come at once, a whole answer is the same, and a stream says the same in the end | Proved. An answer that would get longer than its limit ends with an error |
 | `seat` | One connection, from its first byte to its last. Whatever happens and in whatever order, its client gets one answer at most, and if the engine makes it, it is the one for the tokens of its own request. No byte is lost or changes its place, nothing comes after the end, and the engine is told of each request that nobody waits for any more | Proved |
 | `desk` | All connections of the server, without a system call. Each event reaches the connection that it is for, and each connection gets the tokens of its own request, held back by `pace` while a long prompt is read. When the engine is gone, nobody waits for it any more. It also counts for `/metrics` | Proved |
@@ -391,7 +391,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `desk` | 77 of 77 | |
 | `job` | 33 of 33 | |
 | `intake` | 67 of 67 | |
-| `errands` | 17 of 17 | |
+| `errands` | 19 of 19 | |
 | `clerk` | 21 of 21 | |
 | `door` | 19 of 19 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
 | `seat` | 41 of 41 | |

@@ -9,7 +9,7 @@
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
 use drive::request::{End, News, Request};
-use errands::{does, Errand, Rules};
+use errands::{does, Errand, Rules, What};
 use pace::rule::Rule;
 use replies::Limits;
 use spelled::words;
@@ -43,7 +43,7 @@ struct Game {
     vocabulary: Arc<Vocabulary>,
     rules: Rules,
     /// What `desk` has given out, and nobody has done yet.
-    errands: Vec<(u64, Errand)>,
+    errands: Vec<Errand>,
     /// Makes the names of the responses.
     draws: u64,
     clients: Vec<Client>,
@@ -322,7 +322,7 @@ fn gives(game: &mut Game) -> bool {
     let Some((key, request)) = game.desk.unread() else {
         return false;
     };
-    game.errands.push((key, Errand::Read(request)));
+    game.errands.push(Errand { number: key, what: What::Read(request) });
     true
 }
 
@@ -332,7 +332,8 @@ fn hears(game: &mut Game, which: usize, now: u64) {
     if count == 0 {
         return;
     }
-    let (key, errand) = game.errands.remove(which % count);
+    let errand = game.errands.remove(which % count);
+    let key = errand.number;
     let task = does(errand, &game.vocabulary, game.rules);
     game.desk.go_on(key, task, now, 1_800_000_000, 5);
 }
@@ -378,7 +379,9 @@ fn acts(game: &mut Game) {
                     page.extend_from_copies(b"LOOK");
                     game.desk.say(key, page, game.now);
                 }
-                Act::Settle(key, draft) => game.errands.push((key, Errand::Settle(draft, Vec::new()))),
+                Act::Settle(key, draft) => {
+                    game.errands.push(Errand { number: key, what: What::Settle(draft, Vec::new()) });
+                }
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }

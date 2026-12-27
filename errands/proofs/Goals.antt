@@ -16,7 +16,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub done-invariant_of-result : goal.done-invariant_of-result-goal
 done-invariant_of-result it = record {
-  right = (it.args.errand,
+  right = (it.args.errand, refl,
     subst (λ (vocabulary : Vocabulary). Does vocabulary it.args.rules it.args.errand it.does-task.result)
       it.deref-vocabulary.ensures.value it.does-task.ensures.value);
 }
@@ -57,13 +57,13 @@ impl-Errands-next-returns it =
     grind only (none, it.end-self)
 
 without-gone : (number at : ℕ) (all : List Waiting) (one : Waiting) → get_elem? all at ≡ Some one
-    → one.number ≡ number → without number (take at all ++ drop (at + 1) all) ≡ without number all
+    → one.errand.number ≡ number → without number (take at all ++ drop (at + 1) all) ≡ without number all
 without-gone _ _ [] _ there _ = absurd (grind only there)
 without-gone number zero (first ∷ rest) one there same = grind (there, same)
 without-gone number (suc at) (first ∷ rest) one there same = grind (without-gone number at rest one there same)
 
 without-none : (number : ℕ) (all : List Waiting)
-    → ((at : ℕ) (it : Waiting) → get_elem? all at ≡ Some it → (it.number ≡ number → ⊥)) → without number all ≡ all
+    → ((at : ℕ) (it : Waiting) → get_elem? all at ≡ Some it → (it.errand.number ≡ number → ⊥)) → without number all ≡ all
 without-none _ [] _ = refl
 without-none number (first ∷ rest) none =
     grind (none 0 first refl, without-none number rest λ at it is. none (suc at) it is)
@@ -77,9 +77,9 @@ before-stays (suc at) (_ ∷ _) zero _ = refl
 before-stays (suc at) (_ ∷ rest) (suc other) less = grind (before-stays at rest other (omega only less))
 
 one-more : (number at : ℕ) (all : List Waiting) (here : Waiting) → get_elem? all at ≡ Some here
-    → (here.number ≡ number → ⊥)
-    → ((other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at → (it.number ≡ number → ⊥))
-    → (other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at + 1 → (it.number ≡ number → ⊥)
+    → (here.errand.number ≡ number → ⊥)
+    → ((other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at → (it.errand.number ≡ number → ⊥))
+    → (other : ℕ) (it : Waiting) → get_elem? all other ≡ Some it → other < at + 1 → (it.errand.number ≡ number → ⊥)
 one-more number at all here there apart before other it is less = grind (before other it is, there, is, less, apart)
 
 pub impl-Errands-forget-loop-at-preserved : goal.impl-Errands-forget-loop-at-preserved-goal
