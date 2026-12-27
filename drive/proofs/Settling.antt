@@ -1,0 +1,385 @@
+-- A turn has landed, and the pictures of all requests that go on are right for the next one. What it does to one slot is in
+-- `Landed.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Settling {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use
+    Goes_by, Stops_some, Swept, all_orders_after, forget, has_job, least_of, left_over, nobody as no_past, orders_after, past_after,
+    past_at, slots_after
+from Rattle.begin.types use Past, Pasts
+from Rattle.drive.crate.proofs.Between use swept-same
+from Rattle.drive.crate.proofs.Cuts use cuts-of, same-part, told
+from Rattle.drive.crate.proofs.Landed use All_done, One_slot, each-slot, landed, went
+from Rattle.drive.crate.proofs.Rowing use has-run, ran-row
+from Rattle.drive.crate.proofs.Seen use drops-none
+from Rattle.drive.crate.proofs.Sent use for-part, part-at
+from Rattle.drive.crate.proofs.Shortening use wrote-at
+from Rattle.drive.crate.proofs.Showing use forget-drops
+from Rattle.drive.specs use has_drafts
+from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cuts_after, is_writer
+from Rattle.drive.specs.Fitting use Ran_as
+from Rattle.drive.specs.Pictured use All_fed, Pictured, Shows_right, Waits_right, drops_any, first_row, is_cut
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Shown use In_midst, None_waits, Took_off, rows_run, stepper_in
+from Rattle.drive.specs.Split use Small, cut_by, joins
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.types use books-Books as Books, pictures-Album as Album
+from Rattle.forwards.types use Shape, flight-Flight as Flight
+from Rattle.lead.specs use nobody
+from Rattle.orders.types use Cut, Order
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use Planned, held_by, job_of, text_of
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
+from Rattle.shown.types use Place
+from Rattle.step.types use Running, Stepper
+from Rattle.turn.specs use hold_of, is_free
+from Rattle.turn.types use Waits
+from Rattle.weave.specs use is_begun
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)
+either true = inl refl
+either false = inr refl
+
+-- ## Every part has run
+
+pub all-done : {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} → Planned engine parts → Small engine parts
+    → Flies engine parts flight shapes → All_done {𝓁} parts (rows_run flight.parts flight.forwards)
+all-done {engine} {parts} {flight} {shapes} planned small flies = record {
+  its_part = λ row among.
+    let (at, there, is) = ran-row {𝓁} flight.parts flight.forwards among in
+    let below : at < length flight.parts = omega only (flies.all.no_other at there, flies.count) in
+    let (part, found, widens) = for-part {𝓁} planned small flies at below in
+    (at, part, found, ap (λ (row : Part). row.slot) is ∙ widens.slot,
+      ap (λ (row : Part). row.from + length row.tokens) is ∙ widens.ends);
+  its_row = λ at part found.
+    let below : at < length flight.parts = omega only ((part-at {𝓁} parts at part found).0, flies.widens.0) in
+    let (part', found', widens) = for-part {𝓁} planned small flies at below in
+    let same : part' ≡ part = grind only (found, found') in
+    (get_or flight.parts at nobody,
+      has-run {𝓁} flight.parts flight.forwards at (flies.all.all_there at (omega only (below, flies.count))),
+      widens.slot ∙ ap (λ (part : Part). part.slot) same,
+      widens.ends ∙ ap (λ (part : Part). part.from + length part.tokens) same);
+}
+
+-- ## The orders after it take no picture away that is still needed
+
+drops-joins : (slot : ℕ) (forks : List Fork) (parts : List Part) (won : Option Won) → drops_any slot (joins forks parts won) ≡ false
+drops-joins _ [] _ _ = refl
+drops-joins _ (_ ∷ _) [] _ = refl
+drops-joins _ (_ ∷ _) (_ ∷ []) None = refl
+drops-joins _ (_ ∷ _) (_ ∷ []) (Some _) = refl
+drops-joins _ (_ ∷ _) (_ ∷ _ ∷ _) _ = refl
+
+drops-after : (slot : ℕ) (runs : Bool) (held : ℕ) (part : Part) (past : Past) → drops_any slot (orders_after runs held part past) ≡ false
+drops-after slot runs held part past = on (not (eqb past.reads 0) && (not (ltb held past.reads) && leb (least_of runs) held))
+  where
+    on : (test : Bool)
+        → drops_any slot (cond test (forget (cond (eqb past.kept 0) [] [ part.slot ]) ++ [ Order.Keep part.slot held part.slot ]) []) ≡ false
+    on true =
+        drops-none slot (forget (cond (eqb past.kept 0) [] [ part.slot ])) [ Order.Keep part.slot held part.slot ]
+          (forget-drops (cond (eqb past.kept 0) [] [ part.slot ]) slot) refl
+    on false = refl
+
+drops-all : (slot : ℕ) (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past)
+    → drops_any slot (all_orders_after rules engine parts alone slots) ≡ false
+drops-all _ _ _ [] _ _ = refl
+drops-all slot rules engine (part ∷ rest) alone slots =
+    let past = get_or slots part.slot no_past in
+    let runs = has_job (job_of part.slot engine) in
+    let held = held_by part.slot engine in
+    let next = set slots part.slot (past_after rules runs held (get_or alone 0 false) part past) in
+    drops-none slot (orders_after runs held part past) (all_orders_after rules engine rest (drop 1 alone) next)
+      (drops-after slot runs held part past) (drops-all slot rules engine rest (drop 1 alone) next)
+
+drops-ran : {old new : Pasts} {engine : Engine} {parts : List Part} {alone : List Bool} {orders : List Order}
+    → Goes_by old new engine parts alone orders → (slot : ℕ) → drops_any slot orders ≡ false
+drops-ran {old} {engine = engine} {parts = parts} {alone = alone} goes slot =
+    let left = left_over (slots_after old.rules engine parts alone old.slots) engine None engine.memory.count in
+    ap (drops_any slot) goes.gives
+      ∙ drops-none slot (all_orders_after old.rules engine parts alone old.slots) (forget left)
+          (drops-all slot old.rules engine parts alone old.slots) (forget-drops left slot)
+
+abbrev Cut_there : (slot : ℕ) → List Cut → Type 0
+Cut_there slot cuts = (place : ℕ) × (one : Cut) × (get_elem? cuts place ≡ Some one) × (one.slot ≡ slot)
+
+cut-among : (slot : ℕ) (cuts : List Cut) → is_cut slot cuts ≡ true → Cut_there slot cuts
+cut-among _ [] never = absurd (grind only never)
+cut-among slot (first ∷ rest) is = on (eqb first.slot slot) refl (cut-among slot rest)
+  where
+    on : (test : Bool) → eqb first.slot slot ≡ test → (is_cut slot rest ≡ true → Cut_there slot rest) → Cut_there slot (first ∷ rest)
+    on true same _ = (0, first, refl, grind only same)
+    on false differs later = let (place, one, found, same) = later (grind only (is, differs)) in (suc place, one, found, same)
+
+in-all : (test : Bool) {all : List Cut} {place : ℕ} {one : Cut} → get_elem? (cond test all []) place ≡ Some one → get_elem? all place ≡ Some one
+in-all true found = found
+in-all false never = absurd (grind only never)
+
+told-so : (wrote : Bool) (drafts : ℕ) (there : Bool) → ((wrote || ltb 0 drafts) && there) ≡ true → (wrote ≡ true) ⊎ (0 < drafts)
+told-so true _ _ _ = inl refl
+told-so false drafts there is = inr (grind only is)
+
+writer-read : (there : Bool) (runs : Option Job) {job : Job} {from_ : ℕ} → runs ≡ Some job → (there && is_writer runs from_) ≡ true
+    → job.prompt ≤ from_
+writer-read there runs {job} {from_} is writes =
+    let read : (there && leb job.prompt from_) ≡ true = ap (λ runs. there && is_writer runs from_) (sym is) ∙ writes in
+    grind only read
+
+mod _ {old new : Pasts} {before after : Engine} {parts : List Part} (each : One_slot {𝓁} parts old new before after)
+    (planned : Planned before parts)
+    (long : (slot : ℕ) (job : Job) → job_of slot before ≡ Some job → job.prompt ≤ length (text_of slot before)) where
+  -- What is cut has read its prompt.
+  cut-read : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → is_cut slot (cuts_after after (all_wrote before parts) parts) ≡ true
+      → job.prompt ≤ first_row new after slot
+  cut-read slot job is cut =
+      let wrote = all_wrote before parts in
+      let (place, one, found, same) = cut-among slot (cuts_after after wrote parts) cut in
+      let (at, part, is_part, cut_is, tells) = cuts-of {𝓁} after wrote 0 parts place one (in-all (has_drafts parts) found) in
+      let slot_is : slot ≡ part.slot = sym same ∙ ap (λ (one : Cut). one.slot) cut_is in
+      elim (each slot job is) [
+        | inr (beside, _) ↦ absurd (beside at part is_part slot_is)
+        | inl (at', part', found', moves) ↦
+            let one_part : part' ≡ part = same-part {𝓁} planned.ordered at' at part' part found' is_part (sym moves.is_its ∙ slot_is) in
+            let first : first_row new after slot ≡ held_by slot after =
+              ap (λ again. cond (eqb again 0) (held_by slot after) again) moves.again in
+            let ends : part'.from + length part'.tokens ≡ part.from + length part.tokens =
+              ap (λ (part : Part). part.from + length part.tokens) one_part in
+            elim (told-so (get_or wrote (0 + at) false) (length part.drafts) (ltb part.slot after.memory.count) tells) [
+              | inl writes ↦
+                  let runs : job_of part.slot before ≡ Some job = ap (λ slot. job_of slot before) (sym slot_is) ∙ moves.runs in
+                  let read : job.prompt ≤ part.from =
+                    writer-read (ltb part.slot before.memory.count) (job_of part.slot before) runs
+                      (sym (wrote-at {𝓁} before parts at part is_part) ∙ ap (λ at. get_or wrote at false) {x = at} {y = 0 + at} omega ∙ writes) in
+                  omega only (read, first, moves.held, ends)
+              | inr drafts ↦
+                  let plan = planned.each at part is_part in
+                  omega only (plan.drafts drafts, long slot job moves.runs, ap (λ slot. length (text_of slot before)) slot_is, first, moves.held, ends)
+            ]
+      ]
+
+  -- So `Join`, `Shorten` and what comes after them leave what is still needed.
+  calm : (forks : List Fork) (won : Option Won) (cuts : List Cut) (later : List Order)
+      → (cuts ≡ []) ⊎ (cuts ≡ cuts_after after (all_wrote before parts) parts) → ((slot : ℕ) → drops_any slot later ≡ false)
+      → (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → first_row new after slot < job.prompt
+      → drops_any slot (joins forks parts won ++ (cut_by cuts ++ later)) ≡ false
+  calm forks won cuts later which others slot job is less =
+      drops-none slot (joins forks parts won) (cut_by cuts ++ later) (drops-joins slot forks parts won)
+        (drops-none slot (cut_by cuts) later (cut-by cuts not_cut) (others slot))
+    where
+      not_cut : is_cut slot cuts ≡ false
+      not_cut = elim (either (is_cut slot cuts)) [
+        | inr isnt ↦ isnt
+        | inl does ↦ elim which [
+            | inl none ↦ absurd (grind only (none, does))
+            | inr are ↦ absurd (omega only (less, cut-read slot job is (ap (is_cut slot) (sym are) ∙ does)))
+          ]
+      ]
+      cut-by : (cuts : List Cut) → is_cut slot cuts ≡ false → drops_any slot (cut_by cuts) ≡ false
+      cut-by [] _ = refl
+      cut-by (one ∷ rest) isnt = ap (◌|| false) isnt
+
+-- ## Who waits
+
+waits-over : {album : Album} {old new : Pasts} {run : Running} {stepper : Stepper} → Waits_right album old (stepper_in run) → None_waits run
+    → One_slot {𝓁} (parts_in run) old new (engine_in run) stepper.inner.engine → stepper.waits ≡ run.waits
+    → (stepper.inner.begun ≡ run.step.begun) ⊎ (stepper.inner.begun ≡ None) → stepper.inner.engine.memory.count ≡ (engine_in run).memory.count
+    → Waits_right album new stepper
+waits-over {album} {old} {new} {run} {stepper} waits runs each same begun count = record {
+  holds = λ slot job hold is holds. elim (each slot job is) [
+    | inl (at, part, found, moves) ↦
+        absurd (grind only (runs at part found, holds, ap (λ (waits : Waits). hold_of slot waits.holds) same,
+          ap (λ slot. hold_of slot run.waits.holds) moves.is_its))
+    | inr (_, rests) ↦
+        let (waited, long, stopped, owed) = waits.holds slot job hold rests.runs (ap (λ (waits : Waits). hold_of slot waits.holds) (sym same) ∙ holds) in
+        (ap (λ (past : Past). past.waits) rests.past ∙ waited, ap length rests.text ∙ long, elim begun [
+            | inl still ↦ ap (is_begun slot) still ∙ stopped
+            | inr none ↦ ap (is_begun slot) none
+          ], owed)
+  ];
+  owing = λ one job among is its.
+    waits.owing one job among (elim (each one.slot job is) [ | inl (_, _, _, moves) ↦ moves.runs | inr (_, rests) ↦ rests.runs ]) its
+      ∙ ap (λ (waits : Waits). not (is_free (hold_of one.slot waits.holds))) (sym same);
+  wide = waits.wide ∙ sym count;
+}
+
+-- ## The books after a turn
+
+pub over : {books : Books} {new : Pasts} {run : Running} {flight : Flight} {middle : Engine} {stepper : Stepper} {forks : List Fork}
+    {given forked : List (List (Option ℕ))} {answers : List Answer} {alone : List Bool} {places : List Place} {later : List Order}
+    (won : Option Won) (cuts : List Cut)
+    → Took_off books.pasts run flight → In_midst books run (rows_run flight.parts flight.forwards) places
+    → Ran_as (engine_in run) middle (parts_in run) given forks forked answers → Stops_some (parts_in run) middle stepper.inner.engine
+    → Goes_by books.pasts new stepper.inner.engine (parts_in run) alone later
+    → ((slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ length (text_of slot (engine_in run)))
+    → (cuts ≡ []) ⊎ (cuts ≡ cuts_after stepper.inner.engine (all_wrote (engine_in run) (parts_in run)) (parts_in run))
+    → stepper.waits ≡ run.waits → (stepper.inner.begun ≡ run.step.begun) ⊎ (stepper.inner.begun ≡ None)
+    → stepper.inner.engine.memory.count ≡ (engine_in run).memory.count
+    → Pictured books.album new stepper.inner.engine [] (joins forks (parts_in run) won ++ (cut_by cuts ++ later)) places
+        × Waits_right books.album new stepper
+over {books} {new} {run} {flight} {stepper = stepper} {forks = forks} {alone = alone} {later = later} won cuts took it ran stops goes long which same begun count =
+    let begins = took.begins in
+    let fits = begins.right.fits in
+    let slots : (slot : ℕ) (job : Job) → job_of slot stepper.inner.engine ≡ Some job
+          → past_at slot new ≡ get_or (slots_after books.pasts.rules stepper.inner.engine (parts_in run) alone books.pasts.slots) slot no_past =
+      λ slot job is. swept-same {engine = stepper.inner.engine} {new = None} slot goes.sweeps refl is in
+    let each : One_slot {𝓁} (parts_in run) books.pasts new (engine_in run) stepper.inner.engine =
+      each-slot {𝓁} {new = new} {world = took.first} alone ran stops begins.inside fits slots in
+    (landed {𝓁} it.pictured (went {𝓁} {world = took.first} each begins.planned begins.inside fits
+        (all-done begins.planned begins.inside took.flies.1) long
+        (calm each begins.planned long forks won cuts later which (drops-ran goes))),
+      waits-over {album = books.album} {run = run} {stepper = stepper} it.waits it.runs each same begun count)
+
+shows-as : {books books' : Books} {stepper : Stepper} {places : List Place} → books'.album ≡ books.album → books'.pasts ≡ books.pasts
+    → books'.orders ≡ books.orders → Shows_right books stepper places → Shows_right books' stepper places
+shows-as {books} {books'} {stepper} {places} album pasts orders right =
+    subst (λ album. Pictured album books'.pasts stepper.inner.engine [] books'.orders places × Waits_right album books'.pasts stepper) (sym album)
+      (subst (λ pasts. Pictured books.album pasts stepper.inner.engine [] books'.orders places × Waits_right books.album pasts stepper) (sym pasts)
+        (subst (λ orders. Pictured books.album books.pasts stepper.inner.engine [] orders places × Waits_right books.album books.pasts stepper)
+          (sym orders) right))
+
+pub books-impl-Books-land-returns-clause-shows : goal.books-impl-Books-land-returns-clause-shows-goal
+books-impl-Books-land-returns-clause-shows it stepper is places empty took midst =
+    let same : stepper ≡ it.if-len-gt0.stepper = grind only is in
+    let new = it.args.self.new in
+    subst (λ stepper. Shows_right new stepper places) (sym same) (elim it.if-len-gt0.branch [
+      | inl way ↦
+          let tidied = way.borrow-tidy-then-len-gt0.new in
+          subst (λ stepper. Shows_right new stepper places) (sym way.stepper-is)
+            (shows-as {books = tidied} {books' = new}
+              (ap (λ (books : Books). books.album) it.end-self ∙ ap (λ (books : Books). books.album) way.self-is)
+              (ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is)
+              (ap (λ (books : Books). books.orders) it.end-self ∙ ap (λ (books : Books). books.orders) way.self-is)
+              (way.tidy.ensures.shows places middle))
+      | inr way ↦
+          subst (λ stepper. Shows_right new stepper places) (sym way.stepper-is)
+            (shows-as {books = it.borrow-blame.new} {books' = new}
+              (ap (λ (books : Books). books.album) it.end-self ∙ ap (λ (books : Books). books.album) way.self-is)
+              (ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is)
+              (ap (λ (books : Books). books.orders) it.end-self ∙ ap (λ (books : Books). books.orders) way.self-is) middle)
+    ])
+  where
+    run : Running
+    run = it.args.run
+    before : Engine
+    before = engine_in run
+    parts : List Part
+    parts = parts_in run
+    forks : List Fork
+    forks = it.args.forks.now
+    old : Books
+    old = it.args.self.old
+    answers : List Answer
+    answers = it.take-stepper.result.1
+    won : Option Won
+    won = it.take-stepper.result.2
+    told : Stepper
+    told = it.borrow-tell.new
+    alone : List Bool
+    alone = it.as_slice-11.result.now
+    mine : List Order
+    mine = it.ran-orders.result
+    blamed : Books
+    blamed = it.borrow-blame.new
+
+    copied : it.copy_parts-parts.result ≡ parts
+    copied = it.copy_parts-parts.ensures.value ∙ it.parts.ensures.is
+
+    ran : Ran_as before it.take-stepper.result.0.inner.engine parts it.args.flight.given forks it.args.forked.now answers
+    ran = subst (λ given. Ran_as before it.take-stepper.result.0.inner.engine parts given forks it.args.forked.now answers)
+        it.as_slice-3.ensures.value it.take-stepper.ensures.ran
+
+    stops : Stops_some parts it.take-stepper.result.0.inner.engine told.inner.engine
+    stops = subst (λ parts. Stops_some parts it.take-stepper.result.0.inner.engine told.inner.engine)
+        (it.as_slice-4.ensures.value ∙ copied) it.tell.ensures.stops
+
+    six : it.as_slice-6.result.now ≡ parts
+    six = it.as_slice-6.ensures.value ∙ copied
+
+    wrote_are : it.as_slice-7.result.now ≡ all_wrote before parts
+    wrote_are = it.as_slice-7.ensures.value ∙ it.that_write-wrote.ensures.value
+      ∙ ap (λ engine. all_wrote engine it.as_slice-2.result.now) it.engine.ensures.value
+      ∙ ap (all_wrote before) (it.as_slice-2.ensures.value ∙ copied)
+
+    first : it.borrow-tell-3.new.orders ≡ []
+    first = ap (λ (books : Books). books.orders) it.tell.ensures.same ∙ empty
+
+    -- Which orders tell the mover what stays of the rows.
+    settled : (cuts : List Cut) × (it.borrow-settle.new.orders ≡ joins forks parts won ++ cut_by cuts)
+        × ((cuts ≡ []) ⊎ (cuts ≡ cuts_after told.inner.engine (all_wrote before parts) parts))
+    settled = on won refl
+      where
+        on : (one : Option Won) → won ≡ one → (cuts : List Cut) × (it.borrow-settle.new.orders ≡ joins forks parts won ++ cut_by cuts)
+            × ((cuts ≡ []) ⊎ (cuts ≡ cuts_after told.inner.engine (all_wrote before parts) parts))
+        on None none =
+            let (cuts, is, _, said) = it.settle.ensures.lost none in
+            (cuts,
+              is ∙ ap (◌++ (joins forks it.as_slice-6.result.now None ++ cut_by cuts)) first
+                ∙ ap (λ parts. joins forks parts None ++ cut_by cuts) six ∙ ap (λ won. joins forks parts won ++ cut_by cuts) (sym none),
+              inr (said ∙ ap (λ engine. cuts_after engine it.as_slice-7.result.now it.as_slice-6.result.now) it.engine-2.ensures.value
+                ∙ ap (λ wrote. cuts_after told.inner.engine wrote it.as_slice-6.result.now) wrote_are
+                ∙ ap (cuts_after told.inner.engine (all_wrote before parts)) six))
+        on (Some one) some =
+            ([],
+              it.settle.ensures.won (λ none. absurd (grind only (some, none)))
+                ∙ ap (◌++ joins forks it.as_slice-6.result.now won) first ∙ ap (λ parts. joins forks parts won) six
+                ∙ sym (append-nil (joins forks parts won)),
+              inl refl)
+
+    same_pasts : it.borrow-settle.new.pasts ≡ old.pasts
+    same_pasts = ap (λ (books : Books). books.pasts) it.settle.ensures.rest
+        ∙ ap (λ (books : Books). books.pasts) it.tell.ensures.same
+
+    goes : Goes_by old.pasts blamed.pasts told.inner.engine parts alone mine
+    goes =
+        let by = subst (λ pasts. Goes_by pasts it.borrow-ran.new told.inner.engine parts alone mine) same_pasts
+          (subst (λ parts. Goes_by it.borrow-settle.new.pasts it.borrow-ran.new told.inner.engine parts alone mine)
+            (it.as_slice-10.ensures.value ∙ copied)
+            (subst (λ engine. Goes_by it.borrow-settle.new.pasts it.borrow-ran.new engine it.as_slice-10.result.now alone mine)
+              it.engine-3.ensures.value it.ran-orders.ensures.goes_by)) in
+        record {
+          rules = it.blame.ensures.rules ∙ by.rules;
+          sweeps = subst (Swept (slots_after old.pasts.rules told.inner.engine parts alone old.pasts.slots) told.inner.engine None)
+            (sym it.blame.ensures.slots) by.sweeps;
+          gives = by.gives;
+        }
+
+    same_album : blamed.album ≡ old.album
+    same_album = it.blame.ensures.album ∙ ap (λ (books : Books). books.album) it.settle.ensures.rest
+        ∙ ap (λ (books : Books). books.album) it.tell.ensures.same
+
+    begun : (told.inner.begun ≡ run.step.begun) ⊎ (told.inner.begun ≡ None)
+    begun = elim it.tell.ensures.begun.1 [
+        | inr none ↦ inr none
+        | inl still ↦ elim it.take-stepper.ensures.begun.1 [
+            | inl one ↦ inl (still ∙ one)
+            | inr none ↦ inr (still ∙ none)
+          ]
+      ]
+
+    middle : Shows_right blamed told places
+    middle =
+        let (cuts, are, which) = settled in
+        let (pictured, waits) = over {books = old} {new = blamed.pasts} {run = run} {flight = it.args.flight} {stepper = told}
+              won cuts took midst ran stops goes long which
+              (it.tell.ensures.waits ∙ it.take-stepper.ensures.waits) begun (stops.same_size.0 ∙ it.take-stepper.ensures.size) in
+        let orders : blamed.orders ≡ joins forks parts won ++ (cut_by cuts ++ mine) =
+          it.blame.ensures.orders ∙ it.append.ensures.elements ∙ ap (◌++ mine) are
+            ∙ append_assoc (joins forks parts won) (cut_by cuts) mine in
+        subst (λ orders. Pictured blamed.album blamed.pasts told.inner.engine [] orders places × Waits_right blamed.album blamed.pasts told)
+          (sym orders)
+          (subst (λ album. Pictured album blamed.pasts told.inner.engine [] (joins forks parts won ++ (cut_by cuts ++ mine)) places
+              × Waits_right album blamed.pasts told) (sym same_album) (pictured, waits))
+      where
+        long : (slot : ℕ) (job : Job) → job_of slot before ≡ Some job → job.prompt ≤ length (text_of slot before)
+        long =
+            let sane = it.engine.range-invariant.sane in
+            subst (λ (engine : Engine). (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → job.prompt ≤ length (text_of slot engine))
+              it.engine.ensures.value (λ slot job is. (sane.runs slot job is).prompt.1)

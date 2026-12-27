@@ -60,6 +60,7 @@ pub mod Resumes
 pub mod Rowing
 pub mod Rows
 pub mod Seen
+pub mod Settling
 pub mod Showing
 pub mod Shows
 pub mod Sent

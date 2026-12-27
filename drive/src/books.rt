@@ -27,6 +27,7 @@ ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Wait
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictured use Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
+ghost { from Rattle.drive.specs.Shown use Lands_shown };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -1240,6 +1241,7 @@ impl Books {
         ensures rules { self.new.pasts.rules ≡ self.old.pasts.rules }
         ensures guesses { self.new.guesses ≡ self.old.guesses }
         ensures mapping { self.new.mapping ≡ self.old.mapping }
+        ensures album { self.new.album ≡ self.old.album }
         ensures bad { Blamed (length parts.now) parts.now answers.now self.new.pasts.origins.slots }
         ensures others { self.new.others ≡ self.old.others }
         ensures orders { self.new.orders ≡ self.old.orders }
@@ -1276,6 +1278,7 @@ impl Books {
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
         ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
         ensures begun { Still_begun stepper.old.inner.begun stepper.new.inner }
+        ensures waits { stepper.new.waits ≡ stepper.old.waits }
         ensures stays {
             Waits_out stepper.old.inner.begun parts.now
             → (stepper.new.layer ≡ stepper.old.layer) × (begun_part stepper.new.inner ≡ begun_part stepper.old.inner)
@@ -1382,6 +1385,7 @@ impl Books {
                 (half_in self.new.pasts it)
         }
         ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
+        ensures shows { (it : _) → result ≡ Some it → Lands_shown self.old self.new run flight it }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());

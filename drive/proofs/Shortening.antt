@@ -102,7 +102,7 @@ mod _ (engine : Engine) (rows : List Part) where
 
 -- ## The cuts
 
-wrote-at : (engine : Engine) (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+pub wrote-at : (engine : Engine) (parts : List Part) (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
     → get_or (all_wrote engine parts) at false ≡ ltb part.slot engine.memory.count && is_writer (job_of part.slot engine) part.from
 wrote-at _ [] _ _ never = absurd (grind only never)
 wrote-at engine (first ∷ rest) zero part found =

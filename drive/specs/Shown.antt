@@ -1,13 +1,16 @@
 -- The pictures at every moment while the engine runs, whatever it is doing. Start at `Shows_so`.
 
 from Prim.Native.Nat use ℕ
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Halves use gone_by
 from Rattle.drive.specs.Pictured use All_fed, Pictured, Shows_right, Waits_right
-from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Steps use Begins_turn, engine_in, parts_in
 from Rattle.drive.specs.Taken use length_for
 from Rattle.drive.types use Doing, Sent, books-Books as Books
 from Rattle.forwards.specs.Turn use has
-from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use nobody, picked, rows_of
 from Rattle.orders.types use Order
 from Rattle.serve.types use Engine, Part
@@ -36,6 +39,12 @@ Shown_alone engine rows forwards places =
     (place : ℕ) (forward : Forward) (at : ℕ) → get_elem? forwards place ≡ Some forward → has at forward.parts ≡ true
     → shows (rows_of engine (get_or rows at nobody)) places ≡ true → length forward.parts ≡ 1
 
+-- A turn that has begun, with the passes that its rows run in.
+pub record Took_off (pasts : Pasts) (run : Running) (flight : Flight) : Type 0 where
+  pub first : World
+  pub begins : Begins_turn pasts run first
+  pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+
 -- Nobody who runs waits for another request.
 abbrev pub None_waits : Running → Type 0
 None_waits run = (at : ℕ) (part : Part) → get_elem? (parts_in run) at ≡ Some part → hold_of part.slot run.waits.holds ≡ None
@@ -53,6 +62,11 @@ pub record In_midst (books : Books) (run : Running) (done : List Part) (places :
   pub waits : Waits_right books.album books.pasts (stepper_in run)
   pub fed : All_fed books.album (engine_in run)
   pub runs : None_waits run
+
+-- When the last one has run, all pictures are where they have to be for the next turn.
+abbrev pub Lands_shown : (old new : Books) → Running → Flight → Stepper → Type 0
+Lands_shown old new run flight after = (places : List Place) → old.orders ≡ [] → Took_off old.pasts run flight
+    → In_midst old run (rows_run flight.parts flight.forwards) places → Shows_right new after places
 
 -- So many of its passes have run.
 abbrev pub Flies_shown : Books → Running → Flight → (count : ℕ) → List Place → Type 0

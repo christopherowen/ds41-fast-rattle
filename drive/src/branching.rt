@@ -159,6 +159,7 @@ pub fn take(
     ensures slabs { mapped_in result.0.inner.engine ≡ mapped_in run.step.pass.engine }
     ensures nobody { forks.now ≡ [] → result.2 ≡ None }
     ensures begun { Still_begun run.step.begun result.0.inner }
+    ensures waits { result.0.waits ≡ run.waits }
     ensures stays {
         (result.0.layer ≡ run.layer) × (begun_part result.0.inner ≡ part_from run.step.begun run.step.pass.engine)
     }
