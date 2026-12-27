@@ -607,7 +607,8 @@ pub const fn prefix_resume_valid(
     s >= PREFIX_GRANULE
         && s % PREFIX_GRANULE == 0
         && w % PREFIX_GRANULE == 0
-        && s + ENCODER_CONE <= w
+        && w >= ENCODER_CONE
+        && s <= w - ENCODER_CONE
         && w <= lcp
         && w <= donor_len
         && lcp <= prompt_len
