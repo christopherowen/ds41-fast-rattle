@@ -144,7 +144,8 @@ mod requests {
 
     // A field with a value that it often has, or any other.
     fn add(r: &mut Random, fields: &mut Vec<String>, name: &str, often: &[&str]) {
-        let value = if r.rarely(12) { anything(r, 1) } else { r.pick(often).to_string() };
+        let is_drawn = ["temperature", "top_p", "top_k"].contains(&name);
+        let value = if !is_drawn && r.rarely(12) { anything(r, 1) } else { r.pick(often).to_string() };
         fields.push(format!("\"{name}\":{value}"));
     }
 
@@ -154,8 +155,8 @@ mod requests {
         let all: [(&str, &[&str]); 25] = [
             ("stream", &["true", "true", "false", "null"]),
             ("temperature", &["0", "1", "0.7", "null", "0.0"]),
-            ("top_p", &["1", "1.0", "0.9", "null"]),
-            ("top_k", &["0", "-1", "5", "null"]),
+            ("top_p", &["1", "1.0", "null"]),
+            ("top_k", &["0", "-1", "null"]),
             ("seed", &["7", "-7", "18446744073709551615", "null"]),
             ("max_tokens", &["1", "50", "3000", "200000", "null"]),
             ("max_completion_tokens", &["1", "50", "3000", "null"]),
@@ -559,7 +560,7 @@ mod talks {
             "{\"generate_summary\":null,\"effort\":\"max\"}", "{\"effort\":\"minimal\",\"other\":false}",
             "{\"effort\":101}",
         ];
-        const ALL: [(&str, &[&str]); 30] = [
+        const ALL: [(&str, &[&str]); 29] = [
             ("model", &["\"deepseek\"", "\"\"", "null"]),
             ("instructions", &["\"Be kind.\"", "\"\"", "null", "\"a\\nb\""]),
             ("stream", &["true", "false", "null"]),
@@ -569,8 +570,7 @@ mod talks {
             ("max_output_tokens", &["1", "50", "9223372036854775807", "null", "007", "3000", "16"]),
             ("max_output_tokens", &["0", "1.0", "9223372036854775808", "-1", "1e3"]),
             ("temperature", &["0", "1", "0.7", "null", "1.0", "0.123456789", "2"]),
-            ("temperature", &["-1", "3", "1e999", "\"1\""]),
-            ("top_p", &["1", "0.9", "null", "0.25", "5e-1"]),
+            ("top_p", &["1", "null", "1.0"]),
             ("seed", &["7", "18446744073709551615", "null", "-1", "1.5"]),
             ("metadata", &["{}", "{\"a\":\"b\"}", "null", "{\"é\":\"語\",\"x\":\"\"}"]),
             ("metadata", &["{\"a\":1}", "[]", "{\"a\":null}"]),

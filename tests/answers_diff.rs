@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 #[allow(dead_code)]
 #[path = "original/dsml_parser.rs"]
@@ -174,6 +175,8 @@ fn text_stream(case: &Case) -> Vec<u8> {
     let (stop_filter, finish_reason_code) = (Filter(case.stop.clone()), case.code);
     let (cid, model_esc) = (format!("cmpl-ds41-{req_id}"), DEFAULT_MODEL_ID);
     let echo_prefix = Some(case.echo.clone());
+    // When the next sign of life would come. `seat` has that.
+    let (mut next_keepalive, keepalive) = (None, None::<Duration>);
     (|| {
         //@ main.rs | fn serve_parsed_openai_completions_live | let hdr = | let mut wait
         for piece in &case.pieces {

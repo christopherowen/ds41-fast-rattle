@@ -460,7 +460,8 @@ fn refused(program: &str) {
         let mut input = Vec::new();
         put_vocabulary(&mut input, &made);
         let output = run(program, input);
-        (output[0], output.get(4).copied().unwrap_or(0))
+        let number = |at: usize| output.get(at..at + 4).map_or(0, |four| u32::from_le_bytes(four.try_into().unwrap()));
+        (number(0), number(4))
     };
     let pair = |left: &str, right: &str| (left.to_string(), right.to_string());
     assert_eq!(with(&|_| ()).0, 0);

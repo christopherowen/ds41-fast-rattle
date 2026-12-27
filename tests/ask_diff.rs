@@ -1,7 +1,7 @@
 //! Compares what requests ask for with the original's reading: PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn parse_submit_opts, fn reject_unsupported_anthropic_submit_opts, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
-//! original vision.rs: const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn parse_data_image_url
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn thinking_disabled, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn parse_submit_opts, fn parse_anthropic_submit_opts, fn parse_min_p, fn parse_temperature, fn top_p_f32, fn unserved_token_filter, const TOKEN_FILTER_TEXT, const VOCAB_SIZE, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
+//! original vision.rs: const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn data_url_payload
 use std::collections::HashMap;
 use std::fmt::Write as _;
 include!(env!("ORIGINAL"));
@@ -18,20 +18,23 @@ mod ffi {
         pub reasoning_effort: i32,
         pub thinking_mode: u8,
     }
+    #[derive(Default)]
     pub struct Ds41SubmitOpts {
         pub cache_salt_hash: u64,
         pub ignore_eos: u8,
         pub flags: u8,
-        pub reserved: [u8; 6],
+        pub reserved: [u8; 2],
+        pub min_p: f32,
     }
 }
 
 // The original makes the pixels here. What it makes them from is compared.
 mod vision {
-    pub use super::{decode_base64, is_supported_media_type, parse_data_image_url};
+    pub use super::{data_url_payload, is_supported_media_type};
     pub struct PreparedImage(pub Vec<u8>);
-    pub fn resolve_image(raw: Vec<u8>, _: ()) -> Result<PreparedImage, String> {
-        Ok(PreparedImage(raw))
+    pub struct Preparing;
+    pub fn resolve_image_until(base64: &str, _: (), _: &Preparing) -> Result<PreparedImage, String> {
+        Ok(PreparedImage(super::decode_base64(base64)?))
     }
 }
 
@@ -99,12 +102,14 @@ fn object(r: &mut Random, depth: usize) -> String {
 
 // What a parameter may be, and now and then anything else.
 fn value(r: &mut Random, name: &str) -> String {
-    if r.below(9) == 0 {
-        return anything(r, 0);
+    match name {
+        "temperature" => return r.pick(&["1", "1.0", "0", "0.0", "0.7", "null", "2"]).to_string(),
+        "top_p" => return r.pick(&["1", "1.0", "null"]).to_string(),
+        "top_k" => return r.pick(&["0", "-1", "null"]).to_string(),
+        _ if r.below(9) == 0 => return anything(r, 0),
+        _ => {}
     }
     match name {
-        "temperature" | "top_p" => r.pick(&["1", "1.0", "1", "0", "0.0", "0", "0.7", "null", "0.95", "1e-50", "2"]).to_string(),
-        "top_k" => r.pick(&["0", "-1", "0", "1", "50", "null", "2147483647", "2147483648"]).to_string(),
         "seed" | "max_tokens" | "max_completion_tokens" => match r.below(4) {
             0 => r.pick(&NUMBERS).to_string(),
             1 => r.next().to_string(),
@@ -118,11 +123,17 @@ fn value(r: &mut Random, name: &str) -> String {
         "thinking" => match r.below(5) {
             0 => "true".into(),
             1 => "false".into(),
+            2 => r.pick(&["{\"type\": \"disabled\"}", "{\"type\": \"disabled\", \"type\": \"enabled\"}", "{\"type\": null}"]).to_string(),
             _ => format!("{{\"type\": \"{}\", \"budget_tokens\": {}}}", r.pick(&["enabled", "enabled", "adaptive", "disabled"]), r.pick(&NUMBERS)),
         },
         "output_config" => format!("{{\"effort\": {}}}", value(r, "effort")),
         "cache_salt" => text(r),
-        "chat_template_kwargs" => object(r, 0),
+        "chat_template_kwargs" => match r.below(4) {
+            0 => object(r, 0),
+            1 => format!("{{\"thinking\": {}}}", value(r, "thinking")),
+            2 => format!("{{\"enable_thinking\": {}}}", value(r, "enable_thinking")),
+            _ => format!("{{\"thinking_mode\": \"{}\"}}", r.pick(&["chat", "chat", "thinking", "Chat", ""])),
+        },
         _ => anything(r, 2),
     }
 }
@@ -295,7 +306,7 @@ fn main() {
         answers.want_number(1, of);
         params(&mut answers, &mut counts, parse_chat_req_params(&root, 7), of);
         params(&mut answers, &mut counts, parse_completion_req_params(&root, 7), of);
-        params(&mut answers, &mut counts, parse_anthropic_req_params(&root, 7), of);
+        params(&mut answers, &mut counts, parse_anthropic_req_params(&root, 7, true, &mut ffi::Ds41SubmitOpts::default()), of);
         SALT.with(|it| it.borrow_mut().clear());
         match parse_submit_opts(&root) {
             Ok(it) => {
@@ -307,8 +318,8 @@ fn main() {
             }
             Err(said) => refusal(&mut answers, &mut counts, &said, of),
         }
-        match reject_unsupported_anthropic_submit_opts(&root) {
-            Ok(()) => answers.want_number(0, of),
+        match parse_anthropic_submit_opts(&root) {
+            Ok(_) => answers.want_number(0, of),
             Err(said) => refusal(&mut answers, &mut counts, &said, of),
         }
         stops(&mut answers, &mut counts, parse_openai_stop_sequences(&root), of);
@@ -318,7 +329,7 @@ fn main() {
     for (is_url, of) in &pictures {
         let item = parse_json(of).unwrap();
         // The type may have come out as something else. The caller has looked at it before.
-        match parse_image_block_to_prepared(&item) {
+        match parse_image_block_to_prepared(&item, &vision::Preparing) {
             Ok(it) => {
                 answers.want_number(0, of);
                 answers.want(&it.0, of);

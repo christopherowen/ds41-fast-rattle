@@ -1,7 +1,7 @@
 //! Compares the messages and tools of requests, numbers and values as Python writes them, and the numbers of salts, with the original's:
 //! PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn parse_image_block_to_prepared, fn add_image, fn parse_content_blocks_with_images, fn parse_assistant_thinking_blocks, fn request_has_tools_enabled, fn qualified_tool_name, fn tool_arguments_to_params, fn parse_assistant_tool_calls, fn tool_schema, fn tool_choice, fn is_mandatory_tool_choice, struct ToolRules, impl ToolRules, fn parse_tools, fn parse_chat_messages_until, fn parse_chat_messages_with_images, fn strip_claude_billing_header, const SALT_REGISTRY_MAX_ENTRIES, struct SaltRegistryState, fn cache_salt_id
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn parse_image_block_to_prepared, fn add_image, fn parse_content_blocks_with_images, fn parse_assistant_thinking_blocks, fn request_has_tools_enabled, fn qualified_tool_name, fn tool_arguments_to_params, fn parse_assistant_tool_calls, fn tool_schema, fn tool_choice, fn is_mandatory_tool_choice, struct ToolRules, impl ToolRules, fn parse_tools, fn parse_chat_messages_until, fn strip_claude_billing_header, const SALT_REGISTRY_MAX_ENTRIES, struct SaltRegistryState, fn cache_salt_id
 //! original encoding1214.rs: enum ContentBlock, impl ContentBlock, struct ChatMessage, impl ChatMessage, fn normalize_messages, fn image_order
 //! original dsml_parser.rs: struct ToolParam, struct ToolCall, impl ToolCall
 //! original vision.rs: const MAX_IMAGES_PER_REQUEST, const MAX_VISION_TOKENS_PER_REQUEST, const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn data_url_payload
@@ -20,7 +20,7 @@ mod dsml_parser {
 
 // The original makes the pixels here. What it makes them from is compared.
 mod vision {
-    pub use super::{data_url_payload, MAX_IMAGES_PER_REQUEST, MAX_VISION_TOKENS_PER_REQUEST};
+    pub use super::{data_url_payload, is_supported_media_type, MAX_IMAGES_PER_REQUEST, MAX_VISION_TOKENS_PER_REQUEST};
     #[derive(Debug)]
     pub struct PreparedImage {
         pub bytes: Vec<u8>,
@@ -481,7 +481,7 @@ fn main() {
         answers.want_number(1, text);
         answers.want_number(usize::from(request_has_tools_enabled(&root)), text);
         answers.want_number(usize::from(is_mandatory_tool_choice(&root)), text);
-        match parse_chat_messages_with_images(&root, *sees) {
+        match parse_chat_messages_until(&root, *sees, &|| false) {
             Ok((found, images)) => {
                 answers.want_number(0, text);
                 let mut wanted = Vec::new();
