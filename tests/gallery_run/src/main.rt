@@ -1,7 +1,7 @@
 //! Makes keys of images and compares prompts with images, for a comparison with the original.
 //!
-//! The input and the output are words of four bytes, the lowest first. An image is one word, and its file has those four
-//! bytes. The weights are "w1".
+//! The input and the output are words of four bytes, the lowest first. An image is one word, and its file has those
+//! four bytes. The weights are "w1".
 //!
 //! - 0, a count and that many bytes, and the same again. Both are filled up to a whole word. The answer is the key of
 //!   the file, which comes last, with the weights of the name before it, in eight words.

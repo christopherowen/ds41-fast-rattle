@@ -21,6 +21,7 @@ pub mod Pictures
 pub mod Queue
 pub mod Sent
 pub mod Shown
+pub mod Sight
 pub mod Sizes
 pub mod Split
 pub mod Steps
@@ -154,7 +155,8 @@ Blamed count parts answers slots = (at : ℕ) (part : Part) (answer : Answer) �
     → get_elem? parts at ≡ Some part → get_elem? answers at ≡ Some answer → answer.reason ≡ Some Reason.Fault
     → part.slot < length slots → (origin_at part.slot slots).bad ≡ true
 
--- The pictures come one after the other in the prompt, each on the tokens for it, and there are at most 128 with 26,214 rows.
+-- The pictures come one after the other in the prompt, each on the tokens for it, and there are at most 128 with 26,214
+-- rows.
 abbrev pub spans_in : List Picture → List Span
 spans_in [] = []
 spans_in (one ∷ rest) = record { start = one.mark.start; count = one.mark.count } ∷ spans_in rest

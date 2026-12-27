@@ -3,14 +3,13 @@
 from Prim.Native.Nat use ℕ
 from Rattle.http.specs use finished, is_over, run, waits
 from Rattle.http.types use Reader, Why
-from Rattle.intake.types use Draft
 from Rattle.respond.types use Stored
 from Rattle.seat.specs.Line use Flow, is_empty, is_stuck
 from Rattle.seat.specs.Said use go_on, late, refused
 from Rattle.seat.specs.Step use
-    Place, asked, came, comment_for, drafted, entered, looked, made, news, requested, say, started, ticked, too_late,
+    Place, asked, came, comment_for, entered, made, news, requested, say, started, ticked, too_late,
     number_in, took_some
-from Rattle.seat.types use Asks, Done, Event, Limits, Looks, Open, Reads, Runs, Stage, Whole, Work
+from Rattle.seat.types use Asks, Done, Event, Limits, Open, Reads, Runs, Stage, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb
 from native.Bool use eqb, ltb
@@ -26,10 +25,8 @@ pub data Moment : Type 0 where
   Came : (bytes : List ℕ) (now : ℕ) → Moment
   Took : (count now : ℕ) → Moment
   Tick : (now : ℕ) → Moment
-  -- Somebody reads the request, or the conversation whose pictures are there.
+  -- Somebody reads the request.
   Request : Moment
-  Pictures : Moment
-  Look : Draft → Moment
   Say : (answer : List ℕ) (now : ℕ) → Moment
   Ask : Work → Moment
   Enter : (id now : ℕ) → Moment
@@ -39,7 +36,6 @@ abbrev pub moment : Event → (now : ℕ) → Moment
 moment (Event.Came bytes) now = Came bytes.now now
 moment (Event.Took count) now = Took count now
 moment Event.Tick now = Tick now
-moment (Event.Look draft) _ = Look draft
 moment (Event.Say answer) now = Say answer now
 moment (Event.Ask work) _ = Ask work
 moment (Event.Enter id) now = Enter id now
@@ -53,8 +49,6 @@ step _ limits place (Came bytes now) = came place bytes now limits
 step _ limits place (Took count now) = took_some place count now limits
 step _ limits place (Tick now) = ticked place now limits
 step _ _ place Request = on (requested place).0
-step _ _ place Pictures = on (drafted place).0
-step _ _ place (Look draft) = on (looked place draft)
 step _ limits place (Say answer now) = say place answer now limits
 step _ _ place (Ask work) = on (asked place work)
 step _ limits place (Enter id now) = on (entered place id now limits)
@@ -100,7 +94,6 @@ tells _ _ place (Came bytes _) = elim place.stage [ Reads reader told ↦ told_r
 tells _ limits place (Tick now) = told_tick limits place now
 tells _ _ place (Say answer _) = elim place.stage [
   | Open ↦ [ Real answer ]
-  | Looks _ ↦ [ Real answer ]
   | Asks _ ↦ [ Real answer ]
   | _ ↦ []
 ]
@@ -111,8 +104,6 @@ tells vocabulary limits place (News tokens done cached now) = elim place.stage [
 ]
 tells _ _ _ (Took _ _) = []
 tells _ _ _ Request = []
-tells _ _ _ Pictures = []
-tells _ _ _ (Look _) = []
 tells _ _ _ (Ask _) = []
 
 -- The response that has to be stored after an event. It is over, and its client is told so now.

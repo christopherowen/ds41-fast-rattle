@@ -6,12 +6,12 @@ from Rattle.clerk.specs.Kept use IsKept, desk-kept
 from Rattle.desk.specs.State use State, view_desk
 from Rattle.desk.specs.Stays use
     StaysHere, breaks-stays, close-stays, closed-stays, come-stays, enter-stays, go_on-stays, hear-stays, tell-stays,
-    tick_on-stays, unread-stays, unsettled-stays
-from Rattle.desk.specs.Step use breaks, close, closed, come, enter, go_on, hear, tell, tick, unread, unsettled
+    tick_on-stays, unread-stays
+from Rattle.desk.specs.Step use breaks, close, closed, come, enter, go_on, hear, tell, tick, unread
 from Rattle.desk.types use Desk
 from Rattle.drive.types use request-News as News
 from Rattle.http.types use Request
-from Rattle.intake.types use Draft, Task
+from Rattle.intake.types use Task
 from Rattle.seat.specs use Moment
 from Rattle.talks.specs use are_distinct, is_running
 from Rattle.talks.types use Talks
@@ -74,13 +74,6 @@ pub unread-kept : (desk desk2 : Desk) (talks : Talks) (request : Option (ℕ × 
     → (view_desk desk2, request) ≡ unread (view_desk desk) → IsKept (view_desk desk) talks → IsKept (view_desk desk2) talks
 unread-kept desk desk2 talks request is =
     moved-kept desk desk2 talks (unread (view_desk desk)).0 (ap (λ it. it.0) is) (unread-stays (view_desk desk))
-
-pub unsettled-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (draft : Option Draft)
-    → (view_desk desk2, draft) ≡ unsettled number (view_desk desk) → IsKept (view_desk desk) talks
-    → IsKept (view_desk desk2) talks
-unsettled-kept desk desk2 talks number draft is =
-    moved-kept desk desk2 talks (unsettled number (view_desk desk)).0 (ap (λ it. it.0) is)
-      (unsettled-stays number (view_desk desk))
 
 pub gone_on-kept : (desk desk2 : Desk) (talks : Talks) (number : ℕ) (task : Task) (now created seed : ℕ)
     → view_desk desk2 ≡ go_on number task now created seed (view_desk desk) → IsKept (view_desk desk) talks

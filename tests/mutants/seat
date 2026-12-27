@@ -139,10 +139,6 @@ count
 =>
     failure(Status::BadRequest, b
 ----
-            Stage::Looks(_) => end(line, answer, None, now, limits),
-=>
-            Stage::Looks(_) => stay(Stage::Open, line, until),
-----
         if line.left().len() > limits.waits {
             return After { seat: None, cancel: wanted, stored: None };
         }
@@ -197,7 +193,7 @@ count
         matches!(self.stage, Stage::Open)
 
 =>
-        matches!(self.stage, Stage::Open | Stage::Looks(_))
+        matches!(self.stage, Stage::Open | Stage::Asks)
 
 ----
         Work::Response(run) => Some(run.streams()),

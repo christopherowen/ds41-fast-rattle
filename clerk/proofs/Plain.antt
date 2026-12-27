@@ -7,7 +7,7 @@ from Rattle.clerk.types use Chance
 from Rattle.desk.specs.Plan use planned, salt_of
 from Rattle.desk.specs.State use Spot, State
 from Rattle.desk.specs.Step use
-    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, is_none, opens_in, tell, told
+    Said, begin, cancel_after, carry_out, close_after, do_act, find, go_on, opens_in, tell, told
 from Rattle.desk.types use Act, plan-Facts as Facts, plan-Plan as Plan
 from Rattle.intake.specs.Draft use ask_for, reads_after, unfit
 from Rattle.intake.specs.Reply use reply_ask
@@ -57,14 +57,7 @@ planned-simple Task.Metrics _ _ never = absurd (grind only never)
 carry-plain : (number now : ℕ) (plan : Plan) (state : State) → is_simple_plan plan ≡ true
     → are_plain state.acts ≡ true → are_plain (carry_out number now plan state).acts ≡ true
 carry-plain number now (Plan.Say said) state _ plain = tell-plain number (Moment.Say said now) now state plain
-carry-plain number now (Plan.Look draft) state _ plain = by (is_none draft.shown) refl
-  where
-    by : (none : Bool) → is_none draft.shown ≡ none
-        → are_plain (carry_out number now (Plan.Look draft) state).acts ≡ true
-    by true is = grind only (is, plain-append state.acts [ Act.Settle number draft ] plain refl)
-    by false is = grind only
-          (is, tell-plain number (Moment.Look draft) now (do_act (Act.Look number) state)
-            (plain-append state.acts [ Act.Look number ] plain refl))
+carry-plain number _ (Plan.Look draft) state _ plain = plain-append state.acts [ Act.Settle number draft ] plain refl
 carry-plain number now (Plan.Ask work request) state _ plain =
     tell-plain number (Moment.Ask work) now (do_act (Act.Enter number request) state)
       (plain-append state.acts [ Act.Enter number request ] plain refl)
@@ -119,8 +112,6 @@ one-plain (Act.Enter _ _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
 one-plain (Act.Cancel _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
-one-plain (Act.Look _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
-    (grind only (desk-is, plain), grind only left-is)
 one-plain (Act.Settle _ _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
     (grind only (desk-is, plain), grind only left-is)
 one-plain (Act.Page _) _ _ _ _ _ _ _ (_, desk-is, left-is) plain =
@@ -145,7 +136,6 @@ one-same (Act.Keep _ _) _ _ _ _ _ _ _ _ never = absurd (grind only never)
 one-same (Act.Close _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Enter _ _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Cancel _) _ _ _ _ _ _ _ (_, is, _) _ = is
-one-same (Act.Look _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Settle _ _) _ _ _ _ _ _ _ (_, is, _) _ = is
 one-same (Act.Page _) _ _ _ _ _ _ _ (_, is, _) _ = is
 

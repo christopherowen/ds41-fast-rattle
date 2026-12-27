@@ -8,6 +8,7 @@ rattle_library(
         "//drive",
         "//gallery",
         "//images",
+        "//json",
         "//wire",
         "@rattle//library/std",
     ],

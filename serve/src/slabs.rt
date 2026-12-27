@@ -77,7 +77,9 @@ impl Engine {
     #[total]
     pub fn first(&self, prompt: &[u32], most: u32, choices: &[Start]) -> usize
         requires fits { length prompt.now + most < 2 ^ 32 }
-        ensures { IsFirst (sensible self.now.texts prompt.now choices.now) (length prompt.now + most) self.now.memory result }
+        ensures {
+            IsFirst (sensible self.now.texts prompt.now choices.now) (length prompt.now + most) self.now.memory result
+        }
     {
         let choices = self.sensible(choices, prompt);
         self.memory.first(choices.as_slice(), prompt.len() as u32 + most)

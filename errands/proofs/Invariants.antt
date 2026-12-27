@@ -6,6 +6,7 @@ from Rattle.errands.specs use has_room, without
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?, length
 from std.Bool use false
+from std.List use ◌++◌
 from std.Path use ◌≡◌
 
 abbrev pub impl-Errands-next {𝓁} : given.impl-Errands-next-given {𝓁, _}
@@ -29,3 +30,6 @@ impl-Errands-forget = record {
       × (without now.number now.self.old.waiting ≡ without now.number now.args.self.old.waiting);
   loop-at-measure = λ now. length now.self.waiting - now.at;
 }
+
+abbrev pub sizes_of {𝓁} : given.sizes_of-given {𝓁, _}
+sizes_of = record { loop-file = λ now. now.sizes ++ Rattle.errands.specs.sizes_of now.file-iterator ≡ Rattle.errands.specs.sizes_of now.files.now; }

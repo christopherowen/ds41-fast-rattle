@@ -6,7 +6,8 @@ ghost { from Rattle.intake.types use Go, Goal };
 ghost { from Rattle.schema.specs use IsForm };
 ghost {
     from Rattle.intake.specs use
-        IsOpen, IsOther, Thinks, chars_of, chat_draft, chat_wanted, count_draft, count_said, message_draft, picture_wrong, room, settled
+        IsOpen, IsOther, Thinks, chars_of, chat_draft, chat_wanted, count_draft, count_said, message_draft,
+        picture_wrong, room, settled, voice_of
 };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
@@ -15,7 +16,7 @@ ghost { from std.List use [] };
 use crate::reply::input_wrong;
 use crate::refuse::{failed, fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
 use crate::turns::messages_of;
-use crate::{Aim, Asking, Draft, Goal, Reads, Task, Wanted};
+use crate::{Aim, Asking, Draft, Goal, Reads, Task, Voice, Wanted};
 use ask::message::{talk_of, with_form};
 use ask::params::{effort_in, given, open_params, options_of, other_options, other_params};
 use ask::stops::{open_stops, other_stops};
@@ -308,29 +309,66 @@ fn path_at(places: &[Vec<u8>], at: usize) -> &[u8]
     if at < places.len() { places[at].as_slice() } else { b"input" }
 }
 
-impl Draft {
-    /// What the client hears whose picture at `at` can't be read. `is_full` says that all requests together have too
-    /// many pictures now, so that it can try again later.
+#[total]
+fn copied(texts: &[Vec<u8>]) -> Vec<Vec<u8>>
+    ensures { result ≡ texts.now }
+{
+    let mut out = Vec::new();
+    for text in texts {
+        out.push(words(text));
+    }
+    out
+}
+
+impl Voice {
+    /// What the client hears who can't have its pictures, or not the one at `at`. `is_full` says that the server can't
+    /// do it now, so that the client can try again later. `submit_error_openai`, `submit_error_anthropic` and
+    /// `submit_error`.
     #[total]
-    pub fn refuse(&self, at: usize, message: &[u8], is_full: bool) -> Vec<u8>
-        ensures { result ≡ picture_wrong self.now.goal at message.now is_full }
+    pub fn refuse(&self, at: Option<usize>, message: &[u8], is_full: bool) -> Vec<u8>
+        ensures { result ≡ picture_wrong self.now at message.now is_full }
     {
-        if let Goal::Response(reply) = &self.goal {
-            let path = path_at(reply.places.as_slice(), at);
-            if is_full {
-                return said(Status::Unavailable, b"server_error", Some(path), None, message);
-            }
-            return refused(&Wrong { reason: Reason::Value, param: words(path), message: words(message) });
+        match self {
+            Voice::Open => if is_full {
+                failed(Status::Unavailable, &plain_failure(message))
+            } else {
+                open_wrong(message)
+            },
+            Voice::Other => if is_full {
+                failed(Status::Overloaded, &other_failure(b"overloaded_error", message))
+            } else {
+                other_wrong(message)
+            },
+            Voice::Response(places) => match at {
+                Some(at) => {
+                    let path = path_at(places.as_slice(), at);
+                    if is_full {
+                        said(Status::Unavailable, b"server_error", Some(path), None, message)
+                    } else {
+                        refused(&Wrong { reason: Reason::Value, param: words(path), message: words(message) })
+                    }
+                }
+                None => if is_full {
+                    said(Status::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
+                } else {
+                    said(Status::BadRequest, b"invalid_request_error", None, None, message)
+                },
+            },
         }
-        let is_open = match &self.goal {
-            Goal::Answer(Kind::Message, _) => false,
-            Goal::Answer(..) => true,
-            _ => false,
-        };
-        if is_open {
-            return if is_full { failed(Status::Unavailable, &plain_failure(message)) } else { open_wrong(message) };
+    }
+}
+
+impl Draft {
+    #[total]
+    pub fn voice(&self) -> Voice
+        ensures { result ≡ voice_of self.now.goal }
+    {
+        match &self.goal {
+            Goal::Response(reply) => Voice::Response(copied(reply.places.as_slice())),
+            Goal::Answer(Kind::Message, _) => Voice::Other,
+            Goal::Answer(..) => Voice::Open,
+            Goal::Count => Voice::Other,
         }
-        if is_full { failed(Status::Overloaded, &other_failure(b"overloaded_error", message)) } else { other_wrong(message) }
     }
 
     /// The request for the engine. `sizes` says how many tokens each picture needs, in the order of `shown`.

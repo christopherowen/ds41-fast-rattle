@@ -3,7 +3,6 @@
 from Prim.Native.Nat use ℕ
 from Rattle.http.specs use Sound, finished, fresh as empty_reader, is_over, run, waits
 from Rattle.http.types use Reader, Request
-from Rattle.intake.types use Draft
 from Rattle.job.specs use begun, failed, opened, streams, taken
 from Rattle.job.types use Job, fault-Fault as Fault, shape-Kind as Kind, Then as Next
 from Rattle.respond.specs use failed as run_failed, knowing, opened as run_opened, taken as run_taken
@@ -11,7 +10,7 @@ from Rattle.respond.types use Run, Then
 from Rattle.seat.specs.Line use Flow, added, is_empty, is_stuck, later, took, view_line
 from Rattle.seat.specs.Said use comment, crowded, go_on, late, refused, unwell, well
 from Rattle.seat.types use
-    After, Answer, Asks, Done, Ends, Fails, Fresh, Limits, Length, Looks, Made, Open, Probe, Reads, Response, Runs,
+    After, Answer, Asks, Done, Ends, Fails, Fresh, Limits, Length, Made, Open, Probe, Reads, Response, Runs,
     Seat, Stage, Stop, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb, ⊤
@@ -57,10 +56,6 @@ abbrev pub works : Stage → Bool
 works (Asks _) = true
 works (Runs _ _) = true
 works _ = false
-
-abbrev pub looks : Stage → Option Draft
-looks (Looks draft) = Some draft
-looks _ = None
 
 abbrev pub fresh : (now : ℕ) → Limits → Place
 fresh now limits = record {
@@ -131,22 +126,9 @@ requested place = elim place.stage [
   | stage ↦ (record place { stage = stage; }, None)
 ]
 
-abbrev pub drafted : Place → Place × Option Draft
-drafted place = elim place.stage [
-  | Looks draft ↦ (record place { stage = Open; }, Some draft)
-  | stage ↦ (record place { stage = stage; }, None)
-]
-
-abbrev pub looked : Place → Draft → Place
-looked place draft = elim place.stage [
-  | Open ↦ record place { stage = Looks draft; }
-  | stage ↦ record place { stage = stage; }
-]
-
 abbrev pub say : Place → (answer : List ℕ) (now : ℕ) → Limits → Option Place × Option ℕ
 say place answer now limits = elim place.stage [
   | Open ↦ end place.line answer None now limits
-  | Looks _ ↦ end place.line answer None now limits
   | Asks _ ↦ end place.line answer None now limits
   | stage ↦ stay stage place.line place.until
 ]

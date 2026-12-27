@@ -1,6 +1,8 @@
 -- What goes into the pipe of the program `pictures` for a file, and what its answers are. `pictures/README.md` has both.
 
+pub mod Files
 pub mod Queue
+pub mod Room
 pub mod Turns
 
 from native.Bool use ltb

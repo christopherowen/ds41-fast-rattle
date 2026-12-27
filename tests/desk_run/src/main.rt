@@ -334,7 +334,8 @@ fn hears(game: &mut Game, which: usize, now: u64) {
     }
     let errand = game.errands.remove(which % count);
     let key = errand.number;
-    let task = does(errand, &game.vocabulary, game.rules);
+    // `door` keeps the pictures.
+    let (task, _) = does(errand, &game.vocabulary, game.rules);
     game.desk.go_on(key, task, now, 1_800_000_000, 5);
 }
 
@@ -374,13 +375,8 @@ fn acts(game: &mut Game) {
                     page.extend_from_copies(b"PAGE");
                     game.desk.say(key, page, game.now);
                 }
-                Act::Look(key) => {
-                    let mut page = Vec::new();
-                    page.extend_from_copies(b"LOOK");
-                    game.desk.say(key, page, game.now);
-                }
                 Act::Settle(key, draft) => {
-                    game.errands.push(Errand { number: key, what: What::Settle(draft, Vec::new()) });
+                    game.errands.push(Errand { number: key, what: What::Settle(draft) });
                 }
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}

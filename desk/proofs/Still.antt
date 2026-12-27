@@ -14,7 +14,7 @@ from Rattle.pace.specs use after_all, given
 from Rattle.seat.specs use Place as Seated, due as due_of, is_before, number_in, on, works
 from Rattle.seat.specs.Line use Flow
 from Rattle.seat.specs.Meaning use true_or_not
-from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Stage, Whole
+from Rattle.seat.types use Asks, Ends, Limits, Open, Reads, Runs, Stage, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, ⊤
 from native.Bool use eqb
@@ -116,7 +116,6 @@ early-one : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (stage : Sta
 early-one _ _ _ (Reads _ _) _ _ early = grind early
 early-one _ _ _ (Whole _) _ _ early = grind early
 early-one _ _ _ Open _ _ early = grind early
-early-one _ _ _ (Looks _) _ _ early = grind early
 early-one _ _ _ (Asks _) _ _ early = grind early
 early-one _ _ _ (Runs _ _) _ _ early = grind early
 early-one _ _ _ Ends _ _ early = grind early

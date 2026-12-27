@@ -40,6 +40,7 @@ pub mod Halfway
 pub mod Halted
 pub mod Halves
 pub mod Halving
+pub mod Held
 pub mod Known
 pub mod Landed
 pub mod Landing
@@ -77,6 +78,7 @@ pub mod Seen
 pub mod Settling
 pub mod Showing
 pub mod Shows
+pub mod Sights
 pub mod Sent
 pub mod Shortening
 pub mod Slabs

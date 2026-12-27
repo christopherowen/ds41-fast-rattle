@@ -19,6 +19,7 @@ ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Pictured use May_pass, Shows_right };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Shown use Flies_shown, In_midst, Shows_so };
+ghost { from Rattle.drive.specs.Sight use Keeps, matches, rows_due, sight_of };
 ghost { from Rattle.drive.specs.Sizes use Sizes_so, Takes_all, all_slabs };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, words_in };
@@ -45,6 +46,7 @@ pub mod flying;
 pub mod limits;
 pub mod pictures;
 pub mod request;
+mod sight;
 pub mod writing;
 
 use crate::ahead::ahead;
@@ -60,8 +62,9 @@ use orders::{in_a_row, quiet, size, Answer, Order};
 use crate::pictures::patch_memory;
 use crate::request::{News, Request};
 use resume::Engine as Rules;
-use serve::Fork;
+use serve::{Engine, Fork};
 use shown::Shown;
+pub use crate::sight::Sight;
 use stage::{Stage, LAYERS};
 use std::vec::Vec;
 use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
@@ -190,10 +193,24 @@ impl Drive {
         self.books.pages
     }
 
-    /// A new request, and its number. Nothing if it could never run.
+    /// What is still to be done for this request before it can enter.
     #[total]
-    pub fn enter(&mut self, request: Request) -> Option<u64> {
-        self.books.enter(request)
+    pub fn sight(&self, request: &Request) -> Sight
+        ensures {
+            matches request.now.prompt request.now.most
+            → (kept : _) × (is_busy : _) × Keeps self.now.books (engine_of self.now.doing) request.now is_busy kept
+                × (result
+                  ≡ sight_of kept (rows_due self.now.books self.now.shown) is_busy self.now.books.album.held
+                      request.now.pictures)
+        }
+    {
+        self.books.sight(self.engine(), &self.shown, request)
+    }
+
+    /// A new request, and its number. Nothing if it could never run. `rows` is what `sight` has just said.
+    #[total]
+    pub fn enter(&mut self, request: Request, rows: u64) -> Option<u64> {
+        self.books.enter(request, rows)
     }
 
     /// The memory of all patches that the requests here still need, in bytes.
@@ -226,17 +243,23 @@ impl Drive {
         self.books.waiting()
     }
 
-    /// The slots that have a request, and how many tokens these slots have.
     #[total]
-    pub fn load(&self) -> (u32, u32) {
-        let engine = match &self.doing {
+    fn engine(&self) -> &Engine
+        ensures { result.now ≡ engine_of self.now.doing }
+    {
+        match &self.doing {
             Doing::Rests(stepper) => stepper.engine(),
             Doing::Layers(stepper, _) => stepper.engine(),
             Doing::Turn(run, _, _) => run.engine(),
             Doing::Tries(run, _, _) => run.engine(),
             Doing::Asks(run, _, _, _, _) => run.engine(),
-        };
-        load_of(engine)
+        }
+    }
+
+    /// The slots that have a request, and how many tokens these slots have.
+    #[total]
+    pub fn load(&self) -> (u32, u32) {
+        load_of(self.engine())
     }
 
     /// Whether some request has got its first token since the last time. Then the news should go out before `next`, which has

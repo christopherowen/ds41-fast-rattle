@@ -1,0 +1,164 @@
+//! What the engine needs of a request's pictures before it can have the request: `admit_images` in `14_c_api.cuh`.
+//!
+//! The pixels of a picture are only read if they are needed. The mover may have its rows already, or they may all be in
+//! the part of the prompt that the request takes from another one. In a long conversation that is so for most of them.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌^◌ };
+ghost { from Rattle.drive.specs.Pictures use is_held };
+ghost {
+    from Rattle.drive.specs.Sight use
+        Keeps, Reuses, comes_before, is_after, lacks_pixels, matches, rows_due, rows_from, sight_of
+};
+ghost { from native.List use length };
+
+use begin::starts;
+use crate::books::{cached, Books};
+use crate::pictures::{marks_in, Picture};
+use crate::request::Request;
+use gallery::key::Key;
+use images::spans::MOST_ROWS;
+use orders::LONGEST;
+use serve::Engine;
+use shown::Shown;
+use std::vec::Vec;
+
+/// What is still to be done for a request.
+#[derive(Drop)]
+pub enum Sight {
+    /// Nothing. So many rows of its pictures come to the mover, and `enter` wants to know that.
+    Whole { rows: u64 },
+    /// Somebody has to read the pixels of these pictures. `is_busy`: it has to wait for others in any case, and may
+    /// need fewer of them when it has its slot.
+    Lacks { which: Vec<usize>, is_busy: bool },
+    /// The pictures of all requests together would have too many rows for the mover.
+    Full,
+}
+
+/// Whether some row of a picture comes after the first `kept` ones of the prompt.
+#[total]
+fn is_after(kept: u32, one: &Picture) -> bool
+    ensures { result ≡ is_after kept one.now }
+{
+    one.mark.start as u64 + one.mark.count as u64 > kept as u64
+}
+
+/// The same picture comes earlier in the prompt, after the first `kept` rows too. Its pixels are for both.
+#[total]
+fn comes_before(kept: u32, key: &Key, before: &[Picture]) -> bool
+    ensures { result ≡ comes_before kept key.now before.now }
+{
+    for one in before {
+        if is_after(kept, one) && one.mark.key.is(key) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The rows of these pictures, with `all` others.
+#[total]
+fn rows_from(all: u64, kept: u32, pictures: &[Picture]) -> u64
+    ensures { result ≡ rows_from all kept pictures.now }
+{
+    let mut all = all;
+    for one in pictures {
+        if is_after(kept, one) {
+            all = all.saturating_add(one.mark.count as u64);
+        }
+    }
+    all
+}
+
+impl Books {
+    /// Whether a request that comes now has to wait, or can't begin with the rows of another one.
+    #[total]
+    fn is_busy(&self, engine: &Engine) -> bool
+        ensures few { engine.now.memory.capacity < 2 ^ 31 }
+    {
+        let memory = engine.memory();
+        self.waiting.len() > 0 || memory.active().len() >= memory.count() as usize || self.others.is_full()
+    }
+
+    /// With how many rows of others this request would begin now.
+    #[total]
+    fn reuses(&self, engine: &Engine, request: &Request) -> u32
+        requires some { 0 < length request.now.prompt }
+        requires fits { length request.now.prompt + request.now.most < 2 ^ 31 }
+        requires few { engine.now.memory.capacity < 2 ^ 31 }
+        ensures { Reuses self.now engine.now request.now result }
+    {
+        let prompt = request.prompt.as_slice();
+        let (count, marks) = (prompt.len() as u32, marks_in(request.pictures.as_slice()));
+        let limits = self.album.limits(self.pasts.rules.chunk, marks.as_slice(), count, self.limits.as_slice());
+        let ways = self.pasts.ways(engine, prompt, count, marks.as_slice(), request.salt, limits.as_slice());
+        let choice = engine.first(prompt, request.most, starts(ways.as_slice()).as_slice());
+        cached(ways.as_slice(), choice)
+    }
+
+    /// The rows of all pictures that the requests here still need from the mover.
+    #[total]
+    fn rows_due(&self, shown: &Shown) -> u64
+        ensures { result ≡ rows_due self.now shown.now }
+    {
+        let mut all: u64 = 0;
+        for one in self.album.held.as_slice() {
+            if shown.is_placed(one.number) {
+                all = all.saturating_add(one.rows as u64);
+            }
+        }
+        for one in self.album.owing.as_slice() {
+            all = rows_from(all, 0, one.left.as_slice());
+        }
+        for one in self.waiting.as_slice() {
+            all = all.saturating_add(one.rows);
+        }
+        all
+    }
+
+    /// Whether the pixels of the picture at this place have to be read.
+    #[total]
+    fn lacks_pixels(&self, kept: u32, pictures: &[Picture], at: usize) -> bool
+        requires { at < length pictures.now }
+        ensures { result ≡ lacks_pixels kept self.now.album.held pictures.now at }
+    {
+        let one = &pictures[at];
+        is_after(kept, one) && one.patches.is_empty() && !self.album.has(&one.mark.key)
+            && !comes_before(kept, &one.mark.key, pictures.split_at(at).0)
+    }
+
+    /// What is still to be done for this request. It changes with everything that the engine does, so `enter` has to
+    /// come right after it.
+    #[total]
+    pub fn sight(&self, engine: &Engine, shown: &Shown, request: &Request) -> Sight
+        ensures {
+            matches request.now.prompt request.now.most
+            → (kept : _) × (is_busy : _) × Keeps self.now engine.now request.now is_busy kept
+                × (result
+                  ≡ sight_of kept (rows_due self.now shown.now) is_busy self.now.album.held request.now.pictures)
+        }
+    {
+        let (count, most) = (request.prompt.len(), request.most);
+        if count == 0 || count > LONGEST as usize || most > LONGEST {
+            // `enter` says what is wrong with it.
+            return Sight::Whole { rows: 0 };
+        }
+        let pictures = request.pictures.as_slice();
+        let is_busy = self.is_busy(engine);
+        let kept = if is_busy || pictures.is_empty() { 0 } else { self.reuses(engine, request) };
+        let (mut which, mut at) = (Vec::new(), 0);
+        while at < pictures.len() {
+            if self.lacks_pixels(kept, pictures, at) {
+                which.push(at);
+            }
+            at += 1;
+        }
+        if which.len() > 0 {
+            return Sight::Lacks { which, is_busy };
+        }
+        let rows = rows_from(0, kept, pictures);
+        if rows.saturating_add(self.rows_due(shown)) > MOST_ROWS as u64 {
+            return Sight::Full;
+        }
+        Sight::Whole { rows }
+    }
+}

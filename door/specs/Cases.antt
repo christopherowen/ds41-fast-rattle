@@ -1,0 +1,91 @@
+-- The requests whose pictures the engine may still lack. Sums end at the largest number of 64 bits.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.desk.specs.State use State
+from Rattle.desk.specs.Step use tell
+from Rattle.door.types use Asked, Room, cases-Case as Case
+from Rattle.drive.types use pictures-Picture as Picture, request-Request as Request
+from Rattle.gallery.specs use same
+from Rattle.intake.specs use picture_wrong
+from Rattle.intake.types use Voice
+from Rattle.json.specs use ascii
+from Rattle.looks.specs.Queue use Gets, queue
+from Rattle.looks.specs.Room use judged, later, needs_all, needs_in
+from Rattle.looks.types use Group, Looks
+from Rattle.looks.types use ask-Shot as Shot, plan-File as File, plan-Wrong as Wrong, room-Beside as Beside
+from Rattle.seat.specs use Moment
+from RattleGenerated.Prelude use None, Ok, Option, Some, min
+from native.Bool use eqb
+from native.List use get_elem?, set
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- The first case of this client, and the others.
+abbrev pub out_of : (key : ℕ) → List Case → Option Case × List Case
+out_of _ [] = (None, [])
+out_of key (one ∷ rest) = cond (eqb one.key key) (Some one, rest) ((out_of key rest).0, one ∷ (out_of key rest).1)
+
+abbrev pub bytes_from : (all : ℕ) → List Case → ℕ
+bytes_from all [] = all
+bytes_from all (one ∷ rest) = bytes_from (min (all + one.bytes) 18446744073709551615) rest
+
+abbrev pub patches_from : (all : ℕ) → List Case → ℕ
+patches_from all [] = all
+patches_from all (one ∷ rest) = patches_from (min (all + one.patches) 18446744073709551615) rest
+
+-- The files at these places, if they are all still there.
+abbrev pub all_at : List (Option File) → (which : List ℕ) → Option (List File)
+all_at _ [] = Some []
+all_at files (at ∷ rest) = elim (get_elem? files at) [
+  | Some (Some file) ↦ elim (all_at (set files at None) rest) [ Some later ↦ Some (file ∷ later) | None ↦ None ]
+  | _ ↦ None
+]
+
+-- A picture only gets the patches that were made from its own file.
+abbrev pub fill : Picture → Shot → Picture
+fill one shot = cond (same one.mark.key.hash shot.key.hash) (record one { patches = shot.patches; }) one
+
+abbrev pub put : List Picture → (at : ℕ) → Shot → List Picture
+put pictures at shot = elim (get_elem? pictures at) [ None ↦ pictures | Some one ↦ set pictures at (fill one shot) ]
+
+-- What has come for the pictures at these places.
+abbrev pub filled : List Picture → (which : List ℕ) → List Shot → List Picture
+filled pictures _ [] = pictures
+filled pictures [] (_ ∷ _) = pictures
+filled pictures (at ∷ which) (shot ∷ shots) = filled (put pictures at shot) which shots
+
+-- The request that goes to the engine again is the one that waited for the pictures which `looks` has just given. Only
+-- its pictures have got something.
+abbrev pub Goes_again : (old new : Looks) → List Case → Asked → Type 0
+Goes_again old new cases (Asked.Request key request) =
+    (case : Case) × (before : Request) × (which : List ℕ) × (shots : List Shot) × ((out_of key cases).0 ≡ Some case)
+      × (case.waits ≡ Some (before, which)) × Gets (record { number = key; shots = Ok shots; }) (queue old) (queue new)
+      × (request ≡ record before { pictures = filled before.pictures which shots; })
+Goes_again _ _ _ _ = ⊥
+
+-- ## Whom it refuses
+
+-- What the client hears whose pictures can't be read.
+abbrev pub told : (key : ℕ) → Voice → Wrong → (now : ℕ) → State → State
+told key voice wrong now = tell key (Moment.Say (picture_wrong voice wrong.at wrong.why wrong.is_full) now) now
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus one other = min (one + other) 18446744073709551615
+
+-- What there is beside the files that this request wants to have read: the patches that the engine and other requests
+-- have, its own ones, and the files of all requests.
+abbrev pub beside_of : Case → Room → List Case → Beside
+beside_of case room others = record {
+  patches = plus (plus room.patches (patches_from 0 others)) case.patches;
+  files = bytes_from 0 others;
+  keeps = case.bytes;
+  is_busy = room.is_busy; free = room.free; floor = room.floor;
+}
+
+-- A file that has gone was read already, and then the engine had something of another request that is gone meanwhile.
+abbrev pub refused_for : Case → (which : List ℕ) → Room → List Case → List Group → Option Wrong
+refused_for case which room others groups = elim (all_at case.files which) [
+  | None ↦ Some (later (ascii "not enough free memory for this request right now, try again in a minute"))
+  | Some files ↦ judged (beside_of case room others) (needs_all groups) (needs_in files)
+]

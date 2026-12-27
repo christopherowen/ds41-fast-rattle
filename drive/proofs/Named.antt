@@ -75,10 +75,10 @@ pictures-impl-Album-next-returns-clause-own it = λ order result.
     let waits : Waited left.owing (one ∷ drop 1 owing.left) =
           (it.in-Some.field-0, owing, grind only (it.deref-2.ensures.value, it.element-value-2.is),
             headed owing.left one (grind only (it.deref-3.ensures.value, it.element-value-3.is))) in
-    let same : it.element-value-4.value ≡ owing =
-          grind only (it.deref-2.ensures.value, it.element-value-2.is, it.deref-4.ensures.value, it.element-value-4.is) in
-    let still : it.element-value-5.value ≡ one =
-          grind only (same, it.deref-3.ensures.value, it.element-value-3.is, it.deref-5.ensures.value, it.element-value-5.is) in
+    let same : it.element-value-6.value ≡ owing =
+          grind only (it.deref-2.ensures.value, it.element-value-2.is, it.deref-6.ensures.value, it.element-value-6.is) in
+    let still : it.element-value-7.value ≡ one =
+          grind only (same, it.deref-3.ensures.value, it.element-value-3.is, it.deref-7.ensures.value, it.element-value-7.is) in
     let patches : it.borrow-extend_from_copies.new ≡ one.patches =
           grind only (still, it.new-patches.ensures.value, it.as_slice.ensures.value, it.extend_from_copies.ensures.value) in
     let is : Order.Look number one.mark.rows one.mark.columns it.borrow-extend_from_copies.new ≡ order = grind only (result) in

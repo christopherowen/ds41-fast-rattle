@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.door.crate.needs {𝓁} as goal
-from Prim.Native.Nat use suc, zero, ℕ, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.clerk.specs use are_plain
 from Rattle.clerk.specs.Kept use IsKept
 from Rattle.clerk.specs.Plain use closed-plain, tell-plain
@@ -10,18 +10,22 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.desk.types use Desk
 from Rattle.door.crate.proofs.Kept use
     breaks-kept, close-kept, closed-kept, come-kept, enter-kept, gone_on-kept, hears-kept,
-    swept-kept, tell-kept, tick-kept, unread-kept, unsettled-kept
-from Rattle.door.specs use shots_of
-from Rattle.door.types use Door
-from Rattle.looks.types use ask-Shot as Shot
+    swept-kept, tell-kept, tick-kept, unread-kept
+from Rattle.door.specs use sight_of
+from Rattle.door.specs.Cases use all_at, fill, filled, out_of, put
+from Rattle.door.types use Door, cases-Case as Case
+from Rattle.drive.types use pictures-Picture as Picture
+from Rattle.errands.types use Sight
+from Rattle.gallery.specs use same
+from Rattle.looks.types use ask-Shot as Shot, plan-File as File
 from Rattle.seat.specs use Moment
 from Rattle.talks.types use Talks
-from RattleGenerated.Prelude use None, Some
-from native.List use get_elem?, length, length-append
-from std.Bool use true
-from std.List use List, [], ◌∷◌
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use drop, get_elem?, length, length-append, set, take
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub impl-Door-tells-invariant_of-self : goal.impl-Door-tells-invariant_of-self-goal
 impl-Door-tells-invariant_of-self it = record {
@@ -175,58 +179,142 @@ impl-Door-writes-returns it = record {
 pub impl-Door-refuses-invariant_of-self : goal.impl-Door-refuses-invariant_of-self-goal
 impl-Door-refuses-invariant_of-self it = record {
   few = it.ranges.self-invariant.few;
-  kept = elim it.after-match-pictures.branch [
-    | inl way ↦ subst (λ desk. IsKept (view_desk desk) it.args.self.old.talks) (sym way.self-desk-is)
-        (tell-kept it.args.self.old.desk way.borrow-say.new it.args.self.old.talks it.args.key
-          (Moment.Say way.refuse-answer.result it.args.now) it.args.now way.say.ensures.value it.ranges.self-invariant.kept)
-    | inr way ↦ subst (λ desk. IsKept (view_desk desk) it.args.self.old.talks) (sym way.self-desk-is)
-        it.ranges.self-invariant.kept
-  ];
+  kept = tell-kept it.args.self.old.desk it.borrow-say.new it.args.self.old.talks it.args.case.key
+      (Moment.Say it.refuse-answer.result it.args.now) it.args.now it.say.ensures.value it.ranges.self-invariant.kept;
 }
-
-pub impl-Door-seen-invariant_of-self-2 : goal.impl-Door-seen-invariant_of-self-2-goal
-impl-Door-seen-invariant_of-self-2 it = elim it.match-shots.branch [
-  | inl way ↦ record {
-      few = subst (λ door. length door.lines ≤ 8192) (sym way.self-is) it.ranges.self-invariant.few;
-      kept = subst (λ door. IsKept (view_desk door.desk) door.talks) (sym way.self-is)
-        (unsettled-kept it.args.self.old.desk way.borrow-unsettled.new it.args.self.old.talks _ _
-          way.unsettled-draft.ensures.value it.ranges.self-invariant.kept);
-    }
-  | inr way ↦ record {
-      few = subst (λ door. length door.lines ≤ 8192) (sym way.self-is) way.ranges-returned-self.self-invariant.few;
-      kept = subst (λ door. IsKept (view_desk door.desk) door.talks) (sym way.self-is) way.ranges-returned-self.self-invariant.kept;
-    }
-]
 
 -- ## The pictures of a client
 
-first-shots : (key at : ℕ) (all : List (ℕ × List Shot)) (one : ℕ × List Shot) → get_elem? all at ≡ Some one
+first-sight : (key at : ℕ) (all : List (ℕ × Sight)) (one : ℕ × Sight) → get_elem? all at ≡ Some one
     → one.0 ≡ key
-    → ((other : ℕ) (it : ℕ × List Shot) → get_elem? all other ≡ Some it → other < at → (it.0 ≡ key → ⊥))
-    → shots_of key all ≡ Some one.1
-first-shots key _ [] one there _ _ = absurd (grind only there)
-first-shots key zero (first ∷ rest) one there same _ = grind (there, same)
-first-shots key (suc at) (first ∷ rest) one there same none =
+    → ((other : ℕ) (it : ℕ × Sight) → get_elem? all other ≡ Some it → other < at → (it.0 ≡ key → ⊥))
+    → sight_of key all ≡ Some one.1
+first-sight key _ [] one there _ _ = absurd (grind only there)
+first-sight key zero (first ∷ rest) one there same _ = grind (there, same)
+first-sight key (suc at) (first ∷ rest) one there same none =
     let apart : first.0 ≡ key → ⊥ = none 0 first refl (omega) in
-    grind (apart, first-shots key at rest one there same λ other it is less. none (suc other) it is (omega only (less)))
+    grind (apart, first-sight key at rest one there same λ other it is less. none (suc other) it is (omega only (less)))
 
-no-shots : (key : ℕ) (all : List (ℕ × List Shot))
-    → ((at : ℕ) (it : ℕ × List Shot) → get_elem? all at ≡ Some it → (it.0 ≡ key → ⊥)) → shots_of key all ≡ None
-no-shots key [] _ = refl
-no-shots key (first ∷ rest) none =
+no-sight : (key : ℕ) (all : List (ℕ × Sight))
+    → ((at : ℕ) (it : ℕ × Sight) → get_elem? all at ≡ Some it → (it.0 ≡ key → ⊥)) → sight_of key all ≡ None
+no-sight key [] _ = refl
+no-sight key (first ∷ rest) none =
     let apart : first.0 ≡ key → ⊥ = none 0 first refl in
-    grind (apart, no-shots key rest λ at it is. none (suc at) it is)
+    grind (apart, no-sight key rest λ at it is. none (suc at) it is)
 
-pub impl-Door-shots_for-returns-then-deref-key : goal.impl-Door-shots_for-returns-then-deref-key-goal
-impl-Door-shots_for-returns-then-deref-key it =
-    let old = it.args.self.old.shots in
+pub sight_for-returns-then-deref-key : goal.sight_for-returns-then-deref-key-goal
+sight_for-returns-then-deref-key it =
+    let old = it.args.sights.old in
     let there : get_elem? old it.loop-at.at ≡ Some it.element-value.value =
           grind only (it.deref.ensures.value, it.element-value.is) in
-    let found = first-shots it.args.key it.loop-at.at old it.element-value.value there (grind) it.loop-at.invariant in
-    grind (found, there, it.remove-shots.ensures)
+    let found = first-sight it.args.key it.loop-at.at old it.element-value.value there (grind) it.loop-at.invariant in
+    grind (found, there, it.remove-sight.ensures)
 
-pub impl-Door-shots_for-returns : goal.impl-Door-shots_for-returns-goal
-impl-Door-shots_for-returns it =
-    let old = it.args.self.old.shots in
-    sym (no-shots it.args.key old λ at one there. it.loop-at.invariant at one there
+pub sight_for-returns : goal.sight_for-returns-goal
+sight_for-returns it =
+    let old = it.args.sights.old in
+    sym (no-sight it.args.key old λ at one there. it.loop-at.invariant at one there
       (omega only (at_bound old at there, it.loop-at-test.is, it.len.ensures.value)))
+
+first-case : (key at : ℕ) (all : List Case) (one : Case) → get_elem? all at ≡ Some one → one.key ≡ key
+    → ((other : ℕ) (it : Case) → get_elem? all other ≡ Some it → other < at → (it.key ≡ key → ⊥))
+    → out_of key all ≡ (Some one, take at all ++ drop (at + 1) all)
+first-case key _ [] one there _ _ = absurd (grind only there)
+first-case key zero (first ∷ rest) one there same _ = grind (there, same)
+first-case key (suc at) (first ∷ rest) one there same none =
+    let apart : first.key ≡ key → ⊥ = none 0 first refl (omega) in
+    let later = first-case key at rest one there same λ other it is less. none (suc other) it is (omega only less) in
+    grind (apart, later)
+
+no-case : (key : ℕ) (all : List Case) → ((at : ℕ) (it : Case) → get_elem? all at ≡ Some it → (it.key ≡ key → ⊥))
+    → out_of key all ≡ (None, all)
+no-case key [] _ = refl
+no-case key (first ∷ rest) none =
+    let apart : first.key ≡ key → ⊥ = none 0 first refl in
+    grind (apart, no-case key rest λ at it is. none (suc at) it is)
+
+pub cases-out-returns-then-key-key : goal.cases-out-returns-then-key-key-goal
+cases-out-returns-then-key-key it =
+    let old = it.args.cases.old in
+    let there : get_elem? old it.loop-at.at ≡ Some it.element-value.value = grind only (it.deref.ensures.value, it.element-value.is) in
+    let found = first-case it.args.key it.loop-at.at old it.element-value.value there (grind) it.loop-at.invariant in
+    grind (found, there, it.remove.ensures)
+
+pub cases-out-returns : goal.cases-out-returns-goal
+cases-out-returns it =
+    let old = it.args.cases.old in
+    let none = no-case it.args.key old λ at one there. it.loop-at.invariant at one there
+          (omega only (at_bound old at there, it.loop-at-test.is, it.len.ensures.value)) in
+    ap (λ all. (None, all)) it.end-cases ∙ sym none
+
+nothing-there : {A : Type 0} (all : List A) (at : ℕ) → length all ≤ at → get_elem? all at ≡ None
+nothing-there [] at over = grind
+nothing-there (first ∷ rest) zero over = absurd (omega only (over))
+nothing-there (first ∷ rest) (suc at) over = nothing-there rest at (omega only (over))
+
+-- One of the files has gone already.
+none-at : (files : List (Option File)) (at : ℕ) (rest : List ℕ) → get_elem? files at ≡ None → all_at files (at ∷ rest) ≡ None
+none-at files at rest none = ap (λ found. elim found [
+    | Some (Some file) ↦ elim (all_at (set files at None) rest) [ Some later ↦ Some (file ∷ later) | None ↦ None ]
+    | _ ↦ None
+  ]) none
+
+pub cases-taken-returns-then-at-len : goal.cases-taken-returns-then-at-len-goal
+cases-taken-returns-then-at-len it =
+    let files = it.loop-at.files in
+    let at = it.in-Some.field-0.now in
+    let step : it.loop-at.at-iterator ≡ at ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let over : length files ≤ at = subst (λ count. count ≤ at) it.len.ensures.value it.if-at-len.is in
+    let gone : all_at files it.loop-at.at-iterator ≡ None =
+          ap (all_at files) step ∙ none-at files at it.borrow-next.new (nothing-there files at over) in
+    sym (ap (λ found. elim found [ Some later ↦ Some (it.loop-at.all ++ later) | None ↦ None ]) gone) ∙ it.loop-at.invariant
+
+-- ## Each picture gets the patches of its own file
+
+put-none : (pictures : List Picture) (at : ℕ) (shot : Shot) → get_elem? pictures at ≡ None → put pictures at shot ≡ pictures
+put-none pictures at shot is = ap (λ found. elim found [ None ↦ pictures | Some one ↦ set pictures at (fill one shot) ]) is
+
+put-some : (pictures : List Picture) (at : ℕ) (shot : Shot) (one : Picture) → get_elem? pictures at ≡ Some one
+    → put pictures at shot ≡ set pictures at (fill one shot)
+put-some pictures at shot one is = ap (λ found. elim found [ None ↦ pictures | Some one ↦ set pictures at (fill one shot) ]) is
+
+set-same : (pictures : List Picture) (at : ℕ) (one : Picture) → get_elem? pictures at ≡ Some one → set pictures at one ≡ pictures
+set-same [] at one is = absurd (grind only (is))
+set-same (first ∷ rest) zero one is = grind (is)
+set-same (first ∷ rest) (suc at) one is = ap (λ rest. first ∷ rest) (set-same rest at one is)
+
+pub cases-given-loop-shot-preserved : goal.cases-given-loop-shot-preserved-goal
+cases-given-loop-shot-preserved it =
+    let old = it.loop-shot.pictures in
+    let at = it.element-which.value in
+    let rest = it.middle-rest.result.now in
+    let shot = it.in-Some.field-0 in
+    let more = it.borrow-next.new in
+    let which : it.loop-shot.which.now ≡ at ∷ rest = it.element-which.starts ∙ ap (λ rest. at ∷ rest) it.middle-rest.ensures.rest in
+    let shots : it.loop-shot.shot-iterator ≡ shot ∷ more = grind only (it.next.ensures.value, it.in-Some.is) in
+    let filling : (one : Picture) (test : _) → same one.mark.key.hash shot.key.hash ≡ test
+            → fill one shot ≡ cond test (record one { patches = shot.patches; }) one =
+          λ one test is. ap (λ test. cond test (record one { patches = shot.patches; }) one) is in
+    let new : it.after-if-at-len.pictures ≡ put old at shot = elim it.after-if-at-len.branch [
+          | inl way ↦
+              let one = way.element-value.value in
+              let there : get_elem? old at ≡ Some one = grind only (way.deref.ensures.value, way.element-value.is) in
+              let still : way.element-value-2.value ≡ one = grind only (there, way.deref_mut.ensures.before, way.element-value-2.is) in
+              let own = filling one true (sym way.is.ensures.value ∙ way.if-is.is) in
+              let is : way.borrow-deref_mut.new ≡ set old at (record one { patches = shot.patches; }) =
+                    grind only (still, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+              way.pictures-is ∙ is ∙ ap (set old at) (sym own) ∙ sym (put-some old at shot one there)
+          | inr way ↦ elim way.not-then-at-len.branch [
+              | inl none ↦
+                  let over : length old ≤ at = subst (λ count. count ≤ at) it.len.ensures.value none.if-at-len.is in
+                  way.pictures-is ∙ sym (put-none old at shot (nothing-there old at over))
+              | inr other ↦
+                  let one = other.element-value.value in
+                  let there : get_elem? old at ≡ Some one = grind only (other.deref.ensures.value, other.element-value.is) in
+                  let apart = filling one false (sym other.is.ensures.value ∙ other.if-is.is) in
+                  way.pictures-is ∙ sym (set-same old at one there) ∙ ap (set old at) (sym apart) ∙ sym (put-some old at shot one there)
+            ]
+        ] in
+    ap (λ pictures. filled pictures rest more) new
+      ∙ sym (ap (λ which. filled old which it.loop-shot.shot-iterator) which ∙ ap (filled old (at ∷ rest)) shots)
+      ∙ it.loop-shot.invariant

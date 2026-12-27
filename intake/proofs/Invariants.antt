@@ -47,6 +47,9 @@ draft-chars_of = record {
   loop-text = λ now. now.out ++ specs.chars_of now.text-iterator ≡ specs.chars_of now.args.texts;
 }
 
+abbrev pub draft-copied {𝓁} : given.draft-copied-given {𝓁, _}
+draft-copied = record { loop-text = λ now. now.out ++ now.text-iterator ≡ now.args.texts.now; }
+
 -- ---- Texts
 
 abbrev pub plain-push_ids {𝓁} : given.plain-push_ids-given {𝓁, _}

@@ -5,12 +5,13 @@ mod Queue {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from native.Bool use eqb
 use Rattle.looks.crate.needs {𝓁} as goal
-from Rattle.looks.specs.Queue use
-  Entry, Gets, Hash, Kept, asked, entries, entry, files_of, hash_of, hash_of_file, in_work, kept_hash, picked, picked_from, queue, seen, seen_in, taken, wanted, without
+from Rattle.looks.specs.Queue use Entry, Gets, Kept, asked, entries, entry, file_hash, files_of, hash_of, in_work, queue, wanted, without
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.looks.types use Group, Looks, Work, ask-Shot as Shot, plan-File as File
-from RattleGenerated.Prelude use Err, None, Ok, Option, Some, ⊤
-from native.List use drop, get_elem?, length, set, take
+from Rattle.looks.specs.Files use Hash
+from Rattle.looks.specs.Room use judged, needs_all, needs_then, sum
+from Rattle.looks.types use Group, Looks, Work, ask-Shot as Shot, room-Beside as Beside
+from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤
+from native.List use drop, get_elem?, length, take
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -82,10 +83,6 @@ first-of : {A : Type 0} (all : List A) (one : A) → get_elem? all 0 ≡ Some on
 first-of [] one is = grind (is)
 first-of (first ∷ later) one is = grind (is)
 
-of-files : (files : List File) → map (λ file. hash_of_file file.bytes) files ≡ map hash_of_file (map (λ file. file.bytes) files)
-of-files [] = refl
-of-files (file ∷ later) = ap (λ it. hash_of_file file.bytes ∷ it) (of-files later)
-
 -- ## A new request, and one that is given up
 
 -- The first group can have a file at work only while there is a group.
@@ -93,14 +90,9 @@ pub impl-Looks-enter-returns : goal.impl-Looks-enter-returns-goal
 impl-Looks-enter-returns it =
     let groups = it.args.self.old.groups in
     let work = in_work it.args.self.old.work in
-    let files = it.in_ok-left.field-0 in
-    let wants : map (λ file. hash_of_file file.bytes) files ≡ map hash_of_file it.args.those.now =
-        of-files files ∙ ap (map hash_of_file) (it.files-left.ensures.same files it.in_ok-left.is) in
     let last : Group = record {
-        number = it.args.number; left = files; shots = it.new.result; order = it.borrow-extend_from_copies.new; wrong = None;
-        needs = it.loop-file.needs } in
-    let new : entry [] last ≡ asked it.args.number it.args.those.now it.args.order.now =
-        grind only (wants, it.new.ensures.value, it.new-all.ensures.value, it.extend_from_copies.ensures.value) in
+        number = it.args.number; left = it.args.files; shots = it.new.result; at = 0; wrong = None; needs = it.needs_of-needs.result } in
+    let new : entry [] last ≡ asked it.args.number it.args.files = grind only (it.new.ensures.value) in
     let busy : (entries (cond it.if-is_empty.self-is_wanted work []) groups ≡ queue it.args.self.old)
         × (groups ≡ [] → cond it.if-is_empty.self-is_wanted work [] ≡ []) =
         elim it.if-is_empty.branch [
@@ -156,11 +148,11 @@ impl-Looks-forget-returns it =
 
 same-kept : (all : List Entry) → Kept all all
 same-kept [] = grind
-same-kept ((number, (files, order)) ∷ later) = (refl, refl, inl refl, same-kept later)
+same-kept ((number, files) ∷ later) = (refl, inl refl, same-kept later)
 
-first-kept : (busy : List Hash) (one next : Group) (later rest : List Entry) → next.number ≡ one.number → next.order ≡ one.order
+first-kept : (busy : List Hash) (one next : Group) (later rest : List Entry) → next.number ≡ one.number
     → wanted [] next ≡ wanted busy one ⊎ wanted [] next ≡ None → Kept later rest → Kept (entry busy one ∷ later) (entry [] next ∷ rest)
-first-kept busy one next later rest number order files kept = (number, order, files, kept)
+first-kept busy one next later rest number files kept = (number, files, kept)
 
 pub impl-Looks-hears-returns : goal.impl-Looks-hears-returns-goal
 impl-Looks-hears-returns it =
@@ -194,14 +186,14 @@ impl-Looks-hears-returns it =
 
 -- What is there, at work and still to come stays the same when what was at work is there.
 shot-comes : (busy : List Hash) (one : Group) (shot : Shot) (shots : List Shot) → busy ≡ hash_of shot ∷ [] → shots ≡ one.shots ++ [ shot ]
-    → files_of [] (record { number = one.number; left = one.left; shots = shots; order = one.order; wrong = one.wrong; needs = one.needs })
+    → files_of [] (record { number = one.number; left = one.left; shots = shots; at = one.at; wrong = one.wrong; needs = one.needs })
       ≡ files_of busy one
 shot-comes busy one shot shots is more =
     ap (λ all. map hash_of all ++ rest) more ∙ ap (λ all. all ++ rest) (map-append hash_of one.shots shot)
     ∙ append_assoc (map hash_of one.shots) [ hash_of shot ] rest ∙ ap (λ all. map hash_of one.shots ++ (all ++ rest)) (sym is)
   where
     rest : List Hash
-    rest = map (λ file. hash_of_file file.bytes) one.left
+    rest = map file_hash one.left
 
 pub impl-Looks-settles-returns : goal.impl-Looks-settles-returns-goal
 impl-Looks-settles-returns it = λ busy is.
@@ -221,13 +213,13 @@ impl-Looks-settles-returns it = λ busy is.
                 let first : old.groups ≡ one ∷ drop 1 old.groups =
                     first-of old.groups one (grind only (ok.deref_mut.ensures.before, ok.element-value.is)) in
                 let next : Group = record {
-                    number = one.number; left = one.left; shots = ok.borrow-push.new; order = one.order; wrong = one.wrong; needs = one.needs } in
+                    number = one.number; left = one.left; shots = ok.borrow-push.new; at = one.at; wrong = one.wrong; needs = one.needs } in
                 let set-first : after.self-groups ≡ next ∷ drop 1 old.groups =
                     grind (way.self-groups-is, ok.self-groups-is, ok.deref_mut.ensures.after, ok.deref_mut.ensures.before, ok.end-value, first) in
                 let hash : busy ≡ hash_of shot ∷ [] =
                     subst (λ came. elim came as (λ _. Type 0) [ Ok shot ↦ busy ≡ shot.key.hash ∷ [] | Err _ ↦ ⊤ ]) ok.in-Ok.is is in
                 let files = shot-comes busy one shot ok.borrow-push.new hash ok.push.ensures.value in
-                let kept = first-kept busy one next (map (entry []) (drop 1 old.groups)) (map (entry []) (drop 1 old.groups)) refl refl
+                let kept = first-kept busy one next (map (entry []) (drop 1 old.groups)) (map (entry []) (drop 1 old.groups)) refl
                     (inl (ap (λ all. elim one.wrong [ Some _ ↦ None | None ↦ Some all ]) files)) (same-kept _) in
                 both wanted-now first set-first kept
             | inr err ↦
@@ -235,12 +227,12 @@ impl-Looks-settles-returns it = λ busy is.
                 let first : old.groups ≡ one ∷ drop 1 old.groups =
                     first-of old.groups one (grind only (err.deref_mut-in-Err.ensures.before, err.element-value-2.is)) in
                 let next : Group = record {
-                    number = one.number; left = one.left; shots = one.shots; order = one.order;
-                    wrong = Some (record { at = err.len-at.result; is_full = false; why = err.in-Err.field-0 }); needs = one.needs } in
+                    number = one.number; left = one.left; shots = one.shots; at = one.at;
+                    wrong = Some (record { at = Some one.at; is_full = false; why = err.in-Err.field-0 }); needs = one.needs } in
                 let set-first : after.self-groups ≡ next ∷ drop 1 old.groups =
                     grind (way.self-groups-is, err.self-groups-is, err.deref_mut-in-Err.ensures.after, err.deref_mut-in-Err.ensures.before,
                       err.end-value, first) in
-                let kept = first-kept busy one next (map (entry []) (drop 1 old.groups)) (map (entry []) (drop 1 old.groups)) refl refl
+                let kept = first-kept busy one next (map (entry []) (drop 1 old.groups)) (map (entry []) (drop 1 old.groups)) refl
                     (inr refl) (same-kept _) in
                 both wanted-now first set-first kept
           ]
@@ -276,11 +268,11 @@ impl-Looks-ends-loop-group-preserved it = λ busy rest kept.
     let group = it.in-Some.field-0 in
     let after = it.given_up.result in
     let step : now.group-iterator ≡ group ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
-    let (number, order, files) = it.given_up.ensures.value busy in
+    let (number, files) = it.given_up.ensures.value busy in
     let later : Kept (map (entry []) it.borrow-next.new) rest = subst (λ all. Kept all rest) (entries-idle it.borrow-next.new) kept in
     let one : Kept (entries (cond now.works busy []) now.group-iterator) (entry [] after ∷ rest) =
         subst (λ all. Kept (entries (cond now.works busy []) all) (entry [] after ∷ rest)) (sym step)
-          (first-kept (cond now.works busy []) group after (map (entry []) it.borrow-next.new) rest number order files later) in
+          (first-kept (cond now.works busy []) group after (map (entry []) it.borrow-next.new) rest number files later) in
     let all : map (entry []) it.borrow-push.new ++ rest ≡ map (entry []) now.self-groups ++ (entry [] after ∷ rest) =
         ap (λ it-groups. map (entry []) it-groups ++ rest) it.push.ensures.value
           ∙ ap (λ front. front ++ rest) (map-append (entry []) now.self-groups after)
@@ -311,143 +303,35 @@ impl-Looks-done-returns it =
     let (left, idle) = it.is_done.ensures.value it.if-not-is_done.is wrong in
     let shots = map hash_of one.shots in
     let files : files_of (cond old.is_wanted (in_work old.work) []) one ≡ shots =
-        ap (λ files. shots ++ (cond old.is_wanted (in_work old.work) [] ++ map (λ file. hash_of_file file.bytes) files)) left
+        ap (λ files. shots ++ (cond old.is_wanted (in_work old.work) [] ++ map file_hash files)) left
           ∙ ap (λ is. shots ++ (cond is (in_work old.work) [] ++ [])) idle ∙ append-nil shots in
-    let before : queue old ≡ (one.number, (Some shots, one.order)) ∷ map (entry []) (drop 1 old.groups) =
+    let before : queue old ≡ (one.number, Some shots) ∷ map (entry []) (drop 1 old.groups) =
         ap (entries (cond old.is_wanted (in_work old.work) [])) first
-          ∙ ap (λ all. (one.number, (all, one.order)) ∷ map (entry []) (drop 1 old.groups))
+          ∙ ap (λ all. (one.number, all) ∷ map (entry []) (drop 1 old.groups))
             (ap (λ is. elim is [ Some _ ↦ None | None ↦ Some (files_of (cond old.is_wanted (in_work old.work) []) one) ]) wrong ∙ ap (λ all. Some all) files) in
     let after : queue it.args.self.new ≡ map (entry []) (drop 1 old.groups) =
         it.begins.ensures.value ∙ entries-idle it.borrow-remove.new
           ∙ ap (map (entry [])) (it.remove-number.ensures.rest ∙ ap (λ all. take 0 all ++ drop (0 + 1) all) first) in
-    subst (λ all. Gets (record { number = it.remove-number.result.number; shots = Ok it.sorted.result }) all (queue it.args.self.new)) (sym before)
-      ( ap (λ group. group.number) same, after,
-        (shots, refl, it.sorted.ensures.value ∙ ap (picked (map hash_of it.remove-number.result.shots)) it.as_slice.ensures.value
-            ∙ ap (λ group. picked (map hash_of group.shots) group.order) same) )
+    subst (λ all. Gets (record { number = it.remove-number.result.number; shots = Ok it.remove-number.result.shots }) all (queue it.args.self.new))
+      (sym before)
+      (ap (λ group. group.number) same, after, ap (λ group. Some (map hash_of group.shots)) (sym same))
 
--- ## The order in which a prompt shows them
+-- ## Room for all patches
 
-map-map : {A B C : Type 0} (f : B → C) (g : A → B) (all : List A) → map f (map g all) ≡ map (λ one. f (g one)) all
-map-map f g [] = refl
-map-map f g (one ∷ later) = ap (λ it. f (g one) ∷ it) (map-map f g later)
+needs-append : (all : ℕ) (groups : List Group) (last : Group) → needs_then all (groups ++ [ last ]) ≡ sum (needs_then all groups) last.needs
+needs-append all [] last = refl
+needs-append all (one ∷ rest) last = needs-append (sum all one.needs) rest last
 
-there-is : (left : List (Option Shot)) (at : ℕ) (one : Option Shot) → get_elem? left at ≡ Some one → get_elem? (map kept_hash left) at ≡ Some (kept_hash one)
-there-is [] at one is = grind (is)
-there-is (first ∷ later) zero one is = grind (is)
-there-is (first ∷ later) (suc at) one is = there-is later at one is
+room-for : (beside : Beside) (waiting needs : ℕ) → judged beside waiting needs ≡ None → beside.patches + waiting + needs ≤ 268435456
+room-for beside waiting needs none = grind (none)
 
-none-there : (left : List (Option Shot)) (at : ℕ) → length left ≤ at → get_elem? (map kept_hash left) at ≡ None
-none-there [] at over = grind
-none-there (first ∷ later) zero over = grind (over)
-none-there (first ∷ later) (suc at) over = none-there later at (omega only (over))
-
-one-taken : (left : List (Option Shot)) (at : ℕ) → taken at (map kept_hash left) ≡ map kept_hash (set left at None)
-one-taken [] at = grind
-one-taken (first ∷ later) zero = refl
-one-taken (first ∷ later) (suc at) = ap (λ it. kept_hash first ∷ it) (one-taken later at)
-
-no-more : (left : List (Option Shot)) (at : ℕ) → get_elem? left at ≡ Some None → set left at None ≡ left
-no-more [] at is = grind (is)
-no-more (first ∷ later) zero is = grind (is)
-no-more (first ∷ later) (suc at) is = ap (λ it. first ∷ it) (no-more later at is)
-
-pub sorted-loop-shot-preserved : goal.sorted-loop-shot-preserved-goal
-sorted-loop-shot-preserved it =
-    let now = it.loop-shot in
-    let shot = it.in-Some.field-0 in
-    let seen = λ (one : Shot). Some (hash_of one) in
-    let step : now.shot-iterator ≡ shot ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
-    ap (λ all. map kept_hash all ++ map seen it.borrow-next.new) it.push.ensures.value
-      ∙ ap (λ all. all ++ map seen it.borrow-next.new) (map-append kept_hash now.left (Some shot))
-      ∙ append_assoc (map kept_hash now.left) [ seen shot ] (map seen it.borrow-next.new)
-      ∙ ap (λ all. map kept_hash now.left ++ map seen all) (sym step)
-      ∙ now.invariant
-
-pub sorted-loop-at-init : goal.sorted-loop-at-init-goal
-sorted-loop-at-init it =
-    let now = it.loop-shot in
-    let none : now.shot-iterator ≡ [] = grind (it.next.ensures.value, it.in-None.is) in
-    let seen = λ (one : Shot). Some (hash_of one) in
-    let all : map kept_hash now.left ≡ map Some (map hash_of it.args.shots) =
-        sym (append-nil (map kept_hash now.left)) ∙ ap (λ rest. map kept_hash now.left ++ map seen rest) (sym none)
-          ∙ now.invariant ∙ sym (map-map Some hash_of it.args.shots) in
-    ap (λ before. map hash_of before ++ picked_from (map kept_hash now.left) it.into_iter-2.result) it.new-all.ensures.value
-      ∙ ap (λ left. picked_from left it.into_iter-2.result) all
-      ∙ ap (picked_from (map Some (map hash_of it.args.shots))) (grind only (it.into_iter-2.ensures.value))
-
-pub sorted-loop-at-preserved : goal.sorted-loop-at-preserved-goal
-sorted-loop-at-preserved it =
-    let now = it.loop-at in
-    let at = it.in-Some-next.field-0.now in
-    let rest = it.borrow-next-2.new in
-    let step : now.at-iterator ≡ at ∷ rest = grind (it.next-2.ensures.value, it.in-Some-next.is) in
-    let before : map hash_of now.all ++ picked_from (map kept_hash now.left) (at ∷ rest) ≡ picked (map hash_of it.args.shots) it.args.order.now =
-        ap (λ order. map hash_of now.all ++ picked_from (map kept_hash now.left) order) (sym step) ∙ now.invariant in
-    elim it.if-at-len.branch [
-      | inl way ↦
-          let one = way.element-value.value in
-          let there : get_elem? now.left at ≡ Some one = grind only (way.deref_mut.ensures.before, way.element-value.is) in
-          let seen = there-is now.left at one there in
-          let set-one : it.if-at-len.left ≡ set now.left at None =
-              grind only (way.left-is, way.deref_mut.ensures.after, way.deref_mut.ensures.before, way.end-value, way.take.ensures.unnamed-2) in
-          elim way.after-match-take.branch [
-            | inl some ↦
-                let shot = some.in-Some-take.field-0 in
-                let is : one ≡ Some shot = sym way.take.ensures.value ∙ some.in-Some-take.is in
-                let next : picked_from (map kept_hash now.left) (at ∷ rest) ≡ hash_of shot ∷ picked_from (map kept_hash (set now.left at None)) rest =
-                    ap (λ it-one. elim it-one [
-                        | Some (Some hash) ↦ hash ∷ picked_from (taken at (map kept_hash now.left)) rest
-                        | _ ↦ picked_from (map kept_hash now.left) rest ]) (seen ∙ ap (λ it-one. Some (kept_hash it-one)) is)
-                      ∙ ap (λ left. hash_of shot ∷ picked_from left rest) (one-taken now.left at) in
-                ap (λ left. map hash_of it.if-at-len.all ++ picked_from (map kept_hash left) rest) set-one
-                  ∙ ap (λ all. map hash_of all ++ picked_from (map kept_hash (set now.left at None)) rest)
-                    (way.all-is ∙ some.all-is ∙ some.push-in-Some.ensures.value)
-                  ∙ ap (λ all. all ++ picked_from (map kept_hash (set now.left at None)) rest) (map-append hash_of now.all shot)
-                  ∙ append_assoc (map hash_of now.all) [ hash_of shot ] (picked_from (map kept_hash (set now.left at None)) rest)
-                  ∙ ap (λ later. map hash_of now.all ++ later) (sym next) ∙ before
-            | inr none ↦
-                let is : one ≡ None = sym way.take.ensures.value ∙ none.in-None-take.is in
-                let next : picked_from (map kept_hash now.left) (at ∷ rest) ≡ picked_from (map kept_hash now.left) rest =
-                    ap (λ it-one. elim it-one [
-                        | Some (Some hash) ↦ hash ∷ picked_from (taken at (map kept_hash now.left)) rest
-                        | _ ↦ picked_from (map kept_hash now.left) rest ]) (seen ∙ ap (λ it-one. Some (kept_hash it-one)) is) in
-                ap (λ left. map hash_of it.if-at-len.all ++ picked_from (map kept_hash left) rest)
-                    (set-one ∙ no-more now.left at (there ∙ ap Some is))
-                  ∙ ap (λ all. map hash_of all ++ picked_from (map kept_hash now.left) rest) (way.all-is ∙ none.all-is)
-                  ∙ ap (λ later. map hash_of now.all ++ later) (sym next) ∙ before
-          ]
-      | inr way ↦
-          let next : picked_from (map kept_hash now.left) (at ∷ rest) ≡ picked_from (map kept_hash now.left) rest =
-              ap (λ it-one. elim it-one [
-                  | Some (Some hash) ↦ hash ∷ picked_from (taken at (map kept_hash now.left)) rest
-                  | _ ↦ picked_from (map kept_hash now.left) rest ])
-                (none-there now.left at (omega only (way.if-at-len.is, it.len.ensures.value))) in
-          ap (λ left. map hash_of it.if-at-len.all ++ picked_from (map kept_hash left) rest) way.left-is
-            ∙ ap (λ all. map hash_of all ++ picked_from (map kept_hash now.left) rest) way.all-is
-            ∙ ap (λ later. map hash_of now.all ++ later) (sym next) ∙ before
-    ]
-
-pub sorted-returns : goal.sorted-returns-goal
-sorted-returns it =
-    let now = it.loop-at in
-    let none : now.at-iterator ≡ [] = grind (it.next-2.ensures.value, it.in-None-next.is) in
-    sym (append-nil (map hash_of now.all))
-      ∙ ap (λ order. map hash_of now.all ++ picked_from (map kept_hash now.left) order) (sym none) ∙ now.invariant
-
--- ## Their places
-
-pub place-placed-loop-shot-preserved : goal.place-placed-loop-shot-preserved-goal
-place-placed-loop-shot-preserved it =
-    let now = it.loop-shot in
-    let step : now.shot-iterator ≡ it.in-Some.field-0 ∷ it.borrow-next.new = grind (it.next.ensures.value, it.in-Some.is) in
-    ap (λ all. map seen_in all ++ map seen it.borrow-next.new) it.push.ensures.value
-      ∙ ap (λ all. all ++ map seen it.borrow-next.new) (map-append seen_in now.all _)
-      ∙ append_assoc (map seen_in now.all) [ seen it.in-Some.field-0 ] (map seen it.borrow-next.new)
-      ∙ ap (λ all. map seen_in now.all ++ map seen all) (sym step)
-      ∙ now.invariant
-
-pub place-placed-returns : goal.place-placed-returns-goal
-place-placed-returns it =
-    let now = it.loop-shot in
-    let none : now.shot-iterator ≡ [] = grind (it.next.ensures.value, it.in-None.is) in
-    sym (append-nil (map seen_in now.all)) ∙ ap (λ rest. map seen_in now.all ++ map seen rest) (sym none) ∙ now.invariant
+pub impl-Looks-enter-returns-clause-room : goal.impl-Looks-enter-returns-clause-room-goal
+impl-Looks-enter-returns-clause-room it _ =
+    let groups = it.args.self.old.groups in
+    let last : Group = record {
+        number = it.args.number; left = it.args.files; shots = it.new.result; at = 0; wrong = None; needs = it.needs_of-needs.result } in
+    let more : needs_all it.args.self.new.groups ≡ sum (needs_all groups) it.needs_of-needs.result =
+        it.begins.ensures.needs ∙ ap needs_all it.push.ensures.value ∙ needs-append 0 groups last in
+    let room = room-for it.args.beside.now (needs_all groups) it.needs_of-needs.result
+          (grind only (it.judged.ensures.value, it.in-None.is, it.needs.ensures.value)) in
+    grind only (more, room)
