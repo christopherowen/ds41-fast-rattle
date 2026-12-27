@@ -136,13 +136,13 @@ def commit_window_of_some(l):
                                   layers, ordered]
 
 # ---------------------------------------------------------------- products.rs
-# The scales of the matrices in tiles have no names there.
-TILED = {1312: '2.attn.indexer.wq_b', 1343: '8.attn.indexer.wq_b', 1374: '14.attn.indexer.wq_b',
-         1406: '20.attn.indexer.wq_b', 1427: '24.attn.indexer.wq_b', 1448: '28.attn.indexer.wq_b',
-         1469: '32.attn.indexer.wq_b', 1490: '36.attn.indexer.wq_b', 1308: '1.engram.wkv', 1377: '14.engram.wkv'}
+# The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts these.
+TILED = {1316: '2.attn.indexer.wq_b', 1347: '8.attn.indexer.wq_b', 1378: '14.attn.indexer.wq_b',
+         1410: '20.attn.indexer.wq_b', 1431: '24.attn.indexer.wq_b', 1452: '28.attn.indexer.wq_b',
+         1473: '32.attn.indexer.wq_b', 1494: '36.attn.indexer.wq_b', 1312: '1.engram.wkv', 1381: '14.engram.wkv'}
 for number, name in TILED.items(): same.name(f'device{number}', f'layers.{name}.scale.tiles')
-same.name('device1296', 'd_large_room')
-same.name('device1297', 'd_large_scales')
+same.name('device1300', 'd_large_room')
+same.name('device1301', 'd_large_scales')
 same.line(r'^(allocate device d_large_scales) 2621440$', r'\1 442368', "a rank never has so many rows of a prompt")
 
 def tile_scales(l, each):
