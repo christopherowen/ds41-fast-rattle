@@ -9,7 +9,7 @@ from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote
 from Rattle.drive.specs.Branches use Rows_of, alike, said_of
-from Rattle.drive.specs.Limits use limited_from
+from Rattle.drive.specs.Limits use heads_all, limited_from
 from Rattle.drive.specs.Pictures use
     all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_in, names, number_of, prompt_fits, unnamed
 from Rattle.drive.specs.Queue use Among, waiting
@@ -393,9 +393,10 @@ limits-behind-size first count all = count
 
 abbrev pub limits-limited {𝓁} : given.limits-limited-given {𝓁, _}
 limits-limited = record {
-  loop-at = λ now.
-      now.all ++ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.at-iterator now.row
-        ≡ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.which.now 0;
+  loop-at = λ now. All_run now.engine.now now.parts.now now.at-iterator
+      × (now.row + heads_all now.writes now.parts.now now.at-iterator ≤ 2048)
+      × (now.all ++ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.at-iterator now.row
+        ≡ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.which.now 0);
 }
 
 abbrev pub books-kept {𝓁} : given.books-kept-given {𝓁, _}

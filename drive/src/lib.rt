@@ -674,9 +674,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
     let (parts, which) = (flight.parts.as_slice(), forward.parts.as_slice());
     let mut books = books;
     if stage.masked.len() == 0 {
-        let Some(masks) = books.masks(run.engine(), &span, parts, which) else {
-            return Comes::Fault(Fault::Order);
-        };
+        let masks = books.masks(run.engine(), &span, parts, which);
         if masks.rows.len() > 0 {
             let order = Order::Mask { rows: masks.rows, words: masks.words };
             return say(books, Doing::Turn(run, flight, us), stage, shown, order);

@@ -42,7 +42,7 @@ fly-returns-clause-all it =
     elim it.match-pass.branch [
       | inl way ↦
           subst (Still_wait it.args.books.orders) (sym way.value-2-is)
-            (same_ones (sym (it.pass.ensures.orders way.in-Some-pass.field-0 way.in-Some-pass.is ∙ same)))
+            (same_ones (sym (it.pass.ensures.orders way.in-Some.field-0 way.in-Some.is ∙ same)))
       | inr way ↦ subst (Still_wait it.args.books.orders) (sym way.value-2-is) tt
     ]
 

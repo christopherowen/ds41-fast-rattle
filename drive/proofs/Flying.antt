@@ -5,6 +5,7 @@ mod Flying {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use ◌+◌
 from Rattle.drive.crate.proofs.Passing use flies-run, run-as
+from Rattle.drive.crate.proofs.Rows use fits-as-is, fits-in
 from Rattle.drive.crate.proofs.Stepping use ran-more
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
@@ -25,8 +26,9 @@ from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned, text_of
 from Rattle.serve.specs.Forks use Forked
+from Rattle.serve.types use Engine
 from Rattle.stage.specs use give
-from native.List use get_or, take
+from native.List use get_or, length, take
 from std.Bool use Bool
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -47,6 +49,38 @@ fly-pass-requires-clause-runs it =
     run-as {engine = engine_in it.args.run} it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
       (flies-run ran.begins.planned ran.flies.1 it.args.flight.at (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
 
+pub fly-masks-masks-requires-clause-runs : goal.fly-masks-masks-requires-clause-runs-goal
+fly-masks-masks-requires-clause-runs it =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    run-as {engine = engine_in it.args.run} it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (flies-run ran.begins.planned ran.flies.1 it.args.flight.at (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
+
+-- And they are as many as the mover takes, or fewer.
+pub fly-masks-masks-requires-clause-fits : goal.fly-masks-masks-requires-clause-fits-goal
+fly-masks-masks-requires-clause-fits it =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value it.engine.range-invariant.sane.size.1 in
+    fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} ran.begins.planned size ran.flies.1 it.args.flight.at
+      (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
+
+pub fly-pass-requires-clause-fits : goal.fly-pass-requires-clause-fits-goal
+fly-pass-requires-clause-fits it =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-2.ensures.value it.engine-2.range-invariant.sane.size.1 in
+    fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} ran.begins.planned size ran.flies.1 it.args.flight.at
+      (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
+
+pub try_out-pass-requires-clause-fits : goal.try_out-pass-requires-clause-fits-goal
+try_out-pass-requires-clause-fits it =
+    let (_, tries) = it.requires.steps in
+    let forward = it.unwrap-forward.result in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value it.engine.range-invariant.sane.size.1 in
+    fits-as-is {𝓁} it.as_slice.ensures.value it.as_slice-2.ensures.value (fits-in {𝓁} tries.begins.planned size tries.flies.1 it.args.flight.at
+      (it.forward.ensures.some forward it.unwrap-forward.ensures.value))
+
 pub try_out-pass-requires-clause-runs : goal.try_out-pass-requires-clause-runs-goal
 try_out-pass-requires-clause-runs it =
     let (_, tries) = it.requires.steps in
@@ -57,8 +91,8 @@ try_out-pass-requires-clause-runs it =
 pub fly-invariant_of-result : goal.fly-invariant_of-result-goal
 fly-invariant_of-result it =
     let (empty, (ran_out, ran, (masks, _))) = it.requires.steps in
-    let sent = it.in-Some-pass.field-0 in
-    let sends = it.in-Some-pass.is in
+    let sent = it.in-Some.field-0 in
+    let sends = it.in-Some.is in
     let books = it.if-len-eq0.books in
     let run = it.args.run in
     let flight = it.args.flight in

@@ -29,7 +29,7 @@ ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use run };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
-ghost { from Rattle.drive.specs.Few use writing };
+ghost { from Rattle.drive.specs.Few use Fits_in, writing };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
@@ -1011,23 +1011,22 @@ impl Books {
     /// The masks for the tokens of this pass that have to follow a grammar. They go out right before it. Nothing if there
     /// can be no such pass.
     #[total]
-    pub fn masks(&mut self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Masks>
+    pub fn masks(&mut self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Masks
+        requires runs { All_run engine.now parts.now which.now }
+        requires fits { Fits_in span.now.kind parts.now which.now }
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
         ensures sessions { (id : ℕ) → sessions_in self.new.forms.all id ≡ sessions_in self.old.forms.all id }
         ensures right {
-            (masks : _) → result ≡ Some masks
-            → let those = limited_in self.old.forms.all engine.now span.now parts.now which.now in
-              (masks.rows ≡ limited_rows those parts.now)
-                × Masked self.old.forms.vocabulary.words self.old.forms.vocabulary.end self.old.forms.width
-                    (sessions_in self.old.forms.all) those parts.now masks.words
+            let those = limited_in self.old.forms.all engine.now span.now parts.now which.now in
+            (result.rows ≡ limited_rows those parts.now)
+              × Masked self.old.forms.vocabulary.words self.old.forms.vocabulary.end self.old.forms.width
+                  (sessions_in self.old.forms.all) those parts.now result.words
         }
     {
-        let those = limited(&self.forms, engine, span, parts, which)?;
+        let those = limited(&self.forms, engine, span, parts, which);
         let mut masks = Masks { rows: Vec::new(), words: Vec::new() };
-        if !add_masks(&mut self.forms, those.as_slice(), parts, &mut masks) {
-            return None;
-        }
-        Some(masks)
+        add_masks(&mut self.forms, those.as_slice(), parts, &mut masks);
+        masks
     }
 
     /// The order for a pass with some of these parts and all of these branches, and what the mover has after it. If the mover
@@ -1043,6 +1042,7 @@ impl Books {
         requires size { engine.now.memory.count ≡ self.settings.slots }
         requires knows { Follows self.others engine.now }
         requires runs { All_run engine.now parts.now which.now }
+        requires fits { Fits_in span.now.kind parts.now which.now }
         requires lined { Has_lines self.lines engine.now }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
@@ -1092,7 +1092,7 @@ impl Books {
         if !books.album.are_whole(&shown, parts, which) {
             return None;
         }
-        let those = limited(&books.forms, engine, span, parts, which)?;
+        let those = limited(&books.forms, engine, span, parts, which);
         if !are_masked(those.as_slice(), parts, stage.masked.as_slice()) {
             return None;
         }

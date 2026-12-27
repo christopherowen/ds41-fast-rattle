@@ -1,6 +1,6 @@
 -- Which rows of a pass give a token that has to follow a grammar, and what the masks for them are.
 
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.accept.types use Reason
 from Rattle.drive.types use limits-Limited as Limited, request-End as End, request-News as News
 from Rattle.forms.specs use Limits, all_masks, kept, numbers, session_of, told
@@ -10,7 +10,7 @@ from Rattle.lead.types use Span
 from Rattle.masks.types use session-Session as Session
 from Rattle.serve.specs use job_of, text_of
 from Rattle.serve.types use Answer, Engine, Part
-from RattleGenerated.Prelude use None, Some, cond
+from RattleGenerated.Prelude use None, Some, cond, ⊤
 from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use Bool, false, true, ◌&&◌
@@ -70,6 +70,13 @@ abbrev pub limited_rows : List Limited → List Part → List ℕ
 limited_rows [] _ = []
 limited_rows (one ∷ rest) parts =
     numbers one.row (length (get_or parts one.at nobody).drafts + 1) ++ limited_rows rest parts
+
+-- These parts are there, their requests have a grammar, and their rows are few.
+abbrev pub All_there : List Form → List Part → List Limited → Type 0
+All_there _ _ [] = ⊤
+All_there forms parts (one ∷ rest) =
+    (one.at < length parts) × (has_one (session_of one.id forms) ≡ true)
+      × (one.row + length (get_or parts one.at nobody).drafts ≤ 4096) × All_there forms parts rest
 
 -- For each of these parts there are the masks for the token after its text, and after each of its drafts.
 abbrev pub Masked : (words : List (List ℕ)) → (end width : ℕ) → (sessions : ℕ → Option Session) → List Limited → List Part

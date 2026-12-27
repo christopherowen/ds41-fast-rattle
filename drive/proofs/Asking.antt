@@ -18,7 +18,7 @@ from std.List use List, [], append-nil, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The row that is next, its place, and its request.
-found : {engine : Engine} {rows : List Part} {at : ℕ} {rest left : List ℕ} → left ≡ at ∷ rest → All_run engine rows left
+pub found : {engine : Engine} {rows : List Part} {at : ℕ} {rest left : List ℕ} → left ≡ at ∷ rest → All_run engine rows left
     → (at < length rows) × ((part : Part) → get_elem? rows at ≡ Some part → (job : Job) × (job_of part.slot engine ≡ Some job))
 found {engine} {rows} {at} now run =
     let ((part, job, there, is_job), _) = subst (All_run engine rows) now run in

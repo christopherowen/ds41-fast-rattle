@@ -277,3 +277,9 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
           let all : all_write shapes forward.parts ≡ true = writes-all shapes forward kind fine in
           fits-as flight.parts forward.parts kind (fits-writing forward.parts inside all)
             (omega only (ap (λ (forward : Forward). heads_all true flight.parts forward.parts) is, few))
+
+-- What the function that sends the pass has says the same of the same things.
+pub fits-as-is : {kind : ℕ} {rows rows' : List Part} {which which' : List ℕ} → rows' ≡ rows → which' ≡ which → Fits_in kind rows which
+    → Fits_in kind rows' which'
+fits-as-is {kind} {rows' = rows'} {which = which} one two fits =
+    subst (Fits_in kind rows') (sym two) (subst (λ rows. Fits_in kind rows which) (sym one) fits)

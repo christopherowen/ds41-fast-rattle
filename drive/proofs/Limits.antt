@@ -1,16 +1,27 @@
 -- The masks of a pass, and what comes back.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use None, Some, ThisTarget, cond
 mod Limits {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.specs.Limits use Heard, Masked, limited_rows, sessions_in
+from Rattle.begin.specs.Lemmas.Lists use is-item
+from Rattle.drive.crate.proofs.Asking use found
+from Rattle.drive.specs.Few use Row_fits, Rows_fit
+from Rattle.drive.specs.Limits use
+    All_there, Heard, Masked, first_in, has_one, heads_all, heads_in, limited_from, limited_rows, limits_whom, sessions_in
+from Rattle.drive.specs.Lines use All_run
 from Rattle.drive.types use limits-Limited as Limited, request-News as News
+from Rattle.forms.specs use session_of
+from Rattle.lead.specs use nobody
 from Rattle.masks.types use session-Session as Session
-from Rattle.serve.types use Answer, Part
-from Rattle.forms.types use Masks
-from native.List use length
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Answer, Engine, Job, Part
+from Rattle.forms.types use Form, Masks
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Option use Option
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -27,7 +38,7 @@ nothing [] _ = refl
 nothing (_ ∷ _) some = absurd (omega only some)
 
 pub limits-add_masks-returns-else-len-ge1 : goal.limits-add_masks-returns-else-len-ge1-goal
-limits-add_masks-returns-else-len-ge1 it = λ _.
+limits-add_masks-returns-else-len-ge1 it =
     let old = it.args.masks.old in
     let forms = it.args.forms.old in
     let parts = it.args.parts.now in
@@ -38,3 +49,169 @@ limits-add_masks-returns-else-len-ge1 it = λ _.
       (sym (nothing it.args.limited.now (omega only it.if-len-ge1.is)))
       ([], ap (λ (masks : Masks). masks.rows) it.end-masks ∙ sym (append-nil old.rows),
         ap (λ (masks : Masks). masks.words) it.end-masks ∙ sym (append-nil old.words), refl)
+
+-- Those behind the first one are there too: a mask that is made changes no request.
+all-there-as : {forms forms' : List Form} {parts : List Part} → ((id : ℕ) → sessions_in forms' id ≡ sessions_in forms id)
+    → (all : List Limited) → All_there forms parts all → All_there forms' parts all
+all-there-as _ [] _ = _
+all-there-as same (one ∷ rest) (here, has_it, few, others) =
+    (here, ap has_one (same one.id) ∙ has_it, few, all-there-as same rest others)
+
+
+pub limits-add_masks-add_masks-requires-clause-there : goal.limits-add_masks-add_masks-requires-clause-there-goal
+limits-add_masks-add_masks-requires-clause-there it =
+    let one = it.element-limited.value in
+    let rest = it.middle-rest.result.now in
+    let are : it.args.limited.now ≡ one ∷ rest =
+      it.element-limited.starts ∙ ap (one ∷◌) (it.middle-rest.ensures.rest) in
+    all-there-as it.mask.ensures.sessions rest (subst (All_there it.args.forms.old.all it.args.parts.now) are it.requires.there).3
+
+-- ## Which rows
+
+most : (writes : Bool) → cond writes 192 2048 ≤ 2048
+most true = omega
+most false = omega
+
+first-below : (writes : Bool) (part : Part) → first_in writes part ≤ heads_in writes part
+first-below true _ = omega
+first-below false _ = omega
+
+last-below : (writes : Bool) (part : Part) → Row_fits writes part → first_in writes part + length part.drafts ≤ heads_in writes part
+last-below true _ _ = omega
+last-below false _ none_ = omega only none_
+
+-- The row that is next, and those behind it.
+next-row : {engine : Engine} {rows : List Part} {writes : Bool} {row at : ℕ} {rest left : List ℕ} → left ≡ at ∷ rest → All_run engine rows left
+    → row + heads_all writes rows left ≤ 2048 → (part : Part) → get_elem? rows at ≡ Some part
+    → (row + heads_in writes part + heads_all writes rows rest ≤ 2048) × All_run engine rows rest
+next-row {engine} {rows} {writes} {row} {at} {rest} now run few part found =
+    let same : get_or rows at nobody ≡ part = (is-item {all = rows} {at = at} nobody found).1 in
+    (omega only (few, ap (heads_all writes rows) now, ap (heads_in writes) same), (subst (All_run engine rows) now run).1)
+
+abbrev Made : Bool → List Part → (at row : ℕ) → (later : List Limited) → Option ℕ → List Limited
+Made writes rows at row later id = elim id [
+    | None ↦ later
+    | Some id ↦ record { id = id; row = row + first_in writes (get_or rows at nobody); at = at } ∷ later
+  ]
+
+step : (forms : List Form) (engine : Engine) (writes : Bool) (rows : List Part) (at : ℕ) (rest : List ℕ) (row : ℕ) {id : Option ℕ}
+    → limits_whom forms engine (get_or rows at nobody) ≡ id
+    → limited_from forms engine writes rows (at ∷ rest) row
+      ≡ Made writes rows at row (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody))) id
+step forms engine writes rows at rest row is =
+    ap (Made writes rows at row (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody)))) is
+
+whom-has : (forms : List Form) (engine : Engine) (part : Part) {id : ℕ} → limits_whom forms engine part ≡ Some id
+    → has_one (session_of id forms) ≡ true
+whom-has forms engine part {id} is =
+    on (eqb (part.from + length part.tokens) (length (text_of part.slot engine))) (job_of part.slot engine) is
+  where
+    pick : (job : Job) (test : Bool) → has_one (session_of job.id forms) ≡ test → cond test (Some job.id) None ≡ Some id
+        → has_one (session_of id forms) ≡ true
+    pick job true is same = ap (λ id. has_one (session_of id forms)) {x = id} {y = job.id} (grind only same) ∙ is
+    pick _ false _ never = absurd (grind only never)
+
+    on : (test : Bool) (job : Option Job)
+        → cond test (elim job [ None ↦ None | Some job ↦ cond (has_one (session_of job.id forms)) (Some job.id) None ]) None ≡ Some id
+        → has_one (session_of id forms) ≡ true
+    on false _ never = absurd (grind only never)
+    on true None never = absurd (grind only never)
+    on true (Some job) same = pick job (has_one (session_of job.id forms)) refl same
+
+limits-there : (forms : List Form) (engine : Engine) (writes : Bool) (rows : List Part) (which : List ℕ) (row : ℕ) → All_run engine rows which
+    → Rows_fit writes rows which → row + heads_all writes rows which ≤ 2048
+    → All_there forms rows (limited_from forms engine writes rows which row)
+limits-there _ _ _ _ [] _ _ _ _ = _
+limits-there forms engine writes rows (at ∷ rest) row ((part, job, found, is_job), run) (here, later) few =
+    let (inside, _) = is-item {all = rows} {at = at} nobody found in
+    let others = limits-there forms engine writes rows rest (row + heads_in writes (get_or rows at nobody)) run later (omega only few) in
+    on (limits_whom forms engine (get_or rows at nobody)) refl inside others
+  where
+    on : (id : Option ℕ) → limits_whom forms engine (get_or rows at nobody) ≡ id → at < length rows
+        → All_there forms rows (limited_from forms engine writes rows rest (row + heads_in writes (get_or rows at nobody)))
+        → All_there forms rows (limited_from forms engine writes rows (at ∷ rest) row)
+    on None is _ others = subst (All_there forms rows) (sym (step forms engine writes rows at rest row is)) others
+    on (Some id) is inside others = subst (All_there forms rows) (sym (step forms engine writes rows at rest row is))
+        (inside, whom-has forms engine (get_or rows at nobody) is, omega only (few, last-below writes (get_or rows at nobody) here), others)
+
+pub limits-limited-in_bounds-parts : goal.limits-limited-in_bounds-parts-goal
+limits-limited-in_bounds-parts it =
+    (found {𝓁} {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) it.loop-at.invariant.0).0
+
+pub limits-limited-first_in-requires-clause-few : goal.limits-limited-first_in-requires-clause-few-goal
+limits-limited-first_in-requires-clause-few it =
+    let (run, few, _) = it.loop-at.invariant in
+    omega only (next-row {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) run few
+      it.element-parts.value it.element-parts.is).0
+
+pub limits-limited-heads_in-requires-clause-few : goal.limits-limited-heads_in-requires-clause-few-goal
+limits-limited-heads_in-requires-clause-few it =
+    let (run, few, _) = it.loop-at.invariant in
+    omega only (next-row {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) run few
+      it.element-parts.value it.element-parts.is).0
+
+pub limits-limited-overflow_add-row : goal.limits-limited-overflow_add-row-goal
+limits-limited-overflow_add-row it =
+    let (run, few, _) = it.loop-at.invariant in
+    let (now, _) = next-row {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) run few
+      it.element-parts.value it.element-parts.is in
+    omega only (now, first-below it.writes.result it.element-parts.value, it.first_in.ensures.value)
+
+pub limits-limited-overflow_add-row-2 : goal.limits-limited-overflow_add-row-2-goal
+limits-limited-overflow_add-row-2 it =
+    let (run, few, _) = it.loop-at.invariant in
+    let (now, _) = next-row {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) run few
+      it.element-parts.value it.element-parts.is in
+    omega only (now, it.heads_in.ensures.value)
+
+pub limits-limited-returns-clause-there : goal.limits-limited-returns-clause-there-goal
+limits-limited-returns-clause-there it =
+    let forms = it.args.forms.now.all in
+    let engine = it.args.engine.now in
+    let rows = it.args.parts.now in
+    let which = it.args.which.now in
+    let writes = eqb it.args.span.now.kind 2 in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None-next.is) in
+    let is : it.loop-at.all ≡ limited_from forms engine writes rows which 0 =
+      sym (append-nil it.loop-at.all)
+        ∙ ap (λ rest. it.loop-at.all ++ limited_from forms engine it.writes.result rows rest it.loop-at.row) (sym done)
+        ∙ it.loop-at.invariant.2 ∙ ap (λ writes. limited_from forms engine writes rows which 0) it.writes.is in
+    subst (All_there forms rows) (sym is) (limits-there forms engine writes rows which 0 it.requires.runs it.requires.fits.each
+      (omega only (it.requires.fits.few, most writes)))
+
+pub limits-limited-loop-at-preserved : goal.limits-limited-loop-at-preserved-goal
+limits-limited-loop-at-preserved it =
+    let (run, few, all) = it.loop-at.invariant in
+    let next = next-row {engine = it.args.engine.now} {rest = it.borrow-next.new} (grind only (it.next.ensures.value, it.in-Some.is)) run few
+      it.element-parts.value it.element-parts.is in
+    let forms = it.args.forms.now.all in
+    let engine = it.args.engine.now in
+    let rows = it.args.parts.now in
+    let at = it.in-Some.field-0.now in
+    let rest = it.borrow-next.new in
+    let now : it.loop-at.at-iterator ≡ at ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let same : get_or rows at nobody ≡ it.element-parts.value = (is-item {all = rows} {at = at} nobody it.element-parts.is).1 in
+    let whom : limits_whom forms engine (get_or rows at nobody) ≡ it.whom.result =
+      ap (limits_whom forms engine) same ∙ sym it.whom.ensures.value in
+    let later = limited_from forms engine it.writes.result rows rest it.row.result in
+    let row : it.loop-at.row + heads_in it.writes.result (get_or rows at nobody) ≡ it.row.result =
+      omega only (ap (heads_in it.writes.result) same, it.heads_in.ensures.value, it.row.is) in
+    let before : it.loop-at.all ++ Made it.writes.result rows at it.loop-at.row later it.whom.result
+        ≡ limited_from forms engine it.writes.result rows it.args.which.now 0 =
+      ap (λ row. it.loop-at.all ++ Made it.writes.result rows at it.loop-at.row (limited_from forms engine it.writes.result rows rest row) it.whom.result)
+          (sym row)
+        ∙ ap (it.loop-at.all ++◌) (sym (step forms engine it.writes.result rows at rest it.loop-at.row whom))
+        ∙ ap (λ left. it.loop-at.all ++ limited_from forms engine it.writes.result rows left it.loop-at.row) (sym now) ∙ all in
+    let after : it.after-match-whom.all ++ later ≡ limited_from forms engine it.writes.result rows it.args.which.now 0 =
+      elim it.after-match-whom.branch [
+        | inl way ↦ 
+            let head : ℕ = it.loop-at.row + way.first_in.result in
+            let one : Limited = record { id = way.in-Some-whom.field-0; row = head; at = at; } in
+            let added : it.after-match-whom.all ≡ it.loop-at.all ++ [ one ] = way.all-is ∙ way.push.ensures.value in
+            ap (◌++ later) added ∙ append_assoc it.loop-at.all [ one ] later
+              ∙ ap (λ first. it.loop-at.all ++ record { id = way.in-Some-whom.field-0; row = it.loop-at.row + first; at = at } ∷ later)
+                (way.first_in.ensures.value ∙ ap (first_in it.writes.result) (sym same))
+              ∙ ap (λ id. it.loop-at.all ++ Made it.writes.result rows at it.loop-at.row later id) (sym way.in-Some-whom.is) ∙ before
+        | inr way ↦ ap (◌++ later) way.all-is ∙ ap (λ id. it.loop-at.all ++ Made it.writes.result rows at it.loop-at.row later id) (sym way.in-None.is) ∙ before
+      ] in
+    (next.1, omega only (next.0, it.heads_in.ensures.value, it.row.is), after)
