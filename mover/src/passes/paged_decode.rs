@@ -1567,7 +1567,7 @@ impl PagedSpecRunner {
 }
 
 /// Enable L2 weight prefetching (`ahead::before_forward` / `ahead::before_next_for_world`) during
-/// all 80 decode RoCE waits via `wait_for_peers_early_and_fetch` (`DS41_RING_WAIT_L2PF=0` opts out, default ON).
+/// all 80 decode RoCE waits via `wait_for_peers_and_fetch` (`DS41_RING_WAIT_L2PF=0` opts out, default ON).
 fn ring_wait_l2pf_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {

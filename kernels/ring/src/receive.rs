@@ -1010,6 +1010,8 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
             thread::sync_threads();
         }
         if me < 32 {
+            // SAFETY: it only waits, until the kernel before has ended and all it wrote can be seen.
+            unsafe { grid::dependency::wait() };
             let wait = Wait { seq: 0, spins, decode: false, hints: Hints::none() };
             let ok = state.failed.get() == 0 && wait_for_bytes(control, state, 4 * HIDDEN as u64, HIDDEN as u64, 0, wait);
             if me == 0 {
@@ -1035,6 +1037,8 @@ pub mod wait_and_add_residual_rmsnorm_tp2 {
             fetch(second, stop);
         }
         thread::sync_threads();
+        // SAFETY: as above, for the threads that asked for the weights meanwhile.
+        unsafe { grid::dependency::wait() };
         let (p0, p1, self_rank) = unsafe { (PARTS[0], PARTS[1], SELF_RANK[0]) };
         if p0 == 0 {
             return;
@@ -1139,6 +1143,8 @@ pub mod wait_and_add_residual_rmsnorm_tp2_rows {
             thread::sync_threads();
         }
         if me < 32 {
+            // SAFETY: it only waits, until the kernel before has ended and all it wrote can be seen.
+            unsafe { grid::dependency::wait() };
             let total_elems = (rows as u64) * (HIDDEN as u64);
             let ok = wait_for_bytes_multiblock(control, state, 4 * total_elems, total_elems, spins, row);
             if me == 0 {
@@ -1164,6 +1170,8 @@ pub mod wait_and_add_residual_rmsnorm_tp2_rows {
             fetch(second, stop);
         }
         thread::sync_threads();
+        // SAFETY: as above, for the threads that asked for the weights meanwhile.
+        unsafe { grid::dependency::wait() };
         let (p0, p1, self_rank) = unsafe { (PARTS[0], PARTS[1], SELF_RANK[0]) };
         if p0 == 0 {
             return;

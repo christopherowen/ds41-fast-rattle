@@ -779,7 +779,7 @@ send and add up among two to four, read experts from the disk where they don't a
 What is missing, or not known:
 
 - **The engine can't start it.** `engine` and all that is proved about its orders are for four ranks.
-- **63 kernels have not been compared with ds41-fast's.** They are only for fewer Sparks, or only launched there, and
+- **59 kernels have not been compared with ds41-fast's.** They are only for fewer Sparks, or only launched there, and
   `tests/ptx/tested.py` names them. The other 1,255 have the bytes of the original's.
 - **`paging`, `tp_exec` and `tp_collective` are models.** Their proofs check, and say what the rules in `mover-paging`, `mover-exec` and
   `mover-ring` have to do. No test compares the models with that Rust, and no planted bugs show what the contracts would miss.
