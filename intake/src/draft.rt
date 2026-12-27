@@ -12,6 +12,7 @@ ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
 ghost { from std.List use [] };
 
+use crate::plain::usage_in;
 use crate::reply::input_wrong;
 use crate::refuse::{failed, fine, misfit_said, open, open_wrong, other, other_wrong, refusal, wrong_said};
 use crate::turns::messages_of;
@@ -21,7 +22,7 @@ use ask::params::{effort_in, given, open_params, options_of, other_options, othe
 use ask::stops::{open_stops, other_stops};
 use ask::tool::{has_tools_on, must_call};
 use ask::Options;
-use chat::prompt::{encode, opens_thinking};
+use chat::prompt::{encode, opens_thinking, starts_answer};
 use http::failure::other_failure;
 use http::Status;
 use job::fault::plain_failure;
@@ -117,6 +118,31 @@ fn held_to(root: &Json, form: Option<Option<Form>>, stops: usize) -> Result<Opti
     Ok(form)
 }
 
+/// A form is for a whole answer. So the model has to begin one.
+#[total]
+fn fresh_for(form: &Option<Form>, parts: &[Part]) -> Result<bool, Vec<u8>>
+    ensures { result ≡ specs.fresh_for form.now parts.now }
+{
+    if form.is_none() || starts_answer(parts) {
+        return Ok(true);
+    }
+    let mut message = Vec::new();
+    message.extend_from_copies(b"json_schema / json_object needs a new answer: it does not go with a task, ");
+    message.extend_from_copies(b"or with wo_eos on a last message that has text");
+    Err(refusal(b"response_format", &message, b"invalid_value"))
+}
+
+/// If a stream of a chat ends with what the answer used. What isn't said as it should be counts as no.
+#[total]
+fn shows_usage(root: &Json) -> bool
+    ensures { result ≡ specs.shows_usage root.now }
+{
+    match usage_in(root) {
+        Ok(is) => is,
+        Err(_) => false,
+    }
+}
+
 /// What the model is told of a form.
 #[total]
 pub fn said_of<'a>(form: &'a Option<Form>) -> Option<&'a Vec<u8>>
@@ -163,8 +189,10 @@ pub fn chat(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
         Err(message) => return Err(open_wrong(&message)),
     };
     let Written { parts, pictures, shown } = written;
+    fresh_for(&form, &parts)?;
     let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
-    let goal = Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form });
+    let usage = shows_usage(root);
+    let goal = Goal::Answer(Kind::Chat, Aim { params, options, streams, usage, tools, stops, form });
     Ok(Draft { goal, parts, pictures, shown })
 }
 
@@ -186,7 +214,7 @@ pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
     let Written { parts, pictures, shown } = written;
     let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
     let options = Options { salt: None, ignore_eos: false };
-    let goal = Goal::Answer(Kind::Message, Aim { params, options, streams, tools, stops, form: None });
+    let goal = Goal::Answer(Kind::Message, Aim { params, options, streams, usage: false, tools, stops, form: None });
     Ok(Draft { goal, parts, pictures, shown })
 }
 
@@ -257,8 +285,8 @@ pub fn ask_for(kind: Kind, prompt: Vec<u32>, starts: Vec<usize>, aim: Aim, reads
     ensures { result ≡ specs.ask_for kind prompt starts aim reads most }
     ensures fits { elim result [ Go it ↦ length it.prompt + it.most ≤ most | _ ↦ ⊤ ] }
 {
-    let Aim { params, options, streams, tools, stops, form } = aim;
-    let Reads { thinks, until, usage, echo, decoder } = reads;
+    let Aim { params, options, streams, usage, tools, stops, form } = aim;
+    let Reads { thinks, until, echo, decoder } = reads;
     let Some(count) = room(most, prompt.len(), params.max_tokens) else {
         return Task::Say(full(kind));
     };
@@ -296,7 +324,7 @@ fn answer(vocabulary: &Vocabulary, kind: Kind, aim: Aim, parts: &[Part], sizes: 
         return Task::Say(full(kind));
     };
     let (thinks, until) = (opens_thinking(parts), until_of(vocabulary, parts));
-    let reads = Reads { thinks, until, usage: false, echo: Vec::new(), decoder: Decoder::new() };
+    let reads = Reads { thinks, until, echo: Vec::new(), decoder: Decoder::new() };
     ask_for(kind, tokens, starts, aim, reads, most)
 }
 

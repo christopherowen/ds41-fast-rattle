@@ -6,13 +6,14 @@ ghost { from Rattle.http.specs use answer };
 ghost { from Rattle.http.types use Bare, Fine, Forbidden, JsonText, NotFound };
 ghost { from Rattle.job.specs use plain_failure };
 ghost { from Rattle.json.specs use ascii, written };
-ghost { from Rattle.intake.specs use misfit_said, open_wrong, other_wrong, refusal, wrong_json, wrong_said };
+ghost { from Rattle.intake.specs use misfit_said, nowhere, open_wrong, other_wrong, refusal, wrong_json, wrong_said };
 ghost { from RattleGenerated.Prelude use Err, Ok };
 
 use ask::Fault;
 use chat::message::{Message, Role, Task};
 use chat::prompt::Wrong;
 use http::answer::push_answer;
+use http::bytes::{is_same, stands_at};
 use http::failure::{open_refusal, other_failure};
 use http::{Kind, Status};
 use job::fault::plain_failure;
@@ -50,12 +51,37 @@ pub fn fine(body: &[u8]) -> Vec<u8>
     out
 }
 
-/// There is nothing at this path.
+/// If a path is one of the two interfaces', and has something for another method.
 #[total]
-pub fn nowhere() -> Vec<u8>
-    ensures { result ≡ answer NotFound Bare (ascii "Not Found") }
+fn is_known(path: &[u8]) -> bool
+    ensures { result ≡ specs.is_known path.now }
+{
+    is_same(path, b"/v1/models")
+        || is_same(path, b"/v1/chat/completions")
+        || is_same(path, b"/v1/completions")
+        || is_same(path, b"/v1/messages")
+        || is_same(path, b"/v1/messages/count_tokens")
+}
+
+/// There is nothing at this path, or nothing for this method. Where a client of one of the two interfaces expects JSON,
+/// it gets JSON.
+#[total]
+pub fn nowhere(path: &[u8]) -> Vec<u8>
+    ensures { result ≡ nowhere path.now }
 {
     let mut out = Vec::new();
+    if !is_known(path) {
+        if stands_at(path, 0, b"/v1/messages/") {
+            return failed(Status::NotFound, &other_failure(b"not_found_error", b"Unknown API route"));
+        }
+        if is_same(path, b"/v1") || stands_at(path, 0, b"/v1/") {
+            let mut body = Vec::new();
+            body.extend_from_copies(b"{\"error\":{\"type\":\"invalid_request_error\",");
+            body.extend_from_copies(b"\"message\":\"Unknown API route\",\"param\":null,\"code\":\"not_found\"}}");
+            push_answer(&mut out, Status::NotFound, Kind::JsonText, &body);
+            return out;
+        }
+    }
     push_answer(&mut out, Status::NotFound, Kind::Bare, b"Not Found");
     out
 }

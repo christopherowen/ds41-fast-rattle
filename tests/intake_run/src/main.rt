@@ -66,7 +66,7 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     let Asking { prompt, starts, most, params, options, wish, form, until } = asking;
     let Params { seed, temperature, top_p, top_k, effort, .. } = params;
     let Options { salt, ignore_eos } = options;
-    let Wanted::Answer(Wish { kind, streams, tools, stops, .. }) = wish else {
+    let Wanted::Answer(Wish { kind, streams, usage, tools, stops, .. }) = wish else {
         put(8, output);
         return;
     };
@@ -88,6 +88,7 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     put_text(salt.unwrap_or(Vec::new()).as_slice(), output);
     put(match kind { Kind::Chat => 0, Kind::Message => 1, Kind::Text => 2 }, output);
     put(streams as u32, output);
+    put(usage as u32, output);
     put(tools as u32, output);
     put(small(stops.len()), output);
     for stop in &stops {

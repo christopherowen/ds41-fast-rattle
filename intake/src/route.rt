@@ -92,6 +92,14 @@ fn route_of(method: &[u8], path: &[u8]) -> Route
     if is_same(method, b"GET") { got(path) } else { Route::Nowhere }
 }
 
+/// The path of a request, without what stands behind a `?`.
+#[total]
+pub fn path_of(head: &Head) -> &[u8]
+    ensures { result.now ≡ path_of head.now.target }
+{
+    head.target.as_slice().split_at(path_end(&head.target)).0
+}
+
 /// What a request is for, or the answer to one that may not come in. `remote` says that the server is open to others.
 #[total]
 pub fn find(head: &Head, remote: bool) -> Result<Route, Vec<u8>>
@@ -100,9 +108,6 @@ pub fn find(head: &Head, remote: bool) -> Result<Route, Vec<u8>>
     match access(head, remote) {
         Access::NoHost => Err(unnamed()),
         Access::Elsewhere => Err(closed()),
-        Access::Open => {
-            let path = head.target.as_slice().split_at(path_end(&head.target)).0;
-            Ok(route_of(&head.method, path))
-        }
+        Access::Open => Ok(route_of(&head.method, path_of(head))),
     }
 }
