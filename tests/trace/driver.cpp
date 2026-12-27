@@ -30,6 +30,12 @@ void* host(CUdeviceptr address) { return reinterpret_cast<void*>(address); }
 CUresult start(CUfunction f, const unsigned (&grid)[3], const unsigned (&block)[3], unsigned shared, CUstream on,
                void** arguments, bool overlaps = false, Event* signals = nullptr) {
     const auto* k = reinterpret_cast<const Kernel*>(f);
+    // A kernel that may start before the one before it has ended has to wait for that before it reads what that writes.
+    // `prefetch_early` reads nothing: it asks the cache for weights.
+    if (overlaps && !k->waits && k->symbol != "prefetch_early") {
+        std::fprintf(stderr, "trace: %s may start early, and never waits for the kernel before\n", k->symbol.c_str());
+        std::_Exit(3);
+    }
     launch(stream(on), {k, {grid[0], grid[1], grid[2]}, {block[0], block[1], block[2]}, shared, overlaps, signals,
                         arguments});
     return CUDA_SUCCESS;

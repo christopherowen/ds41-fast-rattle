@@ -241,6 +241,10 @@ std::function<void()> ran(const Launch& l) {
     const std::string fetches = "_and_fetch";
     const bool only_waits = no_copies && symbol.size() > fetches.size() &&
         symbol.compare(symbol.size() - fetches.size(), fetches.size(), fetches) == 0;
+    // The kernels for waves have twelve arguments, and those with `heads` sixteen.
+    if (only_waits && l.kernel->sizes.size() != 12 && l.kernel->sizes.size() != 16) {
+        stop(symbol + " reads ahead, and its arguments aren't those of the kernels known here");
+    }
     for (size_t i = 0; std::getline(lines, line); ++i) {
         size_t at = 0, size = 0;
         std::istringstream(line) >> name >> at >> size;

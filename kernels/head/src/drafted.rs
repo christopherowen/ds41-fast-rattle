@@ -26,7 +26,7 @@ macro_rules! scan_draft {
             // Any grid: the blocks go round until all is done.
             #[launch_contract(
                 domain = 1, coordinates = u32, block = (512, 1, 1), dynamic_shared = $bytes,
-                requires = (x.len() == 640 * rows)
+                requires = (x.len() == 640 * rows, codes.len() * rows == 180 * logits.len())
             )]
             pub fn $name(x: &[u128], codes: &[u128], mut logits: DisjointSlice<f32>, rows: u32) {
                 let _ = launch;

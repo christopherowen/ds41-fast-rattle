@@ -141,13 +141,21 @@ draft_body add_markov: ld.global.nc shfl.sync.down
 draft_body add_markov_by: ld.global.nc shfl.sync.down
 draft_body add_token: bar.sync ld.global.nc shfl.sync.down
 draft_body all_last_layers_16: bar.sync ld.global.nc
+draft_body all_last_layers_16_1152: bar.sync ld.global.nc
 draft_body all_last_layers_16_early: bar.sync griddepcontrol.wait ld.global.nc
+draft_body all_last_layers_16_early_1152: bar.sync griddepcontrol.wait ld.global.nc
 draft_body all_last_layers_16_to_ring: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body all_last_layers_16_to_ring_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body all_last_layers_16_to_ring_early: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body all_last_layers_16_to_ring_early_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body all_last_layers_8: bar.sync ld.global.nc
+draft_body all_last_layers_8_1152: bar.sync ld.global.nc
 draft_body all_last_layers_8_early: bar.sync griddepcontrol.wait ld.global.nc
+draft_body all_last_layers_8_early_1152: bar.sync griddepcontrol.wait ld.global.nc
 draft_body all_last_layers_8_to_ring: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body all_last_layers_8_to_ring_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body all_last_layers_8_to_ring_early: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body all_last_layers_8_to_ring_early_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body attend_draft_1: ld.global.nc shfl.sync.bfly
 draft_body attend_draft_2: ld.global.nc shfl.sync.bfly
 draft_body attend_draft_4: ld.global.nc shfl.sync.bfly
@@ -204,9 +212,13 @@ draft_body keys_to_window: bar.sync ld.global.nc redux.sync.max shfl.sync.down s
 draft_body last_hidden: ld.global.nc
 draft_body last_hidden_early: griddepcontrol.launch_dependents griddepcontrol.wait ld.global.nc
 draft_body last_layers_16: atom.relaxed.gpu.global.add bar.sync ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
+draft_body last_layers_16_1152: atom.relaxed.gpu.global.add bar.sync ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
 draft_body last_layers_16_to_ring: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body last_layers_16_to_ring_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body last_layers_32: atom.relaxed.gpu.global.add bar.sync ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
+draft_body last_layers_32_1152: atom.relaxed.gpu.global.add bar.sync ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
 draft_body last_layers_32_to_ring: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+draft_body last_layers_32_to_ring_1152: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 draft_body list_rows: atom.relaxed.cta.shared.add bar.sync ld.global.nc ld.relaxed.cta st.relaxed.cta
 draft_body mean_tap: ld.global.nc
 draft_body multiply_16: ld.global.nc shfl.sync.down
@@ -513,8 +525,10 @@ head publish_tokens: bar.sync ld.global.nc membar.sys st.relaxed.sys st.release.
 head quantize_chosen_rows: ld.global.nc shfl.sync.bfly
 head quantize_rows: ld.global.nc shfl.sync.bfly
 head raise_bounds: atom.relaxed.gpu.global.max bar.warp.sync ld.global.nc
+head refine_bf16_few: griddepcontrol.wait ld.global.nc shfl.sync.down
 head refine_failed: atom.relaxed.gpu.global.or bar.sync ld.global.nc
 head refine_few: griddepcontrol.wait ld.global.nc shfl.sync.down shfl.sync.idx
+head refine_g16_int8: bar.sync griddepcontrol.wait ld.global.nc redux.sync.max shfl.sync.down
 head refine_likely: atom.relaxed.gpu.global.or bar.warp.sync ld.global.nc
 head refine_many: bar.sync griddepcontrol.wait ld.global.nc shfl.sync.idx
 head scan_16_16w: bar.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.global.nc shfl.sync.bfly
@@ -555,6 +569,7 @@ head start_rows_chained: bar.sync griddepcontrol.launch_dependents griddepcontro
 head sum_interval: bar.sync ld.global.nc shfl.sync.bfly
 head weigh_interval: bar.warp.sync ld.global.nc
 moe add_experts: ld.global.nc
+moe add_experts_direct: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 moe apart_576: bar.warp.sync cp.async.ca.shared.global cp.async.commit_group cp.async.wait_all ld.global.nc redux.sync.add shfl.sync.up
 moe beside_scores_16: bar.sync bar.warp.sync cp.async.ca.shared.global cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc redux.sync.add shfl.sync.down shfl.sync.up
 moe beside_scores_16_early: bar.sync bar.warp.sync cp.async.ca.shared.global cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group griddepcontrol.launch_dependents griddepcontrol.wait ld.global.nc redux.sync.add shfl.sync.down shfl.sync.up
@@ -651,6 +666,9 @@ moe decode_96x32: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.com
 moe decode_96x32_bf16: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc
 moe decode_96x32_codes: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc shfl.sync.bfly
 moe decode_96x32_two: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group ld.global.nc
+moe doorbell_ring_cold_v2: atom.relaxed.sys.add bar.warp.sync fence.acq_rel.sys ld.acquire.sys ld.global.nc ld.relaxed.sys membar.sys st.relaxed.sys st.release.sys vote.sync.ballot
+moe doorbell_wait_cold: atom.relaxed.sys.add bar.warp.sync fence.acq_rel.sys ld.acquire.sys ld.global.nc ld.relaxed.sys membar.sys st.relaxed.sys st.release.sys vote.sync.ballot
+moe doorbell_wait_done: ld.acquire.sys ld.global.nc membar.sys st.release.sys
 moe down_16: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys
 moe down_32: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys
 moe down_32_mixed: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.cg.L2::cache_hint ld.global.nc ld.relaxed.gpu membar.gl membar.sys shfl.sync.up st.global.cg st.global.cg.L2::cache_hint st.relaxed.gpu st.relaxed.sys st.release.sys
@@ -668,7 +686,11 @@ moe down_steps_16: bar.sync ld.global.nc shfl.sync.idx
 moe down_steps_32: bar.sync ld.global.nc shfl.sync.idx
 moe down_steps_64: bar.sync ld.global.nc shfl.sync.idx
 moe down_tiles_16: atom.relaxed.gpu.global.add bar.sync ld.global.nc
+moe down_tiles_16_1152: atom.relaxed.gpu.global.add bar.sync ld.global.nc
+moe down_tiles_16_1152_masked: atom.relaxed.gpu.global.add bar.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.global.nc
+moe down_tiles_16_chunked: atom.relaxed.gpu.global.add bar.sync ld.global.nc
 moe down_tiles_32: atom.relaxed.gpu.global.add bar.sync ld.global.nc
+moe down_tiles_32_chunked: atom.relaxed.gpu.global.add bar.sync ld.global.nc
 moe down_whole_16: bar.sync ld.global.nc shfl.sync.idx
 moe down_whole_32: bar.sync ld.global.nc shfl.sync.idx
 moe down_whole_64: bar.sync ld.global.nc shfl.sync.idx
@@ -752,6 +774,7 @@ moe norm_rows: bar.sync ld.global.nc shfl.sync.bfly
 moe pick_and_list: atom.relaxed.cta.shared.add bar.sync ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.up st.relaxed.cta st.relaxed.sys
 moe pick_experts: ld.global.nc shfl.sync.bfly st.relaxed.sys
 moe prefetch_two: cp.async.bulk.prefetch.L2.global cp.async.bulk.prefetch.L2.global.L2::cache_hint
+moe publish_forecast: bar.sync ld.global.nc shfl.sync.bfly st.relaxed.sys st.release.sys
 moe rescore_16_rows: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.global.cg ld.global.nc ld.relaxed.cta membar.gl shfl.sync.bfly shfl.sync.up st.relaxed.cta st.relaxed.gpu st.relaxed.sys
 moe rescore_16_rows_early: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cg ld.global.nc ld.relaxed.cta membar.gl shfl.sync.bfly shfl.sync.up st.relaxed.cta st.relaxed.gpu st.relaxed.sys
 moe rescore_32_rows: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.global.cg ld.global.nc ld.relaxed.cta membar.gl shfl.sync.bfly shfl.sync.up st.relaxed.cta st.relaxed.gpu st.relaxed.sys
@@ -767,9 +790,19 @@ moe route_one_row: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.s
 moe route_to_8_rows: atom.relaxed.cta.shared.add atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.nc ld.relaxed.cta membar.gl shfl.sync.bfly shfl.sync.down shfl.sync.up st.relaxed.cta st.relaxed.gpu st.relaxed.sys
 moe scatter_pairs: atom.relaxed.cta.shared.add bar.sync ld.global.nc st.relaxed.cta
 moe score_and_gate: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.nc shfl.sync.bfly st.relaxed.gpu
+moe score_and_gate_1152: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.nc shfl.sync.bfly st.relaxed.gpu
+moe score_and_gate_1152_early: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cg ld.global.nc shfl.sync.bfly st.relaxed.gpu
 moe score_and_gate_early: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cg ld.global.nc shfl.sync.bfly st.relaxed.gpu
 moe score_experts: ld.global.nc shfl.sync.down
 moe split_experts: bar.sync ld.global.nc shfl.sync.up
+moe split_experts_1152_early: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
+moe split_experts_1152_group4: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
+moe split_experts_1152_group4_precleared: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta
+moe split_experts_1152_precleared: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta
+moe split_experts_1152_reuse: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
+moe split_experts_1152_staged: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
+moe split_experts_1152_stride: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
+moe split_experts_1152_unrolled: atom.relaxed.cta.shared.or atom.relaxed.gpu.global.add bar.sync bar.warp.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.global.cg ld.global.nc ld.relaxed.cta shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.cta st.release.gpu
 moe stop_ring: atom.relaxed.sys.cas membar.sys
 moe sum_by_pair: ld.global.nc
 moe table_of_scales: ld.global.nc
@@ -805,6 +838,7 @@ moe up_steps_16: bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
 moe up_steps_32: bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
 moe up_steps_64: bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
 moe up_tiles_16: atom.relaxed.gpu.global.add bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
+moe up_tiles_16_masked: atom.relaxed.gpu.global.add bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
 moe up_tiles_32: atom.relaxed.gpu.global.add bar.sync ld.global.nc shfl.sync.bfly shfl.sync.idx
 moe up_wide_128: bar.sync cp.async.cg.shared.global cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all ld.global.nc shfl.sync.bfly
 moe up_wide_64: bar.sync cp.async.cg.shared.global cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all ld.global.nc shfl.sync.bfly
@@ -836,10 +870,13 @@ prefill dense_bf16: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.c
 prefill dense_codes: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all shfl.sync.bfly
 prefill dense_f32: bar.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all st.global.cg.L2::cache_hint
 prefill down: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
+prefill down_1152: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill down_32_by_64: atom.relaxed.gpu.global.add bar.red.or.pred bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_group ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
+prefill down_32_by_64_1152: atom.relaxed.gpu.global.add bar.red.or.pred bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_group ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl st.global.cg.L2::cache_hint st.release.gpu
 prefill down_64: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill down_64_coded: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill down_by_expert: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg ld.global.nc st.global.cg st.relaxed.gpu st.release.gpu vote.sync.ballot
+prefill down_by_expert_1152: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg ld.global.nc st.global.cg st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill down_coded: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl shfl.sync.bfly shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill down_two: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.global.cg.L2::cache_hint ld.global.nc membar.gl shfl.sync.idx st.global.cg.L2::cache_hint st.relaxed.gpu st.release.gpu vote.sync.ballot
 prefill drop_lines: none
@@ -931,15 +968,17 @@ prefill unpack_routed: ld.global.nc st.relaxed.sys
 prefill unpack_rows: ld.global.nc
 prefill unpack_streams_and_mixes: ld.global.nc
 prefill unpack_word_rows: ld.global.nc
-prefill up_32: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
-prefill up_64: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
-prefill up_96: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
+prefill up_32: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta fence.proxy.tensormap::generic.acquire.sys ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
+prefill up_64: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta fence.proxy.tensormap::generic.acquire.sys ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
+prefill up_96: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta fence.proxy.tensormap::generic.acquire.sys ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly
 prefill up_by_sm: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.arrive.shared mbarrier.init.shared mbarrier.test_wait.parity.acquire.cta.shared::cta mbarrier.try_wait.parity.shared::cta shfl.sync.bfly vote.sync.all.pred
-prefill up_team: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.arrive.shared mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly shfl.sync.idx
+prefill up_by_sm_1152: atom.relaxed.gpu.global.add bar.sync bar.warp.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta fence.proxy.tensormap::generic.acquire.sys ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.arrive.shared mbarrier.init.shared mbarrier.test_wait.parity.acquire.cta.shared::cta mbarrier.try_wait.parity.shared::cta shfl.sync.bfly vote.sync.all.pred
+prefill up_team: bar.sync cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes.L2::cache_hint cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_group fence.proxy.async.shared::cta fence.proxy.tensormap::generic.acquire.sys ld.global.nc mbarrier.arrive.expect_tx.release.cta.shared::cta mbarrier.arrive.shared mbarrier.init.shared mbarrier.try_wait.parity.shared::cta shfl.sync.bfly shfl.sync.idx
 prefill write_eight_entries: bar.sync ld.global.nc redux.sync.max shfl.sync.bfly
 prefill write_heads: st.global.cg
 ring add_floats: none
 ring add_floats_of_ranks: ld.global.cv
+ring add_floats_of_ranks_world: ld.global.cv
 ring add_floats_to_bf16: none
 ring add_four: none
 ring add_four_send_bf16: none
@@ -947,7 +986,10 @@ ring add_pairs_to_rows: ld.global.cv
 ring add_partner: ld.global.cv st.global.cg
 ring add_quarter_to_rows: ld.global.cv
 ring add_quarter_to_rows_of_band: ld.global.cv
+ring add_quarter_to_rows_of_band_world: ld.global.cv
+ring add_quarter_to_rows_world: ld.global.cv
 ring add_quarters: ld.global.cv
+ring add_quarters_world: ld.global.cv
 ring begin_image: none
 ring begin_waves: atom.relaxed.sys.cas bar.warp.sync ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 ring begin_waves_early: atom.relaxed.sys.cas bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
@@ -959,8 +1001,11 @@ ring copy_three: none
 ring end_image: ld.acquire.sys
 ring floats_to_bf16: none
 ring gather_bf16: ld.global.cv
+ring gather_bf16_world: ld.global.cv
 ring gather_bytes: ld.global.cv
 ring gather_bytes_wide: ld.global.cv
+ring gather_bytes_wide_world: ld.global.cv
+ring gather_bytes_world: ld.global.cv
 ring join_q_and_kv: ld.global.nc
 ring join_rows: ld.global.nc
 ring mark: none
@@ -984,18 +1029,24 @@ ring stage_bytes_wide: ld.global.cg st.global.cg
 ring stage_floats: st.global.cg
 ring stage_found: ld.global.nc st.global.cg
 ring stage_quarters: st.global.cg
+ring stage_quarters_world: st.global.cg
 ring stage_queries: ld.global.nc st.global.cg
 ring stage_swap: st.global.cg
+ring stage_swap_world: st.global.cg
 ring take_found: ld.global.cv ld.global.nc
 ring take_four_waves: ld.global.cv
 ring take_four_waves_early: griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cv
 ring take_from_first: ld.global.cv
+ring take_from_first_world: ld.global.cv
 ring take_queries: ld.global.cv ld.global.nc
 ring take_swap: ld.global.cv
+ring take_swap_world: ld.global.cv
 ring take_two_waves: ld.global.cv
 ring take_two_waves_and_add: ld.global.cv
 ring take_two_waves_early: griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cv
-ring wait_and_add_floats: atom.relaxed.sys.cas bar.sync bar.warp.sync ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.global.cv ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
+ring wait_and_add_floats: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.global.cv ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
+ring wait_and_add_residual_rmsnorm_tp2: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.global.cv ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.sys shfl.sync.bfly st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
+ring wait_and_add_residual_rmsnorm_tp2_rows: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.global.cv ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.sys shfl.sync.bfly st.relaxed.cta st.relaxed.gpu st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_and_gather_bf16_512: atom.relaxed.sys.cas bar.sync bar.warp.sync ld.acquire.gpu ld.acquire.sys ld.global.cv ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_and_gather_bytes_256: atom.relaxed.sys.cas bar.sync bar.warp.sync ld.acquire.gpu ld.acquire.sys ld.global.cv ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_and_gather_bytes_32: atom.relaxed.sys.cas bar.sync bar.warp.sync ld.acquire.gpu ld.acquire.sys ld.global.cv ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
@@ -1019,6 +1070,7 @@ ring wait_for_two_waves_early: atom.relaxed.sys.cas bar.warp.sync griddepcontrol
 ring wait_for_two_waves_early_and_fetch: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_two_waves_then_early: atom.relaxed.sys.cas bar.warp.sync griddepcontrol.launch_dependents ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.release.gpu vote.sync.any.pred vote.sync.ballot
 ring wait_for_two_waves_then_early_and_fetch: atom.relaxed.sys.cas bar.sync bar.warp.sync griddepcontrol.launch_dependents ld.acquire.cta ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.sys st.relaxed.cta st.release.cta st.release.gpu vote.sync.any.pred vote.sync.ballot
+ring widen_parts_world: ld.global.cv
 ring widen_quarters: ld.global.cv
 ring widen_three: none
 streams add_and_norm: bar.sync ld.global.nc shfl.sync.bfly
@@ -1031,6 +1083,7 @@ streams assemble: ld.global.nc
 streams attend_patches: bar.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all shfl.sync.bfly
 streams balance_logits: bar.sync ld.global.nc
 streams balance_shares: ld.global.cg ld.global.nc shfl.sync.idx
+streams balance_shares_tp2: ld.global.cg ld.global.nc shfl.sync.idx
 streams cast: ld.global.nc
 streams cast_add_bias: ld.global.nc
 streams check_draft: ld.global.nc st.relaxed.gpu
@@ -1152,6 +1205,8 @@ streams norm_projections: bar.sync ld.global.cv ld.global.nc shfl.sync.bfly shfl
 streams norm_projections_early: bar.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cv ld.global.nc shfl.sync.bfly shfl.sync.down
 streams norm_projections_shared: bar.sync ld.global.cv ld.global.nc shfl.sync.bfly shfl.sync.down
 streams norm_projections_shared_early: bar.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cv ld.global.nc shfl.sync.bfly shfl.sync.down
+streams norm_projections_tp2: bar.sync ld.global.cv ld.global.nc shfl.sync.bfly shfl.sync.down
+streams norm_projections_tp2_early: bar.sync griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cv ld.global.nc shfl.sync.bfly shfl.sync.down
 streams pack_activations: ld.global.nc
 streams pack_output: ld.global.nc
 streams pack_stream_rows: ld.global.nc
@@ -1216,6 +1271,7 @@ streams project_queries_8_wide_early: atom.relaxed.gpu.global.add atom.relaxed.g
 streams project_row_in_8: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.nc membar.gl shfl.sync.down shfl.sync.idx st.relaxed.gpu
 streams project_rows: bar.sync ld.global.nc shfl.sync.down
 streams project_share: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg ld.global.cg.L2::cache_hint ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+streams project_share_tp2: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.cg.shared.global.L2::cache_hint cp.async.commit_group cp.async.wait_all fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.cg ld.global.cg.L2::cache_hint ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 streams project_wide_rows: bar.sync ld.global.nc shfl.sync.down
 streams route_row_in_96: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu ld.global.cg ld.global.nc membar.gl redux.sync.max redux.sync.min shfl.sync.down shfl.sync.idx st.relaxed.gpu st.relaxed.sys vote.sync.ballot
 streams route_row_in_96_early: atom.relaxed.gpu.global.add bar.sync fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cg ld.global.nc membar.gl redux.sync.max redux.sync.min shfl.sync.down shfl.sync.idx st.relaxed.gpu st.relaxed.sys vote.sync.ballot
@@ -1231,6 +1287,8 @@ streams sent_32: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.re
 streams sent_64: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 streams sent_8: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 streams sent_8_early: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.global.nc ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+streams sent_8_wide: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.ca.shared.global cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
+streams sent_8_wide_early: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.cas atom.relaxed.sys.cas bar.sync bar.warp.sync cp.async.ca.shared.global cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.acquire.gpu ld.acquire.sys ld.relaxed.gpu ld.relaxed.sys membar.gl membar.sys shfl.sync.idx st.global.cg st.relaxed.gpu st.relaxed.sys st.release.gpu st.release.sys vote.sync.all.pred vote.sync.any.pred
 streams shared_16: atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.global.cg ld.global.nc membar.gl redux.sync.max st.relaxed.gpu
 streams shared_16_early: atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu griddepcontrol.launch_dependents griddepcontrol.wait ld.global.cg ld.global.nc membar.gl redux.sync.max st.relaxed.gpu
 streams shared_32: atom.relaxed.gpu.global.add bar.sync cp.async.cg.shared.global cp.async.commit_group cp.async.wait_all cp.async.wait_group fence.acq_rel.gpu ld.global.cg ld.global.nc membar.gl redux.sync.max st.relaxed.gpu
@@ -1282,6 +1340,7 @@ streams turned_8_wide_early: bar.sync cp.async.ca.shared.global cp.async.cg.shar
 streams unfold: ld.global.nc
 streams unpack_activations: ld.global.nc st.relaxed.sys
 streams unpack_output: ld.global.nc
+streams unpack_qkv_tp2: ld.global.cv
 streams unpack_stream_rows: ld.global.nc
 streams update_and_norm: bar.sync ld.global.cg.L2::cache_hint ld.global.nc shfl.sync.bfly
 streams update_and_norm_32: bar.sync ld.global.cg.L2::cache_hint ld.global.nc shfl.sync.bfly

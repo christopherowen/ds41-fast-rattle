@@ -789,7 +789,8 @@ The port still has it, as `coded_one` and `coded_one_bf16`.
 ### Kernels that only a setting reaches
 
 They run if somebody sets one of these, so they aren't dead. Each is off by default, or on by default if the table says `=0`.
-The port has 691 kernels for them, and doesn't launch them yet. `kernels/unlaunched.txt` has their names.
+The port never launches 672 of its kernels for them, and `kernels/unlaunched.txt` has their names. Some others it only launches on
+fewer than four Sparks.
 
 | Setting | Read at | Kernels in the port |
 | :--- | :--- | ---: |

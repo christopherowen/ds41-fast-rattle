@@ -152,7 +152,7 @@ impl Few {
         Ok(Self {
             layers,
             found: device.zeros("d_topk_phys", FEW * TOP)?,
-            groups: device.zeros("d_mhc_shard_grp_ctr", GROUPS_TP2)?,
+            groups: device.zeros("d_mhc_shard_grp_ctr", if weights.ranks == 2 { GROUPS_TP2 } else { GROUPS_TP4 })?,
             told: told.open()?,
             begins: device.event("ev_l2pf_trigger")?,
             shared: device.event("ev_mhc_shard_tx_done")?,

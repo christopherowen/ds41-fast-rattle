@@ -15,6 +15,7 @@ struct Kernel {
     std::string symbol;
     std::vector<size_t> sizes;
     bool known = false;        // whether `sizes` was found
+    bool waits = true;         // whether it ever waits for the kernel before, if its PTX was read
 };
 
 struct Graph {

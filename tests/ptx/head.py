@@ -394,10 +394,14 @@ def seven_bits(weights):
     return dict(tiles=tiles, low=low.reshape(-1).view(np.uint32).copy(), seventh=seventh.copy(), patches=patch[has].copy())
 
 
-def refine(rng, few, rows, most, tokens=60):
-    weights = np.clip(rng.normal(0, 30, (tokens, HIDDEN)), -128, 127).astype(np.int8); ids = rng.integers(0, tokens, (rows, most)).astype(np.int32)
-    for row in range(rows): ids[row] = rng.permutation(tokens)[:most]; ids[row, most - 3 * row - 2:] = -1
-    ids[1] = -1; b = dict(x=bf16(rng, (rows, HIDDEN), -6, 2), scales=floats(rng, tokens), **seven_bits(weights), ids=ids, logits=junk(rng, (rows, TOKENS), np.float32))
+def refine(rng, few, rows, most, some=60):
+    """The weights of `some` tokens again and again, for ours takes the number of tokens from that of the scales."""
+    ids = np.stack([rng.permutation(TOKENS)[:most] for _ in range(rows)]).astype(np.int32)
+    for row in range(rows): ids[row, most - 3 * row - 2:] = -1
+    packed = seven_bits(np.clip(rng.normal(0, 30, (some, HIDDEN)), -128, 127).astype(np.int8))
+    for name in ('tiles', 'low', 'seventh'):
+        it = packed[name]; packed[name] = np.resize(it.reshape(some, -1), (TOKENS, it.size // some)).reshape(-1, *it.shape[1:])
+    ids[1] = -1; b = dict(x=bf16(rng, (rows, HIDDEN), -6, 2), scales=floats(rng, TOKENS), **packed, ids=ids, logits=junk(rng, (rows, TOKENS), np.float32))
     view = Struct('4Q3i4xQ', 'tiles', 'low', 'seventh', 'patches', TOKENS, HIDDEN, 7, None); grid, block = ((most // 4, rows), (32, 4)) if few else ((most // 8, rows), 256)
     return b, Call('g16d_refine_gemv_kernel' if few else 'g16d_refine_tc_kernel', grid, block, ['x', 'scales', view, 'ids', 'logits', most]), \
         Call('refine_few' if few else 'refine_many', grid, block, [*map(Slice, ('x', 'scales', 'tiles', 'low', 'seventh', 'patches', 'ids')), *out(b, 'logits'), most, rows])

@@ -779,19 +779,23 @@ send and add up among two to four, read experts from the disk where they don't a
 What is missing, or not known:
 
 - **The engine can't start it.** `engine` and all that is proved about its orders are for four ranks.
-- **63 kernels have not been compared with ds41-fast's.** They are only for fewer Sparks, or only launched there, and
+- **59 kernels have not been compared with ds41-fast's.** They are only for fewer Sparks, or only launched there, and
   `tests/ptx/tested.py` names them. The other 1,255 have the bytes of the original's.
 - **`paging`, `tp_exec` and `tp_collective` are models.** Their proofs check, and say what the rules in `mover-paging`, `mover-exec` and
   `mover-ring` have to do. No test compares the models with that Rust, and no planted bugs show what the contracts would miss.
 - **No launch was compared** with ds41-fast's on fewer Sparks, as `tests/trace` does it for four.
 
-Where both sides had changed the same code, four Sparks do what they did before: they launch the same kernels, in the same order
-and with the same arguments. Three things were put back or repaired for that:
+Four Sparks do what they did before: they launch the same kernels as ds41-fast, in the same order and with the same arguments, at
+a switch and in a ring of cables. `tests/trace/real.sh` compared that after both sides had been put together. Four things were put
+back or repaired for that:
 
 - The attention of a pass with one row takes eight heads at a time on four Sparks, as in ds41-fast, and doesn't fetch the last
   matrix ahead. Other numbers may be better, but nobody has measured them on four.
 - The mover loads the weights first and connects its cards after that, as ds41-fast does. Where experts come from the disk, it is the
   other way round, for the ranks have to agree on the places.
+- The kernels that wait for the ring start after the kernel before them, as in ds41-fast. Four new ones could start sooner, and read
+  the number of the operation without waiting for the kernel that sets it. They are gone. Two for two Sparks did the same, and now
+  wait first. The stand-in for CUDA refuses such a launch from now on.
 - With two and three Sparks a rank waits until the others have begun an operation, before it writes to a slot that they
   may still read: ds41-fast's `ring_uses_rx_credit_for_op`. The code that writes counted on that, and the one that sends left it
   out for most operations.
