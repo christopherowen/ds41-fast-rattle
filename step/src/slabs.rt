@@ -36,6 +36,7 @@ impl Stepper {
             × (result.inner.engine.memory.slots.pool.backing.mapped
                 ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
         }
+        ensures paged { result.inner.engine.memory.slots.pool.backing.pages ≡ pages ((5 * capacity + 1) / 2) + 4 * count }
     {
         Stepper {
             inner: Loop::bare(count, capacity, slab),

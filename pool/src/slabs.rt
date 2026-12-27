@@ -27,6 +27,7 @@ impl Pool {
             (result.backing.slab ≡ slab) × (result.backing.mapped ≡ all_away (slabs_of pages slab))
         }
         ensures away { length result.backing.away ≡ pages }
+        ensures paged { result.backing.pages ≡ pages }
     {
         let mut pool = Pool::new(pages, tables);
         let away = mem::replace(&mut pool.free, Vec::new());
@@ -35,7 +36,7 @@ impl Pool {
             mapped.push(false);
             left -= 1;
         }
-        pool.backing = Backing { slab, mapped, away };
+        pool.backing = Backing { pages, slab, mapped, away };
         pool
     }
 

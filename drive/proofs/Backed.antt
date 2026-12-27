@@ -5,7 +5,8 @@ mod Backed ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Known use Keeps, still-knows
-from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Follows use Follows, Of_size
+from Rattle.drive.types use books-Settings as Settings
 from Rattle.lead.specs.Owed use is_owed
 from Rattle.lead.types use Others
 from Rattle.pool.specs use AddsSlab, TakesSlab, has_memory, slab_of
@@ -19,10 +20,19 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-pub still-follows : {others : Others} {before after : Engine} → Keeps before after → backing_of after ≡ backing_of before
-    → Follows others before → Follows others after
-still-follows {others} {before} {after} keeps same (knows, backed) =
-    (still-knows {others = others} {before = before} {after = after} keeps knows, subst (Backed others.copies) (sym same) backed)
+pub still-follows : {settings : Settings} {others : Others} {before after : Engine} → Keeps before after → backing_of after ≡ backing_of before
+    → Follows settings others before → Follows settings others after
+still-follows {settings} {others} {before} {after} keeps same (knows, backed, size) =
+    (still-knows {others = others} {before = before} {after = after} keeps knows, subst (Backed others.copies) (sym same) backed,
+      subst (Of_size settings) (sym same) size)
+
+pub sized-added : {slab : ℕ} {settings : Settings} {before after : Pool} → AddsSlab slab before after
+    → Of_size settings before.backing → Of_size settings after.backing
+sized-added adds (slab, pages) = (adds.same.size ∙ slab, adds.same.pages ∙ pages)
+
+pub sized-taken : {slab : ℕ} {settings : Settings} {before after : Pool} → TakesSlab slab before after
+    → Of_size settings before.backing → Of_size settings after.backing
+sized-taken takes (slab, pages) = (takes.same.size ∙ slab, takes.same.pages ∙ pages)
 
 -- Some copies, and then others.
 pub backed-more : (some more : List Copied) {backing : Backing} → Backed some backing → Backed more backing → Backed (some ++ more) backing
@@ -56,7 +66,9 @@ added {slab} {page} {before} {after} adds had =
 pub backed-added : {slab : ℕ} {copies : List Copied} {before after : Pool} → AddsSlab slab before after
     → Backed copies before.backing → Backed copies after.backing
 backed-added adds backed copy listed =
-    let (from, to) = backed copy listed in (added adds from, added adds to)
+    let ((from, from_inside), (to, to_inside), differ) = backed copy listed in
+    ((added adds from, subst (copy.from <◌) (sym adds.same.pages) from_inside),
+      (added adds to, subst (copy.to <◌) (sym adds.same.pages) to_inside), differ)
 
 -- ## A slab loses it
 
@@ -79,6 +91,7 @@ taken {slab} {page} {before} {after} takes differs had =
 pub backed-taken : {slab : ℕ} {copies : List Copied} {before after : Pool} → TakesSlab slab before after
     → is_owed slab before.backing.slab copies ≡ false → Backed copies before.backing → Backed copies after.backing
 backed-taken {slab} {copies} {before} takes free backed copy listed =
-    let (from, to) = backed copy listed in
+    let ((from, from_inside), (to, to_inside), differ) = backed copy listed in
     let (not_from, not_to) = not-owed slab before.backing.slab copies copy free listed in
-    (taken takes not_from from, taken takes not_to to)
+    ((taken takes not_from from, subst (copy.from <◌) (sym takes.same.pages) from_inside),
+      (taken takes not_to to, subst (copy.to <◌) (sym takes.same.pages) to_inside), differ)

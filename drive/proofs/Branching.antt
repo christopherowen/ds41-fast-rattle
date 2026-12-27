@@ -23,18 +23,18 @@ pub some-there : {A : Type 0} (all : List A) → 0 < length all → all ≢ []
 some-there all some none = absurd (omega only (some, ap length none))
 
 pub branching-take-returns-then-len-eq1-clause-knows : goal.branching-take-returns-then-len-eq1-clause-knows-goal
-branching-take-returns-then-len-eq1-clause-knows it others knows =
+branching-take-returns-then-len-eq1-clause-knows it settings others knows =
     let before = it.args.run.step.pass.engine in
     let after = it.take_branched-stepper.result.0.inner.engine in
     let fit = it.requires.fit (some-there it.args.forks.now (omega only (it.len.ensures.value, it.if-len-gt0.is))) in
     let did = it.take_branched-stepper.ensures.took fit.part fit.alone in
-    still-follows {others = others} {before = before} {after = after} (passed-one did.0 did.1) it.take_branched-stepper.ensures.backing knows
+    still-follows {settings = settings} {others = others} {before = before} {after = after} (passed-one did.0 did.1) it.take_branched-stepper.ensures.backing knows
 
 pub branching-take-returns-clause-knows : goal.branching-take-returns-clause-knows-goal
-branching-take-returns-clause-knows it others knows =
+branching-take-returns-clause-knows it settings others knows =
     let before = it.args.run.step.pass.engine in
     let after = it.take-stepper.result.0.inner.engine in
-    still-follows {others = others} {before = before} {after = after} (passed it.take-stepper.ensures.passed) it.take-stepper.ensures.backing knows
+    still-follows {settings = settings} {others = others} {before = before} {after = after} (passed it.take-stepper.ensures.passed) it.take-stepper.ensures.backing knows
 
 -- The answer is split where the rows of a branch end.
 pub branching-apart-loop-fork-preserved : goal.branching-apart-loop-fork-preserved-goal

@@ -62,6 +62,7 @@ impl-Pool-add_page-invariant_of-self it = elim it.match-pop.branch [
       record {
         accounts = rw (holders, tables) (adds page it.args.table it.requires.here popped).2;
         apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page 1)) it.ranges.self-invariant.apart);
+        paged = ap length holders ∙ length-set old.holders page 1 ∙ it.ranges.self-invariant.paged;
       }
   | inr way ↦ absurd (omega only (it.requires.some_free, it.pop.ensures.some way.in-None.is))
 ]
@@ -145,6 +146,7 @@ impl-Pool-drop_page-invariant_of-self it =
           record {
             accounts = rw (free, holders, tables) (drops page it.args.table it.requires.here accounts is_last one_less);
             apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page left)) it.ranges.self-invariant.apart);
+            paged = ap length holders ∙ length-set old.holders page left ∙ it.ranges.self-invariant.paged;
           }
       | inr way ↦ absurd (omega only (it.requires.some_page, ap length was, it.pop.ensures.some way.in-None.is))
     ]

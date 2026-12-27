@@ -140,7 +140,7 @@ pub struct Drive {
     /// The order that comes next, if that is decided. It stays here until it goes out.
     held: Option<Order>,
     ghost size: { slots_of doing ≡ books.settings.slots },
-    ghost knows: { Follows books.others (engine_of doing) },
+    ghost knows: { Follows books.settings books.others (engine_of doing) },
     ghost lined: { Has_lines books.lines (engine_of doing) },
     ghost tried: { Tried doing },
     ghost steps: { Steps doing sent stage held books.orders books.pasts },
@@ -450,7 +450,7 @@ fn end(
     shown: Shown, held: Option<Order>,
 ) -> Result<Drive, Fault>
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others run.step.pass.engine }
+    requires knows { Follows books.settings books.others run.step.pass.engine }
     requires lined { Has_lines books.lines run.step.pass.engine }
     requires fit { forks ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks }
     requires all { length forked ≡ length forks }
@@ -475,7 +475,7 @@ fn end(
 #[total]
 fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Times) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others stepper.inner.engine }
+    requires knows { Follows books.settings books.others stepper.inner.engine }
     requires lined { Has_lines books.lines stepper.inner.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
@@ -520,7 +520,7 @@ fn begin(books: Books, stepper: Stepper, stage: Stage, shown: Shown, times: &Tim
 #[total]
 fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others run.step.pass.engine }
+    requires knows { Follows books.settings books.others run.step.pass.engine }
     requires lined { Has_lines books.lines run.step.pass.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
@@ -555,7 +555,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
 #[total]
 fn say(books: Books, doing: Doing, stage: Stage, shown: Shown, order: Order) -> Comes
     requires size { slots_of doing ≡ books.settings.slots }
-    requires knows { Follows books.others (engine_of doing) }
+    requires knows { Follows books.settings books.others (engine_of doing) }
     requires lined { Has_lines books.lines (engine_of doing) }
     requires tried { Tried doing }
     requires more { Has_more doing }
@@ -672,7 +672,7 @@ fn out(drive: Drive, row: Vec<Order>, sent: Sent) -> Next
 #[total]
 fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others run.step.pass.engine }
+    requires knows { Follows books.settings books.others run.step.pass.engine }
     requires lined { Has_lines books.lines run.step.pass.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }
@@ -712,7 +712,7 @@ fn fly(books: Books, run: Running, flight: Flight, us: u64, stage: Stage, shown:
 #[total]
 fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: Stage, shown: Shown) -> Comes
     requires size { run.step.pass.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others run.step.pass.engine }
+    requires knows { Follows books.settings books.others run.step.pass.engine }
     requires lined { Has_lines books.lines run.step.pass.engine }
     requires fit { Forked run.step.pass.engine run.step.pass.parts forks }
     ensures kept { Kept stage shown result }
@@ -741,7 +741,7 @@ fn try_out(books: Books, run: Running, flight: Flight, forks: Vec<Fork>, stage: 
 #[total]
 fn slice(books: Books, stepper: Stepper, piece: Piece, stage: Stage, shown: Shown) -> Comes
     requires size { stepper.inner.engine.memory.count ≡ books.settings.slots }
-    requires knows { Follows books.others stepper.inner.engine }
+    requires knows { Follows books.settings books.others stepper.inner.engine }
     requires lined { Has_lines books.lines stepper.inner.engine }
     ensures kept { Kept stage shown result }
     ensures all { Still_wait books.orders result }

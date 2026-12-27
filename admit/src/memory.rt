@@ -104,6 +104,7 @@ impl Memory {
             (result.slots.pool.backing.slab ≡ slab)
             × (result.slots.pool.backing.mapped ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
         }
+        ensures paged { result.slots.pool.backing.pages ≡ pages ((5 * capacity + 1) / 2) + 4 * count }
     {
         Memory {
             slots: Slots::bare(pages_for(count, capacity), slab, count as usize),

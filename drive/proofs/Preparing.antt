@@ -219,7 +219,7 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     stage = it.args.stage.now
 
     Now : Books → Stepper → Type 0
-    Now books stepper = (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.others stepper.inner.engine
+    Now books stepper = (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.settings books.others stepper.inner.engine
         × (books.settings ≡ old.settings) × Says_agreed it.args.stage.now old books it.args.stepper.old.inner stepper.inner
         × Then_waits old books (mapped_in it.args.stepper.old.inner.engine) (mapped_in stepper.inner.engine)
         × Keeps_lines old.lines books.lines it.args.stepper.old.inner.engine stepper.inner.engine

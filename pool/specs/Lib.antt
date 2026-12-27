@@ -142,6 +142,7 @@ pub record SameTables (before after : Pool) : Type 0 where
   pub tables : after.tables ≡ before.tables
   pub holders : after.holders ≡ before.holders
   pub size : after.backing.slab ≡ before.backing.slab
+  pub pages : after.backing.pages ≡ before.backing.pages
 
 -- The slab has memory now, and all its pages are free. No table had one of them. Nothing else differs.
 pub record AddsSlab (slab : ℕ) (before after : Pool) : Type 0 where

@@ -72,7 +72,7 @@ abbrev pub books-impl-Books-prepare {𝓁} : given.books-impl-Books-prepare-give
 books-impl-Books-prepare = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Follows now.self.old.settings now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says_counted now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
@@ -81,7 +81,7 @@ books-impl-Books-prepare = record {
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Follows now.self.old.settings now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says_agreed now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Then_waits now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
@@ -94,7 +94,7 @@ abbrev pub books-impl-Books-go_on {𝓁} : given.books-impl-Books-go_on-given {�
 books-impl-Books-go_on = record {
   loop-slot = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Follows now.self.old.settings now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × (now.count ≡ now.self.old.settings.slots) × (now.slot ≤ now.count)
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
@@ -107,7 +107,7 @@ books-impl-Books-go_on = record {
 abbrev pub books-impl-Books-mapped {𝓁} : given.books-impl-Books-mapped-given {𝓁, _}
 books-impl-Books-mapped = record {
   loop-slab = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Only_slabs now.args.stepper.old.inner now.stepper.old.inner
     × (Each_turns false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)
       → Each_turns false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
@@ -120,7 +120,7 @@ abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given 
 books-impl-Books-shrink = record {
   loop-slabs = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots)
-    × Follows now.args.self.old.others now.stepper.old.inner.engine
+    × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × SoFar now.args.self.old.others.copies now.slabs now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (length now.slabs ≤ now.most)
     × Only_slabs now.args.stepper.old.inner now.stepper.old.inner
@@ -146,19 +146,19 @@ books-impl-Books-end_one = record {
 abbrev pub books-impl-Books-tidy {𝓁} : given.books-impl-Books-tidy-given {𝓁, _}
 books-impl-Books-tidy = record {
   loop-slot = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
     × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-slot-2 = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
     × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-one = λ now.
-    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
+    (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.settings now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
     × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
@@ -193,7 +193,7 @@ abbrev pub books-impl-Books-admit {𝓁} : given.books-impl-Books-admit-given {�
 books-impl-Books-admit = record {
   loop-self = λ now.
     Whole now.self.old × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
-      × Follows now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
+      × Follows now.self.old.settings now.self.old.others now.stepper.old.inner.engine × (now.self.old.settings ≡ now.args.self.old.settings)
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)

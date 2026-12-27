@@ -50,6 +50,7 @@ impl-Pool-new-invariant_of-result it =
               (subst (λ left. IsFilled it.args.pages left it.loop-left.free it.loop-left.holders) done
                 it.loop-left.invariant)));
       apart = rw (counted, it.new-5.ensures.value, it.push-4.ensures.value, it.new-mapped.ensures.value) (all-there few);
+      paged = counted;
     }
   where
     counted : length it.loop-left.holders ≡ it.args.pages

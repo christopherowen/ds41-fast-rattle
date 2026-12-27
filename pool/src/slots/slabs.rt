@@ -24,6 +24,7 @@ impl Slots {
             × (result.pool.backing.mapped ≡ all_away (slabs_of pages slab))
         }
         ensures away { length result.pool.backing.away ≡ pages }
+        ensures paged { result.pool.backing.pages ≡ pages }
     {
         Slots { pool: Pool::bare(pages, slab, 4 * slots), entries: no_entries(4 * slots) }
     }

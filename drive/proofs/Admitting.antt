@@ -28,6 +28,7 @@ from Rattle.drive.crate.proofs.Lined use line-begins
 from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Follows use Of_size
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
 from Rattle.drive.specs.Sizes use Takes_all
@@ -36,7 +37,7 @@ from Rattle.forms.specs use Limits, all_masks, session_of
 from Rattle.masks.types use session-Session as Session
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.types use Order, Sampling
-from Rattle.serve.specs use Submitted, job_of
+from Rattle.serve.specs use Submitted, backing_of, job_of
 from Rattle.serve.types use Job
 from Rattle.share.types use Tables
 from Rattle.stage.specs use all_below
@@ -62,6 +63,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
     let backed = backed-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} copies it.submit_text-got.ensures.backing
       was.1 did.granted.have_memory in
+    let of_size : Of_size it.args.self.old.settings (backing_of after) =
+      subst (Of_size it.args.self.old.settings) (sym it.submit_text-got.ensures.backing) was.2 in
     let same : it.match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.match-hold.branch [
         | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
         | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
@@ -72,7 +75,8 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         | inr way ↦ ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is
             ∙ ap (λ (pacer : Pacer). pacer.config) it.submit_text-got.ensures.rest.pacer
       ] in
-    let now = both {𝓁} {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
+    let now = both {𝓁} {settings = it.args.self.old.settings} {others = it.borrow-begins.new} {engine = after} refl refl (ap (λ inner. inner.engine) same)
+      (knows, backed, of_size) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
     let (sizes, bounded, limited, sized, wait, takes) = whole in
     ((grind (auto, sizes, append-nil, append_assoc, get_elem?-eq-get_or, get_or-eq_default), bounded, limited,

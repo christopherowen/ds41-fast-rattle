@@ -1,12 +1,13 @@
 -- How much the mover takes, and what the settings ask of it. Start at `Sizes_so`.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use past_at, widened
 from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Past, Pasts
 from Rattle.cut.types use Chunk
 from Rattle.drive.types use books-Settings as Settings
 from Rattle.lead.specs use nobody
+from Rattle.pool.specs.Slots use pages
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
@@ -27,16 +28,20 @@ Takes_all settings rules =
     (2048 ≤ settings.most) × (settings.turn.chunk ≤ rules.chunk) × (settings.turn.short ≤ rules.chunk)
       × (rules.chunk ≤ settings.most)
 
+-- How many pages there are for the entries that all slots may have together.
+abbrev pub all_pages : Settings → ℕ
+all_pages settings = pages ((5 * settings.pages + 1) / 2) + 4 * settings.slots
+
 abbrev pub Sizes_so : Settings → Stage → Type 0
-Sizes_so settings stage = (stage.most ≡ settings.most) × (stage.slab ≡ settings.slab)
+Sizes_so settings stage = (stage.most ≡ settings.most) × (stage.slab ≡ settings.slab) × (stage.pages ≡ all_pages settings)
 
 -- No order changes how much the mover takes, nor how many pages there are.
 abbrev pub Same_sizes : (next stage : Stage) → Type 0
 Same_sizes next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab)
 
 pub sized-as : {old new : Settings} {stage next : Stage} → new ≡ old → Same_sizes next stage → Sizes_so old stage → Sizes_so new next
-sized-as {next = next} same (most, _, slab) (all, slabs) =
-    subst (λ settings. Sizes_so settings next) (sym same) (most ∙ all, slab ∙ slabs)
+sized-as {next = next} same (most, there, slab) (all, slabs, are) =
+    subst (λ settings. Sizes_so settings next) (sym same) (most ∙ all, slab ∙ slabs, there ∙ are)
 
 pub sized-still : {old new : Settings} {stage : Stage} → new ≡ old → Sizes_so old stage → Sizes_so new stage
 sized-still {stage = stage} same sized = subst (λ settings. Sizes_so settings stage) (sym same) sized

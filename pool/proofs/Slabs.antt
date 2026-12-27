@@ -87,9 +87,10 @@ slabs-impl-Pool-bare-invariant_of-pool it =
     record {
       accounts = subst (λ those. Accounts those pool.holders pool.tables) (sym (ap (away ++◌) none ∙ append-nil away)) accounts;
       apart =
-          subst (λ mapped. Apart (record { slab = it.args.slab; mapped = mapped; away = away }) (length pool.holders)) (sym mapped)
+          subst (λ mapped. Apart (record { pages = it.args.pages; slab = it.args.slab; mapped = mapped; away = away }) (length pool.holders)) (sym mapped)
             (none-there {free = away} {holders = pool.holders} {tables = it.args.tables} {size = it.args.slab} {slabs = length it.loop-left.mapped}
               (subst (Accounts away pool.holders) it.new-pool.ensures.empty accounts));
+      paged = it.new-pool.ensures.counted;
     }
 
 pub slots-slabs-impl-Slots-bare-invariant_of-result : goal.slots-slabs-impl-Slots-bare-invariant_of-result-goal
@@ -242,6 +243,7 @@ slabs-impl-Pool-add_slab-invariant_of-self it =
     record {
       accounts = rw (free, away) (more-accounts {backing = old.backing} {free = old.free} accounts apart slab here some was);
       apart = rw (mapped, away) (more-apart {backing = old.backing} {free = old.free} accounts apart slab here some was);
+      paged = it.ranges.self-invariant.paged;
     }
 
 zero-if-not-some : (n : ℕ) → (0 < n → ⊥) → n ≡ 0
@@ -270,7 +272,7 @@ slabs-impl-Pool-add_slab-returns-clause-added it _ =
           it.ranges.self-invariant.accounts it.ranges.self-invariant.apart page some,
         ap (λ slab. get_or old.backing.mapped slab false) inside ∙ was)));
       mapped = mapped;
-      same = record { tables = refl; holders = refl; size = refl };
+      same = record { tables = refl; holders = refl; size = refl; pages = refl };
       free = omega only (ap length free, length-append new old.free, size);
       away = omega only (ap length away, length-parts old.backing.slab slab old.backing.away, size);
     })
@@ -308,6 +310,7 @@ slabs-impl-Pool-take_slab-invariant_of-self it =
     record {
       accounts = rw (free, away) (less-accounts {backing = old.backing} {free = old.free} accounts apart slab here some was unused);
       apart = rw (mapped, away) (less-apart {backing = old.backing} {free = old.free} accounts apart slab here some was unused);
+      paged = it.ranges.self-invariant.paged;
     }
 
 pub slabs-impl-Pool-take_slab-returns-clause-taken : goal.slabs-impl-Pool-take_slab-returns-clause-taken-goal
@@ -330,7 +333,7 @@ slabs-impl-Pool-take_slab-returns-clause-taken it _ =
       was = (here, was);
       unused = unused;
       mapped = mapped;
-      same = record { tables = refl; holders = refl; size = refl };
+      same = record { tables = refl; holders = refl; size = refl; pages = refl };
       free = omega only (ap length free, length-parts old.backing.slab slab old.free, size);
       away = omega only (ap length away, length-append old.backing.away gone, size);
     })

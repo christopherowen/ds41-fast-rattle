@@ -118,7 +118,7 @@ books-impl-Books-go_on-returns-clause-says it =
 -- What holds from step to step.
 abbrev pub Kept : (first : Books) → (start : Loop) → (limit : Config) → Books → Stepper → Type 0
 Kept first start limit books stepper =
-    (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.others stepper.inner.engine
+    (stepper.inner.engine.memory.count ≡ books.settings.slots) × Follows books.settings books.others stepper.inner.engine
       × (books.settings ≡ first.settings) × Says first books start stepper.inner
       × Same_slabs first books (mapped_in start.engine) (mapped_in stepper.inner.engine)
       × Keeps_lines first.lines books.lines start.engine stepper.inner.engine

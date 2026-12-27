@@ -273,6 +273,7 @@ impl-Pool-share_page-invariant_of-self it =
     record {
       accounts = rw (holders, tables) after;
       apart = rw holders (subst (Apart old.backing) (sym (length-set old.holders page (get_or old.holders page 0 + 1))) it.ranges.self-invariant.apart);
+      paged = ap length holders ∙ length-set old.holders page (get_or old.holders page 0 + 1) ∙ it.ranges.self-invariant.paged;
     }
 
 pub impl-Pool-share_page-returns-clause-shares : goal.impl-Pool-share_page-returns-clause-shares-goal

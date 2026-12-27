@@ -129,7 +129,7 @@ fly-invariant_of-result it =
         (books.lines, books.others.copies, it.match-kind.from, grind (asks), refl), grind (runs)) in
     record {
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends ∙ kept));
-      knows = subst (Follows sent.0.others) it.engine-2.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine-2.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ same.0 ∙ empty, (refl,
         subst (λ pasts. Ran_to pasts run flight (take (flight.at + 1) flight.forwards) sent.1)
           (sym (it.pass.ensures.pasts sent sends ∙ same.1)) (ran-more {run = run} {flight = flight} ran masks goes)));
@@ -167,7 +167,7 @@ try_out-invariant_of-result it =
       turn-split {𝓁} {part = tries.part} planned flies_it fit {stage = tries.start} tries.has_some given goes_out in
     record {
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
-      knows = subst (Follows sent.0.others) it.engine.ensures.value (it.pass.ensures.knows sent sends); tried = it.requires.fit; more = it.requires.more;
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine.ensures.value (it.pass.ensures.knows sent sends); tried = it.requires.fit; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ empty, (refl, tries.has_some,
         subst (λ pasts. Tried_out pasts run it.args.flight it.args.forks sent.1) (sym (it.pass.ensures.pasts sent sends))
           (record {
@@ -208,7 +208,7 @@ slice-invariant_of-result it =
       (omega only it.ranges.piece-invariant.inside) runs matches agrees in
     record {
       size = it.requires.size ∙ sym (ap (λ settings. settings.slots) (it.pass.ensures.same sent sends));
-      knows = subst (Follows sent.0.others) it.engine-3.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
+      knows = subst (Follows sent.0.settings sent.0.others) it.engine-3.ensures.value (it.pass.ensures.knows sent sends); tried = _; more = it.requires.more;
       steps = (it.pass.ensures.orders sent sends ∙ empty,
         subst (λ pasts. Settled (Matches pasts inner) sent.1 []) (sym (it.pass.ensures.pasts sent sends)) last);      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;

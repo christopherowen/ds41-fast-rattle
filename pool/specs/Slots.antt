@@ -41,10 +41,14 @@ pub record Clean (tables : List (List ℕ)) (copies : List Copied) : Type 0 wher
   pub to_free : (copy : Copied) → Listed copy copies → uses copy.to tables ≡ 0
   pub once : (one other : Copied) → Listed one copies → Listed other copies → one.to ≡ other.to → one ≡ other
 
--- Every page that one of the copies reads or writes has memory.
+-- There is such a page, and it has memory.
+abbrev pub Is_there : (page : ℕ) → Backing → Type 0
+Is_there page backing = (has_memory page backing ≡ true) × (page < backing.pages)
+
+-- Every page that one of the copies reads or writes has memory, and none is copied to itself.
 abbrev pub Backed : List Copied → Backing → Type 0
 Backed copies backing = (copy : Copied) → Listed copy copies
-    → (has_memory copy.from backing ≡ true) × (has_memory copy.to backing ≡ true)
+    → Is_there copy.from backing × Is_there copy.to backing × (copy.from ≢ copy.to)
 
 -- What the fork of table `from` adds to the list: nothing, or one such copy.
 abbrev pub AddsClean : (from : ℕ) → (before after : List (List ℕ)) → (copies copies' : List Copied) → Type 0

@@ -26,6 +26,7 @@ impl Engine {
             × (result.memory.slots.pool.backing.mapped
                 ≡ all_away (slabs_of (pages ((5 * capacity + 1) / 2) + 4 * count) slab))
         }
+        ensures paged { result.memory.slots.pool.backing.pages ≡ pages ((5 * capacity + 1) / 2) + 4 * count }
     {
         let mut engine = Engine::new(count, capacity);
         engine.memory = Memory::bare(count, capacity, slab);

@@ -39,6 +39,8 @@ pub enum Own {
 /// Which pages have memory.
 #[derive(Drop)]
 pub struct Backing {
+    /// How many pages there are, with memory or without.
+    pub pages: u32,
     /// How many pages a slab has. The last slab may have fewer.
     pub slab: u32,
     /// Which slabs have memory.
@@ -57,6 +59,7 @@ pub struct Pool {
     backing: Backing,
     ghost accounts: { specs.Accounts (backing.away ++ free) holders tables },
     ghost apart: { specs.Apart backing (length holders) },
+    ghost paged: { length holders ≡ backing.pages },
 }
 
 impl Pool {
@@ -68,6 +71,7 @@ impl Pool {
         ensures counted { length result.holders ≡ pages }
         ensures empty { result.tables ≡ specs.empties tables }
         ensures all_there { (result.backing.away ≡ []) × (result.backing.mapped ≡ [ true ]) }
+        ensures paged { result.backing.pages ≡ pages }
     {
         let (mut free, mut holders, mut all) = (Vec::new(), Vec::new(), Vec::new());
         let mut left = pages;
@@ -83,7 +87,7 @@ impl Pool {
         }
         let mut mapped = Vec::new();
         mapped.push(true);
-        let backing = Backing { slab: u32::MAX, mapped, away: Vec::new() };
+        let backing = Backing { pages, slab: u32::MAX, mapped, away: Vec::new() };
         Pool { free, holders, tables: all, backing }
     }
 

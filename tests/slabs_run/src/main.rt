@@ -87,7 +87,7 @@ fn answer(question: &[u32]) -> Option<Vec<u32>> {
     if *size == 0 || mapped.len() > 1000000 {
         return None;
     }
-    let backing = Backing { slab: *size, mapped, away: Vec::new() };
+    let backing = Backing { pages: *pages, slab: *size, mapped, away: Vec::new() };
     let mut slabs = Slabs::new(Config {
         first: *first,
         least: *least,
@@ -121,7 +121,7 @@ fn paced(size: u32, pages: u32, config: Config, lacks: usize, steps: &[u32]) -> 
     if size == 0 || mapped.len() > 1000000 {
         return None;
     }
-    let backing = Backing { slab: size, mapped, away: Vec::new() };
+    let backing = Backing { pages, slab: size, mapped, away: Vec::new() };
     let (mut slabs, mut found, mut rest) = (Slabs::new(config), Vec::new(), steps);
     while let [kind, a, b, c, later @ ..] = rest {
         match *kind {

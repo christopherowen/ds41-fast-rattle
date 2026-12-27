@@ -1,11 +1,19 @@
 -- What holds of rank 0's notes on the other ranks from one event to the next. A copy that waits for the next pass finds its two
--- pages with memory, and they have had it ever since it was owed.
+-- pages with memory, and they have had it ever since it was owed. How many pages there are never changes.
 
+from Rattle.drive.specs.Sizes use all_pages
+from Rattle.drive.types use books-Settings as Settings
 from Rattle.lead.specs use Knows
 from Rattle.lead.types use Others
 from Rattle.pool.specs.Slots use Backed
+from Rattle.pool.types use Backing
 from Rattle.serve.specs use backing_of
 from Rattle.serve.types use Engine
+from std.Path use ◌≡◌
 
-abbrev pub Follows : Others → Engine → Type 0
-Follows others engine = Knows others engine × Backed others.copies (backing_of engine)
+-- There are as many pages as the settings ask for, and so many in a slab.
+abbrev pub Of_size : Settings → Backing → Type 0
+Of_size settings backing = (backing.slab ≡ settings.slab) × (backing.pages ≡ all_pages settings)
+
+abbrev pub Follows : Settings → Others → Engine → Type 0
+Follows settings others engine = Knows others engine × Backed others.copies (backing_of engine) × Of_size settings (backing_of engine)

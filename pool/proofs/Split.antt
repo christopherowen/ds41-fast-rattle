@@ -182,7 +182,7 @@ whole-slab {size} {slab} {n} list some is =
 -- ## What has memory
 
 abbrev pub with-parts : Backing → (mapped : List Bool) → (away : List ℕ) → Backing
-with-parts backing mapped away = record { slab = backing.slab; mapped = mapped; away = away }
+with-parts backing mapped away = record { pages = backing.pages; slab = backing.slab; mapped = mapped; away = away }
 
 mod _ {backing : Backing} {free holders : List ℕ} {tables : List (List ℕ)}
     (accounts : Accounts (backing.away ++ free) holders tables) (apart : Apart backing (length holders)) where
@@ -195,7 +195,12 @@ mod _ {backing : Backing} {free holders : List ℕ} {tables : List (List ℕ)}
       ≡ cond (ltb page (length holders) && (has_memory page backing && eqb (uses page tables) 0)) 1 0
   free-are page = grind (parts page, apart page)
 
-  -- What a table has is memory.
+  -- What a table has is one of the pages, and it is memory.
+  pub used-inside : (page : ℕ) → 0 < uses page tables → page < length holders
+  used-inside page some =
+      let held : 0 < get_or holders page 0 = omega only (accounts.held page, some) in
+      grind (held, get_or-eq_default)
+
   pub used-has : (page : ℕ) → 0 < uses page tables → has_memory page backing ≡ true
   used-has page some =
       let held : 0 < get_or holders page 0 = omega only (accounts.held page, some) in
@@ -298,7 +303,7 @@ mod _ {backing : Backing} {free holders : List ℕ} {tables : List (List ℕ)}
 -- ## New pools
 
 -- One slab that has them all, and memory.
-pub all-there : {pages most : ℕ} → pages ≤ most → Apart (record { slab = most; mapped = [ true ]; away = [] }) pages
+pub all-there : {pages most : ℕ} → pages ≤ most → Apart (record { pages = pages; slab = most; mapped = [ true ]; away = [] }) pages
 all-there {pages} {most} few page = on (ltb page pages) refl
   where
     below : ltb page pages ≡ true → page < pages
@@ -320,6 +325,6 @@ one-more-away (suc slabs) = ap (false ∷◌) (one-more-away slabs)
 
 -- If each page is free once, and none has memory, all are away.
 pub none-there : {free holders : List ℕ} {tables size slabs : ℕ} → Accounts free holders (empties tables)
-    → Apart (record { slab = size; mapped = all_away slabs; away = free }) (length holders)
+    → Apart (record { pages = length holders; slab = size; mapped = all_away slabs; away = free }) (length holders)
 none-there {free} {holders} {tables} {size} {slabs} accounts page =
     grind only (accounts.unused page, unused_by_empty page tables, never-mapped slabs (page / size))
