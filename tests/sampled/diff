@@ -7,7 +7,7 @@ exe=$(realpath "$2")
 test -x "$exe"
 work=$(mktemp -d /tmp/sampled.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-python3 -B "$d/../pieces.py" "$ds" "$work" output state check donor
+python3 -B "$d/../pieces.py" "$ds" "$work" output state check fault donor
 cd "$work"
 g++ -std=c++20 -Wall -Wextra -Werror -O1 -fno-fast-math -I"$ds/include" -I. "$d/cases.cpp" -o cases
 # The upstream hook reads the environment only on its first invocation.
