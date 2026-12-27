@@ -9,7 +9,7 @@ use super::{Memory, Start};
 use pool::{fork_pages, Backing};
 
 impl Memory {
-    /// Which slabs have memory. Every page of every slot has some.
+    /// Which slabs have memory. Every page of every slot has some, and every free page.
     #[total]
     pub fn backing(&self) -> &Backing
         ensures is { result.now ≡ self.now.slots.pool.backing }
@@ -17,6 +17,7 @@ impl Memory {
             (page table : _) → 0 < count page (get_or self.now.slots.pool.tables table [])
             → Is_there page self.now.slots.pool.backing
         }
+        ensures ready { (page : _) → 0 < count page self.now.slots.pool.free → Is_there page self.now.slots.pool.backing }
     {
         self.slots.backing()
     }

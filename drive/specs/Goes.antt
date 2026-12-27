@@ -1,13 +1,21 @@
--- Where a row of a pass begins. Start at `Goes_there`.
+-- Where a row of a pass begins, and those of branches. Start at `Goes_there` and `Splits_there`.
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs.Branches use said_of
+from Rattle.lead.specs use nobody
 from Rattle.serve.specs use job_of
-from Rattle.serve.types use Engine, Job, Part
-from Rattle.stage.specs use known_of, lesser
+from Rattle.serve.specs.Forks use Forked
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.shown.specs use no_places
+from Rattle.shown.types use Place
+from Rattle.stage.specs use is_half, known_of, lesser
+from Rattle.stage.specs.Lemmas.Branched use branch_known
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use Some
-from native.List use length
+from native.List use get_elem?, get_or, length
 from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use some
 from std.Path use ◌≡◌
 
 -- No request can have more tokens than the mover has places for.
@@ -30,3 +38,29 @@ pub record Goes_there (engine : Engine) (stage : Stage) (row : Part) : Type 0 wh
   pub is_job : job_of row.slot engine ≡ Some one
   pub room : row.from + length row.tokens + length row.drafts ≤ one.end
   pub short : one.end ≤ 1048576
+
+-- The slot of a branch is as far as the slot that it comes from after the drafts before it, and has no picture to come.
+pub record Split_there (stage : Stage) (places : List Place) (part : Part) (fork : Fork) : Type 0 where
+  pub there : fork.part.slot < length stage.slots
+  pub whole : is_half stage.half fork.part.slot ≡ false
+  pub known : known_of stage fork.part.slot
+      ≡ branch_known (part.from + (fork.depth + 1)) (lesser 16 (known_of stage part.slot).last + (fork.depth + 1))
+  pub nothing_shown : no_places fork.part.slot places ≡ true
+
+-- The pass has one row that writes and the branches beside it, which the mover has heard of.
+pub record Splits_there (engine : Engine) (stage : Stage) (places : List Place) (kind : ℕ) (rows : List Part) (which : List ℕ)
+    (forks : List Fork) : Type 0 where
+  pub writes : kind ≡ 2
+  pub first : which ≡ [ 0 ]
+  pub part : Part
+  pub fit : Forked engine [ part ] forks
+  pub slot : (get_or rows 0 nobody).slot ≡ part.slot
+  pub from_ : (get_or rows 0 nobody).from ≡ part.from
+  pub drafts : length (get_or rows 0 nobody).drafts ≡ length part.drafts
+  pub forked : stage.forked ≡ some (record { slot = part.slot; base = part.from; branches = said_of forks; ran = false; })
+  pub clear : stage.masked ≡ []
+  pub enough : 192 ≤ stage.most
+  -- The slot has nothing left to do.
+  pub whole : (known_of stage part.slot).whole ≤ (known_of stage part.slot).length
+  pub all_layers : is_half stage.half part.slot ≡ false
+  pub each : (at : ℕ) (fork : Fork) → get_elem? forks at ≡ Some fork → Split_there stage places part fork

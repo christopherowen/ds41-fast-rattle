@@ -4,14 +4,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod Slabs {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.pool.crate.needs {𝓁} as goal
-from Rattle.pool.crate.proofs.Counts use in_uses
+from Rattle.pool.crate.proofs.Counts use count-append, in_uses
 from Rattle.pool.crate.proofs.Four use kept-empty, length-zeros
 from Rattle.pool.crate.proofs.FourSlots {𝓁} use all-empty
 from Rattle.pool.crate.proofs.Moves {𝓁} use read
 from Rattle.pool.crate.proofs.Split use
     away-few, length-parts, less-accounts, less-apart, less-size, more-accounts, more-apart, more-size, none-there,
     one-more-away, used-has, used-inside
-from Rattle.pool.specs use Accounts, Apart, UsedSlab, all_away, empties, in_slab, other_slabs, pages_in, slab_of, uses
+from Rattle.pool.specs use Accounts, Apart, UsedSlab, all_away, count, empties, has_memory, in_slab, other_slabs, pages_in, slab_of, uses
 from Rattle.pool.specs.Slots use Kept
 from native.List use get_or, get_or-eq_default, length, length-append, set
 from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add
@@ -119,6 +119,19 @@ slabs-impl-Pool-backing-returns-clause-there it page table there =
     (used-has {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables} accounts apart page some,
       omega only (it.ranges.self-invariant.paged,
         used-inside {backing = pool.backing} {free = pool.free} {holders = pool.holders} {tables = pool.tables} accounts apart page some))
+
+-- A page without memory isn't free, but away, and no page is both.
+pub slabs-impl-Pool-backing-returns-clause-ready : goal.slabs-impl-Pool-backing-returns-clause-ready-goal
+slabs-impl-Pool-backing-returns-clause-ready it page there =
+    let pool = it.args.self.now in
+    let accounts = it.ranges.self-invariant.accounts in
+    let all = accounts.unused page in
+    let sum : count page (pool.backing.away ++ pool.free) ≡ count page pool.backing.away + count page pool.free =
+      count-append page pool.backing.away pool.free in
+    let inside : page < length pool.holders = grind only (all, sum, there) in
+    let not_away : count page pool.backing.away ≡ 0 = grind only (all, sum, there) in
+    let has : has_memory page pool.backing ≡ true = grind only (it.ranges.self-invariant.apart page, not_away, inside) in
+    (has, omega only (inside, it.ranges.self-invariant.paged))
 
 pub slabs-impl-Pool-pages-overflow_sub-result : goal.slabs-impl-Pool-pages-overflow_sub-result-goal
 slabs-impl-Pool-pages-overflow_sub-result it =

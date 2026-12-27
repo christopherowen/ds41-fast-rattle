@@ -36,6 +36,7 @@ impl Slots {
         ensures there {
             (page table : _) → 0 < count page (get_or self.now.pool.tables table []) → Is_there page self.now.pool.backing
         }
+        ensures ready { (page : _) → 0 < count page self.now.pool.free → Is_there page self.now.pool.backing }
     {
         self.pool.backing()
     }

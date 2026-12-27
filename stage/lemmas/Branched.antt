@@ -1,0 +1,147 @@
+-- What a `Fork` leaves behind: each branch in a slot of its own, as far as its slot is after the drafts before it, and all else as
+-- it was. Start at `fork-leaves`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use branch_slot, distinct, each_of, member
+from Rattle.orders.types use Branch, Order
+from Rattle.stage.specs use
+    begin_fork, fork, fresh, give, has_all, is_half, is_whole, known_of, lesser, may_begin, may_split, put, split, split_one, unless, used
+from Rattle.stage.specs.Lemmas.Within use allowed, allowed-then, split-none
+from Rattle.stage.types use Forked, Known, Stage
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length, length-set, set
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+set-here : {A : Type 0} (all : List A) (at : ℕ) (one other : A) → at < length all → get_or (set all at one) at other ≡ one
+set-here [] _ _ _ never = absurd (omega only never)
+set-here (_ ∷ _) zero _ _ _ = refl
+set-here (_ ∷ rest) (suc at) one other below = set-here rest at one other (omega only below)
+
+set-beside : {A : Type 0} (all : List A) (at place : ℕ) (one other : A) → place ≢ at → get_or (set all at one) place other ≡ get_or all place other
+set-beside [] _ _ _ _ _ = refl
+set-beside (_ ∷ _) zero zero _ _ differs = absurd (differs refl)
+set-beside (_ ∷ _) zero (suc _) _ _ _ = refl
+set-beside (_ ∷ _) (suc _) zero _ _ _ = refl
+set-beside (_ ∷ rest) (suc at) (suc place) one other differs = set-beside rest at place one other (λ same. differs (ap suc same))
+
+abbrev pub branch_known : (length last : ℕ) → Known
+branch_known length_ last = record fresh { length = length_; last = last; }
+
+-- A branch before its pass.
+pub record Leaves (slot base last : ℕ) (next : Stage) (one : Branch) : Type 0 where
+  pub inside : one.slot < length next.slots
+  pub apart : one.slot ≢ slot
+  pub whole : is_half next.half one.slot ≡ false
+  pub deep : one.depth ≤ 7
+  pub some : 0 < one.length
+  pub few : one.length ≤ 3
+  pub known : known_of next one.slot ≡ branch_known (base + (one.depth + 1)) (last + (one.depth + 1))
+
+pub record Splits (slot base last : ℕ) (all : List Branch) (stage next : Stage) : Type 0 where
+  pub same : next ≡ record stage { slots = next.slots }
+  pub size : length next.slots ≡ length stage.slots
+  pub others : (other : ℕ) → member other (each_of branch_slot all) ≡ false → known_of next other ≡ known_of stage other
+  pub each : (at : ℕ) (one : Branch) → get_elem? all at ≡ Some one → Leaves slot base last next one
+
+split-leaves : (slot base last most : ℕ) (all : List Branch) (stage next : Stage) → split slot base last most all (some stage) ≡ some next
+    → most ≤ 3 → distinct (each_of branch_slot all) ≡ true → Splits slot base last all stage next
+split-leaves _ _ _ _ [] stage next is _ _ =
+    let same : stage ≡ next = grind only is in
+    record {
+      same = subst (λ (next : Stage). next ≡ record stage { slots = next.slots }) same refl; size = ap (λ (stage : Stage). length stage.slots) (sym same);
+      others = λ other _. ap (λ stage. known_of stage other) (sym same); each = λ _ _ never. absurd (grind only never);
+    }
+split-leaves slot base last most (one ∷ rest) stage next is few apart =
+    on (λ middle later. split-leaves slot base last 1 rest middle next later omega (grind only apart)) (split_one slot base last most one stage) refl is
+  where
+    on : ((middle : Stage) → split slot base last 1 rest (some middle) ≡ some next → Splits slot base last rest middle next)
+        → (then_ : Option Stage) → split_one slot base last most one stage ≡ then_ → split slot base last 1 rest then_ ≡ some next
+        → Splits slot base last (one ∷ rest) stage next
+    on _ none _ never = absurd (split-none slot base last 1 rest never)
+    on again (some middle) first later =
+        let known = branch_known (base + (one.depth + 1)) (last + (one.depth + 1)) in
+        let (may, made) = allowed (may_split slot most one stage) first in
+        let alone : member one.slot (each_of branch_slot rest) ≡ false = grind only apart in
+        let not_half : is_half stage.half one.slot ≡ false = grind only may in
+        let done : middle ≡ record stage { slots = set stage.slots one.slot known } =
+          sym made ∙ ap (λ test. record stage { slots = set stage.slots one.slot known; half = cond test none stage.half }) not_half in
+        let went = again middle later in
+        let long : length middle.slots ≡ length stage.slots = ap (λ (stage : Stage). length stage.slots) done ∙ length-set stage.slots one.slot known in
+        let whole : middle.half ≡ stage.half = ap (λ (stage : Stage). stage.half) done in
+        let half : next.half ≡ stage.half = ap (λ (stage : Stage). stage.half) went.same ∙ whole in
+        record {
+          same = went.same ∙ ap (λ (stage : Stage). record stage { slots = next.slots }) done;
+          size = went.size ∙ long;
+          others = λ other not_in.
+            let differs : other ≢ one.slot = λ same. grind only (not_in, same) in
+            went.others other (grind only not_in) ∙ ap (λ stage. known_of stage other) done ∙ set-beside stage.slots one.slot other known fresh differs;
+          each = each_of_them known may alone half went (sym (went.size ∙ long))
+            (ap (λ stage. known_of stage one.slot) done ∙ set-here stage.slots one.slot known fresh (grind only may));
+        }
+      where
+        tells : may_split slot most one stage ≡ true
+            → (one.slot < length stage.slots) × (one.slot ≢ slot) × (is_half stage.half one.slot ≡ false) × (one.depth ≤ 7)
+              × (0 < one.length) × (one.length ≤ most)
+        tells may = (grind only may, λ same. grind only (may, same), grind only may, grind only may, grind only may, grind only may)
+
+        each_of_them : (known : Known) → may_split slot most one stage ≡ true → member one.slot (each_of branch_slot rest) ≡ false
+            → next.half ≡ stage.half → Splits slot base last rest middle next → length stage.slots ≡ length next.slots → known_of middle one.slot ≡ branch_known (base + (one.depth + 1)) (last + (one.depth + 1))
+            → (at : ℕ) (found : Branch) → get_elem? (one ∷ rest) at ≡ Some found → Leaves slot base last next found
+        each_of_them known may alone half went long mine zero found is =
+            subst (Leaves slot base last next) (grind only is) (record {
+              inside = subst (one.slot <◌) long (tells may).0;
+              apart = (tells may).1;
+              whole = ap (λ half. is_half half one.slot) half ∙ (tells may).2;
+              deep = (tells may).3; some = (tells may).4; few = omega only (few, (tells may).5);
+              known = went.others one.slot alone ∙ mine;
+            })
+        each_of_them _ _ _ _ went _ _ (suc at) found is = went.each at found is
+
+-- ## The whole order
+
+pub record Forks (slot base : ℕ) (branches : List Branch) (stage next : Stage) : Type 0 where
+  pub free : stage.forked ≡ none
+  pub may : may_begin slot base (length branches) stage ≡ true
+  pub same : next ≡ record stage {
+    slots = next.slots; forked = some (record { slot = slot; base = base; branches = branches; ran = false; }); }
+  pub size : length next.slots ≡ length stage.slots
+  pub others : (other : ℕ) → member other (each_of branch_slot branches) ≡ false → known_of next other ≡ known_of stage other
+  pub each : (at : ℕ) (one : Branch) → get_elem? branches at ≡ Some one
+      → Leaves slot base (lesser 16 (known_of stage slot).last) next one
+
+pub fork-leaves : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → fork slot base branches stage ≡ some next
+    → distinct (each_of branch_slot branches) ≡ true → Forks slot base branches stage next
+fork-leaves slot base branches stage next is apart = first stage.forked refl is
+  where
+    last : ℕ
+    last = lesser 16 (known_of stage slot).last
+
+    forked : Forked
+    forked = record { slot = slot; base = base; branches = branches; ran = false; }
+
+    then_ : stage.forked ≡ none → may_begin slot base (length branches) stage ≡ true → (after : Option Stage)
+        → split slot base last 3 branches (some stage) ≡ after → begin_fork forked after ≡ some next → Forks slot base branches stage next
+    then_ _ _ none _ never = absurd (grind only never)
+    then_ free may (some middle) begun now =
+        let went = split-leaves slot base last 3 branches stage middle begun omega apart in
+        let is : record middle { forked = some forked } ≡ next = grind only now in
+        subst (Forks slot base branches stage) is (record {
+          free = free; may = may; same = ap (λ (stage : Stage). record stage { forked = some forked }) went.same; size = went.size;
+          others = went.others;
+          each = λ at one found. let its = went.each at one found in
+            record {
+              inside = its.inside; apart = its.apart; whole = its.whole; deep = its.deep; some = its.some; few = its.few; known = its.known;
+            };
+        })
+
+    first : (before : Option Forked) → stage.forked ≡ before → unless before (cond (may_begin slot base (length branches) stage)
+        (begin_fork forked (split slot base last 3 branches (some stage))) none) ≡ some next → Forks slot base branches stage next
+    first (some _) _ never = absurd (grind only never)
+    first none free now =
+        let (may, begun) = allowed-then (may_begin slot base (length branches) stage) now in
+        then_ free may (split slot base last 3 branches (some stage)) refl begun
