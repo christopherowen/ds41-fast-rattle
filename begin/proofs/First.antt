@@ -6,9 +6,7 @@ from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤�
 from Rattle.admit.specs.Memory use Granted, is_parked, start_at
 from Rattle.admit.types use memory-Admitted as Admitted, memory-Start as Start
 from Rattle.begin.crate.proofs.Begin use
-    Lent, Only_here, admitted-checks, admitted-opens, admitted-other, admitted-salt, beside-no-more, cold-fits,
-    ends-inside,
-    first-here, goes-on-fits, lent, long-take, replay-fits, start-is, start_for
+    Lent, Only_here, admitted-checks, admitted-opens, admitted-other, admitted-salt, admitted-upper, beside-no-more, cold-fits, ends-inside, first-here, goes-on-fits, lent, long-take, replay-fits, start-is, start_for
 from Rattle.begin.specs.Lemmas.Lists use both, conj, long-drop, long-set, not-none, same-long, same-some, set-beside,
     set-here, which
 from Rattle.begin.specs.Lemmas.Orders use after-both, at-same, obeys-both, still-shut
@@ -206,7 +204,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
         (its.gets.2 3 omega) salts knows has check.tokens closed
         (subst (Numbered 0) (sym (none-left share_way refl)) refl) omega
         (λ it there. absurd (not-none (sym there ∙ none-left share_way refl)))
-        at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs)))
+        at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs))
+        (at-same got.slot true (at got.slot true share_from.upper)))
     share false =
         let own = check_of (share_restored.places got.slot) (share_restored.salts got.slot) in
         let made : Check = record { tokens = check.it.tokens; salt = salt } in
@@ -226,7 +225,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
             (λ it there.
               let same : made ≡ it = same-some (sym is_made ∙ there) in
               (ap (λ it. it.tokens) (sym same) ∙ check.tokens, ap (λ it. it.salt) (sym same)))
-            at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs)) )
+            at_checkpoint.2 (ends-inside at_checkpoint.5) (at-same got.slot 0 (at got.slot 0 share_from.needs))
+        (at-same got.slot true (at got.slot true share_from.upper)) )
 
   mod _ (donor tokens first : ℕ) (as_full : Bool)
       (is : way_at ways got.choice ≡ Some (Way.Adopt donor tokens first as_full))
@@ -290,7 +290,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
               (ap (λ it. it.tokens) (sym same) ∙ check'.tokens
                   ∙ ap (λ n. take n (text_of got.slot engine)) (sym at_checkpoint'.4),
                 ap (λ it. it.salt) (sym same) ∙ check'.same_salt))
-            at_checkpoint'.2 (ends-inside at_checkpoint'.5) (at-same got.slot 0 adopt_from.needs) )
+            at_checkpoint'.2 (ends-inside at_checkpoint'.5) (at-same got.slot 0 adopt_from.needs)
+            (at-same got.slot true adopt_from.upper) )
 
   first-fits : (way : Option Way) → way_at ways got.choice ≡ way
       → ((one : Way) → way ≡ Some one → Sound old before job.prompt text salt limits one) → First_fits way
@@ -327,7 +328,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
               [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places got.slot) told)
               (after [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places
             ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in bound
-          (at-same got.slot 0 (at got.slot 0 start.needs)) exact )
+          (at-same got.slot 0 (at got.slot 0 start.needs)) (at-same got.slot true (at got.slot true start.upper)) exact )
   first-fits (Some (Way.Share donor tokens first as_full)) is sound =
       share donor tokens first as_full is (sound (Way.Share donor tokens first as_full) refl)
         (ltb tokens job.prompt || ltb tokens 512)
@@ -422,7 +423,8 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
                 {after = engine}
               {world = world} was stays)
             (admitted-other {slot = got.slot} {salt = salt} {other = slot} start world differs)
-            (λ is. opens ∙ was.closed (kept-before stays is)) (ended slot) in
+            (λ is. opens ∙ was.closed (kept-before stays is)) (ended slot)
+            (λ _ _. ap (λ upper. upper slot) (admitted-upper {slot = got.slot} {salt = salt} start world)) in
         let left : Fits_slot old.rules slot (get_or begins.swept slot nobody) engine (swept_world way) =
           one-swept {rules = old.rules} {slots = old.slots} {now = begins.swept} {engine = engine} {new = one}
             {world = middle way} (numbers way) begins.sweeps slot below (not_new slot differs) now in
@@ -430,7 +432,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
             {after = engine}
           {world = swept_world way} {world' = last} left (still {slot = slot} {engine = engine})
               (here.same slot differs)
-          (λ is. here.opens slot differs ∙ left.closed is) left.ended
+          (λ is. here.opens slot differs ∙ left.closed is) left.ended (λ _ _. here.upper slot differs)
 
     size : length begins.swept ≡ engine.memory.count
     size = begins.sweeps.0 ∙ fits.size.0 ∙ sym count

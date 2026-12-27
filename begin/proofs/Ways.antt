@@ -515,6 +515,10 @@ whole-right {pasts} {engine} {world} {prompt} fits clean some many one offer par
                       not-none (sym is_job ∙ ap (λ slot. job_of slot engine) same ∙ was.ended kept_is) in
                     omega only (at-other one.slot slot 0 world.needs differs, its.needs job is_job);
                   within = its.within;
+                  upper = λ job is_job.
+                    let differs : slot ≢ one.slot = λ same.
+                      not-none (sym is_job ∙ ap (λ slot. job_of slot engine) same ∙ was.ended kept_is) in
+                    at-other one.slot slot true world.upper differs ∙ its.upper job is_job;
                 };
               closed = own.closed; ended = own.ended;
             };

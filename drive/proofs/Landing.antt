@@ -13,8 +13,8 @@ from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
 from Rattle.begin.specs.Lemmas.Tried use joins-half, lost-joins, lost-turn, won-joins, won-turn
 from Rattle.begin.specs.Lemmas.Turns use
     in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
-from Rattle.begin.specs.Mover use Passes, World, after as world_after
-from Rattle.begin.specs.Runs use All_stay, Just_ran, Settles, Shortens, Stays, texts_of
+from Rattle.begin.specs.Mover use Passes, Place, World, after as world_after
+from Rattle.begin.specs.Runs use All_stay, Follows, Just_ran, Settles, Shortens, Stays, texts_of
 from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
@@ -25,17 +25,20 @@ from Rattle.drive.crate.proofs.Halfway use at-rest, then-lands
 from Rattle.drive.crate.proofs.Halted use bare-beside, out-of
 from Rattle.drive.crate.proofs.Halves use one-stage
 from Rattle.drive.crate.proofs.Lined use lines-same
+from Rattle.drive.crate.proofs.Midway use reads-again
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
 from Rattle.drive.crate.proofs.Split use turn-ends
 from Rattle.drive.crate.proofs.Taking use none-held
 from Rattle.drive.crate.proofs.Waits use waits-same
 from Rattle.drive.specs.Branches use join_of, winner_of
+from Rattle.drive.specs.Few use prompt_at, writes
 from Rattle.drive.specs.Fitting use Lands, Still_begun
 from Rattle.drive.specs.Halves use Lands_half, Then_half, half_beside, half_in
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Sent use Reads_place
 from Rattle.drive.specs.Sizes use Waits_out, sized-still
 from Rattle.drive.specs.Split use Ends_so, Small, Within, cut_by, joins
 from Rattle.drive.specs.Steps use All_ran, Begins_turn, Goes_so, Ran_to, Tried_out, engine_in, parts_in
@@ -189,10 +192,10 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
       let passed : Passed true parts lands.ran.seen lands.answers engine lands.middle =
         subst (λ parts. Passed true parts lands.ran.seen lands.answers engine lands.middle) same lands.ran.passed in
       let planned = ran.begins.planned in
-      let (sent, well) = turn-sent {𝓁} planned lands.small ran.flies.1 ran.runs ran.flown in
+      let (sent, well) = turn-sent {𝓁} planned lands.small ran.flies.1 ran.first.places (reads-again {𝓁} ran.begins) ran.runs ran.flown in
       let stays = stay-stopped {parts = parts} lands.stops (passed-stay planned passed) in
       let settles = lands.all_lost (lands.plain nothing_tried) engine planned (within stays) still-small in
-      let now = runs-agree {texts = texts_of engine} ran.runs {last = stage} ran.taken well ran.agrees in
+      let now = runs-agree {texts = texts_of engine} ran.runs {last = stage} ran.taken sent.apart well ran.agrees in
       let left : Left {𝓁} planned lands.small stage =
         turn-left {𝓁} planned lands.small ran.runs ran.flies.1 ran.flown ran.taken now.forked in
       record {
@@ -271,6 +274,19 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
       row_is = row-same {𝓁} ran.begins.planned lands.small ran.flies.1.writers 0 part
           (ap (λ parts. get_elem? parts 0) alone) its_slot ran.goes.from_ ran.written
 
+      -- It writes, so none of its rows run again.
+      writes_it : Follows 2 (ran.first.places (get_or flight.parts 0 nobody).slot) (rows_of engine (get_or flight.parts 0 nobody))
+      writes_it = subst (λ slot. Follows 2 (ran.first.places slot) (rows_of engine (get_or flight.parts 0 nobody))) (sym its_slot)
+          (on (ran.first.places part.slot) (reads-again {𝓁} ran.begins 0 part (ap (λ parts. get_elem? parts 0) alone)))
+        where
+          late : prompt_at engine part.slot ≤ part.from
+          late =
+            let writes_too : writes engine part ≡ true = subst (λ (part : Part). writes engine part ≡ true) row_is ran.written in
+            grind only writes_too
+          on : (place : Place) → Reads_place engine place part → Follows 2 place (rows_of engine (get_or flight.parts 0 nobody))
+          on (Place.Has _) _ = _
+          on (Place.Again _ _ _) (_, _, more) = absurd (omega only (more, late))
+
       -- After the `Join` it has just run that.
       lost_so : (joined : Stage) × (give (Order.Join (get_or flight.parts 0 nobody).slot None 0) stage ≡ some joined)
           × (joined.forked ≡ none) × (length joined.slots ≡ length ran.start.slots)
@@ -314,7 +330,7 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
             then = λ next taken.
               let (joined, join, cut) = first-step give (Order.Join part.slot None 0) (cut_by lands.cuts) stage next taken in
               let (world', passes, agrees) = lost-turn {alone = lands.alone} ran.agrees planned ran.tries ran.idle its_slot
-                  ran.goes.from_ ran.one 0 went_on {cuts = lands.cuts} ran.goes (stays 0 part refl)
+                  ran.goes.from_ ran.one 0 went_on {cuts = lands.cuts} ran.goes writes_it (stays 0 part refl)
                   (subst (λ slot. give (Order.Join slot None 0) stage ≡ some joined) (sym its_slot) join) settles
                   (cuts-then lands.cuts cut) in
               let (last, told, matches) = landed ran.begins
@@ -334,7 +350,7 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
               let (joined, join, done) = first-step give (Order.Join part.slot (Some won.slot) won.kept) [] stage next taken in
               let (world', passes, agrees) = won-turn {alone = lands.alone} ran.agrees its_plan ran.tries ran.idle its_slot
                   ran.goes.from_ won.slot won.kept passed wins
-                  (subst (λ slot. give (Order.Join slot (Some won.slot) won.kept) stage ≡ some joined) (sym its_slot) join) in
+                  (subst (λ slot. give (Order.Join slot (Some won.slot) won.kept) stage ≡ some joined) (sym its_slot) join) writes_it in
               let (last, told, matches) = landed ran.begins
                   (subst (λ parts. Passes parts lands.alone engine lands.stopped ran.first world') (sym as_ran.0)
                     (passes-stopped lands.stops passes)) in

@@ -2,7 +2,7 @@
 -- order only gets out if `stage` takes it, which counts them, and is compared with the mover itself. Start at `Agrees`
 -- and `Stage_takes`.
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs.Mover use Check, Place, World
 from Rattle.orders.types use Order
 from Rattle.stage.specs use each, give, has_all, has_point, is_half, known_of, lesser, point_of
@@ -19,6 +19,14 @@ from std.Path use ◌≡◌
 abbrev pub Same_place : Place → Known → Type 0
 Same_place (Place.Has tokens) known = known.length ≡ length tokens
 Same_place (Place.Again from_ _ told) known = (known.length ≡ from_) × (known.last ≡ lesser 16 (length told))
+
+-- The mover knows enough of the last tokens: it wants three of them before a chunk that begins, or all if there are fewer. That
+-- also holds after each cut of drafts. And the entries that were there before others ran again are all behind it.
+abbrev pub Recent : Place → Known → Type 0
+Recent (Place.Has _) known =
+    known.window ≡ true → (count : ℕ) → (count ≡ known.length) ⊎ ((known.unsure ≡ true) × (known.from ≤ count))
+    → count ≤ known.length → (known.kept ≤ count) × (lesser 3 count + (known.length - count) ≤ known.last)
+Recent (Place.Again _ kept _) known = known.kept ≡ kept
 
 abbrev pub Has_some : Known → Type 0
 Has_some known = 0 < known.kept → 0 < known.length
@@ -37,6 +45,8 @@ pub record Same_slot (slot : ℕ) (world : World) (stage : Stage) : Type 0 where
   pub stopped : is_half stage.half slot ≡ true
       → ((known_of stage slot).unsure ≡ false) × ((known_of stage slot).rows ≡ 0)
   pub needs : (known_of stage slot).whole ≤ world.needs slot
+  pub upper : world.upper slot ≡ true → (known_of stage slot).window ≡ true
+  pub recent : Recent (world.places slot) (known_of stage slot)
   -- Entries of another text are only kept behind some of the slot's own tokens.
   pub kept : Has_some (known_of stage slot)
 
@@ -45,7 +55,8 @@ abbrev pub Same_point : Option Check → Maybe Point → Type 0
 Same_point None none = ⊤
 Same_point None (some _) = ⊥
 Same_point (Some _) none = ⊥
-Same_point (Some check) (some point) = (point.length ≡ length check.tokens) × (point.end ≡ true)
+Same_point (Some check) (some point) =
+    (point.length ≡ length check.tokens) × (point.end ≡ true) × (lesser 3 point.length ≤ point.last)
 
 -- Each number is there once.
 abbrev pub Distinct : List Point → Type 0
@@ -64,7 +75,7 @@ pub record Agrees (world : World) (stage : Stage) : Type 0 where
 -- What the mover has before its first order: no slot has a state, and there is no checkpoint.
 abbrev pub Untouched : World → Type 0
 Untouched world =
-    ((slot : ℕ) → (world.places slot ≡ Place.Has []) × (world.opens slot ≡ false) × (world.ready slot ≡ false))
+    ((slot : ℕ) → (world.places slot ≡ Place.Has []) × (world.opens slot ≡ false) × (world.ready slot ≡ false) × (world.upper slot ≡ true))
     × ((number : ℕ) → world.checks number ≡ None)
 
 -- `stage` takes all these orders, one after another. After them it agrees with this world.

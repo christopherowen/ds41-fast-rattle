@@ -86,6 +86,8 @@ pub record Of_slot (rules : Rules) (slot : ℕ) (past : Past) (engine : Engine) 
         × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ job.prompt)))
   -- Only its own prompt has left rows out.
   pub needs : (job : Job) → job_of slot engine ≡ Some job → world.needs slot ≤ job.prompt
+  -- While a request runs, no cut of its slot loses more than drafts.
+  pub upper : (job : Job) → job_of slot engine ≡ Some job → world.upper slot ≡ true
   -- If its next chunk runs rows again, it still has no more than others.
   pub within : 0 < past.again → past.until ≤ past.again + rules.chunk
 
@@ -511,6 +513,7 @@ pub record Closed (after : Engine) (world world' : World) : Type 0 where
   pub same : (slot : ℕ) → (world'.places slot ≡ world.places slot) × (world'.checks slot ≡ world.checks slot)
       × (world'.salts slot ≡ world.salts slot) × (world'.runs slot ≡ world.runs slot)
   pub needs : (slot : ℕ) → world'.needs slot ≡ world.needs slot
+  pub upper : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → world'.upper slot ≡ world.upper slot
 
 -- The whole prompt is there: nothing has to run.
 abbrev pub whole_for : List Origin → (prompt : ℕ) → Option Offer → Option Whole

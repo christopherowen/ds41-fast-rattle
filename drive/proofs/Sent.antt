@@ -5,17 +5,19 @@ mod Sent {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use All_widened, Widens, Writers_same
+from Rattle.begin.specs.Mover use Place
 from Rattle.begin.specs.Runs use
-    All_sent, Asks_well, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
+    All_sent, Asks_well, Follows, Run_of, Runs_well, all_asked, all_parts, ends_prompt, prompt_in, texts_of
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Cuts use word
 from Rattle.drive.specs.Few use Few, prompt_at, writes
-from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped, ends
+from Rattle.drive.specs.Sent use Flies, Reads_again, Reads_place, Runs_of, Sends, Sends_next, Shaped, ends
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use request-Line as Line
 from Rattle.forwards.specs use all_fine, nothing
 from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Lemmas.Writers use last-writes
 from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last, distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use all_rows, nobody, picked, rows_of
@@ -244,6 +246,28 @@ places-take (suc count) (one ∷ rest) at there = elim (has-either at one.parts 
     | inr back ↦ has-back at one.parts (all_places rest) (places-take count rest at back)
   ]
 
+-- If a list has each only once, so has one that ends with fewer of them.
+fewer-apart : (one less more : List ℕ) → ((at : ℕ) → has at less ≡ true → has at more ≡ true) → distinct less ≡ true
+    → distinct (one ++ more) ≡ true → distinct (one ++ less) ≡ true
+fewer-apart [] _ _ _ once_less _ = once_less
+fewer-apart (first ∷ one) less more among once_less all =
+    let later = fewer-apart one less more among once_less (grind only all) in
+    elim (either (has first (one ++ less))) [
+      | inl there ↦ elim (has-either first one less there) [
+          | inl front ↦ absurd (grind only (all, has-front first one more front))
+          | inr back ↦ absurd (grind only (all, has-back first one more (among first back)))
+        ]
+      | inr isnt ↦ grind only (isnt, later)
+    ]
+
+distinct-take : (count : ℕ) (forwards : List Forward) → distinct (all_places forwards) ≡ true
+    → distinct (all_places (take count forwards)) ≡ true
+distinct-take zero _ _ = refl
+distinct-take (suc _) [] _ = refl
+distinct-take (suc count) (one ∷ rest) all =
+    fewer-apart one.parts (all_places (take count rest)) (all_places rest) (places-take count rest)
+      (distinct-take count rest (apart-back one.parts (all_places rest) all)) all
+
 mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
     (small : Small engine parts) (flies : Flies engine parts flight shapes) where
   abbrev the_rows : List Part
@@ -293,14 +317,37 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
               (is-row place {forward = forward} at found there)
               (λ same. grind only (isnt, there', same)))
 
+  -- A slot whose rows run again reads its prompt, and no pass of kind 2 has a part of it.
+  follows-so : (places : ℕ → Place) → Reads_again engine places parts → (forward : Forward)
+      → (forward.kind ≡ 2 → (at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true)
+      → (at : ℕ) → has at forward.parts ≡ true → at < length the_rows
+      → Follows forward.kind (places (get_or the_rows at nobody).slot) (rows_of engine (get_or the_rows at nobody))
+  follows-so places reads forward writing at there below =
+      let (part, found, widens) = for-part at below in
+      let row = get_or the_rows at nobody in
+      let shape = shape-at engine the_rows shapes at flies.shaped below in
+      subst (λ slot. Follows forward.kind (places slot) (rows_of engine row)) (sym widens.slot)
+        (on (places part.slot) row part (writing-not row shape.0) widens (reads at part found))
+    where
+      writing-not : (row : Part) → (get_or shapes at nothing).writes ≡ writes engine row → forward.kind ≡ 2
+          → prompt_at engine row.slot ≤ row.from
+      writing-not row shape kind = grind only (sym shape ∙ writing kind at there)
+
+      on : (place : Place) (row part : Part) → (forward.kind ≡ 2 → prompt_at engine row.slot ≤ row.from) → Widens (text_of part.slot engine) part row
+          → Reads_place engine place part → Follows forward.kind place (rows_of engine row)
+      on (Place.Has _) _ _ _ _ _ = _
+      on (Place.Again _ _ _) row part late widens (kept, told, more) =
+          (λ kind. omega only (late kind, ap (prompt_at engine) widens.slot, widens.from_, more), omega only (kept, widens.ends), told)
+
   -- A chunk that goes on doesn't have the last token of its prompt.
-  asks-well : (forward : Forward) (lines : List Line) (which : List ℕ) (asked : List Asked) → Goes_on shapes forward
+  asks-well : (places : ℕ → Place) → Reads_again engine places parts → (forward : Forward) (lines : List Line) (which : List ℕ) (asked : List Asked) → Goes_on shapes forward
+      → (forward.kind ≡ 2 → (at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true)
       → ((at : ℕ) → has at which ≡ true → has at forward.parts ≡ true)
       → ((at : ℕ) → has at which ≡ true → at < length the_rows) → Asks engine lines forward.kind the_rows which asked
-      → Asks_well forward.kind (texts_of engine) asked (all_rows engine (picked the_rows which))
-  asks-well forward lines [] asked _ _ _ none =
-      subst (λ asked. Asks_well forward.kind (texts_of engine) asked []) (sym none) _
-  asks-well forward lines (at ∷ rest) asked goes_on among inside (first, later, is, its, others) =
+      → Asks_well forward.kind (texts_of engine) places asked (all_rows engine (picked the_rows which))
+  asks-well places _ forward lines [] asked _ _ _ _ none =
+      subst (λ asked. Asks_well forward.kind (texts_of engine) places asked []) (sym none) _
+  asks-well places reads forward lines (at ∷ rest) asked goes_on writing among inside (first, later, is, its, others) =
       let there = itself at rest in
       let below = inside at there in
       let (part, found, widens) = for-part at below in
@@ -329,37 +376,54 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
           omega only ((small at part found).1, widens.ends) in
         let reaches : first.prompt ≤ row.from + length row.tokens = grind only ends_it in
         omega only (more, far, short, reaches, asks_for) in
-      subst (λ asked. Asks_well forward.kind (texts_of engine) asked (all_rows engine (picked the_rows (at ∷ rest)))) (sym is)
-        ((from_, ends_not),
-          asks-well forward lines rest later goes_on (λ at there. among at (grind only there))
+      subst (λ asked. Asks_well forward.kind (texts_of engine) places asked (all_rows engine (picked the_rows (at ∷ rest))))
+        (sym is)
+        ((from_, ends_not, follows-so places reads forward writing at (among at there) below),
+          asks-well places reads forward lines rest later goes_on writing (λ at there. among at (grind only there))
             (λ at there. inside at (grind only there)) others)
 
-  runs-well : (forwards : List Forward) (runs : List Run_of)
+  runs-well : (places : ℕ → Place) → Reads_again engine places parts → (forwards : List Forward) (runs : List Run_of)
       → ((at : ℕ) (forward : Forward) → get_elem? forwards at ≡ Some forward → Goes_on shapes forward)
+      → ((place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward → forward.kind ≡ 2
+        → (at : ℕ) → has at forward.parts ≡ true → (get_or shapes at nothing).writes ≡ true)
       → ((at : ℕ) → has at (all_places forwards) ≡ true → at < length the_rows) → Runs_of engine the_rows forwards runs
-      → Runs_well (texts_of engine) runs
-  runs-well [] [] _ _ _ = _
-  runs-well [] (_ ∷ _) _ _ never = absurd never
-  runs-well (_ ∷ _) [] _ _ never = absurd never
-  runs-well (forward ∷ rest) ((asked, work) ∷ more) go_on inside ((lines, copies, from_, asks, is), others) =
-      let own = asks-well forward lines forward.parts asked (go_on 0 forward refl) (λ _ there. there)
+      → Runs_well (texts_of engine) places runs
+  runs-well _ _ [] [] _ _ _ _ = _
+  runs-well _ _ [] (_ ∷ _) _ _ _ never = absurd never
+  runs-well _ _ (_ ∷ _) [] _ _ _ never = absurd never
+  runs-well places reads (forward ∷ rest) ((asked, work) ∷ more) go_on writing inside ((lines, copies, from_, asks, is), others) =
+      let own = asks-well places reads forward lines forward.parts asked (go_on 0 forward refl) (writing 0 forward refl) (λ _ there. there)
           (λ at there. inside at (has-front at forward.parts (all_places rest) there)) asks in
       (subst (λ (work : Work). 40 ≤ work.to) (sym is) omega,
-        subst (λ (work : Work). Asks_well work.kind (texts_of engine) asked work.parts) (sym is) own,
-        runs-well rest more (λ at one found. go_on (suc at) one found)
+        subst (λ (work : Work). Asks_well work.kind (texts_of engine) places asked work.parts) (sym is) own,
+        runs-well places reads rest more (λ at one found. go_on (suc at) one found) (λ at one found. writing (suc at) one found)
           (λ at there. inside at (has-back at forward.parts (all_places rest) there)) others)
 
   -- That holds for the first ones of a turn alone, too.
-  pub some-well : (count : ℕ) (runs : List Run_of) → Runs_of engine flight.parts (take count flight.forwards) runs
-      → Runs_well (texts_of engine) runs
-  some-well count runs sent =
-      runs-well (take count flight.forwards) runs (λ at one found. flies.go_on at one (from-take count flight.forwards at found))
+  pub some-well : (places : ℕ → Place) → Reads_again engine places parts → (count : ℕ) (runs : List Run_of)
+      → Runs_of engine flight.parts (take count flight.forwards) runs → Runs_well (texts_of engine) places runs
+  some-well places reads count runs sent =
+      runs-well places reads (take count flight.forwards) runs
+        (λ at one found. flies.go_on at one (from-take count flight.forwards at found))
+        (λ place one found. last-writes shapes flight.forwards flies.last place one (from-take count flight.forwards place found))
         (λ at there. omega only (flies.all.no_other at (places-take count flight.forwards at there), flies.count)) sent
 
+  -- And no slot runs twice in them.
+  pub some-apart : (count : ℕ) (runs : List Run_of) → Runs_of engine flight.parts (take count flight.forwards) runs
+      → once (all_parts runs) ≡ true
+  some-apart count runs sent =
+      let which = all_places (take count flight.forwards) in
+      let inside : (at : ℕ) → has at which ≡ true → at < length the_rows =
+        λ at there. omega only (flies.all.no_other at (places-take count flight.forwards at there), flies.count) in
+      ap once (as-one engine the_rows (take count flight.forwards) runs sent).0
+        ∙ sent-once engine the_rows which (distinct-take count flight.forwards flies.all.distinct)
+            (λ at at' there there'. slots-differ at at' (inside at there) (inside at' there'))
+
   -- The `Run`s of a turn, one for each pass of its flight, have what `begin.proofs.Turns.turn-agrees` asks for.
-  pub turn-sent : (runs : List Run_of) → Runs_of engine flight.parts flight.forwards runs
-      → All_sent engine parts (all_asked runs) (all_parts runs) × Runs_well (texts_of engine) runs
-  turn-sent runs sent =
+  pub turn-sent : (places : ℕ → Place) → Reads_again engine places parts → (runs : List Run_of)
+      → Runs_of engine flight.parts flight.forwards runs
+      → All_sent engine parts (all_asked runs) (all_parts runs) × Runs_well (texts_of engine) places runs
+  turn-sent places reads runs sent =
       let which = all_places flight.forwards in
       let inside : (at : ℕ) → has at which ≡ true → at < length the_rows =
         λ at there. omega only (flies.all.no_other at there, flies.count) in
@@ -387,7 +451,7 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
                     (ap (λ (row : Part). job_of row.slot engine) row_is ∙ ap (λ slot. job_of slot engine) widens.slot ∙ is_job) in
                 subst (λ prompt. prompt ≤ job.prompt) (sym asks_for) (at_most (eqb kind 2) job.prompt);
             });
-      }, runs-well flight.forwards runs flies.go_on inside sent)
+      }, runs-well places reads flight.forwards runs flies.go_on (last-writes shapes flight.forwards flies.last) inside sent)
     where
       at_most : (test : Bool) (prompt : ℕ) → cond test 0 prompt ≤ prompt
       at_most true _ = omega

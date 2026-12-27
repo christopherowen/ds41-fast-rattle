@@ -162,7 +162,8 @@ books-impl-Books-mapped-loop-slab-preserved it =
 -- What the mover has before its first order.
 nothing_yet : World
 nothing_yet = record {
-  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; needs = λ _. 0; checks = λ _. None; salts = λ _. 0; runs = λ _. [];
+  places = λ _. Place.Has []; opens = λ _. false; ready = λ _. false; needs = λ _. 0; upper = λ _. true;
+  checks = λ _. None; salts = λ _. 0; runs = λ _. [];
 }
 
 small : (count : ℕ) → count ≤ 4294967295 → capped count ≡ count
@@ -185,7 +186,7 @@ impl-Drive-new-invariant_of-result it =
     let books = it.new-books.result in
     let (orders, more, neutral, same) = it.open.ensures.says in
     let agrees : Agrees nothing_yet it.new-stage.result =
-      subst (Agrees nothing_yet) (sym it.new-stage.ensures.value) (start-agrees _ _ _ _ ((λ _. (refl, refl, refl)), (λ _. refl))) in
+      subst (Agrees nothing_yet) (sym it.new-stage.ensures.value) (start-agrees _ _ _ _ ((λ _. (refl, refl, refl, refl)), (λ _. refl))) in
     let matches : Matches books.pasts inner nothing_yet = record {
       fits = it.new-books.ensures.right engine nothing_yet it.bare-stepper.ensures.size unused;
       clean = λ slot _. it.new-books.ensures.nothing.1 slot;

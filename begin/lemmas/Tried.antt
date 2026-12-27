@@ -8,13 +8,12 @@ from Rattle.begin.specs.Lemmas.Agrees use Others, agrees-put, resets-agree, used
 from Rattle.begin.specs.Lemmas.Lists use beyond, both, conj, either, long-set, set-beside, set-here, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Lemmas.Runs use
-    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, may-run, no-rows,
-    nothing-more, one-agrees, plain, taken
+    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, last-grows, may-run, no-rows, nothing-more, one-agrees, plain, taken, told-three
 from Rattle.begin.specs.Lemmas.Turns use cut-agrees, in-rows, long-take, or-false, or-true, runs-beside, runs-here, turn-passes
-from Rattle.begin.specs.Agrees use Agrees, Distinct, Has_some, Same_place, Same_point
-from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, needs_none, resets
+from Rattle.begin.specs.Agrees use Agrees, Distinct, Has_some, Recent, Same_place, Same_point
+from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, fills, needs_none, resets
 from Rattle.begin.specs.Runs use
-    All_idle, All_sent, Just_ran, Sent, Settles, Shortens, Stays, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of, prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
+    All_idle, All_sent, Follows, Just_ran, Sent, Settles, Shortens, Stays, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of, prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.resume.types use Piece
@@ -95,6 +94,8 @@ agrees-alike {world} {stage} {other} agrees keeps unforked = record {
           (its.stopped (subst (λ half. is_half half slot ≡ true) (sym half) halved));
       needs = subst (λ (known : Known). known.whole ≤ world.needs slot) is its.needs;
       kept = subst Has_some is its.kept;
+      upper = λ now. subst (λ known. known.window ≡ true) is (its.upper now);
+      recent = subst (Recent (world.places slot)) is its.recent;
     };
 }
 
@@ -233,7 +234,15 @@ abbrev No_half_rows : Maybe Half → List Rows → Type 0
 No_half_rows _ [] = ⊤
 No_half_rows half (part ∷ rest) = (is_half half part.slot ≡ false) × No_half_rows half rest
 
+-- However many of these rows stay, the mover knows the last tokens before the next one.
+abbrev Keeps_last : Known → Rows → Type 0
+Keeps_last known row = (kept : ℕ) → kept ≤ rows_of row → lesser 3 (row.from + kept) + (rows_of row - kept) ≤ known.last
+
 mod _ (kind from_ to prompt whole : ℕ) (last_layer : ltb to 40 ≡ false) where
+  abbrev Row_ran : Stage → Rows → Type 0
+  Row_ran last row = ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576)
+      × (kind ≡ 2 → eqb from_ 0 ≡ true → Keeps_last (known_of last row.slot) row)
+
   abbrev pub made_by : Rows → Stage → Stage
   made_by part stage =
       put part.slot (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) stage
@@ -250,8 +259,7 @@ mod _ (kind from_ to prompt whole : ℕ) (last_layer : ltb to 40 ≡ false) wher
   record Rows_ran (gone : ℕ → Bool) (rows : List Rows) (stage last : Stage) : Type 0 where
     pub keeps : Keeps gone stage last
     pub forked : last.forked ≡ stage.forked
-    pub long : (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row
-        → ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576)
+    pub long : (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → Row_ran last row
 
   rows-ran : {gone : ℕ → Bool} (rows : List Rows) (stage : Stage) {last : Stage}
       → each (part_one kind from_ to prompt whole) rows (some stage) ≡ some last → once rows ≡ true → No_half_rows stage.half rows
@@ -279,17 +287,29 @@ mod _ (kind from_ to prompt whole : ℕ) (last_layer : ltb to 40 ≡ false) wher
       record {
         keeps = keeps-both begun more.keeps;
         forked = more.forked ∙ ap (λ (stage : Stage). stage.forked) (sym made);
-        long = on last (ap (λ (known : Known). known.length) itself, takes.short) more.long;
+        long = on last (ap (λ (known : Known). known.length) itself, takes.short,
+          λ writes first_layer. subst (λ (known : Known). Keeps_last known part) (sym itself) (grows first takes writes first_layer))
+          more.long;
       }
     where
-      on : (last : Stage) → ((known_of last part.slot).length ≡ part.from + rows_of part) × (part.from + rows_of part ≤ 1048576)
-          → ((place : ℕ) (row : Rows) → get_elem? rest place ≡ Some row
-            → ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576))
-          → (place : ℕ) (row : Rows) → get_elem? (part ∷ rest) place ≡ Some row
-          → ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576)
-      on last here _ zero row found =
-          subst (λ (row : Rows). ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576))
-            {x = part} {y = row} (grind only found) here
+      grows : {next : Stage} → part_one kind from_ to prompt whole part stage ≡ some next → Taken stage (eqb kind 2) part
+          → kind ≡ 2 → eqb from_ 0 ≡ true
+          → Keeps_last (part_known kind whole (is_branch stage.forked part.slot) part (known_of stage part.slot)) part
+      grows is takes writes first_layer kept less =
+          let (fits, _) = if-some (part_takes stage (eqb kind 2) (eqb from_ 0) part) is in
+          let last : lesser 3 part.from ≤ (known_of stage part.slot).last =
+            told-three stage (eqb kind 2) part
+              (ap (λ first. part_takes stage (eqb kind 2) first part) (sym first_layer) ∙ fits) in
+          let is_two : eqb kind 2 ≡ true = grind only writes in
+          let few : leb (rows_of part) 9 ≡ true =
+            sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) is_two) ∙ takes.fits in
+          let some_few : rows_of part ≤ 13 = grind only few in
+          omega only (last-grows part.from (rows_of part) (known_of stage part.slot).last (part.from + kept) last omega
+            (omega only less) (inl some_few))
+
+      on : (last : Stage) → Row_ran last part → ((place : ℕ) (row : Rows) → get_elem? rest place ≡ Some row → Row_ran last row)
+          → (place : ℕ) (row : Rows) → get_elem? (part ∷ rest) place ≡ Some row → Row_ran last row
+      on last here _ zero row found = subst (Row_ran last) {x = part} {y = row} (grind only found) here
       on _ _ more (suc place) row found = more place row found
 
 -- ## `Fork` and `Run`
@@ -367,7 +387,7 @@ record Has_run (stage last : Stage) (own : Rows) (rows : List Rows) (branches : 
       → known_of last slot ≡ plain (known_of stage slot)
   pub long : (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row
       → ((known_of last row.slot).length ≡ row.from + rows_of row) × (row.from + rows_of row ≤ 1048576)
-        × ((count : ℕ) → length_of row.slot branches ≡ some count → count ≡ rows_of row)
+        × ((count : ℕ) → length_of row.slot branches ≡ some count → count ≡ rows_of row) × Keeps_last (known_of last row.slot) row
   pub free : Free own.slot stage (slots_in branches)
   pub unhalved : Unhalved stage.half (slots_in branches)
   pub own_half : is_half stage.half own.slot ≡ false
@@ -583,11 +603,13 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
       known_last slot ∙ rest_ran.keeps.known slot (not_in_rows slot isnt) ∙ ap (λ stage. known_of stage slot) (sym own_made.1)
         ∙ set-beside first_stage.slots own.slot slot own_now fresh differs ∙ first_known slot isnt;
     long = λ place row found.
-      let (long, short) = rest_ran.long place row found in
-      (ap (λ (known : Known). known.length) (known_last row.slot) ∙ long, short, counted place row found short);
+      let (long, short, keeps) = rest_ran.long place row found in
+      (ap (λ (known : Known). known.length) (known_last row.slot) ∙ long, short, counted place row found short,
+        subst (λ (known : Known). Keeps_last known row) (sym (known_last row.slot)) (keeps writes (its_may.first writes)));
     free = its_split.2; unhalved = its_split.3; own_half = own_whole.2; whole = own_whole.3;
     takes = record {
       small = own_whole.0; sure = own_whole.1; short = own_made.0.short; some = own_made.0.some;
+      window = sym (ap (λ (known : Known). known.window) (first_known own.slot own_free)) ∙ own_made.0.window;
       goes_on = own_made.0.goes_on ∙ ap (λ (known : Known). known.length) (first_known own.slot own_free);
       fits = ap (λ kind. count_fits (eqb kind 2) own) (sym writes) ∙ own_made.0.fits;
     };
@@ -723,8 +745,9 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
   -- No branch has won: it is as if only the slot itself had run.
   lost-agrees : {texts : ℕ → List ℕ} (asked : Asked) (kept : ℕ) {joined : Stage}
       → give (Order.Join own.slot none kept) last ≡ some joined → own.from ≤ length (texts own.slot)
+      → Follows 2 (emptied.places own.slot) own
       → Agrees (one_ran texts asked own emptied) joined
-  lost-agrees {texts} asked kept {joined} is inside =
+  lost-agrees {texts} asked kept {joined} is inside follows =
       let (_, _, middle, first, ends) = join-made none kept is in
       let same : unforked_now last ≡ middle = grind only first in
       let now : Known = part_known 2 0 false own (known_of empty own.slot) in
@@ -737,6 +760,7 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
           small = own_small; sure = ap (λ (known : Known). known.unsure) itself ∙ has.takes.sure;
           goes_on = has.takes.goes_on ∙ sym (ap (λ (known : Known). known.length) itself); some = has.takes.some;
           fits = has.takes.fits; short = has.takes.short;
+          window = ap (λ (known : Known). known.window) itself ∙ has.takes.window;
         } in
       let goes : goes_well empty true asked own ≡ true =
         let few : leb (known_of empty own.slot).whole (known_of empty own.slot).length ≡ true =
@@ -744,7 +768,7 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
         ap (λ test. test || (not true && leb (known_of empty own.slot).whole asked.prompt)) few in
       forgot-agrees {now = now} {middle = middle} {joined = joined} (subst (Forgot now) same forgot) ends
         (one-agrees {texts = texts} {kind = 2} {whole = 0} {asked = asked} {part = own} {world = emptied} {stage = empty}
-          empty_agrees takes inside (λ _ never. grind only never) goes (λ never. absurd (omega only never)))
+          empty_agrees takes inside (λ _ never. grind only never) follows goes (λ never. absurd (omega only never)))
 
   win-made : (forked : Forked) (winner kept : ℕ) {middle : Stage} → forked.branches ≡ branches
       → chosen own.slot (some winner) kept forked (unforked_now last) ≡ some middle
@@ -822,15 +846,23 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
                     (conj ran (conj (grind only some_kept) (conj (grind only (few, its_count)) small))))
               (long-set last.slots own.slot known))
 
+  -- No rows run again when a slot writes. So the entries that were kept for any are all before the branch.
+  kept-behind : (place : Place) {had : Known} {now_kept far kept : ℕ} → Recent place had → Follows 2 place own → had.window ≡ true
+      → had.length ≡ own.from → now_kept ≡ had.kept → own.from ≤ far → now_kept ≤ far + kept
+  kept-behind (Place.Has _) {had} recent _ window long is far =
+      let (kept, _) = recent window had.length (inl refl) omega in omega only (kept, long, is, far)
+  kept-behind (Place.Again _ _ _) _ (reads, _, _) _ _ _ _ = absurd (reads refl)
+
   -- A branch has won: the slot has the state after so many of its rows.
   won-agrees : (winner kept : ℕ) {joined : Stage} (tokens : List ℕ) (place : ℕ) (row : Rows)
       → give (Order.Join own.slot (some winner) kept) last ≡ some joined → get_elem? rows place ≡ Some row → row.slot ≡ winner
-      → own.from ≤ row.from → length tokens ≡ row.from + kept → Agrees (taken_over own.slot tokens emptied) joined
-  won-agrees winner kept {joined} tokens place row is found its_slot later count =
+      → own.from ≤ row.from → length tokens ≡ row.from + kept → Follows 2 (emptied.places own.slot) own
+      → Agrees (taken_over own.slot tokens emptied) joined
+  won-agrees winner kept {joined} tokens place row is found its_slot later count follows =
       let (forked, same, middle, first, ends) = join-made (some winner) kept is in
       let (rows_there, long, some_kept, few, made) = win-made forked winner kept {middle = middle} same first in
       let now : Known = join_known (rows_there - kept) (known_of last winner) (known_of last own.slot) in
-      let (ran_long, _, counts) = has.long place row found in
+      let (ran_long, _, counts, keeps) = has.long place row found in
       let its_count : rows_there ≡ rows_of row = counts rows_there (ap (λ slot. length_of slot branches) its_slot ∙ long) in
       let its_long : (known_of last winner).length ≡ row.from + rows_of row =
         ap (λ slot. (known_of last slot).length) (sym its_slot) ∙ ran_long in
@@ -850,6 +882,17 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
           own_is = set-here last.slots own.slot now fresh (omega only (has.takes.small, size_same));
           beside = λ slot differs. set-beside last.slots own.slot slot now fresh differs;
         } in
+      let its_last : lesser 3 (row.from + kept) + (rows_of row - kept) ≤ (known_of last winner).last =
+        subst (λ slot. lesser 3 (row.from + kept) + (rows_of row - kept) ≤ (known_of last slot).last) its_slot
+          (keeps kept (omega only (few, its_count))) in
+      let now_last : lesser 3 (row.from + kept) ≤ now.last = omega only (its_last, its_count) in
+      let mine = empty_agrees.slots own.slot (omega only (has.takes.small, agrees.size)) in
+      let now_kept : now.kept ≡ (known_of empty own.slot).kept =
+        ap (λ (known : Known). known.kept) has.own_is ∙ sym (ap (λ (known : Known). known.kept) (empty_beside own.slot own_free_now)) in
+      let behind : now.kept ≤ row.from + kept =
+        kept-behind (emptied.places own.slot) mine.recent follows
+          (ap (λ (known : Known). known.window) (empty_beside own.slot own_free_now) ∙ has.takes.window)
+          (ap (λ (known : Known). known.length) (empty_beside own.slot own_free_now) ∙ sym from_is) now_kept later in
       let after : World = taken_over own.slot tokens emptied in
       forgot-agrees {now = now} {middle = middle} {joined = joined} (subst (Forgot now) made forgot) ends
         (agrees-put {slot = own.slot} {world = emptied} {after = after} {stage = empty} now
@@ -858,11 +901,21 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
             places = λ other differs. at-other own.slot other (Place.Has tokens) emptied.places differs;
             opens = λ other differs. at-other own.slot other false emptied.opens differs;
             ready = λ other differs. at-other own.slot other true emptied.ready differs; needs = λ _ _. refl;
+            upper = λ other differs. at-other own.slot other true emptied.upper differs;
             checks = refl;
           })
           (at-same own.slot false emptied.opens) refl
           (subst (λ place. Same_place place now) (sym (at-same own.slot (Place.Has tokens) emptied.places)) now_long)
-          (λ _. (grind only all_there, refl)) (omega only (now_whole, still_needs)) (λ _. omega only (now_long, count, some_kept)))
+          (λ _. (grind only all_there, refl)) (omega only (now_whole, still_needs)) (λ _. omega only (now_long, count, some_kept))
+          (λ _. refl)
+          (subst (λ place. Recent place now) (sym (at-same own.slot (Place.Has tokens) emptied.places))
+            (λ _ those which_one _. elim which_one [
+              | inl all ↦
+                  let same : those ≡ row.from + kept = omega only (all, now_long, count) in
+                  let three : lesser 3 those ≤ now.last = subst (λ those. lesser 3 those ≤ now.last) (sym same) now_last in
+                  (omega only (behind, same), omega only (three, all))
+              | inr (never, _) ↦ absurd (grind only never)
+            ])))
 
 -- ## The whole turn
 
@@ -888,6 +941,12 @@ taken-not-idle {branches = branches} slot idle is_taken = elim (which (among (sl
       | inr isnt ↦ isnt
     ]
 
+fills-beside : (slots : List ℕ) (upper : ℕ → Bool) (slot : ℕ) → among slots slot ≡ false → fills slots upper slot ≡ upper slot
+fills-beside [] _ _ _ = refl
+fills-beside (one ∷ rest) upper slot isnt =
+    let (differs, others) = or-false (eqb one slot) (among rest slot) isnt in
+    fills-beside rest (at one true upper) slot others ∙ at-other one slot true upper (grind only differs)
+
 needs-gone : (slots : List ℕ) (needs : ℕ → ℕ) (slot : ℕ) → among slots slot ≡ false → needs_none slots needs slot ≡ needs slot
 needs-gone [] _ _ _ = refl
 needs-gone (one ∷ rest) needs slot isnt =
@@ -902,10 +961,11 @@ passes-beside : {parts : List Part} {alone : List Bool} {before after : Engine} 
 passes-beside {alone = alone} {before = before} {branches = branches} {world = world} passes idle beside = record {
   rest = λ slot not_in is_taken.
     let isnt = taken-not-idle {engine = before} {branches = branches} slot idle is_taken in
-    let (places, runs, opens) = passes.rest slot not_in is_taken in
+    let (places, runs, opens, upper) = passes.rest slot not_in is_taken in
     (places ∙ resets-beside (slots_in branches) world.places slot isnt, runs,
-      opens ∙ closes-beside (slots_in branches) world.opens slot isnt);
-  place = passes.place; closed = passes.closed; ready = passes.ready; same = passes.same;
+      opens ∙ closes-beside (slots_in branches) world.opens slot isnt,
+      upper ∙ fills-beside (slots_in branches) world.upper slot isnt);
+  upper = passes.upper; place = passes.place; closed = passes.closed; ready = passes.ready; same = passes.same;
   needs = λ at part found job is few.
     passes.needs at part found job is
       (omega only (needs-gone (slots_in branches) world.needs part.slot (beside at part found), few));
@@ -928,7 +988,7 @@ runs-too _ agrees = record {
   size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
   slots = λ slot below. let its = agrees.slots slot below in record {
     closed = its.closed; place = its.place; ready = its.ready; opened = its.opened; drafts = its.drafts;
-    stopped = its.stopped; needs = its.needs; kept = its.kept;
+    stopped = its.stopped; needs = its.needs; kept = its.kept; upper = its.upper; recent = its.recent;
   };
 }
 
@@ -954,6 +1014,8 @@ as-branch {part} {alone} {before} {after} {world} {world'} chosen passes = recor
   ran = λ at one found. at_ran at one found;
   closed = λ at one found. subst (λ (part : Part). world'.opens part.slot ≡ false) (only-part its at one found) (passes.closed 0 part refl);
   ready = λ at one found. subst (Ready_so before after world') (only-part its at one found) (passes.ready 0 part refl);
+  upper = λ at one found. subst (λ (part : Part). 0 < held_by part.slot after → world'.upper part.slot ≡ true)
+    (only-part its at one found) (passes.upper 0 part refl);
   same = passes.same;
   needs = λ at one found. subst (Needs_so before world world') (only-part its at one found) (passes.needs 0 part refl);
   others = λ slot beside. passes.others slot (λ at one found same.
@@ -1051,6 +1113,10 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
       subst (λ slot. among (slots_in branches) slot ≡ false) (its_slot ∙ ap (λ (part : Part). part.slot) (only-part part at one found))
         (free-not own.slot (slots_in branches) stage has_run.free)
 
+  follows_now : Follows 2 (world.places own.slot) own → Follows 2 (without_them.places own.slot) own
+  follows_now = subst (λ place. Follows 2 place own)
+      (sym (resets-beside (slots_in branches) world.places own.slot (free-not own.slot (slots_in branches) stage has_run.free)))
+
   inside : part.from + length part.tokens ≤ length (text_of part.slot before)
   inside = (planned.each 0 part refl).fits
 
@@ -1082,10 +1148,10 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
   -- `chosen` is a branch that the text went on with, although it doesn't win: its rows had numbers that aren't any. Then the
   -- request has ended, and nothing stays.
   pub lost-turn : (one : Asked) (kept : ℕ) (chosen : Option Branch_ran) {cuts : List Cut} {joined ends : Stage}
-      → Sent before part one own → Stays before after part → give (Order.Join own.slot none kept) last ≡ some joined
+      → Sent before part one own → Follows 2 (world.places own.slot) own → Stays before after part → give (Order.Join own.slot none kept) last ≡ some joined
       → Settles after [ part ] cuts → Shortens cuts joined ends
       → (world' : World) × Passes [ on_branch chosen part ] alone before after world world' × Agrees world' ends
-  lost-turn one kept chosen {cuts} {joined} {ends} its stays joins settles shortens =
+  lost-turn one kept chosen {cuts} {joined} {ends} its follows stays joins settles shortens =
       let sent : All_sent before [ part ] [ one ] [ own ] = record {
           apart = refl;
           each_part = λ at other found.
@@ -1097,7 +1163,7 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
       let far : own.from ≤ length (text_of own.slot before) =
         subst (λ slot. own.from ≤ length (text_of slot before)) (sym its_slot) (omega only (its_from, inside)) in
       let first = lost-agrees {world = world} {stage = stage} {last = last} {own = own} {rows = rows} {branches = branches}
-          agrees has_run {texts = texts_of before} one kept {joined = joined} joins far in
+          agrees has_run {texts = texts_of before} one kept {joined = joined} joins far (follows_now follows) in
       let world' : World = turned before [ part ] [ one ] [ own ] cuts without_them in
       (world',
         as-branch chosen (passes-beside {branches = branches} {world = world}
@@ -1111,8 +1177,9 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
   pub won-turn : (winner kept : ℕ) {joined : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
       → Passed keep [ part ] given answers before after → Wins part (get_or answers 0 nothing).tokens rows winner kept
       → give (Order.Join own.slot (some winner) kept) last ≡ some joined
+      → Follows 2 (world.places own.slot) own
       → (world' : World) × Passes [ part ] alone before after world world' × Agrees world' joined
-  won-turn winner kept {joined} {answers = answers} passed wins joins =
+  won-turn winner kept {joined} {answers = answers} passed wins joins follows =
       let tokens : List ℕ = (get_or answers 0 nothing).tokens in
       let some_kept = wins.some in
       let took = passed.took 0 part refl in
@@ -1127,7 +1194,7 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
         long-take (row.from + kept) text (omega only (long_text, inside, count, wins.stay, some_kept)) in
       let now = won-agrees {world = world} {stage = stage} {last = last} {own = own} {rows = rows} {branches = branches} agrees
           has_run winner kept {joined = joined} stays wins.place row joins wins.found wins.slot
-          (omega only (its_from, wins.from_)) long in
+          (omega only (its_from, wins.from_)) long (follows_now follows) in
       let runs : ℕ → List Piece = runs_with before world [ part ] in
       let world' : World = record (taken_over own.slot stays without_them) { runs = runs; } in
       let places : world'.places part.slot ≡ Place.Has stays =
@@ -1136,6 +1203,8 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
         ap world'.opens (sym its_slot) ∙ at-same own.slot false without_them.opens in
       let readies : world'.ready part.slot ≡ true =
         ap world'.ready (sym its_slot) ∙ at-same own.slot true without_them.ready in
+      let uppers : world'.upper part.slot ≡ true =
+        ap world'.upper (sym its_slot) ∙ at-same own.slot true without_them.upper in
       (world', record {
         rest = λ slot beside is_taken.
           let differs : slot ≢ own.slot = λ same. beside 0 part refl (same ∙ its_slot) in
@@ -1143,7 +1212,8 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
           (at-other own.slot slot (Place.Has stays) without_them.places differs
               ∙ resets-beside (slots_in branches) world.places slot isnt,
             runs-beside before world [ part ] slot beside,
-            at-other own.slot slot false without_them.opens differs ∙ closes-beside (slots_in branches) world.opens slot isnt);
+            at-other own.slot slot false without_them.opens differs ∙ closes-beside (slots_in branches) world.opens slot isnt,
+            at-other own.slot slot true without_them.upper differs ∙ fills-beside (slots_in branches) world.upper slot isnt);
         place = λ at one found.
           subst (λ (part : Part). 0 < held_by part.slot after
               → world'.places part.slot ≡ Place.Has (take (held_by part.slot after) (text_of part.slot after)))
@@ -1156,6 +1226,8 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
         closed = λ at one found. subst (λ (part : Part). world'.opens part.slot ≡ false) (only-part part at one found) opens;
         ready = λ at one found _ _ _ _.
           subst (λ (part : Part). world'.ready part.slot ≡ true) (only-part part at one found) readies;
+        upper = λ at one found _.
+          subst (λ (part : Part). world'.upper part.slot ≡ true) (only-part part at one found) uppers;
         same = λ _. (refl, refl);
         needs = λ at one found job is few. omega only (needs-gone (slots_in branches) world.needs one.slot (part_beside at one found), few);
         others = λ slot beside is_taken.

@@ -212,7 +212,7 @@ mod _ {old : Pasts} {before : Engine} {slot : ℕ} {starts : List Start} {got : 
             let differs : other ≢ slot = λ same. not_kept (ap (λ slot. is_kept slot between) (sym same) ∙ is) in
             (fits.slots other (omega only (below, restarted.ends.1.same_size.0))).closed
                 (sym (same_kept other differs) ∙ is);
-          same = λ _. (refl, refl, refl, refl); needs = λ _. refl;
+          same = λ _. (refl, refl, refl, refl); needs = λ _. refl; upper = λ _ _ _. refl;
         })
         (λ other below is.
           let differs : other ≢ slot = λ same. not_kept (ap (λ slot. is_kept slot between) (sym same) ∙ is) in

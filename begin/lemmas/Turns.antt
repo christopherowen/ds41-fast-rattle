@@ -5,7 +5,7 @@ from Rattle.accept.specs use ends, walked
 from Rattle.begin.specs.Lemmas.Agrees use used-agrees
 from Rattle.begin.specs.Lemmas.Lists use append-more, both, long-append, take-long, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
-from Rattle.begin.specs.Lemmas.Runs use cuts-agree, if-given, run-agrees, same-count
+from Rattle.begin.specs.Lemmas.Runs use asks-beside, cuts-agree, if-given, run-agrees, same-count
 from Rattle.begin.specs use Fits, Stopped, all_bare
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use Passes, Place, World, at
@@ -123,6 +123,39 @@ needs-here texts (first ∷ more) (top ∷ rest) world (suc place) one row apart
       grind only (sym (ap (λ slot. is_in slot rest) same) ∙ in-rows rest place row is_row, alone) in
     needs-here texts more rest (one_ran texts first top world) place one row others is is_row
       ∙ ap (needs_after one row) (at-other top.slot row.slot (needs_after first top (world.needs top.slot)) world.needs apart)
+
+-- ### Whether the upper layers have all rows
+
+upper-beside : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (slot : ℕ) → is_in slot rows ≡ false
+    → (all_ran texts asked rows world).upper slot ≡ world.upper slot
+upper-beside _ [] _ _ _ _ = refl
+upper-beside _ (_ ∷ _) [] _ _ _ = refl
+upper-beside texts (one ∷ more) (row ∷ rest) world slot isnt =
+    let (differs, others) = or-false (eqb row.slot slot) (is_in slot rest) isnt in
+    let apart : slot ≢ row.slot = grind only differs in
+    upper-beside texts more rest (one_ran texts one row world) slot others ∙ at-other row.slot slot true world.upper apart
+
+upper-here : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (world : World) (place : ℕ) (one : Asked) (row : Rows)
+    → once rows ≡ true → get_elem? asked place ≡ Some one → get_elem? rows place ≡ Some row
+    → (all_ran texts asked rows world).upper row.slot ≡ true
+upper-here _ [] _ _ _ _ _ _ never _ = absurd (grind only never)
+upper-here _ (_ ∷ _) [] _ _ _ _ _ _ never = absurd (grind only never)
+upper-here texts (first ∷ more) (top ∷ rest) world zero _ row apart _ is_row =
+    let (alone, _) = both {a = not (is_in top.slot rest)} {b = once rest} apart in
+    let same_row : top ≡ row = grind only is_row in
+    subst (λ (row : Rows). (all_ran texts (first ∷ more) (top ∷ rest) world).upper row.slot ≡ true) same_row
+      (upper-beside texts more rest (one_ran texts first top world) top.slot (grind only alone) ∙ at-same top.slot true world.upper)
+upper-here texts (first ∷ more) (top ∷ rest) world (suc place) one row apart is is_row =
+    let (_, others) = both {a = not (is_in top.slot rest)} {b = once rest} apart in
+    upper-here texts more rest (one_ran texts first top world) place one row others is is_row
+
+-- A cut leaves it as it leaves `ready`. So what is proved for that also holds for a world that has it there.
+abbrev shown_upper : World → World
+shown_upper world = record world { ready = world.upper }
+
+upper-as-ready : (cuts : List Cut) (world : World) → (shorter cuts world).upper ≡ (shorter cuts (shown_upper world)).ready
+upper-as-ready [] _ = refl
+upper-as-ready (one ∷ rest) world = upper-as-ready rest (one_cut one world)
 
 -- No more than the prompt that it reads, if it wasn't more before.
 pub needs-within : (asked : Asked) (part : Rows) (before most : ℕ) → before ≤ most → asked.prompt ≤ most
@@ -291,6 +324,7 @@ record Part_done (before after : Engine) (part : Part) (world : World) : Type 0 
   pub place : 0 < held_by part.slot after
       → world.places part.slot ≡ Place.Has (take (held_by part.slot after) (text_of part.slot after))
   pub closed : world.opens part.slot ≡ false
+  pub upper : 0 < held_by part.slot after → world.upper part.slot ≡ true
   pub ready : (job : Job) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after
       → world.ready part.slot ≡ true
 
@@ -401,6 +435,11 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
   long_all : length (take far text ++ part.drafts) ≡ far + length part.drafts
   long_all = long-append (take far text) part.drafts ∙ ap (◌+ length part.drafts) (long-take far text inside)
 
+  upper_ran : ran_so.upper part.slot ≡ true
+  upper_ran = subst (λ slot. ran_so.upper slot ≡ true) its.slot
+      (upper-here (texts_of before) asked rows world (sent.each_part at part found).0 one row sent.apart
+        (sent.each_part at part found).3 (sent.each_part at part found).4)
+
   -- Nothing says how many rows stay, so there were no drafts.
   uncut : is_cut part.slot cuts ≡ false → Part_done before after part (shorter cuts ran_so)
   uncut isnt =
@@ -416,6 +455,8 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
           here.place_is ∙ after_runs.place_is
             ∙ ap Place.Has (sym (take-long {n = held} (take far text ++ part.drafts) all) ∙ its_rows.text some_held);
         closed = here.opens_is ∙ after_runs.opens_is ∙ ap (ltb 0) bare;
+        upper = λ _. ap (λ upper. upper part.slot) (upper-as-ready cuts ran_so)
+          ∙ (cuts-beside cuts (shown_upper ran_so) part.slot isnt).ready_is ∙ upper_ran;
         ready = λ job is_job later reaches.
           let asks = its.prompt job is_job in
           let most = its_rows.most (omega only (later, reaches)) in
@@ -435,6 +476,27 @@ mod _ {before after : Engine} {parts : List Part} {asked : List Asked} {rows : L
           here.place_is ∙ ap (place_cut cut.length) after_runs.place_is
             ∙ ap Place.Has (ap (λ n. take n (take far text ++ part.drafts)) (right.held some_held) ∙ its_rows.text some_held);
         closed = here.opens_is;
+        upper = λ some_held.
+          let (place, cut, is, same, shown) = cuts-here cuts (shown_upper ran_so) part.slot settles.apart there in
+          let right = settles.right at place part cut found is same in
+          let least = its_rows.least some_held in
+          let most = its_rows.most some_held in
+          let now : ready_from cut (ran_so.places part.slot) (ran_so.opens part.slot) (ran_so.upper part.slot)
+              ≡ ready_from cut ran_place (ltb 0 (length row.drafts)) true =
+            ap (λ place. ready_from cut place (ran_so.opens part.slot) (ran_so.upper part.slot)) after_runs.place_is
+              ∙ ap (λ is_open. ready_from cut ran_place is_open (ran_so.upper part.slot)) after_runs.opens_is
+              ∙ ap (ready_from cut ran_place (ltb 0 (length row.drafts))) upper_ran in
+          ap (λ upper. upper part.slot) (upper-as-ready cuts ran_so) ∙ shown.ready_is ∙ now ∙ elim (which (ltb 0 (length row.drafts))) [
+            | inl some_drafts ↦
+                let some_rows : ltb 0 cut.rows ≡ true = grind only (right.some_rows) in
+                ap (λ is_open. ready_from cut ran_place is_open true) some_drafts ∙ some_rows
+            | inr bare ↦
+                let none : length part.drafts ≡ 0 = sym drafts_same ∙ grind only bare in
+                let as_long : eqb cut.length (length (take far text ++ part.drafts)) ≡ true =
+                  let same_long : cut.length ≡ length (take far text ++ part.drafts) =
+                    omega only (right.held some_held, least, most, none, long_all) in grind only same_long in
+                ap (λ is_open. ready_from cut ran_place is_open true) bare ∙ as_long
+          ];
         ready = λ job is_job later reaches.
           let some_held : 0 < held = omega only (later, reaches) in
           let least = its_rows.least some_held in
@@ -508,13 +570,18 @@ turn-passes {before} {after} {parts} {asked} {rows} {cuts} alone world planned s
   rest = λ slot beside _.
     let first = ran-beside (texts_of before) asked rows world slot (sent.others slot beside) in
     let last = cuts-beside cuts (all_ran (texts_of before) asked rows world) slot (settles.others slot beside) in
-    (last.place_is ∙ first.place_is, runs-beside before world parts slot beside, last.opens_is ∙ first.opens_is);
+    let ran_so = all_ran (texts_of before) asked rows world in
+    (last.place_is ∙ first.place_is, runs-beside before world parts slot beside, last.opens_is ∙ first.opens_is,
+      ap (λ upper. upper slot) (upper-as-ready cuts ran_so)
+        ∙ (cuts-beside cuts (shown_upper ran_so) slot (settles.others slot beside)).ready_is
+        ∙ upper-beside (texts_of before) asked rows world slot (sent.others slot beside));
   place = λ at part found. (done at part found).place;
   ran = λ at part found.
     (piece_of (prompt_in (job_of part.slot before)) (world.places part.slot) part,
       runs-here before world parts planned.ordered at part found,
       λ job is_job. (refl, λ _ _. ap (λ job. piece_of (prompt_in job) (world.places part.slot) part) is_job));
   closed = λ at part found. (done at part found).closed;
+  upper = λ at part found. (done at part found).upper;
   ready = λ at part found. (done at part found).ready;
   same = λ number.
     let first = ran-rest (texts_of before) asked rows world in
@@ -561,7 +628,7 @@ unmasked asked work stage rows is =
 
 one-agrees : {texts : ℕ → List ℕ} (asked : List Asked) (work : Work) {world : World} {stage ready last : Stage}
     → With_masks stage ready → run asked work ready ≡ some last
-    → (ltb work.to 40 ≡ false → Asks_well work.kind texts asked work.parts) → Agrees world stage
+    → (ltb work.to 40 ≡ false → Asks_well work.kind texts world.places asked work.parts) → Agrees world stage
     → Agrees (ran texts asked work world) last
 one-agrees {texts} asked work {world} {stage} {ready} {last} masks is asks agrees = elim masks [
       | inl same ↦ run-agrees {texts = texts} asked work {world = world} {stage = stage} {last = last}
@@ -570,11 +637,45 @@ one-agrees {texts} asked work {world} {stage} {ready} {last} masks is asks agree
           (unmasked asked work stage rows (ap (run asked work) (sym same) ∙ is)) asks (used-agrees agrees)
     ]
 
+in-neither : (slot : ℕ) (rows rest : List Rows) → is_in slot (rows ++ rest) ≡ false
+    → (is_in slot rows ≡ false) × (is_in slot rest ≡ false)
+in-neither _ [] _ isnt = (refl, isnt)
+in-neither slot (row ∷ rows) rest isnt =
+    let (here, later) = or-false (eqb row.slot slot) (is_in slot (rows ++ rest)) isnt in
+    let (one, other) = in-neither slot rows rest later in
+    (ap (λ test. test || is_in slot rows) here ∙ one, other)
+
+once-later : (rows rest : List Rows) → once (rows ++ rest) ≡ true → once rest ≡ true
+once-later [] _ apart = apart
+once-later (row ∷ rows) rest apart =
+    once-later rows rest (both {a = not (is_in row.slot (rows ++ rest))} {b = once (rows ++ rest)} apart).1
+
+-- The runs that come later are of other slots.
+well-beside : (texts : ℕ → List ℕ) (places : ℕ → Place) (slot : ℕ) (what : Place) (runs : List Run_of)
+    → is_in slot (all_parts runs) ≡ false → Runs_well texts places runs → Runs_well texts (at slot what places) runs
+well-beside _ _ _ _ [] _ _ = _
+well-beside texts places slot what ((asked, work) ∷ rest) apart (to_end, asks, others) =
+    let (here, later) = in-neither slot work.parts (all_parts rest) apart in
+    (to_end, asks-beside work.kind texts places slot what asked work.parts here asks,
+      well-beside texts places slot what rest later others)
+
+well-after : (texts : ℕ → List ℕ) (asked : List Asked) (rows : List Rows) (runs : List Run_of) (world : World)
+    → once (rows ++ all_parts runs) ≡ true → Runs_well texts world.places runs
+    → Runs_well texts (all_ran texts asked rows world).places runs
+well-after _ [] _ _ _ _ well = well
+well-after _ (_ ∷ _) [] _ _ _ well = well
+well-after texts (one ∷ more) (row ∷ rest) runs world apart well =
+    let (alone, others) = both {a = not (is_in row.slot (rest ++ all_parts runs))} {b = once (rest ++ all_parts runs)} apart in
+    let (_, beside) = in-neither row.slot rest (all_parts runs) (grind only alone) in
+    well-after texts more rest runs (one_ran texts one row world) others
+      (well-beside texts world.places row.slot (place_after (texts row.slot) row) runs beside well)
+
 pub runs-agree : {texts : ℕ → List ℕ} (runs : List Run_of) {world : World} {stage last : Stage}
-    → Takes_runs runs stage last → Runs_well texts runs → Agrees world stage
+    → Takes_runs runs stage last → once (all_parts runs) ≡ true → Runs_well texts world.places runs → Agrees world stage
     → Agrees (all_ran texts (all_asked runs) (all_parts runs) world) last
-runs-agree [] {world} same _ agrees = subst (Agrees world) (sym same) agrees
-runs-agree {texts} ((asked, work) ∷ rest) {world} {stage} {last} (ready, next, masks, first, later) (to_end, asks, others) agrees =
+runs-agree [] {world} same _ _ agrees = subst (Agrees world) (sym same) agrees
+runs-agree {texts} ((asked, work) ∷ rest) {world} {stage} {last} (ready, next, masks, first, later) apart
+    (to_end, asks, others) agrees =
     let whole : ltb work.to 40 ≡ false = grind only to_end in
     let now : Agrees (all_ran texts asked work.parts world) next =
       subst (λ world. Agrees world next)
@@ -583,7 +684,8 @@ runs-agree {texts} ((asked, work) ∷ rest) {world} {stage} {last} (ready, next,
           (λ _. asks) agrees) in
     subst (λ world. Agrees world last)
       (sym (all-ran-both texts asked (all_asked rest) work.parts (all_parts rest) world (same-count asked work ready first)))
-      (runs-agree {texts = texts} rest {world = all_ran texts asked work.parts world} {stage = next} {last = last} later others now)
+      (runs-agree {texts = texts} rest {world = all_ran texts asked work.parts world} {stage = next} {last = last} later
+        (once-later work.parts (all_parts rest) apart) (well-after texts asked work.parts rest world apart others) now)
 
 -- Slots that have run have none of their rows to run again.
 abbrev Has_state : Place → Type 0
@@ -674,6 +776,7 @@ cut-agrees {before} {after} {parts} {asked} {rows} {cuts} world {middle} {last} 
       slots = λ slot below. let its = second.slots slot below in record {
         closed = its.closed; place = its.place; ready = its.ready;
         opened = its.opened; drafts = its.drafts; stopped = its.stopped; needs = its.needs; kept = its.kept;
+        upper = its.upper; recent = its.recent;
       };
     }
 
@@ -706,6 +809,7 @@ passes-stopped {before} {middle} {after} {parts} {alone} {world} {world'} stoppe
   rest = passes.rest; ran = passes.ran; closed = passes.closed; same = passes.same; needs = passes.needs; others = passes.others;
   place = λ at part found some_held. place part (passes.place at part found) some_held;
   ready = λ at part found job is inside all. passes.ready at part found job is inside (whole part job all);
+  upper = λ at part found some_held. passes.upper at part found (more part some_held);
 }
   where
     place : (part : Part)
@@ -718,6 +822,12 @@ passes-stopped {before} {middle} {after} {parts} {alone} {world} {world'} stoppe
           was (omega only (same, some_held))
             ∙ ap (λ held. Place.Has (take held (text_of part.slot middle))) (sym same)
             ∙ ap (λ text. Place.Has (take (held_by part.slot after) text)) (sym (stopped part.slot).text)
+      | inr (empty, _) ↦ absurd (omega only (empty, some_held))
+    ]
+
+    more : (part : Part) → 0 < held_by part.slot after → 0 < held_by part.slot middle
+    more part some_held = elim (stopped part.slot).left [
+      | inl (same, _) ↦ omega only (same, some_held)
       | inr (empty, _) ↦ absurd (omega only (empty, some_held))
     ]
 
@@ -734,7 +844,8 @@ pub turn-agrees : {before middle after : Engine} {parts : List Part} {cuts : Lis
     {world : World} {stage ran_out last : Stage} {keep : Bool} {given : List (List (Option ℕ))} {answers : List Answer}
     → Agrees world stage → Planned before parts → Passed keep parts given answers before middle
     → ((slot : ℕ) → Stopped slot middle after)
-    → All_sent before parts (all_asked runs) (all_parts runs) → Runs_well (texts_of before) runs → Settles after parts cuts
+    → All_sent before parts (all_asked runs) (all_parts runs) → Runs_well (texts_of before) world.places runs
+    → Settles after parts cuts
     → Takes_runs runs stage ran_out → Shortens cuts ran_out last
     → (world' : World) × Passes parts alone before after world world' × Agrees world' last
 turn-agrees {before} {middle} {after} {parts} {cuts} runs alone {world} {stage} {ran_out} {last} agrees planned passed stopped sent
@@ -743,7 +854,7 @@ turn-agrees {before} {middle} {after} {parts} {cuts} runs alone {world} {stage} 
     let asked = all_asked runs in
     let rows = all_parts runs in
     let first : Agrees (all_ran (texts_of before) asked rows world) ran_out =
-      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = ran_out} taken well agrees in
+      runs-agree {texts = texts_of before} runs {world = world} {stage = stage} {last = ran_out} taken sent.apart well agrees in
     (turned before parts asked rows cuts world,
       turn-passes {before = before} {after = after} {parts = parts} {asked = asked} {rows = rows} {cuts = cuts} alone world
         planned (stay-stopped stopped (passed-stay planned passed)) sent settles,
@@ -760,7 +871,7 @@ stopped-one {pasts} {engine} {world} slot job is_job fits = record {
         number = its.number; ended = its.ended;
         used = λ is_used. let of = its.used is_used in record {
           salt = of.salt; knows = of.knows; known = of.known; kept = of.kept; check = of.check; place = of.place; needs = of.needs;
-          within = of.within;
+          within = of.within; upper = of.upper;
         };
         closed = λ is_so. elim (same_or_not other slot) [
           | inl same ↦

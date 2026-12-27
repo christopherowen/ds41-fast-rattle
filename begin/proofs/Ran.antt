@@ -118,14 +118,15 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} (part : Part) (re
             (fits-kept {rules = rules} {slot = slot} {past = get_or slots slot nobody} {before = engine}
                 {after = engine}
               {world = world} {world' = middle} was (still {slot = slot} {engine = engine}) (its.2.same slot differs)
-              (λ is. its.2.opens slot differs ∙ was.closed is) was.ended)
+              (λ is. its.2.opens slot differs ∙ was.closed is) was.ended (λ _ _. its.2.upper slot differs))
     ];
     ready = λ at other found.
       let (inside, was) = comes.ready (suc at) other found in
       let less = comes.apart 0 (suc at) part other refl found omega in
       let differs : other.slot ≢ part.slot = λ same. omega only (less, same) in
       (inside, ready-on was (rest-at alone at) (set-beside slots part.slot other.slot after_it nobody differs)
-        (its.2.same other.slot differs) (its.2.opens other.slot differs) (its.2.ready other.slot differs));
+        (its.2.same other.slot differs) (its.2.opens other.slot differs) (its.2.ready other.slot differs)
+        (its.2.upper other.slot differs));
     apart = λ at at' one other found found' less. comes.apart (suc at) (suc at') one other found found'
         (omega only less);
     others = λ number later.
@@ -215,7 +216,7 @@ at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {give
             ∙ ap (λ test. has_job (job_of slot before) || test) kept in
         elim (which (is_used slot before)) [
           | inl is ↦
-              let (places, runs, opens) = passes.rest slot beside (taken-if slot before is) in
+              let (places, runs, opens, upper) = passes.rest slot beside (taken-if slot before is) in
               fits-kept {rules = old.rules} {slot = slot} {past = past_at slot old} {before = before} {after = engine}
                 {world = world} {world' = world'} was
                 (record {
@@ -223,7 +224,7 @@ at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {give
                 })
                 (record { checks = (passes.same slot).0; salts = (passes.same slot).1; runs = runs; places = places;
                   needs = passes.others slot beside (taken-if slot before is); })
-                (λ is. opens ∙ was.closed (sym kept ∙ is)) (ended slot)
+                (λ is. opens ∙ was.closed (sym kept ∙ is)) (ended slot) (λ _ _. upper)
           | inr isnt ↦ record {
               number = subst (Numbered (past_at slot old).kept) (sym (passes.same slot).0) was.number;
               used = λ is. absurd (grind only (isnt, sym used ∙ is));
@@ -242,7 +243,7 @@ at-first {old} {before} {middle} {engine} {world} {world'} {parts} {alone} {give
           middle = middle; took = passed.took at part found; stopped = stops.those part.slot;
           place = passes.place at part found;
           piece = piece; runs = runs; was_piece = is_piece;
-          closed = passes.closed at part found; ready = passes.ready at part found; needs = passes.needs at part found;
+          closed = passes.closed at part found; upper = passes.upper at part found; ready = passes.ready at part found; needs = passes.needs at part found;
           salts = (passes.same part.slot).1; checks = (passes.same part.slot).0;
           ended = ended part.slot;
         });

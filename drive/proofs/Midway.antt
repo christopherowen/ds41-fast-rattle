@@ -1,32 +1,71 @@
 -- In the middle of a turn `stage` agrees with what the mover has after the passes before. Start at `midway`.
 
-from RattleGenerated.Prelude use Some, ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget, cond
 mod Midway {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Placed, has_job, is_kept, is_used, past_at
 from Rattle.begin.specs.Agrees use Agrees
-from Rattle.begin.specs.Lemmas.Turns use Here, needs-beside, ran-beside, runs-agree
-from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, texts_of
+from Rattle.begin.specs.Lemmas.Lists use long-drop
+from Rattle.begin.specs.Lemmas.Turns use Here, long-take, needs-beside, ran-beside, runs-agree
+from Rattle.begin.specs.Mover use Place, World
+from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, prompt_in, texts_of
 from Rattle.begin.types use Pasts
-from Rattle.drive.crate.proofs.Sent use not-yet, some-well
-from Rattle.drive.specs.Steps use Ran_to, engine_in
+from Rattle.drive.crate.proofs.Sent use not-yet, some-apart, some-well
+from Rattle.drive.specs.Few use prompt_at
+from Rattle.drive.specs.Sent use Reads_again, Reads_place
+from Rattle.drive.specs.Steps use Begins_turn, Ran_to, engine_in, parts_in
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, flight-Flight as Flight
 from Rattle.lead.specs use nobody
+from Rattle.serve.specs use IsPart, held_by, job_of, text_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
-from native.List use get_elem?, get_or, take
-from std.Bool use true
+from native.Bool use ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use true, ◌||◌
+from std.List use List
 from std.Logic use inl, inr
 from std.Option use none
 from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- What is remembered of a slot whose rows run again says so when a turn begins, and nothing of it has run since.
+pub reads-again : {pasts : Pasts} {run : Running} {world : World} → Begins_turn pasts run world
+    → Reads_again (engine_in run) world.places (parts_in run)
+reads-again {pasts} {run} {world} begins at part found =
+    let engine = engine_in run in
+    let plan = begins.planned.each at part found in
+    let inside : part.slot < engine.memory.count = (begins.inside at part found).0 in
+    let is_used_it : is_used part.slot engine ≡ true = ap (λ job. has_job job || is_kept part.slot engine) plan.is_job in
+    let of = (begins.right.fits.slots part.slot inside).used is_used_it in
+    let slot_there : ltb part.slot engine.memory.count ≡ true = grind only inside in
+    let prompt : prompt_at engine part.slot ≡ plan.one.prompt =
+      ap (λ test. cond test (prompt_in (job_of part.slot engine)) 0) slot_there ∙ ap prompt_in plan.is_job in
+    on plan prompt (world.places part.slot) (of.place plan.one plan.is_job).0
+  where
+    on : (plan : IsPart (engine_in run) part) → prompt_at (engine_in run) part.slot ≡ plan.one.prompt → (place : Place)
+        → Placed (past_at part.slot pasts) (held_by part.slot (engine_in run)) plan.one.prompt (text_of part.slot (engine_in run)) place
+        → Reads_place (engine_in run) place part
+    on _ _ (Place.Has _) _ = _
+    on plan prompt (Place.Again start kept told) placed =
+        (omega only (placed.1, plan.from), three, omega only (placed.5, plan.from, prompt))
+      where
+        text : List ℕ
+        text = text_of part.slot (engine_in run)
+        three : 3 ≤ length told
+        three =
+            let long : 3 ≤ length (drop (start - 3) text) =
+              omega only (long-drop (start - 3) text, placed.3, placed.4, plan.from, plan.fits) in
+            omega only (ap length placed.2, long-take 3 (drop (start - 3) text) long)
 
 pub midway : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {stage : Stage}
     → Ran_to pasts run flight (take count flight.forwards) stage → (world : World) × Agrees world stage
 midway {run = run} {flight = flight} count {stage = stage} ran =
     (all_ran (texts_of (engine_in run)) (all_asked ran.runs) (all_parts ran.runs) ran.first,
       runs-agree {texts = texts_of (engine_in run)} ran.runs {world = ran.first} {stage = ran.start} {last = stage} ran.taken
-        (some-well {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 count ran.runs ran.flown) ran.agrees)
+        (some-apart {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 count ran.runs ran.flown)
+        (some-well {𝓁} ran.begins.planned ran.begins.inside ran.flies.1 ran.first.places (reads-again ran.begins) count ran.runs
+          ran.flown)
+        ran.agrees)
 
 -- No pass before the next one has touched its slots: they still have what they had when the turn began.
 pub untouched : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage}

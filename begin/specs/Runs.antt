@@ -45,6 +45,7 @@ one_ran texts asked part world = record world {
   opens = at part.slot (ltb 0 (length part.drafts)) world.opens;
   ready = at part.slot (ends_prompt asked part) world.ready;
   needs = at part.slot (needs_after asked part (world.needs part.slot)) world.needs;
+  upper = at part.slot true world.upper;
 }
 
 abbrev pub all_ran : (texts : ℕ → List ℕ) → List Asked → List Rows → World → World
@@ -60,12 +61,20 @@ all_stopped (part ∷ rest) world = all_stopped rest (record world { opens = at 
 abbrev pub ran : (texts : ℕ → List ℕ) → List Asked → Work → World → World
 ran texts asked work world = cond (ltb work.to 40) (all_stopped work.parts world) (all_ran texts asked work.parts world)
 
--- Each part goes on in a text that has all tokens before it, and one that ends its prompt is asked for its state.
-abbrev pub Asks_well : (kind : ℕ) → (texts : ℕ → List ℕ) → List Asked → List Rows → Type 0
-Asks_well kind texts (asked ∷ more) (part ∷ rest) =
-    ((part.from ≤ length (texts part.slot)) × (ends_prompt asked part ≡ true → kind ≢ 0)) × Asks_well kind texts more rest
-Asks_well _ _ [] _ = ⊤
-Asks_well _ _ (_ ∷ _) [] = ⊤
+-- Rows only run again for a prompt. Then these reach the ones that are kept, and the mover was told the last tokens before
+-- them.
+abbrev pub Follows : (kind : ℕ) → Place → Rows → Type 0
+Follows _ (Place.Has _) _ = ⊤
+Follows kind (Place.Again _ kept told) part = (kind ≢ 2) × (kept ≤ part.from + length part.tokens) × (3 ≤ length told)
+
+-- Each part goes on in a text that has all tokens before it, and one that ends its prompt is asked for its state. `places`
+-- are those before the pass.
+abbrev pub Asks_well : (kind : ℕ) → (texts : ℕ → List ℕ) → (places : ℕ → Place) → List Asked → List Rows → Type 0
+Asks_well kind texts places (asked ∷ more) (part ∷ rest) =
+    ((part.from ≤ length (texts part.slot)) × (ends_prompt asked part ≡ true → kind ≢ 0) × Follows kind (places part.slot) part)
+      × Asks_well kind texts places more rest
+Asks_well _ _ _ [] _ = ⊤
+Asks_well _ _ _ (_ ∷ _) [] = ⊤
 
 -- ## Cuts
 
@@ -83,11 +92,17 @@ abbrev pub ready_cut : Cut → World → Bool
 ready_cut one world =
     cond (world.opens one.slot) (ltb 0 one.rows) (world.ready one.slot && eqb one.length (long (world.places one.slot)))
 
+-- The rows before the cut are there in all layers if they were drafts, or if nothing is lost.
+abbrev pub upper_cut : Cut → World → Bool
+upper_cut one world =
+    cond (world.opens one.slot) (ltb 0 one.rows) (world.upper one.slot && eqb one.length (long (world.places one.slot)))
+
 abbrev pub one_cut : Cut → World → World
 one_cut one world = record world {
   places = at one.slot (place_cut one.length (world.places one.slot)) world.places;
   opens = at one.slot false world.opens;
   ready = at one.slot (ready_cut one world) world.ready;
+  upper = at one.slot (upper_cut one world) world.upper;
 }
 
 abbrev pub shorter : List Cut → World → World
@@ -220,10 +235,10 @@ abbrev pub all_parts : List Run_of → List Rows
 all_parts [] = []
 all_parts ((_, work) ∷ rest) = work.parts ++ all_parts rest
 
-abbrev pub Runs_well : (texts : ℕ → List ℕ) → List Run_of → Type 0
-Runs_well _ [] = ⊤
-Runs_well texts ((asked, work) ∷ rest) =
-    (40 ≤ work.to) × Asks_well work.kind texts asked work.parts × Runs_well texts rest
+abbrev pub Runs_well : (texts : ℕ → List ℕ) → (places : ℕ → Place) → List Run_of → Type 0
+Runs_well _ _ [] = ⊤
+Runs_well texts places ((asked, work) ∷ rest) =
+    (40 ≤ work.to) × Asks_well work.kind texts places asked work.parts × Runs_well texts places rest
 
 -- `stage` takes the `Shorten`, or there is none.
 abbrev pub Shortens : List Cut → (before after : Stage) → Type 0
@@ -244,6 +259,7 @@ slots_in (one ∷ rest) = one.slot ∷ slots_in rest
 abbrev pub taken_over : (slot : ℕ) → List ℕ → World → World
 taken_over slot tokens world = record world {
   places = at slot (Place.Has tokens) world.places; opens = at slot false world.opens; ready = at slot true world.ready;
+  upper = at slot true world.upper;
 }
 
 -- Nobody has the slots of these branches. So nobody misses what they had.

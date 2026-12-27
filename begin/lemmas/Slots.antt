@@ -41,8 +41,9 @@ pub fits-kept : {rules : Rules} {slot : ℕ} {past : Past} {before after : Engin
     → Fits_slot rules slot past before world → No_more slot before after → Same_world slot world world'
     → (is_kept slot after ≡ true → world'.opens slot ≡ false)
     → (is_kept slot after ≡ true → job_of slot after ≡ None)
+    → ((job : Job) → job_of slot after ≡ Some job → world'.upper slot ≡ world.upper slot)
     → Fits_slot rules slot past after world'
-fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same closed ended = record {
+fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same closed ended upper = record {
   number = subst (Numbered past.kept) (sym same.checks) fits.number;
   used = λ is.
     let old = fits.used (less.used is) in
@@ -65,6 +66,7 @@ fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same
           subst (λ n. (past.until ≡ 0) ⊎ ((n < past.until) × (past.until ≤ job.prompt))) (sym held) until);
       needs = λ job is_job. omega only (same.needs, old.needs job (less.job job is_job));
       within = old.within;
+      upper = λ job is_job. upper job is_job ∙ old.upper job (less.job job is_job);
     };
   closed = closed;
   ended = ended;
@@ -124,7 +126,8 @@ fits-alike {pasts} {before} {after} {world} alike fits = record {
       (record {
         used = λ is. sym (alike-used {before = before} {after = after} alike slot) ∙ is;
         text = λ _. same.text; held = λ _. untouched-held same; job = λ job is. sym same.job ∙ is;
-      }) same-world (λ is. was.closed (sym kept ∙ is)) (λ is. same.job ∙ was.ended (sym kept ∙ is));
+      }) same-world (λ is. was.closed (sym kept ∙ is)) (λ is. same.job ∙ was.ended (sym kept ∙ is))
+        (λ _ _. refl);
   others = λ number later. fits.others number (omega only (later, alike.count));
 }
 

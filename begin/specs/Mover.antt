@@ -41,6 +41,8 @@ pub record World : Type 0 where
   -- How long a slot has to be before it has all rows that its next token needs. An earlier chunk of a prompt leaves some out,
   -- and only the rest of that prompt brings them.
   pub needs : ℕ → ℕ
+  -- Whether a slot still has the last rows before its next token in all layers. A cut may leave it without some.
+  pub upper : ℕ → Bool
   -- The checkpoints by their numbers.
   pub checks : ℕ → Option Check
   -- For which salt a slot's pages are.
@@ -77,6 +79,10 @@ abbrev pub closes : List ℕ → (ℕ → Bool) → ℕ → Bool
 closes [] opens = opens
 closes (slot ∷ rest) opens = closes rest (at slot false opens)
 
+abbrev pub fills : List ℕ → (ℕ → Bool) → ℕ → Bool
+fills [] upper = upper
+fills (slot ∷ rest) upper = fills rest (at slot true upper)
+
 abbrev pub needs_none : List ℕ → (ℕ → ℕ) → ℕ → ℕ
 needs_none [] needs = needs
 needs_none (slot ∷ rest) needs = needs_none rest (at slot 0 needs)
@@ -88,17 +94,17 @@ does (Order.Restore slot _ number) world =
     record world {
       places = at slot (restored (world.checks number) (world.places slot)) world.places;
       ready = at slot true world.ready;
-      needs = at slot 0 world.needs;
+      needs = at slot 0 world.needs; upper = at slot true world.upper;
     }
 does (Order.Forget numbers) world = record world { checks = forgets numbers world.checks; }
 does (Order.Reset slots) world =
     record world {
       places = resets slots world.places; opens = closes slots world.opens; ready = closes slots world.ready;
-      needs = needs_none slots world.needs;
+      needs = needs_none slots world.needs; upper = fills slots world.upper;
     }
 does (Order.Replay slot from_ kept) world =
     record world { places = at slot (Again from_ kept []) world.places; ready = at slot false world.ready;
-      needs = at slot 0 world.needs; }
+      needs = at slot 0 world.needs; upper = at slot true world.upper; }
 does (Order.Ahead slot _ tokens) world =
     record world { places = at slot (told_of (world.places slot) tokens) world.places; }
 does _ world = world
@@ -201,7 +207,7 @@ Is_taken slot engine = (job_of slot engine ≢ None) ⊎ (is_parked slot engine.
 pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine) (world world' : World) : Type 0 where
   pub rest : (slot : ℕ) → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → slot ≢ part.slot) → Is_taken slot before
       → (world'.places slot ≡ world.places slot) × (world'.runs slot ≡ world.runs slot)
-        × (world'.opens slot ≡ world.opens slot)
+        × (world'.opens slot ≡ world.opens slot) × (world'.upper slot ≡ world.upper slot)
   -- The slot has the state after the rows that stayed. If it is empty now, its state doesn't matter.
   pub place : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < held_by part.slot after
       → world'.places part.slot ≡ Has (take (held_by part.slot after) (text_of part.slot after))
@@ -210,6 +216,8 @@ pub record Passes (parts : List Part) (alone : List Bool) (before after : Engine
         × ((job : _) → job_of part.slot before ≡ Some job
           → Was (get_or alone at false) job.prompt (world.places part.slot) part piece)
   pub closed : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → world'.opens part.slot ≡ false
+  -- A pass brings all layers of the rows that it runs.
+  pub upper : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → 0 < held_by part.slot after → world'.upper part.slot ≡ true
   -- The part had the last rows of its prompt.
   pub ready : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
       → (job : _) → job_of part.slot before ≡ Some job → part.from < job.prompt → job.prompt ≤ held_by part.slot after

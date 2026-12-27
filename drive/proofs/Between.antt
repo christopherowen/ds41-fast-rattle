@@ -11,7 +11,7 @@ from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, still-shut
 from Rattle.begin.specs.Lemmas.Slots use untouched-held, untouched-kept, untouched-used
 from Rattle.begin.specs.Lemmas.Told use told-both, told-obeys
 from Rattle.begin.specs.Mover use Has, Place, World, after as world_after, at
-from Rattle.begin.specs.Runs use long, one_cut, place_cut
+from Rattle.begin.specs.Runs use long, one_cut, place_cut, upper_cut
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Past, Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
@@ -137,7 +137,7 @@ pub closed-now : {pasts : Pasts} {before after : Engine} {world : World} → Fit
     → Closed after world world
 closed-now fits empties = record {
   closed = λ slot below is. (fits.slots slot (omega only (below, empties.lets_go.count))).closed (empties.kept slot is);
-  same = λ _. (refl, refl, refl, refl); needs = λ _. refl;
+  same = λ _. (refl, refl, refl, refl); needs = λ _. refl; upper = λ _ _ _. refl;
 }
 
 -- `evict` answers whether the slot was parked.
@@ -393,6 +393,12 @@ cut-rest : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
 cut-rest _ None _ _ = (refl, refl, refl)
 cut-rest _ (Some _) _ _ = (refl, refl, refl)
 
+cut-upper : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ) → other ≢ slot
+    → (cut_to slot stopped world).upper other ≡ world.upper other
+cut-upper _ None _ _ _ = refl
+cut-upper slot (Some count) world other differs =
+    at-other slot other (upper_cut (record { slot = slot; length = count; rows = 0 }) world) world.upper differs
+
 cut-needs : (slot : ℕ) (stopped : Option ℕ) (world : World) (other : ℕ)
     → (cut_to slot stopped world).needs other ≡ world.needs other
 cut-needs _ None _ _ = refl
@@ -454,6 +460,7 @@ ended-matches {stage} {pasts} {pasts'} {before} {middle} {after} {slot} {job} {s
       same = λ other. let (checks, salts, runs) = cut-rest slot stopped world other in
         (cut-places slot stopped world keeps other, checks, salts, runs);
       needs = λ other. cut-needs slot stopped world other;
+      upper = λ other job is. cut-upper slot stopped world other (apart other job is);
     }
 
     begun_still : (other : ℕ) → other ≢ slot → is_begun other after.begun ≡ false → is_begun other before.begun ≡ false
