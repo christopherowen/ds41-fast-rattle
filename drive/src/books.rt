@@ -25,7 +25,7 @@ ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
-ghost { from Rattle.drive.specs.Pictured use One_of };
+ghost { from Rattle.drive.specs.Pictured use One_of, Still_shows };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -330,7 +330,7 @@ impl Books {
     /// Those that have waited for another request begin again, now that it has got far enough or is gone.
     #[total]
     fn go_on(&mut self, stepper: &mut Stepper)
-        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≡ length self.old.album.owing) }
+        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≤ length self.old.album.owing) }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -413,6 +413,7 @@ impl Books {
             → (self.new.mapping ≡ []) × (mapped_in stepper.new.inner.engine ≡ turned false self.old.mapping (mapped_in stepper.old.inner.engine))
         }
         ensures says { (self.new.orders ≡ self.old.orders) × Says_same self.old self.new stepper.old.inner stepper.new.inner }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
@@ -468,6 +469,7 @@ impl Books {
             self.old.ran ≡ false → 0 < length stepper.old.inner.engine.memory.active
             → (self.new ≡ self.old) × (stepper.new ≡ stepper.old)
         }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         ensures once { (self.new.orders ≡ self.old.orders) ⊎ (self.new.ran ≡ false) }
         ensures loses {
             (gone : List ℕ) × (self.new.orders ≡ self.old.orders ++ unmaps gone) × (self.new.others ≡ self.old.others)
@@ -588,6 +590,7 @@ impl Books {
         ensures says { Says_counted stage.now self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
         ensures left { self.new.unwanted ≡ self.old.unwanted }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
@@ -629,6 +632,7 @@ impl Books {
             (one : _) → One_of one self.old.album.owing → one.slot ≡ slot
             → length self.new.album.owing < length self.old.album.owing
         }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
         ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
@@ -687,6 +691,7 @@ impl Books {
                 × Calm later
         }
         ensures alike { Goes_on_alike stepper.old stepper.new }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         ensures empties {
             Empties stepper.old.inner.engine stepper.new.inner.engine × (stepper.new.inner.begun ≡ stepper.old.inner.begun)
         }
@@ -718,7 +723,7 @@ impl Books {
     /// and others don't wait.
     #[total]
     fn restart(&mut self, stepper: &mut Stepper, slot: u32)
-        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≡ length self.old.album.owing) }
+        ensures owes { (self.new.waiting ≡ self.old.waiting) × (length self.new.album.owing ≤ length self.old.album.owing) }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }
@@ -971,6 +976,7 @@ impl Books {
     #[total]
     pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
         requires lined { Has_lines self.old.lines stepper.old.inner.engine }
+        ensures shows { Still_shows self.old self.new stepper.old stepper.new }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         ensures halves { Leaves_half self.old.orders self.new.orders (half_in self.old.pasts stepper.old) (half_in self.new.pasts stepper.new) }

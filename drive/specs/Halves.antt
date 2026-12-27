@@ -142,8 +142,9 @@ Chunk_same old new begun before after =
     (slot : ℕ) (job : Job) → is_begun slot begun ≡ true → job_of slot before ≡ Some job
     → (past_at slot new ≡ past_at slot old) × Runs_on slot before after
 
--- Whoever runs goes on in the same place, and so does the chunk.
+-- Whoever runs goes on in the same place, and so does the chunk. The same ones wait.
 abbrev pub Goes_on_alike : (before after : Stepper) → Type 0
 Goes_on_alike before after =
     (begun_part after.inner ≡ begun_part before.inner) × (after.layer ≡ before.layer)
       × ((slot : ℕ) (job : Job) → job_of slot before.inner.engine ≡ Some job → Runs_on slot before.inner.engine after.inner.engine)
+      × (after.waits ≡ before.waits)

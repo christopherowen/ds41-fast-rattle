@@ -8,7 +8,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Seen use is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
 from Rattle.drive.specs.Pictured use All_cover, Is_for, One_of, Owed, Pictured, Stands, There, first_row
 from Rattle.drive.specs.Pictures use
-    all_moved, marks_at, names, number_of, owes_new, still_runs, those_elsewhere, those_running, unnamed
+    all_moved, left_by, marks_at, moves, names, number_of, owes_new, still_runs, those_elsewhere, those_running, unnamed
 from Rattle.drive.types use pictures-Album as Album, pictures-Held as Held, pictures-Owing as Owing, pictures-Picture as Picture
 from Rattle.gallery.specs use same
 from Rattle.gallery.types use key-Key as Key, prefix_image-Mark as Mark
@@ -32,7 +32,7 @@ below-length [] _ never = absurd (grind only never)
 below-length (_ ∷ _) zero _ = omega
 below-length (_ ∷ rest) (suc at) is = omega only (below-length rest at is)
 
-elsewhere-less : (slot : ℕ) (all : List Owing) → length (those_elsewhere slot all) ≤ length all
+pub elsewhere-less : (slot : ℕ) (all : List Owing) → length (those_elsewhere slot all) ≤ length all
 elsewhere-less slot [] = omega
 elsewhere-less slot (one ∷ rest) = on (eqb one.slot slot) (elsewhere-less slot rest)
   where
@@ -67,9 +67,20 @@ running-less engine (one ∷ rest) = on (still_runs engine one) (running-less en
     on false less = omega only less
 
 pub moved-length : (before slot id : ℕ) (waits : Bool) (kept : ℕ) (all : List Owing)
-    → length (all_moved before slot id waits kept all) ≡ length all
-moved-length _ _ _ _ _ [] = refl
-moved-length before slot id waits kept (_ ∷ rest) = ap suc (moved-length before slot id waits kept rest)
+    → length (all_moved before slot id waits kept all) ≤ length all
+moved-length _ _ _ _ _ [] = omega
+moved-length before slot id waits kept (one ∷ rest) =
+    on (moves before id one) (eqb one.slot slot) (moved-length before slot id waits kept rest)
+  where
+    later : List Owing
+    later = all_moved before slot id waits kept rest
+
+    on : (its here : Bool) → length later ≤ length rest
+        → length (cond its (record { slot = slot; id = id; waits = waits; left = left_by waits kept one.left } ∷ later)
+            (cond here later (one ∷ later))) ≤ length (one ∷ rest)
+    on true _ less = omega only less
+    on false true less = omega only less
+    on false false less = omega only less
 
 pub new-length : (slot id : ℕ) (waits : Bool) (left : List Picture) → length (owes_new slot id waits left) ≤ 1
 new-length _ _ _ [] = omega

@@ -1,0 +1,384 @@
+-- Every request that has a slot keeps its pictures while others end, and gets them when it begins. Start at `ends-right` and
+-- `comes-in`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Showing ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.begin.specs use forget, past_at
+from Rattle.begin.specs.Lemmas.Slots use untouched-held
+from Rattle.begin.types use Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use closing, none-begun
+from Rattle.drive.crate.proofs.Halted use runs-held
+from Rattle.drive.crate.proofs.Seen use
+    Same_rows, drops-both, drops-none, drops-still, is-first, is-later, none-of, one-or-later, pictured-on
+from Rattle.drive.specs use unmaps
+from Rattle.drive.specs.Halves use Goes_on_alike
+from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.specs.Pictured use
+    All_cover, Covers, Is_for, One_of, Owed, Pictured, Stands, There, Waits_right, drops_any, first_row, mark_end
+from Rattle.drive.specs.Pictures use marks_at, number_of, those_elsewhere
+from Rattle.drive.types use pictures-Album as Album, pictures-Owing as Owing, pictures-Picture as Picture
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.orders.types use Order
+from Rattle.serve.specs use Beside, held_by, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.shown.types use Place
+from Rattle.step.types use Stepper
+from Rattle.turn.specs use hold_of
+from Rattle.turn.types use Hold, Waits
+from Rattle.weave.specs use is_begun
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The album
+
+-- For those who run it is as it was.
+pub record Same_album (was now : Album) (engine : Engine) : Type 0 where
+  pub marks : now.marks ≡ was.marks
+  pub held : now.held ≡ was.held
+  pub owing : (one : Owing) (job : Job) → job_of one.slot engine ≡ Some job → One_of one was.owing → One_of one now.owing
+  pub owed : (one : Owing) → One_of one now.owing → One_of one was.owing
+
+stands-on : {was now : Album} {slot : ℕ} {mark : Mark} {place : Place} → now.held ≡ was.held → Stands was slot mark place
+    → Stands now slot mark place
+stands-on {mark = mark} held it = record {
+  slot = it.slot; from_ = it.from_; end = it.end; number = ap (number_of mark.key) held ∙ it.number;
+}
+
+is-for-on : {was now : Album} {old new : Pasts} {before after : Engine} {done : List Part} {place : Place} → now.held ≡ was.held
+    → marks_at now place.slot ≡ marks_at was place.slot
+    → ((job : Job) → job_of place.slot before ≡ Some job → job_of place.slot after ≡ Some job)
+    → first_row new after place.slot ≡ first_row old before place.slot
+    → Is_for was old before done place → Is_for now new after done place
+is-for-on {place = place} held marks jobs rows it = record {
+  job = it.job; runs = jobs it.job it.runs; mark = it.mark;
+  among = subst (One_of it.mark) (sym marks) it.among;
+  stands = stands-on held it.stands;
+  later = subst (◌< place.end) (sym rows) it.later;
+  not_run = it.not_run;
+}
+
+owed-on : {was now : Album} {slot id : ℕ} {mark : Mark}
+    → ((one : Owing) → one.slot ≡ slot → One_of one was.owing → One_of one now.owing) → Owed was slot id mark → Owed now slot id mark
+owed-on owing it = record {
+  one = it.one; among = owing it.one it.slot it.among; slot = it.slot; id = it.id; picture = it.picture; left = it.left; is = it.is;
+}
+
+there-on : {was now : Album} {slot : ℕ} {mark : Mark} {orders later : List Order} {places : List Place} → now.held ≡ was.held
+    → drops_any slot later ≡ false → There was slot mark orders places → There now slot mark (orders ++ later) places
+there-on {slot = slot} {orders = orders} {later = later} held none it = record {
+  place = it.place; among = it.among; stands = stands-on held it.stands; kept = drops-none slot orders later it.kept none;
+}
+
+-- ## A request that goes on
+
+pub record Goes_on (old new : Pasts) (before after : Stepper) (slot : ℕ) (one : Job) : Type 0 where
+  pub job : job_of slot before.inner.engine ≡ Some one
+  pub past : past_at slot new ≡ past_at slot old
+  pub text : text_of slot after.inner.engine ≡ text_of slot before.inner.engine
+  pub held : held_by slot after.inner.engine ≡ held_by slot before.inner.engine
+  pub hold : hold_of slot after.waits.holds ≡ hold_of slot before.waits.holds
+  pub begun : is_begun slot before.inner.begun ≡ false → is_begun slot after.inner.begun ≡ false
+
+goes-rows : {old new : Pasts} {before after : Stepper} {slot : ℕ} {one : Job} → Goes_on old new before after slot one
+    → first_row new after.inner.engine slot ≡ first_row old before.inner.engine slot
+goes-rows {old} {after = after} {slot = slot} it =
+    ap (λ past. cond (eqb past.again 0) (held_by slot after.inner.engine) past.again) it.past
+      ∙ ap (λ held. cond (eqb (past_at slot old).again 0) held (past_at slot old).again) it.held
+
+-- One that waits can still begin anew, and nothing of its pictures has gone out.
+abbrev Can_begin : Album → Pasts → Stepper → (slot : ℕ) → Job → Type 0
+Can_begin album pasts stepper slot one =
+    ((past_at slot pasts).waits ≡ true) × (length (text_of slot stepper.inner.engine) ≡ one.prompt)
+      × (is_begun slot stepper.inner.begun ≡ false) × ((mark : Mark) → One_of mark (marks_at album slot) → Owed album slot one.id mark)
+
+goes-waits : {was now : Album} {old new : Pasts} {before after : Stepper} {slot : ℕ} {one : Job} {hold : Hold}
+    → Goes_on old new before after slot one → marks_at now slot ≡ marks_at was slot
+    → ((one : Owing) → one.slot ≡ slot → One_of one was.owing → One_of one now.owing)
+    → Waits_right was old before → hold_of slot after.waits.holds ≡ Some hold
+    → Can_begin now new after slot one
+goes-waits {slot = slot} {one = one} {hold = hold} it marks owing waits is =
+    let (waits, prompt, begun, all) = waits.holds slot one hold it.job (sym it.hold ∙ is) in
+    (ap (λ past. past.waits) it.past ∙ waits, ap length it.text ∙ prompt, it.begun begun,
+      λ mark among. owed-on owing (all mark (subst (One_of mark) marks among)))
+
+-- Requests have ended, and nobody has come.
+pub ends-right : {was now : Album} {old new : Pasts} {before after : Stepper} (orders later : List Order) {places : List Place}
+    → Same_album was now after.inner.engine
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on old new before after slot one)
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → drops_any slot later ≡ false)
+    → Pictured was old before.inner.engine [] orders places × Waits_right was old before
+    → Pictured now new after.inner.engine [] (orders ++ later) places × Waits_right now new after
+ends-right {was} {now} {old} {new} {before} {after} orders later {places} album goes keeps (it, waits) =
+    let marks_on : (slot : ℕ) → marks_at now slot ≡ marks_at was slot = λ slot. ap (λ marks. get_or marks slot []) album.marks in
+    let on : Pictured was new after.inner.engine [] (orders ++ later) places =
+      pictured-on orders later (record {
+        jobs = λ slot one runs. (goes slot one runs).job;
+        rows = λ slot one runs. goes-rows (goes slot one runs);
+        texts = λ slot one runs. (goes slot one runs).text;
+        kept = keeps;
+      }) it in
+    (record {
+      placed = λ place among. elim (on.placed place among) [
+        | inl dropped ↦ inl dropped
+        | inr (inl gone) ↦ inr (inl gone)
+        | inr (inr its) ↦ inr (inr (is-for-on album.held (marks_on place.slot) (λ _ runs. runs) refl its))
+      ];
+      whole = λ slot one mark runs among more. elim (on.whole slot one mark runs (subst (One_of mark) (marks_on slot) among) more) [
+        | inl owed ↦ inl (owed-on (λ other its. album.owing other one (ap (λ slot. job_of slot after.inner.engine) its ∙ runs)) owed)
+        | inr (inl there) ↦ inr (inl (record {
+            place = there.place; among = there.among; stands = stands-on album.held there.stands; kept = there.kept;
+          }))
+        | inr (inr has_run) ↦ inr (inr has_run)
+      ];
+      owed = λ one picture job among left runs its.
+        subst (One_of picture.mark) (sym (marks_on one.slot)) (on.owed one picture job (album.owed one among) left runs its);
+      covered = λ slot one runs mark among. on.covered slot one runs mark (subst (One_of mark) (marks_on slot) among);
+    }, record {
+      holds = λ slot one hold runs is.
+        goes-waits (goes slot one runs) (marks_on slot)
+          (λ other its. album.owing other one (ap (λ slot. job_of slot after.inner.engine) its ∙ runs)) waits is;
+      owing = λ one job among runs its is.
+        let its_own = goes one.slot job runs in
+        λ none. waits.owing one job (album.owed one among) its_own.job its is (sym its_own.hold ∙ none);
+    })
+
+-- The same, where the orders are known by an equation.
+pub ends-as : {was now : Album} {old new : Pasts} {before after : Stepper} {all : List Order} (orders later : List Order)
+    {places : List Place} → all ≡ orders ++ later → Same_album was now after.inner.engine
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on old new before after slot one)
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → drops_any slot later ≡ false)
+    → Pictured was old before.inner.engine [] orders places × Waits_right was old before
+    → Pictured now new after.inner.engine [] all places × Waits_right now new after
+ends-as {now = now} {new = new} {after = after} orders later {places} are album goes keeps right =
+    subst (λ all. Pictured now new after.inner.engine [] all places × Waits_right now new after) (sym are)
+      (ends-right orders later album goes keeps right)
+
+pub album-same : {was now : Album} {engine : Engine} → now ≡ was → Same_album was now engine
+album-same same = record {
+  marks = ap (λ (album : Album). album.marks) same;
+  held = ap (λ (album : Album). album.held) same;
+  owing = λ one _ _ there. subst (λ (album : Album). One_of one album.owing) (sym same) there;
+  owed = λ one there. subst (λ (album : Album). One_of one album.owing) same there;
+}
+
+pub goes-alike : {old new : Pasts} {before after : Stepper} → Goes_on_alike before after → after.inner.begun ≡ before.inner.begun
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → job_of slot before.inner.engine ≡ Some one)
+    → ((slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → past_at slot new ≡ past_at slot old)
+    → (slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on old new before after slot one
+goes-alike (_, _, runs, waits) begun jobs pasts slot one is =
+    let its = runs slot one (jobs slot one is) in
+    record {
+      job = jobs slot one is; past = pasts slot one is; text = its.text; held = runs-held its;
+      hold = ap (λ (waits : Waits). hold_of slot waits.holds) waits; begun = λ none. ap (is_begun slot) begun ∙ none;
+    }
+
+-- Slabs have got memory, or lost it.
+pub goes-slabs : {pasts : Pasts} {before after : Stepper} → Only_slabs before.inner after.inner → after.waits ≡ before.waits
+    → (slot : ℕ) (one : Job) → job_of slot after.inner.engine ≡ Some one → Goes_on pasts pasts before after slot one
+goes-slabs (alike, begun) waits slot one is =
+    let same = alike.each_slot slot in
+    record {
+      job = sym same.job ∙ is; past = refl; text = same.text; held = untouched-held same;
+      hold = ap (λ (waits : Waits). hold_of slot waits.holds) waits; begun = λ none. ap (is_begun slot) begun ∙ none;
+    }
+
+pub forget-drops : (slots : List ℕ) (slot : ℕ) → drops_any slot (forget slots) ≡ false
+forget-drops [] _ = refl
+forget-drops (_ ∷ _) _ = refl
+
+pub unmaps-drops : (slabs : List ℕ) (slot : ℕ) → drops_any slot (unmaps slabs) ≡ false
+unmaps-drops [] _ = refl
+unmaps-drops (_ ∷ _) _ = refl
+
+pub closing-drops : (slot : ℕ) (stopped : Option ℕ) (other : ℕ) → other ≢ slot → drops_any other (closing slot stopped) ≡ false
+closing-drops _ None _ _ = refl
+closing-drops slot (Some _) other apart = differs (eqb slot other) refl
+  where
+    differs : (its : Bool) → eqb slot other ≡ its → ((its || false) || false) ≡ false
+    differs false _ = refl
+    differs true is = absurd (apart (grind only is))
+
+-- The request in this slot has ended, and the others are as they were.
+pub goes-beside : {pasts : Pasts} {slot : ℕ} {before after : Stepper} → Beside slot before.inner.engine after.inner.engine
+    → job_of slot after.inner.engine ≡ None → after.waits ≡ before.waits
+    → (is_begun slot before.inner.begun ≡ false → after.inner.begun ≡ before.inner.begun)
+    → (is_begun slot before.inner.begun ≡ true → after.inner.begun ≡ None)
+    → (other : ℕ) (one : Job) → job_of other after.inner.engine ≡ Some one
+    → (other ≢ slot) × Goes_on pasts pasts before after other one
+goes-beside {slot = slot} {before = before} {after = after} beside nobody waits still gone other one is =
+    let apart : other ≢ slot = λ same. absurd (grind only (sym is ∙ ap (λ slot. job_of slot after.inner.engine) same ∙ nobody)) in
+    let same = beside.others other apart in
+    (apart, record {
+      job = sym same.job ∙ is; past = refl; text = same.text; held = untouched-held same;
+      hold = ap (λ (waits : Waits). hold_of other waits.holds) waits;
+      begun = begun (is_begun slot before.inner.begun) refl;
+    })
+  where
+    begun : (its : Bool) → is_begun slot before.inner.begun ≡ its → is_begun other before.inner.begun ≡ false
+        → is_begun other after.inner.begun ≡ false
+    begun true its _ = none-begun other (gone its)
+    begun false its none = ap (is_begun other) (still its) ∙ none
+
+pub elsewhere-stays : (slot : ℕ) (all : List Owing) (one : Owing) → One_of one all → one.slot ≢ slot → One_of one (those_elsewhere slot all)
+elsewhere-stays slot [] one there _ = absurd (none-of there)
+elsewhere-stays slot (first ∷ rest) one there apart = elim (one-or-later there) [
+  | inl same ↦
+      let other : eqb first.slot slot ≡ false = not-its (eqb first.slot slot) refl (λ its. apart (ap (λ (one : Owing). one.slot) same ∙ its)) in
+      subst (One_of one) (sym (ap (λ its. cond its later (first ∷ later)) other))
+        (subst (λ first. One_of one (first ∷ later)) same (is-first one later))
+  | inr after ↦ more (eqb first.slot slot) (elsewhere-stays slot rest one after apart)
+]
+  where
+    later : List Owing
+    later = those_elsewhere slot rest
+
+    not-its : (its : Bool) → eqb first.slot slot ≡ its → first.slot ≢ slot → its ≡ false
+    not-its false _ _ = refl
+    not-its true is apart = absurd (apart (grind only is))
+
+    more : (its : Bool) → One_of one later → One_of one (cond its later (first ∷ later))
+    more true there = there
+    more false there = is-later first there
+
+pub elsewhere-was : (slot : ℕ) (all : List Owing) (one : Owing) → One_of one (those_elsewhere slot all) → One_of one all × (one.slot ≢ slot)
+elsewhere-was slot [] one there = absurd (none-of there)
+elsewhere-was slot (first ∷ rest) one there = on (eqb first.slot slot) refl there (elsewhere-was slot rest one)
+  where
+    later : List Owing
+    later = those_elsewhere slot rest
+
+    on : (its : Bool) → eqb first.slot slot ≡ its → One_of one (cond its later (first ∷ later))
+        → (One_of one later → One_of one rest × (one.slot ≢ slot)) → One_of one (first ∷ rest) × (one.slot ≢ slot)
+    on true _ there was = let (before, apart) = was there in (is-later first before, apart)
+    on false its there was = elim (one-or-later there) [
+      | inl same ↦ (subst (λ first. One_of one (first ∷ rest)) same (is-first one rest),
+          λ is. absurd (grind only (its, sym (ap (λ (one : Owing). one.slot) same) ∙ is)))
+      | inr after ↦ let (before, apart) = was after in (is-later first before, apart)
+    ]
+
+pub forgets-album : {was : Album} {engine : Engine} (slot : ℕ) → job_of slot engine ≡ None
+    → Same_album was (record was { owing = those_elsewhere slot was.owing }) engine
+forgets-album {was} {engine} slot nobody = record {
+  marks = refl; held = refl;
+  owing = λ one job runs there. elsewhere-stays slot was.owing one there
+    (λ same. absurd (grind only (sym runs ∙ ap (λ slot. job_of slot engine) same ∙ nobody)));
+  owed = λ one there. (elsewhere-was slot was.owing one there).0;
+}
+
+-- ## A request that gets a slot
+
+-- `own` is the slot, which had no request or this very one. If the request was in another slot, that one is empty now.
+pub record Comes_in (was now : Album) (old new : Pasts) (before after : Stepper) (own : ℕ) (one : Job) (later : List Order)
+    : Type 0 where
+  pub runs : job_of own after.inner.engine ≡ Some one
+  pub others : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job → Goes_on old new before after slot job
+  pub drops : drops_any own later ≡ true
+  pub keeps : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job → drops_any slot later ≡ false
+  pub held : now.held ≡ was.held
+  pub marks : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job → marks_at now slot ≡ marks_at was slot
+  pub owing : (entry : Owing) (job : Job) → entry.slot ≢ own → job_of entry.slot after.inner.engine ≡ Some job → One_of entry was.owing
+      → One_of entry now.owing
+  pub owed : (entry : Owing) → entry.slot ≢ own → One_of entry now.owing → One_of entry was.owing
+  -- What is owed to the slot now is owed to this request.
+  pub its : (entry : Owing) (picture : Picture) → entry.slot ≡ own → One_of entry now.owing → One_of picture entry.left
+      → One_of picture.mark (marks_at now own)
+  pub needs : (mark : Mark) → One_of mark (marks_at now own)
+      → (hold_of own after.waits.holds ≢ None) ⊎ (first_row new after.inner.engine own < mark_end mark) → Owed now own one.id mark
+  pub covers : All_cover (marks_at now own) one.prompt (text_of own after.inner.engine)
+  pub waits : (entry : Owing) → entry.slot ≡ own → One_of entry now.owing → entry.waits ≡ true → hold_of own after.waits.holds ≢ None
+  pub hold : hold_of own after.waits.holds ≢ None
+      → ((past_at own new).waits ≡ true) × (length (text_of own after.inner.engine) ≡ one.prompt) × (is_begun own after.inner.begun ≡ false)
+
+one-job : {one other : Job} {job : Option Job} → job ≡ Some one → job ≡ Some other → one ≡ other
+one-job is is_too = grind only (is, is_too)
+
+none-or : {A : Type 0} (one : Option A) → (one ≡ None) ⊎ ((other : A) × (one ≡ Some other))
+none-or None = inl refl
+none-or (Some one) = inr (one, refl)
+
+pub comes-in : {was now : Album} {old new : Pasts} {before after : Stepper} {own : ℕ} {one : Job} (orders later : List Order)
+    {places : List Place} → Comes_in was now old new before after own one later
+    → Pictured was old before.inner.engine [] orders places × Waits_right was old before
+    → Pictured now new after.inner.engine [] (orders ++ later) places × Waits_right now new after
+comes-in {was} {now} {old} {new} {before} {after} {own} {one} orders later {places} it (right, waits) = (record {
+      placed = λ place among. elim (same_or_not place.slot own) [
+        | inl same ↦ inl (drops-both place.slot orders later ∙ last (drops_any place.slot orders)
+            (ap (λ slot. drops_any slot later) same ∙ it.drops))
+        | inr apart ↦ elim (none-or (job_of place.slot after.inner.engine)) [
+            | inl gone ↦ inr (inl gone)
+            | inr (job, runs) ↦
+                let goes = it.others place.slot job apart runs in
+                elim (right.placed place among) [
+                  | inl dropped ↦ inl (drops-still place.slot orders later dropped)
+                  | inr (inl free) ↦ absurd (grind only (free, goes.job))
+                  | inr (inr its) ↦ inr (inr (is-for-on it.held (it.marks place.slot job apart runs)
+                      (λ other has. runs ∙ ap Some (one-job goes.job has)) (goes-rows goes) its))
+                ]
+          ]
+      ];
+      whole = λ slot job mark runs among more. elim (same_or_not slot own) [
+        | inl same ↦
+            let is : one ≡ job = one-job (ap (λ slot. job_of slot after.inner.engine) same ∙ it.runs) runs in
+            inl (subst (λ (job : Job). Owed now slot job.id mark) is (subst (λ slot. Owed now slot one.id mark) (sym same)
+              (it.needs mark (subst (λ slot. One_of mark (marks_at now slot)) same among)
+                (inr (subst (λ slot. first_row new after.inner.engine slot < mark_end mark) same more)))))
+        | inr apart ↦
+            let goes = it.others slot job apart runs in
+            elim (right.whole slot job mark goes.job (subst (One_of mark) (it.marks slot job apart runs) among)
+              (subst (◌< mark_end mark) (goes-rows goes) more)) [
+              | inl owed ↦ inl (owed-on (theirs slot job apart runs) owed)
+              | inr (inl there) ↦ inr (inl (there-on it.held (it.keeps slot job apart runs) there))
+              | inr (inr has_run) ↦ inr (inr has_run)
+            ]
+      ];
+      owed = λ entry picture job among left runs its. elim (same_or_not entry.slot own) [
+        | inl same ↦ subst (λ slot. One_of picture.mark (marks_at now slot)) (sym same) (it.its entry picture same among left)
+        | inr apart ↦
+            subst (One_of picture.mark) (sym (it.marks entry.slot job apart runs))
+              (right.owed entry picture job (it.owed entry apart among) left (it.others entry.slot job apart runs).job its)
+      ];
+      covered = λ slot job runs mark among. elim (same_or_not slot own) [
+        | inl same ↦
+            let is : one ≡ job = one-job (ap (λ slot. job_of slot after.inner.engine) same ∙ it.runs) runs in
+            subst (λ (job : Job). Covers mark job.prompt (text_of slot after.inner.engine)) is
+              (subst (λ slot. Covers mark one.prompt (text_of slot after.inner.engine)) (sym same)
+                (it.covers mark (subst (λ slot. One_of mark (marks_at now slot)) same among)))
+        | inr apart ↦
+            let goes = it.others slot job apart runs in
+            subst (Covers mark job.prompt) (sym goes.text)
+              (right.covered slot job goes.job mark (subst (One_of mark) (it.marks slot job apart runs) among))
+      ];
+    }, record {
+      holds = λ slot job hold runs is. elim (same_or_not slot own) [
+        | inl same ↦
+            let there : hold_of own after.waits.holds ≢ None = λ none. absurd (grind only (sym is ∙ ap (λ slot. hold_of slot after.waits.holds) same ∙ none)) in
+            let its : one ≡ job = one-job (ap (λ slot. job_of slot after.inner.engine) same ∙ it.runs) runs in
+            let (waits, prompt, begun) = it.hold there in
+            subst (λ (job : Job). Can_begin now new after slot job) its (subst (λ slot. Can_begin now new after slot one) (sym same)
+              (waits, prompt, begun, λ mark among. it.needs mark among (inl there)))
+        | inr apart ↦
+            goes-waits (it.others slot job apart runs) (it.marks slot job apart runs) (theirs slot job apart runs) waits is
+      ];
+      owing = λ entry job among runs its is. elim (same_or_not entry.slot own) [
+        | inl same ↦ λ none. it.waits entry same among is (sym (ap (λ slot. hold_of slot after.waits.holds) same) ∙ none)
+        | inr apart ↦
+            let goes = it.others entry.slot job apart runs in
+            λ none. waits.owing entry job (it.owed entry apart among) goes.job its is (sym goes.hold ∙ none)
+      ];
+    })
+  where
+    last : (first : Bool) {other : Bool} → other ≡ true → (first || other) ≡ true
+    last true _ = refl
+    last false is = is
+
+    theirs : (slot : ℕ) (job : Job) → slot ≢ own → job_of slot after.inner.engine ≡ Some job
+        → (entry : Owing) → entry.slot ≡ slot → One_of entry was.owing → One_of entry now.owing
+    theirs slot job apart runs entry its =
+        it.owing entry job (λ same. apart (sym its ∙ same)) (ap (λ slot. job_of slot after.inner.engine) its ∙ runs)

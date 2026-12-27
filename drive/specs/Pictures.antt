@@ -57,14 +57,16 @@ abbrev pub owes_new : (slot id : ℕ) (waits : Bool) → List Picture → List O
 owes_new _ _ _ [] = []
 owes_new slot id waits (one ∷ rest) = [ record { slot = slot; id = id; waits = waits; left = one ∷ rest } ]
 
--- The request `id` has gone from the slot `before` to another one.
-abbrev pub moved : (before slot id : ℕ) (waits : Bool) (kept : ℕ) → Owing → Owing
-moved before slot id waits kept one = cond (eqb one.slot before && eqb one.id id)
-    (record { slot = slot; id = id; waits = waits; left = left_by waits kept one.left }) one
+-- The request `id` has gone from the slot `before` to another one. What is left there of an earlier one goes.
+abbrev pub moves : (before id : ℕ) → Owing → Bool
+moves before id one = eqb one.slot before && eqb one.id id
 
 abbrev pub all_moved : (before slot id : ℕ) (waits : Bool) (kept : ℕ) → List Owing → List Owing
 all_moved _ _ _ _ _ [] = []
-all_moved before slot id waits kept (one ∷ rest) = moved before slot id waits kept one ∷ all_moved before slot id waits kept rest
+all_moved before slot id waits kept (one ∷ rest) =
+    let later = all_moved before slot id waits kept rest in
+    cond (moves before id one) (record { slot = slot; id = id; waits = waits; left = left_by waits kept one.left } ∷ later)
+      (cond (eqb one.slot slot) later (one ∷ later))
 
 abbrev pub still_runs : Engine → Owing → Bool
 still_runs engine one = ltb one.slot engine.memory.count && is_its one.id (job_of one.slot engine)

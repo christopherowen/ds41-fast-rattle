@@ -112,7 +112,7 @@ books-impl-Books-go_on = record {
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
         (half_in now.self.old.pasts now.stepper.old)
       × (now.self.old.waiting ≡ now.args.self.old.waiting)
-      × (length now.self.old.album.owing ≡ length now.args.self.old.album.owing);
+      × (length now.self.old.album.owing ≤ length now.args.self.old.album.owing);
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -126,7 +126,7 @@ books-impl-Books-mapped = record {
         × (turned false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
           ≡ turned false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)))
     × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
-    × (now.stepper.old.layer ≡ now.args.stepper.old.layer);
+    × (now.stepper.old.layer ≡ now.args.stepper.old.layer) × (now.stepper.old.waits ≡ now.args.stepper.old.waits);
 }
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
@@ -140,7 +140,7 @@ books-impl-Books-shrink = record {
     × Each_turns true now.slabs (mapped_in now.args.stepper.old.inner.engine)
     × (mapped_in now.stepper.old.inner.engine ≡ turned true now.slabs (mapped_in now.args.stepper.old.inner.engine))
     × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
-    × (now.stepper.old.layer ≡ now.args.stepper.old.layer);
+    × (now.stepper.old.layer ≡ now.args.stepper.old.layer) × (now.stepper.old.waits ≡ now.args.stepper.old.waits);
   loop-slabs-measure = λ now. length now.left;
 }
 

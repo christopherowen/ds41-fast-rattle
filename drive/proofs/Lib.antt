@@ -55,6 +55,8 @@ pub mod Queue
 pub mod Resumes
 pub mod Rows
 pub mod Seen
+pub mod Showing
+pub mod Shows
 pub mod Sent
 pub mod Shortening
 pub mod Slabs

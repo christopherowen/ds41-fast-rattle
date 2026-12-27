@@ -41,7 +41,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub books-impl-Books-mapped-returns-clause-halves : goal.books-impl-Books-mapped-returns-clause-halves-goal
 books-impl-Books-mapped-returns-clause-halves it =
-    let (_, _, only, _, _, layer) = it.loop-slab.invariant in
+    let (_, _, only, _, _, layer, _) = it.loop-slab.invariant in
     let old = it.args.self.old in
     let pasts : it.args.self.new.pasts ≡ old.pasts = ap (λ (books : Books). books.pasts) it.end-self in
     let after = it.args.stepper.new in
@@ -85,7 +85,7 @@ books-impl-Books-make_room-returns-clause-halves it =
     let middle = it.borrow-evict.new in
     let gone : Goes_on_alike before middle =
       evict-alike it.evict.result {before = before} {after = middle} (λ no. (it.evict.ensures.not_parked no).0) it.evict.ensures.nobody
-        it.evict.ensures.others it.evict.ensures.begun.1 it.evict.ensures.rest.1.layer in
+        it.evict.ensures.others it.evict.ensures.begun.1 it.evict.ensures.rest.1.layer it.evict.ensures.rest.0 in
     let first : Leaves_half old.orders old.orders (half_in old.pasts before) (half_in old.pasts middle) =
       alike-halves old old {before = before} {after = middle} [] (sym (append-nil old.orders)) _ (λ _. refl) gone
         it.evict.ensures.others.same_size.0 (λ _ _ _. refl) in

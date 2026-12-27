@@ -155,6 +155,7 @@ pub record Waits_right (album : Album) (pasts : Pasts) (stepper : Stepper) : Typ
       → hold_of slot stepper.waits.holds ≡ Some hold
       → ((past_at slot pasts).waits ≡ true) × (length (text_of slot stepper.inner.engine) ≡ job.prompt)
         × (is_begun slot stepper.inner.begun ≡ false)
+        × ((mark : Mark) → One_of mark (marks_at album slot) → Owed album slot job.id mark)
   pub owing : (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot stepper.inner.engine ≡ Some job
       → job.id ≡ one.id → one.waits ≡ true → hold_of one.slot stepper.waits.holds ≢ None
 

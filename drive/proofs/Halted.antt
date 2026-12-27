@@ -141,7 +141,7 @@ same-row {before = before} {after = after} {part = part} (suc before_it) pasts p
       ∙ ap (λ tables. made row tables (prompt_at after row.slot)) tables
       ∙ ap (made row (four_of before.memory.slots.pool.tables row.slot)) prompt
 
-runs-held : {slot : ℕ} {before after : Engine} → Runs_on slot before after → held_by slot after ≡ held_by slot before
+pub runs-held : {slot : ℕ} {before after : Engine} → Runs_on slot before after → held_by slot after ≡ held_by slot before
 runs-held {slot} runs = runs.entries (4 * slot + 3) omega
 
 pub part-same : (begun : Maybe Begun) {before after : Engine} → ((slot : ℕ) → is_begun slot begun ≡ true → Runs_on slot before after)
@@ -190,29 +190,30 @@ runs-both one other = record {
 -- ## Steps between two turns
 
 pub alike-none : {stepper : Stepper} → Goes_on_alike stepper stepper
-alike-none = (refl, refl, λ _ _ _. record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; })
+alike-none = (refl, refl, λ _ _ _. record { text = refl; job = refl; tables = λ _ _. refl; entries = λ _ _. refl; }, refl)
 
 pub alike-both : {a b c : Stepper} → Goes_on_alike a b → Goes_on_alike b c → Goes_on_alike a c
-alike-both {a} {b} {c} (part, layer, runs) (part', layer', runs') =
+alike-both {a} {b} {c} (part, layer, runs, waits) (part', layer', runs', waits') =
     (part' ∙ part, layer' ∙ layer, λ slot job has.
       let one = runs slot job has in
-      runs-both {slot = slot} {a = a.inner.engine} {b = b.inner.engine} {c = c.inner.engine} one (runs' slot job (one.job ∙ has)))
+      runs-both {slot = slot} {a = a.inner.engine} {b = b.inner.engine} {c = c.inner.engine} one (runs' slot job (one.job ∙ has)), waits' ∙ waits)
 
 -- A slot is emptied that nobody runs in.
 pub evict-alike : (is : Bool) {slot : ℕ} {before after : Stepper} → (is ≡ false → after ≡ before)
     → (is ≡ true → job_of slot before.inner.engine ≡ None) → Beside slot before.inner.engine after.inner.engine
-    → begun_part after.inner ≡ begun_part before.inner → after.layer ≡ before.layer → Goes_on_alike before after
-evict-alike false {before = before} same _ _ _ _ = subst (Goes_on_alike before) (sym (same refl)) (alike-none {stepper = before})
-evict-alike true {slot} {before} _ nobody beside part layer =
+    → begun_part after.inner ≡ begun_part before.inner → after.layer ≡ before.layer → after.waits ≡ before.waits
+    → Goes_on_alike before after
+evict-alike false {before = before} same _ _ _ _ _ = subst (Goes_on_alike before) (sym (same refl)) (alike-none {stepper = before})
+evict-alike true {slot} {before} _ nobody beside part layer waits =
     (part, layer, λ other job has. untouched-runs (beside.others other (λ same.
-      absurd (grind only (sym (ap (λ slot. job_of slot before.inner.engine) same ∙ nobody refl) ∙ has)))))
+      absurd (grind only (sym (ap (λ slot. job_of slot before.inner.engine) same ∙ nobody refl) ∙ has)))), waits)
 
 pub alike-halves : (old new : Books) {before after : Stepper} (later : List Order) → new.orders ≡ old.orders ++ later
     → No_branches later → ((half : Option Half) → half_after later half ≡ half) → Goes_on_alike before after
     → after.inner.engine.memory.count ≡ before.inner.engine.memory.count
     → ((slot : ℕ) (job : Job) → job_of slot after.inner.engine ≡ Some job → past_at slot new.pasts ≡ past_at slot old.pasts)
     → Leaves_half old.orders new.orders (half_in old.pasts before) (half_in new.pasts after)
-alike-halves old new {before} {after} later are plain keeps (part, layer, runs) count past =
+alike-halves old new {before} {after} later are plain keeps (part, layer, runs, _) count past =
     (later, are, plain, keeps (half_in old.pasts before)
       ∙ sym (half-stays {old = old.pasts} {new = new.pasts} {before = before} {after = after} part layer count
         (λ slot job _ has. let one = runs slot job has in (past slot job (one.job ∙ has), one))))

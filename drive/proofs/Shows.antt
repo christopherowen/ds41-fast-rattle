@@ -1,0 +1,165 @@
+-- The books keep the pictures of all requests right while some end. The lemmas are in `Showing.antt`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Shows {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ
+from Rattle.begin.specs use forget, left_over, past_at
+from Rattle.begin.specs.Lemmas.Lists use not-none
+from Rattle.drive.crate.proofs.Between use closing, did-cancel, has-job
+from Rattle.drive.crate.proofs.Fitting use books-impl-Books-tidy-returns-clause-remembers
+from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
+from Rattle.drive.crate.proofs.Halted use alike-none, evict-alike
+from Rattle.drive.crate.proofs.Showing use
+    Goes_on, Same_album, album-same, closing-drops, ends-as, forget-drops, forgets-album, goes-alike, goes-beside, goes-slabs, unmaps-drops
+from Rattle.drive.specs use unmaps
+from Rattle.drive.specs.Halves use Goes_on_alike
+from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.specs.Pictured use Pictured, Shows_right, Waits_right
+from Rattle.drive.types use books-Books as Books
+from Rattle.orders.types use Order
+from Rattle.serve.specs use Cancelled, job_of
+from Rattle.serve.types use Job
+from Rattle.step.types use Stepper
+from RattleGenerated.Prelude use None, Option, Some
+from native.List use get_or
+from std.Bool use true
+from std.List use [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Requests that end
+
+pub books-impl-Books-tidy-returns-clause-shows : goal.books-impl-Books-tidy-returns-clause-shows-goal
+books-impl-Books-tidy-returns-clause-shows it places =
+    let old = it.args.self.old in
+    let after = it.args.stepper.new in
+    let (_, _, empties, begun, _, _, alike) = it.loop-slot-2.invariant in
+    let left = left_over old.pasts.slots it.engine-3.result.now None it.engine-3.result.now.memory.count in
+    let (_, past) = books-impl-Books-tidy-returns-clause-remembers it in
+    ends-as {before = it.args.stepper.old} {after = after} old.orders (forget left)
+      (ap (λ (books : Books). books.orders) it.end-self ∙ it.append.ensures.elements ∙ ap (old.orders ++◌) it.ended-orders.ensures.ended.2)
+      (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (goes-alike {before = it.args.stepper.old} {after = after}
+        (subst (Goes_on_alike it.args.stepper.old) (sym it.end-stepper) alike)
+        (ap (λ (stepper : Stepper). stepper.inner.begun) it.end-stepper ∙ begun)
+        (λ slot one is.
+          let there : job_of slot it.loop-slot-2.stepper.inner.engine ≡ Some one =
+            sym (ap (λ (stepper : Stepper). job_of slot stepper.inner.engine) it.end-stepper) ∙ is in
+          (empties.lets_go.slots slot (has-job {slot = slot} {engine = it.loop-slot-2.stepper.inner.engine} there)).3 one there)
+        (λ slot one is. past slot one is (λ _ _ never. absurd (grind only never))))
+      (λ slot _ _. forget-drops left slot)
+
+pub books-impl-Books-end_in-returns-clause-shows : goal.books-impl-Books-end_in-returns-clause-shows-goal
+books-impl-Books-end_in-returns-clause-shows it places right =
+    subst (λ (books : Books). Shows_right books it.args.stepper.new places) (sym it.end-self)
+      (subst (λ stepper. Shows_right it.borrow-tidy.new stepper places) (sym it.end-stepper) (it.tidy.ensures.shows places first))
+  where
+    slot : ℕ
+    slot = it.args.slot
+
+    old : Books
+    old = it.args.self.old
+
+    stopped : Option ℕ
+    stopped = it.if-has_places.stopped
+
+    is_job : job_of slot it.args.stepper.old.inner.engine ≡ Some it.in-Some.field-0
+    is_job = ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-Some.is
+
+    did : Cancelled true slot it.args.stepper.old.inner.engine it.borrow-cancel.new.inner.engine
+    did = it.cancel.ensures.cancelled (did-cancel it.cancel.result λ no. not-none (sym is_job ∙ (it.cancel.ensures.nobody no).1))
+
+    cut : it.after-match-stopped-2.self-orders ≡ old.orders ++ closing slot stopped
+    cut = elim it.after-match-stopped-2.branch [
+      | inl way ↦ way.self-orders-is ∙ way.push-in-Some-2.ensures.value
+          ∙ ap (λ cuts. old.orders ++ [ Order.Shorten cuts ])
+              (way.push-in-Some.ensures.value ∙ ap (◌++ [ record { slot = slot; length = way.in-Some-stopped-2.field-0; rows = 0 } ]) way.new-slots.ensures.value)
+          ∙ sym (ap (λ stopped. old.orders ++ closing slot stopped) way.in-Some-stopped-2.is)
+      | inr way ↦ way.self-orders-is ∙ sym (append-nil old.orders)
+          ∙ sym (ap (λ stopped. old.orders ++ closing slot stopped) way.in-None-stopped-2.is)
+    ]
+
+    goes : (other : ℕ) (one : Job) → job_of other it.borrow-cancel.new.inner.engine ≡ Some one
+        → (other ≢ slot) × Goes_on old.pasts old.pasts it.args.stepper.old it.borrow-cancel.new other one
+    goes = goes-beside it.cancel.ensures.others did.ends.job it.cancel.ensures.rest.0 (λ none. (it.cancel.ensures.begun none).0) it.cancel.ensures.stopped
+
+    first : Pictured it.borrow-forget.new old.pasts it.borrow-cancel.new.inner.engine [] it.after-match-stopped-2.self-orders places
+        × Waits_right it.borrow-forget.new old.pasts it.borrow-cancel.new
+    first = ends-as {before = it.args.stepper.old} {after = it.borrow-cancel.new} old.orders (closing slot stopped) cut
+        (subst (λ now. Same_album old.album now it.borrow-cancel.new.inner.engine)
+          (sym (it.forget.ensures.same ∙ ap (λ owing. record old.album { owing = owing }) it.forget.ensures.owing))
+          (forgets-album {was = old.album} slot did.ends.job))
+        (λ other one is. (goes other one is).1) (λ other one is. closing-drops slot stopped other (goes other one is).0) right
+
+pub books-impl-Books-end_in-returns-else-job-clause-shows : goal.books-impl-Books-end_in-returns-else-job-clause-shows-goal
+books-impl-Books-end_in-returns-else-job-clause-shows it places =
+    let slot = it.args.slot in
+    let old = it.args.self.old in
+    let before = it.args.stepper.old in
+    let after = it.args.stepper.new in
+    let nobody : job_of slot after.inner.engine ≡ None =
+      ap (λ (stepper : Stepper). job_of slot stepper.inner.engine) it.end-stepper
+        ∙ ap (job_of slot) (sym it.engine.ensures.value) ∙ sym it.job-job.ensures.is ∙ it.in-None.is in
+    ends-as {before = before} {after = after} old.orders []
+      (ap (λ (books : Books). books.orders) it.end-self ∙ sym (append-nil old.orders))
+      (subst (λ now. Same_album old.album now after.inner.engine)
+        (sym (ap (λ (books : Books). books.album) it.end-self ∙ it.forget.ensures.same
+          ∙ ap (λ owing. record old.album { owing = owing }) it.forget.ensures.owing))
+        (forgets-album {was = old.album} slot nobody))
+      (goes-alike {before = before} {after = after}
+        (subst (Goes_on_alike before) (sym it.end-stepper) (alike-none {stepper = before}))
+        (ap (λ (stepper : Stepper). stepper.inner.begun) it.end-stepper)
+        (λ slot one is. sym (ap (λ (stepper : Stepper). job_of slot stepper.inner.engine) it.end-stepper) ∙ is)
+        (λ slot _ _. ap (λ (books : Books). past_at slot books.pasts) it.end-self))
+      (λ _ _ _. refl)
+
+pub books-impl-Books-make_room-returns-clause-shows : goal.books-impl-Books-make_room-returns-clause-shows-goal
+books-impl-Books-make_room-returns-clause-shows it places right =
+    let old = it.args.self.old in
+    let before = it.args.stepper.old in
+    let middle = it.borrow-evict.new in
+    elim it.if-evict.branch [
+      | inl way ↦ way.tidy.ensures.shows places
+          (ends-as {before = before} {after = middle} old.orders [] (sym (append-nil old.orders)) (album-same refl)
+            (goes-alike {before = before} {after = middle}
+              (evict-alike it.evict.result {before = before} {after = middle} (λ no. (it.evict.ensures.not_parked no).0) it.evict.ensures.nobody
+                it.evict.ensures.others it.evict.ensures.begun.1 it.evict.ensures.rest.1.layer it.evict.ensures.rest.0)
+              it.evict.ensures.begun.0 (λ slot _ is. sym (ap (λ jobs. get_or jobs slot None) it.evict.ensures.same.1) ∙ is) (λ _ _ _. refl))
+            (λ _ _ _. refl) right)
+      | inr way ↦
+          let same = way.end-stepper ∙ (it.evict.ensures.not_parked way.if-evict.is).0 in
+          subst (λ (books : Books). Shows_right books it.args.stepper.new places) (sym way.end-self)
+            (subst (λ stepper. Shows_right old stepper places) (sym same) right)
+    ]
+
+-- ## Slabs
+
+pub books-impl-Books-mapped-returns-clause-shows : goal.books-impl-Books-mapped-returns-clause-shows-goal
+books-impl-Books-mapped-returns-clause-shows it places =
+    let old = it.args.self.old in
+    let before = it.args.stepper.old in
+    let (_, _, only, _, _, _, waits) = it.loop-slab.invariant in
+    ends-as {before = before} {after = it.args.stepper.new} old.orders []
+      (ap (λ (books : Books). books.orders) it.end-self ∙ sym (append-nil old.orders))
+      (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (subst (λ pasts. (slot : ℕ) (one : Job) → job_of slot it.args.stepper.new.inner.engine ≡ Some one
+          → Goes_on old.pasts pasts before it.args.stepper.new slot one) (sym (ap (λ (books : Books). books.pasts) it.end-self))
+        (goes-slabs {before = before} {after = it.args.stepper.new}
+          (subst (λ (stepper : Stepper). Only_slabs before.inner stepper.inner) (sym it.end-stepper) only)
+          (ap (λ (stepper : Stepper). stepper.waits) it.end-stepper ∙ waits)))
+      (λ _ _ _. refl)
+
+pub books-impl-Books-shrink-returns-clause-shows : goal.books-impl-Books-shrink-returns-clause-shows-goal
+books-impl-Books-shrink-returns-clause-shows it places =
+    let old = it.args.self.old in
+    let before = it.args.stepper.old in
+    let (gone, orders, _, _, _) = books-impl-Books-shrink-returns-clause-loses it in
+    ends-as {before = before} {after = it.args.stepper.new} old.orders (unmaps gone) orders
+      (album-same (ap (λ (books : Books). books.album) it.end-self))
+      (subst (λ pasts. (slot : ℕ) (one : Job) → job_of slot it.args.stepper.new.inner.engine ≡ Some one
+          → Goes_on old.pasts pasts before it.args.stepper.new slot one) (sym (ap (λ (books : Books). books.pasts) it.end-self))
+        (goes-slabs {before = before} {after = it.args.stepper.new}
+          (subst (λ (stepper : Stepper). Only_slabs before.inner stepper.inner) (sym it.end-stepper) it.loop-slabs.invariant.4)
+          (ap (λ (stepper : Stepper). stepper.waits) it.end-stepper ∙ it.loop-slabs.invariant.9)))
+      (λ slot _ _. unmaps-drops gone slot)

@@ -221,9 +221,12 @@ impl Album {
     #[total]
     pub fn begins(&mut self, slot: u32, id: u64, waits: bool, kept: u32, pictures: Vec<Picture>)
         ensures marks { self.new.marks ≡ put_marks self.old.marks slot (marks_in pictures) }
-        ensures owing { self.new.owing ≡ self.old.owing ++ owes_new slot id waits (left_by waits kept pictures) }
+        ensures owing {
+            self.new.owing ≡ those_elsewhere slot self.old.owing ++ owes_new slot id waits (left_by waits kept pictures)
+        }
         ensures held { self.new.held ≡ self.old.held }
     {
+        self.forget(slot);
         self.put(slot, marks_in(pictures.as_slice()), !waits && kept > 0);
         let left = if waits { pictures } else { needed(pictures, kept) };
         if left.len() > 0 {
@@ -254,7 +257,7 @@ impl Album {
             if one.slot == before && one.id == id {
                 let Owing { left, .. } = one;
                 all.push(Owing { slot, id, waits, left: if waits { left } else { needed(left, kept) } });
-            } else {
+            } else if one.slot != slot {
                 all.push(one);
             }
         }
