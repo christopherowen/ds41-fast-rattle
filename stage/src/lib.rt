@@ -226,21 +226,23 @@ impl Stage {
         ensures { result ≡ run asked.now work.now self }
     {
         if !self.asked_well(asked, work) || !fork_takes(&self.forked, work)
-            || !all_below(heads_of(work), self.masked.as_slice()) || !self.goes_with(asked, work) {
+            || !all_below(heads_of(work), self.masked.as_slice()) || !self.copies_there(work.copies.as_slice())
+            || !self.goes_with(asked, work) {
             return None;
         }
         self.run_on(asked, work, false)
     }
 
-    /// The same for a pass that has the right form and no branches, if each mask is for one of its rows, and all pages are in
-    /// tables of these slots. Then nobody looks at them one by one: such a page has memory if the mover has given some to each
-    /// slab that has it there.
+    /// The same for a pass that has the right form and no branches, if each mask is for one of its rows, the pages of its copies
+    /// have memory, and all others are in tables of these slots. Then nobody looks at these one by one: such a page has memory
+    /// if the mover has given some to each slab that has it there.
     #[total]
     pub fn run_held(self, asked: &[Asked], work: &Work, slots: &Slots) -> Option<Stage>
         requires held { HaveTables slots.now.pool.tables slots.now.pool.free work.now.parts }
         requires well { asked_well self asked.now work.now ≡ true }
         requires alone { self.forked ≡ none }
         requires masks { all_below (heads_of work.now) self.masked ≡ true }
+        requires copies { copies_there self work.now.copies ≡ true }
         ensures { result ≡ run asked.now work.now self }
     {
         if !self.goes_with(asked, work) {
@@ -706,7 +708,6 @@ impl Stage {
         ensures { result ≡ goes_with self.now asked.now work.now }
     {
         half_takes(&self.half, asked, work) && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
-            && self.copies_there(work.copies.as_slice())
     }
 
     /// What doesn't depend on any slot. The mover can stop before some other layers too. Before 14 the rows of the

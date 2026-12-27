@@ -294,10 +294,10 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
   nobody else (`Writers_last` in `forwards/specs/Turn.antt`), and only these have drafts. So each slot of a `Shorten` ran just
   before it, with the rows that the driver counts from (`drive/proofs/Shortening.antt`).
 
-For a `Run`, `stage` asks four things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
-branches that were ordered, that each mask is for one of its rows, and that the slots are where it begins (`goes_with`). The first
-three are proved for all passes but those with branches, so for these nobody looks at them any more (`Stage::run_held`,
-`drive/proofs/Formed.antt`):
+For a `Run`, `stage` asks five things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
+branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, and that the slots are
+where it begins (`goes_with`). The first four are proved for all passes but those with branches, so for these nobody looks at
+them any more (`Stage::run_held`, `drive/proofs/Formed.antt`):
 
 - **It has some rows, and as many as the mover takes or fewer.** The settings never ask for more (`Takes_all` in
   `drive/specs/Sizes.antt`). A part's rows that run again count, and so do its drafts.
@@ -310,11 +310,13 @@ three are proved for all passes but those with branches, so for these nobody loo
   comes from the settings, and nothing changes it later (`ghost paced` in `Drive`).
 - **No branch was ordered.** That holds before each pass of a turn, not only before the first (`drive/proofs/Midway.antt`).
 - **Each mask is for a row of this pass** (`drive/proofs/Below.antt`).
+- **The pages of a copy exist, are two different ones and have memory.** They have had it since the copy was owed
+  (`drive/specs/Follows.antt`), and a slab with memory for the pool has it for the mover too (`drive/proofs/Covered.antt`).
 
 What it doesn't say:
 
 - That the driver never stops with an error. Two are left. One is that `stage` doesn't take a `Run`, because a slot isn't where
-  the pass begins, or because of a copy or a picture. The other is that the mover's answer doesn't fit its order. In both
+  the pass begins, or because of a picture. The other is that the mover's answer doesn't fit its order. In both
   cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 

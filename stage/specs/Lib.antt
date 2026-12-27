@@ -513,11 +513,12 @@ heads_of work = cond (eqb work.kind 2) (rows_in 0 work.parts) (cond (eqb work.ki
 
 abbrev pub goes_with : Stage → List Asked → Work → Bool
 goes_with stage asked work =
-    half_takes stage.half asked work && (prompts_go_on stage (eqb work.kind 2) asked work.parts && copies_there stage work.copies)
+    half_takes stage.half asked work && prompts_go_on stage (eqb work.kind 2) asked work.parts
 
 abbrev pub may_run : Stage → List Asked → Work → Bool
 may_run stage asked work =
-    asked_well stage asked work && (fork_takes stage.forked work && (all_below (heads_of work) stage.masked && goes_with stage asked work))
+    asked_well stage asked work && (fork_takes stage.forked work && (all_below (heads_of work) stage.masked
+      && (copies_there stage work.copies && goes_with stage asked work)))
 
 abbrev pub have_run : Option Forked → Option Forked
 have_run none = none

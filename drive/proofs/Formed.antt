@@ -9,11 +9,13 @@ from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.drive.crate.proofs.Accepted use Takes, asks-right, no-end, piece-takes
 from Rattle.drive.crate.proofs.Below use masks-below
+from Rattle.drive.crate.proofs.Covered use copies-fit, covers, has-too
 from Rattle.drive.crate.proofs.Layers use widened-slot
 from Rattle.drive.crate.proofs.Midway use alone
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-least, widened-most
 from Rattle.drive.crate.proofs.Sent use either
 from Rattle.drive.specs.Limits use limited_in, limited_rows
+from Rattle.drive.specs.Memory use Covers
 from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Sizes use Takes_all, widest
 from Rattle.drive.types use books-Settings as Settings, request-Line as Line
@@ -23,10 +25,10 @@ from Rattle.lead.specs use are_there, nobody, picked, work_of
 from Rattle.lead.types use Span
 from Rattle.pool.types use Copied
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.specs use held_by, job_of, part_for, text_of
+from Rattle.serve.specs use backing_of, held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Work
-from Rattle.stage.specs use all_below, heads_of
+from Rattle.stage.specs use all_below, copies_there, heads_of
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use chunk, part_from
 from Rattle.weave.types use Begun
@@ -209,3 +211,32 @@ books-impl-Books-pass-run_held-stage-requires-clause-masks it =
       (subst (λ (work : Work). all_below (heads_of work) (limited_rows (limited_in it.args.self.forms.all engine span rows which) rows) ≡ true)
         same
         (masks-below {𝓁} it.args.self.forms.all engine span rows which copies it.requires.fits))
+
+-- ## Copies
+
+pub books-impl-Books-pass-run_held-stage-requires-clause-copies : goal.books-impl-Books-pass-run_held-stage-requires-clause-copies-goal
+books-impl-Books-pass-run_held-stage-requires-clause-copies it =
+    let owed = it.args.self.others.copies in
+    let sent : Work = work_of owed it.args.engine.now it.args.span.now (picked it.args.parts.now it.args.which.now) in
+    let same : sent ≡ it.unwrap-work.result =
+      only-one (are_there it.args.engine.now.memory.count it.args.parts.now it.args.which.now) it.work.ensures.is it.unwrap-work.ensures.value in
+    subst (λ (work : Work). copies_there it.args.stage work.copies ≡ true) same
+      (copies-fit {backing = backing_of it.args.engine.now} {stage = it.args.stage} owed it.requires.covered it.requires.knows.1)
+
+pub fly-pass-requires-clause-covered : goal.fly-pass-requires-clause-covered-goal
+fly-pass-requires-clause-covered it =
+    subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine-2.ensures.value)
+      (covers {settings = it.args.books.settings} {backing = backing_of it.args.run.step.pass.engine} {stage = it.args.stage} it.requires.knows.2
+        it.requires.sized (has-too it.requires.memory))
+
+pub try_out-pass-requires-clause-covered : goal.try_out-pass-requires-clause-covered-goal
+try_out-pass-requires-clause-covered it =
+    subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine.ensures.value)
+      (covers {settings = it.args.books.settings} {backing = backing_of it.args.run.step.pass.engine} {stage = it.args.stage} it.requires.knows.2
+        it.requires.sized (has-too it.requires.memory))
+
+pub slice-pass-requires-clause-covered : goal.slice-pass-requires-clause-covered-goal
+slice-pass-requires-clause-covered it =
+    subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine-3.ensures.value)
+      (covers {settings = it.args.books.settings} {backing = backing_of it.args.stepper.inner.engine} {stage = it.args.stage} it.requires.knows.2
+        it.requires.sized (has-too it.requires.memory))

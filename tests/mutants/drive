@@ -812,3 +812,7 @@ from: piece.from, to: piece.to - 1 };
         let stage = if forks.len() == 0 {
 =>
         let stage = if forks.len() <= 1 {
+----
+        self.pages = backing.pages;
+=>
+        self.pages = backing.slab;

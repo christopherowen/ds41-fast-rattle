@@ -16,7 +16,7 @@ ghost { from Rattle.drive.specs.Cuts use cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, Masked, end_as, limited_in, limited_rows, sessions_in };
 ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
-    from Rattle.drive.specs.Memory use May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
+    from Rattle.drive.specs.Memory use Covers, May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
@@ -1074,6 +1074,7 @@ impl Books {
             stage.masked ≡ limited_rows (limited_in self.forms.all engine.now span.now parts.now which.now) parts.now
         }
         requires alone { forks.now ≡ [] → stage.forked ≡ none }
+        requires covered { Covers (backing_of engine.now) stage }
         requires well {
             forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
             → asked_well stage asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true

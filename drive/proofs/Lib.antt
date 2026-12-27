@@ -14,6 +14,7 @@ pub mod Branching
 pub mod Choosing
 pub mod Chunk
 pub mod Counting
+pub mod Covered
 pub mod Cuts
 pub mod Departing
 pub mod Drafting
