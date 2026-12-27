@@ -302,7 +302,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         let shows : All_cover (marks_in one.request.pictures) (length one.request.prompt) one.request.prompt = it.remove-one-2.range-invariant.shows in
         subst (λ count. All_cover (marks_in one.request.pictures) count text) (sym prompt) (elim it.after-match-first-2.branch [
           | inl way ↦ subst (All_cover (marks_in one.request.pictures) (length one.request.prompt)) (sym (way.text-is ∙ way.push-in-Some-3.ensures.value))
-              (longer-covered [ way.in-Some-first.field-0 ] shows)
+              (longer-covered [ way.in-Some-first.field-0 ] omega shows)
           | inr way ↦ subst (All_cover (marks_in one.request.pictures) (length one.request.prompt)) (sym way.text-is) shows
         ])
 

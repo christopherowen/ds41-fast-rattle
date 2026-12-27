@@ -1,0 +1,348 @@
+-- A turn ends. Whose request goes on has just the pictures that its next passes need: those of rows that have run are done with,
+-- and all others are where they were. Start at `Went` and `landed`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Landed {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use
+    Fits, Placed, Stops_some, all_bare, has_job, nobody as no_past, past_after, past_at, slots_after
+from Rattle.begin.specs.Lemmas.Lists use long-set, set-beside, set-here
+from Rattle.begin.specs.Lemmas.Slots use untouched-held
+from Rattle.begin.specs.Lemmas.Turns use in-parts
+from Rattle.begin.specs.Mover use Place as Mover_place, World
+from Rattle.begin.specs.Runs use Not_in
+from Rattle.begin.types use Past, Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Between use has-job, untouched-then
+from Rattle.drive.crate.proofs.Coming use longer-covered
+from Rattle.drive.crate.proofs.Cuts use same-part
+from Rattle.drive.crate.proofs.Fitting use slots-beside
+from Rattle.drive.crate.proofs.Halted use bare-beside
+from Rattle.drive.crate.proofs.Seen use none-of
+from Rattle.drive.crate.proofs.Showing use none-or
+from Rattle.drive.specs.Fitting use Ran_as
+from Rattle.drive.specs.Pictured use All_cover, One_of, Pictured, drops_any, first_row, row_end
+from Rattle.drive.specs.Pictures use marks_at
+from Rattle.drive.specs.Split use Small
+from Rattle.drive.types use pictures-Album as Album
+from Rattle.orders.types use Order
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use Planned, held_by, job_of, nothing, text_of
+from Rattle.serve.types use Answer, Engine, Fork, Job, Part
+from Rattle.shown.types use Place
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, set
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What a turn does
+
+-- `done` are the rows that ran, and `orders` go out after it.
+pub record Went (old new : Pasts) (before after : Engine) (done : List Part) (orders : List Order) : Type 0 where
+  pub jobs : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → job_of slot before ≡ Some job
+  pub long : (slot : ℕ) (job : Job) → job_of slot before ≡ Some job → job.prompt ≤ length (text_of slot before)
+  pub text : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → (more : List ℕ) × (text_of slot after ≡ text_of slot before ++ more)
+  pub grows : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → first_row old before slot ≤ first_row new after slot
+  pub ran : (slot : ℕ) (job : Job) (row : Part) → job_of slot after ≡ Some job → One_of row done → row.slot ≡ slot
+      → row_end row ≤ first_row new after slot
+  -- No row of the prompt is left out: what is behind all that ran still comes.
+  pub later : (slot : ℕ) (job : Job) (end : ℕ) → job_of slot after ≡ Some job → end ≤ job.prompt → first_row old before slot < end
+      → ((row : Part) → One_of row done → row.slot ≡ slot → row_end row < end) → first_row new after slot < end
+  pub calm : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → first_row new after slot < job.prompt → drops_any slot orders ≡ false
+
+abbrev Covered_so : Album → (slot : ℕ) → Job → (text : List ℕ) → Type 0
+Covered_so album slot job text = All_cover (marks_at album slot) job.prompt text
+
+pub landed : {album : Album} {old new : Pasts} {before after : Engine} {done : List Part} {orders : List Order} {places : List Place}
+    → Pictured album old before done [] places → Went old new before after done orders → Pictured album new after [] orders places
+landed {album} {old} {new} {before} {after} {done} {orders} {places} it went = record {
+  placed = λ place among. elim (it.placed place among) [
+    | inl never ↦ absurd (grind only never)
+    | inr (inl none) ↦ elim (none-or (job_of place.slot after)) [
+        | inl gone ↦ inr (inl gone)
+        | inr (job, is) ↦ absurd (grind only (went.jobs place.slot job is, none))
+      ]
+    | inr (inr is_for) ↦ elim (none-or (job_of place.slot after)) [
+        | inl gone ↦ inr (inl gone)
+        | inr (job, is) ↦
+            let same : is_for.job ≡ job = grind only (is_for.runs, went.jobs place.slot job is) in
+            let covers = it.covered place.slot job (went.jobs place.slot job is) is_for.mark is_for.among in
+            inr (inr (record {
+              job = is_for.job; runs = is ∙ ap Some (sym same); mark = is_for.mark; among = is_for.among; stands = is_for.stands;
+              later = went.later place.slot job place.end is (omega only (is_for.stands.end, covers.inside)) is_for.later is_for.not_run;
+              not_run = λ _ never _. absurd (none-of never);
+            }))
+      ]
+  ];
+  whole = λ slot job mark is among later.
+    let was = went.jobs slot job is in
+    let covers = it.covered slot job was mark among in
+    elim (it.whole slot job mark was among (omega only (went.grows slot job is, later))) [
+      | inl owed ↦ inl owed
+      | inr (inl there) ↦ inr (inl (record {
+          place = there.place; among = there.among; stands = there.stands;
+          kept = went.calm slot job is (omega only (later, covers.inside));
+        }))
+      | inr (inr has_run) ↦
+          absurd (omega only (went.ran slot job has_run.row is has_run.among has_run.slot, has_run.end, later))
+    ];
+  owed = λ one picture job among left is its. it.owed one picture job among left (went.jobs one.slot job is) its;
+  covered = λ slot job is.
+    let was = went.jobs slot job is in
+    let (more, text) = went.text slot job is in
+    subst (Covered_so album slot job) (sym text) (longer-covered more (went.long slot job was) (it.covered slot job was));
+}
+
+-- ## One slot
+
+-- A slot with a part in the turn, whose request goes on.
+pub record Moves (part : Part) (old new : Pasts) (before after : Engine) (slot : ℕ) (job : Job) : Type 0 where
+  pub is_its : slot ≡ part.slot
+  pub runs : job_of slot before ≡ Some job
+  pub answer : List ℕ
+  pub text : text_of slot after ≡ text_of slot before ++ answer
+  pub held : held_by slot after ≡ row_end part + (length answer - 1)
+  pub none : row_end part < length (text_of slot before) → answer ≡ []
+  pub again : (past_at slot new).again ≡ 0
+
+-- And one without.
+pub record Rests (old new : Pasts) (before after : Engine) (slot : ℕ) (job : Job) : Type 0 where
+  pub runs : job_of slot before ≡ Some job
+  pub text : text_of slot after ≡ text_of slot before
+  pub held : held_by slot after ≡ held_by slot before
+  pub past : past_at slot new ≡ past_at slot old
+
+abbrev pub One_slot : (parts : List Part) → (old new : Pasts) → (before after : Engine) → Type 0
+One_slot parts old new before after = (slot : ℕ) (job : Job) → job_of slot after ≡ Some job
+    → ((at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × Moves part old new before after slot job)
+      ⊎ (Not_in slot parts × Rests old new before after slot job)
+
+-- ### Its next pass begins where this one ended
+
+next-again : (rules : Rules) (runs : Bool) (held : ℕ) (alone : Bool) (part : Part) (past : Past)
+    → (past.again ≡ 0) ⊎ (past.reads ≢ 0) → (past_after rules runs held alone part past).again ≡ 0
+next-again rules runs held alone part past either = on (eqb past.reads 0) refl either
+  where
+    on : (test : Bool) → eqb past.reads 0 ≡ test → (past.again ≡ 0) ⊎ (past.reads ≢ 0)
+        → (past_after rules runs held alone part past).again ≡ 0
+    on false reads _ = grind only (reads)
+    on true done (inl none) = grind only (done, none)
+    on true done (inr some) = absurd (some (grind only done))
+
+mod _ (rules : Rules) (engine : Engine) where
+  stays-zero : (parts : List Part) (alone : List Bool) (slots : List Past) (slot : ℕ) → slot < length slots
+      → (get_or slots slot no_past).again ≡ 0 → (get_or (slots_after rules engine parts alone slots) slot no_past).again ≡ 0
+  stays-zero [] _ _ _ _ none = none
+  stays-zero (part ∷ rest) alone slots slot below none =
+      let now = past_after rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+        (get_or slots part.slot no_past) in
+      stays-zero rest (drop 1 alone) (set slots part.slot now) slot (omega only (below, long-set slots part.slot now))
+        (elim (same_or_not slot part.slot) [
+          | inl same ↦
+              ap (λ slot. (get_or (set slots part.slot now) slot no_past).again) same
+                ∙ ap (λ (past : Past). past.again) (set-here slots part.slot now no_past (omega only (below, same)))
+                ∙ next-again rules (has_job (job_of part.slot engine)) (held_by part.slot engine) (get_or alone 0 false) part
+                    (get_or slots part.slot no_past) (inl (ap (λ slot. (get_or slots slot no_past).again) (sym same) ∙ none))
+          | inr differs ↦ ap (λ (past : Past). past.again) (set-beside slots part.slot slot now no_past differs) ∙ none
+        ])
+
+  slot-again : (parts : List Part) (alone : List Bool) (slots : List Past) (at : ℕ) {part : Part} → get_elem? parts at ≡ Some part
+      → part.slot < length slots → ((get_or slots part.slot no_past).again ≡ 0) ⊎ ((get_or slots part.slot no_past).reads ≢ 0)
+      → (get_or (slots_after rules engine parts alone slots) part.slot no_past).again ≡ 0
+  slot-again [] _ _ _ never _ _ = absurd (grind only never)
+  slot-again (first ∷ rest) alone slots at {part} found below either =
+      let now = past_after rules (has_job (job_of first.slot engine)) (held_by first.slot engine) (get_or alone 0 false) first
+        (get_or slots first.slot no_past) in
+      let below' : part.slot < length (set slots first.slot now) = omega only (below, long-set slots first.slot now) in
+      elim (same_or_not part.slot first.slot) [
+        | inl same ↦
+            stays-zero rest (drop 1 alone) (set slots first.slot now) part.slot below'
+              (ap (λ slot. (get_or (set slots first.slot now) slot no_past).again) same
+                ∙ ap (λ (past : Past). past.again) (set-here slots first.slot now no_past (omega only (below, same)))
+                ∙ next-again rules (has_job (job_of first.slot engine)) (held_by first.slot engine) (get_or alone 0 false) first
+                    (get_or slots first.slot no_past)
+                    (subst (λ slot. ((get_or slots slot no_past).again ≡ 0) ⊎ ((get_or slots slot no_past).reads ≢ 0)) same either))
+        | inr differs ↦
+            let past = set-beside slots first.slot part.slot now no_past differs in
+            behind at found differs (λ at found. slot-again rest (drop 1 alone) (set slots first.slot now) at found below'
+              (subst (λ (past : Past). (past.again ≡ 0) ⊎ (past.reads ≢ 0)) (sym past) either))
+      ]
+    where
+      behind : {Goal : Type 0} (at : ℕ) → get_elem? (first ∷ rest) at ≡ Some part → part.slot ≢ first.slot
+          → ((at : ℕ) → get_elem? rest at ≡ Some part → Goal) → Goal
+      behind zero found differs _ = absurd (differs (ap (λ (part : Part). part.slot) {x = part} {y = first} (grind only found)))
+      behind (suc at) found _ later = later at found
+
+-- ### Where its rows were before
+
+placed-zero : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Mover_place) → Placed past held prompt text place
+    → past.reads ≡ cond (ltb held prompt) prompt 0 → (past.again ≡ 0) ⊎ (past.reads ≢ 0)
+placed-zero past held prompt text (Mover_place.Has _) placed _ = inl placed.0
+placed-zero past held prompt text (Mover_place.Again _ _ _) placed reads =
+    let less : held < prompt = placed.5 in
+    let some : ltb held prompt ≡ true = grind only less in
+    let is : past.reads ≡ prompt = reads ∙ ap (λ test. cond test prompt 0) some in
+    inr (λ none. omega only (is, none, less))
+
+placed-before : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Mover_place) → Placed past held prompt text place
+    → cond (eqb past.again 0) held past.again ≤ held
+placed-before past held prompt text (Mover_place.Has _) placed =
+    let is : cond (eqb past.again 0) held past.again ≡ held = grind only (placed.0) in omega only is
+placed-before past held prompt text (Mover_place.Again start _ _) placed =
+    let some : eqb past.again 0 ≡ false = grind only (placed.0, placed.3) in
+    let is : cond (eqb past.again 0) held past.again ≡ past.again = ap (λ test. cond test held past.again) some in
+    omega only (is, placed.0, placed.4)
+
+mod _ {pasts : Pasts} {engine : Engine} {world : World} (fits : Fits pasts engine world) {slot : ℕ} {job : Job}
+    (runs : job_of slot engine ≡ Some job) (below : slot < engine.memory.count) where
+  known-past : ((past_at slot pasts).again ≡ 0) ⊎ ((past_at slot pasts).reads ≢ 0)
+  known-past =
+      let (place, reads, _) = ((fits.slots slot below).used (has-job {slot = slot} {engine = engine} runs)).place job runs in
+      placed-zero (past_at slot pasts) (held_by slot engine) job.prompt (text_of slot engine) (world.places slot) place reads
+
+  first-before : first_row pasts engine slot ≤ held_by slot engine
+  first-before =
+      let (place, _, _) = ((fits.slots slot below).used (has-job {slot = slot} {engine = engine} runs)).place job runs in
+      placed-before (past_at slot pasts) (held_by slot engine) job.prompt (text_of slot engine) (world.places slot) place
+
+-- ## All slots
+
+empty-if : {test : Bool} {all more : List ℕ} → all ≡ cond test [] more → test ≡ true → all ≡ []
+empty-if {test = true} is _ = is
+empty-if {test = false} _ never = absurd (grind only never)
+
+-- A part with other drafts.
+bare-part : (parts others : List Part) → all_bare parts ≡ all_bare others → (at : ℕ) {part : Part} → get_elem? parts at ≡ Some part
+    → (other : Part) × (get_elem? others at ≡ Some other) × (other.slot ≡ part.slot) × (row_end other ≡ row_end part)
+bare-part [] _ _ _ never = absurd (grind only never)
+bare-part (_ ∷ _) [] never _ _ = absurd (grind only never)
+bare-part (one ∷ _) (other ∷ _) same zero {part} found =
+    let is : one ≡ part = grind only found in
+    let slot : other.slot ≡ one.slot = grind only same in
+    let from_ : other.from ≡ one.from = grind only same in
+    let tokens : other.tokens ≡ one.tokens = grind only same in
+    subst (λ (part : Part). (it : Part) × (Some other ≡ Some it) × (it.slot ≡ part.slot) × (row_end it ≡ row_end part)) is
+      (other, refl, slot, omega only (from_, ap length tokens))
+bare-part (_ ∷ rest) (_ ∷ others) same (suc at) found = bare-part rest others (grind only same) at found
+
+mod _ {old new : Pasts} {before middle after : Engine} {parts : List Part} {given forked : List (List (Option ℕ))} {forks : List Fork}
+    {answers : List Answer} {world : World} (alone : List Bool) (ran : Ran_as before middle parts given forks forked answers)
+    (stops : Stops_some parts middle after) (small : Small before parts) (fits : Fits old before world)
+    (slots : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job
+      → past_at slot new ≡ get_or (slots_after old.rules after parts alone old.slots) slot no_past) where
+  moves : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → slot ≡ part.slot → Moves part old new before after slot job
+  moves slot job is at part found same =
+      let (other, found', slot_is, end_is) = bare-part parts ran.as_ran (sym ran.same) at found in
+      let took = ran.passed.took at other found' in
+      let here : slot ≡ other.slot = same ∙ sym slot_is in
+      let its = stops.those slot in
+      let (held, jobs) : (held_by slot after ≡ held_by slot middle) × (job_of slot middle ≡ Some job) = elim its.left [
+        | inl (held, jobs) ↦ (held, jobs job is)
+        | inr (_, none) ↦ absurd (grind only (none, is))
+      ] in
+      let middle_is : job_of other.slot middle ≡ Some job = ap (λ slot. job_of slot middle) (sym here) ∙ jobs in
+      let none : (get_or answers at nothing).reason ≡ None = elim (none-or (get_or answers at nothing).reason) [
+        | inl none ↦ none
+        | inr (reason, some) ↦
+            absurd (grind only ((took.ends (λ none. absurd (grind only (none, some)))).job, middle_is))
+      ] in
+      let goes = took.goes_on none in
+      let one_is : took.one ≡ job = grind only (goes.job, middle_is) in
+      let runs : job_of slot before ≡ Some job = ap (λ slot. job_of slot before) here ∙ took.is_job ∙ ap Some one_is in
+      let below = (small at part found).0 in
+      record {
+        is_its = same; runs = runs;
+        answer = (get_or answers at nothing).tokens;
+        text = its.text ∙ subst (λ slot. text_of slot middle ≡ text_of slot before ++ (get_or answers at nothing).tokens) (sym here) took.text;
+        held = held ∙ ap (λ slot. held_by slot middle) here ∙ goes.holds
+          ∙ ap (λ end. end + (length (get_or answers at nothing).tokens - 1)) end_is;
+        none = λ less.
+          let short : other.from + length other.tokens < length (text_of other.slot before) =
+            omega only (less, end_is, ap (λ slot. length (text_of slot before)) here) in
+          let test : ltb (other.from + length other.tokens) (length (text_of other.slot before)) ≡ true = grind only short in
+          empty-if took.tokens test;
+        again =
+          ap (λ (past : Past). past.again) (slots slot job is)
+            ∙ ap (λ slot. (get_or (slots_after old.rules after parts alone old.slots) slot no_past).again) same
+            ∙ slot-again old.rules after parts alone old.slots at found (omega only (below, fits.size.0))
+                (known-past fits {job = job} (ap (λ slot. job_of slot before) (sym same) ∙ runs) below);
+      }
+
+  rests : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job → Not_in slot parts → Rests old new before after slot job
+  rests slot job is beside =
+      let still = untouched-then (ran.passed.rest slot (bare-beside slot parts ran.as_ran (sym ran.same) beside)) (stops.others slot beside) in
+      record {
+        runs = sym still.job ∙ is; text = still.text; held = untouched-held still;
+        past = slots slot job is ∙ slots-beside {𝓁} old.rules after parts alone old.slots slot beside;
+      }
+
+  pub each-slot : One_slot parts old new before after
+  each-slot slot job is = elim (in-parts slot parts) [
+    | inl (at, part, found, same) ↦ inl (at, part, found, moves slot job is at part found same)
+    | inr beside ↦ inr (beside, rests slot job is beside)
+  ]
+
+-- ## The whole turn
+
+-- `done` has a row for each part, and no other.
+pub record All_done (parts done : List Part) : Type 0 where
+  pub its_part : (row : Part) → One_of row done
+      → (at : ℕ) × (part : Part) × (get_elem? parts at ≡ Some part) × (row.slot ≡ part.slot) × (row_end row ≡ row_end part)
+  pub its_row : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part
+      → (row : Part) × One_of row done × (row.slot ≡ part.slot) × (row_end row ≡ row_end part)
+
+first-is-held : {pasts : Pasts} {engine : Engine} {slot : ℕ} → (past_at slot pasts).again ≡ 0 → first_row pasts engine slot ≡ held_by slot engine
+first-is-held {pasts} {engine} {slot} none =
+    ap (λ again. cond (eqb again 0) (held_by slot engine) again) none
+
+pub went : {old new : Pasts} {before after : Engine} {parts done : List Part} {orders : List Order} {world : World}
+    → One_slot parts old new before after → Planned before parts → Small before parts → Fits old before world → All_done parts done
+    → ((slot : ℕ) (job : Job) → job_of slot before ≡ Some job → job.prompt ≤ length (text_of slot before))
+    → ((slot : ℕ) (job : Job) → job_of slot after ≡ Some job → first_row new after slot < job.prompt → drops_any slot orders ≡ false)
+    → Went old new before after done orders
+went {old} {new} {before} {after} {parts} {done} each planned small fits all long calm = record {
+  jobs = λ slot job is. elim (each slot job is) [
+    | inl (_, _, _, moves) ↦ moves.runs
+    | inr (_, rests) ↦ rests.runs
+  ];
+  long = long;
+  text = λ slot job is. elim (each slot job is) [
+    | inl (_, _, _, moves) ↦ (moves.answer, moves.text)
+    | inr (_, rests) ↦ ([], rests.text ∙ sym (append-nil (text_of slot before)))
+  ];
+  grows = λ slot job is. elim (each slot job is) [
+    | inl (at, part, found, moves) ↦
+        let plan = planned.each at part found in
+        let below : slot < before.memory.count = omega only ((small at part found).0, moves.is_its) in
+        let from_ : part.from ≡ held_by slot before = plan.from ∙ ap (λ slot. held_by slot before) (sym moves.is_its) in
+        omega only (first-before fits {job = job} moves.runs below, from_, first-is-held {pasts = new} {engine = after} {slot = slot} moves.again, moves.held)
+    | inr (_, rests) ↦ omega only (same-first slot job rests)
+  ];
+  ran = λ slot job row is among same. elim (each slot job is) [
+    | inl (at, part, found, moves) ↦
+        let (at', part', found', slot_is, end_is) = all.its_part row among in
+        let one : part' ≡ part = same-part {𝓁} planned.ordered at' at part' part found' found (sym slot_is ∙ same ∙ moves.is_its) in
+        omega only (end_is, ap row_end one, first-is-held {pasts = new} {engine = after} {slot = slot} moves.again, moves.held)
+    | inr (beside, _) ↦
+        let (at', part', found', slot_is, _) = all.its_part row among in
+        absurd (beside at' part' found' (sym same ∙ slot_is))
+  ];
+  later = λ slot job end is inside first none_ran. elim (each slot job is) [
+    | inl (at, part, found, moves) ↦
+        let (row, among, slot_is, end_is) = all.its_row at part found in
+        let less = none_ran row among (slot_is ∙ sym moves.is_its) in
+        let none = moves.none (omega only (less, end_is, inside, long slot job moves.runs)) in
+        omega only (less, end_is, first-is-held {pasts = new} {engine = after} {slot = slot} moves.again, moves.held, ap length none)
+    | inr (_, rests) ↦ omega only (first, same-first slot job rests)
+  ];
+  calm = calm;
+}
+  where
+    same-first : (slot : ℕ) (job : Job) → Rests old new before after slot job → first_row new after slot ≡ first_row old before slot
+    same-first slot job rests =
+        ap (λ (past : Past). cond (eqb past.again 0) (held_by slot after) past.again) rests.past
+          ∙ ap (λ held. cond (eqb (past_at slot old).again 0) held (past_at slot old).again) rests.held

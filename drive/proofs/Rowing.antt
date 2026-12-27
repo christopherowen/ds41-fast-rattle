@@ -1,0 +1,107 @@
+-- The rows that the passes of a turn run: one for each part, from where its slot's next pass begins. Start at `row-begins` and
+-- `ran-row`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Rowing {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.types use Past, Pasts
+from Rattle.drive.crate.proofs.Passing use in-first, in-later
+from Rattle.drive.crate.proofs.Seen use is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
+from Rattle.drive.crate.proofs.Sent use part-at
+from Rattle.drive.specs.Pictured use One_of, first_row, row_end
+from Rattle.drive.specs.Shown use rows_run
+from Rattle.drive.specs.Sent use Flies
+from Rattle.forwards.specs use all_parts as all_places
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use nobody, picked
+from Rattle.serve.specs use Planned, held_by, text_of
+from Rattle.serve.types use Engine, Part
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Where a row begins
+
+widened-at : (pasts : Pasts) (engine : Engine) (parts : List Part) (at : ℕ) {part : Part} → get_elem? parts at ≡ Some part
+    → get_elem? (all_widened pasts engine parts) at ≡ Some (widened (past_at part.slot pasts) (text_of part.slot engine) part)
+widened-at _ _ [] _ never = absurd (grind only never)
+widened-at pasts engine (first ∷ rest) zero {part} found =
+    ap (λ (part : Part). Some (widened (past_at part.slot pasts) (text_of part.slot engine) part)) {x = first} {y = part} (grind only found)
+widened-at pasts engine (_ ∷ rest) (suc at) found = widened-at pasts engine rest at found
+
+starts : (past : Past) (text : List ℕ) (part : Part) (held : ℕ) → part.from ≡ held
+    → (widened past text part).from ≡ cond (eqb past.again 0) held past.again
+starts past text part held is = on (eqb past.again 0) refl
+  where
+    on : (test : Bool) → eqb past.again 0 ≡ test → (widened past text part).from ≡ cond (eqb past.again 0) held past.again
+    on true none = grind only (none, is)
+    on false some = grind only (some)
+
+pub row-begins : {pasts : Pasts} {engine : Engine} {parts rows : List Part} → rows ≡ all_widened pasts engine parts → Planned engine parts
+    → (at : ℕ) {part : Part} → get_elem? parts at ≡ Some part → (get_or rows at nobody).from ≡ first_row pasts engine part.slot
+row-begins {pasts} {engine} {parts} {rows} are planned at {part} found =
+    let past = past_at part.slot pasts in
+    let text = text_of part.slot engine in
+    let there : get_elem? rows at ≡ Some (widened past text part) =
+      ap (λ rows. get_elem? rows at) are ∙ widened-at pasts engine parts at found in
+    ap (λ (row : Part). row.from) (part-at {𝓁} rows at (widened past text part) there).1
+      ∙ starts past text part (held_by part.slot engine) (planned.each at part found).from
+
+-- ## Which rows have run
+
+picked-from : (rows : List Part) (which : List ℕ) {row : Part} → One_of row (picked rows which)
+    → (at : ℕ) × (has at which ≡ true) × (row ≡ get_or rows at nobody)
+picked-from _ [] there = absurd (none-of there)
+picked-from rows (first ∷ rest) there = elim (one-or-later there) [
+  | inl is ↦ (first, grind, is)
+  | inr later ↦ let (at, among, is) = picked-from rows rest later in (at, grind only among, is)
+]
+
+picked-has : (rows : List Part) (which : List ℕ) (at : ℕ) → has at which ≡ true → One_of (get_or rows at nobody) (picked rows which)
+picked-has _ [] _ never = absurd (grind only never)
+picked-has rows (first ∷ rest) at there = on (eqb first at) refl (picked-has rows rest at)
+  where
+    on : (test : Bool) → eqb first at ≡ test → (has at rest ≡ true → One_of (get_or rows at nobody) (picked rows rest))
+        → One_of (get_or rows at nobody) (picked rows (first ∷ rest))
+    on true same _ =
+        subst (λ at. One_of (get_or rows at nobody) (picked rows (first ∷ rest))) {x = first} {y = at} (grind only same)
+          (is-first (get_or rows first nobody) (picked rows rest))
+    on false differs later = is-later (get_or rows first nobody) (later (grind only (there, differs)))
+
+pub ran-row : (rows : List Part) (forwards : List Forward) {row : Part} → One_of row (rows_run rows forwards)
+    → (at : ℕ) × (has at (all_places forwards) ≡ true) × (row ≡ get_or rows at nobody)
+ran-row _ [] there = absurd (none-of there)
+ran-row rows (forward ∷ rest) there = elim (of-both (picked rows forward.parts) (rows_run rows rest) there) [
+  | inl here ↦
+      let (at, among, is) = picked-from rows forward.parts here in
+      (at, in-first at forward.parts (all_places rest) among, is)
+  | inr later ↦
+      let (at, among, is) = ran-row rows rest later in
+      (at, in-later at forward.parts (all_places rest) among, is)
+]
+
+split-has : (at : ℕ) (one rest : List ℕ) → has at (one ++ rest) ≡ true → (has at one ≡ true) ⊎ (has at rest ≡ true)
+split-has _ [] _ there = inr there
+split-has at (first ∷ more) rest there = on (eqb first at) refl (split-has at more rest)
+  where
+    on : (test : Bool) → eqb first at ≡ test → (has at (more ++ rest) ≡ true → (has at more ≡ true) ⊎ (has at rest ≡ true))
+        → (has at (first ∷ more) ≡ true) ⊎ (has at rest ≡ true)
+    on true same _ = inl (grind only same)
+    on false differs later = elim (later (grind only (there, differs))) [
+      | inl among ↦ inl (grind only among)
+      | inr after ↦ inr after
+    ]
+
+pub has-run : (rows : List Part) (forwards : List Forward) (at : ℕ) → has at (all_places forwards) ≡ true
+    → One_of (get_or rows at nobody) (rows_run rows forwards)
+has-run _ [] _ never = absurd (grind only never)
+has-run rows (forward ∷ rest) at there = elim (split-has at forward.parts (all_places rest) there) [
+  | inl here ↦ of-left (picked rows forward.parts) (rows_run rows rest) (picked-has rows forward.parts at here)
+  | inr later ↦ of-right (picked rows forward.parts) (rows_run rows rest) (has-run rows rest at later)
+]

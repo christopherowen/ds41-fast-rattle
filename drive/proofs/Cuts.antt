@@ -123,7 +123,7 @@ mod _ (engine : Engine) (wrote : List Bool) where
       on true _ (suc place) found others = more (others place found)
 
 -- A slot has one part at most.
-same-part : {parts : List Part} → Ordered parts → (at at' : ℕ) (one other : Part) → get_elem? parts at ≡ Some one
+pub same-part : {parts : List Part} → Ordered parts → (at at' : ℕ) (one other : Part) → get_elem? parts at ≡ Some one
     → get_elem? parts at' ≡ Some other → one.slot ≡ other.slot → one ≡ other
 same-part {parts} ordered at at' one other is is' same = elim (either (eqb at at')) [
       | inl here ↦

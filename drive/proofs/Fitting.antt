@@ -82,7 +82,7 @@ books-impl-Books-tidy-returns-clause-remembers it =
 -- ## The end of a turn
 
 -- A pass changes only what is remembered of the slots that have a part in it.
-slots-beside : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past) (slot : ℕ)
+pub slots-beside : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past) (slot : ℕ)
     → Not_in slot parts → get_or (slots_after rules engine parts alone slots) slot nobody ≡ get_or slots slot nobody
 slots-beside _ _ [] _ _ _ _ = refl
 slots-beside rules engine (part ∷ rest) alone slots slot beside =

@@ -291,11 +291,11 @@ at-front (_ ∷ _) _ zero _ = refl
 at-front (_ ∷ first) rest (suc at) less = at-front first rest at (omega only less)
 
 -- With a token more it still has them.
-pub longer-covered : {marks : List Mark} {prompt : List ℕ} (more : List ℕ) → All_cover marks (length prompt) prompt
-    → All_cover marks (length prompt) (prompt ++ more)
-longer-covered {prompt = prompt} more covers mark among =
+pub longer-covered : {marks : List Mark} {count : ℕ} {text : List ℕ} (more : List ℕ) → count ≤ length text → All_cover marks count text
+    → All_cover marks count (text ++ more)
+longer-covered {text = text} more inside covers mark among =
     let it = covers mark among in
-    record { inside = it.inside; images = λ row after before. at-front prompt more row (omega only (before, it.inside)) ∙ it.images row after before; }
+    record { inside = it.inside; images = λ row after before. at-front text more row (omega only (before, it.inside, inside)) ∙ it.images row after before; }
 
 -- ## From one slot to another
 

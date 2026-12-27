@@ -34,7 +34,7 @@ all-run [] _ = _
 all-run {engine} {rows} (one ∷ rest) each =
     (each one (grind), all-run {engine = engine} {rows = rows} rest (λ at there. each at (grind only there)))
 
-in-first : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
+pub in-first : (at : ℕ) (one rest : List ℕ) → has at one ≡ true → has at (one ++ rest) ≡ true
 in-first _ [] _ never = absurd (grind only never)
 in-first at (first ∷ more) rest there = elim (same_or_not first at) [
     | inl same ↦ grind only same
@@ -43,7 +43,7 @@ in-first at (first ∷ more) rest there = elim (same_or_not first at) [
         grind only later
   ]
 
-in-later : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
+pub in-later : (at : ℕ) (one rest : List ℕ) → has at rest ≡ true → has at (one ++ rest) ≡ true
 in-later _ [] _ there = there
 in-later at (first ∷ more) rest there = let later = in-later at more rest there in grind only later
 
