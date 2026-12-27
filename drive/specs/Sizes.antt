@@ -1,19 +1,23 @@
 -- How much the mover takes, and what the settings ask of it. Start at `Sizes_so`.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use past_at, widened
 from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Past, Pasts
+from Rattle.cut.types use Chunk
 from Rattle.drive.types use books-Settings as Settings
+from Rattle.lead.specs use nobody
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use job_of, text_of
 from Rattle.serve.types use Engine, Job, Part
+from Rattle.stage.specs use larger
 from Rattle.stage.types use Stage
+from Rattle.step.types use Kind, Running
 from Rattle.weave.specs use part_from
 from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use Option, Some, cond
 from native.Bool use eqb
-from native.List use get_elem?, length
+from native.List use get_elem?, get_or, length
 from std.List use List
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
@@ -53,9 +57,29 @@ Chunk_narrow most pasts begun engine =
     (part : Part) → part_from begun engine ≡ Some part
     → rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ most
 
--- With those that run again it has no more rows than a whole one.
+-- The part belongs to a request that still reads its prompt.
+abbrev pub Reads : Engine → Part → Type 0
+Reads engine part = (job : Job) × (job_of part.slot engine ≡ Some job) × (part.from < job.prompt)
+
+-- With those that run again it has no more rows than a whole one, and it is a piece of a prompt.
 abbrev pub Chunk_fits : Pasts → Option Begun → Engine → Type 0
-Chunk_fits pasts begun engine = Chunk_narrow pasts.rules.chunk pasts begun engine
+Chunk_fits pasts begun engine =
+    (part : Part) → part_from begun engine ≡ Some part
+    → (rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ pasts.rules.chunk) × Reads engine part
+
+-- What ends a chunk runs nothing else.
+abbrev pub Ends_read : Running → Type 0
+Ends_read run =
+    (chunk : Chunk) (from_ : ℕ) → run.kind ≡ Kind.End chunk from_
+    → (at : ℕ) (part : Part) → get_elem? run.step.pass.parts at ≡ Some part → Reads run.step.pass.engine part
+
+-- No part has more rows than this: a whole chunk, or what some short ones may have together.
+abbrev pub widest : Rules → ℕ
+widest rules = larger 2048 rules.chunk
+
+-- None of the rows that the mover gets is longer than this.
+abbrev pub Each_fits : (most : ℕ) → List Part → Type 0
+Each_fits most rows = (at : ℕ) → at < length rows → length (get_or rows at nobody).tokens + length (get_or rows at nobody).drafts ≤ most
 
 -- What is remembered of the requests that still run is as it was, but for those that had a part in the turn.
 abbrev pub Remembers : (old new : Pasts) → Engine → (ran : List Part) → Type 0

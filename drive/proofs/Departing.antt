@@ -1,28 +1,47 @@
 -- A turn begins, and `Steps` holds for it.
 
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget
 mod Departing {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌<◌
-from Rattle.begin.specs use Fits
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Rattle.begin.specs use Fits, all_widened
+from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Choosing use ahead-shows
 from Rattle.drive.crate.proofs.More use has-pass
+from Rattle.drive.crate.proofs.Narrow use each-fits
 from Rattle.drive.crate.proofs.Sent use flies-so
 from Rattle.drive.crate.proofs.Split use only-one
 from Rattle.drive.crate.proofs.Stepping use begins-ran, no-map-ahead
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Few use Few
 from Rattle.drive.specs.Masks use Between_so, Only_fork, wanted
+from Rattle.drive.specs.Sizes use Each_fits, widest
+from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use Forks_so, engine_in, parts_in
 from Rattle.orders.specs use kind
 from Rattle.orders.types use Order
 from Rattle.serve.specs use Planned
+from Rattle.serve.types use Engine, Part
 from Rattle.stage.specs use used
-from native.List use length
-from std.List use [], ◌∷◌
+from native.List use get_elem?, length
+from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the flight has.
+rows-are : {pasts : Pasts} {engine engine' : Engine} {parts parts' rows flown : List Part} → parts' ≡ parts → engine' ≡ engine
+    → rows ≡ all_widened pasts engine' parts' → flown ≡ rows → flown ≡ all_widened pasts engine parts
+rows-are {pasts} {engine} {parts' = parts'} same same_engine are flown =
+    flown ∙ are ∙ ap (λ engine. all_widened pasts engine parts') same_engine ∙ ap (all_widened pasts engine) same
+
+inside-as : {engine : Engine} {parts parts' : List Part} → parts' ≡ parts
+    → ((at : ℕ) (part : Part) → get_elem? parts' at ≡ Some part
+      → (part.slot < engine.memory.count) × (part.from + length part.tokens + length part.drafts < 2 ^ 31))
+    → Small engine parts
+inside-as same inside at part found =
+    let (there, few) = inside at part (ap (λ parts. get_elem? parts at) same ∙ found) in
+    (there, omega only few)
 
 pub depart-say-requires-clause-steps : goal.depart-say-requires-clause-steps-goal
 depart-say-requires-clause-steps it =
@@ -45,7 +64,11 @@ depart-say-requires-clause-steps it =
       first = world; start = it.args.stage; part = part; agrees = agrees;
       begins = record {
         planned = subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned; right = right;
+        inside = inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside;
       };
+      small = subst (Each_fits (widest it.args.books.pasts.rules))
+        (sym (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0))
+        (each-fits (widest it.args.books.pasts.rules) it.args.books.pasts (engine_in it.args.run) (parts_in it.args.run) right.small);
       only_part = sym it.parts-then-len-gt0.ensures.is ∙ same;
       has_some = λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none));
       flies = (it.shapes_of-shapes.result, flies);
@@ -65,7 +88,9 @@ depart-say-in-Some-requires-clause-steps it =
         it.new-flight.ensures.fine it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
-        (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
+        (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned)
+        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside) right agrees
+        (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
     let order = it.in-Some-ahead.field-0 in
     (empty, (it.args.stage, ran, (inl refl,
       inr (order, refl, no-map-ahead order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3), λ next given.
@@ -85,7 +110,9 @@ depart-fly-requires-clause-steps it =
         it.new-flight.ensures.fine it.new-flight.ensures.last it.new-flight.ensures.all it.new-flight.ensures.go_on in
     let start = it.new-flight.ensures.start.1 in
     let ran = begins-ran {run = it.args.run} {flight = it.new-flight.result} {world = world} {stage = it.args.stage} start
-        (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned) right agrees flies in
+        (subst (Planned (engine_in it.args.run)) it.parts.ensures.is it.parts.ensures.planned)
+        (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside) right agrees
+        (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
     (empty, (it.args.stage, ran, (inl refl, inl refl)))
 
 pub depart-say-in-Some-requires-clause-more : goal.depart-say-in-Some-requires-clause-more-goal

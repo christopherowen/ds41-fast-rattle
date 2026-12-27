@@ -171,7 +171,7 @@ try_out-invariant_of-result it =
         subst (λ pasts. Tried_out pasts run it.args.flight it.args.forks sent.1) (sym (it.pass.ensures.pasts sent sends))
           (record {
             first = tries.first; start = tries.start; part = tries.part; one = one; asked = asked;
-            agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies;
+            agrees = tries.agrees; begins = tries.begins; only_part = tries.only_part; flies = tries.flies; small = tries.small;
             written = written; goes = goes; idle = idle; tries = takes;
           })));      memory = passes books sent.0 (it.pass.ensures.slabs sent sends).1 (it.pass.ensures.orders sent sends)
           (it.pass.ensures.slabs sent sends).0 it.requires.memory;

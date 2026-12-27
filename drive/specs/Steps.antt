@@ -13,7 +13,8 @@ from Rattle.drive.specs.Few use writes
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use Flies, Runs_of
-from Rattle.drive.specs.Sizes use Chunk_fits
+from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Ends_read, Narrow, widest
+from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
@@ -46,9 +47,12 @@ pub record Turn_fits (pasts : Pasts) (run : Running) (world : World) : Type 0 wh
       → Not_in slot (parts_in run) → world.opens slot ≡ false
   pub short : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.prompt ≤ 1048576
   pub narrow : Chunk_fits pasts run.step.begun (engine_in run)
+  pub small : Narrow (widest pasts.rules) pasts (engine_in run) (parts_in run)
+  pub ends : Ends_read run
 
 pub record Begins_turn (pasts : Pasts) (run : Running) (world : World) : Type 0 where
   pub planned : Planned (engine_in run) (parts_in run)
+  pub inside : Small (engine_in run) (parts_in run)
   pub right : Turn_fits pasts run world
 
 -- `stage` has seen these passes of the turn.
@@ -59,6 +63,7 @@ pub record Ran_to (pasts : Pasts) (run : Running) (flight : Flight) (done : List
   pub agrees : Agrees first start
   pub begins : Begins_turn pasts run first
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub small : Each_fits (widest pasts.rules) flight.parts
   pub flown : Runs_of (engine_in run) flight.parts done runs
   pub taken : Takes_runs runs start stage
 
@@ -73,6 +78,7 @@ pub record Tried_out (pasts : Pasts) (run : Running) (flight : Flight) (forks : 
   pub begins : Begins_turn pasts run first
   pub only_part : parts_in run ≡ [ part ]
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub small : Each_fits (widest pasts.rules) flight.parts
   pub written : writes (engine_in run) (get_or flight.parts 0 nobody) ≡ true
   pub goes : Goes_out (engine_in run) part one (rows_of (engine_in run) (get_or flight.parts 0 nobody))
   pub idle : All_idle (engine_in run) (said_of forks)
@@ -108,6 +114,7 @@ pub record Forks_so (stage : Stage) (held : Option Order) (pasts : Pasts) (run :
   pub only_part : parts_in run ≡ [ part ]
   pub has_some : forks ≢ []
   pub flies : (shapes : List Shape) × Flies (engine_in run) (parts_in run) flight shapes
+  pub small : Each_fits (widest pasts.rules) flight.parts
   pub waits : ((held ≡ some (Order.Fork part.slot part.from (said_of forks))) × (stage ≡ start))
       ⊎ ((held ≡ none) × (give (Order.Fork part.slot part.from (said_of forks)) start ≡ some stage))
 

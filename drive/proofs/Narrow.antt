@@ -3,7 +3,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Narrow ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs use Fits, Of_slot, Placed, firsts_of, has_job, is_kept, past_at, widened
+from Rattle.begin.specs use Fits, Of_slot, Placed, all_widened, firsts_of, has_job, is_kept, past_at, widened
 from Rattle.begin.specs.Lemmas.Lists use long-append, same-some
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Runs use prompt_in
@@ -11,11 +11,12 @@ from Rattle.begin.types use Past, Pasts
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Counting use each-one, in-either
 from Rattle.drive.specs.Few use Few, prompt_at, writes
-from Rattle.drive.specs.Sizes use Chunk_narrow, Narrow, rows_again
+from Rattle.drive.specs.Sizes use Chunk_narrow, Each_fits, Narrow, rows_again
 from Rattle.order.specs use Alone, Planned, Shorts
 from Rattle.order.types use Order, Shape, Slice, Turn, Waiting
 from Rattle.serve.specs use held_by, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
 from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.stage.specs use larger
 from Rattle.step.specs use Does, Passes, if_begun
 from Rattle.step.types use Asked, Choice, Next, Running, Stepper, Times
 from Rattle.turn.specs use Turned, chunk_of, queue_of, stays, unblocks, up_to, waits_for, want_for
@@ -233,6 +234,30 @@ mod _ {pasts : Pasts} {engine : Engine} {world : World} (fits : Fits pasts engin
         (rows-narrow (past_at slot pasts) (held_by slot engine) job.prompt (text_of slot engine) (world.places slot) part
           {chunk = most} (of.place job has).0 of.within from_ long few omega limited)
 
+pub larger-is : (one other : ℕ) → (one ≤ larger one other) × (other ≤ larger one other)
+larger-is one other = on (ltb one other) refl
+  where
+    on : (test : Bool) → ltb one other ≡ test → (one ≤ cond test other one) × (other ≤ cond test other one)
+    on true is = (grind only is, omega)
+    on false is = (omega, grind only is)
+
+widened-drafts : (past : Past) (text : List ℕ) (part : Part) → (widened past text part).drafts ≡ part.drafts
+widened-drafts past text part = on (eqb past.again 0)
+  where
+    on : (test : Bool) {from_ : ℕ} {tokens : List ℕ}
+        → (cond test part (record { slot = part.slot; from = from_; tokens = tokens; drafts = part.drafts; })).drafts ≡ part.drafts
+    on true = refl
+    on false = refl
+
+-- So none of the rows that the mover gets is longer.
+pub each-fits : (most : ℕ) (pasts : Pasts) (engine : Engine) (parts : List Part) → Narrow most pasts engine parts
+    → Each_fits most (all_widened pasts engine parts)
+each-fits _ _ _ [] _ _ never = absurd (omega only never)
+each-fits _ pasts engine (part ∷ _) small zero _ =
+    omega only (small 0 part refl, ap length (widened-drafts (past_at part.slot pasts) (text_of part.slot engine) part))
+each-fits most pasts engine (_ ∷ rest) small (suc at) inside =
+    each-fits most pasts engine rest (λ at. small (suc at)) at (omega only inside)
+
 -- ## What is wanted of each slot
 
 set-get : (all : List Want) (at slot : ℕ) (one : Want)
@@ -255,7 +280,7 @@ idle-get (_ ∷ _) _ zero = refl
 idle-get (_ ∷ rest) count (suc slot) = idle-get rest count slot
 
 -- What a pass runs of a slot: what was wanted, or the chunk that is under way, or nothing.
-with-get : (begun : Option Begun) (ends : Bool) (wants : List Want) (slot : ℕ)
+pub with-get : (begun : Option Begun) (ends : Bool) (wants : List Want) (slot : ℕ)
     → (get_or (wants_with begun ends wants) slot nothing_wanted ≡ get_or wants slot nothing_wanted)
       ⊎ (((get_or (wants_with begun ends wants) slot nothing_wanted).rows ≡ 0)
       ⊎ ((one : Begun) × (begun ≡ Some one) × (one.slot ≡ slot) × (get_or (wants_with begun ends wants) slot nothing_wanted ≡ chunk one.rows)))

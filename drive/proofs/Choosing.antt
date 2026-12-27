@@ -10,8 +10,8 @@ from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use No_map, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Matches use Matches, Says, Says_agreed
-from Rattle.drive.specs.Sizes use Chunk_fits
-from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in
+from Rattle.drive.specs.Sizes use Chunk_fits, Ends_read, Narrow, widest
+from Rattle.drive.specs.Steps use Goes_so, Steps, Turn_fits, engine_in, parts_in
 from Rattle.drive.specs.Taken use About_pictures, Shows
 from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books
 from Rattle.guesses.specs use follow_of, follow_with
@@ -58,9 +58,10 @@ layers-match {pasts} {inner} {inner'} {world} same goes_on narrow matches = reco
 
 -- A turn is to run.
 pub turn-fits : {pasts : Pasts} {inner : Loop} {run : Running} {world : World} → engine_in run ≡ inner.engine
-    → Goes_on_or_ends inner.begun run.step → Chunk_fits pasts run.step.begun (engine_in run) → Matches pasts inner world
+    → Goes_on_or_ends inner.begun run.step → Chunk_fits pasts run.step.begun (engine_in run)
+    → Narrow (widest pasts.rules) pasts (engine_in run) (parts_in run) → Ends_read run → Matches pasts inner world
     → Turn_fits pasts run world
-turn-fits {pasts} {inner} {run} {world} same goes_on narrow matches = record {
+turn-fits {pasts} {inner} {run} {world} same goes_on narrow small ends matches = record {
   fits = subst (λ engine. Fits pasts engine world) (sym same) matches.fits;
   shut = λ slot job is_job isnt beside. matches.shut slot job (ap (job_of slot) (sym same) ∙ is_job)
     (elim (true-or-not (is_begun slot inner.begun)) [
@@ -71,7 +72,7 @@ turn-fits {pasts} {inner} {run} {world} same goes_on narrow matches = record {
       | inr wasnt ↦ wasnt
     ]);
   short = λ slot job is_job. matches.short slot job (ap (job_of slot) (sym same) ∙ is_job);
-  narrow = narrow;
+  narrow = narrow; small = small; ends = ends;
 }
 
 -- `stage` has seen all that went out, and nothing waited. Then more orders do.
