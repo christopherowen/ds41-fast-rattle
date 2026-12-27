@@ -555,6 +555,7 @@ def ask(l):
 
 @same.launch('score_kernel')
 def score_early(l):
+    l.built_in('4,096 bytes for each key at once, and the lists', {'shared': 8704 + 4096 * int(l.template[0])})
     scores, histogram, tops, counts, blocks, rows, layer, source, ratio, most, stride = l[6:]
     m = int(rows)
     # The original asks for shared memory at the launch, and here the kernel has it.
