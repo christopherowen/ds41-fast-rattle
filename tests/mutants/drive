@@ -675,8 +675,9 @@ number, 0) {
 ----
         if shown.has(number) {
             return self.give_up(at);
-        }
 =>
+        if self.holds(number) {
+            return self.give_up(at);
 ----
 if is_older && shown.has(one.number) && !shown
 =>
@@ -701,6 +702,6 @@ stage.may_follow(*before, *wanted),
 =>
 stage.may_follow(*before, 0),
 ----
-                Step::Order(order) => return Some(order),
+        while self.orders.len() == 0 && tries > 0 {
 =>
-                Step::Order(order) => self.orders.push(order),
+        while self.orders.len() < 2 && tries > 0 {
