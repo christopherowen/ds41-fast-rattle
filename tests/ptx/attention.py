@@ -454,6 +454,34 @@ for width in (1, 2, 4, 6, 8):
         test(name + '_screened', flips=16, cases=[dict(keys=long, slots=slots), dict(keys=(2816,) * width, rank=0, ranks=1, parts=2, slots=slots and [1] * width), dict(keys=(100,) * width)])(scorer(width, forks, True))
 
 
+# ---------------------------------------------------------------- short_search.rs
+@test('ask', named=LARGE, cases=[dict(m=1), dict(m=2), dict(m=3, near=True), dict(m=5), dict(m=8)])
+def _(rng, m, near=False):
+    b = dict(**named(x=matrix(rng, m, 1280), w=right_matrix(rng, 4096, 1280)), normed=bf16(rng, (m, HIDDEN), -12, 3), heads=bf16(rng, (32, HIDDEN), -9, 1), at=places(rng, m, near), speeds=speeds(), queries=junk(rng, m, QUERY), weights=junk(rng, (m, 32), np.float32))
+    return b, Call('front_kernel', 132, 128, ['x', 'x_by', 'w', 'w_by', 'normed', 'heads', 'at', 'speeds', 'queries', 'weights', m]), \
+        Call('ask', 132, 128, [Slice('x', m * 80), Slice('x_by', m * 5), Slice('w', 4096 * 80), Slice('w_by', 128 * 5), Slice('normed', m * 640), Slice('heads', 32 * 640), Slice('at'), Slice('speeds'), Slice('queries', m), Slice('weights')])
+
+
+def early_scorer(width):
+    def make(rng, keys, parts=3, slots=None, layer=8, ratio=2, stride=2816):
+        m = len(keys); b = dict(index(rng, keys, ratio, slots, shared=width > 1), scores=junk(rng, (m, stride), np.uint32), bins=rng.integers(0, 9, (m, 2048)).astype(np.uint32), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32)); threads = 192 if width == 6 else 256
+        return b, Call(f'score_kernel<{width}>', parts, threads, INDEX + ['scores', 'bins', 'tops', 'n', 'blocks', m, layer, 1, ratio, 48, stride], shared=8704 + width * 4096), Call(f'score_{width}_early', parts, threads, [*index_slices(b), *[Slice(k) for k in ('scores', 'bins', 'tops', 'n', 'blocks')], layer, 1, ratio, 48, stride])
+    return make
+
+
+for width in (1, 2, 4, 6, 8):
+    slots = [0, 1, 2, 1, 0, 3, 2, 2][:width]; whole = lengths(width, 1500, 501); long = (2751,) + lengths(width, 2816, 2300)[1:]
+    test(f'score_{width}_early', flips=16, cases=[dict(keys=whole, slots=slots), dict(keys=(512, 3, 500, 100, 7, 0, 77, 508)[:width], layer=20), dict(keys=long), dict(keys=whole[:-1] or (2816,), slots=slots[:-1] or None, parts=5), dict(keys=long, ratio=1, layer=20, parts=1, slots=slots[::-1])])(early_scorer(width))
+
+
+@test('choose_keys', cases=[dict(kind='spread'), dict(kind='near', ratio=1, keys=(16384, 700, 16383)), dict(kind='same', keys=(9000, 513)), dict(kind='some', keys=(12000,)), dict(kind='spread', keys=(600, 513, 512, 3, 0, 511, 640, 8192)), dict(kind='near', layer=20, ratio=1, keys=(16384, 16383, 512, 40))])
+def _(rng, kind, keys=(12003, 700, 16384), ratio=2, layer=24, pages=256):
+    """With numbers of scores of which some are 0, which is none, after those of the row."""
+    m = len(keys); scores, bins = scored(rng, keys, kind); b = dict(scores=scores, bins=bins, slots=rng.integers(0, 4, m).astype(np.int32), positions=positions_of(keys, ratio), pages=np.where(rng.random((4, 4, pages)) < 0.1, -1, rng.integers(0, 90000, (4, 4, pages))).astype(np.int32), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32), entries=junk(rng, (m, 512), np.int32))
+    return b, Call('select_kernel', m, 256, ['scores', STRIDE, 'bins', 'slots', 'positions', 'pages', 'tops', 'n', 'blocks', 'entries', layer, 2, ratio, pages]), \
+        Call('choose_keys', m, 256, [Slice('scores'), STRIDE, Slice('bins'), Slice('slots'), Slice('positions'), Slice('pages'), Slice('tops'), Slice('n'), Slice('blocks'), Slice('entries'), layer, 2, ratio, pages])
+
+
 def grouped(screen):
     def make(rng, first, keys, seeds=0, budget=9, most=4, layer=8, ratio=2, stride=2816):
         m = len(keys); slots = np.repeat(np.arange(len(first) - 1) % 4, np.diff(first)); b = dict(index(rng, keys, ratio, slots), scores=junk(rng, (m, stride), np.uint32), bins=np.zeros((m, 2048), np.uint32), tops=junk(rng, (m, 512), np.int32), n=junk(rng, m, np.int32), blocks=junk(rng, m, np.int32), cutoffs=np.full(m, 115, np.int32), groups=np.array([len(first) - 1, *first, *[0] * (33 - len(first))], np.uint8))

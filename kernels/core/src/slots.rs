@@ -19,7 +19,7 @@ const WINDOW: usize = 128;
 const DIM: usize = 512;
 const HIDDEN: usize = 5120;
 /// Rows of the window that a snapshot keeps.
-const SNAP: usize = 9;
+const SNAP: usize = 16;
 /// Even positions that a verify pass records.
 const EVEN: usize = 8;
 
@@ -132,7 +132,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        rows <= 9, ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
+        rows <= 16, ring.len() >= 2621440 * slot + 2621440, saved.len() >= 327680 * slot + 327680, 40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(saved))]
     pub fn snapshot_win_ring(ring: &[u16], saved: &mut [u16], slot: u32, base: u32, rows: u32) {
@@ -158,7 +158,7 @@ pub mod kernels {
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
     #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        ring.len() >= 2621440 * slot + 2621440, saved.len() >= 184320 * slot + 184320, 40 * rows <= grid.x,
+        ring.len() >= 2621440 * slot + 2621440, saved.len() >= 327680 * slot + 327680, 40 * rows <= grid.x,
     ))]
     #[verify(no_oob_idx(ring, saved), disjoint_writes(ring))]
     pub fn restore_win_ring(saved: &[u16], ring: &mut [u16], slot: u32, base: u32, length: u32, rows: u32) {
@@ -185,14 +185,14 @@ pub mod kernels {
         }
     }
 
-    /// `rt_kv_spec_snapshot_batch_kernel` (18_dspark_kernels.cuh:190). The grid is 41 x slots, and `rows` is over 9
+    /// `rt_kv_spec_snapshot_batch_kernel` (18_dspark_kernels.cuh:190). The grid is 41 x slots, and `rows` is over 16
     /// for a slot that takes no part. The C++ has a list of slots instead, but nothing tells Lean that no slot
     /// is in it twice. A block has a thread for each word of a snapshot, where the C++ loops over 256.
     #[kernel(launch_context = launch)]
-    #[launch_bounds(576)]
-    #[launch_contract(domain = 2, coordinates = u32, block = (576, 1, 1), requires = (
+    #[launch_bounds(1024)]
+    #[launch_contract(domain = 2, coordinates = u32, block = (1024, 1, 1), requires = (
         bases.len() == slots, rows.len() == slots, base_of.len() == slots,
-        ring.len() == 327680 * slots, saved.len() == 23040 * slots,
+        ring.len() == 327680 * slots, saved.len() == 40960 * slots,
         key.len() == 384 * slots, score.len() == 384 * slots, at.len() == 3 * slots,
         saved_key.len() == 384 * slots, saved_score.len() == 384 * slots, saved_at.len() == 3 * slots,
         even_at.len() == 24 * slots, 41 <= grid.x, slots <= grid.y,
@@ -217,14 +217,14 @@ pub mod kernels {
         }
         let base = bases[slot];
         let count = rows[slot];
-        if count > 9 {
+        if count > 16 {
             return;
         }
         if part < LAYERS {
             let layer = slot * LAYERS + part;
             if lane < count as usize * 64 {
                 let row = (base.wrapping_add(lane as u32 / 64) & 127) as usize;
-                saved[layer * 576 + lane] = ring[layer * 8192 + row * 64 + lane % 64];
+                saved[layer * 1024 + lane] = ring[layer * 8192 + row * 64 + lane % 64];
             }
         } else {
             if lane < 384 {
@@ -576,7 +576,7 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
 
     // Slots 0 and 2 take a snapshot, and slot 1 none.
     const SLOTS: usize = 3;
-    let (bases, rows) = ([125u32, 7, 300], [9u32, u32::MAX, 4]);
+    let (bases, rows) = ([125u32, 7, 300], [16u32, u32::MAX, 4]);
     let ring = check.quads(SLOTS * LAYERS * WINDOW * 64);
     let (key, score) = (check.quads(SLOTS * 384), check.quads(SLOTS * 384));
     let at = check.words(SLOTS * 3);
@@ -592,7 +592,7 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
     let mut on_even_at = check.give("batch.even.before", &even_at)?;
     module.snapshot_slots(
         &stream,
-        &module.prepare_snapshot_slots(LaunchConfig2D::new((LAYERS as u32 + 1, SLOTS as u32), (576, 1), 0))?,
+        &module.prepare_snapshot_slots(LaunchConfig2D::new((LAYERS as u32 + 1, SLOTS as u32), (1024, 1), 0))?,
         &DeviceBuffer::from_host(&stream, &bases)?,
         &DeviceBuffer::from_host(&stream, &rows)?,
         &check.give("batch.ring", &ring)?,

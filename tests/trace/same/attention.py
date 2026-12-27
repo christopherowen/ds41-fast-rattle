@@ -544,6 +544,30 @@ def score_rows(l):
                   ratio, most, parts, stride, rank, ranks, all_keys, seeds,
                   *(no if cutoffs == '0' else (cutoffs, 16 * TIES))]
 
+@same.launch('front_kernel')
+def ask(l):
+    x, scales, w, w_scales, normed, heads, positions, speeds, packed, weights, rows = l.arguments
+    m = int(rows)
+    return 'ask', [x, 80 * m, scales, 5 * m, w, 327680, w_scales, 640, normed, 640 * m, heads, 20480, positions, m,
+                   speeds, 32, packed, m, weights, 32 * m]
+
+@same.launch('score_kernel')
+def score_early(l):
+    scores, histogram, tops, counts, blocks, rows, layer, source, ratio, most, stride = l[6:]
+    m = int(rows)
+    # The original asks for shared memory at the launch, and here the kernel has it.
+    l.shared = '0'
+    return f'score_{l.template[0]}_early', [
+        *asked(l, m), scores, SCORES, histogram, BINS * m, tops, 512 * m, counts, m, blocks, m, layer, source, ratio,
+        most, stride]
+
+@same.launch('select_kernel')
+def choose_keys(l):
+    scores, stride, histogram, slots, positions, pages, tops, counts, blocks, entries, *rest = l.arguments
+    m = int(l.grid)
+    return 'choose_keys', [scores, SCORES, stride, histogram, BINS * m, slots, m, positions, m, pages, PAGES, tops,
+                           512 * m, counts, m, blocks, m, entries, 512 * m, *rest]
+
 @same.launch('lctx_radix_topk_filter_kernel')
 def filter_keys(l):
     l.built_in('a row reads 512 entries', {'<0>': 512})

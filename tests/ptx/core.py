@@ -126,9 +126,10 @@ def _(rng, masked, hot, n=10, width=3000):
     words = 2 * width // 32 + 1
     b = dict(logits=floats(rng, (n, width), -3, 5), seeds=raw(rng, n, np.uint64), positions=raw(rng, n, np.uint64), temperatures=np.where(rng.random(n) < (0.8 if hot else 0), rng.uniform(0.2, 2, n), 0).astype(np.float32),
              limited=(rng.random(n) < 0.5).astype(np.uint8), allowed=raw(rng, (n, words), np.uint32), scores=junk(rng, n, np.float64), ids=junk(rng, n, np.int32))
-    b['logits'][1] = 1.0
-    return b, Call(f'rt_lm_head_local_argmax_kernel<{"true" if masked else "false"}>', n, 256, ['logits', 'seeds', 'positions', 'temperatures', 'scores', 'ids', n, width, width, 'allowed' if masked else None, 'limited' if masked else None, words] + [None] * 0), \
-        Call('choose_tokens', n, 256, [Slice('logits'), Slice('seeds'), Slice('positions'), Slice('temperatures'), Slice('limited', None if masked else 0), Slice('allowed', None if masked else 0), Slice('scores'), Slice('ids'), Slice('ids', 0), width, width, words])
+    b['logits'][1] = 1.0; b['hidden'] = np.zeros((n, HIDDEN), np.uint16); b['hidden'][:, ::777] = 0x8000; b['hidden'][np.arange(n), rng.integers(0, HIDDEN, n)] = rng.integers(1, 0x7F80, n); b['hidden'][5, b['hidden'][5] != 0] = 0x8000
+    if hot: b['logits'][5] = 1.0  # all lanes have a fault, and which tokens each skips depends on their timing
+    return b, Call(f'rt_lm_head_local_argmax_kernel<{"true" if masked else "false"}>', n, 256, ['logits', 'seeds', 'positions', 'temperatures', 'scores', 'ids', n, width, width, 'hidden', 'allowed' if masked else None, 'limited' if masked else None, words]), \
+        Call('choose_tokens', n, 256, [Slice('logits'), Slice('hidden'), Slice('seeds'), Slice('positions'), Slice('temperatures'), Slice('limited', None if masked else 0), Slice('allowed', None if masked else 0), Slice('scores'), Slice('ids'), Slice('ids', 0), width, width, words])
 
 
 # ---------------------------------------------------------------- slots.rs
@@ -166,15 +167,15 @@ def _(rng, n=3):
 SLOTS = 2
 
 
-@test('snapshot_win_ring', flips=12, cases=[dict(base=125, rows=9), dict(base=-1, rows=3)])
+@test('snapshot_win_ring', flips=12, cases=[dict(base=125, rows=16), dict(base=-1, rows=3)])
 def _(rng, base, rows):
-    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 9, 512), np.uint16))
+    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 16, 512), np.uint16))
     return b, Call('rt_kv_win_ring_snapshot_kernel', (2, 40, rows), 256, ['ring', 'saved', 1, base, rows, 40]), Call('snapshot_win_ring', 40 * rows, 256, [Slice('ring'), Slice('saved'), 1, base, rows])
 
 
-@test('restore_win_ring', flips=12, cases=[dict(base=125, length=127, rows=7), dict(base=40, length=46, rows=5), dict(base=40, length=38, rows=4)])
+@test('restore_win_ring', flips=12, cases=[dict(base=125, length=127, rows=14), dict(base=40, length=46, rows=5), dict(base=40, length=38, rows=4)])
 def _(rng, base, length, rows):
-    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 9, 512), np.uint16))
+    b = dict(ring=junk(rng, (SLOTS, 40, 128, 512), np.uint16), saved=junk(rng, (SLOTS, 40, 16, 512), np.uint16))
     return b, Call('rt_kv_win_ring_restore_kernel', (2, 40, rows), 256, ['saved', 'ring', 1, base, length, rows, 40]), \
         Call('restore_win_ring', 40 * rows, 256, [Slice('saved'), Slice('ring'), 1, base, length, rows])
 
@@ -182,13 +183,13 @@ def _(rng, base, length, rows):
 @test('snapshot_slots', flips=12)
 def _(rng, slots=3):
     """The C++ gets a list of slots, and the port has a place for each slot."""
-    base, rows = np.array([125, 7, 300], np.uint32), np.array([9, 0, 4], np.uint32)
-    b = dict(ring=junk(rng, (slots, 40, 128, 512), np.uint16), saved=junk(rng, (slots, 40, 9, 512), np.uint16), key=junk(rng, (slots, 3, 512), np.uint32), score=junk(rng, (slots, 3, 512), np.uint32),
+    base, rows = np.array([125, 7, 300], np.uint32), np.array([16, 0, 4], np.uint32)
+    b = dict(ring=junk(rng, (slots, 40, 128, 512), np.uint16), saved=junk(rng, (slots, 40, 16, 512), np.uint16), key=junk(rng, (slots, 3, 512), np.uint32), score=junk(rng, (slots, 3, 512), np.uint32),
              at=junk(rng, (slots, 3), np.uint32), saved_key=junk(rng, (slots, 3, 512), np.uint32), saved_score=junk(rng, (slots, 3, 512), np.uint32), saved_at=junk(rng, (slots, 3), np.uint32),
              base_of=junk(rng, slots, np.uint32), even_at=junk(rng, (slots, 24), np.uint32), bases=base, rows=rows)
     items = np.full((64, 3), (-1, 0, 0), np.int32); items[:slots] = [(s, base[s], rows[s]) for s in range(slots)]
     return b, Call('rt_kv_spec_snapshot_batch_kernel', (41, slots), 256, ['ring', 'saved', 'key', 'score', 'at', 'saved_key', 'saved_score', 'saved_at', 'base_of', 'even_at', np.int32(slots).tobytes() + items.tobytes(), 40]), \
-        Call('snapshot_slots', (41, slots), 576, [Slice('bases'), Slice('rows'), Slice('ring'), Slice('key'), Slice('score'), Slice('at'), Slice('saved'), Slice('saved_key'), Slice('saved_score'), Slice('saved_at'), Slice('base_of'), Slice('even_at'), slots])
+        Call('snapshot_slots', (41, slots), 1024, [Slice('bases'), Slice('rows'), Slice('ring'), Slice('key'), Slice('score'), Slice('at'), Slice('saved'), Slice('saved_key'), Slice('saved_score'), Slice('saved_at'), Slice('base_of'), Slice('even_at'), slots])
 
 
 def carries(rng, slots=3):

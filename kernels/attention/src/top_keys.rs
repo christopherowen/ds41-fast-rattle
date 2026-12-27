@@ -10,9 +10,8 @@ use crate::{cast, place};
 use cuda_core::DeviceCopy;
 use cuda_device::atomic::{AtomicOrdering::Relaxed, BlockAtomicU32};
 use cuda_device::{
-    DisjointSlice, SharedArray, convert, cuda_module, fence, kernel, launch_bounds, launch_contract,
-    programmatic_dependent_launch, thread,
-    verify, warp,
+    DisjointSlice, SharedArray, convert, cuda_module, device, fence, kernel, launch_bounds, launch_contract,
+    programmatic_dependent_launch, thread, verify, warp,
 };
 use ds41_common::{Grid, Quad, inverse, let_the_next_kernel_start, put, take, wait_for_the_kernel_before};
 
@@ -33,6 +32,8 @@ const BLOCK: usize = 8;
 pub const BLOCK_KEYS: usize = BLOCKS * BLOCK;
 /// The scores of the blocks' keys are in two halves.
 pub const HALF: usize = BLOCK_KEYS / 2;
+/// Words of 32 of these keys.
+pub const WORDS: usize = BLOCK_KEYS / 32;
 /// An index has 32 heads of 128.
 pub const HEADS: usize = 32;
 /// The longest context.
@@ -280,15 +281,15 @@ fn sum_before(x: u32, totals: *mut [u32; 8]) -> u32 {
 
 /// A search for the key that is `need`-th from the top, a digit at a time. `pivot` has the digits found so far.
 #[derive(Clone, Copy)]
-struct Search {
-    pivot: u32,
-    need: u32,
+pub struct Search {
+    pub pivot: u32,
+    pub need: u32,
 }
 
 impl Search {
     /// Finds the next digit, of `BITS` bits at `shift`, in a histogram of those keys that agree with the pivot so far.
     #[inline(always)]
-    fn digit<const BITS: u32>(
+    pub fn digit<const BITS: u32>(
         self, counts: *mut [u32; BINS], totals: *mut [u32; 8], found: *mut [u32; 2], shift: u32,
     ) -> Search {
         let each = (1usize << BITS) / 256;
@@ -1317,6 +1318,58 @@ pub fn candidates(blocks: i32, keys: i32) -> i32 {
     }
 }
 
+/// Gives the best 512 of a row's `n` keys to `keep`, with their places among these, in the order of the keys. A thread
+/// has every 256th of their numbers. `search` has found the 512th from the top. `then` runs before the last barrier.
+#[device]
+pub fn keep_best<Then: FnOnce(), Keep: FnMut(usize, usize)>(
+    keys: &[u32; BLOCK_KEYS / 256], n: usize, search: Search, totals: *mut [u32; 8], masks: *mut [Pair; WORDS],
+    before: *mut [u32; WORDS], then: Then, mut keep: Keep,
+) {
+    let thread = thread::threadIdx_x() as usize;
+    let (lane, warp) = (thread & 31, thread >> 5);
+    // For each 32 keys, which are above the pivot and which at it. Then how many of both are before them, those at the
+    // pivot in the upper half.
+    #[unroll]
+    for j in 0..BLOCK_KEYS / 256 {
+        let above = warp::ballot(keys[j] > search.pivot);
+        let equal = warp::ballot(keys[j] == search.pivot);
+        if lane == 0 {
+            unsafe { (*masks)[j * 8 + warp] = Pair(above, equal) };
+        }
+    }
+    thread::sync_threads();
+    let first = thread * (WORDS / 256);
+    let mut sum = 0;
+    #[unroll]
+    for j in 0..WORDS / 256 {
+        unsafe {
+            let masks = (*masks)[first + j];
+            (*before)[first + j] = sum;
+            sum += masks.0.count_ones() | masks.1.count_ones() << 16;
+        }
+    }
+    let base = sum_before(sum, totals);
+    #[unroll]
+    for j in 0..WORDS / 256 {
+        unsafe { (*before)[first + j] += base };
+    }
+    then();
+    thread::sync_threads();
+    let bit = 1u32 << lane;
+    let mut word = warp;
+    while word * 32 < n {
+        let masks = unsafe { (*masks)[word] };
+        let before = unsafe { (*before)[word] }
+            + ((masks.0 & (bit - 1)).count_ones() | (masks.1 & (bit - 1)).count_ones() << 16);
+        let equal = before >> 16;
+        if masks.0 & bit != 0 || masks.1 & bit != 0 && equal < search.need {
+            let at = (before & 0xFFFF) + if equal < search.need { equal } else { search.need };
+            keep(at as usize, word * 32 + lane);
+        }
+        word += 8;
+    }
+}
+
 /// `lctx_cand_radix_kernel` (:4960): the best 512 keys of each row among those of its chosen blocks, in order. The
 /// keys' scores are in `low` and, from 8192 on, in `high`. A row without blocks has its first keys there.
 #[cuda_module]
@@ -1326,8 +1379,6 @@ pub mod choose_candidates {
     /// Keys for each thread, and most keys that are kept apart.
     const EACH: usize = BLOCK_KEYS / 256;
     const LIVE: usize = 8192;
-    /// Words of 32 keys.
-    const WORDS: usize = BLOCK_KEYS / 32;
 
     #[kernel(launch_context = launch)]
     #[launch_bounds(256)]
@@ -1349,7 +1400,6 @@ pub mod choose_candidates {
         let _ = launch;
         let row = thread::blockIdx_x() as usize;
         let thread = thread::threadIdx_x() as usize;
-        let (lane, warp) = (thread & 31, thread >> 5);
         let n = candidates(counts[row], keys_before(positions[row], ratio));
         if thread == 0 {
             put!(top_counts, row, if n < TOP as i32 { n } else { TOP as i32 });
@@ -1418,46 +1468,9 @@ pub mod choose_candidates {
         let search = search.refine::<11>(histogram, totals, found, 10, count, &mut key);
         let search = search.refine::<10>(histogram, totals, found, 0, count, &mut key);
 
-        // For each 32 keys, which are above the pivot and which at it. Then how many of both are before them, those at
-        // the pivot in the upper half.
-        #[unroll]
-        for j in 0..EACH {
-            let above = warp::ballot(keys[j] > search.pivot);
-            let equal = warp::ballot(keys[j] == search.pivot);
-            if lane == 0 {
-                unsafe { MASKS[j * 8 + warp] = Pair(above, equal) };
-            }
-        }
-        thread::sync_threads();
-        let first = thread * (WORDS / 256);
-        let mut sum = 0;
-        #[unroll]
-        for j in 0..WORDS / 256 {
-            unsafe {
-                let masks = MASKS[first + j];
-                BEFORE[first + j] = sum;
-                sum += masks.0.count_ones() | masks.1.count_ones() << 16;
-            }
-        }
-        let base = sum_before(sum, totals);
-        #[unroll]
-        for j in 0..WORDS / 256 {
-            unsafe { BEFORE[first + j] += base };
-        }
-        thread::sync_threads();
-        let bit = 1u32 << lane;
-        let mut word = warp;
-        while word * 32 < n {
-            let masks = unsafe { MASKS[word] };
-            let before = unsafe { BEFORE[word] }
-                + ((masks.0 & (bit - 1)).count_ones() | (masks.1 & (bit - 1)).count_ones() << 16);
-            let equal = before >> 16;
-            if masks.0 & bit != 0 || masks.1 & bit != 0 && equal < search.need {
-                let at = (before & 0xFFFF) + if equal < search.need { equal } else { search.need };
-                put!(tops, row * TOP + at as usize, place(word * 32 + lane));
-            }
-            word += 8;
-        }
+        keep_best(&keys, n, search, totals, shared!(MASKS), shared!(BEFORE), || (), |at, i| {
+            put!(tops, row * TOP + at, place(i))
+        });
     }
 }
 
@@ -1538,6 +1551,24 @@ pub mod find_cutoffs {
     }
 }
 
+/// 32 bf16 values as e2m1 codes, and the scale that they share.
+#[inline(always)]
+pub fn pack_group(four: [Quad; 4]) -> (Quad, u32) {
+    let larger = |most: u32, it: Quad| {
+        largest_x2(largest_x2(largest_x2(largest_x2(most, it.0), it.1), it.2), it.3)
+    };
+    let most = larger(larger(larger(larger(0, four[0]), four[1]), four[2]), four[3]);
+    let (a, b) = convert::cvt_f32x2_bf16x2(most);
+    let scale = scale_for_fp4(a.max(b));
+    let by = inverse(scale);
+    let codes = |it: Quad| {
+        let ((a, b), (c, d)) = (convert::cvt_f32x2_bf16x2(it.0), convert::cvt_f32x2_bf16x2(it.1));
+        let ((e, f), (g, h)) = (convert::cvt_f32x2_bf16x2(it.2), convert::cvt_f32x2_bf16x2(it.3));
+        fp4x8([a * by, b * by, c * by, d * by, e * by, f * by, g * by, h * by])
+    };
+    (Quad(codes(four[0]), codes(four[1]), codes(four[2]), codes(four[3])), scale)
+}
+
 /// `lctx_pack_iq_bf16_to_mxf4_kernel` (:4360): packs the index's queries as e2m1 codes, with a scale for each 32 of
 /// them. `rounded` gets the values that the codes stand for, if it isn't empty.
 #[cuda_module]
@@ -1559,33 +1590,16 @@ pub mod pack_queries {
         let (head, part) = (thread >> 2, thread & 3);
         let from = (row * HEADS + head) * 16 + part * 4;
         let four = [values[from], values[from + 1], values[from + 2], values[from + 3]];
-        let mut most = 0;
-        #[unroll]
-        for i in 0..4 {
-            most = largest_x2(most, four[i].0);
-            most = largest_x2(most, four[i].1);
-            most = largest_x2(most, four[i].2);
-            most = largest_x2(most, four[i].3);
-        }
-        let (a, b) = convert::cvt_f32x2_bf16x2(most);
-        let scale = scale_for_fp4(a.max(b));
-        let by = inverse(scale);
-        let mut codes = [0u32; 4];
-        #[unroll]
-        for i in 0..4 {
-            let ((a, b), (c, d)) = (convert::cvt_f32x2_bf16x2(four[i].0), convert::cvt_f32x2_bf16x2(four[i].1));
-            let ((e, f), (g, h)) = (convert::cvt_f32x2_bf16x2(four[i].2), convert::cvt_f32x2_bf16x2(four[i].3));
-            codes[i] = fp4x8([a * by, b * by, c * by, d * by, e * by, f * by, g * by, h * by]);
-        }
+        let (codes, scale) = pack_group(four);
         let to: *mut Query = place!(packed, row, 1);
         unsafe {
-            *((&raw mut (*to).values[head][part * 4]) as *mut Quad) = Quad(codes[0], codes[1], codes[2], codes[3]);
+            *((&raw mut (*to).values[head][part * 4]) as *mut Quad) = codes;
             *((&raw mut (*to).scales[head]) as *mut u8).add(part) = scale as u8;
         }
         if rounded.len() > 0 {
             #[unroll]
             for i in 0..4 {
-                put!(rounded, from + i, of_fp4x8(codes[i], scale));
+                put!(rounded, from + i, of_fp4x8([codes.0, codes.1, codes.2, codes.3][i], scale));
             }
         }
     }
