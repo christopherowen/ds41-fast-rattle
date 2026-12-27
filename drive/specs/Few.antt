@@ -37,3 +37,5 @@ pub record Few (engine : Engine) (parts : List Part) : Type 0 where
   pub all : rows_writing engine parts ≤ 192
   pub each : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → writes engine part ≡ true
       → (length part.tokens ≡ 1) × (length part.drafts ≤ 8)
+  -- Drafts are only for those that write.
+  pub none : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → writes engine part ≡ false → length part.drafts ≡ 0
