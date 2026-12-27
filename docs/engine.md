@@ -183,9 +183,10 @@ from slots that write. `forwards` splits it, and puts the answers together again
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
 `stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run`, the engine ends
-and says so, before any rank has begun it. That can't happen with any other order, as said below. `stage` also refuses orders
-that the mover would take although the result would be wrong, such as a draft from a slot whose last drafts nobody has judged.
-Its comments name each of them.
+and says so, before any rank has begun it. That can't happen with any other order, as said below. For a pass it is proved so far
+that each of its rows has a slot with a request, and that the driver knows how that request's tokens are chosen.
+`stage` also refuses orders that the mover would take although the result would be wrong, such as a draft from a slot whose
+last drafts nobody has judged. Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
 
 These orders depend on others before them:

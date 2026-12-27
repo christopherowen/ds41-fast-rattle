@@ -748,3 +748,15 @@ stage.may_follow(*before, 0),
             if self.ran {
                 lines = kept(self.lines.as_slice(), stepper.engine());
             }
+----
+        let line = line_of(lines, job.id).unwrap();
+=>
+        let line = line_of(lines, job.id + 1).unwrap();
+----
+        let job = engine.job(parts[at].slot).unwrap();
+=>
+        let job = engine.job(at as u32).unwrap();
+----
+shapes[0].alone, rows.as_slice(), &[0], &[], stage, shown)
+=>
+shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
