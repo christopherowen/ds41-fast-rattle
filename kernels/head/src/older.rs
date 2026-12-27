@@ -202,7 +202,6 @@ pub mod bound_drafted {
         static mut LEAST: SharedArray<f64, 256> = SharedArray::UNINIT;
         static mut FOUND: SharedArray<u64, 256> = SharedArray::UNINIT;
         static mut KNOWN: SharedArray<f32, 1> = SharedArray::UNINIT;
-        const LOWEST: f32 = -3.4e38;
         let _ = launch;
         let (row, tokens) = (thread::blockIdx_y() as usize, bounds.len());
         let thread = thread::threadIdx_x() as usize;
@@ -212,7 +211,7 @@ pub mod bound_drafted {
         let of = Row::at(row, seeds, positions, temperatures, norms[row]);
         if thread == 0 {
             let known = of_ordered(best[row].load(Relaxed));
-            unsafe { KNOWN[0] = if known > -1e299 { f32_below(known) } else { LOWEST } };
+            unsafe { KNOWN[0] = if known > -1e299 { f32_below(known) } else { f32::MIN } };
         }
         thread::sync_threads();
         let (mut least, mut it) = (NONE, 0u64);
@@ -236,7 +235,7 @@ pub mod bound_drafted {
                     let room = (high.abs() + most_noise.abs()).mul_add(1e-4, high + most_noise);
                     about = room + 0.05;
                 }
-                let known = if least > -1e299 { f32_below(least) } else { LOWEST };
+                let known = if least > -1e299 { f32_below(least) } else { f32::MIN };
                 if about < unsafe { KNOWN[0] }.max(known) {
                     about
                 } else {

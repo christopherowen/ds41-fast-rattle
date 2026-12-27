@@ -1076,12 +1076,16 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
         let work = all.work(Kind::Decode, &rows);
         all.run(&work, 0, SAMPLE)?;
     }
-    all.phase("verify_far");
-    all.verify(&[51], 7, 2)?;
-    all.phase("verify_most");
-    all.verify(&[9], 15, 4)?;
-    all.phase("verify_most_far");
-    all.verify(&[51, 9], 15, 9)?;
+    for (name, slots, depth, kept) in [
+        ("verify_far", &[51][..], 5, 2),
+        ("verify_far_deep", &[51], 7, 2),
+        ("verify_most", &[9], 15, 4),
+        ("verify_most_far", &[51, 9], 15, 9),
+        ("verify_least", &[9], 1, 0),
+    ] {
+        all.phase(name);
+        all.verify(slots, depth, kept)?;
+    }
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;

@@ -580,9 +580,11 @@ int main(int argc, char** argv) {
             for (int s : slots) add(r, s, rt.kv_pool().slot_seq_len(s), 1);
             forward(r, {});
         });
-    run("verify_far", [] { verify({51}, 7, 2); });
+    run("verify_far", [] { verify({51}, 5, 2); });
+    run("verify_far_deep", [] { verify({51}, 7, 2); });
     run("verify_most", [] { verify({9}, 15, 4); });
     run("verify_most_far", [] { verify({51, 9}, 15, 9); });
+    run("verify_least", [] { verify({9}, 1, 0); });
     // Fewer guesses than the drafter's layers always make, and then other tokens in the place of a guess.
     for (int k : {1, 2, 3, 4, 5}) run("draft_1_of_" + std::to_string(k), [&] { draft({9}, k); });
     run("draft_follow", [] { follow(9, 0, 2000, 2); });

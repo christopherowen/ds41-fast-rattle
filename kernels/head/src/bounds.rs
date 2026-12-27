@@ -232,7 +232,7 @@ impl Row {
     /// one adds the noise to a product that is `EXACT` or rounded first, as the C++ compiler chose for each kernel.
     #[inline(always)]
     pub fn bounds<const EXACT: bool>(&self, logit: f32, bound: f32, token: u32) -> (f32, f32, f32) {
-        const ANY: (f32, f32, f32) = (-3.4e38, f32::INFINITY, -3.4e38);
+        const ANY: (f32, f32, f32) = (f32::MIN, f32::INFINITY, f32::MIN);
         if !finite(logit) {
             return ANY;
         }
@@ -249,7 +249,7 @@ impl Row {
         let least = float::mul_rm_f32(low, if low >= 0.0 { self.by_least } else { self.by_most });
         let (most, least) = (float::add_rp_f32(most, most_noise), float::add_rm_f32(least, least_noise));
         (
-            if finite(least) { next_down(least) } else { -3.4e38 },
+            if finite(least) { next_down(least) } else { f32::MIN },
             if finite(most) { next_up(most) } else { f32::INFINITY },
             if EXACT {
                 logit.mul_add(self.by_most, 0.5 * (least_noise + most_noise))
@@ -310,7 +310,7 @@ pub fn next_down(x: f32) -> f32 {
 pub struct Seen(pub f32, pub u64);
 
 impl Seen {
-    pub const NOTHING: Self = Self(-3.4e38, 0);
+    pub const NOTHING: Self = Self(f32::MIN, 0);
 
     /// Adds a token by its bounds.
     #[inline(always)]
