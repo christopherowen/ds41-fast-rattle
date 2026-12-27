@@ -205,7 +205,7 @@ static bool word(char c) { return isalnum((unsigned char)c) || c == '_' || c == 
 struct Module {
     string text; std::unordered_map<string, size_t> entries, funcs; std::map<string, Var> vars; vector<string> names, pretty; std::map<std::pair<string, string>, u64> better;
     std::unordered_map<string, std::pair<size_t, size_t>> spans; size_t head = string::npos;  // where each kernel, function and variable is in the text, and where the first one starts
-    std::map<string, std::unique_ptr<Program>> programs; std::mutex lock; bool unlucky = false;
+    std::map<string, std::unique_ptr<Program>> programs; std::mutex lock; bool unlucky = false; std::set<string> ticks;
 
     explicit Module(const string& path) {
         std::ifstream in(path, std::ios::binary); if (!in) fail("can't read " + path);
@@ -373,7 +373,7 @@ struct Compiler {
         if (m.unlucky) p.fine = std::min(p.fine, align);  // arrays may begin in the middle of a word now
         u64 at = aligned(p.shared_bytes, align, m.unlucky); p.shared_bytes = at + v.size; return p.shared_at[name] = at;
     }
-    u64 open_align = 1;
+    u64 open_align = 1; int clocks = 0;
     vector<int> open_uses;  // constants that wait for the place of dynamic shared memory
     int symbol(string_view s, T* type = nullptr) {
         i64 plus = 0; size_t k = s.find('+'); string_view name = s;
@@ -391,7 +391,8 @@ struct Compiler {
         if (s[0] == '!' ) { int a = source(s.substr(1)); int d = fresh(PRED); Ins n; n.op = O_NOT; n.t = PRED; n.d = {d}; n.s = {a}; n.text = "!"; emit(n); return d; }
         if (s[0] == '-' && s.size() > 1 && !isdigit((unsigned char)s[1])) { T t = B32; int a = source(s.substr(1), &t); int d = fresh(t); Ins n; n.op = O_NEG; n.t = F32; n.d = {d}; n.s = {a}; n.text = "-"; emit(n); return d; }
         if (isdigit((unsigned char)s[0]) || s[0] == '-') { while (!s.empty() && s.back() == 'U') s.remove_suffix(1); return constant(number(s)); }
-        if (s == "%clock" || s == "%clock64" || s == "%globaltimer") return constant(0);
+        // Of the kernels in `ticks`, each read of the clock but the first in the text comes 1000 cycles after that one.
+        if (s == "%clock" || s == "%clock64" || s == "%globaltimer") return constant(m.ticks.count(p.name) && clocks++ ? 1000 : 0);
         auto it = SPECIAL.find(s); if (it != SPECIAL.end()) { if (type) *type = B32; return it->second; }
         Slot tmp; if (auto* r = reg(s, tmp)) { if (type) *type = r->t; return r->at; }
         return symbol(s, type);
@@ -1466,6 +1467,8 @@ int px_align(void* m, const char* kernel, const char* var, u64 n) {
 }
 // From now on each array in shared or local memory gets the least lucky place that its declaration allows. The driver may give it any.
 void px_unlucky(void* m) { static_cast<Module*>(m)->unlucky = true; }
+// From now on time passes in this kernel, see `ticks`.
+void px_ticks(void* m, const char* kernel) { auto& M = *static_cast<Module*>(m); if (M.ticks.insert(kernel).second) M.programs.erase(kernel); }
 // The next launch runs only these blocks of its grid. A kernel whose size is fixed takes too long otherwise.
 static vector<int> g_only;
 void px_only(const int* blocks, int n) { g_only.assign(blocks, blocks + n); }

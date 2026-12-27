@@ -6,6 +6,7 @@
 //! - `small` has small ones of the embedding, the quantizers and the MoE router.
 //! - `mhc` has the four streams' mixes, before and after a layer.
 //! - `head` has the choice of a token from the logits, and the checks of them.
+//! - `pages` has the kernel that tells the two kinds of memory pages apart.
 //!
 //! `check` compares each with a reference on the CPU, bit for bit. With a folder it also writes the inputs and outputs
 //! there, for `tests/kernel_parity.cu` to compare with the C++ kernels.
@@ -20,6 +21,7 @@ use std::sync::Arc;
 
 pub mod head;
 pub mod mhc;
+pub mod pages;
 pub mod slots;
 pub mod small;
 
@@ -29,6 +31,7 @@ ds41_common::programs! {
     mhc = mhc::kernels,
     mix_and_norm = mhc::mix_and_norm,
     mix_and_norm_early = mhc::mix_and_norm_early,
+    pages = pages::kernels,
     slots = slots::kernels,
     small = small::kernels,
 }

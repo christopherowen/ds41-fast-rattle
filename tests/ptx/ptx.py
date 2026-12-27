@@ -14,7 +14,7 @@ def library():
         os.replace(f'{made}.{os.getpid()}', made)
     lib = c.CDLL(made)
     for name in 'px_error px_find px_names px_params px_notes px_cover px_line px_early px_alone px_sums px_traced px_ordering'.split(): getattr(lib, name).restype = c.c_char_p
-    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = lib.px_weak.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = lib.px_outside.restype = None
+    lib.px_open.restype = c.c_void_p; lib.px_hinted.restype = c.c_uint64; lib.px_ways.restype = lib.px_weak.restype = None; lib.px_trace.restype = None; lib.px_unlucky.restype = lib.px_outside.restype = lib.px_ticks.restype = None
     return lib
 
 
@@ -97,6 +97,10 @@ class Module:
         """Places an array of a kernel in shared memory at a multiple of `n`, whatever its declaration asks for."""
         if LIB.px_align(self.handle, self.kernel(name), variable.encode(), c.c_uint64(n)) != 1: raise Wrong(f'{name} has no variable {variable}')
 
+    def tick(self, name):
+        """Lets time pass in a kernel. In the others all clocks stand still."""
+        LIB.px_ticks(self.handle, self.kernel(name))
+
     def run(self, name, grid, block, args, buffers, shared=0, jobs=None, limit=20_000_000_000, flip=-1, reverse=False, races=False, seed=0, constant=(), only=None, sets=None, fuse=0, scales=(0, 0)):
         """`args` are numbers, numpy scalars, bytes, None, names of `buffers`, `At`s and `Slice`s. Returns how many instructions ran.
         `only` lists the blocks to run, of the whole grid. `sets` gives pointers of the module the address of a buffer.
@@ -159,8 +163,8 @@ class Module:
 
 
 class Call:
-    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time. `aligned` names arrays in shared memory that the C++ accesses in larger pieces than it declares them for, and says how large."""
-    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None, aligned=None): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs, self.aligned = name, grid, block, list(args), shared, only, sets, jobs, aligned or {}
+    """One launch: the kernel, its grid and block, and its arguments. For `only` and `sets` see `Module.run`. A kernel that takes places in a list wants `jobs=1`, for the same order each time. `aligned` names arrays in shared memory that the C++ accesses in larger pieces than it declares them for, and says how large. With `ticks` each clock that the kernel reads after the first one is 1000 cycles later."""
+    def __init__(self, name, grid, block, args, shared=0, only=None, sets=None, jobs=None, aligned=None, ticks=False): self.name, self.grid, self.block, self.args, self.shared, self.only, self.sets, self.jobs, self.aligned, self.ticks = name, grid, block, list(args), shared, only, sets, jobs, aligned or {}, ticks
 
 
 class Fixed(np.ndarray): pass
@@ -192,9 +196,18 @@ def corrected(result, buffers):
     return result
 
 
+class Paged(np.ndarray): pass
+
+
+def paged(array):
+    """The same numbers, for memory that has to begin with a page of 2 MiB."""
+    return np.asarray(array).view(Paged)
+
+
 def fresh(array):
-    """A copy at an address that is a multiple of 128."""
-    raw = np.empty(array.nbytes + 128, np.uint8); at = -raw.ctypes.data % 128; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
+    """A copy at an address that is a multiple of 128, or of 2 MiB if it is `paged`."""
+    size = 1 << 21 if isinstance(array, Paged) else 128
+    raw = np.empty(array.nbytes + size, np.uint8); at = -raw.ctypes.data % size; it = raw[at:at + array.nbytes]; it[:] = np.ascontiguousarray(array).reshape(-1).view(np.uint8); return it
 
 
 def outside(buffers, mine):
@@ -210,9 +223,11 @@ def outside(buffers, mine):
 
 
 def linked(mine, links):
-    """Puts addresses into buffers. `links` has for some buffers {offset: (another buffer, an offset in it)}."""
+    """Puts addresses into buffers. `links` has for some buffers {offset: (another buffer, an offset in it)}. With True as a third part it is the number of a page of 2 MiB, in four bytes."""
     for name, it in links.items():
-        for at, (to, offset) in it.items(): mine[name][at:at + 8] = np.frombuffer(struct.pack('<Q', mine[to].ctypes.data + offset), np.uint8)
+        for at, (to, offset, *is_page) in it.items():
+            address = mine[to].ctypes.data + offset; raw = struct.pack('<I', address >> 21) if is_page else struct.pack('<Q', address)
+            mine[name][at:at + len(raw)] = np.frombuffer(raw, np.uint8)
     return mine
 
 
@@ -288,6 +303,7 @@ class Pair:
                 for a in it.args:
                     if isinstance(a, Slice): a.size = buffers[a.name].itemsize
                 for a, n in it.aligned.items(): module.align(it.name, a, n)
+                if it.ticks: module.tick(it.name)
                 if races: outside(buffers, mine)
                 ran = module.run(it.name, it.grid, it.block, it.args, mine, it.shared, flip=flip[1] if flip and module is self.rust and it.name == flip[0] else -1, reverse=reverse, races=races, seed=seed, limit=flip[2] if flip else 20_000_000_000, only=it.only, sets=it.sets, jobs=it.jobs, fuse=fuse, scales=scales)
                 if module is self.rust: rust_ran = max(rust_ran, ran)

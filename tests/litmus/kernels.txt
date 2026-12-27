@@ -126,6 +126,7 @@ core pack_expert_ids: ld.global.nc
 core place_experts: bar.sync
 core place_image: ld.global.nc
 core project: bar.sync ld.global.nc shfl.sync.down
+core read_sets: atom.relaxed.gpu.global.add atom.relaxed.gpu.global.exch ld.global.nc shfl.sync.idx
 core restore_carry: bar.sync ld.global.nc
 core restore_win_ring: ld.global.nc
 core round_to_fp4: redux.sync.max
