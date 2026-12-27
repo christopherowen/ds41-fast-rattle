@@ -1782,8 +1782,10 @@ class Whole(unittest.TestCase):
         self.works()
         os.kill(reads, signal.SIGCONT)
         self.check(waits.whole(), want, tokens, 'chat', True)
-        # Nobody reads pictures any more.
+        # Nobody reads pictures any more. The ranks still have this one.
         os.kill(reads, signal.SIGSTOP)
+        self.check(Answer(path, body).whole(), want, tokens, 'chat', True)
+        path, body, _, _ = self.request(dice, 'chat', True, prompt=[('user', [self.picture(dice)])], most=20)
         waits = Answer(path, body)
         self.works()
         os.kill(reads, signal.SIGKILL)
