@@ -138,6 +138,7 @@ pub fn take(
     requires fit { forks.now ≢ [] → Forked run.step.pass.engine run.step.pass.parts forks.now }
     requires each { length forked.now ≡ length forks.now }
     ensures size { result.0.inner.engine.memory.count ≡ run.step.pass.engine.memory.count }
+    ensures paced { result.0.pacer.config ≡ run.pacer.config }
     ensures knows { (others : _) → Follows others run.step.pass.engine → Follows others result.0.inner.engine }
     ensures won {
         (part : _) (own : _) → forks.now ≢ [] → run.step.pass.parts ≡ [ part ] → given.now ≡ [ own ]

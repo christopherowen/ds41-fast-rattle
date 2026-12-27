@@ -86,6 +86,9 @@ fn main() -> u8 {
     if turn.max_short == 0 || turn.chunk == 0 {
         return 2;
     }
+    if cuts.min_rows < 640 {
+        return 2;
+    }
     if most < 2048 || turn.chunk > rules.chunk || turn.short > rules.chunk || rules.chunk > most {
         return 2;
     }

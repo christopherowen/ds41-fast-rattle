@@ -51,8 +51,8 @@ one-alike : (kind from_ to prompt whole : ℕ) (part : Rows) (stage : Stage) {ne
 one-alike kind from_ to prompt whole part stage {next} is =
     record { pages = grind only is; slab = grind only is; mapped = grind only is; }
 
-pub impl-Stage-run_if-loop-part-preserved : goal.impl-Stage-run_if-loop-part-preserved-goal
-impl-Stage-run_if-loop-part-preserved it = grind (one-alike, alike-parts)
+pub impl-Stage-run_on-loop-part-preserved : goal.impl-Stage-run_on-loop-part-preserved-goal
+impl-Stage-run_on-loop-part-preserved it = grind (one-alike, alike-parts)
 
 -- ## Pages of tables
 
@@ -85,8 +85,8 @@ mod _ (stage : Stage) (tables : List (List ℕ)) (free : List ℕ)
   all-parts (part ∷ rest) those =
       grind (all-in part.tables (λ place page table. those 0 place page part table refl), all-parts rest (λ at. those (suc at)))
 
-pub impl-Stage-run_held-run_if-requires : goal.impl-Stage-run_held-run_if-requires-goal
-impl-Stage-run_held-run_if-requires it =
+pub impl-Stage-run_held-run_on-requires-clause-pages : goal.impl-Stage-run_held-run_on-requires-clause-pages-goal
+impl-Stage-run_held-run_on-requires-clause-pages it =
     λ all.
       let pool = it.args.slots.now.pool in
       let has = it.has_all-has_all.ensures in

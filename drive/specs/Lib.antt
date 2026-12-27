@@ -79,6 +79,14 @@ Tried (Doing.Asks run _ forks forked _) =
 abbrev pub slots_of : Doing → ℕ
 slots_of doing = (engine_of doing).memory.count
 
+-- From how many rows on a chunk may stop between two layers.
+abbrev pub least_of : Doing → ℕ
+least_of (Doing.Rests stepper) = stepper.pacer.config.min_rows
+least_of (Doing.Layers stepper _) = stepper.pacer.config.min_rows
+least_of (Doing.Turn run _ _) = run.pacer.config.min_rows
+least_of (Doing.Tries run _ _) = run.pacer.config.min_rows
+least_of (Doing.Asks run _ _ _ _) = run.pacer.config.min_rows
+
 -- This order brings the work to ranks that have the tables of `before`, and then they have those of `now`. The copies are in it.
 pub record Told (before now : Others) (work : Work) (order : Order) : Type 0 where
   pub says : (how : How) × (asked : List Asked) × (order ≡ Order.Run how asked (work_words before.tables.lists work))

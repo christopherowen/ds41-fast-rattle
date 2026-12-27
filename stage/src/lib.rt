@@ -16,7 +16,7 @@
 ghost {
     from Rattle.stage.specs use
         ahead, all_below, all_mapped, asked_well, branches_run, copies_there, cover, cut, cut_known, each, forget, fork,
-        fork_takes, fresh, give, goes_on, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in,
+        fork_takes, fresh, give, goes_on, goes_with, half_takes, has_memory, has_point, heads_of, in_fork, is_branch, is_half, is_in,
         is_whole, join, join_known, keep, known_of, larger, leaves_out, length_of, longest, many, map_one, may_begin,
         may_choose, may_draft, may_follow, may_fork, may_run, may_split, once, pages_for, pages_mapped, part_known, part_one,
         part_takes, point_of, prompt_of, prompts_go_on, put, reach_of, replay, reset, restore, rows_at, rows_in, rows_of, run,
@@ -224,29 +224,34 @@ impl Stage {
     pub fn run(self, asked: &[Asked], work: &Work) -> Option<Stage>
         ensures { result ≡ run asked.now work.now self }
     {
-        self.run_if(asked, work, false)
+        if !self.asked_well(asked, work) || !self.goes_with(asked, work) {
+            return None;
+        }
+        self.run_on(asked, work, false)
     }
 
-    /// The same if all pages are in tables of these slots. Then nobody looks at them one by one: such a page has memory if
-    /// the mover has given some to each slab that has it there.
+    /// The same for a pass that has the right form, if all pages are in tables of these slots. Then nobody looks at them one
+    /// by one: such a page has memory if the mover has given some to each slab that has it there.
     #[total]
     pub fn run_held(self, asked: &[Asked], work: &Work, slots: &Slots) -> Option<Stage>
         requires held { HaveTables slots.now.pool.tables slots.now.pool.free work.now.parts }
+        requires well { asked_well self asked.now work.now ≡ true }
         ensures { result ≡ run asked.now work.now self }
     {
+        if !self.goes_with(asked, work) {
+            return None;
+        }
         let has_all = self.has_all(slots);
-        self.run_if(asked, work, has_all)
+        self.run_on(asked, work, has_all)
     }
 
     /// `has_all` says that all pages are known to have memory.
     #[total]
-    fn run_if(self, asked: &[Asked], work: &Work, has_all: bool) -> Option<Stage>
-        requires { has_all ≡ true → pages_mapped self work.now.parts ≡ true }
+    fn run_on(self, asked: &[Asked], work: &Work, has_all: bool) -> Option<Stage>
+        requires pages { has_all ≡ true → pages_mapped self work.now.parts ≡ true }
+        requires may { may_run self asked.now work.now ≡ true }
         ensures { result ≡ run asked.now work.now self }
     {
-        if !self.may_run(asked, work) {
-            return None;
-        }
         let parts = work.parts.as_slice();
         let mut this = self;
         this.drafted = 0;
@@ -690,11 +695,12 @@ impl Stage {
 
     // ## Passes
 
+    /// Whether the slots and the rest are where the pass begins.
     #[total]
-    fn may_run(&self, asked: &[Asked], work: &Work) -> bool
-        ensures { result ≡ may_run self.now asked.now work.now }
+    fn goes_with(&self, asked: &[Asked], work: &Work) -> bool
+        ensures { result ≡ goes_with self.now asked.now work.now }
     {
-        self.asked_well(asked, work) && half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
+        half_takes(&self.half, asked, work) && fork_takes(&self.forked, work)
             && self.prompts_go_on(work.kind == DECODE, asked, work.parts.as_slice())
             && self.copies_there(work.copies.as_slice()) && all_below(heads_of(work), self.masked.as_slice())
     }

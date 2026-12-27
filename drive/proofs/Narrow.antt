@@ -4,7 +4,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod Narrow ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use Fits, Of_slot, Placed, all_widened, firsts_of, has_job, is_kept, past_at, widened
-from Rattle.begin.specs.Lemmas.Lists use long-append, same-some
+from Rattle.begin.specs.Lemmas.Lists use long-append, long-drop, same-some
+from Rattle.begin.specs.Lemmas.Turns use long-take
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Runs use prompt_in
 from Rattle.begin.types use Past, Pasts
@@ -131,7 +132,7 @@ widened-long past text part = on (eqb past.again 0) refl
     on true is = inl (grind only is, refl)
     on false is = inr (grind only is, omega only (long-append again part.tokens, take-few (part.from - past.again) (drop past.again text)))
 
-widened-most : (past : Past) (text : List ℕ) (part : Part)
+pub widened-most : (past : Past) (text : List ℕ) (part : Part)
     → length (widened past text part).tokens ≤ rows_again past part.from + length part.tokens
 widened-most past text part = on (eqb past.again 0) refl
   where
@@ -145,6 +146,17 @@ widened-most past text part = on (eqb past.again 0) refl
         | inl (none, _) ↦ absurd (grind only (none, is))
         | inr (_, most) ↦ omega only most
       ]
+
+pub widened-least : (past : Past) (text : List ℕ) (part : Part) → length part.tokens ≤ length (widened past text part).tokens
+widened-least past text part = on (eqb past.again 0)
+  where
+    again : List ℕ
+    again = take (part.from - past.again) (drop past.again text)
+
+    on : (test : Bool) → length part.tokens
+        ≤ length (cond test part (record { slot = part.slot; from = past.again; tokens = again ++ part.tokens; drafts = part.drafts })).tokens
+    on true = omega
+    on false = omega only (long-append again part.tokens)
 
 -- The rows of a slot that reads its prompt: all of its chunk, or up to where the first chunk ends.
 rows-narrow : (past : Past) (held prompt : ℕ) (text : List ℕ) (place : Place) (part : Part) {rows chunk most limit : ℕ}
@@ -194,6 +206,28 @@ part-is engine want slot part is = on (job_of slot engine) refl is
         (job, has, ap (λ (part : Part). part.slot) is_part, ap (λ (part : Part). part.from) is_part,
           omega only (ap (λ (part : Part). length part.tokens) is_part, take-few rows (drop (held_by slot engine) (text_of slot engine))))
 
+-- It has all rows that are wanted, or all that are left.
+pub part-long : (engine : Engine) (want : Want) (slot : ℕ) (part : Part) → part_of want slot engine ≡ Some part
+    → length part.tokens ≡ min want.rows (length (text_of slot engine) - held_by slot engine)
+part-long engine want slot part is = on (job_of slot engine) is
+  where
+    rows : ℕ
+    rows = min want.rows (length (text_of slot engine) - held_by slot engine)
+
+    rest : List ℕ
+    rest = drop (held_by slot engine) (text_of slot engine)
+
+    cut : (test : Bool) {from_ : ℕ} {drafts : List ℕ}
+        → cond test None (Some (record { slot = slot; from = from_; tokens = take rows rest; drafts = drafts })) ≡ Some part
+        → part.tokens ≡ take rows rest
+    cut true never = absurd (grind only never)
+    cut false is = ap (λ (part : Part). part.tokens) (same-some (sym is))
+
+    on : (job : Option Job) → part_for want slot (held_by slot engine) (text_of slot engine) job ≡ Some part → length part.tokens ≡ rows
+    on None never = absurd (grind only never)
+    on (Some _) there = ap length (cut (eqb rows 0) there)
+        ∙ long-take rows rest (omega only (long-drop (held_by slot engine) (text_of slot engine)))
+
 mod _ {pasts : Pasts} {engine : Engine} {world : World} (fits : Fits pasts engine world) {most : ℕ} (enough : 2048 ≤ most)
     (limited : pasts.rules.chunk ≤ most) where
   -- A slot that writes has a token and up to eight drafts, and none of its rows runs again.
@@ -241,7 +275,7 @@ larger-is one other = on (ltb one other) refl
     on true is = (grind only is, omega)
     on false is = (omega, grind only is)
 
-widened-drafts : (past : Past) (text : List ℕ) (part : Part) → (widened past text part).drafts ≡ part.drafts
+pub widened-drafts : (past : Past) (text : List ℕ) (part : Part) → (widened past text part).drafts ≡ part.drafts
 widened-drafts past text part = on (eqb past.again 0)
   where
     on : (test : Bool) {from_ : ℕ} {tokens : List ℕ}

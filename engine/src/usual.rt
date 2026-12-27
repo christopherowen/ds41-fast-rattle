@@ -25,6 +25,7 @@ pub fn settings(settings: &Settings, rows: u32) -> books::Settings
     requires { 2048 ≤ rows }
     ensures { (result.slots ≡ settings.now.slots) × (result.pages ≡ settings.now.tokens) × (result.slab ≡ 2048) }
     ensures takes { (result.most ≡ rows) × (result.turn.chunk ≡ rows) × (result.turn.short ≡ 512) }
+    ensures stops { result.cuts.min_rows ≡ 2048 }
 {
     books::Settings {
         slots: settings.slots,

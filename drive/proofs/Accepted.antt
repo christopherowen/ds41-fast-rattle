@@ -1,9 +1,9 @@
--- `stage` takes each pass of a turn. Start at `asks-right`.
+-- `stage` takes each pass of a turn. Start at `asks-right`, and at `piece-takes` for some layers.
 
 from RattleGenerated.Prelude use ThisTarget, leb
 mod Accepted {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.begin.specs.Lemmas.Lists use is-item
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there
 from Rattle.begin.specs.Runs use prompt_in
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Passing use flies-run
@@ -13,25 +13,27 @@ from Rattle.drive.specs use Asks, asked_at, line_of
 from Rattle.drive.specs.Few use Fits_in, prompt_at, writes
 from Rattle.drive.specs.Limits use heads_all
 from Rattle.drive.specs.Lines use All_run
-from Rattle.drive.specs.Sent use Flies, ends
+from Rattle.drive.specs.Sent use Flies, Shaped, ends
+from Rattle.drive.specs.Sizes use Reads
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use request-Line as Line
-from Rattle.forwards.specs use any_ends, is_fine, is_short, is_single, kind_of, nothing, rows_in as rows_together
+from Rattle.forwards.specs use all_write, any_ends, is_fine, is_short, is_single, kind_of, nothing, rows_in as rows_together
 from Rattle.forwards.specs use all_parts as all_places
 from Rattle.forwards.specs.Turn use distinct, has
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
-from Rattle.lead.specs use all_rows, nobody, picked, work_of
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of as part_rows, work_of
+from Rattle.lead.types use Span
 from Rattle.orders.types use Asked
 from Rattle.pool.types use Copied
 from Rattle.serve.specs use Planned, job_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Rows
-from Rattle.stage.specs use asked_well, end_of, once, prompt_of, prompts_well, rows_in, rows_of
+from Rattle.stage.specs use asked_well, end_of, once, prompt_of, prompts_well, rows_in, rows_of, stops_well
 from Rattle.stage.types use Stage
 from RattleGenerated.Prelude use None, Some, cond
-from native.Bool use eqb, ltb
+from native.Bool use eqb, leb, ltb
 from native.List use get_elem?, get_or, length
-from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -133,6 +135,58 @@ ends-alone shapes forward (inr short) alone kind = on (get_or shapes (get_or for
     on true is = is
     on false is = absurd (grind only (short, is, any, kind))
 
+-- What a request asked for ends where its rows do or before, if the shape of its part says so.
+end-fits : (engine : Engine) (rows : List Part) (shapes : List Shape) → Shaped engine rows shapes → length engine.jobs ≡ engine.memory.count
+    → (kind : ℕ) {lines : List Line} (at : ℕ) (asked : List Asked) → at < length rows
+    → {job : Job} → job_of (get_or rows at nobody).slot engine ≡ Some job → Asks engine lines kind rows [ at ] asked
+    → eqb kind 2 ≡ false → (get_or shapes at nothing).ends ≡ true
+    → rows_in 0 (all_rows engine (picked rows [ at ])) ≡ length (get_or rows at nobody).tokens + length (get_or rows at nobody).drafts
+    → prompt_of asked ≤ end_of (all_rows engine (picked rows [ at ]))
+end-fits engine rows shapes shaped size kind {lines} at asked inside {job} its_job (first, later, is, its, _) reads last sum =
+    let row = get_or rows at nobody in
+    let prompt : first.prompt ≡ job.prompt =
+      asked-prompt {𝓁} engine lines kind rows at first job inside its its_job ∙ ap (λ test. cond test 0 job.prompt) reads in
+    let slot_there : ltb row.slot engine.memory.count ≡ true = grind only (job-below engine.jobs row.slot its_job, size) in
+    let at_slot : prompt_at engine row.slot ≡ job.prompt =
+      ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) slot_there ∙ ap prompt_in its_job in
+    let said : ends engine row ≡ true = sym (shape-at {𝓁} engine rows shapes at shaped inside).1 ∙ last in
+    let near : prompt_at engine row.slot ≤ row.from + (length row.tokens + length row.drafts) = grind only said in
+    let whole : prompt_of asked ≡ first.prompt = ap prompt_of is in
+    omega only (whole, prompt, at_slot, near, sum)
+
+-- `stage` takes this pass, whatever `books` says of its requests.
+abbrev pub Takes : List Line → List Copied → Span → Stage → Engine → List Part → (which : List ℕ) → Type 0
+Takes lines copies span stage engine rows which = (asked : List Asked) → Asks engine lines span.kind rows which asked
+    → asked_well stage asked (work_of copies engine span (picked rows which)) ≡ true
+
+-- Some layers of one long piece of a prompt. If its shape says that the prompt ends in it, the pass is of kind 1.
+pub piece-takes : (engine : Engine) (row : Part) {job : Job} → job_of row.slot engine ≡ Some job → length engine.jobs ≡ engine.memory.count
+    → (shapes : List Shape) → Shaped engine [ row ] shapes → (lines : List Line) (copies : List Copied) (span : Span) (stage : Stage)
+    → span.kind ≤ 1 → (eqb span.kind 0 ≡ false → (get_or shapes 0 nothing).ends ≡ true)
+    → span.from < span.to → 2 ≤ span.to → span.to ≤ 20 → span.to ≢ 14 → 640 ≤ length row.tokens + length row.drafts
+    → length row.tokens + length row.drafts ≤ stage.most → stage.most < 4294967296 → Takes lines copies span stage engine [ row ] [ 0 ]
+piece-takes engine row is_job size shapes shaped lines copies span stage kind ends_so less first last not_there long few word asked asks =
+    let parts = [ part_rows engine row ] in
+    let sum : rows_in 0 parts ≡ length row.tokens + length row.drafts =
+      rows-total parts 0 (omega only (few, word)) ∙ omega in
+    let one : length asked ≡ 1 = asks-each {engine = engine} {lines = lines} {kind = span.kind} {rows = [ row ]} [ 0 ] asked asks in
+    let reads : eqb span.kind 2 ≡ false = grind only kind in
+    let ends_it : (eqb span.kind 0 || leb (prompt_of asked) (end_of parts)) ≡ true = elim (either {𝓁} (eqb span.kind 0)) [
+        | inl nobody_ends ↦ ap (λ test. test || leb (prompt_of asked) (end_of parts)) nobody_ends
+        | inr some_ends ↦ ap (λ test. test || leb (prompt_of asked) (end_of parts)) some_ends
+            ∙ up-to (end-fits engine [ row ] shapes shaped size span.kind {lines = lines} 0 asked omega is_job asks reads (ends_so some_ends) sum)
+      ] in
+    let not_14 : not (eqb span.to 14) ≡ true = grind only not_there in
+    let stops : stops_well (rows_in 0 parts) span.to parts ≡ true =
+      both refl (both (up-to (omega only (long, sum))) (both (up-to first) (both (up-to last) not_14))) in
+    let not_all : eqb span.to 40 ≡ false = grind only last in
+    let well : prompts_well asked (work_of copies engine span [ row ]) ≡ true =
+      both ends_it (ap (λ test. test || stops_well (rows_in 0 parts) span.to parts) not_all ∙ stops) in
+    both (up-to (omega only kind)) (both (below less) (both (up-to (omega only last)) (both (is-same one) (both refl
+      (both (below (omega only (long, sum))) (both (up-to (omega only (few, sum)))
+        (ap (λ test. cond test (leb (rows_in 0 parts) 192 && (eqb span.from 0 && eqb span.to 40)) (prompts_well asked (work_of copies engine span [ row ]))) reads
+          ∙ well)))))))
+
 -- ## A pass
 
 -- What all passes of a turn have, if none of its rows is longer than the mover takes.
@@ -220,20 +274,36 @@ mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Sha
         → prompt_of asked ≤ end_of (all_rows engine (picked rows which))
     last-fits [] _ _ _ never _ _ _ = absurd (omega only never)
     last-fits (_ ∷ _ ∷ _) _ _ _ never _ _ _ = absurd (omega only never)
-    last-fits {lines = lines} (at ∷ []) asked (first, later, is, its, _) ((part, job, there, is_job), _) _ kind last sum =
-        let row = get_or rows at nobody in
+    last-fits {lines = lines} (at ∷ []) asked asks ((part, job, there, is_job), _) _ kind last sum =
         let found_it = is-item {all = rows} {at = at} nobody there in
-        let below_it : at < length rows = found_it.0 in
-        let its_job : job_of row.slot engine ≡ Some job = subst (λ (row : Part). job_of row.slot engine ≡ Some job) (sym found_it.1) is_job in
-        let prompt : first.prompt ≡ job.prompt =
-          asked-prompt {𝓁} engine lines forward.kind rows at first job below_it its its_job ∙ ap (λ test. cond test 0 job.prompt) kind in
-        let slot_there : ltb row.slot engine.memory.count ≡ true = grind only (job-below engine.jobs row.slot its_job, size) in
-        let at_slot : prompt_at engine row.slot ≡ job.prompt =
-          ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) slot_there ∙ ap prompt_in its_job in
-        let said : ends engine row ≡ true = sym (shape-at {𝓁} engine rows shapes at flies.shaped below_it).1 ∙ last in
-        let near : prompt_at engine row.slot ≤ row.from + (length row.tokens + length row.drafts) = grind only said in
-        let whole : prompt_of asked ≡ first.prompt = ap prompt_of is in
-        omega only (whole, prompt, at_slot, near, sum)
+        end-fits engine rows shapes flies.shaped size forward.kind {lines = lines} at asked found_it.0
+          (subst (λ (row : Part). job_of row.slot engine ≡ Some job) (sym found_it.1) is_job) asks kind last (omega only sum)
+
+    -- A pass of kind 2 has a row that writes, so not all parts of the turn read their prompts.
+    pub no-end : eqb forward.kind 2 ≡ true → ((at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → Reads engine part) → ⊥
+    no-end kind reads = on which refl
+      where
+        on : (which' : List ℕ) → which ≡ which' → ⊥
+        on [] none =
+            let some : 0 < length which = grind only (fine, kind, single-kind {𝓁} shapes forward, short-kind {𝓁} shapes forward) in
+            omega only (some, ap length none)
+        on (at ∷ rest) is =
+            let there : has at which ≡ true = ap (has at) is ∙ grind in
+            let inside_it = inside at there in
+            let all : all_write shapes which ≡ true =
+              grind only (fine, kind, single-kind {𝓁} shapes forward, short-kind {𝓁} shapes forward) in
+            let shape : (get_or shapes at nothing).writes ≡ true = grind only (sym (ap (all_write shapes) is) ∙ all) in
+            let row = row-is {𝓁} planned size flies at inside_it in
+            let part = get_or parts at nobody in
+            let writes_it : writes engine part ≡ true =
+              sym row.alike.0 ∙ sym (shape-is {𝓁} planned size flies at inside_it) ∙ shape in
+            let there_it : get_elem? parts at ≡ Some part = is-there parts at nobody (omega only (inside_it, flies.widens.0)) in
+            let (job, is_job, less) = reads at part there_it in
+            let slot_there : ltb part.slot engine.memory.count ≡ true = grind only (job-below engine.jobs part.slot is_job, size) in
+            let prompt : prompt_at engine part.slot ≡ job.prompt =
+              ap (λ test. cond test (prompt_in (job_of part.slot engine)) 0) slot_there ∙ ap prompt_in is_job in
+            let late : prompt_at engine part.slot ≤ part.from = grind only writes_it in
+            omega only (late, prompt, less)
 
     -- `stage` finds nothing wrong with the pass itself. It begins at the first layer, or it ends a chunk that has stopped.
     pub asks-right : (lines : List Line) (copies : List Copied) (from_ : ℕ) (asked : List Asked) (stage : Stage) → stage.most ≡ most

@@ -98,7 +98,7 @@ gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job
         let was : begun_part before ≡ Some part = sym chunk ∙ is in
         let differs = apart part was in
         let (one, has) = chunk-job after.begun {engine = after.engine} is in
-        let (few, (whose, its, reads)) = matches.narrow part was in
+        let (few, long, (whose, its, reads)) = matches.narrow part was in
         let still : one ≡ whose = same-some (sym (others part.slot one differs has) ∙ its) in
         let same : past_at part.slot pasts' ≡ past_at part.slot pasts =
           ap (λ slots. get_or slots part.slot nobody) begins.slots
@@ -106,7 +106,7 @@ gets-matches {pasts} {pasts'} {before} {after} {got} {ways} {salt} {result} {job
             ∙ swept-same {engine = after.engine} {new = new_slot way got.slot} part.slot begins.sweeps (not-new way got.slot part.slot differs) has in
         (subst (λ past. rows_again past part.from + length part.tokens ≤ pasts'.rules.chunk) (sym same)
           (subst (λ (rules : Rules). rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ rules.chunk) (sym begins.rules) few),
-          (one, has, subst (λ (job : Job). part.from < job.prompt) (sym still) reads));
+          long, (one, has, subst (λ (job : Job). part.from < job.prompt) (sym still) reads));
     })
   where
     way : Option Way

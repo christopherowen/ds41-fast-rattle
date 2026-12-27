@@ -1,0 +1,167 @@
+-- Each pass has a form that `stage` takes, so nobody looks at it before it goes out. Start at `fly-pass-requires-clause-well`.
+
+from RattleGenerated.Prelude use None, Option, ThisTarget
+mod Formed {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use all_widened, past_at, widened
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.begin.specs.Lemmas.Settled use settled-now
+from Rattle.drive.crate.proofs.Accepted use Takes, asks-right, no-end, piece-takes
+from Rattle.drive.crate.proofs.Layers use widened-slot
+from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-least, widened-most
+from Rattle.drive.crate.proofs.Sent use either
+from Rattle.drive.specs.Sent use Shaped
+from Rattle.drive.specs.Sizes use Takes_all, widest
+from Rattle.drive.types use books-Settings as Settings, request-Line as Line
+from Rattle.forwards.specs use nothing
+from Rattle.forwards.types use Shape
+from Rattle.lead.specs use nobody
+from Rattle.lead.types use Span
+from Rattle.pool.types use Copied
+from Rattle.resume.types use Engine as Rules
+from Rattle.serve.specs use held_by, job_of, part_for, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.stage.types use Stage
+from Rattle.weave.specs use chunk, part_from
+from Rattle.weave.types use Begun
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The widest pass is one that the mover takes.
+widest-few : (settings : Settings) (rules : Rules) {most : ℕ} → Takes_all settings rules → most ≡ settings.most → (2048 ≤ most) × (widest rules ≤ most)
+widest-few settings rules {most} (some, _, _, chunk) same =
+    let enough : 2048 ≤ most = omega only (some, same) in
+    (enough, larger-most 2048 rules.chunk enough (omega only (chunk, same)))
+  where
+    larger-most : (one other : ℕ) {most : ℕ} → one ≤ most → other ≤ most → cond (ltb one other) other one ≤ most
+    larger-most one other {most} first second = elim (either {𝓁} (ltb one other)) [
+        | inl more ↦ subst (λ test. cond test other one ≤ most) (sym more) second
+        | inr less ↦ subst (λ test. cond test other one ≤ most) (sym less) first
+      ]
+
+-- The same pass, named otherwise.
+takes-as : (lines : List Line) (copies : List Copied) (span : Span) (stage : Stage) {engine engine' : Engine} {rows rows' : List Part}
+    {which which' : List ℕ} → engine' ≡ engine → rows' ≡ rows → which' ≡ which → Takes {𝓁} lines copies span stage engine rows which
+    → Takes {𝓁} lines copies span stage engine' rows' which'
+takes-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three takes =
+    subst (λ engine. Takes {𝓁} lines copies span stage engine rows' which') (sym one)
+      (subst (λ rows. Takes {𝓁} lines copies span stage engine rows which') (sym two)
+        (subst (Takes {𝓁} lines copies span stage engine rows) (sym three) takes))
+
+pub fly-pass-requires-clause-well : goal.fly-pass-requires-clause-well-goal
+fly-pass-requires-clause-well it _ asked asks =
+    let (_, (_, ran, _)) = it.requires.steps in
+    let run = it.args.run in
+    let flight = it.args.flight in
+    let stage = it.args.stage in
+    let books = it.if-len-eq0.books in
+    let forward = it.unwrap-forward.result in
+    let from_ = it.match-kind.from in
+    let (enough, wide) = widest-few it.args.books.settings it.args.books.pasts.rules it.ranges.books-invariant.takes it.requires.sized.0 in
+    let engine_is = it.engine-2.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
+    let each : (at : ℕ) → at < length flight.parts
+        → length (get_or flight.parts at nobody).tokens + length (get_or flight.parts at nobody).drafts ≤ stage.most =
+      λ at inside. omega only (ran.small at inside, wide) in
+    let word : stage.most < 4294967296 = omega only it.ranges.stage-most in
+    let early : from_ < 40 = elim it.match-kind.branch [
+        | inl way ↦ omega only (way.from-is, it.ranges.run-invariant.from way.in-End.field-0 way.in-End.field-1 (sym it.kind.ensures.value ∙ way.in-End.is))
+        | inr way ↦ omega only way.from-is
+      ] in
+    let reads_all : eqb forward.now.kind 2 ≡ true → from_ ≡ 0 = λ writes. elim it.match-kind.branch [
+        | inl way ↦ absurd (no-end {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place writes
+            (ran.begins.right.ends way.in-End.field-0 way.in-End.field-1 (sym it.kind.ensures.value ∙ way.in-End.is)))
+        | inr way ↦ way.from-is
+      ] in
+    takes-as books.lines books.others.copies (record { kind = forward.now.kind; from = from_; to = 40 }) stage
+      engine_is it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (λ asked asks. asks-right {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place books.lines
+        books.others.copies from_ asked stage refl early reads_all asks) asked asks
+
+pub try_out-pass-requires-clause-well : goal.try_out-pass-requires-clause-well-goal
+try_out-pass-requires-clause-well it none =
+    let (_, tries) = it.requires.steps in
+    absurd (tries.has_some (sym it.as_slice-3.ensures.value ∙ none))
+
+-- ## Some layers of a chunk
+
+-- A chunk has no drafts.
+no-drafts : (begun : Option Begun) (engine : Engine) (part : Part) → part_from begun engine ≡ Some part → part.drafts ≡ []
+no-drafts None _ _ never = absurd (grind only never)
+no-drafts (Some own) engine part is = on (job_of own.slot engine) is
+  where
+    from_ : ℕ
+    from_ = held_by own.slot engine
+
+    text : List ℕ
+    text = text_of own.slot engine
+
+    none-taken : (count : ℕ) (test : Bool) → cond {A = List ℕ} test (take count []) [] ≡ []
+    none-taken zero true = refl
+    none-taken (suc _) true = refl
+    none-taken _ false = refl
+
+    on : (job : Option Job) → part_for (chunk own.rows) own.slot from_ text job ≡ Some part → part.drafts ≡ []
+    on None never = absurd (grind only never)
+    on (Some job) there = cut (eqb (min own.rows (length text - from_)) 0) there
+      where
+        cut : (test : Bool) {tokens : List ℕ}
+            → cond test None (Some (record {
+                slot = own.slot; from = from_; tokens = tokens;
+                drafts = cond (eqb (min own.rows (length text - from_)) (length text - from_)) (take (job.end - length text - 1) []) []; })) ≡ Some part
+            → part.drafts ≡ []
+        cut true never = absurd (grind only never)
+        cut false is = ap (λ (part : Part). part.drafts) (same-some (sym is))
+            ∙ none-taken (job.end - length text - 1) (eqb (min own.rows (length text - from_)) (length text - from_))
+
+pub slice-pass-requires-clause-well : goal.slice-pass-requires-clause-well-goal
+slice-pass-requires-clause-well it _ asked asks =
+    let (_, settled) = it.requires.steps in
+    let (_, _, matches) = settled-now settled in
+    let books = it.args.books in
+    let stage = it.args.stage in
+    let inner = it.args.stepper.inner in
+    let part = it.unwrap.result in
+    let part_is : part_from inner.begun inner.engine ≡ Some part = sym it.part.ensures.value ∙ it.unwrap.ensures.value in
+    let (few, long, (job, is_job, _)) = matches.narrow part part_is in
+    let past = past_at part.slot books.pasts in
+    let text = text_of part.slot inner.engine in
+    let row = widened past text part in
+    let made : it.rows-rows.result ≡ [ row ] =
+      it.rows-rows.ensures.is ∙ ap (λ engine. all_widened books.pasts engine it.as_slice.result.now) it.engine.ensures.value
+        ∙ ap (all_widened books.pasts inner.engine)
+          (it.as_slice.ensures.value ∙ it.push.ensures.value ∙ ap (◌++ [ part ]) it.new-parts.ensures.value) in
+    let shapes = it.shapes_of-shapes.result in
+    let shaped : Shaped inner.engine [ row ] shapes =
+      subst (λ rows. Shaped inner.engine rows shapes) (it.as_slice-2.ensures.value ∙ made)
+        (subst (λ engine. Shaped engine it.as_slice-2.result.now shapes) it.engine-2.ensures.value it.shapes_of-shapes.ensures.shaped) in
+    let small_kind : it.if-ends.kind ≤ 1 = elim it.if-ends.branch [
+        | inl way ↦ omega only way.kind-is
+        | inr way ↦ omega only way.kind-is
+      ] in
+    let ends_so : eqb it.if-ends.kind 0 ≡ false → (get_or shapes 0 nothing).ends ≡ true = λ ends. elim it.if-ends.branch [
+        | inl way ↦
+            let first : get_or shapes 0 nothing ≡ it.element-value.value = grind only (it.element-value.is, it.deref.ensures.value) in
+            ap (λ (shape : Shape). shape.ends) first ∙ way.if-ends.is
+        | inr way ↦ absurd (grind only (ends, way.kind-is))
+      ] in
+    let engine_is = it.engine-3.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-3.range-invariant.sane.size.1 in
+    let (_, wide) = widest-few books.settings books.pasts.rules it.ranges.books-invariant.takes it.requires.sized.0 in
+    let none_drafted : length row.drafts ≡ 0 =
+      ap length (widened-drafts past text part ∙ no-drafts inner.begun inner.engine part part_is) in
+    let span : Span = record { kind = it.if-ends.kind; from = it.args.piece.from; to = it.args.piece.to } in
+    let (less, first, last, not_there) = it.ranges.piece-invariant.inside in
+    let word : stage.most < 4294967296 = omega only it.ranges.stage-most in
+    takes-as books.lines books.others.copies span stage {which = [ 0 ]} {which' = [ 0 ]} engine_is (it.as_slice-3.ensures.value ∙ made) refl
+      (piece-takes {𝓁} inner.engine row (ap (λ slot. job_of slot inner.engine) (widened-slot past text part) ∙ is_job) size shapes shaped
+        books.lines books.others.copies span stage small_kind ends_so less first last not_there
+        (omega only (widened-least past text part, long))
+        (omega only (widened-most past text part, few, none_drafted, wide, (larger-is 2048 books.pasts.rules.chunk).1)) word) asked asks

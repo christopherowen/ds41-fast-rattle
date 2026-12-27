@@ -262,7 +262,7 @@ chunk-still {old} {new} {begun} {before = before} {after = after} rules (inl sam
     go begun still fits (sym (ap (λ begun. part_from begun after) same) ∙ is)
   where
     go : (begun : Option Begun) → Still old new begun before after → Chunk_fits old begun before → part_from begun after ≡ Some part
-        → (rows_again (past_at part.slot new) part.from + length part.tokens ≤ new.rules.chunk) × Reads after part
+        → (rows_again (past_at part.slot new) part.from + length part.tokens ≤ new.rules.chunk) × (640 ≤ length part.tokens) × Reads after part
     go None _ _ never = absurd (not-none (sym never))
     go (Some one) still fits is =
         let (job, has) = chunk-of-job (chunk one.rows) one.slot (held_by one.slot after) (text_of one.slot after) (job_of one.slot after)
@@ -275,12 +275,12 @@ chunk-still {old} {new} {begun} {before = before} {after = after} rules (inl sam
             ∙ ap (λ text. part_for (chunk one.rows) one.slot (held_by one.slot after) text (job_of one.slot before)) (sym text)
             ∙ ap (part_for (chunk one.rows) one.slot (held_by one.slot after) (text_of one.slot after)) (was ∙ sym has) ∙ is in
         let here : past_at part.slot new ≡ past_at part.slot old = subst (λ slot. past_at slot new ≡ past_at slot old) (sym slot) past in
-        let (few, (whose, its, reads)) = fits part there in
+        let (few, long, (whose, its, reads)) = fits part there in
         let stays : job_of part.slot after ≡ job_of part.slot before =
           subst (λ slot. job_of slot after ≡ job_of slot before) (sym slot) (has ∙ sym was) in
         (subst (λ past. rows_again past part.from + length part.tokens ≤ new.rules.chunk) (sym here)
           (subst (λ (rules : Rules). rows_again (past_at part.slot old) part.from + length part.tokens ≤ rules.chunk) (sym rules) few),
-          (whose, stays ∙ its, reads))
+          long, (whose, stays ∙ its, reads))
 
 -- What is remembered of a slot whose request runs stays, unless a new one gets it.
 pub swept-same : {slots now : List Past} {engine : Engine} {new : Option ℕ} (slot : ℕ) {job : Job} → Swept slots engine new now

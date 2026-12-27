@@ -12,6 +12,7 @@ from Rattle.begin.specs use has_job, nobody, past_after, slots_after
 from Rattle.begin.types use Past
 from Rattle.admit.types use memory-Memory as Memory
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
 from Rattle.drive.specs.Lines use Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Only_slabs
@@ -183,7 +184,7 @@ books-impl-Books-admit-begins-requires-clause-separate it =
 
 pub books-impl-Books-shrink-loop-slabs-preserved : goal.books-impl-Books-shrink-loop-slabs-preserved-goal
 books-impl-Books-shrink-loop-slabs-preserved it =
-    let (count, knows, so_far, fewer, only, lose, has) = it.loop-slabs.invariant in
+    let (count, knows, so_far, fewer, only, lose, has, limit) = it.loop-slabs.invariant in
     let slab = it.in-Some-pop.field-0 in
     let owed = it.args.self.old.others.copies in
     let first = it.args.stepper.old.inner.engine in
@@ -224,7 +225,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
                   way.take_slab.ensures.same_texts.1), way.take_slab.ensures.begun.0 ∙ only.1),
             subst (λ gone. Each_turns true gone first_has) (sym grown) front.0,
             ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) way.stepper-is ∙ taken.mapped
-              ∙ ap (λ mapped. set mapped slab false) has ∙ sym front.1 ∙ ap (λ gone. turned true gone first_has) (sym grown))
+              ∙ ap (λ mapped. set mapped slab false) has ∙ sym front.1 ∙ ap (λ gone. turned true gone first_has) (sym grown),
+            ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is ∙ ap (λ (pacer : Pacer). pacer.config) way.take_slab.ensures.rest.1.pacer ∙ limit)
       | inr way ↦
           let same : it.after-if-not-owes.stepper ≡ it.loop-slabs.stepper =
             way.stepper-is ∙ elim way.not-then-not-owes.branch [
@@ -239,7 +241,8 @@ books-impl-Books-shrink-loop-slabs-preserved it =
             subst (λ (stepper : Stepper). Only_slabs it.args.stepper.old.inner stepper.inner) (sym same) only,
             subst (λ gone. Each_turns true gone first_has) (sym way.slabs-is) lose,
             ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) same ∙ has
-              ∙ ap (λ gone. turned true gone first_has) (sym way.slabs-is))
+              ∙ ap (λ gone. turned true gone first_has) (sym way.slabs-is),
+            ap (λ (stepper : Stepper). stepper.pacer.config) same ∙ limit)
     ]
 
 some-unmapped : (slabs : List ℕ) → 0 < length slabs → [ Order.Unmap slabs ] ≡ unmaps slabs

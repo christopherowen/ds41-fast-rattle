@@ -14,6 +14,7 @@ from Rattle.begin.specs.Lemmas.Settled use settled-from
 from Rattle.begin.specs.Lemmas.Told use told-neutral
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Settled use Settled
+from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
 from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
@@ -103,7 +104,7 @@ either false = inr refl
 
 pub books-impl-Books-mapped-loop-slab-preserved : goal.books-impl-Books-mapped-loop-slab-preserved-goal
 books-impl-Books-mapped-loop-slab-preserved it =
-    let (count, follows, only, turns) = it.loop-slab.invariant in
+    let (count, follows, only, turns, limit) = it.loop-slab.invariant in
     let (knows, backed) = follows in
     let others = it.args.self.old.others in
     let before = it.loop-slab.stepper.inner.engine in
@@ -121,7 +122,7 @@ books-impl-Books-mapped-loop-slab-preserved it =
         still),
       (alike-then only.0 (unmoved-alike it.add_slab.ensures.same it.add_slab.ensures.same_texts.0 it.add_slab.ensures.same_texts.1),
         it.add_slab.ensures.begun.0 ∙ only.1),
-      λ all.
+      (λ all.
         let (these, end) = turns all in
         let is : it.loop-slab.slab-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
         let (inside, bare, rest) = subst (λ slabs. Each_turns false slabs (mapped_in before)) is these in
@@ -134,7 +135,8 @@ books-impl-Books-mapped-loop-slab-preserved it =
           ] in
         (subst (Each_turns false it.borrow-next.new) (sym now) rest,
           ap (turned false it.borrow-next.new) now
-            ∙ ap (λ slabs. turned false slabs (mapped_in before)) (sym is) ∙ end))
+            ∙ ap (λ slabs. turned false slabs (mapped_in before)) (sym is) ∙ end)),
+      ap (λ (pacer : Pacer). pacer.config) it.add_slab.ensures.rest.1.pacer ∙ limit)
 
 -- What the mover has before its first order.
 nothing_yet : World
@@ -192,7 +194,7 @@ impl-Drive-new-invariant_of-result it =
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
       memory = it.open.ensures.slabs it.new-stage.result.mapped
           (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
-      taken = (tt, tt);
+      taken = (tt, tt); paced = grind only (it.requires.paced, it.bare-stepper.ensures.start.4);
       lined = λ slot job runs. absurd (no_job slot job runs);
       masked = _;
       sized = grind only (it.open.ensures.same, it.new-books.ensures.same, it.new-stage.ensures.value);

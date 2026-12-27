@@ -104,8 +104,8 @@ none-there [] _ = refl
 none-there (_ ∷ rest) few = absurd (grind only few)
 
 -- Nobody has an answer, so there is no news.
-pub books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9 : goal.books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9-goal
-books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-9 it _ =
+pub books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-10 : goal.books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-10-goal
+books-impl-Books-tell-returns-else-len-ge1-clause-unnamed-10 it _ =
     let old = it.args.self.old in
     let words = old.forms.vocabulary.words in
     ([], it.end-told ∙ sym (append-nil it.args.told.old),

@@ -8,6 +8,7 @@ from Rattle.begin.specs use firsts_of
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-drafts, settled-from, settled-now, settled-uses
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
+from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Choosing use
     ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says, turn-fits
 from Rattle.drive.crate.proofs.Chunk use Next_narrow, ends-read, next-narrow
@@ -105,6 +106,11 @@ begin-invariant_of-result it =
             (waits-same it.args.books way.borrow-make_room-then-len-eq0.new none way.make_room.ensures.slabs it.requires.memory)
         | inr way ↦ slabs-as way.books-is way.stepper-is it.requires.memory
       ];
+      paced = elim it.if-len-eq0.branch [
+        | inl way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is)
+            (subst (λ (config : Config). 640 ≤ config.min_rows) (sym way.make_room.ensures.paced) it.requires.paced)
+        | inr way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is) it.requires.paced
+      ];
       taken = (tt, tt); masked = _;
       sized = elim it.if-len-eq0.branch [
         | inl way ↦ sized-still {stage = it.args.stage} (ap (λ (books : Books). books.settings) way.books-is ∙ way.make_room.ensures.same)
@@ -156,12 +162,17 @@ begin-say-in-Some-2-requires-clause-steps it =
       | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
     ] in
     let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let paced : 640 ≤ it.if-len-eq0.stepper.pacer.config.min_rows = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is)
+          (subst (λ (config : Config). 640 ≤ config.min_rows) (sym way.make_room.ensures.paced) it.requires.paced)
+      | inr way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is) it.requires.paced
+    ] in
     let (_, _, turned, does) = it.next.ensures.does in
     let narrow = next-narrow {self = it.if-len-eq0.stepper} {pasts = now.pasts} {world = world} turned matches.fits
         (it.as_slice-2.ensures.value ∙ it.firsts-firsts.ensures.value
           ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
           ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value)
-        takes.1 takes.2 matches.narrow it.next.result does in
+        takes.1 takes.2 paced matches.narrow it.next.result does in
     let layers = layers-match {inner' = it.in-Layers.field-0.inner}
         (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
         (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
@@ -190,12 +201,17 @@ begin-slice-requires-clause-steps it =
       | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
     ] in
     let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let paced : 640 ≤ it.if-len-eq0.stepper.pacer.config.min_rows = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is)
+          (subst (λ (config : Config). 640 ≤ config.min_rows) (sym way.make_room.ensures.paced) it.requires.paced)
+      | inr way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is) it.requires.paced
+    ] in
     let (_, _, turned, does) = it.next.ensures.does in
     let narrow = next-narrow {self = it.if-len-eq0.stepper} {pasts = now.pasts} {world = world} turned matches.fits
         (it.as_slice-2.ensures.value ∙ it.firsts-firsts.ensures.value
           ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
           ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value)
-        takes.1 takes.2 matches.narrow it.next.result does in
+        takes.1 takes.2 paced matches.narrow it.next.result does in
     let layers = layers-match {inner' = it.in-Layers.field-0.inner}
         (ap engine_after (sym it.in-Layers.is) ∙ it.next.ensures.engine)
         (subst (Keeps_begun it.if-len-eq0.stepper.inner.begun) it.in-Layers.is it.next.ensures.begun)
@@ -238,6 +254,11 @@ begin-depart-requires-clause-steps it =
       | inr way ↦ subst (λ (books : Books). Takes_all books.settings books.pasts.rules) (sym way.books-is) it.ranges.books-invariant.takes
     ] in
     let takes = subst (λ settings. Takes_all settings now.pasts.rules) (sym it.guess.ensures.same) takes in
+    let paced : 640 ≤ it.if-len-eq0.stepper.pacer.config.min_rows = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is)
+          (subst (λ (config : Config). 640 ≤ config.min_rows) (sym way.make_room.ensures.paced) it.requires.paced)
+      | inr way ↦ subst (λ (stepper : Stepper). 640 ≤ stepper.pacer.config.min_rows) (sym way.stepper-is) it.requires.paced
+    ] in
     let (wants, after, turned, does) = it.next.ensures.does in
     let old = it.if-len-eq0.stepper in
     let slice = it.as_slice.result.now in
@@ -249,7 +270,7 @@ begin-depart-requires-clause-steps it =
         ∙ ap (λ pasts. firsts_of pasts it.engine-3.result.now it.engine-3.result.now.memory.count) it.guess.ensures.pasts
         ∙ ap (λ (engine : Engine). firsts_of now.pasts engine engine.memory.count) it.engine-3.ensures.value in
     let narrow = next-narrow {self = old} {pasts = now.pasts} {world = world} turned matches.fits firsts_are
-        takes.1 takes.2 matches.narrow it.next.result does in
+        takes.1 takes.2 paced matches.narrow it.next.result does in
     let few = begin-depart-requires-clause-few it in
     let done : Does old asks wants after slice times what (Next.Pass run) = subst (Does old asks wants after slice times what) it.in-Pass.is does in
     let small = turn-narrow {self = old} what {run = run} {pasts = now.pasts} {world = world} {most = widest now.pasts.rules}

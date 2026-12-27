@@ -76,7 +76,8 @@ books-impl-Books-prepare = record {
       × Says_counted now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
-      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
@@ -84,7 +85,8 @@ books-impl-Books-prepare = record {
       × Says_agreed now.args.stage.now now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Then_waits now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
-      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-self-2-measure = λ now. now.tries;
 }
 
@@ -97,7 +99,8 @@ books-impl-Books-go_on = record {
       × Says now.args.self.old now.self.old now.args.stepper.old.inner now.stepper.old.inner
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
-      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine;
+      × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -109,7 +112,8 @@ books-impl-Books-mapped = record {
     × (Each_turns false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)
       → Each_turns false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
         × (turned false now.slab-iterator (mapped_in now.stepper.old.inner.engine)
-          ≡ turned false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)));
+          ≡ turned false now.args.self.old.mapping (mapped_in now.args.stepper.old.inner.engine)))
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
 }
 
 abbrev pub books-impl-Books-shrink {𝓁} : given.books-impl-Books-shrink-given {𝓁, _}
@@ -121,7 +125,8 @@ books-impl-Books-shrink = record {
     × (length now.slabs ≤ now.most)
     × Only_slabs now.args.stepper.old.inner now.stepper.old.inner
     × Each_turns true now.slabs (mapped_in now.args.stepper.old.inner.engine)
-    × (mapped_in now.stepper.old.inner.engine ≡ turned true now.slabs (mapped_in now.args.stepper.old.inner.engine));
+    × (mapped_in now.stepper.old.inner.engine ≡ turned true now.slabs (mapped_in now.args.stepper.old.inner.engine))
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-slabs-measure = λ now. length now.left;
 }
 
@@ -144,17 +149,20 @@ books-impl-Books-tidy = record {
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
-    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine);
+    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-slot-2 = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
-    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine);
+    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-one = λ now.
     (now.stepper.old.inner.engine.memory.count ≡ now.args.self.old.settings.slots) × Follows now.args.self.old.others now.stepper.old.inner.engine
     × Empties now.args.stepper.old.inner.engine now.stepper.old.inner.engine
     × (now.stepper.old.inner.begun ≡ now.args.stepper.old.inner.begun)
-    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine);
+    × (mapped_in now.stepper.old.inner.engine ≡ mapped_in now.args.stepper.old.inner.engine)
+    × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
 }
 
 abbrev pub books-impl-Books-blame {𝓁} : given.books-impl-Books-blame-given {𝓁, _}
@@ -190,7 +198,8 @@ books-impl-Books-admit = record {
       × Same_slabs now.args.self.old now.self.old (mapped_in now.args.stepper.old.inner.engine)
         (mapped_in now.stepper.old.inner.engine)
       × Keeps_lines now.args.self.old.lines now.self.old.lines now.args.stepper.old.inner.engine now.stepper.old.inner.engine
-      × Lines_below now.self.old.next_id now.self.old.lines × Waiting_below now.self.old.next_id now.self.old.waiting;
+      × Lines_below now.self.old.next_id now.self.old.lines × Waiting_below now.self.old.next_id now.self.old.waiting
+      × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config);
   loop-self-measure = λ now. length now.self.waiting;
 }
 

@@ -98,6 +98,7 @@ tell-invariant_of-result it =
     let given = sym it.give.ensures.value ∙ it.unwrap.ensures.value in
     record {
       size = grind_qf; knows = grind_qf; lined = it.ranges.drive-invariant.lined; tried = grind_qf; more = it.ranges.drive-invariant.more;
+      paced = it.ranges.drive-invariant.paced;
       sized = sized-as {old = drive.books.settings} {new = drive.books.settings} {stage = drive.stage} {next = next} refl (sizes-stay order drive.stage next given) it.ranges.drive-invariant.sized;
       steps = subst (λ sent. Steps drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
           (steps-out drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given);

@@ -196,7 +196,7 @@ impl-Drive-enter-invariant_of-self it =
     let was = it.ranges.self-invariant in
     let (orders, pasts) = it.enter.ensures.steps in
     record {
-      size = grind_qf; knows = grind_qf; tried = was.tried; more = was.more;
+      size = grind_qf; knows = grind_qf; tried = was.tried; more = was.more; paced = was.paced;
       sized = sized-still {stage = old.stage} it.enter.ensures.same was.sized;
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.enter.ensures.lines) was.lined;
       steps = subst (λ orders. Steps old.doing old.sent old.stage old.held orders it.borrow-enter.new.pasts) (sym orders)

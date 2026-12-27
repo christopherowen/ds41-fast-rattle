@@ -800,3 +800,11 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
             lines[at].cached = cached;
 =>
             lines[at].id = cached as u64;
+----
+        Kind::End(_, from) => from,
+=>
+        Kind::End(_, from) => from + 20,
+----
+from: piece.from, to: piece.to };
+=>
+from: piece.from, to: piece.to - 1 };

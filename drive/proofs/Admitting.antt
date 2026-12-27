@@ -18,6 +18,7 @@ from Rattle.begin.specs.Mover use All_ready, World, after as world_after
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts, Way
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Gets use gets-matches, says-then, submitted-before
@@ -55,7 +56,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -64,6 +65,12 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let same : it.match-hold.stepper.inner ≡ it.borrow-submit_text.new.inner = elim it.match-hold.branch [
         | inl way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is ∙ way.wait-waits.ensures.same.0
         | inr way ↦ ap (λ (stepper : Stepper). stepper.inner) way.stepper-is
+      ] in
+    let now_limit : it.match-hold.stepper.pacer.config ≡ it.loop-self.stepper.pacer.config = elim it.match-hold.branch [
+        | inl way ↦ ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is
+            ∙ ap (λ (pacer : Pacer). pacer.config) (way.wait-waits.ensures.same.1.pacer ∙ it.submit_text-got.ensures.rest.pacer)
+        | inr way ↦ ap (λ (stepper : Stepper). stepper.pacer.config) way.stepper-is
+            ∙ ap (λ (pacer : Pacer). pacer.config) it.submit_text-got.ensures.rest.pacer
       ] in
     let now = both {𝓁} {others = it.borrow-begins.new} {engine = after} refl (ap (λ inner. inner.engine) same) (knows, backed) in
     let count = ap (λ inner. inner.engine.memory.count) same ∙ it.submit_text-got.ensures.size ∙ size in
@@ -78,7 +85,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
           ap (λ (inner : Loop). mapped_in inner.engine) same
             ∙ ap (λ (backing : Backing). backing.mapped) it.submit_text-got.ensures.backing),
       λ has. subst (λ (inner : Loop). Has_lines it.borrow-push-2.new inner.engine) (sym same) (gets_line (lines has)),
-      lines_below numbers waiting_numbers, waiting_below waiting_numbers)
+      lines_below numbers waiting_numbers, waiting_below waiting_numbers, now_limit ∙ limit)
   where
     old : Books
     old = it.args.self.old
@@ -226,7 +233,7 @@ books-impl-Books-admit-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes), it.requires.size, it.requires.knows, refl,
-      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1)
+      nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =

@@ -18,6 +18,7 @@ from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Between use chunk-still
 from Rattle.drive.crate.proofs.Lined use lines-same
 from Rattle.drive.crate.proofs.Sent use turn-sent
@@ -383,6 +384,7 @@ end-invariant_of-result-2 it =
       lands-settled {old = it.args.books} {new = new} it.as_slice.ensures.value (it.land-stepper.ensures.lands stepper it.in-Some.is)
         (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
     record {
+      paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some.is)) it.requires.paced;
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = subst (λ held. Settled (Matches new.pasts stepper.inner) it.args.stage (waiting held new.orders)) (sym none_held) settled;
       memory = waits-same it.args.books new it.args.held (it.land-stepper.ensures.slabs stepper it.in-Some.is) it.requires.memory;

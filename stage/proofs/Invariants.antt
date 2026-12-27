@@ -17,8 +17,8 @@ impl-Stage-new = record {
   loop-left-2 = λ now. now.slots ++ specs.many now.left specs.fresh ≡ specs.many 64 specs.fresh;
 }
 
-abbrev pub impl-Stage-run_if {𝓁} : given.impl-Stage-run_if-given {𝓁, _}
-impl-Stage-run_if = record {
+abbrev pub impl-Stage-run_on {𝓁} : given.impl-Stage-run_on-given {𝓁, _}
+impl-Stage-run_on = record {
   loop-part = λ now.
       (0 < now.this.slab)
       × (now.has_all ≡ true → specs.pages_mapped now.this now.part-iterator ≡ true)

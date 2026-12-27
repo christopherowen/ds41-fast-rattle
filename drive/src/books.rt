@@ -29,7 +29,7 @@ ghost { from Rattle.forms.specs use session_of };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
-ghost { from Rattle.stage.specs use run };
+ghost { from Rattle.stage.specs use asked_well, run };
 ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun, Waits_out };
 ghost { from Rattle.drive.specs.Few use Fits_in, writing };
@@ -286,6 +286,7 @@ impl Books {
         ensures says { Says_agreed stage.now self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -327,6 +328,7 @@ impl Books {
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -400,6 +402,7 @@ impl Books {
         ensures says { (self.new.orders ≡ self.old.orders) × Says_same self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -442,6 +445,7 @@ impl Books {
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -573,6 +577,7 @@ impl Books {
         ensures album { self.new.album ≡ self.old.album }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -648,6 +653,7 @@ impl Books {
         ensures remembers { Remembers self.old.pasts self.new.pasts stepper.new.inner.engine [] }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -676,6 +682,7 @@ impl Books {
         requires there { slot < self.old.settings.slots }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -722,6 +729,7 @@ impl Books {
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -918,6 +926,7 @@ impl Books {
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
@@ -1061,6 +1070,10 @@ impl Books {
         requires masked {
             stage.masked ≡ limited_rows (limited_in self.forms.all engine.now span.now parts.now which.now) parts.now
         }
+        requires well {
+            forks.now ≡ [] → (asked : _) → Asks engine.now self.lines span.now.kind parts.now which.now asked
+            → asked_well stage asked (work_of self.others.copies engine.now span.now (picked parts.now which.now)) ≡ true
+        }
         ensures same { (sent : _) → result ≡ Some sent → sent.0.settings ≡ self.settings }
         ensures orders { (sent : _) → result ≡ Some sent → sent.0.orders ≡ self.orders }
         ensures slabs { (sent : _) → result ≡ Some sent → (sent.0.mapping ≡ self.mapping) × (sent.1.mapped ≡ stage.mapped) }
@@ -1162,6 +1175,7 @@ impl Books {
     fn tell(&mut self, stepper: &mut Stepper, parts: &[Part], answers: &[Answer], told: &mut Vec<News>) -> bool
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
         ensures size { stepper.new.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { stepper.new.pacer.config ≡ stepper.old.pacer.config }
         requires knows { Follows self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.others stepper.new.inner.engine }
         ensures same { self.new ≡ record self.old { forms = self.new.forms } }
@@ -1244,6 +1258,7 @@ impl Books {
         requires all { length forked.now ≡ length forks.now }
         requires size { run.step.pass.engine.memory.count ≡ self.old.settings.slots }
         ensures size { (it : _) → result ≡ Some it → it.inner.engine.memory.count ≡ self.new.settings.slots }
+        ensures paced { (it : _) → result ≡ Some it → it.pacer.config ≡ run.pacer.config }
         ensures same { self.new.settings ≡ self.old.settings }
         requires knows { Follows self.old.others run.step.pass.engine }
         ensures knows { (it : _) → result ≡ Some it → Follows self.new.others it.inner.engine }

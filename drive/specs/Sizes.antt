@@ -61,11 +61,13 @@ Chunk_narrow most pasts begun engine =
 abbrev pub Reads : Engine → Part → Type 0
 Reads engine part = (job : Job) × (job_of part.slot engine ≡ Some job) × (part.from < job.prompt)
 
--- With those that run again it has no more rows than a whole one, and it is a piece of a prompt.
+-- With those that run again it has no more rows than a whole one. It has so many that it may stop between two layers, and it is
+-- a piece of a prompt.
 abbrev pub Chunk_fits : Pasts → Option Begun → Engine → Type 0
 Chunk_fits pasts begun engine =
     (part : Part) → part_from begun engine ≡ Some part
-    → (rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ pasts.rules.chunk) × Reads engine part
+    → (rows_again (past_at part.slot pasts) part.from + length part.tokens ≤ pasts.rules.chunk) × (640 ≤ length part.tokens)
+      × Reads engine part
 
 -- What ends a chunk runs nothing else.
 abbrev pub Ends_read : Running → Type 0

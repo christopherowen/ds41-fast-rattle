@@ -70,7 +70,7 @@ pub struct Piece {
     pub chunk: Chunk,
     pub from: u32,
     pub to: u32,
-    ghost inside: { (from < to) × (to ≤ 20) },
+    ghost inside: { (from < to) × (2 ≤ to) × (to ≤ 20) × (to ≢ 14) },
 }
 
 /// What a pass is for: the requests that make tokens, the end of a chunk from this layer on, or a turn of all.

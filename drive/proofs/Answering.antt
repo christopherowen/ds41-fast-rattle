@@ -3,10 +3,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Answering {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ◌≤◌
 from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-from
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Plain, Settled
+from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Landing use lands-lined, lands-settled
 from Rattle.drive.crate.proofs.Lined use lined-with
@@ -15,7 +17,7 @@ from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
 from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
 from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
 from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
-from Rattle.drive.specs use engine_of
+from Rattle.drive.specs use engine_of, least_of
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Masks use Between_so, wanted
 from Rattle.drive.specs.Matches use Matches
@@ -63,7 +65,7 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
     let plain : Plain (Matches old.books.pasts inner) old.stage (waiting old.held old.books.orders) =
       (now, agrees, last, told, fits last good) in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = _; paced = grind_qf;
       steps = settled-from (subst (λ pasts. Plain (Matches pasts inner) old.stage (waiting old.held new.orders)) (sym pasts)
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
@@ -90,7 +92,7 @@ impl-Drive-heard-invariant_of-result-in-Full it =
     let (last, given, back) = maps-back old.stage maps in
     let same : last ≡ next = grind only (it.unwrap-stage.ensures.value, it.give.ensures.value, given, it.refused.ensures.slabs) in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
       steps = subst (Steps old.doing Sent.Nothing next old.held new.orders) (sym pasts)
           (subst (λ orders. Steps old.doing Sent.Nothing next old.held orders old.books.pasts) (sym orders)
             (steps-unmap old.doing it.refused.result (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps)
@@ -110,7 +112,7 @@ impl-Drive-heard-invariant_of-result-in-Tokens it =
     let old = it.args.self in
     let new = it.borrow-first.new in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
       steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
           (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean, it.first.ensures.past.0, it.first.ensures.past.1)
             (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
@@ -134,6 +136,8 @@ impl-Drive-heard-invariant_of-result-in-Asks it =
         (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is)
         (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
     record {
+      paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some.is))
+          (subst (λ doing. 640 ≤ least_of doing) it.in-Asks.is it.ranges.self-invariant.paced);
       size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
       steps = rests-then {Good = Matches new.pasts stepper.inner} asked.0 held settled;
       memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
@@ -172,7 +176,7 @@ impl-Drive-heard-invariant_of-result-in-Some it =
     let flight = it.in-Some-heard.field-0 in
     let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard.is in
     record {
-      size = grind_qf; knows = grind_qf; tried = grind_qf;
+      size = grind_qf; knows = grind_qf; tried = grind_qf; paced = grind_qf;
       steps = (none_wait, (old.stage, ran-on {run = run} (at, parts, forwards) ran, (inl refl, inl none_held)));
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
