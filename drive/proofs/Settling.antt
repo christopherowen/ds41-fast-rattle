@@ -4,7 +4,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Settling {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.begin.specs use
     Goes_by, Stops_some, Swept, all_orders_after, forget, has_job, least_of, left_over, nobody as no_past, orders_after, past_after,
     past_at, slots_after
@@ -18,9 +18,9 @@ from Rattle.drive.crate.proofs.Sent use for-part, part-at
 from Rattle.drive.crate.proofs.Shortening use wrote-at
 from Rattle.drive.crate.proofs.Showing use forget-drops
 from Rattle.drive.specs use has_drafts
-from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cuts_after, is_writer
+from Rattle.drive.specs.Cuts use all_wrote, cuts_after, is_writer
 from Rattle.drive.specs.Fitting use Ran_as
-from Rattle.drive.specs.Pictured use All_fed, Pictured, Shows_right, Waits_right, drops_any, first_row, is_cut
+from Rattle.drive.specs.Pictured use Pictured, Shows_right, Waits_right, drops_any, first_row, is_cut
 from Rattle.drive.specs.Sent use Flies
 from Rattle.drive.specs.Shown use In_midst, None_waits, Took_off, rows_run, stepper_in
 from Rattle.drive.specs.Split use Small, cut_by, joins
@@ -42,7 +42,7 @@ from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 either : (test : Bool) → (test ≡ true) ⊎ (test ≡ false)

@@ -237,7 +237,7 @@ has-either at one rest there = elim (either (has at one)) [
       ])
   ]
 
-places-take : (count : ℕ) (forwards : List Forward) (at : ℕ) → has at (all_places (take count forwards)) ≡ true
+pub places-take : (count : ℕ) (forwards : List Forward) (at : ℕ) → has at (all_places (take count forwards)) ≡ true
     → has at (all_places forwards) ≡ true
 places-take zero _ _ never = absurd (grind only never)
 places-take (suc _) [] _ never = absurd (grind only never)

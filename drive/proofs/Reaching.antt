@@ -1,0 +1,137 @@
+-- The next pass of a turn finds all pictures of its rows, and the mover takes it. Start at `near` and `pass-finds`.
+
+from RattleGenerated.Prelude use ThisTarget, leb
+mod Reaching {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.begin.specs use all_widened
+from Rattle.begin.specs.Lemmas.Lists use append-more, append-nil
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Between use job-below
+from Rattle.drive.crate.proofs.Feeding use Comes_next, Goes_well, parts-fit, parts-whole
+from Rattle.drive.crate.proofs.Rowing use ran-row, row-begins
+from Rattle.drive.crate.proofs.Rows use all-writing, among, fine-at, fits-in, shape-is, writes-all
+from Rattle.drive.crate.proofs.Sent use for-part, not-before, places-take, slots-differ
+from Rattle.drive.specs.Few use Row_fits, Rows_fit, prompt_at
+from Rattle.drive.specs.Pictured use All_fed, One_of, Waits_right, first_row
+from Rattle.drive.specs.Pictures use are_whole, as_shown
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Shown use In_midst, Shown_alone, rows_run, stepper_in
+from Rattle.drive.specs.Split use Small
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.types use books-Books as Books, pictures-Album as Album, pictures-Owing as Owing
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked
+from Rattle.serve.specs use Planned, job_of, text_of
+from Rattle.serve.types use Job, Part
+from Rattle.shown.specs use fits_parts
+from Rattle.shown.types use Place
+from Rattle.step.types use Running
+from Rattle.turn.specs use hold_of, is_free
+from RattleGenerated.Prelude use None, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+row-of-pass : (writes : Bool) (rows : List Part) (which : List ℕ) → Rows_fit writes rows which → (at : ℕ) → has at which ≡ true
+    → Row_fits writes (get_or rows at nobody)
+row-of-pass _ _ [] _ _ never = absurd (grind only never)
+row-of-pass writes rows (one ∷ rest) (here, later) at there = on (eqb one at) refl (row-of-pass writes rows rest later at)
+  where
+    on : (test : Bool) → eqb one at ≡ test → (has at rest ≡ true → Row_fits writes (get_or rows at nobody)) → Row_fits writes (get_or rows at nobody)
+    on true same _ = subst (λ at. Row_fits writes (get_or rows at nobody)) {x = one} {y = at} (grind only same) here
+    on false differs more = more (grind only (there, differs))
+
+-- Who runs doesn't wait, so nobody owes it a picture.
+fed-now : {album : Album} {pasts : Pasts} {run : Running} → Waits_right album pasts (stepper_in run) → All_fed album (engine_in run)
+    → (one : Owing) (job : Job) → One_of one album.owing → job_of one.slot (engine_in run) ≡ Some job → job.id ≡ one.id
+    → hold_of one.slot run.waits.holds ≡ None → one.left ≡ []
+fed-now waits fed one job among is its free =
+    let waits_not : one.waits ≡ false = waits.owing one job among is its ∙ ap (λ hold. not (is_free hold)) free in
+    elim (fed one job among is its) [
+      | inl waits ↦ absurd (grind only (waits, waits_not))
+      | inr nothing ↦ nothing
+    ]
+
+mod _ {books : Books} {run : Running} {flight : Flight} {shapes : List Shape} {places : List Place}
+    (planned : Planned (engine_in run) (parts_in run)) (small : Small (engine_in run) (parts_in run))
+    (size : length (engine_in run).jobs ≡ (engine_in run).memory.count)
+    (flies : Flies (engine_in run) (parts_in run) flight shapes)
+    (rows : flight.parts ≡ all_widened books.pasts (engine_in run) (parts_in run)) (place : ℕ)
+    (midst : In_midst books run (rows_run flight.parts (take place flight.forwards)) places)
+    (alone : Shown_alone (engine_in run) flight.parts flight.forwards places)
+    {forward : Forward} (found : get_elem? flight.forwards place ≡ Some forward) where
+  abbrev done : List Part
+  done = rows_run flight.parts (take place flight.forwards)
+
+  comes-next : (at : ℕ) → has at forward.parts ≡ true → at < length flight.parts
+      → Comes_next books.album books.pasts (engine_in run) done (get_or flight.parts at nobody)
+  comes-next at there below =
+      let engine = engine_in run in
+      let row = get_or flight.parts at nobody in
+      let (part, is_part, widens) = for-part {𝓁} planned small flies at below in
+      let plan = planned.each at part is_part in
+      let runs : job_of row.slot engine ≡ Some plan.one = ap (λ slot. job_of slot engine) widens.slot ∙ plan.is_job in
+      record {
+        job = plan.one; runs = runs;
+        from_ = row-begins {𝓁} {pasts = books.pasts} rows planned at is_part ∙ ap (first_row books.pasts engine) (sym widens.slot);
+        tokens = widens.tokens ∙ ap (λ slot. take (length row.tokens) (drop row.from (text_of slot engine))) (sym widens.slot);
+        fed = λ one among same id.
+          fed-now {run = run} midst.waits midst.fed one plan.one among (ap (λ slot. job_of slot engine) same ∙ runs) (sym id)
+            (ap (λ slot. hold_of slot run.waits.holds) (same ∙ widens.slot) ∙ midst.runs at part is_part);
+        none_ran = λ other among same.
+          let (at', there', is) = ran-row {𝓁} flight.parts (take place flight.forwards) among in
+          let isnt = not-before {𝓁} flight.forwards place {forward = forward} at flies.all.distinct found there in
+          let below' : at' < length flight.parts =
+            omega only (flies.all.no_other at' (places-take {𝓁} place flight.forwards at' there'), flies.count) in
+          slots-differ {𝓁} planned small flies at' at below' below (λ here. grind only (isnt, there', here))
+            (ap (λ (row : Part). row.slot) (sym is) ∙ same);
+      }
+
+  goes-well : (at : ℕ) → has at forward.parts ≡ true → at < length flight.parts
+      → Goes_well (engine_in run) places forward.kind (length forward.parts) (get_or flight.parts at nobody)
+  goes-well at there below =
+      let engine = engine_in run in
+      let row = get_or flight.parts at nobody in
+      record {
+        writes = λ kind job is_job.
+          let fits = fits-in {𝓁} planned size flies place {forward = forward} found in
+          let one = row-of-pass true flight.parts forward.parts (subst (λ test. Rows_fit test flight.parts forward.parts) kind fits.each) at there in
+          let all = writes-all {𝓁} shapes forward kind (fine-at {𝓁} shapes flight.forwards place {forward = forward} flies.fine found) in
+          let writes_it = sym (shape-is {𝓁} planned size flies at below) ∙ all-writing {𝓁} shapes forward.parts all at there in
+          let inside : ltb row.slot engine.memory.count ≡ true = grind only (job-below engine.jobs row.slot is_job, size) in
+          let prompt : prompt_at engine row.slot ≡ job.prompt =
+            ap (λ test. cond test (prompt_in (job_of row.slot engine)) 0) inside ∙ ap prompt_in is_job in
+          let read : leb job.prompt row.from ≡ true = ap (λ prompt. leb prompt row.from) (sym prompt) ∙ writes_it in
+          (grind only read, one.0);
+        alone = λ _ shown. alone place forward at found there shown;
+      }
+
+  pub near : (at : ℕ) → has at forward.parts ≡ true → (at < length flight.parts)
+      × Comes_next books.album books.pasts (engine_in run) done (get_or flight.parts at nobody)
+      × Goes_well (engine_in run) places forward.kind (length forward.parts) (get_or flight.parts at nobody)
+  near at there =
+      let below = among {𝓁} planned size flies place {forward = forward} found at there in
+      (below, comes-next at there below, goes-well at there below)
+
+  pub pass-finds : (chunk : ℕ) → (are_whole books.album places flight.parts forward.parts ≡ true)
+      × (fits_parts (as_shown chunk books.album flight.parts forward.parts) (eqb forward.kind 2) (eqb (length forward.parts) 1) places
+          (all_rows (engine_in run) (picked flight.parts forward.parts)) ≡ true)
+  pass-finds chunk =
+      (parts-whole midst.pictured flight.parts forward.parts (λ at there. let (below, next, _) = near at there in (below, next)),
+        parts-fit midst.pictured forward.kind chunk flight.parts forward.parts near)
+
+-- ## After it
+
+pub rows-next : (rows : List Part) (forwards : List Forward) (place : ℕ) {forward : Forward} → get_elem? forwards place ≡ Some forward
+    → rows_run rows (take (suc place) forwards) ≡ rows_run rows (take place forwards) ++ picked rows forward.parts
+rows-next _ [] _ never = absurd (grind only never)
+rows-next rows (first ∷ rest) zero {forward} found =
+    append-nil (picked rows first.parts) ∙ ap (λ (forward : Forward). picked rows forward.parts) {x = first} {y = forward} (grind only found)
+rows-next rows (first ∷ rest) (suc place) {forward} found =
+    ap (picked rows first.parts ++◌) (rows-next rows rest place {forward = forward} found)
+      ∙ sym (append-more (picked rows first.parts) (rows_run rows (take place rest)) (picked rows forward.parts))

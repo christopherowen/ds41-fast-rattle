@@ -35,7 +35,7 @@ all-fit : (test : Bool) (rows : List Part) (which : List ℕ) → ((at : ℕ) �
 all-fit _ _ [] _ = _
 all-fit test rows (one ∷ rest) each = (each one (grind), all-fit test rows rest (λ at there. each at (grind only there)))
 
-all-writing : (shapes : List Shape) (which : List ℕ) → all_write shapes which ≡ true → (at : ℕ) → has at which ≡ true
+pub all-writing : (shapes : List Shape) (which : List ℕ) → all_write shapes which ≡ true → (at : ℕ) → has at which ≡ true
     → (get_or shapes at nothing).writes ≡ true
 all-writing _ [] _ _ never = absurd (grind only never)
 all-writing shapes (one ∷ rest) all at there =
