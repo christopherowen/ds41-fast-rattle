@@ -6,6 +6,7 @@ pub mod encoding1214;
 pub mod tokenizer1214;
 
 pub const EOS_TOKEN_ID: i32 = 1;
+pub const VOCAB_SIZE: i32 = 129_280;
 
 pub fn push_json_escaped(_: &mut String, _: &str) {
     unimplemented!()

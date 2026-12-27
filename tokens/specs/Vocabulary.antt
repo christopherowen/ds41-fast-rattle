@@ -57,7 +57,7 @@ put (old ∷ rest) zero name = name ∷ rest
 put (old ∷ rest) (suc id) name = old ∷ put rest id name
 
 abbrev pub limit : ℕ
-limit = 1048576
+limit = 129280
 
 abbrev pub and_then : {A B : Type 0} → Result A Wrong → (A → Result B Wrong) → Result B Wrong
 and_then (Ok it) next = next it
