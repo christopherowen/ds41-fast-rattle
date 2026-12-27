@@ -3,7 +3,7 @@ from Rattle.masks.specs.Reduced use row_consistent
 
 pub mod Lemmas
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use of_little_endian
 from Rattle.orders.types use Answer, Asked, Branch, Cut, Drafting, How, Likely, Message, Order, Sample, Sampling
 from Rattle.wire.specs use AreWords, bytes, number, options_words, read_options, starts_with, wide, wide_words, word
@@ -13,6 +13,7 @@ from native.List use drop, get_or, length, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
+from std.Path use ◌≡◌
 
 -- ## Lists
 
@@ -679,3 +680,14 @@ Can_wait _ = ⊤
 abbrev pub All_wait : List Order → Type 0
 All_wait [] = ⊤
 All_wait (order ∷ rest) = Can_wait order × All_wait rest
+
+-- ## What goes out
+
+-- `message` writes it, and there is room before it for the short ones that go out in a row with it.
+pub record Sendable (order : Order) : Type 0 where
+  pub fits : plain_fits order ≡ true
+  pub short : length (body order) ≤ 16000000
+
+abbrev pub All_sendable : List Order → Type 0
+All_sendable [] = ⊤
+All_sendable (order ∷ rest) = Sendable order × All_sendable rest

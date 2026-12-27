@@ -1,0 +1,36 @@
+-- Orders that `message` writes, whatever goes out in a row before them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.orders.specs use All_sendable, Sendable, above, body, each_fits, is_token, tokens_fit
+from Rattle.orders.types use Order
+from native.List use length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub sendable-both : (some more : List Order) → All_sendable some → All_sendable more → All_sendable (some ++ more)
+sendable-both [] _ _ later = later
+sendable-both (_ ∷ rest) more (here, those) later = (here, sendable-both rest more those later)
+
+pub sendable-rest : (some more : List Order) → All_sendable (some ++ more) → All_sendable more
+sendable-rest [] _ those = those
+sendable-rest (_ ∷ rest) more (_, those) = sendable-rest rest more those
+
+pub reset-goes : (slot : ℕ) → slot < 64 → Sendable (Order.Reset [ slot ])
+reset-goes slot small = record { fits = grind only small; short = omega; }
+
+pub restore-goes : (slot length_ number : ℕ) → slot < 64 → 0 < length_ → length_ ≤ 1048576 → Sendable (Order.Restore slot length_ number)
+restore-goes slot length_ number small some short = record { fits = grind only (small, some, short); short = omega; }
+
+pub keep-goes : (slot length_ number : ℕ) → slot < 64 → 0 < length_ → length_ ≤ 1048576 → Sendable (Order.Keep slot length_ number)
+keep-goes slot length_ number small some short = record { fits = grind only (small, some, short); short = omega; }
+
+pub replay-goes : (slot from_ kept : ℕ) → slot < 64 → from_ ≤ kept → kept ≤ 1048576 → Sendable (Order.Replay slot from_ kept)
+replay-goes slot from_ kept small less short = record { fits = grind only (small, less, short); short = omega; }
+
+pub ahead-goes : (slot from_ : ℕ) (tokens : List ℕ) → slot < 64 → from_ + length tokens ≤ 1048576 → tokens_fit tokens ≡ true
+    → Sendable (Order.Ahead slot from_ tokens)
+ahead-goes slot from_ tokens small short fit = record { fits = grind only (small, short, fit); short = omega only short; }
+
+pub forget-goes : (numbers : List ℕ) → length numbers ≤ 1048576 → Sendable (Order.Forget numbers)
+forget-goes numbers short = record { fits = grind only short; short = omega only short; }
