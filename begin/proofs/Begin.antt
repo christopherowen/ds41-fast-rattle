@@ -409,6 +409,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
             (refl, sym (take-none (text_of slot engine)) ∙ ap (λ n. take n (text_of slot engine)) (sym empty)),
           reads-more (held_by slot engine) prompt (omega only (empty, some)),
           inl refl);
+      within = λ again. absurd (omega only again);
     };
     closed = λ _. at-same slot false world.opens;
     ended = ended;
@@ -419,13 +420,13 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
       → held_by slot engine ≡ kept → world.salts slot ≡ salt → world.checks slot ≡ None
       → Knows rules known (world.runs slot) → world.places slot ≡ Place.Again from_ kept told → world.opens slot ≡ false
       → told ≡ take 3 (drop (from_ - 3) (text_of slot engine)) → 128 ≤ from_ → from_ < kept → 0 < first
-      → kept + first ≤ prompt
+      → kept + first ≤ prompt → kept + first ≤ from_ + rules.chunk
       → Reuses kept prompt (record { start = from_; kept = kept; first = kept + first - from_ })
       → Fits_slot rules slot (record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         }) engine world
   replay-fits from_ kept first known told world held same_salt none knows is_there closed is_told far inside some
-      fits exact =
+      fits short exact =
       let past : Past = record (cold_past prompt salt false) {
           known = min known kept; again = from_; until = kept + first;
         } in
@@ -446,6 +447,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
                     exact),
               reads-more (held_by slot engine) prompt (omega only (held, some, fits)),
               inr (omega only (held, some), fits));
+          within = λ _. short;
         };
         closed = λ _. closed;
         ended = ended;
@@ -487,6 +489,7 @@ mod _ {rules : Rules} {slot prompt salt : ℕ} {engine : Engine} {job : Job} (is
                 (refl, are ∙ ap (λ n. take n (text_of slot engine)) (sym held)),
               ap (λ n. cond (ltb n prompt) prompt 0) (sym held),
               until);
+          within = λ again. absurd (omega only again);
         };
         closed = λ _. closed;
         ended = ended;

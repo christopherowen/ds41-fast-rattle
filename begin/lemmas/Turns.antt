@@ -697,6 +697,7 @@ stopped-one {pasts} {engine} {world} slot job is_job fits = record {
         number = its.number; ended = its.ended;
         used = λ is_used. let of = its.used is_used in record {
           salt = of.salt; knows = of.knows; known = of.known; kept = of.kept; check = of.check; place = of.place;
+          within = of.within;
         };
         closed = λ is_so. elim (same_or_not other slot) [
           | inl same ↦

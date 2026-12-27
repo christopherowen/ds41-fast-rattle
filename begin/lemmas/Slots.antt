@@ -62,6 +62,7 @@ fits-kept {rules} {slot} {past} {before} {after} {world} {world'} fits less same
             (subst (Placed past (held_by slot before) job.prompt (text_of slot before)) (sym same.places) placed)),
           subst (λ n. past.reads ≡ cond (ltb n job.prompt) job.prompt 0) (sym held) reads,
           subst (λ n. (past.until ≡ 0) ⊎ ((n < past.until) × (past.until ≤ job.prompt))) (sym held) until);
+      within = old.within;
     };
   closed = closed;
   ended = ended;

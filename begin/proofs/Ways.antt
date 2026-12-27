@@ -510,6 +510,7 @@ whole-right {pasts} {engine} {world} {prompt} fits clean some many one offer par
                             world.places
                           differs)) placed
                     , reads, until );
+                  within = its.within;
                 };
               closed = own.closed; ended = own.ended;
             };

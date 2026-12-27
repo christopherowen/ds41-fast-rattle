@@ -408,6 +408,7 @@ mod _ {rules : Rules} {before engine : Engine} {first : World} {alone : Bool} {p
               × ((past'.until ≡ 0) ⊎ ((held < past'.until) × (past'.until ≤ job.prompt)))) (same_job job is)
             ( subst (Placed past' held one.prompt text) (sym (else_.places ∙ ready.place some)) (again, refl)
             , reads, until );
+        within = λ runs. absurd (omega only (runs, again));
       };
       closed = λ _. else_.opens ∙ ready.closed;
       ended = ready.ended;

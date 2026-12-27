@@ -297,7 +297,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
   first-fits None is _ = cold None false is refl refl
   first-fits (Some (Way.Wait slot donor kept)) is _ = cold (Some (Way.Wait slot donor kept)) true is refl refl
   first-fits (Some (Way.Replay donor from_ kept first)) is sound =
-      let (lends, far, before_kept, some, fits_in, _, _, _, exact) = sound (Way.Replay donor from_ kept first) refl in
+      let (lends, far, before_kept, some, fits_in, bound, _, _, exact) = sound (Way.Replay donor from_ kept first) refl in
       let way : Option Way = Some (Way.Replay donor from_ kept first) in
       let start = swept_world way in
       let its = granted way is in
@@ -326,7 +326,7 @@ mod _ {old : Pasts} {before engine : Engine} {world : World} {got : Admitted} {w
           (at-same got.slot (told_of ((after
               [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places got.slot) told)
               (after [ Order.Reset [ got.slot ], Order.Replay got.slot from_ kept ] start).places
-            ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in exact )
+            ∙ ap (λ place. told_of place told) again) closed refl far before_kept some fits_in bound exact )
   first-fits (Some (Way.Share donor tokens first as_full)) is sound =
       share donor tokens first as_full is (sound (Way.Share donor tokens first as_full) refl)
         (ltb tokens job.prompt || ltb tokens 512)

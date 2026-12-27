@@ -84,6 +84,8 @@ pub record Of_slot (rules : Rules) (slot : ℕ) (past : Past) (engine : Engine) 
       → Placed past (held_by slot engine) job.prompt (text_of slot engine) (world.places slot)
         × (past.reads ≡ cond (ltb (held_by slot engine) job.prompt) job.prompt 0)
         × ((past.until ≡ 0) ⊎ ((held_by slot engine < past.until) × (past.until ≤ job.prompt)))
+  -- If its next chunk runs rows again, it still has no more than others.
+  pub within : 0 < past.again → past.until ≤ past.again + rules.chunk
 
 -- One slot of `Fits`. A slot that is only kept has nothing open: a chunk that was stopped for good is closed with
 -- `Shorten` before `ended`.
