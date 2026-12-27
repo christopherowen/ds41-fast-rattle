@@ -15,6 +15,7 @@ ghost { from Rattle.begin.specs.Settled use Taken };
 ghost { from Rattle.accept.specs.Along use given_on };
 ghost { from Rattle.serve.specs use Passed, job_of, on_branch, text_of };
 ghost { from Rattle.serve.specs.Forks use Forked, branches_of, chosen };
+ghost { from Rattle.weave.specs use begun_part, part_from };
 ghost { from std.Bool use true };
 ghost { from Rattle.serve.types use Answer };
 
@@ -154,6 +155,9 @@ pub fn take(
     ensures slabs { mapped_in result.0.inner.engine ≡ mapped_in run.step.pass.engine }
     ensures nobody { forks.now ≡ [] → result.2 ≡ None }
     ensures begun { Still_begun run.step.begun result.0.inner }
+    ensures stays {
+        (result.0.layer ≡ run.layer) × (begun_part result.0.inner ≡ part_from run.step.begun run.step.pass.engine)
+    }
     ensures ran { Ran_as run.step.pass.engine result.0.inner.engine run.step.pass.parts given.now forks.now forked.now result.1 }
 {
     if forks.len() > 0 && let [own] = given {

@@ -4,26 +4,31 @@
 from RattleGenerated.Prelude use ThisTarget, leb
 mod Halted ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
-from Rattle.begin.specs use Begins, first_orders, forget, left_over, new_slot, nobody, past_at, widened
-from Rattle.begin.specs.Lemmas.Lists use set-beside
+from Rattle.begin.specs use
+    Begins, Goes_by, all_bare, all_orders_after, first_orders, forget, has_job, least_of, left_over, new_slot, nobody, orders_after, past_after, past_at, slots_after, widened
+from Rattle.begin.specs.Lemmas.Lists use not-none, set-beside
 from Rattle.begin.specs.Lemmas.Runs use begins, first-step, have-run, if-given, if-some
-from Rattle.begin.specs.Runs use prompt_in
-from Rattle.begin.types use Pasts, Way
+from Rattle.begin.specs.Lemmas.Turns use bare-slot
+from Rattle.begin.specs.Runs use Not_in, prompt_in
+from Rattle.begin.types use Past, Pasts, Way
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use closing, only-one, part-slot, swept-same
 from Rattle.drive.crate.proofs.Gets use not-new
 from Rattle.drive.crate.proofs.Halves use after-both, after-none, leaves-same, one-stage, plain-both, without-other
 from Rattle.drive.crate.proofs.Layers use chunk-job, widened-slot
-from Rattle.drive.specs use unmaps
-from Rattle.drive.specs.Cuts use word
+from Rattle.drive.specs use has_drafts, unmaps
+from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cut_for, word
 from Rattle.drive.specs.Few use prompt_at
+from Rattle.drive.specs.Fitting use Lands, Waits_out
 from Rattle.drive.specs.Halves use
-    Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_parts
+    Calm, Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_cuts, without_parts
 from Rattle.drive.specs.Matches use Only_slabs
+from Rattle.drive.specs.Split use cut_by, joins
 from Rattle.drive.types use books-Books as Books
-from Rattle.orders.types use Asked, Order
+from Rattle.orders.types use Asked, Cut, Order
+from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use Beside, Runs_on, Untouched, held_by, job_of, part_for, text_of
-from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.types use Engine, Fork, Job, Part, Won
 from Rattle.share.specs use four_of
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
@@ -35,7 +40,7 @@ from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use None, Some, cond
 from RattleGenerated.Prelude use Option as Maybe
 from native.Bool use eqb, ltb
-from native.List use get_or, length
+from native.List use drop, get_elem?, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -367,3 +372,111 @@ begins-halves old new {before} {after} {slot} {way} {salt} {job} {orders} are be
             ∙ swept-same {engine = after.inner.engine} {new = new_slot way slot} other begins.sweeps (not-new way slot other differs)
               (runs.job ∙ has)
         , runs )
+
+-- ## The end of a turn
+
+pub bare-beside : (slot : ℕ) (parts others : List Part) → all_bare parts ≡ all_bare others → Not_in slot parts → Not_in slot others
+bare-beside slot parts others same beside at other found same_slot =
+    let (part, there, is) = bare-slot others parts (sym same) at other found in
+    beside at part there (same_slot ∙ sym is)
+
+pub calm-both : {first more : List Order} → Calm first → Calm more → Calm (first ++ more)
+calm-both {first} {more} (plain, keeps) (plain', keeps') =
+    (plain-both first more plain plain', λ half. after-both first more half ∙ ap (half_after more) (keeps half) ∙ keeps' half)
+
+pub forget-calm : (numbers : List ℕ) → Calm (forget numbers)
+forget-calm numbers = (forget-plain numbers, forget-keeps numbers)
+
+after-calm : (runs : Bool) (held : ℕ) (part : Part) (past : Past) → Calm (orders_after runs held part past)
+after-calm runs held part past = on (not (eqb past.reads 0) && (not (ltb held past.reads) && leb (least_of runs) held))
+  where
+    on : (test : Bool) → Calm (cond test (forget (cond (eqb past.kept 0) [] [ part.slot ]) ++ [ Order.Keep part.slot held part.slot ]) [])
+    on true = calm-both (forget-calm (cond (eqb past.kept 0) [] [ part.slot ])) (_, λ _. refl)
+    on false = (_, λ _. refl)
+
+all-calm : (rules : Rules) (engine : Engine) (parts : List Part) (alone : List Bool) (slots : List Past)
+    → Calm (all_orders_after rules engine parts alone slots)
+all-calm _ _ [] _ _ = (_, λ _. refl)
+all-calm rules engine (part ∷ rest) alone slots =
+    let past = get_or slots part.slot nobody in
+    let runs = has_job (job_of part.slot engine) in
+    let held = held_by part.slot engine in
+    calm-both (after-calm runs held part past)
+      (all-calm rules engine rest (drop 1 alone) (set slots part.slot (past_after rules runs held (get_or alone 0 false) part past)))
+
+pub ran-calm : {old new : Pasts} {engine : Engine} {parts : List Part} {alone : List Bool} {orders : List Order}
+    → Goes_by old new engine parts alone orders → Calm orders
+ran-calm {old} {engine = engine} {parts = parts} {alone = alone} goes =
+    subst Calm (sym goes.gives) (calm-both (all-calm old.rules engine parts alone old.slots)
+      (forget-calm (left_over (slots_after old.rules engine parts alone old.slots) engine None engine.memory.count)))
+
+pub out-of : {parts : List Part} (begun : Option Begun) → Waits_out begun parts → (slot : ℕ) → is_begun slot begun ≡ true
+    → Not_in slot parts
+out-of None _ _ never = absurd (grind only never)
+out-of (Some one) waits slot own = λ at part found same. waits one refl at part found (grind only (own, same))
+
+-- The cuts after a pass are those of its parts.
+cuts-keep : {half : Option Half} (engine : Engine) (wrote : List Bool) (at : ℕ) (parts : List Part)
+    → ((place : ℕ) (part : Part) → get_elem? parts place ≡ Some part → is_half half part.slot ≡ false)
+    → without_cuts (all_cuts engine wrote at parts) half ≡ half
+cuts-keep _ _ _ [] _ = refl
+cuts-keep {half} engine wrote at (part ∷ rest) apart =
+    on (cuts-keep engine wrote (at + 1) rest (λ place one found. apart (suc place) one found))
+      ((get_or wrote at false || ltb 0 (length part.drafts)) && ltb part.slot engine.memory.count)
+  where
+    on : without_cuts (all_cuts engine wrote (at + 1) rest) half ≡ half
+        → (test : Bool) → without_cuts (cond test (cut_for (held_by part.slot engine) part ∷ all_cuts engine wrote (at + 1) rest)
+          (all_cuts engine wrote (at + 1) rest)) half ≡ half
+    on later true = ap (without_cuts (all_cuts engine wrote (at + 1) rest)) (without-other part.slot half (apart 0 part refl)) ∙ later
+    on later false = later
+
+by-cuts : (cuts : List Cut) (half : Option Half) → half_after (cut_by cuts) half ≡ without_cuts cuts half
+by-cuts [] _ = refl
+by-cuts (_ ∷ _) _ = refl
+
+cuts-plain : (cuts : List Cut) → No_branches (cut_by cuts)
+cuts-plain [] = _
+cuts-plain (_ ∷ _) = _
+
+-- The chunk that waited is as it was after the turn, and the orders leave it. Without one there is nothing to leave.
+pub lands-half : {old new : Pasts} {before : Engine} {stepper : Stepper} {parts : List Part} {given : List (List (Maybe ℕ))}
+    {forks : List Fork} {forked : List (List (Maybe ℕ))} {orders : List Order} (begun : Maybe Begun) (layer : ℕ)
+    → Lands old new before stepper.inner.engine parts given forks forked orders → Waits_out begun parts
+    → stepper.layer ≡ layer → begun_part stepper.inner ≡ part_from begun before
+    → stepper.inner.engine.memory.count ≡ before.memory.count
+    → (later : List Order) × (won : Maybe Won) × (orders ≡ joins forks parts won ++ later) × No_branches later
+      × (half_after later (stopped_at old before (part_from begun before) layer) ≡ half_in new stepper)
+lands-half {old} {new} {before} {stepper} {parts} begun layer lands out same_layer part count =
+    let later = cut_by lands.cuts ++ lands.later in
+    (later, lands.won, lands.are, plain-both (cut_by lands.cuts) lands.later (cuts-plain lands.cuts) lands.calm.0,
+      after-both (cut_by lands.cuts) lands.later was ∙ lands.calm.1 (half_after (cut_by lands.cuts) was)
+        ∙ by-cuts lands.cuts was ∙ keeps lands.won refl
+        ∙ sym (ap (stopped_at new after (begun_part stepper.inner)) same_layer
+            ∙ half-same {old = old} {new = new} begun {before = before} {after = after} layer part count same))
+  where
+    after : Engine
+    after = stepper.inner.engine
+
+    was : Option Half
+    was = stopped_at old before (part_from begun before) layer
+
+    isnt : (place : ℕ) (one : Part) → get_elem? parts place ≡ Some one → is_half was one.slot ≡ false
+    isnt place one found = not-half old before begun layer one.slot (λ _ its _. out-of begun out one.slot its place one found refl)
+
+    keeps : (won : Maybe Won) → lands.won ≡ won → without_cuts lands.cuts was ≡ was
+    keeps None is =
+        ap (λ cuts. without_cuts cuts was) (lands.cut_so is) ∙ on (has_drafts parts)
+      where
+        on : (test : Bool) → without_cuts (cond test (all_cuts lands.stopped (all_wrote before parts) 0 parts) []) was ≡ was
+        on true = cuts-keep lands.stopped (all_wrote before parts) 0 parts isnt
+        on false = refl
+    keeps (Some _) is = ap (λ cuts. without_cuts cuts was) (lands.none_cut (λ none. not-none (sym is ∙ none)))
+
+    same : Chunk_same old new begun before after
+    same slot job its has =
+        let beside = out-of begun out slot its in
+        let first = lands.ran.passed.rest slot (bare-beside slot parts lands.ran.as_ran (sym lands.ran.same) beside) in
+        let then = lands.others slot beside in
+        let until = runs-both {slot = slot} {a = before} {b = lands.middle} {c = lands.stopped} (untouched-runs first) (untouched-runs then) in
+        let runs = runs-both {slot = slot} {a = before} {b = lands.stopped} {c = after} until (lands.runs slot job (until.job ∙ has)) in
+        (lands.remembers.1 slot job (runs.job ∙ has) beside, runs)

@@ -4,19 +4,21 @@
 from RattleGenerated.Prelude use Option, Some, ThisTarget, cond
 mod Halving {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, ℕ
 from Rattle.begin.specs use Begins, forget, left_over, past_at, way_at, whole_for, widened
 from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.types use Whole, parked-Offer as Offer
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Between use closing
-from Rattle.drive.crate.proofs.Fitting use books-impl-Books-tidy-returns-clause-remembers
+from Rattle.drive.crate.proofs.Fitting use
+    books-impl-Books-land-returns-clause-lands, books-impl-Books-tidy-returns-clause-remembers
 from Rattle.drive.crate.proofs.Gets use restarted-free
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
 from Rattle.drive.crate.proofs.Halted use
-    alike-both, alike-halves, alike-none, begins-halves, closes-half, closing-keeps, closing-plain, evict-alike, forget-keeps, forget-plain, half-stays, looked-halves, not-half, runs-both, same-halves, slabs-half, unmaps-keeps, unmaps-plain, untouched-runs
+    alike-both, alike-halves, alike-none, begins-halves, closes-half, closing-keeps, closing-plain, evict-alike, forget-keeps, forget-plain, half-stays, lands-half, looked-halves, not-half, runs-both, same-halves, slabs-half, unmaps-keeps, unmaps-plain, untouched-runs
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.specs use unmaps
+from Rattle.drive.specs.Fitting use Waits_out
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at
 from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.types use books-Books as Books
@@ -26,8 +28,9 @@ from Rattle.serve.types use Part
 from Rattle.stage.types use Half
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use begun_part, is_begun, part_from
+from Rattle.weave.types use Begun
 from RattleGenerated.Prelude use None
-from native.List use length
+from native.List use get_elem?, length
 from std.Bool use Bool, false, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
@@ -301,3 +304,80 @@ books-impl-Books-end_one-returns-clause-halves it =
 
     first : Leaves_half old.orders it.after-match-stopped-2.self-orders was (half_in old.pasts middle)
     first = (closing slot stopped, cut, closing-plain slot stopped, leaves (is_begun slot before.inner.begun) refl)
+
+-- ## The end of a turn
+
+pub books-impl-Books-tell-returns-clause-stays : goal.books-impl-Books-tell-returns-clause-stays-goal
+books-impl-Books-tell-returns-clause-stays it out =
+    let part = it.element-parts.value in
+    let before = it.args.stepper.old in
+    let there : it.args.parts.now ≡ part ∷ it.middle-parts.result.now =
+      it.element-parts.starts ∙ ap (part ∷◌) it.middle-parts.ensures.rest in
+    let not_its : is_begun part.slot before.inner.begun ≡ false =
+      off before.inner.begun (λ one is. out one is 0 part (ap (λ parts. get_elem? parts 0) there)) in
+    let So : Stepper → Type 0 = λ stepper. (stepper.layer ≡ before.layer) × (stepper.inner.begun ≡ before.inner.begun)
+        × (begun_part stepper.inner ≡ begun_part before.inner) in
+    let first : So it.after-match.stepper = elim it.after-match.branch [
+      | inl way ↦
+          subst So (sym way.stepper-is)
+            (way.cancel.ensures.rest.1.layer ∙ ap (λ own. cond own 0 before.layer) not_its,
+              (way.cancel.ensures.begun not_its).0, (way.cancel.ensures.begun not_its).1)
+      | inr (inl way) ↦
+          let one : So way.borrow-cancel-in-Stuck.new =
+            (way.cancel-in-Stuck.ensures.rest.1.layer ∙ ap (λ own. cond own 0 before.layer) not_its,
+              (way.cancel-in-Stuck.ensures.begun not_its).0, (way.cancel-in-Stuck.ensures.begun not_its).1) in
+          subst So (sym way.stepper-is) (elim way.if-not-cancel.branch [
+            | inl again ↦
+                subst So (sym again.stepper-is)
+                  (again.evict.ensures.rest.1.layer ∙ one.0, again.evict.ensures.begun.0 ∙ one.1, again.evict.ensures.begun.1 ∙ one.2)
+            | inr done ↦ subst So (sym done.stepper-is) one
+          ])
+      | inr (inr way) ↦ subst So (sym way.stepper-is) (refl, refl, refl)
+    ] in
+    let (layer, held) = it.tell.ensures.stays (λ one is at other found.
+          out one (sym first.1 ∙ is) (suc at) other (ap (λ parts. get_elem? parts (suc at)) there ∙ found)) in
+    (layer ∙ first.0, held ∙ first.2)
+  where
+    off : {slot : ℕ} (begun : Option Begun) → ((one : Begun) → begun ≡ Some one → one.slot ≢ slot) → is_begun slot begun ≡ false
+    off None _ = refl
+    off (Some one) others = let differs = others one refl in grind only differs
+
+pub books-impl-Books-land-returns-clause-halves : goal.books-impl-Books-land-returns-clause-halves-goal
+books-impl-Books-land-returns-clause-halves it stepper is =
+    let run = it.args.run in
+    let old = it.args.self.old in
+    let before = run.step.pass.engine in
+    let (orders, are, lands) = books-impl-Books-land-returns-clause-lands it stepper is in
+    let out : Waits_out run.step.begun run.step.pass.parts = λ one is at other found.
+      it.parts.ensures.waits one is at other (ap (λ parts. get_elem? parts at) it.parts.ensures.is ∙ found) in
+    let copied : it.as_slice-4.result.now ≡ run.step.pass.parts =
+      it.as_slice-4.ensures.value ∙ it.copy_parts-parts.ensures.value ∙ it.parts.ensures.is in
+    let heard : Waits_out it.take-stepper.result.0.inner.begun it.as_slice-4.result.now = λ one now at other found.
+      elim it.take-stepper.ensures.begun.1 [
+        | inl kept ↦ out one (sym kept ∙ now) at other (ap (λ parts. get_elem? parts at) (sym copied) ∙ found)
+        | inr gone ↦ absurd (not-none (sym now ∙ gone))
+      ] in
+    let told = it.tell.ensures.stays heard in
+    let taken = it.take-stepper.ensures.stays in
+    let same : stepper ≡ it.if-len-gt0.stepper = grind only is in
+    let (layer, part) : (stepper.layer ≡ it.borrow-tell.new.layer) × (begun_part stepper.inner ≡ begun_part it.borrow-tell.new.inner) =
+      elim it.if-len-gt0.branch [
+        | inl way ↦
+            let alike = way.tidy.ensures.alike in
+            (ap (λ (stepper : Stepper). stepper.layer) (same ∙ way.stepper-is) ∙ alike.1,
+              ap (λ (stepper : Stepper). begun_part stepper.inner) (same ∙ way.stepper-is) ∙ alike.0)
+        | inr way ↦
+            (ap (λ (stepper : Stepper). stepper.layer) (same ∙ way.stepper-is),
+              ap (λ (stepper : Stepper). begun_part stepper.inner) (same ∙ way.stepper-is))
+      ] in
+    let stopped : it.borrow-tell.new.inner.engine.memory.count ≡ before.memory.count =
+      it.tell.ensures.stops.same_size.0 ∙ it.take-stepper.ensures.size in
+    let count : stepper.inner.engine.memory.count ≡ before.memory.count = elim it.if-len-gt0.branch [
+        | inl way ↦
+            ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) (same ∙ way.stepper-is)
+              ∙ way.tidy.ensures.empties.0.lets_go.count ∙ stopped
+        | inr way ↦ ap (λ (stepper : Stepper). stepper.inner.engine.memory.count) (same ∙ way.stepper-is) ∙ stopped
+      ] in
+    let (later, won, all, plain, leaves) = lands-half {old = old.pasts} {new = it.args.self.new.pasts} {before = before} {stepper = stepper}
+          run.step.begun run.layer lands out (layer ∙ told.0 ∙ taken.0) (part ∙ told.1 ∙ taken.1) count in
+    (won, later, are ∙ ap (old.orders ++◌) all, plain, leaves)

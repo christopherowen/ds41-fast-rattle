@@ -14,14 +14,16 @@ from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Past, Pasts
 from Rattle.drive.crate.proofs.Between use closed-now, empties-all, has-job, lets-all, lets-then, swept-same
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.crate.proofs.Halted use alike-none, calm-both, forget-calm, ran-calm
 from Rattle.drive.specs.Cuts use all_wrote, cuts_after
 from Rattle.drive.specs.Fitting use Empties, Ran_as
+from Rattle.drive.specs.Halves use Calm
 from Rattle.drive.specs.Sizes use Remembers
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Cut, Order
 from Rattle.resume.types use Engine as Rules
-from Rattle.serve.specs use Passed, Planned, held_by, job_of, text_of
+from Rattle.serve.specs use Passed, Planned, Runs_on, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.step.types use Stepper
 from RattleGenerated.Prelude use None, Option, Some
@@ -62,7 +64,9 @@ books-impl-Books-tidy-returns-clause-orders it =
             (subst (Is_clean it.borrow-ended.new) same it.ended-orders.ensures.clean)
         , λ slot. subst (λ orders. (after orders world').places slot ≡ world'.places slot)
             (sym it.ended-orders.ensures.ended.2)
-            (forget-places (left_over it.args.self.old.pasts.slots engine None engine.memory.count) world' slot) ) )
+            (forget-places (left_over it.args.self.old.pasts.slots engine None engine.memory.count) world' slot) )
+    , subst Calm (sym it.ended-orders.ensures.ended.2)
+        (forget-calm (left_over it.args.self.old.pasts.slots engine None engine.memory.count)) )
 
 pub books-impl-Books-tidy-returns-clause-remembers : goal.books-impl-Books-tidy-returns-clause-remembers-goal
 books-impl-Books-tidy-returns-clause-remembers it =
@@ -157,7 +161,8 @@ books-impl-Books-land-returns-clause-lands it stepper is =
       record {
         answers = answers; middle = middle; stopped = stopped;
         won = won; cuts = cuts; later = mine ++ more; alone = alone; each = each; small = small; fit = it.requires.fit; size = it.tell.ensures.stops.same_size.0 ∙ ran.passed.same_size.0; are = refl; ran = ran;
-        stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; all_lost = λ none. (settled.1.2 none).0; cut_so = λ none. (settled.1.2 none).1;
+        stops = it.tell.ensures.stops.those; no_more = no_more; none_cut = settled.1.1; runs = runs; others = stops.others;
+        calm = calm-both (ran-calm it.ran-orders.ensures.goes_by) finish.3; all_lost = λ none. (settled.1.2 none).0; cut_so = λ none. (settled.1.2 none).1;
         plain = it.take-stepper.ensures.nobody; remembers = remembers;
         tried = λ part own some same given.
           it.take-stepper.ensures.won part own some same (it.as_slice-3.ensures.value ∙ given);
@@ -280,10 +285,10 @@ books-impl-Books-land-returns-clause-lands it stepper is =
     ]
 
     finish : (more : List Order) × (it.args.self.new.orders ≡ it.borrow-append-2.new ++ more)
-        × Ends_up it.borrow-ran.new it.args.self.new.pasts stopped stepper.inner.engine more
+        × Ends_up it.borrow-ran.new it.args.self.new.pasts stopped stepper.inner.engine more × Calm more
     finish = elim it.if-len-gt0.branch [
       | inl way ↦
-          let (more, first, makes) = way.tidy.ensures.orders in
+          let (more, first, makes, calm) = way.tidy.ensures.orders in
           let pasts : it.args.self.new.pasts ≡ way.borrow-tidy-then-len-gt0.new.pasts =
             ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is in
           let engine : stepper.inner.engine ≡ way.borrow-tidy.new.inner.engine =
@@ -298,7 +303,7 @@ books-impl-Books-land-returns-clause-lands it stepper is =
                 (subst (λ engine. Obeys more world × Fits way.borrow-tidy-then-len-gt0.new.pasts engine (after more world)
                     × Is_clean way.borrow-tidy-then-len-gt0.new.pasts engine) (sym engine)
                   (let (obeys, fits, clean, _) = makes stopped world world fits' lets-all (closed-now fits' empties-all) in
-                    (obeys, fits, clean))))
+                    (obeys, fits, clean))), calm)
       | inr way ↦
           let pasts : it.args.self.new.pasts ≡ it.borrow-blame.new.pasts =
             ap (λ (books : Books). books.pasts) it.end-self ∙ ap (λ (books : Books). books.pasts) way.self-is in
@@ -312,7 +317,7 @@ books-impl-Books-land-returns-clause-lands it stepper is =
                 (sym pasts)
                 (subst (λ engine. Obeys [] world × Fits it.borrow-blame.new.pasts engine world
                     × Is_clean it.borrow-blame.new.pasts engine) (sym engine)
-                  (_, it.blame.ensures.right stopped world fits, it.blame.ensures.clean stopped clean)))
+                  (_, it.blame.ensures.right stopped world fits, it.blame.ensures.clean stopped clean)), (_, λ _. refl))
     ]
 
     -- Those that had no part in the turn are remembered as before.
@@ -350,6 +355,16 @@ books-impl-Books-land-returns-clause-lands it stepper is =
 
     more : List Order
     more = finish.0
+
+    runs : (slot : ℕ) (job : Job) → job_of slot stopped ≡ Some job → Runs_on slot stopped stepper.inner.engine
+    runs slot job has = elim it.if-len-gt0.branch [
+      | inl way ↦
+          subst (λ (stepper : Stepper). Runs_on slot stopped stepper.inner.engine) (sym (same_stepper ∙ way.stepper-is))
+            (way.tidy.ensures.alike.2 slot job has)
+      | inr way ↦
+          subst (λ (stepper : Stepper). Runs_on slot stopped stepper.inner.engine) (sym (same_stepper ∙ way.stepper-is))
+            ((alike-none {stepper = it.borrow-tell.new}).2 slot job has)
+    ]
 
     all_orders : it.args.self.new.orders ≡ old.orders ++ (joins forks parts won ++ (cut_by cuts ++ (mine ++ more)))
     all_orders =

@@ -18,7 +18,7 @@ ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
     from Rattle.drive.specs.Memory use Covers, May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
-ghost { from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, half_in };
+ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
 ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all };
@@ -41,6 +41,7 @@ ghost { from Rattle.serve.specs use backing_of, job_of };
 ghost { from Rattle.serve.specs.Forks use Forked };
 ghost { from Rattle.serve.types use Answer };
 ghost { from Rattle.slabs.specs use Each_turns, spare_in, turned, wants_in };
+ghost { from Rattle.weave.specs use begun_part };
 ghost { from native.Bool use eqb };
 ghost { from native.List use get_elem?, get_or, length };
 ghost { from std.Bool use Bool, false };
@@ -655,6 +656,7 @@ impl Books {
         ensures orders {
             (later : List Order) × (self.new.orders ≡ self.old.orders ++ later)
                 × Makes_right self.old.pasts self.new.pasts stepper.old.inner.engine stepper.new.inner.engine later
+                × Calm later
         }
         ensures alike { Goes_on_alike stepper.old stepper.new }
         ensures empties {
@@ -1204,7 +1206,11 @@ impl Books {
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
         ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
         ensures begun { Still_begun stepper.old.inner.begun stepper.new.inner }
-        ensures {
+        ensures stays {
+            Waits_out stepper.old.inner.begun parts.now
+            → (stepper.new.layer ≡ stepper.old.layer) × (begun_part stepper.new.inner ≡ begun_part stepper.old.inner)
+        }
+        ensures heard {
             result ≡ true
             → (news : List News) × (told.new ≡ told.old ++ news)
                 × Heard self.old.forms.vocabulary.words self.old.forms.vocabulary.end (sessions_in self.old.forms.all)
@@ -1299,6 +1305,11 @@ impl Books {
         }
         ensures begun { (it : _) → result ≡ Some it → Still_begun run.step.begun it.inner }
         ensures waits { (it : _) → result ≡ Some it → Waits_out run.step.begun run.step.pass.parts }
+        ensures halves {
+            (it : _) → result ≡ Some it
+            → Lands_half self.old.orders self.new.orders forks.now run.step.pass.parts (half_beside self.old.pasts run)
+                (half_in self.new.pasts it)
+        }
         ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
     {
         let parts = copy_parts(run.parts());

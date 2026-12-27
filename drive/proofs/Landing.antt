@@ -5,21 +5,23 @@ mod Landing {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.accept.specs.Along use given_on
 from Rattle.accept.types use Branch, Reason
-from Rattle.begin.specs use Stopped, all_bare
+from Rattle.begin.specs use Stopped
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Runs use first-step
 from Rattle.begin.specs.Lemmas.Slots use untouched-held
 from Rattle.begin.specs.Lemmas.Told use told-obeys, told-shut
 from Rattle.begin.specs.Lemmas.Tried use lost-joins, lost-turn, won-joins, won-turn
-from Rattle.begin.specs.Lemmas.Turns use bare-slot, in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
+from Rattle.begin.specs.Lemmas.Turns use
+    in-parts, none-stays, passed-stay, passes-stopped, runs-agree, stay-stopped, turn-agrees
 from Rattle.begin.specs.Mover use Passes, World, after as world_after
-from Rattle.begin.specs.Runs use All_stay, Just_ran, Not_in, Settles, Shortens, Stays, texts_of
+from Rattle.begin.specs.Runs use All_stay, Just_ran, Settles, Shortens, Stays, texts_of
 from Rattle.begin.specs.Settled use All_get_out, No_map, Settled, Taken
 from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Pasts
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Between use chunk-still
+from Rattle.drive.crate.proofs.Halted use bare-beside, out-of
 from Rattle.drive.crate.proofs.Lined use lines-same
 from Rattle.drive.crate.proofs.Sent use turn-sent
 from Rattle.drive.crate.proofs.Shortening use Left, cuts-fit, row-same, turn-left
@@ -45,7 +47,7 @@ from Rattle.stage.specs use each, give, known_of
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
-from Rattle.weave.types use Begun, Loop
+from Rattle.weave.types use Loop
 from RattleGenerated.Prelude use None, Some
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true
@@ -89,11 +91,6 @@ stopped-held job stopped is_job = elim stopped.left [
     ]
 
 -- The chunk that is under way isn't in the pass.
-out-of : {parts : List Part} (begun : Option Begun) → Waits_out begun parts → (slot : ℕ) → is_begun slot begun ≡ true
-    → Not_in slot parts
-out-of None _ _ never = absurd (grind only never)
-out-of (Some one) waits slot own = λ at part found same. waits one refl at part found (grind only (own, same))
-
 -- ## What `stage` makes of the cuts
 
 cuts-nothing : (cuts : List Cut) → No_map (cut_by cuts)
@@ -161,12 +158,6 @@ mod _ {old new : Pasts} {run : Running} {inner : Loop} {given : List (List (Opti
               lands.remembers.1 slot job is_job beside))
           begins.right.narrow;
       })
-    where
-      bare-beside : (slot : ℕ) (parts others : List Part) → all_bare parts ≡ all_bare others → Not_in slot parts
-          → Not_in slot others
-      bare-beside slot parts others same beside at other found same_slot =
-          let (part, there, is) = bare-slot others parts (sym same) at other found in
-          beside at part there (same_slot ∙ sym is)
 
   -- ## The cuts
 

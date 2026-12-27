@@ -7,12 +7,13 @@ from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Few use prompt_at
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sent use ends
+from Rattle.drive.specs.Split use joins
 from Rattle.drive.specs.Steps use engine_in, parts_in
 from Rattle.drive.types use Doing, Sent
 from Rattle.lead.specs use rows_of
 from Rattle.orders.types use Cut, Order
 from Rattle.serve.specs use Runs_on, job_of, text_of
-from Rattle.serve.types use Engine, Job, Part
+from Rattle.serve.types use Engine, Fork, Job, Part, Won
 from Rattle.share.types use Rows
 from Rattle.stage.specs use each, give, is_half
 from Rattle.stage.types use Half, Stage
@@ -59,10 +60,20 @@ abbrev pub No_branches : List Order → Type 0
 No_branches [] = ⊤
 No_branches (order ∷ rest) = No_branch order × No_branches rest
 
+-- They have nothing to do with it.
+abbrev pub Calm : List Order → Type 0
+Calm orders = No_branches orders × ((half : Option Half) → half_after orders half ≡ half)
+
 -- Some more orders wait then, and they leave this of it.
 abbrev pub Leaves_half : (old new : List Order) → (half half' : Option Half) → Type 0
 Leaves_half old new half half' =
     (later : List Order) × (new ≡ old ++ later) × No_branches later × (half_after later half ≡ half')
+
+-- The same at the end of a turn, whose first order may end a pass with branches.
+abbrev pub Lands_half : (old new : List Order) → List Fork → List Part → (half half' : Option Half) → Type 0
+Lands_half old new forks parts half half' =
+    (won : Maybe Won) × (later : List Order) × (new ≡ old ++ (joins forks parts won ++ later)) × No_branches later
+      × (half_after later half ≡ half')
 
 -- ## What it is
 

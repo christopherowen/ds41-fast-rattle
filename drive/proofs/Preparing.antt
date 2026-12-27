@@ -25,7 +25,7 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.specs.Fitting use Empties, Makes_right
 from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs use unmaps
-from Rattle.drive.specs.Halves use Leaves_half, half_in
+from Rattle.drive.specs.Halves use Calm, Leaves_half, half_in
 from Rattle.drive.specs.Lines use Has_lines, Keeps_lines
 from Rattle.drive.specs.Matches use Counted, Matches, Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.specs.Sizes use Remembers
@@ -93,10 +93,10 @@ neutral-said a b orders {inner} {inner'} is neutral pasts only =
         (slabs-match {inner = inner} {inner' = inner'} only matches)))
 
 pub tidy-said : (a b : Books) {inner inner' : Loop} → (later : List Order) × (b.orders ≡ a.orders ++ later)
-      × Makes_right a.pasts b.pasts inner.engine inner'.engine later
+      × Makes_right a.pasts b.pasts inner.engine inner'.engine later × Calm later
     → Empties inner.engine inner'.engine × (inner'.begun ≡ inner.begun) → Remembers a.pasts b.pasts inner'.engine []
     → Says a b inner inner'
-tidy-said a b {inner} {inner'} (later, is, makes) (empties, begun) remembers =
+tidy-said a b {inner} {inner'} (later, is, makes, _) (empties, begun) remembers =
     (later, is, λ world matches.
       let (told, now, _) = tidy-matches {before = inner} {middle = inner} {after = inner'} {later = later} {world = world}
             {shut = world} matches lets-all (closed-now matches.fits empties-all)

@@ -13,6 +13,7 @@ from Rattle.drive.crate.proofs.Between use
      not-begun, nothing-counted, nothing-said, part-held, row-keeps, tidy-matches
 from Rattle.begin.specs.Mover use after as world_after
 from Rattle.drive.specs.Fitting use Empties, Makes_right
+from Rattle.drive.specs.Halves use Calm
 from Rattle.drive.specs.Matches use Counted, Matches
 from Rattle.drive.types use books-Books as Books
 from Rattle.orders.types use Order
@@ -169,6 +170,7 @@ books-impl-Books-end_one-returns-clause-says it =
 
     tidied : (later : List Order) × (it.borrow-tidy.new.orders ≡ it.after-match-stopped-2.self-orders ++ later)
         × Makes_right old.pasts it.borrow-tidy.new.pasts it.if-has_places.stepper.inner.engine it.borrow-tidy-2.new.inner.engine later
+        × Calm later
     tidied = it.tidy.ensures.orders
 
     later : List Order
@@ -213,7 +215,7 @@ books-impl-Books-make_room-returns-clause-says it =
         (λ is. (it.evict.ensures.evicted is).1) it.evict.ensures.nobody it.evict.ensures.same.1 it.evict.ensures.others in
     elim it.if-evict.branch [
       | inl way ↦
-          let (later, orders, makes) = way.tidy.ensures.orders in
+          let (later, orders, makes, _) = way.tidy.ensures.orders in
           (later, orders, λ world matches.
             let (told, now, _) =
               tidy-matches {before = before.inner} {middle = it.borrow-evict.new.inner} {after = it.args.stepper.new.inner}

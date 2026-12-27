@@ -4,13 +4,15 @@ from Prim.Native.Nat use ℕ
 from Rattle.accept.specs.Along use given_on
 from Rattle.begin.specs use Closed, Fits, Is_clean, Lets_go, Stopped, all_bare, is_kept
 from Rattle.begin.specs.Mover use Obeys, Passes, World, after as world_after
+from Rattle.begin.specs.Runs use Not_in
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Branches use winner_of
 from Rattle.drive.specs.Cuts use all_wrote, cuts_after
+from Rattle.drive.specs.Halves use Calm
 from Rattle.drive.specs.Sizes use Remembers
 from Rattle.drive.specs.Split use Keeps_right, Small, cut_by, joins
 from Rattle.orders.types use Cut, Order
-from Rattle.serve.specs use Passed, Planned, held_by, job_of, on_branch, text_of
+from Rattle.serve.specs use Passed, Planned, Runs_on, Untouched, held_by, job_of, on_branch, text_of
 from Rattle.serve.specs.Forks use Forked, branches_of, chosen
 from Rattle.serve.types use Answer, Engine, Fork, Job, Part, Won
 from Rattle.weave.specs use is_begun
@@ -79,6 +81,10 @@ pub record Lands (old new : Pasts) (before after : Engine) (parts : List Part) (
   pub stops : (slot : ℕ) → Stopped slot middle stopped
   pub no_more : (slot : ℕ) (job : Job) → job_of slot after ≡ Some job
       → (text_of slot after ≡ text_of slot stopped) × (held_by slot after ≡ held_by slot stopped) × (job_of slot stopped ≡ Some job)
+  -- Whoever still runs goes on in the same place.
+  pub runs : (slot : ℕ) (job : Job) → job_of slot stopped ≡ Some job → Runs_on slot stopped after
+  pub others : (slot : ℕ) → Not_in slot parts → Untouched slot middle stopped
+  pub calm : Calm later
   pub none_cut : won ≢ None → cuts ≡ []
   pub all_lost : won ≡ None → Keeps_right stopped parts cuts
   pub cut_so : won ≡ None → cuts ≡ cuts_after stopped (all_wrote before parts) parts
