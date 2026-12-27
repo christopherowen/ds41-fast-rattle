@@ -1,7 +1,7 @@
 # `mover/src/branches.rs`, and the page tables of all passes.
 
 SLOTS = 64
-RING, SAVED, CARRY = 40 * 128 * 512, 40 * 9 * 512, 3 * 512
+RING, SAVED, CARRY = 40 * 128 * 512, 40 * 16 * 512, 3 * 512
 TABLES = SLOTS * 4 * 16384
 PAIRS = [8 * CARRY * SLOTS, 8 * CARRY * SLOTS, 24 * SLOTS]
 FIRSTS = [CARRY * SLOTS, CARRY * SLOTS, 3 * SLOTS]
@@ -31,15 +31,17 @@ def snapshot_slots(l):
     # numbers.
     (ring, saved, key, score, at, saved_key, saved_score, saved_at, base, pairs_at, taking, layers) = l.arguments
     numbers = [int(word, 0) for word in taking.strip('{}').split()]
-    count = int(l.grid.split('x')[1])
     slots, taking = numbers[0], numbers[1:]
+    assert l.grid == f'41x{slots}'
+    count = max(taking[:3 * slots:3]) + 1
+    l.grid = f'41x{count}'
     # No slot is that far for one that takes no part.
     starts, rows = [2**32 - 1] * count, [2**32 - 1] * count
     for slot, start, many in zip(*(taking[i:3 * slots:3] for i in range(3))): starts[slot], rows[slot] = start, many
     assert layers == '40' and taking[3 * slots:] == [-1, 0, 0] * (64 - slots), (count, numbers)
     n = l.slots = count
     l.built_in('a block does half a row there', {'block': 256})
-    l.block = '576'
+    l.block = '1024'
     l.before = [f'copy-async h2d d_snap_starts <- h_snap_starts {8 * n} = {same.digest(starts + rows)} on {l.stream}']
     return 'snapshot_slots', [
         'd_snap_starts', n, f'd_snap_starts+{4 * n}', n, ring, RING // 8 * n, key, CARRY // 4 * n,
@@ -101,6 +103,7 @@ same.only('cpp', r'^(allocate device device\d+|copy h2d device\d+ <- host) 128\b
 # Only slots that had rows before wait. The prompts of all these phases are in the slots of others.
 AGAIN = r'resume(_written)?|prefill_(\d{1,3}|2x\d+|301_and_50|36100|24x64|.*_written)'
 for phases, until in ((AGAIN, '^launch '), ('fork_(whole|second|nothing)', '^copy-async d2d d_carry_ckv'),
-                      ('image_(13001|16383|cut)', '^allocate device d_vis_embeds_1 ')):
-    same.only('cpp', '^finish stream$', "a slot that starts over or gets pages waits for copies to the tables", phases,
-              until)
+                      ('image_(13001|16383|cut)', '^allocate device d_vis_embeds_1 '),
+                      ('verify_most', '^launch commit_staged ')):
+    same.only('cpp', '^finish stream$', "a slot that starts over, gets pages or frees some waits for copies to the "
+              "tables", phases, until)
