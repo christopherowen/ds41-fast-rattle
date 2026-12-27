@@ -110,7 +110,7 @@ impl Reply {
         };
         let tools = has_tools_on(&want.chat);
         let start = Start { id, seed, created, items, room: space, most: count, effort: params.effort, thinks, tools };
-        let options = Options { salt: None, ignore_eos: false };
+        let options = Options { salt: None, ignore_eos: false, min_p: 0 };
         let form = want.form.take();
         let wish = Wanted::Response(Wish::new(want, start));
         Task::Go(Asking { prompt, starts, most: count, params, options, wish, form, until })

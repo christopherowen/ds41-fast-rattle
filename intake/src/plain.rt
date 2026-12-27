@@ -1,10 +1,10 @@
 //! Texts without a conversation: `/v1/completions`, `/tokenize` and `/detokenize`.
 
 ghost { from Prim.Native.Nat use ◌<◌ };
-ghost { from Rattle.ask.types use Fault, Params };
+ghost { from Rattle.ask.types use Fault, Options, Params };
 ghost {
     from Rattle.intake.specs use
-        IsText, flag, has_image, ids_of, joined, number_in, once, prompt_of, roomy, scores, split, text_aimed, text_task,
+        IsOptions, IsText, flag, has_image, ids_of, joined, number_in, once, prompt_of, roomy, scores, split, text_aimed, text_task,
         usage_in
 };
 ghost { from RattleGenerated.Prelude use None, Result, Some };
@@ -296,13 +296,14 @@ fn flags_of(root: &Json) -> Result<Flags, Vec<u8>>
 #[total]
 fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8>>
     ensures {
-        (params : Result Params Fault) × IsText root.now params
-          × (result ≡ text_aimed vocabulary.now root.now most params)
+        (params : Result Params Fault) × (options : Result Options Fault) × IsText root.now params
+          × IsOptions root.now options × (result ≡ text_aimed vocabulary.now root.now most params options)
     }
 {
     let params = completion_params(root);
+    let options = options_of(root);
     let flags = flags_of(root)?;
-    let options = open(options_of(root))?;
+    let options = open(options)?;
     once(root, b"n", b"Only n=1 is supported")?;
     once(root, b"best_of", b"Only best_of=1 is supported")?;
     let stops = open(open_stops(root))?;
@@ -331,8 +332,8 @@ fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8
 #[total]
 pub fn text(vocabulary: &Vocabulary, root: &Json, most: u32) -> Task
     ensures {
-        (params : Result Params Fault) × IsText root.now params
-          × (result ≡ text_task vocabulary.now root.now most params)
+        (params : Result Params Fault) × (options : Result Options Fault) × IsText root.now params
+          × IsOptions root.now options × (result ≡ text_task vocabulary.now root.now most params options)
     }
 {
     match aimed(vocabulary, root, most) {

@@ -1,12 +1,12 @@
 //! Conversations: `/v1/chat/completions`, `/v1/messages` and `/v1/messages/count_tokens`.
 
 ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
-ghost { from Rattle.ask.types use Fault, Params };
+ghost { from Rattle.ask.types use Fault, Options, Params };
 ghost { from Rattle.intake.types use Go, Goal };
 ghost { from Rattle.schema.specs use IsForm };
 ghost {
     from Rattle.intake.specs use
-        IsOpen, IsOther, Thinks, chars_of, chat_draft, chat_wanted, count_draft, count_said, message_draft, picture_wrong, room, settled
+        IsOpen, IsOptions, IsOther, IsOtherOptions, Thinks, chars_of, chat_draft, chat_wanted, count_draft, count_said, message_draft, picture_wrong, room, settled
 };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Result, Some, ⊤ };
 ghost { from native.List use length };
@@ -148,14 +148,16 @@ fn write(root: &Json, sees: bool, effort: u32, form: &Option<Form>) -> Result<Wr
 #[total]
 pub fn chat(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
     ensures {
-        (params : Result Params Fault) × (form : _) × IsOpen root.now params × IsForm (chat_wanted root.now) form
-          × (result ≡ chat_draft root.now sees params form)
+        (params : Result Params Fault) × (options : Result Options Fault) × (form : _) × IsOpen root.now params
+          × IsOptions root.now options × IsForm (chat_wanted root.now) form
+          × (result ≡ chat_draft root.now sees params options form)
     }
 {
     let params = open_params(root);
+    let options = options_of(root);
     let wanted = wanted_form(root);
     let stops = open(open_stops(root))?;
-    let options = open(options_of(root))?;
+    let options = open(options)?;
     let params = open(params)?;
     let form = held_to(root, wanted, stops.len())?;
     let written = match write(root, sees, params.effort, &form) {
@@ -171,13 +173,15 @@ pub fn chat(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
 /// What a request to `/v1/messages` wants: `serve_parsed_anthropic_messages_live` up to the prompt's tokens.
 #[total]
 pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
-    ensures { (params : Result Params Fault) × IsOther root.now params × (result ≡ message_draft root.now sees params) }
+    ensures {
+        (params : Result Params Fault) × (options : Result Options Fault) × IsOther root.now params
+          × IsOtherOptions root.now options × (result ≡ message_draft root.now sees params options)
+    }
 {
     let params = other_params(root);
+    let options = other_options(root);
     let stops = other(other_stops(root))?;
-    if let Some(fault) = other_options(root) {
-        return other(Err(fault));
-    }
+    let options = other(options)?;
     let params = other(params)?;
     let written = match write(root, sees, params.effort, &None) {
         Ok(written) => written,
@@ -185,7 +189,6 @@ pub fn message(root: &Json, sees: bool) -> Result<Draft, Vec<u8>>
     };
     let Written { parts, pictures, shown } = written;
     let (streams, tools, stops) = (is_set(root, b"stream"), has_tools_on(root), chars_of(stops));
-    let options = Options { salt: None, ignore_eos: false };
     let goal = Goal::Answer(Kind::Message, Aim { params, options, streams, tools, stops, form: None });
     Ok(Draft { goal, parts, pictures, shown })
 }

@@ -85,7 +85,7 @@ reply_ask reply prompt starts thinks until most = elim (room most (length prompt
       starts = starts;
       most = count;
       params = reply.params;
-      options = record { salt = None; ignore_eos = false; };
+      options = record { salt = None; ignore_eos = false; min_p = 0; };
       wish = Wanted.Response (wish_of reply.want (record {
         id = reply.fresh.id;
         seed = reply.fresh.seed;

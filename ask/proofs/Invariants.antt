@@ -24,6 +24,9 @@ whole-size_of = record {
     × (value_after now.value now.digit-iterator ≡ value_after 0 now.text.now);
 }
 
+abbrev pub params-is_above {𝓁} : given.params-is_above-given {𝓁, _}
+params-is_above = record { loop-c = λ now. specs.is_above now.c-iterator ≡ specs.is_above now.text.now; }
+
 abbrev pub stops-some_texts {𝓁} : given.stops-some_texts-given {𝓁, _}
 stops-some_texts = record {
   loop-item = λ now. specs.texts_of now.items.now ≡ specs.behind_texts now.found (specs.texts_of now.item-iterator);

@@ -45,14 +45,11 @@ pub enum Float {
 #[derive(Clone, Copy)]
 #[total]
 pub enum Fault {
-    TemperatureNumber,
     TopPNumber,
     TopK,
     Temperature,
     TopP,
-    /// Both a temperature and a `top_p` below 1.
-    WithTopP,
-    WithTopK,
+    MinP,
     Seed,
     MaxCompletion,
     MaxTokens,
@@ -75,10 +72,11 @@ pub enum Fault {
 pub struct Params {
     /// The caller draws one if there is none.
     pub seed: Option<u64>,
-    /// The bits of an `f32`.
+    /// The bits of an `f32`. If it is 0, the likeliest token comes, and nothing below matters.
     pub temperature: u32,
-    /// The bits of an `f32`.
+    /// Only the likeliest tokens may come that have this much of all chances together. The bits of an `f32`.
     pub top_p: u32,
+    /// Only so many of the likeliest tokens may come, or all if it is 0.
     pub top_k: u32,
     pub max_tokens: u32,
     /// From 0 to 100. There is no thinking with 0.
@@ -92,6 +90,8 @@ pub struct Options {
     /// Requests share the start of their prompts only with those that have the same salt.
     pub salt: Option<Vec<u8>>,
     pub ignore_eos: bool,
+    /// Only tokens may come that are at least so likely, measured by the likeliest one. The bits of an `f32`.
+    pub min_p: u32,
 }
 
 /// A piece of a message.

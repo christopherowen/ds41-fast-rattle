@@ -13,13 +13,11 @@ fn param_of(fault: Fault) -> Vec<u8>
 {
     let mut out: Vec<u8> = Vec::new();
     match fault {
-        Fault::TemperatureNumber => out.extend_from_copies(b"temperature"),
         Fault::TopPNumber => out.extend_from_copies(b"top_p"),
         Fault::TopK => out.extend_from_copies(b"top_k"),
         Fault::Temperature => out.extend_from_copies(b"temperature"),
         Fault::TopP => out.extend_from_copies(b"top_p"),
-        Fault::WithTopP => out.extend_from_copies(b"top_p"),
-        Fault::WithTopK => out.extend_from_copies(b"top_k"),
+        Fault::MinP => out.extend_from_copies(b"min_p"),
         Fault::Seed => out.extend_from_copies(b"seed"),
         Fault::MaxCompletion => out.extend_from_copies(b"max_completion_tokens"),
         Fault::MaxTokens => out.extend_from_copies(b"max_tokens"),
@@ -43,8 +41,6 @@ fn code_of(fault: Fault) -> Vec<u8>
 {
     let mut out: Vec<u8> = Vec::new();
     match fault {
-        Fault::WithTopP => out.extend_from_copies(b"unsupported_sampling_parameter"),
-        Fault::WithTopK => out.extend_from_copies(b"unsupported_sampling_parameter"),
         Fault::Stop => out.extend_from_copies(b"invalid_request_error"),
         Fault::StopText => out.extend_from_copies(b"invalid_request_error"),
         Fault::StopMany => out.extend_from_copies(b"invalid_request_error"),
@@ -59,13 +55,11 @@ fn open_message(fault: Fault) -> Vec<u8>
 {
     let mut out: Vec<u8> = Vec::new();
     match fault {
-        Fault::TemperatureNumber => out.extend_from_copies(b"Expected a finite number"),
         Fault::TopPNumber => out.extend_from_copies(b"Expected a finite number"),
         Fault::TopK => out.extend_from_copies(b"Expected an integer in [-1, 2147483647]"),
         Fault::Temperature => out.extend_from_copies(b"Expected a nonnegative finite float"),
         Fault::TopP => out.extend_from_copies(b"Expected top_p in (0, 1]"),
-        Fault::WithTopP => out.extend_from_copies(b"TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"),
-        Fault::WithTopK => out.extend_from_copies(b"TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"),
+        Fault::MinP => out.extend_from_copies(b"Expected min_p in [0, 1]"),
         Fault::Seed => out.extend_from_copies(b"Expected a signed or unsigned 64-bit integer"),
         Fault::MaxCompletion => out.extend_from_copies(b"Expected an integer >= 1"),
         Fault::MaxTokens => out.extend_from_copies(b"Expected an integer >= 1"),
@@ -88,13 +82,11 @@ fn other_message(fault: Fault) -> Vec<u8>
 {
     let mut out: Vec<u8> = Vec::new();
     match fault {
-        Fault::TemperatureNumber => out.extend_from_copies(b"temperature: expected a finite number"),
         Fault::TopPNumber => out.extend_from_copies(b"top_p: expected a finite number"),
         Fault::TopK => out.extend_from_copies(b"top_k: expected an integer in [-1, 2147483647]"),
         Fault::Temperature => out.extend_from_copies(b"temperature: expected a nonnegative finite float"),
         Fault::TopP => out.extend_from_copies(b"top_p: expected a float in (0, 1]"),
-        Fault::WithTopP => out.extend_from_copies(b"TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"),
-        Fault::WithTopK => out.extend_from_copies(b"TP4 sampling with temperature > 0 requires top_p=1 and top_k=0 or -1"),
+        Fault::MinP => out.extend_from_copies(b"min_p: expected a float in [0, 1]"),
         Fault::Seed => out.extend_from_copies(b"seed: expected a signed or unsigned 64-bit integer"),
         Fault::MaxTokens => out.extend_from_copies(b"max_tokens: expected an integer >= 1"),
         Fault::SaltGiven => out.extend_from_copies(b"cache_salt is not supported on /v1/messages"),

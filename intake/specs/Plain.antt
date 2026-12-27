@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.answers.specs use quoted
-from Rattle.ask.specs use field_at, field_of, open_stops, options_of, unless_null, whole_of
+from Rattle.ask.specs use field_at, field_of, open_stops, unless_null, whole_of
 from Rattle.ask.types use Fault, Options, Params, Whole
 from Rattle.calls.types use Letter
 from Rattle.core.specs.Numbers.Decimal use of_natural
@@ -212,10 +212,10 @@ text_asked vocabulary most flags options stops prompt params =
       (record { thinks = false; until = None; usage = flags.usage; echo = echo; decoder = decoder; })
       most
 
-abbrev pub text_aimed : Vocabulary → Json → (most : ℕ) → Result Params Fault → Or Task
-text_aimed vocabulary root most params =
+abbrev pub text_aimed : Vocabulary → Json → (most : ℕ) → Result Params Fault → Result Options Fault → Or Task
+text_aimed vocabulary root most params options =
     and_then (flags_of root) (λ flags.
-    and_then (by_open (options_of root)) (λ options.
+    and_then (by_open options) (λ options.
     and_then (once root (ascii "n") (ascii "Only n=1 is supported")) (λ _.
     and_then (once root (ascii "best_of") (ascii "Only best_of=1 is supported")) (λ _.
     and_then (by_open (open_stops root)) (λ stops.
@@ -228,8 +228,8 @@ abbrev pub or_say : Or Task → Task
 or_say (Ok task) = task
 or_say (Err said) = Say said
 
-abbrev pub text_task : Vocabulary → Json → (most : ℕ) → Result Params Fault → Task
-text_task vocabulary root most params = or_say (text_aimed vocabulary root most params)
+abbrev pub text_task : Vocabulary → Json → (most : ℕ) → Result Params Fault → Result Options Fault → Task
+text_task vocabulary root most params options = or_say (text_aimed vocabulary root most params options)
 
 -- ---- `/tokenize` and `/detokenize`
 

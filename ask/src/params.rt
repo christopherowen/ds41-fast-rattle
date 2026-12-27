@@ -3,9 +3,10 @@
 ghost {
     from Rattle.ask.specs use
         IsFloat, allowed, allowed_in, allows, bits_of, effort_by, effort_from, effort_number, effort_of, effort_said,
-        effort_word, eos_of, field_at, field_of, given, in_field, in_field_at, is_on, is_there, open_params, open_rest,
-        options_of, other_effort, other_options, other_params, other_rest, read_or, salt_of, sampling_fault, seed_from,
-        seed_of, thinking_allowed, tokens_from, text_in, tokens_of, top_k_from, top_k_of, unless_null, usual_heat
+        effort_word, eos_of, fewer, field_at, field_of, given, heat_from, heat_of, in_field, in_field_at, is_above,
+        is_above_in, is_on, is_there, min_p_from, min_p_of, open_params, open_rest, options_of, other_effort,
+        other_options, other_params, other_rest, read_or, salt_of, seed_from, seed_of, thinking_allowed, tokens_from,
+        text_in, tokens_of, top_k_from, top_k_of, top_p_of, unless_null
 };
 ghost { from Rattle.ask.types use Float };
 
@@ -22,6 +23,12 @@ const USUAL_TOKENS: u32 = 8192;
 const LONGEST_SALT: usize = 4096;
 /// The bits of an `f64` that is 1.
 const ONE: u64 = 4_607_182_418_800_017_408;
+/// The bits of an `f32` that is 1.
+const SINGLE_ONE: u32 = 1_065_353_216;
+/// The first bits of an `f32` that is no finite number.
+const NOT_FINITE: u32 = 2_139_095_040;
+/// All tokens that there are.
+const VOCABULARY: u64 = 129_280;
 
 /// A field, or nothing.
 #[total]
@@ -105,7 +112,10 @@ fn top_k_of(value: Option<&Json>) -> Option<u32>
     if whole.negative {
         return if whole.size <= 1 { Some(0) } else { None };
     }
-    if whole.size <= 2_147_483_647 { Some(whole.size as u32) } else { None }
+    if whole.size > 2_147_483_647 {
+        return None;
+    }
+    if whole.size < VOCABULARY { Some(whole.size as u32) } else { Some(0) }
 }
 
 /// Nothing inside of something is a request without a seed. The original is `parse_seed`.
@@ -192,36 +202,80 @@ fn read_or(usual: Both, value: Float) -> Option<Both>
 }
 
 #[total]
-fn sampling_fault(t: Both, p: Both, k: u32) -> Option<Fault>
-    ensures { result ≡ sampling_fault t p k }
-{
-    if t.negative && t.double > 0 {
-        return Some(Fault::Temperature);
-    }
-    if t.single >= 2_139_095_040 {
-        return Some(Fault::Temperature);
-    }
-    if t.double > 0 && t.single == 0 {
-        return Some(Fault::Temperature);
-    }
-    if p.negative || p.single == 0 || p.double > ONE {
-        return Some(Fault::TopP);
-    }
-    if t.double == 0 {
-        return None;
-    }
-    if p.double < ONE {
-        return Some(Fault::WithTopP);
-    }
-    if k > 0 { Some(Fault::WithTopK) } else { None }
-}
-
-#[total]
 fn bits_of(both: Both) -> u32
     requires { both.single < 2139095040 }
     ensures { result ≡ bits_of both }
 {
     if both.negative { 2_147_483_648 + both.single } else { both.single }
+}
+
+/// Whether the number of a field isn't 0, by its digits. As a float it may be 0.
+#[total]
+fn is_above_in(value: Option<&Json>) -> bool
+    ensures { result ≡ is_above_in (elim value [ Some value ↦ Some value.now | None ↦ None ]) }
+{
+    match value {
+        Some(Json::Num(text)) => is_above(text.as_slice()),
+        _ => false,
+    }
+}
+
+#[total]
+fn is_above(text: &[u8]) -> bool
+    ensures { result ≡ is_above text.now }
+{
+    for &c in text {
+        if c == b'e' || c == b'E' {
+            return false;
+        }
+        if b'1' <= c && c <= b'9' {
+            return true;
+        }
+    }
+    false
+}
+
+/// The original is `parse_temperature`.
+#[total]
+fn heat_of(above: bool, value: Float) -> Option<u32>
+    ensures { result ≡ heat_of above value }
+{
+    let t = match value {
+        Float::Absent => return Some(SINGLE_ONE),
+        Float::NoFloat => return None,
+        Float::Read(t) => t,
+    };
+    if t.negative && above || t.single >= NOT_FINITE {
+        return None;
+    }
+    if t.single == 0 && above { Some(1) } else { Some(bits_of(t)) }
+}
+
+/// The original is `top_p_f32`, and the check before it.
+#[total]
+fn top_p_of(p: Both) -> Option<u32>
+    ensures { result ≡ top_p_of p }
+{
+    if p.negative || p.single == 0 || p.double > ONE {
+        return None;
+    }
+    if p.double < ONE && p.single >= SINGLE_ONE { Some(SINGLE_ONE - 1) } else { Some(p.single) }
+}
+
+/// The original is `parse_min_p`.
+#[total]
+fn min_p_of(value: Float) -> Option<u32>
+    ensures { result ≡ min_p_of value }
+{
+    let m = match value {
+        Float::Absent => return Some(0),
+        Float::NoFloat => return None,
+        Float::Read(m) => m,
+    };
+    if m.negative && m.double > 0 || m.double > ONE || m.double > 0 && m.single == 0 {
+        return None;
+    }
+    Some(m.single)
 }
 
 /// The parameters of `/v1/chat/completions`, or the first thing that is wrong with them. The original is
@@ -236,11 +290,12 @@ pub fn open_params(root: &Json) -> Result<Params, Fault>
           × (result ≡ open_params temperature top_p root.now)
     }
 {
-    let temperature = float_of(field(root, b"temperature"));
+    let heat = field(root, b"temperature");
+    let temperature = float_of(heat);
     let top_p = float_of(field(root, b"top_p"));
-    let float_one = Both { negative: false, double: ONE, single: 1_065_353_216 };
-    let Some(t) = read_or(float_one, temperature) else {
-        return Err(Fault::TemperatureNumber);
+    let float_one = Both { negative: false, double: ONE, single: SINGLE_ONE };
+    let Some(t) = heat_of(is_above_in(heat), temperature) else {
+        return Err(Fault::Temperature);
     };
     let Some(p) = read_or(float_one, top_p) else {
         return Err(Fault::TopPNumber);
@@ -248,9 +303,9 @@ pub fn open_params(root: &Json) -> Result<Params, Fault>
     let Some(k) = top_k_of(given(root, b"top_k")) else {
         return Err(Fault::TopK);
     };
-    if let Some(fault) = sampling_fault(t, p, k) {
-        return Err(fault);
-    }
+    let Some(p) = top_p_of(p) else {
+        return Err(Fault::TopP);
+    };
     let Some(seed) = seed_of(given(root, b"seed")) else {
         return Err(Fault::Seed);
     };
@@ -264,7 +319,7 @@ pub fn open_params(root: &Json) -> Result<Params, Fault>
         return Err(Fault::Effort);
     };
     let effort = if thinking_allowed(root) { effort } else { 0 };
-    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort })
+    Ok(Params { seed, temperature: t, top_p: p, top_k: k, max_tokens, effort })
 }
 
 /// The same for `/v1/completions`, where nothing thinks. The original is `parse_completion_req_params`.
@@ -399,10 +454,11 @@ pub fn other_params(root: &Json) -> Result<Params, Fault>
             × (result ≡ other_params temperature top_p budget root.now)
     }
 {
-    let temperature = float_of(field(root, b"temperature"));
+    let heat = field(root, b"temperature");
+    let temperature = float_of(heat);
     let top_p = float_of(field(root, b"top_p"));
     let budget = float_of(in_field(b"budget_tokens", field(root, b"thinking")));
-    let float_one = Both { negative: false, double: ONE, single: 1_065_353_216 };
+    let float_one = Both { negative: false, double: ONE, single: SINGLE_ONE };
     let Some(max_tokens) = tokens_of(USUAL_TOKENS, given(root, b"max_tokens")) else {
         return Err(Fault::MaxTokens);
     };
@@ -412,22 +468,17 @@ pub fn other_params(root: &Json) -> Result<Params, Fault>
     let Some(k) = top_k_of(given(root, b"top_k")) else {
         return Err(Fault::TopK);
     };
-    let usual = if p.negative || p.double < ONE || k > 0 {
-        Both { negative: false, double: 0, single: 0 }
-    } else {
-        float_one
+    let Some(t) = heat_of(is_above_in(heat), temperature) else {
+        return Err(Fault::Temperature);
     };
-    let Some(t) = read_or(usual, temperature) else {
-        return Err(Fault::TemperatureNumber);
+    let Some(p) = top_p_of(p) else {
+        return Err(Fault::TopP);
     };
-    if let Some(fault) = sampling_fault(t, p, k) {
-        return Err(fault);
-    }
     let Some(seed) = seed_of(given(root, b"seed")) else {
         return Err(Fault::Seed);
     };
     let effort = other_effort(budget, root);
-    Ok(Params { seed, temperature: bits_of(t), top_p: p.single, top_k: k, max_tokens, effort })
+    Ok(Params { seed, temperature: t, top_p: p, top_k: k, max_tokens, effort })
 }
 
 #[total]
@@ -465,21 +516,31 @@ fn salt_of(value: Option<&Json>) -> Result<Option<Vec<u8>>, Fault>
 /// The original is `parse_submit_opts`. `salts` gives a salt its number.
 #[total]
 pub fn options_of(root: &Json) -> Result<Options, Fault>
-    ensures { result ≡ options_of root.now }
+    ensures { (min_p : Float) × IsFloat (field_of "min_p" root.now) min_p × (result ≡ options_of min_p root.now) }
 {
+    let min_p = float_of(field(root, b"min_p"));
     let ignore_eos = eos_of(given(root, b"ignore_eos"))?;
     let salt = salt_of(given(root, b"cache_salt"))?;
-    Ok(Options { salt, ignore_eos })
+    let Some(min_p) = min_p_of(min_p) else {
+        return Err(Fault::MinP);
+    };
+    Ok(Options { salt, ignore_eos, min_p })
 }
 
-/// What of them the other interface was given, which has none. The original is
-/// `reject_unsupported_anthropic_submit_opts`.
+/// The same for the other interface, which only has the last of them. The original is `parse_anthropic_submit_opts`.
 #[total]
-pub fn other_options(root: &Json) -> Option<Fault>
-    ensures { result ≡ other_options root.now }
+pub fn other_options(root: &Json) -> Result<Options, Fault>
+    ensures { (min_p : Float) × IsFloat (field_of "min_p" root.now) min_p × (result ≡ other_options min_p root.now) }
 {
+    let min_p = float_of(field(root, b"min_p"));
     if given(root, b"cache_salt").is_some() {
-        return Some(Fault::SaltGiven);
+        return Err(Fault::SaltGiven);
     }
-    if given(root, b"ignore_eos").is_some() { Some(Fault::EosGiven) } else { None }
+    if given(root, b"ignore_eos").is_some() {
+        return Err(Fault::EosGiven);
+    }
+    let Some(min_p) = min_p_of(min_p) else {
+        return Err(Fault::MinP);
+    };
+    Ok(Options { salt: None, ignore_eos: false, min_p })
 }

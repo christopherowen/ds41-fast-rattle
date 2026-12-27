@@ -4,9 +4,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 from Prim.Native.String use String
 from Rattle.ask.specs.Numbers use one, whole_of
 from Rattle.ask.types use
-    Absent, Effort, EosGiven, Fault, Float, IgnoreEos, MaxCompletion, MaxTokens, NoFloat, Options, Params, Read, Salt,
-    SaltEmpty, SaltGiven, SaltLong, Seed, Temperature, TemperatureNumber, TopK, TopP, TopPNumber, Whole, WithTopK,
-    WithTopP
+    Absent, Effort, EosGiven, Fault, Float, IgnoreEos, MaxCompletion, MaxTokens, MinP, NoFloat, Options, Params, Read,
+    Salt, SaltEmpty, SaltGiven, SaltLong, Seed, Temperature, TopK, TopP, TopPNumber, Whole
+from Rattle.decimal.specs use is_e
 from Rattle.decimal.types use Both
 from Rattle.http.specs use is_same
 from Rattle.json.specs use ascii, named
@@ -55,11 +55,15 @@ thinking_allowed root = allows root && allowed_in (field_of "chat_template_kwarg
 
 -- ---- Whole numbers
 
+-- There are so many tokens. That many or more leave out none, so it is as if nothing was said.
+abbrev pub fewer : (size : ℕ) → ℕ
+fewer size = cond (ltb size 129280) size 0
+
 abbrev pub top_k_from : Option Whole → Option ℕ
 top_k_from None = None
 top_k_from (Some whole) =
     cond whole.negative (cond (leb whole.size 1) (Some 0) None)
-      (cond (leb whole.size 2147483647) (Some whole.size) None)
+      (cond (leb whole.size 2147483647) (Some (fewer whole.size)) None)
 
 -- From -1 to 2 ^ 31 - 1. With -1 all tokens may be drawn, as with 0.
 abbrev pub top_k_of : Option Json → Option ℕ
@@ -125,24 +129,52 @@ read_or _ (Read both) = Some both
 abbrev pub float_one : Both
 float_one = record { negative = false; double = one; single = 1065353216; }
 
-abbrev pub float_zero : Both
-float_zero = record { negative = false; double = 0; single = 0; }
-
--- The temperature isn't below 0, and as an `f32` it is neither infinity nor 0 without being 0. `top_p` is above 0 as an
--- `f32`, and at most 1. With a temperature above 0, all tokens have to be there to draw from.
-abbrev pub sampling_fault : (temperature top_p : Both) (top_k : ℕ) → Option Fault
-sampling_fault t p k =
-    cond ((t.negative && ltb 0 t.double) || (leb 2139095040 t.single || (ltb 0 t.double && eqb t.single 0)))
-      (Some Temperature)
-      (cond (p.negative || (eqb p.single 0 || ltb one p.double)) (Some TopP)
-        (cond (eqb t.double 0) None (cond (ltb p.double one) (Some WithTopP) (cond (ltb 0 k) (Some WithTopK) None))))
-
 abbrev pub bits_of : Both → ℕ
 bits_of both = cond both.negative (2147483648 + both.single) both.single
 
+-- Whether a number's text has a digit above 0 in front of its exponent. Only then is the number itself not 0, however
+-- small it is (`above-zero` in `ask/proofs/Heats.antt`).
+abbrev pub is_above : List ℕ → Bool
+is_above [] = false
+is_above (c ∷ rest) = cond (is_e c) false ((leb 49 c && leb c 57) || is_above rest)
+
+abbrev pub is_above_in : Option Json → Bool
+is_above_in (Some (Num text)) = is_above text
+is_above_in _ = false
+
+-- The temperature isn't below 0, and it is finite as an `f32`. One above 0 that would be 0 as an `f32` is the least one
+-- above 0, whose bits are 1. So what is drawn stays drawn, and only the engine says how low a temperature can be.
+abbrev pub heat_from : (above : Bool) → Both → Option ℕ
+heat_from above t =
+    cond (t.negative && above || leb 2139095040 t.single) None
+      (Some (cond (eqb t.single 0 && above) 1 (bits_of t)))
+
+abbrev pub heat_of : (above : Bool) → Float → Option ℕ
+heat_of _ Absent = Some 1065353216
+heat_of _ NoFloat = None
+heat_of above (Read t) = heat_from above t
+
+-- `top_p` is above 0 as an `f32`, and at most 1. One below 1 stays below 1 as an `f32`: 1065353215 are the bits of the
+-- number before 1. So it still leaves tokens out.
+abbrev pub top_p_of : Both → Option ℕ
+top_p_of p =
+    cond (p.negative || (eqb p.single 0 || ltb one p.double)) None
+      (Some (cond (ltb p.double one && ltb 1065353215 p.single) 1065353215 p.single))
+
+-- `min_p` is from 0 to 1, and as an `f32` it isn't 0 unless it is 0.
+abbrev pub min_p_from : Both → Option ℕ
+min_p_from m =
+    cond ((m.negative && ltb 0 m.double) || (ltb one m.double || (ltb 0 m.double && eqb m.single 0))) None
+      (Some m.single)
+
+abbrev pub min_p_of : Float → Option ℕ
+min_p_of Absent = Some 0
+min_p_of NoFloat = None
+min_p_of (Read m) = min_p_from m
+
 -- ---- The open interface
 
-abbrev pub open_rest : (t p : Both) (k : ℕ) → Json → Result Params Fault
+abbrev pub open_rest : (t p k : ℕ) → Json → Result Params Fault
 open_rest t p k root = elim (seed_of (given "seed" root)) [
   | None ↦ Err Seed
   | Some seed ↦ elim (tokens_of 8192 (given "max_completion_tokens" root)) [
@@ -152,7 +184,7 @@ open_rest t p k root = elim (seed_of (given "seed" root)) [
       | Some most ↦ elim (effort_of (given "reasoning_effort" root)) [
         | None ↦ Err Effort
         | Some effort ↦ Ok (record {
-            seed = seed; temperature = bits_of t; top_p = p.single; top_k = k; max_tokens = most;
+            seed = seed; temperature = t; top_p = p; top_k = k; max_tokens = most;
               effort = cond (thinking_allowed root) effort 0;
           })
       ]
@@ -161,13 +193,13 @@ open_rest t p k root = elim (seed_of (given "seed" root)) [
 ]
 
 abbrev pub open_params : (temperature top_p : Float) → Json → Result Params Fault
-open_params temperature top_p root = elim (read_or float_one temperature) [
-  | None ↦ Err TemperatureNumber
+open_params temperature top_p root = elim (heat_of (is_above_in (field_of "temperature" root)) temperature) [
+  | None ↦ Err Temperature
   | Some t ↦ elim (read_or float_one top_p) [
     | None ↦ Err TopPNumber
     | Some p ↦ elim (top_k_of (given "top_k" root)) [
       | None ↦ Err TopK
-      | Some k ↦ elim (sampling_fault t p k) [ Some fault ↦ Err fault | None ↦ open_rest t p k root ]
+      | Some k ↦ elim (top_p_of p) [ None ↦ Err TopP | Some p ↦ open_rest t p k root ]
     ]
   ]
 ]
@@ -213,18 +245,14 @@ other_effort budget root =
     cond (thinking_allowed root && is_on (in_field "type" (field_of "thinking" root)))
       (effort_said (effort_by budget) (in_field "effort" (field_of "output_config" root))) 0
 
-abbrev pub other_rest : (t p : Both) (k most : ℕ) (budget : Float) → Json → Result Params Fault
+abbrev pub other_rest : (t p k most : ℕ) (budget : Float) → Json → Result Params Fault
 other_rest t p k most budget root = elim (seed_of (given "seed" root)) [
   | None ↦ Err Seed
   | Some seed ↦ Ok (record {
-      seed = seed; temperature = bits_of t; top_p = p.single; top_k = k; max_tokens = most;
+      seed = seed; temperature = t; top_p = p; top_k = k; max_tokens = most;
         effort = other_effort budget root;
     })
 ]
-
--- Without a temperature it is 0 if there are fewer tokens to draw from, and 1 otherwise.
-abbrev pub usual_heat : (p : Both) (k : ℕ) → Both
-usual_heat p k = cond (p.negative || (ltb p.double one || ltb 0 k)) float_zero float_one
 
 abbrev pub other_params : (temperature top_p budget : Float) → Json → Result Params Fault
 other_params temperature top_p budget root = elim (tokens_of 8192 (given "max_tokens" root)) [
@@ -233,9 +261,9 @@ other_params temperature top_p budget root = elim (tokens_of 8192 (given "max_to
     | None ↦ Err TopPNumber
     | Some p ↦ elim (top_k_of (given "top_k" root)) [
       | None ↦ Err TopK
-      | Some k ↦ elim (read_or (usual_heat p k) temperature) [
-        | None ↦ Err TemperatureNumber
-        | Some t ↦ elim (sampling_fault t p k) [ Some fault ↦ Err fault | None ↦ other_rest t p k most budget root ]
+      | Some k ↦ elim (heat_of (is_above_in (field_of "temperature" root)) temperature) [
+        | None ↦ Err Temperature
+        | Some t ↦ elim (top_p_of p) [ None ↦ Err TopP | Some p ↦ other_rest t p k most budget root ]
       ]
     ]
   ]
@@ -254,19 +282,25 @@ salt_of (Some (Str text)) =
     cond (eqb (length text) 0) (Err SaltEmpty) (cond (ltb 4096 (length text)) (Err SaltLong) (Ok (Some text)))
 salt_of (Some _) = Err Salt
 
-abbrev pub options_of : Json → Result Options Fault
-options_of root = elim (eos_of (given "ignore_eos" root)) [
+-- `min_p` is the number that its field says.
+abbrev pub options_of : (min_p : Float) → Json → Result Options Fault
+options_of min_p root = elim (eos_of (given "ignore_eos" root)) [
   | Err fault ↦ Err fault
-  | Ok eos ↦ elim (salt_of (given "cache_salt" root))
-    [ Err fault ↦ Err fault | Ok salt ↦ Ok (record { salt = salt; ignore_eos = eos; }) ]
+  | Ok eos ↦ elim (salt_of (given "cache_salt" root)) [
+    | Err fault ↦ Err fault
+    | Ok salt ↦ elim (min_p_of min_p)
+      [ None ↦ Err MinP | Some least ↦ Ok (record { salt = salt; ignore_eos = eos; min_p = least; }) ]
+  ]
 ]
 
 abbrev pub is_there : Option Json → Bool
 is_there None = false
 is_there (Some _) = true
 
--- The other interface has none of them.
-abbrev pub other_options : Json → Option Fault
-other_options root =
-    cond (is_there (given "cache_salt" root)) (Some SaltGiven)
-      (cond (is_there (given "ignore_eos" root)) (Some EosGiven) None)
+-- The other interface only has the last one.
+abbrev pub other_options : (min_p : Float) → Json → Result Options Fault
+other_options min_p root =
+    cond (is_there (given "cache_salt" root)) (Err SaltGiven)
+      (cond (is_there (given "ignore_eos" root)) (Err EosGiven)
+        (elim (min_p_of min_p)
+          [ None ↦ Err MinP | Some least ↦ Ok (record { salt = None; ignore_eos = false; min_p = least; }) ]))

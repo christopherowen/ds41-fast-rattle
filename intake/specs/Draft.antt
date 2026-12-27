@@ -30,7 +30,8 @@ from std.Bool use Bool, false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
--- ---- What the parameters say. `temperature`, `top_p` and `budget` are the numbers that the fields are nearest to.
+-- ---- What the parameters say. `temperature`, `top_p`, `min_p` and `budget` are the numbers that the fields are nearest
+-- to.
 
 abbrev pub IsOpen : Json → Result Params Fault → Type 0
 IsOpen root params =
@@ -53,6 +54,14 @@ IsOther root params =
     (temperature top_p budget : Float) × IsFloat (field_of "temperature" root) temperature
       × IsFloat (field_of "top_p" root) top_p × IsFloat (in_field "budget_tokens" (field_of "thinking" root)) budget
       × (params ≡ other_params temperature top_p budget root)
+
+abbrev pub IsOptions : Json → Result Options Fault → Type 0
+IsOptions root options =
+    (min_p : Float) × IsFloat (field_of "min_p" root) min_p × (options ≡ options_of min_p root)
+
+abbrev pub IsOtherOptions : Json → Result Options Fault → Type 0
+IsOtherOptions root options =
+    (min_p : Float) × IsFloat (field_of "min_p" root) min_p × (options ≡ other_options min_p root)
 
 abbrev pub Thinks : Json → (effort : ℕ) → Type 0
 Thinks root effort =
@@ -134,26 +143,23 @@ aim_of root params options stops form = record {
 
 -- The first thing that is wrong is told: the texts that end an answer, the options, the parameters, the form of the answer
 -- or the messages.
-abbrev pub chat_draft : Json → (sees : Bool) → Result Params Fault → (form : Option (Option Form)) → Or Draft
-chat_draft root sees params form =
+abbrev pub chat_draft : Json → (sees : Bool) → Result Params Fault → Result Options Fault → (form : Option (Option Form))
+  → Or Draft
+chat_draft root sees params options form =
     and_then (by_open (open_stops root)) (λ stops.
-    and_then (by_open (options_of root)) (λ options.
+    and_then (by_open options) (λ options.
     and_then (by_open params) (λ params.
     and_then (held_to root form (length stops)) (λ form.
     drafted open_wrong (Goal.Answer Kind.Chat (aim_of root params options stops form))
       (write root sees params.effort (said_of form))))))
 
-abbrev pub or_fault : Option Fault → Or Bool
-or_fault None = Ok false
-or_fault (Some fault) = by_other (Err fault)
-
-abbrev pub message_draft : Json → (sees : Bool) → Result Params Fault → Or Draft
-message_draft root sees params =
+abbrev pub message_draft : Json → (sees : Bool) → Result Params Fault → Result Options Fault → Or Draft
+message_draft root sees params options =
     and_then (by_other (other_stops root)) (λ stops.
-    and_then (or_fault (other_options root)) (λ _.
+    and_then (by_other options) (λ options.
     and_then (by_other params) (λ params.
     drafted other_wrong
-      (Goal.Answer Kind.Message (aim_of root params (record { salt = None; ignore_eos = false; }) stops None))
+      (Goal.Answer Kind.Message (aim_of root params options stops None))
       (write root sees params.effort None))))
 
 abbrev pub count_draft : Json → (sees : Bool) (effort : ℕ) → Or Draft

@@ -1,0 +1,83 @@
+-- A temperature that is above 0 by its digits is a number above 0, and any other one is 0. Start at `above-zero`.
+from RattleGenerated.Prelude use ThisTarget
+mod Heats where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ask.specs use is_above
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.decimal.specs use
+    Parts, behind, begins, den, drop_one, downs, front, if_over, if_some, is_digit, is_e, is_minus, is_point, is_sign,
+    num, number, ups, with_exponent, with_fraction
+from RattleGenerated.Prelude use leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev some_above : List ℕ → Bool
+some_above [] = false
+some_above (c ∷ rest) = (leb 49 c && leb c 57) || some_above rest
+
+above-digits : (text : List ℕ) → is_above text ≡ some_above (front text) || is_above (behind text)
+above-digits [] = refl
+above-digits (c ∷ rest) = grind (above-digits rest)
+
+above-both : (one other : List ℕ) → some_above (one ++ other) ≡ some_above one || some_above other
+above-both [] _ = refl
+above-both (c ∷ rest) other = grind (above-both rest other)
+
+front-value : (text : List ℕ) (value : ℕ)
+  → ltb 0 (value_after value (front text)) ≡ ltb 0 value || some_above (front text)
+front-value [] value = grind
+front-value (c ∷ rest) value = grind (front-value rest (value * 10 + (c - 48)))
+
+both-value : (one other : List ℕ) (value : ℕ)
+  → value_after value (one ++ other) ≡ value_after (value_after value one) other
+both-value [] _ _ = refl
+both-value (c ∷ rest) other value = both-value rest other (value * 10 + (c - 48))
+
+ten-some : (count : ℕ) → 0 < 10 ^ count
+ten-some zero = omega
+ten-some (suc count) = omega (ten-some count)
+
+times-some : (size other : ℕ) → 0 < other → ltb 0 (size * other) ≡ ltb 0 size
+times-some zero other _ = grind
+times-some (suc size) (suc other) _ = grind
+times-some (suc _) zero never = absurd (omega never)
+
+num-some : (n : Parts) → ltb 0 (num n) ≡ ltb 0 (value_after 0 n.digits)
+num-some n = times-some (value_after 0 n.digits) (10 ^ (ups n - downs n)) (ten-some (ups n - downs n))
+
+exponent-ends : (negative : Bool) (digits : List ℕ) (places : ℕ) (rest : List ℕ) (n : Parts)
+  → with_exponent negative digits places rest ≡ some n → (n.digits ≡ digits) × (is_above rest ≡ false)
+exponent-ends _ _ _ [] _ is = grind (is)
+exponent-ends _ _ _ (c ∷ rest) _ is = grind (is)
+
+gives-some : (list : List ℕ) (then : Option Parts) (n : Parts) → if_some list then ≡ some n → then ≡ some n
+gives-some [] _ _ is = grind (is)
+gives-some (_ ∷ _) _ _ is = is
+
+-- The digits behind the point count too, and nothing behind them.
+fraction-ends : (negative : Bool) (whole rest : List ℕ) (n : Parts) → with_fraction negative whole rest ≡ some n
+  → ltb 0 (value_after 0 n.digits) ≡ ltb 0 (value_after 0 whole) || is_above rest
+fraction-ends negative whole [] n is = grind (exponent-ends negative whole 0 [] n is)
+fraction-ends negative whole (c ∷ rest) n is =
+    let plain = exponent-ends negative whole 0 (c ∷ rest) n in
+    let there = gives-some (front rest)
+      (with_exponent negative (whole ++ front rest) (length (front rest)) (behind rest)) n in
+    let more = exponent-ends negative (whole ++ front rest) (length (front rest)) (behind rest) n in
+    grind (is, plain, there, more, above-digits rest, front-value rest (value_after 0 whole),
+      both-value whole (front rest) 0)
+
+no-sign : (text : List ℕ) → is_above text ≡ is_above (drop_one is_minus text)
+no-sign [] = refl
+no-sign (c ∷ rest) = grind
+
+-- However small a number is, it isn't 0 just if it has a digit above 0 before its exponent.
+pub above-zero : (text : List ℕ) (n : Parts) → number text ≡ some n → is_above text ≡ ltb 0 (num n)
+above-zero text n is =
+    let bare = drop_one is_minus text in
+    let there = gives-some (front bare) (with_fraction (begins is_minus text) (front bare) (behind bare)) n is in
+    let digits = fraction-ends (begins is_minus text) (front bare) (behind bare) n there in
+    grind (no-sign text, above-digits bare, digits, front-value bare 0, num-some n)
