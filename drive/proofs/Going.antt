@@ -89,5 +89,7 @@ books-impl-Books-pass-run_held-requires-clause-goes it =
           there = subst (λ (memory : Memory).
               (page table : ℕ) → 0 < count page (get_or memory.slots.pool.tables table []) → Is_there page memory.slots.pool.backing)
             it.memory.ensures.value it.backing.ensures.there;
+          ready = subst (λ (memory : Memory). (page : ℕ) → 0 < count page memory.slots.pool.free → Is_there page memory.slots.pool.backing)
+            it.memory.ensures.value it.backing.ensures.ready;
         }) it.requires.covered (it.requires.alone nobody_else)
         (eqb span.kind 2) (eqb span.from 0) rows which it.requires.fits.each (it.requires.goes nobody_else))

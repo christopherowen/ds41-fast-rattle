@@ -1,0 +1,230 @@
+-- A branch has all pages that its rows need, and the mover has memory for each: the first are its slot's own ones, and the others
+-- are free. Start at `fork-goes`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForkPages ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use HasPages, active_of, tokens_in
+from Rattle.admit.types use memory-Active as Active
+from Rattle.drive.crate.proofs.Covered use there-too
+from Rattle.drive.crate.proofs.Pages use Pages_so, active-has
+from Rattle.drive.specs.Branches use said_of
+from Rattle.drive.specs.Goes use Goes_there, Split_there
+from Rattle.drive.specs.Memory use Covers
+from Rattle.lead.specs use rows_of_fork
+from Rattle.orders.types use Branch
+from Rattle.pool.specs.Cells use counted
+from Rattle.pool.specs.Lent use Loan, first_of, spare
+from Rattle.pool.specs.Slots use entries_of, fork_takes, fork_takes_of, pages, sum, table_of
+from Rattle.serve.specs use Planned, backing_of, job_of
+from Rattle.serve.specs.Forks use IsFork, loan_of
+from Rattle.serve.specs.Right use all_rows
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.shown.types use Place
+from Rattle.stage.specs use
+    all_mapped, cover, has_memory, known_of, larger, lesser, longest, pages_for, part_goes, reach_of, rows_of as count_of,
+    tables_there
+from Rattle.stage.types use Known, Stage
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+each-mapped : (stage : Stage) (table : List ℕ) → ((at : ℕ) → at < length table → has_memory stage (get_or table at 0) ≡ true)
+    → all_mapped stage table ≡ true
+each-mapped _ [] _ = refl
+each-mapped stage (page ∷ rest) each =
+    let first = each 0 omega in
+    let later = each-mapped stage rest (λ at below. each (suc at) (omega only below)) in
+    grind only (first, later)
+
+each-there : (stage : Stage) (tables : List (List ℕ))
+    → ((at : ℕ) → at < length tables → (length (get_or tables at []) ≤ 16384) × (all_mapped stage (get_or tables at []) ≡ true))
+    → tables_there stage tables ≡ true
+each-there _ [] _ = refl
+each-there stage (table ∷ rest) each =
+    let (few, mapped) = each 0 omega in
+    let later = each-there stage rest (λ at below. each (suc at) (omega only below)) in
+    grind only (few, mapped, later)
+
+four-cover : (tables : List (List ℕ)) (reach : ℕ) → length tables ≡ 4
+    → ((source : ℕ) → source < 4 → pages_for (entries_of reach source) ≤ length (get_or tables source [])) → cover tables reach ≡ true
+four-cover (first ∷ second ∷ third ∷ last ∷ []) reach _ each =
+    let one : pages_for (reach / 2) ≤ length first = each 0 omega in
+    let two : pages_for (reach / 2) ≤ length second = each 1 omega in
+    let three : pages_for (reach / 2) ≤ length third = each 2 omega in
+    let four : pages_for reach ≤ length last = each 3 omega in
+    grind only (one, two, three, four)
+four-cover [] _ never _ = absurd (omega only never)
+four-cover (_ ∷ []) _ never _ = absurd (omega only never)
+four-cover (_ ∷ _ ∷ []) _ never _ = absurd (omega only never)
+four-cover (_ ∷ _ ∷ _ ∷ []) _ never _ = absurd (omega only never)
+four-cover (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ never _ = absurd (omega only never)
+
+room-for : (entries table : ℕ) → entries ≤ 64 * table → pages_for entries ≤ table
+room-for entries table fits = on (eqb (entries % 64) 0) refl
+  where
+    on : (test : Bool) → eqb (entries % 64) 0 ≡ test → entries / 64 + cond test 0 1 ≤ table
+    on true _ = omega only fits
+    on false more = let rest : entries % 64 ≢ 0 = grind only more in omega only (fits, rest)
+
+entries-less : (one other source : ℕ) → one ≤ other → entries_of one source ≤ entries_of other source
+entries-less one other source less = on (ltb source 3)
+  where
+    on : (test : Bool) → cond test (one / 2) one ≤ cond test (other / 2) other
+    on true = omega only less
+    on false = less
+
+which-one : (at count : ℕ) → (at < count) ⊎ (count ≤ at)
+which-one zero zero = inr omega
+which-one zero (suc _) = inl omega
+which-one (suc _) zero = inr omega
+which-one (suc at) (suc count) = elim (which-one at count) [
+    | inl less ↦ inl (omega only less)
+    | inr more ↦ inr (omega only more)
+  ]
+
+first-four : (source : ℕ) → 4 * 0 + source ≡ source
+first-four _ = omega
+
+-- ## One branch
+
+mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : Covers (backing_of engine) stage)
+    {part : Part} {forks : List Fork} {at : ℕ} {fork : Fork} (its : IsFork engine part forks at fork)
+    (job : Job) (is_job : job_of part.slot engine ≡ Some job) (short : job.end ≤ 1048576) where
+  abbrev loan : Loan
+  loan = loan_of part forks at fork
+
+  abbrev free : List ℕ
+  free = engine.memory.slots.pool.free
+
+  -- How many pages it shares.
+  abbrev whole : ℕ → ℕ
+  whole source = entries_of part.from source / 64
+
+  behind : part.from < job.end
+  behind = omega only (its.fits job is_job, its.from)
+
+  -- The slot has a page for each that is shared.
+  slot-long : (source : ℕ) → source < 4 → whole source ≤ length (table_of part.slot source engine.memory.slots.pool.tables)
+  slot-long source inside =
+      let runs = pages_so.sane.runs part.slot job is_job in
+      let (has_pages, slot) = active-has
+        (λ one. (tokens_in one.slot engine.memory.slots.entries ≤ one.end) × HasPages one.end one.slot engine.memory.slots.pool.tables) part.slot
+        engine.memory.active runs.active pages_so.sound.active_have in
+      let long : length (table_of part.slot source engine.memory.slots.pool.tables) ≡ pages (entries_of job.end source) =
+        subst (λ slot. length (table_of slot source engine.memory.slots.pool.tables) ≡ pages (entries_of job.end source)) slot
+          (has_pages.1 source inside ∙ ap (λ end. pages (entries_of end source)) runs.same_end) in
+      omega only (long, entries-less part.from job.end source (omega only behind))
+
+  page-there : (source : ℕ) → source < 4 → (at : ℕ) → at < length (table_of 0 source fork.tables)
+      → has_memory stage (get_or (table_of 0 source fork.tables) at 0) ≡ true
+  page-there source inside at below = elim (which-one at (whole source)) [
+        | inl early ↦
+            let same = its.lends.shared source at inside early in
+            let long = slot-long source inside in
+            let table = table_of part.slot source engine.memory.slots.pool.tables in
+            subst (λ page. has_memory stage page ≡ true) (sym same)
+              (there-too {backing = backing_of engine} {stage = stage} (get_or table at 0) covers
+                (pages_so.there (get_or table at 0) (4 * part.slot + source) (counted table at (omega only (early, long)))))
+        | inr late ↦
+            let (few, same) = its.lends.fresh source at inside late below in
+            let place = first_of loan source + (at - whole source) in
+            let first : sum source (fork_takes_of loan.tokens loan.room) + fork_takes_of loan.tokens loan.room source
+                ≤ fork_takes loan.tokens loan.room = part-of (fork_takes_of loan.tokens loan.room) source inside in
+            let there : length free - (place + 1) < length free = omega only (its.lends.enough, first, few) in
+            subst (λ page. has_memory stage page ≡ true) (sym same)
+              (there-too {backing = backing_of engine} {stage = stage} (spare free place) covers
+                (pages_so.ready (spare free place) (counted free (length free - (place + 1)) there)))
+      ]
+    where
+      part-of : (each : ℕ → ℕ) (source : ℕ) → source < 4 → sum source each + each source ≤ sum 4 each
+      part-of _ zero _ = omega
+      part-of _ (suc zero) _ = omega
+      part-of _ (suc (suc zero)) _ = omega
+      part-of _ (suc (suc (suc zero))) _ = omega
+      part-of _ (suc (suc (suc (suc _)))) never = absurd (omega only never)
+
+  -- It has no more pages than the mover has places for.
+  table-few : (source : ℕ) → source < 4 → length (table_of 0 source fork.tables) ≤ 16384
+  table-few source inside = on (length (table_of 0 source fork.tables)) refl
+    where
+      on : (long : ℕ) → length (table_of 0 source fork.tables) ≡ long → long ≤ 16384
+      on zero _ = omega
+      on (suc last) is =
+          let most : entries_of (all_rows fork.part) source ≤ 1048576 =
+            omega only (entries-less (all_rows fork.part) 1048576 source (omega only (its.fits job is_job, short)), all-entries source) in
+          let least : entries_of part.from source ≤ 1048576 =
+            omega only (entries-less part.from 1048576 source (omega only (behind, short)), all-entries source) in
+          bound last (entries_of part.from source) (entries_of (all_rows fork.part) source)
+            (λ late. (its.lends.fresh source last inside late (omega only is)).0) least most
+        where
+          all-entries : (source : ℕ) → entries_of 1048576 source ≤ 1048576
+          all-entries source = both (ltb source 3)
+            where
+              both : (test : Bool) → cond test (1048576 / 2) 1048576 ≤ 1048576
+              both true = omega
+              both false = omega
+
+          bound : (last few many : ℕ) → (few / 64 ≤ last → last - few / 64 < max (pages few) (pages many) - few / 64)
+              → few ≤ 1048576 → many ≤ 1048576 → suc last ≤ 16384
+          bound last few many late small less = elim (which-one last (few / 64)) [
+              | inl early ↦ omega only (early, small)
+              | inr after ↦ omega only (late after, after, small, less)
+            ]
+
+  tables-go : tables_there stage fork.tables ≡ true
+  tables-go = each-there stage fork.tables (λ source below.
+      let inside : source < 4 = omega only (below, its.lends.four) in
+      subst (λ table. (length (get_or fork.tables table []) ≤ 16384) × (all_mapped stage (get_or fork.tables table []) ≡ true)) (first-four source)
+        (table-few source inside, each-mapped stage (table_of 0 source fork.tables) (page-there source inside)))
+
+  covers-all : cover fork.tables (all_rows fork.part) ≡ true
+  covers-all = four-cover fork.tables (all_rows fork.part) its.lends.four (λ source inside.
+      subst (λ table. pages_for (entries_of (all_rows fork.part) source) ≤ length (get_or fork.tables table [])) (first-four source)
+        (room-for (entries_of (all_rows fork.part) source) (length (table_of 0 source fork.tables)) (its.lends.has_room.0 source inside)))
+
+  -- `stage` takes the row of a branch.
+  pub fork-goes : {places : List Place} → Split_there stage places part fork → length part.tokens ≡ 1
+      → {base : ℕ} {branches : List Branch} {ran : Bool} → stage.forked ≡ some (record { slot = part.slot; base = base; branches = branches; ran = ran; })
+      → fork.part.slot ≢ part.slot → lesser 3 part.from ≤ (known_of stage part.slot).last
+      → length fork.part.tokens ≡ 1 → length fork.part.drafts ≤ 2 → part_goes stage true true (rows_of_fork fork) ≡ true
+  fork-goes there one {base} {branches} {ran} forked apart last token few =
+      let known = known_of stage fork.part.slot in
+      let own = known_of stage part.slot in
+      let row = rows_of_fork fork in
+      let part_from : fork.part.from ≡ part.from + (fork.depth + 1) = omega only (its.from, one) in
+      let from_ : fork.part.from ≡ known.length = part_from ∙ ap (λ (known : Known). known.length) (sym there.known) in
+      let sure : known.unsure ≡ false = ap (λ (known : Known). known.unsure) there.known in
+      let window : known.window ≡ true = ap (λ (known : Known). known.window) there.known in
+      let kept : known.kept ≡ 0 = ap (λ (known : Known). known.kept) there.known in
+      let its_last : known.last ≡ lesser 16 own.last + (fork.depth + 1) = ap (λ (known : Known). known.last) there.known in
+      let deep : lesser 3 fork.part.from ≤ known.last =
+        subst (lesser 3 fork.part.from ≤◌) (sym its_last) (goes-deeper part.from own.last fork.depth fork.part.from part_from last) in
+      let count : count_of row ≤ 9 = omega only (token, few) in
+      let ends : fork.part.from + count_of row ≤ 1048576 = omega only (its.fits job is_job, short) in
+      let end : fork.part.from + count_of row ≡ all_rows fork.part = omega in
+      let other : eqb part.slot fork.part.slot ≡ false = grind only apart in
+      let reach : reach_of stage.forked known row ≡ all_rows fork.part =
+        ap (λ forked. reach_of forked known row) forked
+          ∙ ap (λ test. cond test (longest base branches (cond (ltb fork.part.from known.kept) (larger (fork.part.from + count_of row) known.kept)
+              (fork.part.from + count_of row))) (cond (ltb fork.part.from known.kept) (larger (fork.part.from + count_of row) known.kept)
+              (fork.part.from + count_of row))) other
+          ∙ ap (λ kept. cond (ltb fork.part.from kept) (larger (fork.part.from + count_of row) kept) (fork.part.from + count_of row)) kept
+          ∙ nothing-kept fork.part.from (fork.part.from + count_of row) ∙ end in
+      let covered : cover fork.tables (reach_of stage.forked known row) ≡ true = ap (cover fork.tables) reach ∙ covers-all in
+      let some_tokens : 0 < length fork.part.tokens = omega only token in
+      grind only (there.there, sure, window, from_, some_tokens, count, ends, deep, tables-go, covered)
+    where
+      nothing-kept : (from_ end : ℕ) → cond (ltb from_ 0) (larger end 0) end ≡ end
+      nothing-kept from_ end = grind
+
+      goes-deeper : (base last depth from_ : ℕ) → from_ ≡ base + (depth + 1) → lesser 3 base ≤ last
+          → lesser 3 from_ ≤ lesser 16 last + (depth + 1)
+      goes-deeper base last depth from_ is fits = grind only (is, fits)
