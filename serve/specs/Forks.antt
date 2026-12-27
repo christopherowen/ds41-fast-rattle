@@ -130,6 +130,7 @@ pub record Forked (engine : Engine) (parts : List Part) (forks : List Fork) : Ty
   pub part : Part
   pub alone : parts ≡ [ part ]
   pub one_token : length part.tokens ≡ 1
+  pub runs : (job : Job) × (job_of part.slot engine ≡ Some job)
   pub few : length forks ≤ 4
   -- What is lent, no slot has.
   pub spare : Spare engine.memory.slots.pool.free engine.memory.slots.pool.tables

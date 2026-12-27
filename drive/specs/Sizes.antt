@@ -26,11 +26,12 @@ from std.List use List
 from std.Logic use ◌≢◌
 from std.Path use subst, sym, ◌∙◌, ◌≡◌
 
--- A turn asks for no more of a prompt than a whole chunk, and a pass may have that many rows.
+-- A turn asks for no more of a prompt than a whole chunk, and a pass may have that many rows. The movers are loaded for 16,384
+-- of them at most.
 abbrev pub Takes_all : Settings → Rules → Type 0
 Takes_all settings rules =
     (2048 ≤ settings.most) × (settings.turn.chunk ≤ rules.chunk) × (settings.turn.short ≤ rules.chunk)
-      × (rules.chunk ≤ settings.most)
+      × (rules.chunk ≤ settings.most) × (settings.most ≤ 16384)
 
 -- How many pages there are for the entries that all slots may have together.
 abbrev pub all_pages : Settings → ℕ

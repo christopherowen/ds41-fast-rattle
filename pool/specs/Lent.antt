@@ -69,6 +69,7 @@ pub record Lends (loan : Loan) (free : List ℕ) (tables : List (List ℕ)) (len
   pub has_room : HasRoom loan.room 0 lent.tables × HasRoom loan.tokens 0 lent.tables
   pub clean : Clean tables lent.copies
   pub few : length lent.copies ≤ 4
+  pub four : length lent.tables ≡ 4
   -- Each copy goes to one of these free pages.
   pub targets : (copy : Copied) → Listed copy lent.copies → (at : ℕ) × (loan.taken ≤ at)
       × (at < loan.taken + fork_takes loan.tokens loan.room) × (copy.to ≡ spare free at)

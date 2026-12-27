@@ -1,0 +1,15 @@
+-- The branches of a pass come after its parts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Both ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.share.specs use parts_fit
+from Rattle.share.types use Rows
+from std.Bool use ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub fit-both : (tables : List (List ℕ)) (one other : List Rows)
+    → parts_fit tables (one ++ other) ≡ (parts_fit tables one && parts_fit tables other)
+fit-both _ [] _ = refl
+fit-both tables (part ∷ rest) other = grind only (fit-both tables rest other)

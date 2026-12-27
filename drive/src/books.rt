@@ -19,11 +19,11 @@ ghost { from Rattle.drive.specs.Masks use No_form };
 ghost {
     from Rattle.drive.specs.Memory use Covers, May_map, May_unmap, None_waits, Same_slabs, Then_waits, Waits_so, mapped_in
 };
-ghost { from Rattle.drive.specs.Goes use Goes_there };
+ghost { from Rattle.drive.specs.Goes use Goes_there, Short_jobs };
 ghost { from Rattle.drive.specs.Halves use Calm, Goes_on_alike, Lands_half, Leaves_half, half_beside, half_in };
 ghost { from Rattle.drive.specs.Matches use Says, Says_agreed, Says_counted, Says_same };
 ghost { from Rattle.drive.specs.Taken use About_pictures, Shows };
-ghost { from Rattle.drive.specs.Sizes use Remembers, Same_sizes, Takes_all, Waits_out, all_slabs };
+ghost { from Rattle.drive.specs.Sizes use Each_fits, Remembers, Same_sizes, Takes_all, Waits_out, all_slabs, widest };
 ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictured use Blank, Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
@@ -1170,6 +1170,9 @@ impl Books {
         requires knows { Follows self.settings self.others engine.now }
         requires runs { All_run engine.now parts.now which.now }
         requires fits { Fits_in span.now.kind parts.now which.now }
+        requires ends { Short_jobs engine.now }
+        requires small { Each_fits (widest self.pasts.rules) parts.now }
+        requires beside { forks.now ≢ [] → (rows : _) × Forked engine.now rows forks.now }
         requires lined { Has_lines self.lines engine.now }
         requires masked {
             stage.masked ≡ limited_rows (limited_in self.forms.all engine.now span.now parts.now which.now) parts.now
@@ -1253,11 +1256,12 @@ impl Books {
         let mut books = self;
         let as_shown = books.album.as_shown(books.pasts.rules.chunk, parts, which);
         let mut asked = asked_for(engine, books.lines.as_slice(), span.kind, parts, which);
-        let words = books.others.message(engine, span, parts, which, forks)?;
-        let mut work = books.others.work(engine, span, parts, which).unwrap();
+        // Each slot has the pages that its request needs, no more, and all of them have memory.
+        let _ = engine.memory().backing();
+        let words = books.others.message(engine, span, parts, which, forks);
+        let mut work = books.others.work(engine, span, parts, which);
         let (stage, shown) = if forks.len() == 0 {
-            // Every page of a slot has memory, so `stage` need not look. And all pictures are in place.
-            let _ = engine.memory().backing();
+            // So `stage` need not look. And all pictures are in place.
             (stage.run_held(asked.as_slice(), &work), shown.run_held(&work))
         } else {
             if !books.album.are_whole(&shown, parts, which) {

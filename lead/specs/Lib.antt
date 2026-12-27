@@ -1,5 +1,6 @@
 -- The work of a pass, as `serve` planned it. `Owed` has what the copies mean that wait for it.
 
+pub mod Lemmas
 pub mod Owed
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
 from Rattle.lead.types use Others, Span
@@ -7,9 +8,9 @@ from Rattle.pool.types use Copied
 from Rattle.serve.specs.Forks use copies_of
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.serve.specs use job_of
-from Rattle.share.specs use fits, four_of, is_other, work_words
+from Rattle.share.specs use four_of, is_other, parts_fit, short
 from Rattle.share.types use Rows, Work
-from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleGenerated.Prelude use None, Some
 from native.Bool use ltb
 from native.List use get_elem?, get_or, length, set
 from std.Bool use Bool, false, true, ◌&&◌
@@ -75,12 +76,13 @@ with_forks work forks = record {
   parts = work.parts ++ fork_rows forks;
 }
 
--- The message for these parts and branches. Nothing if a part isn't there, or if it would be too long.
-abbrev pub message_of : Others → Engine → Span → List Part → (which : List ℕ) → List Fork → Option (List ℕ)
-message_of others engine span parts which forks =
-    let work = with_forks (work_of others.copies engine span (picked parts which)) forks in
-    cond (are_there engine.memory.count parts which && fits others.tables.lists work)
-      (Some (work_words others.tables.lists work)) None
+-- A message can say all of these parts and branches: they are there, and no list is too long.
+abbrev pub Can_say : Others → Engine → List Part → (which : List ℕ) → List Fork → Type 0
+Can_say others engine parts which forks =
+    (are_there engine.memory.count parts which ≡ true)
+      × (short (length (others.copies ++ copies_of forks)) ≡ true) × (short (length which + length forks) ≡ true)
+      × (parts_fit others.tables.lists (all_rows engine (picked parts which)) ≡ true)
+      × (parts_fit others.tables.lists (fork_rows forks) ≡ true)
 
 -- ## What stays from pass to pass
 

@@ -29,7 +29,7 @@ from Rattle.drive.specs.Sizes use Takes_all, widest
 from Rattle.drive.types use books-Settings as Settings, request-Line as Line
 from Rattle.forwards.specs use nothing
 from Rattle.forwards.types use Shape
-from Rattle.lead.specs use all_rows, are_there, nobody, picked, rows_of, work_of
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of, work_of
 from Rattle.lead.types use Span
 from Rattle.orders.types use Asked
 from Rattle.pool.types use Copied
@@ -51,8 +51,8 @@ from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The widest pass is one that the mover takes.
-widest-few : (settings : Settings) (rules : Rules) {most : ℕ} → Takes_all settings rules → most ≡ settings.most → (2048 ≤ most) × (widest rules ≤ most)
-widest-few settings rules {most} (some, _, _, chunk) same =
+pub widest-few : (settings : Settings) (rules : Rules) {most : ℕ} → Takes_all settings rules → most ≡ settings.most → (2048 ≤ most) × (widest rules ≤ most)
+widest-few settings rules {most} (some, _, _, chunk, _) same =
     let enough : 2048 ≤ most = omega only (some, same) in
     (enough, larger-most 2048 rules.chunk enough (omega only (chunk, same)))
   where
@@ -111,7 +111,7 @@ try_out-pass-requires-clause-well it none_there =
 -- ## Some layers of a chunk
 
 -- A chunk has no drafts.
-no-drafts : (begun : Option Begun) (engine : Engine) (part : Part) → part_from begun engine ≡ Some part → part.drafts ≡ []
+pub no-drafts : (begun : Option Begun) (engine : Engine) (part : Part) → part_from begun engine ≡ Some part → part.drafts ≡ []
 no-drafts None _ _ never = absurd (grind only never)
 no-drafts (Some own) engine part is = on (job_of own.slot engine) is
   where
@@ -387,8 +387,8 @@ books-impl-Books-pass-run_held-requires-clause-masks it =
     let rows = it.args.parts.now in
     let which = it.args.which.now in
     let sent : Work = work_of copies engine span (picked rows which) in
-    let same : sent ≡ it.unwrap-work.result = only-one (are_there engine.memory.count rows which) it.work.ensures.is it.unwrap-work.ensures.value in
-    subst (λ (masked : List ℕ). all_below (heads_of it.unwrap-work.result) masked ≡ true) (sym it.requires.masked)
+    let same : sent ≡ it.work-work.result = sym it.work-work.ensures.is in
+    subst (λ (masked : List ℕ). all_below (heads_of it.work-work.result) masked ≡ true) (sym it.requires.masked)
       (subst (λ (work : Work). all_below (heads_of work) (limited_rows (limited_in it.args.self.forms.all engine span rows which) rows) ≡ true)
         same
         (masks-below {𝓁} it.args.self.forms.all engine span rows which copies it.requires.fits))
@@ -399,8 +399,7 @@ pub books-impl-Books-pass-run_held-requires-clause-copies : goal.books-impl-Book
 books-impl-Books-pass-run_held-requires-clause-copies it =
     let owed = it.args.self.others.copies in
     let sent : Work = work_of owed it.args.engine.now it.args.span.now (picked it.args.parts.now it.args.which.now) in
-    let same : sent ≡ it.unwrap-work.result =
-      only-one (are_there it.args.engine.now.memory.count it.args.parts.now it.args.which.now) it.work.ensures.is it.unwrap-work.ensures.value in
+    let same : sent ≡ it.work-work.result = sym it.work-work.ensures.is in
     subst (λ (work : Work). copies_there it.args.stage work.copies ≡ true) same
       (copies-fit {backing = backing_of it.args.engine.now} {stage = it.args.stage} owed it.requires.covered it.requires.knows.1)
 

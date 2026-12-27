@@ -54,7 +54,7 @@ mod _ {engine : Engine} {stage : Stage} (pages_so : Pages_so engine) (covers : C
 
 -- ## Enough of them
 
-active-has : (P : Active → Type 0) (slot : ℕ) (active : List Active) {one : Active} → active_of slot active ≡ Some one → All P active
+pub active-has : (P : Active → Type 0) (slot : ℕ) (active : List Active) {one : Active} → active_of slot active ≡ Some one → All P active
     → P one × (one.slot ≡ slot)
 active-has _ _ [] never _ = absurd (grind only never)
 active-has P slot (first ∷ rest) {one} is (here, later) = on (eqb first.slot slot) refl is (λ found. active-has P slot rest found later)

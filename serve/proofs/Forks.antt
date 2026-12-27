@@ -457,7 +457,7 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
               let is_end = λ (other : Job) (is : job_of part.slot engine ≡ Some other). ap (λ (it : Job). it.end) (same-some (sym is ∙ is_job)) in
               let fine = all-fine job.end is_end (none_yet engine) others (nothing-yet job.end is_end) in
               record {
-                part = part; alone = refl; one_token = grind only is_one; few = fine.few; spare = is-spare; each = fine.each;
+                part = part; alone = refl; one_token = grind only is_one; runs = (job, is_job); few = fine.few; spare = is-spare; each = fine.each;
                 differ = fine.differ;
               }
 

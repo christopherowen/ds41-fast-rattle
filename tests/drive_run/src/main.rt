@@ -89,7 +89,7 @@ fn main() -> u8 {
     if cuts.min_rows < 640 {
         return 2;
     }
-    if most < 2048 || turn.chunk > rules.chunk || turn.short > rules.chunk || rules.chunk > most {
+    if most < 2048 || most > 16384 || turn.chunk > rules.chunk || turn.short > rules.chunk || rules.chunk > most {
         return 2;
     }
     let forms = Forms::new(read_vocabulary(&first, &mut at), MASK as usize);

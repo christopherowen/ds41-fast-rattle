@@ -1,30 +1,67 @@
 //! Tells the other ranks of a pass, as `drive` does it.
 //!
 //! `drive` proves that the tables of a marked slot are those that the others know. The programs that use this don't, so
-//! it is looked at here, and a mark that is wrong is an error of the program.
+//! it is looked at here, and a mark that is wrong is an error of the program. So is a pass that no message can say.
 
 #![targets("x86_64-linux")]
 #![never_panics]
 
-ghost { from Rattle.lead.specs use Knows, Sized };
-ghost { from Rattle.share.specs use four_of };
+ghost { from Rattle.lead.specs use Can_say, Knows, Sized, rows_of };
+ghost { from Rattle.serve.specs.Forks use copies_of };
+ghost { from Rattle.share.specs use four_of, part_fits };
 ghost { from native.List use length };
 
-use lead::{add_branches, Others, Span};
+use lead::{add_branches, rows_of_fork, Others, Span};
 use serve::{Engine, Fork, Part};
-use share::table_of;
+use share::{part_fits, short, table_of};
 use std::vec::Vec;
 
 /// The message with all that a rank needs to run these parts and branches.
 pub fn say(others: &mut Others, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Option<Vec<u32>> {
-    if !are_known(others, engine) {
+    if !are_known(others, engine) || !can_say(others, engine, parts, which, forks) {
         return None;
     }
-    let words = others.message(engine, span, parts, which, forks)?;
-    let mut work = others.work(engine, span, parts, which)?;
+    let words = others.message(engine, span, parts, which, forks);
+    let mut work = others.work(engine, span, parts, which);
     add_branches(&mut work, forks);
     others.sent(work);
     Some(words)
+}
+
+fn can_say(others: &Others, engine: &Engine, parts: &[Part], which: &[usize], forks: &[Fork]) -> bool
+    requires size { Sized others.now engine.now.memory.count }
+    ensures { result ≡ true → Can_say others.now engine.now parts.now which.now forks.now }
+{
+    if others.is_full() || which.len() > 1000 {
+        return false;
+    }
+    for &at in which {
+        if at >= parts.len() || parts[at].slot >= engine.memory().count() || !fits(engine, &parts[at]) {
+            return false;
+        }
+    }
+    let (mut copies, mut count) = (0usize, 0usize);
+    for fork in forks {
+        if fork.copies.len() > 1000 || count == 1000 || !part_fits(others.tables.lists.as_slice(), &rows_of_fork(fork)) {
+            return false;
+        }
+        copies += fork.copies.len();
+        count += 1;
+    }
+    true
+}
+
+/// Whether a message can say this part.
+fn fits(engine: &Engine, part: &Part) -> bool
+    requires { part.now.slot < engine.now.memory.count }
+    ensures {
+        (tables : _) → length tables ≡ 4 * engine.now.memory.count
+        → result ≡ part_fits tables (rows_of engine.now part.now)
+    }
+{
+    let (slots, slot) = (engine.memory().slots(), part.slot as usize);
+    short(part.tokens.len()) && short(part.drafts.len()) && short(slots.row(slot, 0).len()) && short(slots.row(slot, 1).len())
+        && short(slots.row(slot, 2).len()) && short(slots.row(slot, 3).len())
 }
 
 fn are_known(others: &Others, engine: &Engine) -> bool

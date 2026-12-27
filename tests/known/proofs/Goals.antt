@@ -4,14 +4,18 @@ from Prim.Native.Nat use ℕ, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 use Rattle.known.crate.needs {𝓁} as goal
+from Rattle.lead.specs use all_rows, fork_rows, picked, with_forks
+from Rattle.lead.specs.Lemmas.Both use fit-both
 from Rattle.serve.specs use job_of
 from Rattle.serve.types use Job
-from Rattle.share.specs use four_of
+from Rattle.share.specs use four_of, parts_fit
+from Rattle.share.types use Work
 from RattleGenerated.Prelude use Some
 from native.List use get_elem?-eq-get_or, get_or
 from std.Bool use false, true
+from std.List use ◌++◌
 from std.Logic use inl, inr, ◌≢◌
-from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
 
 pub are_known-loop-slot-preserved : goal.are_known-loop-slot-preserved-goal
 are_known-loop-slot-preserved it =
@@ -25,3 +29,19 @@ are_known-loop-slot-preserved it =
             | inr (inr way) ↦ grind only (way.has_same.ensures.value way.if-not-has_same.is, same)
           ]
       ])
+
+pub say-sent-requires-clause-fits : goal.say-sent-requires-clause-fits-goal
+say-sent-requires-clause-fits it =
+    let engine = it.args.engine.now in
+    let forks = it.args.forks.now in
+    let old = it.args.others.old.tables.lists in
+    let rows = all_rows engine (picked it.args.parts.now it.args.which.now) in
+    let (_, _, _, own, theirs) = it.can_say.ensures.value it.if-not-can_say.is in
+    let both : parts_fit old (rows ++ fork_rows forks) ≡ true = fit-both old rows (fork_rows forks) ∙ grind only (own, theirs) in
+    let is : it.borrow-add_branches.new.parts ≡ rows ++ fork_rows forks =
+      ap (λ (work : Work). work.parts) (it.add_branches.ensures.value ∙ ap (λ work. with_forks work forks) it.work-work.ensures.is) in
+    subst (λ parts. parts_fit it.borrow-work.new.tables.lists parts ≡ true) (sym is)
+      (it.work-work.ensures.fits (rows ++ fork_rows forks) ∙ both)
+
+pub can_say-loop-at-preserved : goal.can_say-loop-at-preserved-goal
+can_say-loop-at-preserved it = grind (it.loop-at.invariant, it.requires.size, it.fits.ensures.value, get_elem?-eq-get_or)

@@ -285,6 +285,7 @@ mod _ (loan : Loan) {free : List ℕ} {tables : List (List ℕ)} (is-spare : Spa
         omega only (ap length (is-table loan free tables source few), length-lent loan free tables source (fits source few)));
     clean = clean;
     few = few-copies loan free tables 4;
+    four = refl;
     targets = λ copy listed.
         let (source, few, some, is) = which-copy loan free tables copy 4 listed in
         (first_of loan source, omega,

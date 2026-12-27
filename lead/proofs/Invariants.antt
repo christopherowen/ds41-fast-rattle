@@ -29,8 +29,8 @@ impl-Others-message = record {
         ≡ share.head_words now.span.now.kind now.span.now.from now.span.now.to now.copies
             (length now.which.now + length now.forks.now)
           ++ share.parts_words tables (rows now.which.now))
-      × (specs.are_there count now.parts.now now.at-iterator ≡ specs.are_there count now.parts.now now.which.now)
-      × (share.parts_fit tables (rows now.at-iterator) ≡ share.parts_fit tables (rows now.which.now));
+      × (specs.are_there count now.parts.now now.at-iterator ≡ true)
+      × (share.parts_fit tables (rows now.at-iterator) ≡ true);
   loop-fork = λ now.
       let rows = specs.all_rows now.engine.now (specs.picked now.parts.now now.which.now) in
       let tables = now.self.now.tables.lists in
@@ -38,8 +38,7 @@ impl-Others-message = record {
         ≡ share.head_words now.span.now.kind now.span.now.from now.span.now.to now.copies
             (length now.which.now + length now.forks.now)
           ++ (share.parts_words tables rows ++ share.parts_words tables (specs.fork_rows now.forks.now)))
-      × (share.parts_fit tables (specs.fork_rows now.fork-iterator)
-        ≡ share.parts_fit tables (specs.fork_rows now.forks.now));
+      × (share.parts_fit tables (specs.fork_rows now.fork-iterator) ≡ true);
 }
 
 abbrev pub impl-Others-work {𝓁} : given.impl-Others-work-given {𝓁, _}
@@ -51,12 +50,6 @@ impl-Others-work = record {
       × specs.Lent now.rows now.args.self.old now.self.old
       × specs.Knows now.self.old now.engine.now
       × specs.Sized now.self.old now.engine.now.memory.count;
-}
-
-abbrev pub are_there {𝓁} : given.are_there-given {𝓁, _}
-are_there = record {
-  loop-at = λ now.
-      specs.are_there now.count now.parts.now now.at-iterator ≡ specs.are_there now.count now.parts.now now.which.now;
 }
 
 abbrev pub impl-Others-sent {𝓁} : given.impl-Others-sent-given {𝓁, _}

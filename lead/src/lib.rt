@@ -4,17 +4,17 @@
 #![total(derives)]
 
 ghost {
-    from Rattle.lead.specs use Idle, Knows, Lent, Sized, all_rows, are_there, fork_rows, message_of, picked, rows_of, rows_of_fork, with_forks, work_of
+    from Rattle.lead.specs use Can_say, Idle, Knows, Lent, Sized, all_rows, are_there, fork_rows, picked, rows_of, rows_of_fork, with_forks, work_of
 };
 ghost { from Rattle.lead.specs.Owed use Owes, Separate, is_owed };
 ghost { from Rattle.pool.specs.Cells use Cells, Made };
 ghost { from Rattle.serve.specs.Forks use copies_of };
-ghost { from Rattle.share.specs use after, empties, four_of, part_fits, part_words, parts_fit };
+ghost { from Rattle.share.specs use after, empties, four_of, part_fits, part_words, parts_fit, work_words };
 ghost { from native.List use get_or, length, set };
 
 use pool::Copied;
 use serve::{Engine, Fork, Part};
-use share::{head_words, part_fits, push_list, push_part, push_same, push_table, short, table_of, Rows, Tables, Work};
+use share::{head_words, push_list, push_part, push_same, push_table, table_of, Rows, Tables, Work};
 use std::vec::Vec;
 
 /// What a pass is for, and its layers.
@@ -96,33 +96,27 @@ impl Others {
         self.copies.len() >= 1048576
     }
 
-    /// The message that says what the ranks need to run some of these parts and all of these branches, with the copies. Nothing
-    /// if there is no such part or no such slot, or if it is too long.
+    /// The message that says what the ranks need to run some of these parts and all of these branches, with the copies.
     #[total]
-    pub fn message(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Option<Vec<u32>>
+    pub fn message(&self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize], forks: &[Fork]) -> Vec<u32>
         requires knows { Knows self.now engine.now }
         requires size { Sized self.now engine.now.memory.count }
-        ensures { result ≡ message_of self.now engine.now span.now parts.now which.now forks.now }
+        requires fits { Can_say self.now engine.now parts.now which.now forks.now }
+        ensures {
+            result
+            ≡ work_words self.now.tables.lists
+                (with_forks (work_of self.now.copies engine.now span.now (picked parts.now which.now)) forks.now)
+        }
     {
         let copies = with_theirs(self.copies.as_slice(), forks);
-        if !(short(copies.len()) && short(which.len()) && short(forks.len()) && short(which.len() + forks.len())) {
-            return None;
-        }
         let mut words = head_words(span.kind, span.from, span.to, copies.as_slice(), which.len() + forks.len());
         for &at in which {
-            if at >= parts.len() || parts[at].slot >= engine.memory().count() || !fits(engine, &parts[at]) {
-                return None;
-            }
             self.push_own(&mut words, engine, &parts[at]);
         }
         for fork in forks {
-            let rows = rows_of_fork(fork);
-            if !part_fits(self.tables.lists.as_slice(), &rows) {
-                return None;
-            }
-            push_part(&mut words, self.tables.lists.as_slice(), &rows);
+            push_part(&mut words, self.tables.lists.as_slice(), &rows_of_fork(fork));
         }
-        Some(words)
+        words
     }
 
     #[total]
@@ -170,29 +164,21 @@ impl Others {
 
     /// The same as work. The tables that the others know go out of here with it, so `sent` has to bring it back.
     #[total]
-    pub fn work(&mut self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Option<Work>
+    pub fn work(&mut self, engine: &Engine, span: &Span, parts: &[Part], which: &[usize]) -> Work
         requires knows { Knows self.old engine.now }
         requires size { Sized self.old engine.now.memory.count }
-        ensures is {
-            result ≡ cond (are_there engine.now.memory.count parts.now which.now)
-                (Some (work_of self.old.copies engine.now span.now (picked parts.now which.now))) None
-        }
-        ensures none { result ≡ None → self.new ≡ self.old }
-        ensures lent { (work : _) → result ≡ Some work → Lent work.parts self.old self.new }
-        ensures fits {
-            (work : _) (parts : _) → result ≡ Some work → parts_fit self.new.tables.lists parts ≡ parts_fit self.old.tables.lists parts
-        }
+        requires there { are_there engine.now.memory.count parts.now which.now ≡ true }
+        ensures is { result ≡ work_of self.old.copies engine.now span.now (picked parts.now which.now) }
+        ensures lent { Lent result.parts self.old self.new }
+        ensures fits { (parts : _) → parts_fit self.new.tables.lists parts ≡ parts_fit self.old.tables.lists parts }
     {
-        if !are_there(engine.memory().count(), parts, which) {
-            return None;
-        }
         let mut rows = Vec::new();
         for &at in which {
             rows.push(self.rows_of(engine, &parts[at]));
         }
         let mut copies = Vec::new();
         copies.extend_from_copies(self.copies.as_slice());
-        Some(Work { copies, kind: span.kind, from: span.from, to: span.to, parts: rows })
+        Work { copies, kind: span.kind, from: span.from, to: span.to, parts: rows }
     }
 
     #[total]
@@ -265,8 +251,9 @@ fn with_theirs(copies: &[Copied], forks: &[Fork]) -> Vec<Copied>
     all
 }
 
+/// What the ranks need to run this branch.
 #[total]
-fn rows_of_fork(fork: &Fork) -> Rows
+pub fn rows_of_fork(fork: &Fork) -> Rows
     ensures { result ≡ rows_of_fork fork.now }
 {
     let mut tables = Vec::new();
@@ -275,33 +262,6 @@ fn rows_of_fork(fork: &Fork) -> Rows
     }
     let part = &fork.part;
     Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
-}
-
-/// Whether there are all of these parts, and their slots.
-#[total]
-fn are_there(count: u32, parts: &[Part], which: &[usize]) -> bool
-    ensures { result ≡ are_there count parts.now which.now }
-{
-    for &at in which {
-        if at >= parts.len() || parts[at].slot >= count {
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether a message can say this part.
-#[total]
-fn fits(engine: &Engine, part: &Part) -> bool
-    requires { part.now.slot < engine.now.memory.count }
-    ensures {
-        (tables : _) → length tables ≡ 4 * engine.now.memory.count
-        → result ≡ part_fits tables (rows_of engine.now part.now)
-    }
-{
-    let (slots, slot) = (engine.memory().slots(), part.slot as usize);
-    short(part.tokens.len()) && short(part.drafts.len()) && short(slots.row(slot, 0).len()) && short(slots.row(slot, 1).len())
-        && short(slots.row(slot, 2).len()) && short(slots.row(slot, 3).len())
 }
 
 /// Copies of a slot's four tables.

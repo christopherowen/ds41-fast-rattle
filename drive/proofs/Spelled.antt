@@ -5,9 +5,8 @@ from RattleGenerated.Prelude use None, Option, Some, ThisTarget
 mod Spelled {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Coming use all-covered
-from Rattle.drive.crate.proofs.Formed use only-one
 from Rattle.drive.crate.proofs.Making use looks-all
-from Rattle.lead.specs use all_rows, are_there, nobody, picked, work_of
+from Rattle.lead.specs use all_rows, nobody, picked, work_of
 from Rattle.serve.types use Engine, Part
 from Rattle.share.types use Work
 from Rattle.stage.specs use all_spelled, tokens_fit
@@ -157,7 +156,6 @@ books-impl-Books-pass-run_held-requires-clause-tokens it =
     let parts = it.args.parts.now in
     let which = it.args.which.now in
     let sent : Work = work_of it.args.self.others.copies engine span (picked parts which) in
-    let same : sent ≡ it.unwrap-work.result =
-      only-one {𝓁} (are_there engine.memory.count parts which) it.work.ensures.is it.unwrap-work.ensures.value in
+    let same : sent ≡ it.work-work.result = sym it.work-work.ensures.is in
     subst (λ (work : Work). all_spelled work.parts ≡ true) same
       (rows-spelled engine parts which (part-spelled (λ _ held. held.words) parts it.ranges.parts-items-invariant))

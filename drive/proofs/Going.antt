@@ -8,12 +8,11 @@ from Rattle.admit.specs.Memory use Sound
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.begin.specs use all_widened, past_at, widened
 from Rattle.begin.specs.Lemmas.Settled use settled-now
-from Rattle.drive.crate.proofs.Formed use only-one
 from Rattle.drive.crate.proofs.Pages use rows-go
 from Rattle.drive.crate.proofs.Places use chunk-begins, row-begins
 from Rattle.drive.specs.Goes use Goes_there
 from Rattle.forwards.specs.Turn use has
-from Rattle.lead.specs use are_there, nobody, picked, work_of
+from Rattle.lead.specs use nobody, picked, work_of
 from Rattle.pool.specs use count
 from Rattle.pool.specs.Slots use Is_there
 from Rattle.serve.specs use Sane, text_of
@@ -80,8 +79,7 @@ books-impl-Books-pass-run_held-requires-clause-goes it =
     let rows = it.args.parts.now in
     let which = it.args.which.now in
     let sent : Work = work_of it.args.self.others.copies engine span (picked rows which) in
-    let same : sent ≡ it.unwrap-work.result =
-      only-one {𝓁} (are_there engine.memory.count rows which) it.work.ensures.is it.unwrap-work.ensures.value in
+    let same : sent ≡ it.work-work.result = sym it.work-work.ensures.is in
     let nobody_else : it.args.forks.now ≡ [] = none-of it.args.forks.now (omega only (it.if-len-eq0.is, it.len.ensures.value)) in
     subst (λ (work : Work). parts_go it.args.stage (eqb work.kind 2) (eqb work.from 0) work.parts ≡ true) same
       (rows-go {engine = engine} {stage = it.args.stage} (record {
