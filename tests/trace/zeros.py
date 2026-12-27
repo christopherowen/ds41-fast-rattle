@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.normpath(f'{HERE}/../ptx'))
 sys.dont_write_bytecode = True
 trace = {'__file__': f'{HERE}/compare.py', '__name__': 'compare'}
-exec(compile(open(f'{HERE}/compare.py').read().rsplit('main()', 1)[0], 'compare.py', 'exec'), trace)
+exec(compile(open(f'{HERE}/compare.py').read(), 'compare.py', 'exec'), trace)
 
 def launches(path):
     """The arguments of all launches, by phase and kernel, in their order."""

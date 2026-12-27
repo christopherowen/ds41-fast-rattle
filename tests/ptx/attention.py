@@ -451,7 +451,7 @@ for width in (1, 2, 4, 6, 8):
         slots = [0, 1, 2, 1, 0, 3, 2, 2, 1][:width + 1] if forks else None; whole = lengths(width, 1500, 501) + (1377,); long = (2751,) + lengths(width, 2816, 2300)[1:] + (2100,)
         name = f'score_{width}{"_rows" if width == 8 and not forks else ""}{"_forks" if forks else ""}'
         test(name, flips=16, cases=[dict(keys=whole, slots=slots), dict(keys=(512, 3, 500, 100, 7, 0, 77, 508, 9)[:width], layer=20), dict(keys=(700,) + whole[1:], rank=1, ranks=4, parts=1, slots=slots), dict(keys=long, seeds=1, slots=slots)])(scorer(width, forks, False))
-        test(name + '_screened', flips=16, cases=[dict(keys=long, slots=slots), dict(keys=(2816,) * width, rank=0, ranks=1, parts=2, slots=slots and [1] * width), dict(keys=(100,) * width)])(scorer(width, forks, True))
+        test(name + '_screened', flips=16, cases=[dict(keys=long, slots=slots), dict(keys=(2816,) * width, rank=0, ranks=1, parts=2, slots=slots and [1] * width), dict(keys=(100,) * width), dict(keys=long, rank=1, ranks=4, parts=1, slots=slots)])(scorer(width, forks, True))
 
 
 # ---------------------------------------------------------------- short_search.rs
