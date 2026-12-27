@@ -184,7 +184,8 @@ the passes one after another do what one pass with all parts would do. That is p
 
 `stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run`, the engine ends
 and says so, before any rank has begun it. That can't happen with any other order, as said below. For a pass it is proved so far
-that each of its rows has a slot with a request, and that the driver knows how that request's tokens are chosen.
+that each of its rows has a slot with a request, and that the driver knows how that request's tokens are chosen. All
+slots that write have up to 192 rows together, and each has one token that hasn't run and up to eight drafts.
 `stage` also refuses orders that the mover would take although the result would be wrong, such as a draft from a slot whose
 last drafts nobody has judged. Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.

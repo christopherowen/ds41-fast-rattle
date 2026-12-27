@@ -23,7 +23,7 @@ from Rattle.guesses.crate.proofs.Steps use
 from Rattle.guesses.crate.proofs.Trees use
     change-first, change-none, found-or, last-false, mine, others, past-or, side-here, side-is, side-there, without-plan
 from Rattle.guesses.specs use
-    Able, All_able, All_below, All_served, Asked_right, Each_beside, Each_inside, Each_there, Inside, Inside_at, Nobody, Right, Right_beside, Served_at, all_of, base_of, certain_of, change, closed, drafting_of, drafting_one, first_depth, first_most, fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from, ready_from, replanned, routes_of, same_back, side_with, slots_fit, slots_of, sources_of, studied, tables_or_new, tail_from, tail_of, taught, tree_at, tree_from, tree_without, with_answer, without, writer_at
+    Able, All_able, All_below, All_served, Asked_right, Each_beside, Each_inside, Each_short, Each_there, Inside, Inside_at, Nobody, Right, Right_beside, Served_at, all_of, base_of, certain_of, change, closed, drafting_of, drafting_one, first_depth, first_most, fits, followed_of, from_open, guessed, is_same, is_there, is_there_tree, known, last_of, lesser, live, matching, no_plan, not, numbered, of_writer, one_ready, place_of, plan_at, plan_of, plan_or_none, plans_from, ready_from, replanned, routes_of, same_back, side_with, slots_fit, slots_of, sources_of, studied, tables_or_new, tail_from, tail_of, taught, tree_at, tree_from, tree_without, with_answer, without, writer_at
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Tree, Writer
 from Rattle.limbs.specs use answered, learned_rows
 from Rattle.limbs.types use Choice, Side
@@ -667,13 +667,17 @@ impl-Guesses-serve-returns-clause-is it =
     subst (All_served writers old) (sym it.end-self) (λ at a b c d one two three four.
       done at a b c d (omega only (inside old.requests at one, long, it.loop-slot-test.is)) one two three four)
 
+short-more : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 8 → Each_short (all ++ [ one ])
+short-more [] _ _ few = (few, _)
+short-more (_ ∷ rest) one (here, later) few = (here, short-more rest one later few)
+
 pub impl-Guesses-ready-loop-slot-preserved : goal.impl-Guesses-ready-loop-slot-preserved-goal
 impl-Guesses-ready-loop-slot-preserved it =
     let (self, writers) : Guesses × List Writer = (it.args.self.now, it.args.writers.now) in
     let (slot, rows, places) : ℕ × ℕ × ℕ = (it.loop-slot.slot, it.loop-slot.rows, self.limits.places) in
     let (all, new, drafts) : List (List ℕ) × List (List ℕ) × List ℕ =
         (it.loop-slot.all, it.borrow-push.new, it.match-place_of.drafts) in
-    let (_, long, free, same, each) = it.loop-slot.invariant in
+    let (_, long, free, same, each, short) = it.loop-slot.invariant in
     let (is, few, own) : (drafts ≡ of_writer self (writer_at slot writers) slot rows) × (length drafts ≤ lesser 8 rows)
           × Inside_at places (writer_at slot writers) drafts = elim it.match-place_of.branch [
         | inl way ↦
@@ -703,7 +707,8 @@ impl-Guesses-ready-loop-slot-preserved it =
         ∙ ap (λ n. new ++ ready_from self writers (suc slot) (64 - suc slot) n) left-is
         ∙ push-on it.push.ensures.value (ready-on self writers slot rows it.loop-slot-test.is is) same,
       subst (Each_inside places writers 0) (sym it.push.ensures.value)
-        (inside-more places writers 0 slot all drafts (omega only long) each own))
+        (inside-more places writers 0 slot all drafts (omega only long) each own),
+      subst Each_short (sym it.push.ensures.value) (short-more all drafts short (grind only few)))
 
 pub impl-Guesses-plan-settle-settled-requires : goal.impl-Guesses-plan-settle-settled-requires-goal
 impl-Guesses-plan-settle-settled-requires it =

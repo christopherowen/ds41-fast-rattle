@@ -1,0 +1,39 @@
+-- How many rows of a pass make tokens. The mover takes 192 at most, and nine of a slot. Start at `Few`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.drive.specs.Sent use writes
+from Rattle.serve.specs use held_by, job_of
+from Rattle.serve.types use Engine, Job, Part
+from RattleGenerated.Prelude use None, Option, Some, cond, leb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub has_read : (held : ℕ) → Option Job → Bool
+has_read _ None = false
+has_read held (Some job) = leb job.prompt held
+
+-- The slot has a request whose prompt is read, so it has a row in each pass of those that write.
+abbrev pub is_writing : Engine → (slot : ℕ) → Bool
+is_writing engine slot = has_read (held_by slot engine) (job_of slot engine)
+
+-- So many of the first slots do.
+abbrev pub writing : Engine → (count : ℕ) → ℕ
+writing _ zero = 0
+writing engine (suc slot) = writing engine slot + cond (is_writing engine slot) 1 0
+
+-- The drafts of the first slots.
+abbrev pub drafts_in : (drafts : List (List ℕ)) → (count : ℕ) → ℕ
+drafts_in _ zero = 0
+drafts_in drafts (suc slot) = drafts_in drafts slot + length (get_or drafts slot [])
+
+abbrev pub rows_writing : Engine → List Part → ℕ
+rows_writing _ [] = 0
+rows_writing engine (part ∷ rest) =
+    cond (writes engine part) (length part.tokens + length part.drafts) 0 + rows_writing engine rest
+
+pub record Few (engine : Engine) (parts : List Part) : Type 0 where
+  pub all : rows_writing engine parts ≤ 192
+  pub each : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → writes engine part ≡ true
+      → (length part.tokens ≡ 1) × (length part.drafts ≤ 8)

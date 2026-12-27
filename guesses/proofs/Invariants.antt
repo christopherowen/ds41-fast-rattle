@@ -160,6 +160,6 @@ impl-Guesses-ready = record {
       (now.slot ≤ 64) × (length now.all ≡ now.slot) × (specs.all_of now.all + now.rows ≤ free)
         × (now.all ++ specs.ready_from self writers now.slot (64 - now.slot) now.rows
           ≡ specs.ready_from self writers 0 64 free)
-        × specs.Each_inside self.limits.places writers 0 now.all;
+        × specs.Each_inside self.limits.places writers 0 now.all × specs.Each_short now.all;
   loop-slot-measure = λ now. 64 - now.slot;
 }

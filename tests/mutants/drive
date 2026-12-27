@@ -767,3 +767,28 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
             if let Some(token) = first {
                 text.push(token);
                 text.push(token);
+----
+    if held < job.prompt {
+        return None;
+    }
+    let (count, line)
+=>
+    if held <= job.prompt {
+        return None;
+    }
+    let (count, line)
+----
+                    let count = self.forms.fitting(job.id, drafts.as_slice());
+                    drafts.truncate(count);
+=>
+                    let count = self.forms.fitting(job.id, drafts.as_slice());
+                    drafts.push(0);
+----
+            all.push(one);
+        }
+        slot += 1;
+=>
+            all.push(one);
+            slot += 1;
+        }
+        slot += 1;

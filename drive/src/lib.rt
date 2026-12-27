@@ -20,6 +20,7 @@ ghost { from Rattle.drive.specs.Taken use Both_take, Can_ask, Taken_so, length_f
 ghost { from Rattle.drive.specs.Turns use Given, Goes, In_turn, Kept, May_go, Starts };
 ghost { from Rattle.drive.types use Comes, Doing, Next, Sent };
 ghost { from Rattle.orders.specs use kind, may_end };
+ghost { from Rattle.drive.specs.Few use Few };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use Has_lines };
 ghost { from Rattle.serve.specs use job_of };
@@ -514,6 +515,7 @@ fn depart(books: Books, run: Running, stage: Stage, shown: Shown) -> Comes
     ensures all { Still_wait books.orders result }
     ensures means { Means result }
     requires some { 0 < length run.step.pass.parts }
+    requires few { Few run.step.pass.engine run.step.pass.parts }
     requires steps { (world : _) × Agrees world stage × Turn_fits books.pasts run world × (books.orders ≡ []) }
     requires memory { Waits_so books.mapping (mapped_in run.step.pass.engine) stage.mapped books.orders }
     ensures sent { Comes_sent result }

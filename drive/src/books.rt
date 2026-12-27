@@ -27,8 +27,9 @@ ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.orders.specs use All_wait, No_memory, Not_memory };
 ghost { from Rattle.orders.types use Cut, Drafting, Order };
 ghost { from Rattle.stage.specs use run };
-ghost { from Rattle.guesses.specs use Right, follow_of };
+ghost { from Rattle.guesses.specs use Each_short, Right, all_of, follow_of };
 ghost { from Rattle.drive.specs.Fitting use Empties, Lands, Makes_right, Still_begun };
+ghost { from Rattle.drive.specs.Few use writing };
 ghost { from Rattle.drive.specs.Follows use Follows };
 ghost { from Rattle.drive.specs.Lines use All_run, Has_line, Has_lines, Keeps_lines };
 ghost { from Rattle.lead.specs use Idle, Sized, picked, with_forks, work_of };
@@ -839,6 +840,7 @@ impl Books {
     /// guessed holds until the next one of these passes, whatever comes between.
     #[total]
     pub fn guess(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Option<Order>
+        requires lined { Has_lines self.old.lines engine.now }
         ensures plain { (self.new.mapping ≡ self.old.mapping) × ((order : _) → result ≡ Some order → Not_memory order) }
         ensures same { self.new.settings ≡ self.old.settings }
         ensures orders { self.new.orders ≡ self.old.orders }
@@ -898,6 +900,7 @@ impl Books {
     /// without a branch none has to. `can_try_spec_fork` gives slots up before it knows whether there is one.
     #[total]
     pub fn make_room(&mut self, stepper: &mut Stepper, stage: &Stage, shown: &Shown)
+        requires lined { Has_lines self.old.lines stepper.old.inner.engine }
         ensures slabs { Same_slabs self.old self.new (mapped_in stepper.old.inner.engine) (mapped_in stepper.new.inner.engine) }
         ensures says { Says self.old self.new stepper.old.inner stepper.new.inner }
         requires size { stepper.old.inner.engine.memory.count ≡ self.old.settings.slots }
@@ -922,7 +925,9 @@ impl Books {
 
     /// Whether the next pass is to have a branch.
     #[total]
-    fn has_side(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> bool {
+    fn has_side(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> bool
+        requires lined { Has_lines self.now.lines engine.now }
+    {
         let writers = writers(engine, self.lines.as_slice(), stage, shown);
         let [writer] = writers.as_slice() else {
             return false;
@@ -938,6 +943,7 @@ impl Books {
     /// wants beside them. `rows` is what the mover gets for the parts.
     #[total]
     pub fn branches(&self, run: &Running, rows: &[Part], stage: &Stage, shown: &Shown) -> Vec<Fork>
+        requires lined { Has_lines self.now.lines run.now.step.pass.engine }
         ensures fit { result ≢ [] → Forked run.now.step.pass.engine run.now.step.pass.parts result }
     {
         let ([part], [row]) = (run.parts(), rows) else {
@@ -981,7 +987,11 @@ impl Books {
     /// The drafts of each slot for the next pass. Where a text has to follow a grammar, these end before one that may not
     /// come, and before one that ends the text.
     #[total]
-    pub fn drafts(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> Vec<Vec<u32>> {
+    pub fn drafts(&self, engine: &Engine, stage: &Stage, shown: &Shown) -> Vec<Vec<u32>>
+        requires lined { Has_lines self.now.lines engine.now }
+        ensures few { all_of result ≤ 192 - writing engine.now engine.now.memory.count }
+        ensures short { Each_short result }
+    {
         let all = self.guesses.ready(writers(engine, self.lines.as_slice(), stage, shown).as_slice());
         let (mut fitting, mut slot) = (Vec::new(), 0);
         for one in all {

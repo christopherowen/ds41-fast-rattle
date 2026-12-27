@@ -1,12 +1,14 @@
 -- The slots that write.
 
-from RattleGenerated.Prelude use Some, ThisTarget
+from RattleGenerated.Prelude use Some, ThisTarget, cond
 mod Writing {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.drive.crate.proofs.Counting use take-most, writing-most
 from Rattle.drive.crate.proofs.Drafting use all-write-on, plan-taken
 from Rattle.drive.specs.Drafting use All_write
-from Rattle.guesses.specs use All_able, Plans, slots_fit, sources_of
+from Rattle.drive.specs.Few use is_writing, writing
+from Rattle.guesses.specs use All_able, Each_short, Plans, all_of, slots_fit, sources_of
 from Rattle.guesses.types use Writer
 from Rattle.serve.types use Engine
 from Rattle.shown.types use Shown
@@ -25,16 +27,25 @@ pub writing-writers-loop-slot-preserved : goal.writing-writers-loop-slot-preserv
 writing-writers-loop-slot-preserved it =
     let (count, _, few, write) = it.loop-slot.invariant in
     let (engine, stage, shown) : Engine × Stage × Shown = (it.args.engine.now, it.args.stage.now, it.args.shown.now) in
-    let more : (length it.after-match-writer.all ≤ it.slot.result) × All_write engine stage shown it.after-match-writer.all =
+    let more : (length it.after-match-writer.all ≡ writing engine it.loop-slot.slot + cond (is_writing engine it.loop-slot.slot) 1 0)
+        × All_write engine stage shown it.after-match-writer.all =
       elim it.after-match-writer.branch [
         | inl way ↦
             let is = way.all-is ∙ way.push.ensures.value in
-            (omega only (ap length is, length-push it.loop-slot.all way.in-Some.field-0, few, it.slot.is),
+            (grind only (ap length is, length-push it.loop-slot.all way.in-Some.field-0, few,
+                it.writer.ensures.some way.in-Some.field-0 way.in-Some.is),
               subst (All_write engine stage shown) (sym is)
                 (all-write-on engine stage shown it.loop-slot.all write (it.writer.ensures.value way.in-Some.field-0 way.in-Some.is)))
-        | inr way ↦ (omega only (ap length way.all-is, few, it.slot.is), subst (All_write engine stage shown) (sym way.all-is) write)
+        | inr way ↦ (grind only (ap length way.all-is, few, it.writer.ensures.none way.in-None.is),
+              subst (All_write engine stage shown) (sym way.all-is) write)
       ] in
-    (count, omega only (it.slot.is, it.loop-slot-test.is), more.0, more.1)
+    (count, omega only (it.slot.is, it.loop-slot-test.is),
+      more.0 ∙ ap (writing engine) {x = suc it.loop-slot.slot} {y = it.slot.result} (omega only it.slot.is), more.1)
+
+pub writing-writers-returns-clause-few : goal.writing-writers-returns-clause-few-goal
+writing-writers-returns-clause-few it =
+    let (count, inside, each, _) = it.loop-slot.invariant in
+    omega only (count, inside, each, writing-most it.args.engine.now it.loop-slot.slot)
 
 pub books-impl-Books-guess-returns-clause-takes : goal.books-impl-Books-guess-returns-clause-takes-goal
 books-impl-Books-guess-returns-clause-takes it order is =
@@ -48,3 +59,32 @@ books-impl-Books-guess-returns-clause-takes it order is =
           it.plan.ensures.is))
       (subst (λ writers. slots_fit writers old.guesses.limits ≡ true
           → All_able writers writers (sources_of it.borrow-plan.new writers it.held.result)) same it.plan.ensures.able)
+
+-- ## The drafts of all slots
+
+all-push : (all : List (List ℕ)) (one : List ℕ) → all_of (all ++ [ one ]) ≡ all_of all + length one
+all-push [] _ = omega
+all-push (_ ∷ rest) one = omega only (all-push rest one)
+
+short-push : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 8 → Each_short (all ++ [ one ])
+short-push [] _ _ few = (few, _)
+short-push (_ ∷ rest) one (here, later) few = (here, short-push rest one later few)
+
+pub books-impl-Books-drafts-loop-one-preserved : goal.books-impl-Books-drafts-loop-one-preserved-goal
+books-impl-Books-drafts-loop-one-preserved it =
+    let (sum, short, later) = it.loop-one.invariant in
+    let one = it.in-Some.field-0 in
+    let drafts = it.if-slot-count.drafts in
+    let now : it.loop-one.one-iterator ≡ one ∷ it.borrow-next.new = grind only (it.next.ensures.value, it.in-Some.is) in
+    let fewer : length drafts ≤ length one = elim it.if-slot-count.branch [
+        | inl way ↦ elim way.after-match-job.branch [
+            | inl some ↦ omega only (ap length (way.drafts-is ∙ some.drafts-is ∙ some.truncate.ensures.keeps),
+                take-most some.fitting-count.result one)
+            | inr none ↦ omega only (ap length (way.drafts-is ∙ none.drafts-is))
+          ]
+        | inr way ↦ omega only (ap length way.drafts-is)
+      ] in
+    let (here, rest) = subst Each_short now later in
+    let is = it.push.ensures.value in
+    (omega only (ap all_of is, all-push it.loop-one.fitting drafts, fewer, ap all_of now, sum),
+      subst Each_short (sym is) (short-push it.loop-one.fitting drafts short (omega only (fewer, here))), rest)

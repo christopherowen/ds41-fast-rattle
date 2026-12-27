@@ -1,0 +1,294 @@
+-- A turn has 192 rows that make tokens at most. Each slot that writes has one token left to run and up to eight drafts, and
+-- `guesses` leaves a row free for each of them. Start at `few-parts`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Counting ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Lemmas.Lists use same-some
+from Rattle.begin.specs.Runs use prompt_in
+from Rattle.drive.specs.Few use Few, drafts_in, has_read, is_writing, rows_writing, writing
+from Rattle.drive.specs.Sent use prompt_at, writes
+from Rattle.guesses.specs use Each_short, all_of
+from Rattle.order.types use Order, Shape, Slice
+from Rattle.serve.specs use Runs, Sane, held_by, if_some, job_of, nothing_wanted, part_for, part_of, parts_of, text_of
+from Rattle.serve.types use Engine, Job, Part, Want
+from Rattle.step.specs use Does, Passes, if_begun
+from Rattle.step.types use Asked, Choice, Next, Running, Stepper, Times
+from Rattle.turn.specs use Turned, chunk_of, stays, up_to, want_for
+from Rattle.turn.types use Waits
+from Rattle.weave.specs use chunk, idle, wants_with
+from Rattle.weave.types use Begun, Loop
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, length, set, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What is counted
+
+pub writing-most : (engine : Engine) (count : ℕ) → writing engine count ≤ count
+writing-most _ zero = omega
+writing-most engine (suc slot) = grind (writing-most engine slot)
+
+drafts-later : (first : List ℕ) (rest : List (List ℕ)) (count : ℕ)
+    → drafts_in (first ∷ rest) (suc count) ≡ length first + drafts_in rest count
+drafts-later _ _ zero = grind
+drafts-later first rest (suc count) = grind (drafts-later first rest count)
+
+none-in : (count : ℕ) → drafts_in [] count ≡ 0
+none-in zero = refl
+none-in (suc count) = grind (none-in count)
+
+pub drafts-most : (drafts : List (List ℕ)) (count : ℕ) → drafts_in drafts count ≤ all_of drafts
+drafts-most _ zero = omega
+drafts-most [] (suc count) = omega only (none-in (suc count))
+drafts-most (first ∷ rest) (suc count) = omega only (drafts-later first rest count, drafts-most rest count)
+
+short-at : (drafts : List (List ℕ)) (slot : ℕ) → Each_short drafts → length (get_or drafts slot []) ≤ 8
+short-at [] _ _ = grind
+short-at (_ ∷ _) zero (here, _) = here
+short-at (_ ∷ rest) (suc slot) (_, later) = short-at rest slot later
+
+rows-both : (engine : Engine) (one other : List Part)
+    → rows_writing engine (one ++ other) ≡ rows_writing engine one + rows_writing engine other
+rows-both _ [] _ = omega
+rows-both engine (_ ∷ rest) other = omega only (rows-both engine rest other)
+
+-- ## The part of one slot
+
+-- What a part of a slot that writes has.
+abbrev One : Engine → Want → (slot : ℕ) → Part → Type 0
+One engine want slot part =
+    (is_writing engine slot ≡ true) × (length part.tokens ≡ 1) × (length part.drafts ≤ length want.drafts)
+
+pub take-most : {A : Type 0} (count : ℕ) (all : List A) → length (take count all) ≤ length all
+take-most zero _ = omega
+take-most (suc _) [] = omega
+take-most (suc count) (_ ∷ rest) = omega only (take-most count rest)
+
+take-one : {A : Type 0} (rows from_ : ℕ) (all : List A) → rows ≡ 1 → from_ < length all
+    → length (take rows (drop from_ all)) ≡ 1
+take-one _ _ [] _ never = absurd (omega only never)
+take-one zero _ (_ ∷ _) never _ = absurd (omega only never)
+take-one (suc zero) zero (_ ∷ _) _ _ = refl
+take-one (suc (suc _)) zero (_ ∷ _) never _ = absurd (omega only never)
+take-one (suc rows) (suc from_) (_ ∷ rest) one inside = take-one (suc rows) from_ rest one (omega only inside)
+
+none-made : {part : Part} (rows : ℕ) {it : Part} → cond (eqb rows 0) None (Some it) ≡ Some part → eqb rows 0 ≡ false
+none-made zero never = absurd (grind only never)
+none-made (suc _) _ = grind
+
+drafts-few : (test : Bool) (count : ℕ) (all : List ℕ) → length (cond test (take count all) []) ≤ length all
+drafts-few true count all = take-most count all
+drafts-few false _ _ = omega
+
+one-left : {job : Job} {slot : ℕ} {engine : Engine} → Runs job slot engine.memory (text_of slot engine)
+    → job.prompt ≤ held_by slot engine
+    → length (text_of slot engine) ≡ held_by slot engine + 1
+one-left {job} {slot} {engine} runs read = grind (runs.waits, runs.single, read)
+
+part-one : (engine : Engine) → Sane engine.memory engine.texts engine.jobs → (want : Want) (slot : ℕ) (part : Part)
+    → part_of want slot engine ≡ Some part → writes engine part ≡ true → One engine want slot part
+part-one engine sane want slot part is write = on (job_of slot engine) refl is
+  where
+    made : Job → ℕ → Part
+    made job rows = record {
+      slot = slot; from = held_by slot engine; tokens = take rows (drop (held_by slot engine) (text_of slot engine));
+      drafts = cond (eqb rows (length (text_of slot engine) - held_by slot engine))
+        (take (job.end - length (text_of slot engine) - 1) want.drafts) [];
+    }
+
+    on : (job : Option Job) → job_of slot engine ≡ job
+        → part_for want slot (held_by slot engine) (text_of slot engine) job ≡ Some part → One engine want slot part
+    on None _ never = absurd (grind only never)
+    on (Some job) has there =
+        let text = text_of slot engine in
+        let from_ = held_by slot engine in
+        let rows = min want.rows (length text - from_) in
+        let runs = sane.runs slot job has in
+        let some : eqb rows 0 ≡ false = none-made {part = part} rows there in
+        let is_part : part ≡ made job rows = same-some (sym there ∙ ap (λ test. cond test None (Some (made job rows))) some) in
+        let inside : ltb slot engine.memory.count ≡ true = grind only runs.inside in
+        let at : prompt_at engine slot ≡ job.prompt =
+          ap (λ test. cond test (prompt_in (job_of slot engine)) 0) inside ∙ ap prompt_in has in
+        let after : leb (prompt_at engine slot) from_ ≡ true = subst (λ part. writes engine part ≡ true) is_part write in
+        let read : job.prompt ≤ from_ = grind only (after, at) in
+        let left : length text ≡ from_ + 1 = one-left {engine = engine} runs read in
+        let one : rows ≡ 1 = grind only (some, left) in
+        (ap (has_read from_) has ∙ grind only read,
+          ap (λ (part : Part). length part.tokens) is_part ∙ take-one rows from_ text one runs.waits,
+          subst (λ (part : Part). length part.drafts ≤ length want.drafts) (sym is_part)
+            (drafts-few (eqb rows (length text - from_)) (job.end - length text - 1) want.drafts))
+
+-- ## All parts
+
+wants-few : {want : Want} {slices : List Slice} {first held : ℕ} {drafts : List ℕ} {stays : Bool} (job : Option Job)
+    → want ≡ want_for slices first drafts stays held job → length want.drafts ≤ length drafts
+wants-few {drafts} None is = omega only (ap (λ (want : Want). length want.drafts) is)
+wants-few {want} {slices} {first} {held} {drafts} {stays} (Some job) is =
+    on (ltb held job.prompt) (cond stays 0 (up_to first (chunk_of job.id slices))) is
+  where
+    on : (test : Bool) (rows : ℕ)
+        → want ≡ cond test (record { rows = rows; drafts = [] }) (record { rows = job.end; drafts = drafts })
+        → length want.drafts ≤ length drafts
+    on true _ is = omega only (ap (λ (want : Want). length want.drafts) is)
+    on false _ is = omega only (ap (λ (want : Want). length want.drafts) is)
+
+-- Neither a chunk nor a slot that has none has drafts.
+set-few : (all : List Want) (at slot rows : ℕ)
+    → length (get_or (set all at (chunk rows)) slot nothing_wanted).drafts ≤ length (get_or all slot nothing_wanted).drafts
+set-few [] _ _ _ = omega
+set-few (_ ∷ _) zero zero _ = omega
+set-few (_ ∷ _) zero (suc _) _ = omega
+set-few (_ ∷ _) (suc _) zero _ = omega
+set-few (_ ∷ rest) (suc at) (suc slot) rows = set-few rest at slot rows
+
+idle-few : (all : List Want) (count slot : ℕ)
+    → length (get_or (all ++ idle count) slot nothing_wanted).drafts ≤ length (get_or all slot nothing_wanted).drafts
+idle-few [] zero _ = omega
+idle-few [] (suc _) zero = omega
+idle-few [] (suc count) (suc slot) = idle-few [] count slot
+idle-few (_ ∷ _) _ zero = omega
+idle-few (_ ∷ rest) count (suc slot) = idle-few rest count slot
+
+with-few : (begun : Option Begun) (ends : Bool) (wants : List Want) (slot : ℕ)
+    → length (get_or (wants_with begun ends wants) slot nothing_wanted).drafts ≤ length (get_or wants slot nothing_wanted).drafts
+with-few None _ _ _ = omega
+with-few (Some one) ends wants slot =
+    omega only (set-few (wants ++ idle (one.slot + 1 - length wants)) one.slot slot (cond ends one.rows 0),
+      idle-few wants (one.slot + 1 - length wants) slot)
+
+in-either : {A : Type 0} (one : List A) {other : List A} (at : ℕ) {it : A} → get_elem? (one ++ other) at ≡ Some it
+    → (get_elem? one at ≡ Some it) ⊎ ((place : ℕ) × (get_elem? other place ≡ Some it))
+in-either [] at is = inr (at, is)
+in-either (_ ∷ _) zero is = inl is
+in-either (_ ∷ rest) (suc at) is = in-either rest at is
+
+only-one : (test : Bool) (it : Option Part) (place : ℕ) {part : Part} → get_elem? (cond test (if_some it) []) place ≡ Some part
+    → it ≡ Some part
+only-one false _ _ never = absurd (grind only never)
+only-one true None _ never = absurd (grind only never)
+only-one true (Some _) zero is = is
+only-one true (Some _) (suc _) never = absurd (grind only never)
+
+if-few : (engine : Engine) (test : Bool) (it : Option Part) (most : ℕ)
+    → ((part : Part) → it ≡ Some part → writes engine part ≡ true → length part.tokens + length part.drafts ≤ most)
+    → rows_writing engine (cond test (if_some it) []) ≤ most
+if-few _ false _ _ _ = omega
+if-few _ true None _ _ = omega
+if-few engine true (Some part) most each = on (writes engine part) (each part refl)
+  where
+    on : (test : Bool) → (test ≡ true → length part.tokens + length part.drafts ≤ most)
+        → cond test (length part.tokens + length part.drafts) 0 + 0 ≤ most
+    on true few = omega only (few refl)
+    on false _ = omega
+
+-- What was wanted of each slot, and what comes of it.
+mod _ (engine : Engine) (sane : Sane engine.memory engine.texts engine.jobs) (wants : List Want) (drafts : List (List ℕ))
+    (each : (slot : ℕ) → slot < engine.memory.count
+        → length (get_or wants slot nothing_wanted).drafts ≤ length (get_or drafts slot [])) where
+  count-is : {test : Bool} → test ≡ true → (cond {A = ℕ} test 1 0) ≡ 1
+  count-is is = grind only is
+
+  slot-few : (slot : ℕ) → slot < engine.memory.count
+      → rows_writing engine (cond (ltb slot (length wants)) (if_some (part_of (get_or wants slot nothing_wanted) slot engine)) [])
+        ≤ cond (is_writing engine slot) 1 0 + length (get_or drafts slot [])
+  slot-few slot inside = if-few engine (ltb slot (length wants)) (part_of (get_or wants slot nothing_wanted) slot engine) _
+      (λ part is write.
+        let (is_one, tokens, few) = part-one engine sane (get_or wants slot nothing_wanted) slot part is write in
+        omega only (count-is is_one, tokens, few, each slot inside))
+
+  rows-few : (count : ℕ) → count ≤ engine.memory.count
+      → rows_writing engine (parts_of engine wants count) ≤ writing engine count + drafts_in drafts count
+  rows-few zero _ = omega
+  rows-few (suc slot) inside = omega only (
+      rows-both engine (parts_of engine wants slot)
+        (cond (ltb slot (length wants)) (if_some (part_of (get_or wants slot nothing_wanted) slot engine)) []),
+      rows-few slot (omega only inside), slot-few slot (omega only inside))
+
+  each-one : (count : ℕ) → count ≤ engine.memory.count → (at : ℕ) (part : Part) → get_elem? (parts_of engine wants count) at ≡ Some part
+      → (slot : ℕ) × (slot < engine.memory.count) × (part_of (get_or wants slot nothing_wanted) slot engine ≡ Some part)
+  each-one zero _ _ _ never = absurd (grind only never)
+  each-one (suc slot) inside at part is =
+      elim (in-either (parts_of engine wants slot) at is) [
+        | inl first ↦ each-one slot (omega only inside) at part first
+        | inr (_, last) ↦ (slot, omega only inside,
+            only-one (ltb slot (length wants)) (part_of (get_or wants slot nothing_wanted) slot engine) _ last)
+      ]
+
+  pub few-parts : engine.memory.count ≤ 64 → all_of drafts ≤ 192 - writing engine engine.memory.count → Each_short drafts
+      → Few engine (parts_of engine wants engine.memory.count)
+  few-parts small all short = record {
+    all = omega only (rows-few engine.memory.count omega, drafts-most drafts engine.memory.count, all, small,
+      writing-most engine engine.memory.count);
+    each = λ at part is write.
+      let (slot, inside, made) = each-one engine.memory.count omega at part is in
+      let (_, tokens, few) = part-one engine sane (get_or wants slot nothing_wanted) slot part made write in
+      (tokens, omega only (few, each slot inside, short-at drafts slot short));
+  }
+
+-- ## What `step` makes of them
+
+passes-few : {self : Stepper} {wants : List Want} {one : Option Begun} {ends : Bool} {run : Running} (drafts : List (List ℕ))
+    → Passes self wants one ends run → Sane self.inner.engine.memory self.inner.engine.texts self.inner.engine.jobs
+    → ((slot : ℕ) → slot < self.inner.engine.memory.count
+        → length (get_or wants slot nothing_wanted).drafts ≤ length (get_or drafts slot []))
+    → self.inner.engine.memory.count ≤ 64
+    → all_of drafts ≤ 192 - writing self.inner.engine self.inner.engine.memory.count → Each_short drafts
+    → Few run.step.pass.engine run.step.pass.parts
+passes-few {self} {wants} {ends} {run} drafts passes sane each small all short =
+    subst (λ engine. Few engine run.step.pass.parts) (sym passes.engine) (subst (Few self.inner.engine) (sym passes.parts)
+      (few-parts self.inner.engine sane (wants_with self.inner.begun ends wants) drafts
+        (λ slot inside. omega only (with-few self.inner.begun ends wants slot, each slot inside)) small all short))
+
+either-few : (begun : Option Begun) (wants : List Want) (slot : ℕ)
+    → length (get_or (if_begun begun [] wants) slot nothing_wanted).drafts ≤ length (get_or wants slot nothing_wanted).drafts
+either-few None _ _ = omega
+either-few (Some _) _ _ = omega
+
+-- What is known of the engine before the turn, and of the drafts for it.
+abbrev Fit : Engine → (drafts : List (List ℕ)) → Type 0
+Fit engine drafts =
+    Sane engine.memory engine.texts engine.jobs × (engine.memory.count ≤ 64)
+      × (all_of drafts ≤ 192 - writing engine engine.memory.count)
+
+same-run : {run run' : Running} → Next.Pass run ≡ Next.Pass run' → run' ≡ run
+same-run is = grind only is
+
+run-few : {run run' : Running} → Next.Pass run ≡ Next.Pass run' → Few run'.step.pass.engine run'.step.pass.parts
+    → Few run.step.pass.engine run.step.pass.parts
+run-few is few = subst (λ (run : Running). Few run.step.pass.engine run.step.pass.parts) (same-run is) few
+
+turn-few : {self : Stepper} {asked : Option Asked} {order : Order} {shape : Shape} {firsts : List ℕ} {wants : List Want}
+    {before after : Waits} {times : Times} (drafts : List (List ℕ)) (choice : Choice) {run : Running}
+    → Turned self.inner.engine order shape drafts firsts wants before after → Does self asked wants after drafts times choice (Next.Pass run)
+    → Sane self.inner.engine.memory self.inner.engine.texts self.inner.engine.jobs → self.inner.engine.memory.count ≤ 64
+    → all_of drafts ≤ 192 - writing self.inner.engine self.inner.engine.memory.count → Each_short drafts
+    → Few run.step.pass.engine run.step.pass.parts
+turn-few {self} drafts Choice.Others _ (this, made, is, same, others) sane small all short =
+    let (sane', small', all') = subst (λ (inner : Loop). Fit inner.engine drafts) (sym same.inner) (sane, small, all) in
+    run-few is (passes-few drafts others.passes sane'
+      (λ slot inside. wants-few {slices = []} {first = 0} {stays = true} (job_of slot this.inner.engine) (others.each slot inside))
+      small' all' short)
+turn-few drafts (Choice.Stop _ _) _ (_, _, never, _, _) _ _ _ _ = absurd (grind only never)
+turn-few {self} {firsts} {wants} {before} drafts Choice.Go turned (this, made, is, same, those) sane small all short =
+    let (sane', small', all') = subst (λ (inner : Loop). Fit inner.engine drafts) (sym same.inner) (sane, small, all) in
+    run-few is (passes-few drafts those.passes sane'
+      (λ slot inside. omega only (either-few this.inner.begun wants slot,
+        wants-few {slices = turned.turn.slices} {first = get_or firsts slot 0} {stays = stays slot self.inner.engine before.holds}
+          (job_of slot self.inner.engine) (turned.each slot (omega only (inside, ap (λ (inner : Loop). inner.engine.memory.count) same.inner)))))
+      small' all' short)
+
+-- The same with what the driver has: `slice` is `drafts`.
+pub pass-few : {self : Stepper} {asked : Option Asked} {order : Order} {shape : Shape} {firsts : List ℕ} {wants : List Want}
+    {before after : Waits} {times : Times} {slice drafts : List (List ℕ)} {choice : Choice} {result : Next} {run : Running}
+    → result ≡ Next.Pass run → slice ≡ drafts → Turned self.inner.engine order shape slice firsts wants before after
+    → Does self asked wants after slice times choice result
+    → Sane self.inner.engine.memory self.inner.engine.texts self.inner.engine.jobs → self.inner.engine.memory.count ≤ 64
+    → all_of drafts ≤ 192 - writing self.inner.engine self.inner.engine.memory.count → Each_short drafts
+    → Few run.step.pass.engine run.step.pass.parts
+pass-few {self} {asked} {wants} {after} {times} {slice} {choice} is same turned does sane small all short =
+    turn-few {self = self} slice choice turned (subst (Does self asked wants after slice times choice) is does) sane small
+      (omega only (all, ap all_of same)) (subst Each_short (sym same) short)

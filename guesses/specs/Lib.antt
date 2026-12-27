@@ -754,6 +754,11 @@ abbrev pub all_of : List (List ℕ) → ℕ
 all_of [] = 0
 all_of (drafts ∷ rest) = length drafts + all_of rest
 
+-- No slot has more than eight.
+abbrev pub Each_short : List (List ℕ) → Type 0
+Each_short [] = ⊤
+Each_short (drafts ∷ rest) = (length drafts ≤ 8) × Each_short rest
+
 -- No draft stands after the request's last token, or after the model's last position.
 abbrev pub Inside : (places : ℕ) → Writer → (drafts : List ℕ) → Type 0
 Inside places writer drafts =

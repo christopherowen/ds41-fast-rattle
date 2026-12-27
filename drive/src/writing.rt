@@ -4,6 +4,8 @@ ghost { from native.List use length };
 ghost { from Rattle.drive.specs use can_draft };
 ghost { from Rattle.drive.specs.Cuts use all_wrote };
 ghost { from Rattle.drive.specs.Drafting use All_write, Writes };
+ghost { from Rattle.drive.specs.Few use is_writing, writing };
+ghost { from Rattle.drive.specs.Lines use Has_lines };
 
 use crate::flying::line_of;
 use crate::request::Line;
@@ -16,7 +18,9 @@ use std::vec::Vec;
 /// All slots that write. `stage` says for which ones the drafter can guess.
 #[total]
 pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Shown) -> Vec<Writer<'a>>
+    requires lined { Has_lines lines.now engine.now }
     ensures few { length result ≤ engine.now.memory.count }
+    ensures each { length result ≡ writing engine.now engine.now.memory.count }
     ensures write { All_write engine.now stage.now shown.now result }
 {
     let (count, mut all, mut slot) = (engine.memory().count(), Vec::new(), 0);
@@ -29,19 +33,21 @@ pub fn writers<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Sh
     all
 }
 
-/// The slot, if it writes: all of its text but the last token has run, and that one isn't of the prompt.
+/// The slot, if it writes: its prompt is read. Then all of its text has run but the last token.
 #[total]
 fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Shown, slot: u32) -> Option<Writer<'a>>
     requires { slot < engine.now.memory.count }
+    requires lined { Has_lines lines.now engine.now }
     ensures { (one : _) → result ≡ Some one → Writes engine.now stage.now shown.now one }
+    ensures some { (one : _) → result ≡ Some one → is_writing engine.now slot ≡ true }
+    ensures none { result ≡ None → is_writing engine.now slot ≡ false }
 {
     let job = engine.job(slot)?;
     let (text, held) = (engine.text(slot), engine.held(slot));
-    let count = text.len() as u32;
-    if held < job.prompt || held >= count || count - held != 1 {
+    if held < job.prompt {
         return None;
     }
-    let line = line_of(lines, job.id)?;
+    let (count, line) = (text.len() as u32, line_of(lines, job.id).unwrap());
     // The mover wouldn't take a slot that has a picture to come.
     let can = can_draft(stage, slot, held) && !shown.has_places(slot);
     Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can, text })

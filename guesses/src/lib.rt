@@ -18,7 +18,7 @@ ghost { from Rattle.orders.types use Order as OrderOf };
 ghost { from Rattle.routes.specs use Right as Known };
 ghost {
     from Rattle.guesses.specs use
-        All_able, All_left, All_served, Asked_right, Each_inside, Empty, Good, Inside, Learns, New_beside, Plans, Question_there, Ran,
+        All_able, All_left, All_served, Asked_right, Each_inside, Each_short, Empty, Good, Inside, Learns, New_beside, Plans, Question_there, Ran,
         Right, Served, Was_open, all_of, as_planned, base_of, by_chance, certain_of, chosen_of, counted_of,
         drafting_of, drawn, ends_same, first_source, fits, flat, follow_of, followed_of, guessed, heard_of,
         is_there_tree, known, last_of,
@@ -1293,6 +1293,7 @@ impl Guesses {
         ensures slots { length result ≡ 64 }
         ensures rows { all_of result ≤ lesser 192 self.now.limits.rows - length writers.now }
         ensures inside { Each_inside self.now.limits.places writers.now 0 result }
+        ensures short { Each_short result }
     {
         let mut rows = less(lesser(ROWS, self.limits.rows), at_most(writers.len(), ROWS));
         let (mut all, mut slot) = (Vec::new(), 0);

@@ -10,6 +10,7 @@ pub mod Between
 pub mod Blame
 pub mod Branching
 pub mod Choosing
+pub mod Counting
 pub mod Cuts
 pub mod Departing
 pub mod Drafting

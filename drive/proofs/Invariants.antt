@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use Some, ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.given as given
 from Rattle.drive.specs.Drafting use All_write
+from Rattle.drive.specs.Few use writing
 from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines
 from Rattle.drive.types use Sent, pictures-Held as Held
 from Rattle.drive.specs use
@@ -15,7 +16,7 @@ from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
-from Rattle.guesses.specs use Right
+from Rattle.guesses.specs use Each_short, Right, all_of
 from Rattle.begin.specs use Fits, Is_clean
 from Rattle.begin.specs.Mover use World
 from Rattle.drive.specs.Fitting use Empties
@@ -356,13 +357,20 @@ flying-copy_parts = record { loop-part = λ now. now.all ++ now.part-iterator �
 abbrev pub writing-writers {𝓁} : given.writing-writers-given {𝓁, _}
 writing-writers = record {
   loop-slot = λ now.
-      (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count) × (length now.all ≤ now.slot)
+      (now.count ≡ now.engine.now.memory.count) × (now.slot ≤ now.count)
+        × (length now.all ≡ writing now.engine.now now.slot)
         × All_write now.engine.now now.stage.now now.shown.now now.all;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
 abbrev pub writing-that_write {𝓁} : given.writing-that_write-given {𝓁, _}
 writing-that_write = record { loop-part = λ now. now.all ++ all_wrote now.engine.now now.part-iterator ≡ all_wrote now.engine.now now.parts.now; }
+
+abbrev pub books-impl-Books-drafts {𝓁} : given.books-impl-Books-drafts-given {𝓁, _}
+books-impl-Books-drafts = record {
+  loop-one = λ now.
+      (all_of now.fitting + all_of now.one-iterator ≤ all_of now.one-iterator-initial) × Each_short now.fitting × Each_short now.one-iterator;
+}
 
 abbrev pub books-impl-Books-land {𝓁} : given.books-impl-Books-land-given {𝓁, _}
 books-impl-Books-land = record {
