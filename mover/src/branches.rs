@@ -15,7 +15,7 @@ use crate::mover::Loaded;
 use crate::orders::{Answer, Branch, Cut};
 use crate::pass::{BRANCHES, Branched};
 use crate::passes::pause;
-use crate::slots::{CARRY, HALVED, Known, RING, Slots, TABLE, TAP, TAPPED, UNSURE, UNSURE_PAIRS};
+use crate::slots::{CARRY, DRAFTED, HALVED, Known, RING, Slots, TABLE, TAP, TAPPED, UNSURE, UNSURE_PAIRS};
 use crate::work::{LONGEST, SLOTS, Work};
 use std::ops::Range;
 
@@ -146,7 +146,7 @@ impl Slots {
         let program = &kernels.core.slots;
         program.snapshot_slots(
             stream,
-            &*kernels.two([LAYERS + 1, slots], [576, 1], |shape| program.prepare_snapshot_slots(shape))?,
+            &*kernels.two([LAYERS + 1, slots], [1024, 1], |shape| program.prepare_snapshot_slots(shape))?,
             &*stream.read(&unsure.starts, ..slots)?,
             &*stream.read(&unsure.starts, slots..2 * slots)?,
             &*stream.read(&self.ring, ..slots * RING)?.of()?,
@@ -261,8 +261,8 @@ impl Slots {
             check!((one.slot as usize) < SLOTS && !taken, "a branch of slot {slot} gets slot {}", one.slot);
             let longest = if at == 0 { BRANCH } else { 1 };
             check!(
-                one.depth < UNSURE as u32 - 1 && (1..=longest).contains(&one.length)
-                    && base <= LONGEST - UNSURE as u32 - BRANCH,
+                one.depth < DRAFTED as u32 && (1..=longest).contains(&one.length)
+                    && base < LONGEST - DRAFTED as u32 - BRANCH,
                 "a branch of slot {slot} at {base} after {} drafts, with {} tokens", one.depth, one.length
             );
         }

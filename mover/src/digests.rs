@@ -87,7 +87,7 @@ impl DecodeProbe {
         let rows = if tree {
             crate::passes::paged_decode::MAX_C1_TREE_ROWS
         } else {
-            crate::slots::UNSURE
+            crate::slots::DRAFTED + 1
         };
         let buffer = device.zeros("d_tp2_replay_layers", HEAD * rows * STREAMS)?;
         device.settle()?;

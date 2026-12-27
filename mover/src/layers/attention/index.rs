@@ -14,8 +14,9 @@ use crate::check;
 use crate::packed::Packed;
 use std::ops::Range;
 use crate::model::{HIDDEN, QUERY, SCALED, halves};
-use crate::pass::Text;
+use crate::pass::{Part, Pass, Text};
 use crate::products::{self, Coded};
+use crate::weights::Chooser;
 
 /// The index has 32 heads of 128 numbers for each row.
 const HEADS: usize = 32;
@@ -57,15 +58,47 @@ pub fn fits(packed: &Packed) -> Result<()> {
     Ok(())
 }
 
+/// Where so many rows have their queries, of the `most` that there is room for.
+fn made(m: usize, most: usize) -> Queries {
+    let part = |start: usize, bytes: usize| most * start..most * start + m * bytes;
+    Queries { coded: part(AT_CODED, CODED), counts: part(AT_COUNTS, COUNTS) }
+}
+
+/// The queries of up to eight rows of a decode pass and the weights of their heads, in one kernel.
+/// `kv_search::launch_front`.
+pub fn ask_at_once(
+    on: On<'_>, chooser: &Chooser, m: usize, pass: &Pass, speeds: &Read<'_, f32>, rows: &mut Rows,
+) -> Result<Queries> {
+    /// Four blocks for the weights of the heads, and one for each 32 columns of the queries.
+    const BLOCKS: usize = 4 + HEADS * WIDTH / 32;
+    let On { kernels, stream, .. } = on;
+    let queries = made(m, rows.scale.len());
+    let ([], [coded, counts]) = stream.parts(&mut rows.shared, [], [queries.coded.clone(), queries.counts.clone()])?;
+    let program = &kernels.attention.ask;
+    program.ask(
+        stream,
+        &*kernels.one(BLOCKS, 128, |shape| program.prepare_ask(shape))?,
+        &*stream.read(&rows.codes, ..m * QUERY)?.of()?,
+        &*stream.read(&rows.scales, ..m * QUERY / SCALED)?.of()?,
+        &*stream.read(&chooser.queries.weight, ..)?.of()?,
+        &*stream.read(&chooser.queries.scale, ..)?.of()?,
+        &*stream.read(&rows.input, ..m * HIDDEN)?.of()?,
+        &*stream.read(&chooser.weights, ..)?.of()?,
+        &*pass.read(stream, Part::Positions)?.of()?,
+        &**speeds,
+        &mut *coded.of()?,
+        &mut *counts.of()?,
+    )?;
+    Ok(queries)
+}
+
 /// Makes the queries for the index in `Rows::shared`. Rows of a decode pass have the packed matrix for that.
 pub fn ask(
     on: On<'_>, asks: &Choosing<'_>, few: Option<&Packed>, places: Places<'_>, speeds: &Read<'_, f32>, rows: &mut Rows,
 ) -> Result<Queries> {
     let On { kernels, stream, .. } = on;
     let (m, most) = (asks.rows.len(), rows.scale.len());
-    let part = |start: usize, bytes: usize| most * start..most * start + m * bytes;
-    let plain = part(AT_PLAIN, PLAIN);
-    let queries = Queries { coded: part(AT_CODED, CODED), counts: part(AT_COUNTS, COUNTS) };
+    let (plain, queries) = (most * AT_PLAIN..most * AT_PLAIN + m * PLAIN, made(m, most));
     let packed = few.filter(|_| m <= PACKED);
     if let Some(packed) = packed {
         multiply_packed(on, packed, &places.positions(stream, asks.rows.clone())?, speeds, plain.clone(), rows)?;

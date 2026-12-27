@@ -776,8 +776,9 @@ def balance_shares(l):
 @same.launch('p20b_attn_window_l2pf_kernel')
 def prefetch_two(l):
     l.built_in('its number of threads', {'<0>': l.block})
-    a, size, b, other, pause, *how = l.arguments
-    assert (b, other) == ('0', '0')
+    # The last one can stop it when it runs, and only for the experts of two nodes.
+    a, size, b, other, pause, *how, unless = l.arguments
+    assert (b, other, unless) == ('0', '0', '0')
     return 'prefetch_two', [a, size, *no, pause, *how]
 
 @same.launch('lctx_csa2_flash_decode_cqsp_splitk_kernel')

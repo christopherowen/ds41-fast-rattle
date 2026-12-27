@@ -1070,6 +1070,18 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.chunks(51, 351, 301)?;
     all.phase("prefill_36100");
     all.chunks(51, 36100, 9000)?;
+    for slots in [&[51][..], &[0, 51, 1], &[51, 0, 1, 2, 3, 9, 4, 5]] {
+        all.phase(&format!("decode_far_of_{}", slots.len()));
+        let rows: Vec<_> = slots.iter().map(|&slot| (slot, all.length(slot), 1)).collect();
+        let work = all.work(Kind::Decode, &rows);
+        all.run(&work, 0, SAMPLE)?;
+    }
+    all.phase("verify_far");
+    all.verify(&[51], 7, 2)?;
+    all.phase("verify_most");
+    all.verify(&[9], 15, 4)?;
+    all.phase("verify_most_far");
+    all.verify(&[51, 9], 15, 9)?;
     for depth in 1..=5 {
         all.phase(&format!("draft_1_of_{depth}"));
         all.draft(&[9], depth)?;
@@ -1221,7 +1233,7 @@ fn more(all: &mut Engine) -> Result<()> {
         all.phase(&format!("draft_after_{length}"));
         all.draft(&[62], 5)?;
         // `slots::UNSURE` is the most that a pass takes of one slot.
-        for rows in 1..=9 {
+        for rows in 1..=16 {
             all.phase(&format!("rows_{rows}_after_{length}"));
             let work = all.work(Kind::Decode, &[(62, all.length(62), rows)]);
             all.run(&work, 0, SAMPLE)?;

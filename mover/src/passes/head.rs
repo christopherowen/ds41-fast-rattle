@@ -444,6 +444,7 @@ impl Head {
             stream,
             &*kernels.one(count, 256, |shape| program.prepare_choose_tokens(shape))?,
             &*stream.read(&self.scores, ..count * head_rows)?,
+            &*stream.read(&rows.input, ..count * HIDDEN)?,
             &*pass.read_rows(stream, Part::Seeds, 0..count)?.of()?,
             &*pass.read_rows(stream, Part::SampledAt, 0..count)?.of()?,
             &*pass.read_rows(stream, Part::Temperatures, 0..count)?.of()?,
