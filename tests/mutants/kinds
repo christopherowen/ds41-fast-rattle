@@ -1,0 +1,264 @@
+bytes / PAGE + if bytes % PAGE == 0 { 0 } else { 1 }
+=>
+bytes / PAGE
+----
+let room = if bytes - from < PAGE { bytes - from } else { PAGE };
+=>
+let room = PAGE;
+----
+        let skip = span.from - from;
+=>
+        let skip = 0;
+----
+        let before = from - span.from;
+=>
+        let before = 0;
+----
+layer <= DRAFT || layer >= EXPERTS && layer <= EXPERTS + DRAFT
+=>
+layer <= DRAFT
+----
+layer <= DRAFT || layer >= EXPERTS && layer <= EXPERTS + DRAFT
+=>
+layer < DRAFT || layer >= EXPERTS && layer <= EXPERTS + DRAFT
+----
+if part > 0 && is_read(span.layer) {
+=>
+if is_read(span.layer) {
+----
+new.push((its, had.saturating_add(part)));
+=>
+new.push((its, part));
+----
+if its == layer && !is_there {
+=>
+if its == layer {
+----
+    if !is_there {
+        new.push((layer, part));
+    }
+
+=>
+
+----
+if one.1 > most {
+=>
+if one.1 >= most {
+----
+                most = one.1;
+
+=>
+
+----
+if *one < COLD && *one % EXPERTS < layer {
+=>
+if *one % EXPERTS < layer {
+----
+if *one < COLD && *one % EXPERTS < layer {
+=>
+if *one < COLD && *one < layer {
+----
+below <= one && places_below(layers, DRAFT) - below <= two
+=>
+below <= one
+----
+below <= one && places_below(layers, DRAFT) - below <= two
+=>
+below <= one && places_below(layers, DRAFT) <= two
+----
+    while away <= middle {
+=>
+    while away < middle {
+----
+while border < DRAFT && places_below(layers, border + 1) <= one {
+=>
+while border < DRAFT && places_below(layers, border + 1) < one {
+----
+while border < DRAFT && places_below(layers, border + 1) <= one {
+=>
+while border <= DRAFT && places_below(layers, border + 1) <= one {
+----
+let its = if kinds[at] == 1 || kinds[at] == 2 { kinds[at] } else { 0 };
+=>
+let its = if kinds[at] == 1 || kinds[at] == 2 { kinds[at] } else { 3 };
+----
+        let mut at = kinds.len();
+        while at > 0 {
+            at -= 1;
+=>
+        let mut at = kinds.len();
+        while at > 1 {
+            at -= 1;
+----
+    if let Some(page) = unclear.take() {
+        return Some(page);
+    }
+
+=>
+
+----
+if experts { *layer >= EXPERTS && *layer < COLD } else { *layer < EXPERTS };
+=>
+if experts { *layer >= EXPERTS } else { *layer < EXPERTS };
+----
+if experts { *layer >= EXPERTS && *layer < COLD } else { *layer < EXPERTS };
+=>
+*layer < COLD;
+----
+            found.push(None);
+            continue;
+=>
+            continue;
+----
+let is_one = if its == DRAFT { draft } else { its < border };
+=>
+let is_one = its < border;
+----
+let is_one = if its == DRAFT { draft } else { its < border };
+=>
+let is_one = if its == DRAFT { draft } else { its <= border };
+----
+            pick(&mut piles.two, &mut piles.unclear, &mut piles.one)
+=>
+            pick(&mut piles.one, &mut piles.unclear, &mut piles.two)
+----
+one: Pile::of(kinds, 1), two: Pile::of(kinds, 2) };
+=>
+one: Pile::of(kinds, 1), two: Pile::of(kinds, 1) };
+----
+two as u128 + below as u128 <= one as u128 + above as u128
+=>
+two <= one
+----
+two as u128 + below as u128 <= one as u128 + above as u128
+=>
+two as u128 + below as u128 < one as u128 + above as u128
+----
+let own = serve(layers, false, border, draft, &mut piles);
+=>
+let own = serve(layers, true, border, draft, &mut piles);
+----
+after(after(after(Vec::new(), unclear), one), two)
+=>
+after(after(Vec::new(), one), two)
+----
+after(after(after(Vec::new(), unclear), one), two)
+=>
+after(after(after(Vec::new(), unclear), two), one)
+----
+if *layer == piece.layer && *layer >= EXPERTS {
+=>
+if *layer == piece.layer {
+----
+if *layer == piece.layer && *layer >= EXPERTS {
+=>
+if *layer >= EXPERTS {
+----
+piece = Piece { at: piece.at + piece.len, len: 1, layer: *layer };
+=>
+piece = Piece { at: piece.at + 1, len: 1, layer: *layer };
+----
+        }
+    }
+    pieces.push(piece);
+    pieces
+=>
+        }
+    }
+    pieces
+----
+let taken = keep as u128 + 2 * (unread as u128 + 512);
+=>
+let taken = keep as u128 + 2 * unread as u128;
+----
+let taken = keep as u128 + 2 * (unread as u128 + 512);
+=>
+let taken = 2 * (unread as u128 + 512);
+----
+        return own;
+
+=>
+        return 0;
+
+----
+as usize * 16) / 33
+=>
+as usize) / 2
+----
+if own < room { room } else { own }
+=>
+room
+----
+keep as u64 + 2 * pages as u64 + handles as u64 / 16 <= free as u64
+=>
+2 * pages as u64 + handles as u64 / 16 <= free as u64
+----
+keep as u64 + 2 * pages as u64 + handles as u64 / 16 <= free as u64
+=>
+keep as u64 + 2 * pages as u64 <= free as u64
+----
+keep as u64 + 2 * pages as u64 + handles as u64 / 16 <= free as u64
+=>
+keep as u64 + 2 * pages as u64 + handles as u64 / 16 < free as u64
+----
+        if name.len() <= same {
+            return false;
+=>
+        if name.len() <= same {
+            return true;
+----
+        if name[same] != start[same] {
+            return false;
+=>
+        if name[same] != start[same] {
+            return true;
+----
+    let mut is_first = true;
+=>
+    let mut is_first = false;
+----
+byte == b'.' && !is_first && layer < DRAFT
+=>
+!is_first && layer < DRAFT
+----
+byte == b'.' && !is_first && layer < DRAFT
+=>
+byte == b'.' && !is_first && layer <= DRAFT
+----
+        if layer >= DRAFT {
+            return COLD;
+        }
+=>
+
+----
+        layer = 10 * layer + (byte - 48) as u32;
+=>
+        layer = (byte - 48) as u32;
+----
+        is_first = false;
+=>
+
+----
+if section == OF_IMAGES || name.len() == 12 &&
+=>
+if name.len() == 12 &&
+----
+section == OF_IMAGES || name.len() == 12 && begins
+=>
+section == OF_IMAGES || begins
+----
+let its = if section == OF_EXPERTS { EXPERTS } else { 0 };
+=>
+let its = 0;
+----
+        return its + DRAFT;
+=>
+        return DRAFT;
+----
+layer_in(&name[7..name.len()])
+=>
+layer_in(name)
+----
+if layer == COLD { COLD } else { its + layer }
+=>
+its + layer
