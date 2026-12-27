@@ -590,7 +590,9 @@ for prime in (False, True):
 
 
 # ---------------------------------------------------------------- pipe.rs
+# Each of four ranks has 576 of an expert's 2304 columns, and each of two 1152.
 @test('up_by_sm', cases=[dict(sizes=(20, 9), parts=2, columns=192), dict(sizes=(40, 17, 97), parts=4)], seeds=1, flips=8)
+@test('up_by_sm_1152', cases=[dict(sizes=(97,), parts=2, columns=192, width=1152), dict(sizes=(9,), parts=4, width=1152, columns=1152)], seeds=1, flips=4)
 def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
     it = Experts(rng, m, sizes, ('usual',) * len(sizes)); x, _, _, all_four, mine = chunk(rng, m, parts, True); links = it.links
     for w in ('w1', 'w3'): it.maps(w, width, HIDDEN, (32, 96), 32); it.scales(w, width, HIDDEN)
@@ -599,8 +601,8 @@ def _(rng, sizes, parts, m=150, blocks=2, width=576, columns=576):
         for k, e in enumerate(it.ids): it.b[of][e, 1] = width * HIDDEN // 32; links[at][8 * e] = links[of][16 * e] = (w, k % len(it.kinds) * width * HIDDEN // 2)
     tasks = tasks_96(sizes, columns, 96, 1); n = len(tasks) - 2; size = 94720
     b = x | it.b | dict(codes=junk(rng, (it.pairs, width), np.uint8), scales=junk(rng, (it.pairs, width // 32), np.uint8), tasks=tasks, count=np.array([n], np.uint32), next=np.zeros(1, np.uint32))
-    return b, Call('rt_prefill_moe_w1w3_pipe_kernel<576>', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \
-        Call('up_by_sm', blocks, 512, [Slice('w1_map', 384), Slice('w3_map', 384), *mine[:-4], *mine[-2:], Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *(Slice(f'{w}_of', 384) for w in ('w1', 'w3')),
+    return b, Call(f'rt_prefill_moe_w1w3_pipe_kernel<{width}>', blocks, 512, ['w1_map', 'w3_map', all_four, 'rows', 'shares', 'starts', 'active', 'w1_at', 'w3_at', 'w1s_at', 'w1o_at', 'w3s_at', 'w3o_at', 'codes', 'scales', 'tasks', 'count', 'next'], size), \
+        Call('up_by_sm' + '_1152' * (width == 1152), blocks, 512, [Slice('w1_map', 384), Slice('w3_map', 384), *mine[:-4], *mine[-2:], Slice('rows'), Slice('shares'), Slice('starts'), Slice('active'), *(Slice(f'{w}_of', 384) for w in ('w1', 'w3')),
             *(Slice(f'{w}{of}_of', 384) for w in ('w1', 'w3') for of in 'so'), Slice('codes', it.pairs * width // 16), Slice('scales', it.pairs * width // 32), Slice('tasks', n + 2), Slice('count'), Slice('next', 1)], size), (), links
 
 
@@ -648,23 +650,23 @@ def ring_state(rank, sends, links, ok=(1, 1, 1)):
 def down(label, name, cpp, cases, tile=128, **how):
     """`cpp` makes the C++ kernel's name and arguments from what the test has chosen."""
     @test(label, cases=cases, **{'seeds': 1, 'flips': 12, 'handover': 'a row has a counter for each tile of columns, which says whose turn it is to add'} | how)
-    def _(rng, m=30, n=7, first=1, tiles=2, group=2, width=1280, blocks=2, shared='', ring=True, rank=2, which=4, split=0, turn=-1, half=None, in_place=False, ok=(1, 1, 1), two=False, header=0, stride=0, column=None, coded=False, **more):
-        band_from = first * 256 if column is None else column
+    def _(rng, m=30, n=7, first=1, tiles=2, group=2, width=1280, blocks=2, shared='', ring=True, rank=2, which=4, split=0, turn=-1, half=None, in_place=False, ok=(1, 1, 1), two=False, header=0, stride=0, column=None, coded=False, inner=576, **more):
+        ranks = 2304 // inner; band_from = first * 256 if column is None else column
         it = Picks(rng, m, n, split, half, tile); b, links = it.b, it.links; columns = (first + tiles) * 256; second = split if half is not None else 0; rows = m if half is None else split if half == 0 else m - split; stride = stride or tiles * 256
-        it.table('w', [raw(rng, (columns, 288)) for _ in it.kinds], 16); it.scales('s', columns, 576); b |= dict(x=fp8(rng, (it.pairs, 576)), xs=scales(rng, (it.pairs, 18)))
+        it.table('w', [raw(rng, (columns, inner // 2)) for _ in it.kinds], 16); it.scales('s', columns, inner); b |= dict(x=fp8(rng, (it.pairs, inner)), xs=scales(rng, (it.pairs, inner // 32)))
         if half == 1: b['rows'] = b['rows'] + 1000
-        first_row = 1000 + second if half == 1 else 0; at_second = split if half is None else 0; parts = [-(-split // 4), -(-(m - split) // 4)] if at_second else [-(-rows // 4) + (turn > 0), 0]; q = sum(parts) if ring else rows
+        first_row = 1000 + second if half == 1 else 0; at_second = split if half is None else 0; parts = [-(-split // ranks), -(-(m - split) // ranks)] if at_second else [-(-rows // ranks) + (turn > 0), 0]; q = sum(parts) if ring else rows
         b |= dict(own=floats(rng, (rows if in_place else q, stride)) if (in_place or 'in_own' in more) and shared else junk(rng, (rows if in_place else q, stride), np.float32), turns=np.zeros((rows, tiles if in_place else group), np.uint32))
         if not in_place: b['band'] = floats(rng, (rows, group * 256))
         if 'outside' in shared: b['outside'] = floats(rng, (rows, width))
         if coded: b |= dict(rest=junk(rng, 3 * q * stride, np.uint16), more=junk(rng, 3 * q * stride, np.uint16)); b['outside'][:, ::37] = np.tile([np.inf, np.nan, 1e-30, 1e-42, 0.0, -np.inf, 1e-9], width)[:b['outside'][:, ::37].shape[1]]
         if ring: b['slab'] = junk(rng, 4096 * 3 + 3 * 3 * q * stride * 4 + 4096, np.uint8); size = 4096 + 3 * q * stride * 4 // 4096 * 4096; links['ring'] = {}; b['ring'] = ring_state(rank, [('slab', 16 * i + i * 3 * q * stride * 4) for i in range(3)], links['ring'], ok)
         how = dict(b=b, outside='outside' if 'outside' in shared else None, first=first, tiles=tiles, group=group, width=width, stride=stride, band_from=band_from, in_band='band' in shared, ring='ring' if ring else None, which=which, q=q if ring else rows, split=at_second, parts=parts if at_second else [0, 0],
-                   turn=turn, ends='ends' if half is not None else None, first_row=first_row, limit=more.pop('limit', 0), m=m, rows=rows, peer=(q * stride * 4 + 256) * (header > 0), codes=[2 * q * stride, 'rest', 'more'] if coded else [0, None, None], **more)
+                   turn=turn, ends='ends' if half is not None else None, first_row=first_row, limit=more.pop('limit', 0), m=m, rows=rows, peer=(q * stride * 4 + 256) * (header > 0), codes=[2 * q * stride, 'rest', 'more'] if coded else [0, None, None], inner=inner, **more)
         if 'expert' in shared: b |= dict(shx=fp8(rng, (rows, 576)), shxs=scales(rng, (rows, 18)), shw=fp8(rng, (columns, 576)), shws=scales(rng, (columns // 32, 18)))
         flags = {it: more.get(it, False) for it in ('keep', 'early', 'one_fence', 'full_fence', 'in_own', 'drop')}; slice_or = lambda name, *size: Slice(name, *size) if name in b else NOTHING; size = {128: 65536, 64: 49152}[tile]; called, theirs = cpp(how)
         return {k: v for k, v in b.items() if k != 'ends' or half is not None}, Call(called, blocks, 512, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert', 'tile_row', 'count', 'w_at', 'ss_at', 'so_at', how['outside'], None if in_place else 'band', 'turns', 'own', 'next', width, first, tiles, stride, band_from, how['in_band'], *theirs], size), \
-            Call(name, blocks, 512, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('ends') if half is not None else NOTHING, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
+            Call(name, blocks, 512, flat([Slice('x', it.pairs * inner // 16), Slice('xs', it.pairs * inner // 64), Slice('rows'), Slice('slots'), Slice('starts'), Slice('ends') if half is not None else NOTHING, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
                 slice_or('outside', rows * width // 4), how['limit'], how['in_band'], slice_or('band', rows * group * 64), Slice('turns', b['turns'].size), Slice('own', b['own'].size // 4), in_place, Slice('next', 1), first, tiles, group, width, stride, band_from, first_row, u32s(parts[0] if two else how['q'], at_second, *how['parts'], turn & NEVER),
                 Slice('ring', 3, 256) if ring else NOTHING, which, slice_or('slab', b['slab'].size // 16 if ring else 0), header // 16, how['peer'] // 16, parts[0] * stride // 4 if two else 0, two, *flags.values(), slice_or('shx', rows * 36), slice_or('shxs', rows * 9), slice_or('shw', columns * 36), slice_or('shws', columns // 32 * 9), how['codes'][0], slice_or('rest', 3 * q * stride // 4), slice_or('more')]), size), (), links
 
@@ -675,7 +677,7 @@ def tail_24a(it, extra=bytes(1), second=0):
 
 
 def raw_24a(it):
-    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), 'shx' in it['b'], False, False)[:-1]}, ds41::runtime::P24aRawTx, {said(it.get('early', False), it.get('one_fence', False), False)[1:-1]}, 576>", tail_24a(it)
+    return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), 'shx' in it['b'], False, False)[:-1]}, ds41::runtime::P24aRawTx, {said(it.get('early', False), it.get('one_fence', False), False)[1:-1]}, {it['inner']}>", tail_24a(it)
 def two_24a(it):
     q, _ = it['parts']; mine = {**it, 'q': q, 'parts': [0, it['parts'][1]]}
     return f"rt_prefill_moe_w2_p24a_kernel{said(it.get('drop', False), False, True, it['tiles'] == 1)[:-1]}, ds41::runtime::P24aRawTx, {said(False, False, it['ends'] is not None)[1:-1]}, 576>", tail_24a(mine, second=q * it['stride'])
@@ -709,6 +711,11 @@ def _(rng, m, n=7, tiles=2):
     return b | alone, cpp, Call('down', 2, 512, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), NOTHING, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384), NOTHING, 0, False,
         Slice('band', m * width // 4), Slice('turns'), Slice('sums', m * width // 4), False, Slice('next_', 1), 0, tiles, tiles, width, width, 0, 0, u32s(m, 0, 0, 0, NEVER), NOTHING, 0, NOTHING, 0, 0, 0, False, False, False, False, False, False, True,
         Slice('shx', m * 36), Slice('shxs', m * 9), Slice('shw', width * 36), Slice('shws', width // 32 * 9), 0, NOTHING, NOTHING]), 65536), tuple(alone), it.links
+
+
+# Each of two ranks has 1152 of an expert's 2304 columns, and half of the rows is the other's. The mover sends one tile of columns at a time.
+down('down_1152', 'down_1152', raw_24a, [dict(it, inner=1152) for it in (dict(m=151, tiles=1, group=1, rank=1, drop=True, keep=True), dict(m=40, tiles=1, group=1, rank=0, shared='outside', limit=40, early=True, drop=True), dict(shared='band', tiles=3, blocks=3, rank=1, one_fence=True), dict(shared='band outside', limit=11, split=13, rank=0, early=True, one_fence=True),
+                                         dict(shared='outside', ring=False, drop=True), dict(half=1, split=12, rank=0), dict(half=0, split=17, rank=1, early=True, ok=(0, 1, 1)))])
 
 
 down('down to a band', 'down', band_24a, [dict(header=128, m=20, drop=True), dict(header=128, split=9, shared='band')], flips=4)
@@ -747,6 +754,32 @@ for name, (drop, pair, fused), cases, flips in (
             Call('down_32_by_64', blocks, 128, flat([Slice('x', it.pairs * 36), Slice('xs', it.pairs * 9), Slice('rows'), Slice('slots'), Slice('starts'), Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), Slice('w_of', 384), Slice('ss_of', 384), Slice('so_of', 384),
                 slice_or('outside', m * width // 4), shared == 'band', Slice('band', m * stride // 4), Slice('turns', m * tiles), Slice('own', q * stride // 4), Slice('next', 1), width, first * 64, stride, u32s(q, split, *(parts if split else (0, 0)), turn & NEVER),
                 Slice('ring', 3, 256) if ring else NOTHING, which, slice_or('slab', b['slab'].size // 16 if ring else 0), most, drop, slice_or('shx', m * 36), slice_or('shxs', m * 9), slice_or('shw', columns * 36), slice_or('shws', columns // 32 * 9)])), (), links
+
+
+# The original has kernels for up to 64 rows at a time only for four ranks, and with two it takes the large one. The sums have to be the same. The C++ gets a list
+# of tiles, counters and a band of its own, for its tiles are larger.
+def as_large(name, block, cases, size=0, **how):
+    @test(name, cases=cases, over=('band',), handover='a row has a counter for each tile of columns, which says whose turn it is to add', **{'seeds': 1, 'flips': 12} | how)
+    def _(rng, m, n=7, first=0, tiles=2, blocks=3, shared='', ring=False, rank=1, which=4, split=0, ok=(1, 1, 1), most=32, inner=1152):
+        wide, width = (64, 1280) if block == 128 else (256, HIDDEN); large = Picks(rng, m, n); b, links = large.b, large.links; columns, stride = (first + tiles) * 256, tiles * 256; del b['ends']; b['starts'][n:] = large.pairs
+        its = [(e, at) for e in range(n) for at in range(0, int(b['starts'][e + 1] - b['starts'][e]), most)]; parts = [-(-split // 2), -(-(m - split) // 2)] if split else [-(-m // 2), 0]; q = sum(parts) if ring else m; turn = -1 if ring else NEVER - 2 ** 32
+        large.table('w', [raw(rng, (columns, inner // 2)) for _ in large.kinds], 16); large.scales('s', columns, inner); mine = tiles * 256 // wide
+        b |= dict(x=fp8(rng, (large.pairs, inner)), xs=scales(rng, (large.pairs, inner // 32)), own=junk(rng, (q, stride), np.float32)); begun = floats(rng, (m, stride))
+        alone = dict(tile_expert_=b.pop('tile_expert'), tile_row_=b.pop('tile_row'), count_=b.pop('count'), next_=b.pop('next'), turns_=np.zeros((m, tiles), np.uint32), band_=begun.copy(), band=begun, next=np.zeros(1, np.uint32), turns=np.zeros((m, mine), np.uint32))
+        if block == 128: b |= dict(tile_expert=np.array([e for e, _ in its] + [77], np.int32), tile_row=np.array([at for _, at in its] + [55], np.int32), count=i32(len(its)))
+        if shared == 'outside': b['outside'] = floats(rng, (m, width))
+        if ring: b['slab'] = junk(rng, 3 * 3 * q * stride * 4 + 64, np.uint8); links['ring'] = {}; b['ring'] = ring_state(rank, [('slab', 16 * i + i * 3 * q * stride * 4) for i in range(3)], links['ring'], ok)
+        outside = 'outside' if shared == 'outside' else None; tail = dict(b=b, inner=inner, group=tiles, ring='ring' if ring else None, which=which, q=q, split=split, parts=parts if split else [0, 0], ends=None, first_row=0, m=m, turn=turn, limit=0, rows=m); called, theirs = raw_24a(tail)
+        cpp = Call(called, blocks, 512, ['x', 'xs', 'rows', 'slots', 'starts', 'active', 'tile_expert_', 'tile_row_', 'count_', 'w_at', 'ss_at', 'so_at', outside, 'band_', 'turns_', 'own', 'next_', width, first, tiles, stride, first * 256, shared == 'band', *theirs], 65536)
+        head = [Slice('x', large.pairs * inner // 16), Slice('xs', large.pairs * inner // 64), Slice('rows'), Slice('slots'), Slice('starts')]; table = [Slice(f'{k}_of', 384) for k in ('w', 'ss', 'so')]; places = u32s(q, split, *(parts if split else (0, 0)), NEVER)
+        out = [Slice('outside', m * width // 4) if outside else NOTHING]; band, own = Slice('band', m * stride // 4), Slice('own', q * stride // 4); reserved, slab = (Slice('ring', 3, 256), Slice('slab', b['slab'].size // 16)) if ring else (NOTHING, NOTHING); in_band = shared == 'band'
+        port = Call(name, blocks, 128, flat([*head, Slice('active'), Slice('tile_expert'), Slice('tile_row'), Slice('count'), *table, *out, in_band, band, Slice('turns', m * mine), own, Slice('next', 1), width, first * 256, stride, places, reserved, which, slab, most, False, *[NOTHING] * 4])) if block == 128 else \
+            Call(name, blocks, 512, flat([*head, NOTHING, Slice('active'), 0, *table, *out, band, Slice('turns', m * mine), own, Slice('next', 1), reserved, which, places, 0, slab, first, tiles, stride, first * 256, in_band, False]), size)
+        return b | alone, cpp, port, tuple(alone), links
+
+
+FEW = [dict(m=70, tiles=1, shared='outside'), dict(m=40, tiles=5, n=6, shared='outside'), dict(m=33, tiles=2, first=1, shared='band', ring=True, rank=0), dict(m=45, tiles=1, split=20, ring=True, ok=(1, 0, 1))]
+as_large('down_32_by_64_1152', 128, FEW + [dict(m=75, tiles=1, most=64, ring=True, rank=1)]); as_large('down_by_expert_1152', 512, FEW, 96848)
 
 
 # ---------------------------------------------------------------- slots.rs

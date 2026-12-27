@@ -24,7 +24,7 @@ include/ds41_mhc_prefill_premix.cuh rt_mhc_prefill_premix_kernel ported single::
 include/ds41_mhc_sharded.cuh rt_mhc_shard_dmr_rx_sinkhorn_kernel ported project::balance_shares
 include/ds41_mhc_sharded.cuh rt_mhc_shard_split30_dmr_kernel ported project::project_share
 include/ds41_mhc_sharded.cuh rt_mhc_shard3_dmr_rx_sinkhorn_kernel off a cluster of three nodes
-include/ds41_mhc_sharded.cuh rt_mhc_shard3_tx_dmr_kernel off a cluster of three nodes
+include/ds41_mhc_sharded.cuh rt_mhc_shard3_tx_dmr_kernel ported project::project_share_tp2 off a cluster of two or three nodes (compared with the parts of two nodes)
 include/ds41_mhc_split40.cuh rt_split_pack_hc_fn_f32_kernel ported project::split_mix_weights off DS41_MHC_ONTHEFLY_FP32=0
 include/ds41_prefill_mhc64.cuh rt_mhc_post_update_next_fused_mhc64_kernel ported next::update{,_wide}_and_norm{,_split}_32 off DS41_PREFILL_MHC64=1
 include/ds41_prefill_mhc_opt.cuh rt_mhc_post_update_next_fused_p13e_kernel ported next::update{,_wide}_and_norm{,_split}_exact
@@ -107,5 +107,5 @@ src/runtime/05_embed_mhc.cuh rt_mhc_project_smallm_f32_kernel ported project::{p
 include/ds41_decode_fused.cuh rt_router_gemv_p12_kernel ported shared::router_{6,8,16} off DS41_BATCH_INVARIANT_EXACT=0
 include/ds41_decode_fused.cuh rt_router_rides_96cta_fused_kernel ported routes::route_row_in_96 off DS41_BATCH_INVARIANT_EXACT=0
 include/ds41_decode_fused.cuh rt_shared_w1w3_swiglu_quant_144cta_p12_kernel ported shared::shared_{8,16,32,48}
-include/ds41_mhc_sharded.cuh rt_mhc_shard2_dmr_rx_sinkhorn_kernel off a cluster of two nodes
+include/ds41_mhc_sharded.cuh rt_mhc_shard2_dmr_rx_sinkhorn_kernel ported project::balance_shares_tp2 off a cluster of two nodes
 src/runtime/05_embed_mhc.cuh rt_embed_mhc_init_packed12_kernel never

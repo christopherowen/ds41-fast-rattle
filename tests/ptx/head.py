@@ -1,6 +1,6 @@
 """The choice of a token, kernels/head."""
 from inputs import *
-from ptx import Call, Slice, Struct, main, test
+from ptx import Call, Slice, Struct, main, spared, test
 
 def out(b, *names):
     """Slices that a kernel without proofs writes: its PTX doesn't say how large their elements are."""
@@ -407,6 +407,37 @@ def refine(rng, few, rows, most, tokens=60):
 def _(rng): return refine(rng, True, 4, 32)
 @test('refine_many')
 def _(rng): return refine(rng, False, 3, 24)
+
+
+def shortlist(rng, rows, most, tokens):
+    """The tokens that `choose_likely` has kept for each row, of which some have fewer, and one none."""
+    ids = np.stack([rng.permutation(tokens)[:most] for _ in range(rows)]).astype(np.int32)
+    for row in range(rows): ids[row, most - 3 * row % most:] = -1
+    if rows > 1: ids[1] = -1
+    return ids
+
+
+@test('refine_g16_int8', cases=[dict(rows=1, most=32), dict(rows=8, most=28), dict(rows=9, most=24), dict(rows=12, most=16, bad=True), dict(rows=4, most=16, bad=True)])
+def _(rng, rows, most, bad=False, tokens=60):
+    # The original makes the scales beforehand, `rt_cert_int8_build_kernel`: the largest weight of a row over 127, and none if a weight isn't finite. Ours makes them here.
+    head = head_of(rng, tokens); ids = shortlist(rng, rows, most, tokens); few = rows <= 8
+    if bad: head[ids[0, 0], 4711], head[ids[0, 1], 3], head[ids[0, 2]] = 0x7F80, 0xFFC1, 0
+    largest = (head & 0x7FFF).max(1); scales = np.where(largest >= 0x7F80, 0, (np.minimum(largest, 0x7F7F).astype(np.uint32) << 16).view(np.float32) / np.float32(127)).astype(np.float32)
+    b = dict(x=bf16(rng, (rows, HIDDEN), -6, 2), head=head, scales=scales, ids=ids, logits=junk(rng, (rows, tokens), np.float32))
+    return b, Call(f"g16d_refine_{'gemv' if few else 'tc'}_kernel<uint4 const*, int>", (most // (4 if few else 8), rows), (32, 4) if few else 256, ['x', 'scales', 'head', 'ids', 'logits', most, tokens]), \
+        Call('refine_g16_int8', (-(-most // 8), rows), 256, [*map(Slice, ('x', 'head', 'ids')), *out(b, 'logits'), most, rows, tokens])
+
+
+@test('refine_bf16_few', order='the atomic marks which logits are exact, for which ours has no list', cases=[dict(rows=1, most=32), dict(rows=5, most=30), dict(rows=60, most=13)])
+def _(rng, rows, most, tokens=60):
+    # No kernel of the original adds these products up in this order. With small whole numbers no sum is rounded, so that the one which takes the exact
+    # logits of listed tokens has to give the same: this compares which numbers are taken, and where they go, but not the order.
+    whole = lambda *shape: bits(rng.integers(-15, 16, shape).astype(np.float32)); ids = shortlist(rng, rows, most, tokens); masks = np.zeros(tokens, np.uint64)
+    for row in range(rows):
+        for it in ids[row][ids[row] >= 0]: masks[it] |= np.uint64(1 << row)
+    b = dict(x=whole(rows, HIDDEN), head=whole(tokens, HIDDEN), all=np.arange(tokens, dtype=np.int32), masks=masks, count=i32(tokens), logits=junk(rng, (rows, tokens), np.float32), ids=ids, known=spared(junk(rng, (rows, 2), np.uint32)))
+    return b, Call('pb_cert_rescore_active_bf16_kernel', 3, 256, ['x', 'head', 'all', 'masks', 'count', 'logits', 'known', rows, tokens, HIDDEN]), \
+        Call('refine_bf16_few', (-(-most // 4), rows), (32, 4), [*map(Slice, ('x', 'head', 'ids')), *out(b, 'logits'), most, rows, tokens])
 
 
 # ---------------------------------------------------------------- blocks.rs

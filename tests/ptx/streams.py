@@ -293,6 +293,23 @@ def _(rng, m, others=0, **how):
                    Call('project_share', flat(grid), 128, [Slice('x'), Slice('by'), m, Slice('parts'), Slice('groups'), r.rank, CONTROL, STATE, Slice('waves', 1), SLAB, 224 * m, 86, 592 * m, 5, Slice('told')]))
 
 
+# Each of two ranks makes five whole sums of four parts, and sends them after the 896 columns of its projections.
+@test('project_share_tp2', seeds=1, handover=LAST, cases=[dict(m=1, rank=k) for k in range(2)] + [dict(m=8, rank=1), dict(m=5, rank=0), dict(m=3, rank=0, credit=False, direct=0), dict(m=2, failed=1), dict(m=2, others=7)])
+def _(rng, m, others=0, rank=1, **how):
+    r = Ring(rng, send=2272 * m, receive=64, aux=64, world=2, rank=rank, **how); grid = (3, 1, 20); it = projection(rng, m)
+    b = r.buffers(x=it['x'], by=it['by'], parts=junk(rng, (m, 24, 20), np.float32), groups=np.zeros(15, np.uint32), waves=counters(21), told=junk(rng, 1, np.uint64)); b['waves'][21] = 40 - others
+    return r.sides(b, Call('rt_mhc_shard3_tx_dmr_kernel<5>', grid, 128, ['x', 'by', 'parts', 'groups', m, HIDDEN, rank, 'control', 'state', 'waves', 1792 * m, 100, 1136 * m, 5, 'told']),
+                   Call('project_share_tp2', flat(grid), 128, [Slice('x'), Slice('by'), m, Slice('parts'), Slice('groups'), rank, CONTROL, STATE, Slice('waves', 1), SLAB, 448 * m, 100, 1136 * m, 5, Slice('told')]))
+
+
+@test('balance_shares_tp2', cases=[dict(m=8, rank=k) for k in range(2)] + [dict(m=1), dict(m=5, behind=1), dict(m=3, rank=0, failed=1)])
+def _(rng, m, behind=0, rank=1, **how):
+    r = Ring(rng, send=2272 * m, receive=2272 * m, aux=64, data=floats, world=2, rank=rank, **how); it = projection(rng, m)
+    b = r.buffers(told=np.array([r.seq - behind], np.uint64), **{n: it[n] for n in ('rsqrt', 'factor', 'offset', 'before', 'after', 'matrix')})
+    return r.sides(b, Call('rt_mhc_shard2_dmr_rx_sinkhorn_kernel', 1, 128, ['state', 'told', m, 'rsqrt'] + balance_cpp(True)[1:]),
+                   Call('balance_shares_tp2', 1, 128, [STATE, SLAB, Slice('told'), 448 * m, m] + [Slice(n) for n in ('rsqrt', 'factor', 'offset', 'before', 'after', 'matrix')]))
+
+
 @test('balance_shares', cases=[dict(m=8, rank=k) for k in range(4)] + [dict(m=1), dict(m=5, behind=1), dict(m=3, failed=1)])
 def _(rng, m, behind=0, **how):
     r = Ring(rng, send=1184 * m, receive=1184 * m, aux=64, data=floats, **how); it = projection(rng, m)
@@ -485,6 +502,14 @@ for rows_, tall_, step_, early_ in ((8, 1, 16, (False, True)), (16, 1, 16, (Fals
                        Call(f'sent_{rows}' + soon(early), (high, across) if down else (across, high), tall * 64, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + port + [int(down), m, n, k // 32, 0, k // 32, wide // 32, k // 32, 0, n, 0, 0, 1]))
 
 
+# The original has no kernel that sends 32 columns a block. The one with 16 makes the same sums, in twice as many blocks. Ours loads eight scales at once, so that the columns have to be a multiple of 256.
+@test('sent_8_wide', seeds=1, flips=12, handover=LAST, cases=[dict(m=5, early=k % 2 == 1) | how for k, how in enumerate(WHOLE) if 'over' not in how])
+def _(rng, m, early, **how):
+    n = 128; k = 32 * 40; wide = 2 * k; r, cpp, port = wired(rng, 4 * m * n + 64, OPS['sum'], **how); b = r.buffers(x=fp8(rng, (m, k)), xs=scales(rng, (m, k // 32)), w=fp8(rng, (n, wide)), ws=scales(rng, (n // 32, wide // 32)), waves=counters(20))
+    return r.sides(b, Call(f'rt_linear_mxfp8_tc_decode_p12_kernel<false, 1, 2, 16, 2, 0, 512, {low(early)}, 8, (ds41::decode_fused::DenseLoad)0, false>', (n // 16, 1), 64, ['x', 'xs', 'w', 'ws', None, m, n, k, 0, k, wide, k, 0, n, 0, 0, None, None, None, None, None, None, cpp]),
+                   Call('sent_8_wide' + soon(early), (n // 32, 1), 128, [Slice(it) for it in ('x', 'xs', 'w', 'ws')] + port + [0, m, n, k // 32, 0, k // 32, wide // 32, k // 32, 0, n, 0, 0, 1]))
+
+
 # To memory, or right to the ring: alone, or with blocks of another kernel, of which it comes last or not.
 PROJECT = [dict(), dict(early=True), dict(sent=True, early=True), dict(sent=True, extra=3, counted=3, m=1), dict(sent=True, extra=3, counted=1, last=2, rank=3), dict(sent=True, fault=2), dict(sent=True, failed=1, over=1), dict(over=1, m=2)]
 for rows_, tall_, load_, wide_, step_, stages_ in ((8, 1, 8, '', 16, 2), (16, 1, 8, '', 16, 2), (32, 2, 4, '', 8, 2), (8, 1, 4, 'deep', 16, 3), (8, 1, 4, 'wide', 16, 2), (16, 1, 4, 'wide', 16, 2), (32, 2, 4, 'wide', 16, 2), (48, 3, 4, 'wide', 16, 2), (64, 4, 4, 'wide', 16, 2)):
@@ -549,26 +574,35 @@ def projections(rng, m, width):
     return x
 
 
-def by_rank(m, q, v):
-    """What each rank sends: its quarter of the numbers for the queries, and then that of the keys and values."""
-    return [np.concatenate([q[:, k * 320:][:, :320].ravel(), v[:, k * 128:][:, :128].ravel()]) for k in range(4)]
+def by_rank(m, q, v, world=4):
+    """What each rank sends: its part of the numbers for the queries, and then that of the keys and values."""
+    q, v = (np.split(it, world, 1) for it in (q, v)); return [np.concatenate([q[k].ravel(), v[k].ravel()]) for k in range(world)]
 
 
 PROJECTED = [dict(m=5, way='gathered'), dict(m=4, way='own', kind='F32'), dict(m=6, way='ring', rank=0), dict(m=1, way='ring', rank=2, last=3, early=True), dict(m=4, way='ring', rank=3, last=2), dict(m=2, way='ring', failed=1), dict(m=4, way='gathered', early=True, kind='F32'), dict(m=4, way='gathered', close=True)]
-for name_, registers_ in ('norm_projections', True), ('norm_projections_shared', False):
-    @test(name_, cases=PROJECTED)
-    def _(rng, m, way, kind='BF16', early=False, close=False, name=name_, registers=registers_, **how):
+for name_, registers_, world_ in ('norm_projections', True, 4), ('norm_projections_shared', False, 4), ('norm_projections_tp2', True, 2):
+    @test(name_, cases=[it for it in PROJECTED if it.get('rank', 1) < world_] + [dict(m=8, way='ring', rank=1, last=2)] * (world_ == 2))
+    def _(rng, m, way, kind='BF16', early=False, close=False, name=name_, registers=registers_, world=world_, **how):
         q, v, its, speeds = projections(rng, m, 1280), projections(rng, m, 512), turns(rng, m)['at'], turns(rng, 1)['speeds']
         if close: its[-1] = 641; close_turns_of_one(rng, v, its, speeds)
-        parts = by_rank(m, q, v); bytes = 896 * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, **how)
+        parts = by_rank(m, q, v, world); bytes = 3584 // world * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, world=world, **how)
         if way == 'ring':
             slot = r.slot(r.seq)
-            for k in range(4): at = r.place(slot, 'send') if k == r.rank else r.place(slot, 'receive', (k ^ r.rank) - 1); r.slab[at:at + bytes] = parts[k].view(np.uint8)
+            for k in range(world): at = r.place(slot, 'send') if k == r.rank else r.place(slot, 'receive', (k ^ r.rank) - 1); r.slab[at:at + bytes] = parts[k].view(np.uint8)
         own = way == 'own'; norm = lambda n: bf16(rng, n) if kind == 'BF16' or n == 1280 else floats(rng, n)
         b = r.buffers(gathered=np.concatenate(parts), queries=q if own else junk(rng, (m, 1280), np.uint16), values=v if own else junk(rng, (m, 512), np.uint16), qn=norm(1280), vn=np.full(512, 0x3F80, np.uint16) if close else norm(512), positions=its, speeds=speeds, codes=junk(rng, (m, 1280), np.uint8), shifts=junk(rng, (m, 40), np.uint8))
         given = 'gathered' if way == 'gathered' else None; ring = way == 'ring'
-        return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}, 4>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
+        return r.sides(b, Call(f'rt_fused_qkv_post_norms_pdl_p15i_kernel<{low(early)}, {low(registers)}, {world}>', (2, m + 1), 256, [given, 'queries', 'values', 'qn', 1, 'vn', int(kind != 'F32'), 'positions', 'speeds', 'codes', 'shifts', m, 1e-6, 'control' if ring else None, 'state' if ring else None]),
                        Call(name + soon(early), (2, m + 1), 256, [part('gathered', way == 'gathered'), Slice('state', int(ring)), SLAB, Slice('queries'), Slice('values'), Slice('qn')] + either('vn', kind) + [Slice('positions'), Slice('speeds'), Slice('codes'), Slice('shifts'), m, 1e-6]))
+
+
+@test('unpack_qkv_tp2', cases=[dict(m=1, rank=0), dict(m=5, rank=1), dict(m=16, rank=0, last=2), dict(m=3, failed=1), dict(m=2, blocks=5)])
+def _(rng, m, rank=1, blocks=None, **how):
+    q, v = raw(rng, (m, 1280), np.uint16), raw(rng, (m, 512), np.uint16); parts = by_rank(m, q, v, 2); bytes = 1792 * m; r = Ring(rng, send=bytes + 128, receive=bytes + 128, world=2, rank=rank, **how); slot = r.slot(r.seq); blocks = blocks or min(48, -(-224 * m // 256))
+    for k in range(2): at = r.place(slot, 'send') if k == rank else r.place(slot, 'receive', 0); r.slab[at:at + bytes] = parts[k].view(np.uint8)
+    b = r.buffers(gathered=np.concatenate(parts), q=junk(rng, (m, 1280), np.uint16), kv=junk(rng, (m, 512), np.uint16)); failed = how.get('failed')
+    # The original unpacks what a wait before it has put in one place, and which leaves it as it was if the ring has failed. Ours reads it where it came.
+    return r.sides(b, Call('rt_unpack_qkv_ag_bf16<2>', blocks, 256, ['gathered', 'q', 'kv', 0 if failed else m, 1280, 512]), Call('unpack_qkv_tp2', blocks, 256, [STATE, SLAB, Slice('q', 160 * m), Slice('kv', 64 * m), m]))
 
 
 # ---------------------------------------------------------------- ends.rs

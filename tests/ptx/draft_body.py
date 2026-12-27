@@ -620,14 +620,15 @@ def wired(rng, way, n, width):
     it = Wire(rng, way, n, width); return it.b, it.links, it.cpp, it.port, 'true'
 
 
-def last_layers(name, rows, cases):
+def last_layers(name, rows, cases, columns=576):
+    """Each of four ranks has 576 of the 2304 columns, and each of two 1152."""
     @test(name, cases=cases, handover=BY_TURNS)
     def _(rng, n, pool=9, packed=True, shared=True, way=None, width=128, grid=5, odd=0):
-        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width)
-        b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=rng.integers(118, 128, (it.pairs, 18)).astype(np.uint8), sums=junk(rng, (n, width), np.float32), turns=np.zeros((n, width // 64), np.uint32), counter=np.zeros(1, np.uint32)) | more
+        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, columns, odd); more, links, cpp, port, sent = wired(rng, way, n, width)
+        b = it.b | dict(codes=fp8(rng, (it.pairs, columns)), scales=rng.integers(118, 128, (it.pairs, columns // 32)).astype(np.uint8), sums=junk(rng, (n, width), np.float32), turns=np.zeros((n, width // 64), np.uint32), counter=np.zeros(1, np.uint32)) | more
         if shared: b['shared'] = floats(rng, (n, width))
         theirs, mine = it.tables('w', 's', 'o'); del b['shares']
-        return b, Call(f'dspark_moe_w2_fused_combine_kernel<576, {rows // 16}, 2, 3, {sent}>', grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'sums', width, 'counter', 'rows', 'slots', 'shared' if shared else None, 'turns', *cpp]), \
+        return b, Call(f'dspark_moe_w2_fused_combine_kernel<{columns}, {rows // 16}, 2, 3, {sent}>', grid, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'sums', width, 'counter', 'rows', 'slots', 'shared' if shared else None, 'turns', *cpp]), \
             Call(name, grid, 128, [Slice('codes'), *slices('scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots'), Slice('shared') if shared else Slice('codes', 0), Slice('sums', n * width // 4), *slices('turns', 'counter'), width, *port]), (), it.links | links
 
 
@@ -635,6 +636,11 @@ last_layers('last_layers_16', 16, [dict(n=5), dict(n=40, shared=False), dict(n=3
 last_layers('last_layers_32', 32, [dict(n=60), dict(n=50, packed=False, shared=False)])
 last_layers('last_layers_16_to_ring', 16, [dict(n=5, way=way) for way in WAYS])
 last_layers('last_layers_32_to_ring', 32, [dict(n=50, way=way) for way in ('there', 'card')])
+
+last_layers('last_layers_16_1152', 16, [dict(n=5), dict(n=40, shared=False), dict(n=3, packed=False)], 1152)
+last_layers('last_layers_32_1152', 32, [dict(n=60), dict(n=50, packed=False, shared=False)], 1152)
+last_layers('last_layers_16_to_ring_1152', 16, [dict(n=5, way=way) for way in WAYS], 1152)
+last_layers('last_layers_32_to_ring_1152', 32, [dict(n=50, way=way) for way in ('there', 'card')], 1152)
 
 
 def first_layers(name, most, early, cases):
@@ -654,13 +660,13 @@ first_layers('first_layers_8_early', 8, True, [dict(n=3), dict(n=5, packed=False
 first_layers('first_layers_16_early', 16, True, [dict(n=11), dict(n=13, packed=False)])
 
 
-def all_last_layers(name, most, early, cases):
+def all_last_layers(name, most, early, cases, columns=576):
     @test(name, cases=cases, handover=BY_COUNTER if 'ring' in name else None)
     def _(rng, n, pool=7, packed=True, way=None, width=96, odd=0):
-        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, 576, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, 576); shared, shared_scales = coded(rng, n, 576); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
-        b = it.b | dict(codes=fp8(rng, (it.pairs, 576)), scales=scale(it.pairs, 18), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
+        it = Experts(rng, n, pool, packed); it.layer('w', 's', 'o', width, columns, odd); more, links, cpp, port, sent = wired(rng, way, n, width); w, w_scales = coded(rng, width, columns); shared, shared_scales = coded(rng, n, columns); scale = lambda *n: rng.integers(118, 128, n).astype(np.uint8)
+        b = it.b | dict(codes=fp8(rng, (it.pairs, columns)), scales=scale(it.pairs, columns // 32), shared_codes=shared, shared_scales=shared_scales, shared_w=w, shared_w_scales=w_scales[::32].copy(), sums=junk(rng, (n, width), np.float32)) | more; del b['shares']
         theirs, mine = it.tables('w', 's', 'o'); tail = ['shared_codes', 'shared_scales', 'shared_w', 'shared_w_scales']; e = str(early).lower()
-        return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}, 576>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
+        return b, Call(f'dspark_moe_w2_compact_pdl_kernel<{e}, {sent}, {most}, {columns}>', width // 32, 128, ['codes', 'scales', 'starts', 'active', 'count', *theirs, 'rows', 'slots', *tail, 'sums', n, width, *cpp]), \
             Call(name, width // 32, 128, [*slices('codes', 'scales', 'starts', 'active', 'count'), *mine, *slices('rows', 'slots', *tail), Slice('sums', n * width // 4), n, width, *port]), (), it.links | links
 
 
@@ -672,6 +678,15 @@ all_last_layers('all_last_layers_8_early', 8, True, [dict(n=5), dict(n=7, packed
 all_last_layers('all_last_layers_16_early', 16, True, [dict(n=11), dict(n=15, packed=False)])
 all_last_layers('all_last_layers_8_to_ring_early', 8, True, [dict(n=5, way='there'), dict(n=4, way='known'), dict(n=8, way='card', packed=False)])
 all_last_layers('all_last_layers_16_to_ring_early', 16, True, [dict(n=11, way='there'), dict(n=9, way='fault'), dict(n=16, way='card', packed=False)])
+
+all_last_layers('all_last_layers_8_1152', 8, False, [dict(n=8, packed=False), dict(n=4)], 1152)
+all_last_layers('all_last_layers_16_1152', 16, False, [dict(n=16, packed=False), dict(n=10)], 1152)
+all_last_layers('all_last_layers_8_to_ring_1152', 8, False, [dict(n=8, way='card'), dict(n=5, way='there')], 1152)
+all_last_layers('all_last_layers_16_to_ring_1152', 16, False, [dict(n=16, way='card'), dict(n=11, way='there')], 1152)
+all_last_layers('all_last_layers_8_early_1152', 8, True, [dict(n=5), dict(n=7, packed=False)], 1152)
+all_last_layers('all_last_layers_16_early_1152', 16, True, [dict(n=11), dict(n=15, packed=False)], 1152)
+all_last_layers('all_last_layers_8_to_ring_early_1152', 8, True, [dict(n=5, way='there'), dict(n=4, way='known'), dict(n=8, way='card', packed=False)], 1152)
+all_last_layers('all_last_layers_16_to_ring_early_1152', 16, True, [dict(n=11, way='there'), dict(n=9, way='fault'), dict(n=16, way='card', packed=False)], 1152)
 
 
 # ---------------------------------------------------------------- setup.rs

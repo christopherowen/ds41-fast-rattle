@@ -186,11 +186,13 @@ pub mod kernels {
         let seq = state.seq.get().wrapping_sub(lag);
         let slot = state.slot_of(seq);
         let world = world_ranks(control.world.load(Relaxed));
-        let rails = if state.both_rails(bytes, slot) { 2 } else { 1 };
-        let flags = &control.slots[slot].arrived[which as usize];
+        let quad = which == 0 && state.quad_rails(bytes, slot, world);
+        let rails = if quad { 4 } else if state.both_rails(bytes, slot) { 2 } else { 1 };
+        let flags = &control.slots[slot].arrived;
         let it = Wait { seq, spins, decode: false, hints: Hints::none() };
         state.wait(control, slot, state.has_flags_world(slot, bytes, world), it, |lane| {
-            if lane < rails { Some(&flags[lane as usize]) } else { None }
+            // The rails of the second cable raise the flags that would be a second peer's.
+            if lane < rails { Some(&flags[(which + lane / 2) as usize][lane as usize % 2]) } else { None }
         });
     }
 

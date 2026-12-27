@@ -127,13 +127,16 @@ class Control(np.ndarray):
 class Ring:
     """The control block, the state and the slab of a rank. `last` collectives have been signalled since `first_seq`.
     By default the card is done with all of them, and the settings are in the state."""
-    def __init__(self, rng, last=4, rank=1, first_seq=1000, send=4096, receive=4096, aux=1024, direct=1, settled=True, balance=1, balance_from=1024, fault=0, failed=0, credit=True, profile=0, compact=0, data=raw):
+    def __init__(self, rng, last=4, rank=1, first_seq=1000, send=4096, receive=4096, aux=1024, direct=1, settled=True, balance=1, balance_from=1024, fault=0, failed=0, credit=True, profile=0, compact=0, data=raw, world=4):
         self.first, self.seq, self.rank = first_seq, first_seq + last & 2 ** 64 - 1, rank
-        self.control, self.state = np.zeros(29312, np.uint8).view(Control), np.zeros(640, np.uint8); self.control.ring = self; self.wanted = {}; each = send + 3 * receive + aux
+        self.control, self.state = np.zeros(29312, np.uint8).view(Control), np.zeros(640, np.uint8); self.control.ring = self; self.wanted = {}; self.cables = balance == 2 and world == 2; each = send + 3 * receive + aux
         self.slab = data(rng, 3 * each // (4 if data is floats else 2 if data is bf16 else 1)).view(np.uint8); self.links = {}; self.spans = dict(send=send, receive=receive, aux=aux); self.each = each
-        self.write(self.control, 0, self.seq, self.first); self.write(self.control, 16, rank, 4, 3, fault, direct, balance, dtype=np.uint32); self.write(self.control, 40, balance_from)
+        self.write(self.control, 0, self.seq, self.first); self.write(self.control, 16, rank, world, 3, fault, direct, balance, dtype=np.uint32); self.write(self.control, 40, balance_from)
         self.write(self.state, 0, self.seq, self.first); self.write(self.state, 16, rank, failed, dtype=np.uint32); self.write(self.state, 152, receive)
         self.write(self.state, 160, direct if settled else UNSET, balance if settled else 77, dtype=np.uint32); self.write(self.state, 144, balance_from if settled else 0); self.write(self.state, 448, profile, compact, dtype=np.uint32)
+        # With two or three ranks the original's kernels tell its CPU side in `rx_consumed_seq` that the slot before has been read. Our CPU side lets
+        # the others write to a slot when this rank has begun the next collective there, and doesn't look at that word (mover-ring/src/serve.rs).
+        if world < 4: self.control.spared = [(self.at(slot, 8), 8) for slot in range(3)]
         for slot in range(3):
             self.write(self.control, self.at(slot, 280), *rng.integers(1, 2 ** 60, 10))
             for at, offset in [(24 + 8 * slot, 0)] + [(48 + 24 * slot + 8 * k, send + k * receive) for k in range(3)] + [(120 + 8 * slot, send + 3 * receive)]: self.links[at] = 'slab', slot * each + offset
@@ -168,7 +171,7 @@ class Ring:
         for slot in sorted({*last, *self.wanted}):
             done = flag(slot, 128), True
             for k in range(3):
-                arrived = [(flag(slot, 640 + 128 * (2 * k + rail)), True) for rail in range(2)]; first = [(flag(slot, 1408 + 128 * (2 * k + rail)), False) for rail in range(2)]
+                arrived = [(flag(slot, 640 + 128 * rail), True) for rail in (range(4) if self.cables and k == 0 else (2 * k, 2 * k + 1))]; first = [(flag(slot, 1408 + 128 * (2 * k + rail)), False) for rail in range(2)]
                 waves = [(flag(slot, at + 128 * (8 * k + it)), False) for at in (3584, 6656) for it in range(8)]; spans.append((self.place(slot, 'receive', k), self.spans['receive'], False, [done, *arrived, *first, *waves]))
             spans.append((self.place(slot, 'aux'), self.spans['aux'], False, [done, (flag(slot, 512), True), *((flag(slot, 3072 + 128 * wave), False) for wave in range(4))]))
             if slot in last: spans.append((self.place(slot, 'send'), self.spans['send'], True, [(flag(slot, 384), True)]))
@@ -579,6 +582,137 @@ def _(rng, seq): return dict(it=junk(rng, 4, np.uint32)), Call('ds41_vision_rx_b
 @test('end_image', cases=[dict(), dict(seq=0), dict(fault=2), dict(failed=1)])
 def _(rng, seq=5, **how):
     r = Ring(rng, **how); return r.sides(r.buffers(it=junk(rng, 4, np.uint32)), Call('ds41_vision_rx_commit_kernel', 1, 1, ['control', 'state', 'it', seq]), Call('end_image', 1, 1, [CONTROL, STATE, Slice('it', 1), seq]))
+
+
+# For two, three and four ranks. What there is for four alone is compared above, and the kernels here whose names end in `_world` have to give the same for four.
+def worlds(cases): return [it | dict(world=world) for world in (2, 3, 4) for it in cases if it.get('rank', 1) < world and it.get('op') != 5 and (world == 2 or it.get('balance') != 2)]
+
+
+# With two cables between two ranks, `balance` 2, a peer's bytes come on four rails, and the last two raise the flags that else are the second peer's.
+CABLES = [dict(balance=2, n=n) | it for n in (20480, 4096) for it in (dict(), dict(land=dict(but=(0, 1))), dict(land=dict(but=(1, 0))), dict(land=dict(but=(1, 1))), dict(flags=0, land=dict(but=(1, 0))), dict(balance_from=10 ** 6, land=dict(but=(1, 1))))]
+RELEASED = 'it is the store to `rx_consumed_seq`, which our CPU side does not read'
+
+
+def fewer(name, theirs, cases, waits=False, **how):
+    """Marks a test for each number of ranks. The original has the number among the kernel's template arguments. `waits` is for the kernels that wait, see `RELEASED`."""
+    def keep(make):
+        for world in 2, 3, 4:
+            test(f'{name}, {world} ranks', module='engine', order=RELEASED if waits and world < 4 else None, cases=[it for it in worlds(cases) if it['world'] == world], **how)(lambda rng, world=world, **sizes: make(rng, theirs.format(world), world=world, **sizes))
+        return make
+    return keep
+
+
+@fewer('stage_quarters_world', 'ds41_ring_stage_prefill_rs_f32_kernel<{}>', [dict(rank=k, last=k + 2) for k in range(4)] + [dict(quarter=2047, at=1021, count=1025), dict(failed=1), dict(grid=1)])
+def _(rng, theirs, world, quarter=2560, at=1024, count=1536, grid=5, **how):
+    r = Ring(rng, send=48 * 1024, world=world, **how); b = r.buffers(a=floats(rng, world * quarter))
+    return r.sides(b, Call(theirs, grid, 256, ['control', 'a', quarter, at, count, 'state']), Call('stage_quarters_world', grid, 256, [Slice('a'), SLAB, STATE, quarter, at, count, world]))
+
+
+@fewer('add_quarters_world', 'ds41_ring_reduce_rs_f32_to_bf16_kernel<{}>', RANKS + [dict(count=1001, quarter=1024), dict(extra=4), dict(at=516, off=8), dict(failed=1)])
+def _(rng, theirs, world, quarter=2048, at=512, count=1280, lag=0, extra=0, off=0, **how):
+    r = received(rng, 4 * count, extra, data=floats, world=world, **how); b = r.buffers(a=floats(rng, world * quarter), out=junk(rng, quarter + 8, np.uint16)); at = 0 if count + at > quarter else at; grid = blocks(count, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', 'a', At('out', off), quarter, at, count, lag, 'state']), Call('add_quarters_world', grid, 256, [STATE, SLAB, Slice('a'), Slice('out', quarter, off), quarter, at, count, lag, world]))
+
+
+@fewer('add_quarter_to_rows_world', 'ds41_ring_reduce_rs_f32_to_bf16_direct_kernel<{}>', RANKS + STRIDED + [dict(n=1601), dict(failed=1)])
+def _(rng, theirs, world, lag=0, **how):
+    r, b, grid, cpp, port = strided(rng, world=world, **how); return r.sides(b, Call(theirs, grid, 256, ['control', *cpp, lag, 'state']), Call('add_quarter_to_rows_world', grid, 256, [*port, lag, world]))
+
+
+@fewer('add_quarter_to_rows_of_band_world', 'ds41_ring_reduce_rs_f32_to_bf16_direct_band_kernel<{}>', STRIDED + [dict(rank=0, ago=2, band=7), dict(rank=3, ago=1), dict(there=0)])
+def _(rng, theirs, world, band=2, there=1, ago=0, **how):
+    r, b, grid, cpp, port = strided(rng, world=world, **how); r.write(r.state, 480 + 8 * band, r.seq - ago); r.write(r.state, 576 + 4 * band, there, dtype=np.uint32)
+    return r.sides(b, Call(theirs, grid, 256, [*cpp, 'state', band]), Call('add_quarter_to_rows_of_band_world', grid, 256, [*port, band, world]))
+
+
+@fewer('add_floats_of_ranks_world', 'ds41_ring_reduce4_f32_vec_kernel<{}>', SUMS + [dict(rank=0, lag=1), dict(rank=2, lag=2)])
+def _(rng, theirs, world, n=5120, extra=0, off=0, lag=0, **how):
+    r = received(rng, 4 * n, extra, data=floats, world=world, **how); b = r.buffers(out=junk(rng, n + 4, np.float32)); grid = blocks(n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), None, n, lag, 'state', None]), Call('add_floats_of_ranks_world', grid, 256, [STATE, SLAB, Slice('out', n, off), lag, world]))
+
+
+@fewer('widen_parts_world', 'ds41_ring_unpack_bf16ag_vec_kernel<{}>', SUMS + [dict(rank=0, lag=1), dict(n=5120, grid=2), dict(n=5120, extra=2), dict(n=9 * 5120, grid=1), dict(n=3), dict(n=5120, off=4)])
+def _(rng, theirs, world, n=5120, extra=0, off=0, lag=0, grid=None, **how):
+    r = received(rng, 2 * n, extra, world=world, **how); b = r.buffers(out=junk(rng, n + 4, np.float32)); grid = grid or blocks(n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), None, n, lag, 'state']), Call('widen_parts_world', grid, 256, [STATE, SLAB, Slice('out', n, off), lag, world]))
+
+
+@fewer('gather_bf16_world', 'ds41_ring_unpack_allgather_bf16_vec_kernel<{}>', GATHERED)
+def _(rng, theirs, world, n=5120, apart=None, extra=0, off=0, **how):
+    r = received(rng, 2 * n, extra, world=world, **how); apart = apart or n; b = r.buffers(out=junk(rng, 4 * apart + 8, np.uint16)); grid = blocks(world * n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), n, apart, 1, 0, 0, 'state']), Call('gather_bf16_world', grid, 256, [STATE, SLAB, Slice('out', world * apart, off), n, apart, world]))
+
+
+@fewer('gather_bytes_world', 'ds41_ring_unpack_allgather_bytes_kernel<{}>', GATHERED + PEERS + [dict(rank=0, n=77, peers=1), dict(n=1040, apart=5120, at=1024, lag=1), dict(n=1040, apart=5120, at=1023)])
+def _(rng, theirs, world, n=5120, apart=None, extra=0, off=0, at=0, lag=0, peers=0, **how):
+    r = received(rng, n, extra, world=world, **how); apart = apart or n; b = r.buffers(out=junk(rng, 4 * apart + 16, np.uint8)); grid = blocks(world * n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), n, apart, at, lag, peers, 'state']), Call('gather_bytes_world', grid, 256, [STATE, SLAB, Slice('out', world * apart, off), n, apart, at, lag, peers, world]))
+
+
+@fewer('gather_bytes_wide_world', 'ds41_ring_unpack_allgather_bytes_wide_kernel<{}>', [dict(), dict(rank=0, lag=1), dict(rank=2), dict(rank=3), dict(ks=(0, 1), at=1000), dict(ks=(1, None)), dict(ks=(0, 1), rank=0, grid=1, n=2049), dict(failed=1)])
+def _(rng, theirs, world, n=5000, apart=6000, at=0, lag=0, ks=(0, None), grid=2, **how):
+    ks = ks[0], ks[1] or world; r = received(rng, 16 * n, world=world, **how); b = r.buffers(out=junk(rng, world * 16 * apart, np.uint8))
+    return r.sides(b, Call(theirs, grid, 256, ['out', 16 * n, 16 * apart, 16 * at, lag, *ks, 'state']), Call('gather_bytes_wide_world', grid, 256, [STATE, SLAB, Slice('out'), n, apart, at, lag, *ks, world]))
+
+
+@fewer('take_from_first_world', 'ds41_ring_unpack_bcast_root0_bytes_kernel<{}>', GATHERED[:3] + [dict(rank=3), dict(n=1023), dict(n=704, extra=4), dict(n=704, off=4), dict(failed=1)])
+def _(rng, theirs, world, n=5120, extra=0, off=0, **how):
+    r = received(rng, n, extra, world=world, **how); b = r.buffers(out=junk(rng, n + 40, np.uint8)); grid = blocks(n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), n, 16, 0, 'state']), Call('take_from_first_world', grid, 256, [STATE, SLAB, Slice('out', n, off + 16), world]))
+
+
+@fewer('stage_swap_world', 'ds41_ring_stage_tx_alltoall_bytes_kernel<{}>', SWAPS + [dict(rank=0, peers=1), dict(n=2048, apart=4104)])
+def _(rng, theirs, world, n=2048, apart=4112, at=0, peers=0, off=0, **how):
+    r = Ring(rng, send=4 * n, world=world, **how); b = r.buffers(a=raw(rng, world * apart + 16)); grid = blocks((world - peers) * n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('a', off), n, apart, at, peers, 'state']), Call('stage_swap_world', grid, 256, [Slice('a', world * apart, off), SLAB, STATE, n, apart, at, peers, world]))
+
+
+@fewer('take_swap_world', 'ds41_ring_unpack_alltoall_bytes_kernel<{}>', SWAPS + [dict(rank=1, own=4112), dict(rank=3, own=5000, lag=1, last=3, at=16, n=2060), dict(rank=0, own=4112, peers=1), dict(rank=0, own=5000), dict(rank=1, lag=1, extra=4), dict(n=2048, apart=4104)])
+def _(rng, theirs, world, n=2048, apart=4112, at=0, lag=0, peers=0, own=0, off=0, extra=0, **how):
+    r = Ring(rng, send=4 * n, receive=n + 64 - n % 16 + extra, world=world, **how); b = r.buffers(own=raw(rng, world * max(own, 16)), out=junk(rng, world * apart + 16, np.uint8)); grid = blocks((world - peers) * n, 48)
+    return r.sides(b, Call(theirs, grid, 256, ['control', At('out', off), n, apart, at, lag, peers, 'state', 'own' if own else None, own or apart]),
+                   Call('take_swap_world', grid, 256, [STATE, SLAB, Slice('own', None if own else 0), Slice('out', world * apart, off), n, apart, at, lag, peers, own or apart, world]))
+
+
+# These read in the control block how many ranks there are, so one kernel does for all.
+@fewer('wait_for_floats', 'ds41_ring_wait_ready_1thread_kernel<{}>', LANDED + [dict(land=dict(but=(0, 0))), dict(land=dict(but=(0, 1)))] + [dict(op=op) for op in OPS.values() if op < 9 and op != 3] + CABLES, waits=True)
+def _(rng, theirs, world, op='sum', n=5120, lag=0, flags=1, rows=0, split=0, **how):
+    r = waiting(rng, op, lag, dict(flags=flags, rows=rows, split=split), world=world, **how); return r.sides(r.buffers(), Call(theirs, 1, 32, ['control', n, 40, lag, 'state']), Call('wait_for_floats', 1, 32, [CONTROL, STATE, n, lag, 40]))
+
+
+@fewer('wait_for_band', 'ds41_ring_wait_ready_band_kernel<{}>', [dict(sent=0), dict(band=7, ago=2), dict(land=dict(but=(0, 1)))] + [it for it in LANDED if 'lag' not in it and 'failed' not in it] + CABLES, waits=True)
+def _(rng, theirs, world, op='prefill', n=5120, flags=1, band=3, sent=1, ago=0, **how):
+    r = waiting(rng, op, ago, dict(flags=flags), world=world, **how); r.write(r.state, 480 + 8 * band, r.seq - ago); r.write(r.state, 544 + 4 * band, sent, dtype=np.uint32); r.write(r.state, 576 + 4 * band, 9, dtype=np.uint32)
+    return r.sides(r.buffers(), Call(theirs, 1, 32, ['control', n, band, 40, 'state']), Call('wait_for_band', 1, 32, [CONTROL, STATE, n, band, 40]))
+
+
+@fewer('wait_for_peer', 'ds41_ring_wait_one_peer_kernel<{}>', [dict(at=k) for k in range(3)] + [dict(land=dict(but=(0, 0))), dict(at=1, land=dict(but=(1, 1)))] + LANDED + CABLES, waits=True)
+def _(rng, theirs, world, op='prefill', n=5120, lag=0, flags=1, at=0, **how):
+    r = waiting(rng, op, lag, dict(flags=flags), world=world, **how); at = min(at, world - 2)
+    return r.sides(r.buffers(), Call(theirs, 1, 32, ['control', n, at, 40, lag, 'state']), Call('wait_for_peer', 1, 32, [CONTROL, STATE, n, at, lag, 40]))
+
+
+FIRST = [dict(land=dict(but=(0, 0))), dict(land=dict(but=(0, 1)))]  # What the only peer of two ranks sends isn't there.
+for ours, theirs, op, n in ('wait_for_peers', 'ds41_ring_wait_peer_flags_1thread_kernel<{}>', 'sum', 20480), ('wait_for_quarters', 'ds41_ring_wait_bf16ag_1thread_kernel<{}, false>', 'scatter', 5120):
+    for block, hints, cases in ('', False, DECODE + [OWN, ODD] + FIRST + CABLES), ('_and_fetch', False, FETCH + [it | dict(sizes=(0, 300)) for it in (OWN, ODD, *FIRST)]), ('_and_fetch, hints', True, [it | FIRST[0] for it in HINTS]):
+        @fewer(ours + block, theirs, cases, hints=hints, waits=True)
+        def _(rng, theirs, world, op=op, n=n, ours=ours, spins=2000 if hints else 40, **how): return fetching(rng, ours, theirs, op, n, spins=spins, world=world, **how)
+
+
+@fewer('wait_and_add_floats', 'ds41_ring_wait_and_reduce4_f32_1cta_kernel<{}>', SUMS + NOT + FIRST + CABLES + [dict(n=700, sizes=(300, 5000)), dict(n=700, sizes=(0, 5000), land=dict(but=(0, 0)))], waits=True)
+def _(rng, theirs, world, n=5120, extra=0, off=0, sizes=(0, 0), land=None, spins=40, flags=1, **how):
+    r = received(rng, 4 * n, extra, data=floats, world=world, **how); r.begin(OPS['sum'], flags=flags); r.land(**(land or {})); b = r.buffers(out=junk(rng, n + 4, np.float32), first=raw(rng, max(sizes[0], 1)), second=raw(rng, max(sizes[1], 1)))
+    return r.sides(b, Call(theirs, 1, 512, ['control', At('out', off), None, n, spins, 0, 'state', None, 'first' if sizes[0] else None, sizes[0], 'second' if sizes[1] else None, sizes[1]]),
+                   Call('wait_and_add_floats', 1, 512, [CONTROL, STATE, SLAB, Slice('out', n, off), Slice('first', sizes[0]), Slice('second', sizes[1]), spins]))
+
+
+for kind, size, threads in ('bf16', 2, 512), ('bytes', 1, 32), ('bytes', 1, 256), ('bytes', 1, 512):
+    @fewer(f'wait_and_gather_{kind}_{threads}', f'ds41_ring_wait_and_unpack_allgather_{kind}_1cta_kernel<{{}}>', GATHERED + ([*PEERS, dict(rank=0, n=77, peers=1)] if size == 1 else []) + NOT + FIRST + CABLES, waits=True)
+    def _(rng, theirs, world, n=5120, apart=None, extra=0, off=0, land=None, peers=0, kind=kind, size=size, threads=threads, flags=1, **how):
+        r = received(rng, size * n, extra, world=world, **how); r.begin(OPS['gather' if size == 2 else 'gather_bytes'], flags=flags); r.land(**(land or {})); apart = apart or n; b = r.buffers(out=junk(rng, world * size * apart + 16, np.uint8))
+        middle = [1, 0] if size == 2 else [0, peers]
+        return r.sides(b, Call(theirs, 1, threads, ['control', At('out', off), n, apart, *middle, 40, 0, 'state', None, 0, None, 0]),
+                       Call(f'wait_and_gather_{kind}_{threads}', 1, threads, [CONTROL, STATE, SLAB, Slice('out', world * apart, off), n, apart, peers, 40]))
 
 
 if __name__ == '__main__': main('ring')

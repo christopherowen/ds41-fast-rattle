@@ -475,10 +475,15 @@ impl State {
         self.balance.get() != 0 && flags & BALANCE != 0 && bytes >= self.balance_from.get() && bytes >= 2
     }
 
-    /// Whether a TP2 collective uses all four rails across two cables (`balance >= 2`), polling lanes `0..4`.
+    /// Whether so many bytes between two ranks go over the four rails of two cables, `balance` 2, so that there are
+    /// four flags for them. `ring_use_quad_rail` (:841).
     #[inline(always)]
     pub fn quad_rails(&self, bytes: u64, slot: usize, world: u32) -> bool {
-        world_ranks(world) == 2 && self.balance.get() >= 2 && self.both_rails(bytes, slot) && bytes >= 4
+        world_ranks(world) == 2
+            && self.balance.get() >= 2
+            && self.flags[slot].get() & BALANCE != 0
+            && bytes >= self.balance_from.get()
+            && bytes >= 16384
     }
 
     /// The first warp of a block waits for a collective: for the flag that `flag` gives a lane, or for the CPU if the

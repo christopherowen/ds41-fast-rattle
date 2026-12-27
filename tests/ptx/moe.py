@@ -1,8 +1,8 @@
 """The dense layers and the MoE, kernels/moe."""
 import os, ptx, sys
 from inputs import *
-from ptx import TESTS, At, Call, Slice, Struct, fixed, main
-from ring import OPS, Ring, counters
+from ptx import TESTS, At, Call, Slice, Struct, expects, fixed, main, spared
+from ring import OPS, UNSET, Ring, counters
 
 TESTS.clear()  # Those of the ring run with their own crate.
 ONLY_STRANGE = sys.argv[1:2] == ['strange']  # moe.py strange [NAME...] runs each case once, with such inputs, and spoils nothing.
@@ -936,6 +936,155 @@ def _(rng, fault=0, which='cs'):
 def _(rng, sizes=(300000, 40001), at=(0,) * 7, budget=60000):
     b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16), cursor=np.array([*at, 77, 0, 0] + [5] * 6, np.uint32)); of = [n if size else None for n, size in zip('ab', sizes)]
     return b, Call('l2pf_post_kernel', 1, 224, [Struct('QQQQ', *of, *sizes), 'cursor', budget, 0]), Call('go_on_fetching', 1, 224, [Slice('a', sizes[0]), Slice('b', sizes[1]), Slice('cursor', 1), budget, 0])
+
+
+# ---------------------------------------------------------------- What two ranks need besides, whose experts have 1152 inner elements on each.
+ALONE = 'the original does this in kernels that run alone, and ours says itself when the next one may start'
+
+
+@test('score_and_gate_1152', cases=[dict(m=1), dict(m=8, pdl=True)], seeds=1, flips=16, handover=LAST, early=ALONE, order='the original has one kernel for the scores and one for the gate here, whose blocks need not count each other')
+def _(rng, m, pdl=False, inner=1152):
+    b = dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), plain=bf16(rng, (m, HIDDEN), -9, 2), gate=bf16(rng, (384, HIDDEN), -9, 1), gu=junk(rng, (2 * m, inner), np.float32), arrived=np.zeros(inner // 32, np.uint32),
+             codes=junk(rng, (m, inner), np.uint8), scales=junk(rng, (m, inner // 32), np.uint8), scores=junk(rng, (m, 384), np.float32)) | {f'w{k}': fp8(rng, (inner, HIDDEN)) for k in (1, 3)} | {f's{k}': scales(rng, (inner // 32, 160), 112, 126) for k in (1, 3)}
+    names = ['x', 'xs', 'w1', 's1', 'w3', 's3', 'gu', 'arrived', 'codes', 'scales', 'plain', 'gate', 'scores']
+    cpp = [Call('rt_shared_w1w3_swiglu_quant_decode_kernel<1>', (inner // 32, 1), 128, [*names[:6], 'codes', 'scales', m, inner, HIDDEN]), Call('router_shared_ldg256<false>', 192, 128, [*names, m], only=range(48))]  # The first 48 blocks have the scores.
+    return b, cpp, port(b, 'score_and_gate_1152', 336, 128, [*map(Slice, names), m], early=pdl, x=16, w1=16, w3=16, plain=16, gate=16), ('gu', 'arrived')
+
+
+def scale_rows(rng, rows, count, kind):
+    """The scales of a layer in the form of our packs: `plain` bytes, rows that are all `packed` with two bits for each, or rows of all three kinds, `mixed`. Returns the bytes, where the rows begin, and the scales themselves."""
+    if kind == 'plain': its = scales(rng, (rows, count)); return its.reshape(-1), np.zeros(0, np.uint32), its
+    tags = np.full(rows, 2) if kind == 'packed' else rng.integers(0, 3, rows); least = rng.integers(112, 125, rows).astype(np.uint8); more = rng.integers(0, 4, (rows, count)).astype(np.uint8) % (1 << np.maximum(tags, 1))[:, None].astype(np.uint8); its = least[:, None] + more; out = []; its[tags == 0] = scales(rng, (rows, count))[tags == 0]
+    for tag, low, delta, row in zip(tags, least, more, its):
+        if tag == 0: out.append(bytes([0]) + row.tobytes()); continue
+        bits = np.unpackbits(delta[:, None], axis=1, bitorder='little')[:, :tag]; out.append(bytes([tag, low]) + np.packbits(bits.reshape(-1), bitorder='little').tobytes())
+    return np.frombuffer(b''.join(out), np.uint8).copy(), np.cumsum([0] + [len(it) for it in out[:-1]]).astype(np.uint32), its
+
+
+class Slots(Experts):
+    """The experts of one or two ranks. The original has an expert's three layers behind one another in a slot, here with a byte for each scale, and ours have each layer by itself, with scales as in the pack."""
+    def __init__(self, rng, m, k, pool=9, kinds=('packed', 'plain', 'mixed'), width=HIDDEN):
+        super().__init__(rng, m, k, width, pool=pool, kinds=kinds); half, small = k * HIDDEN // 2, k * 160; up = -(-2 * (half + small) // 2 ** 20) * 2 ** 20; size = up + -(-(half + small) // 2 ** 20) * 2 ** 20; self.pairs = 6 * m; self.b['starts'][self.n:] = self.pairs
+        slots = np.zeros((len(kinds), size), np.uint8); at = np.zeros(384, np.uint64); self.links['slots_at'] = {}; self.fields = [width, k, 160, k // 32, half, half, half, small, small, small, 0, half, 2 * half, 2 * half + small, 2 * (half + small), up - 2 * (half + small), up, up, up + half, 0, size - up, 0, size, 0, 0, 0]
+        for number, rows, columns, first, of_scales in [(1, k, HIDDEN, 0, 2 * half), (3, k, HIDDEN, half, 2 * half + small)] * (width == HIDDEN) + [(2, width, k, up, up + half)]:
+            blobs, offsets, its = zip(*(scale_rows(rng, rows, columns // 32, kind) for kind in kinds)); w = raw(rng, (len(kinds), rows * columns // 2)); slots[:, first:first + w.shape[1]] = w
+            for j, it in enumerate(its): slots[j, of_scales:of_scales + it.size] = it.reshape(-1)
+            padded = [np.concatenate([it, np.zeros(-len(it) % 16, np.uint8)]) for it in blobs]; self.table(f'w{number}', w, [w.shape[1]] * len(kinds), 16); self.table(f's{number}', np.concatenate(padded), [len(it) for it in padded], 1)
+            self.table(f'o{number}', np.concatenate([*offsets, np.zeros(1, np.uint32)]), [it.nbytes for it in offsets], 4, [j for j, it in enumerate(kinds) if it == 'plain'])
+        for j, e in enumerate(self.ids): self.links['slots_at'][8 * e] = 'slots', j % len(kinds) * size
+        # The original puts a pair's sums where its row and its place among the row's six say, and ours where the list has the pair. This place makes both the same, since it begins `ahead` pairs before.
+        self.ahead = 6 * m - 6; place = np.arange(self.pairs) - 6 * self.b['rows'].astype(int) + self.ahead; assert place.min() >= 0 and (m > 16 or place.max() < 256)
+        self.b |= dict(slots=fixed(slots), slots_at=at, place=place.astype(np.uint8), work_=np.zeros(4, np.uint32), counters_=np.zeros((2, 384 * 73), np.uint32), fault_=np.zeros(1, np.uint32))
+
+    def launch(self, name, grid, some, count, work, sums):
+        """A launch of the original's for the experts that a list has, or for all."""
+        x = ['x', 'xs'] if 'x' in self.b else [None] * 2; ahead = self.ahead
+        if 'x' not in self.b: ahead = 0; self.b |= dict(rows=(np.arange(self.pairs) // 6).astype(np.uint32), place=(np.arange(self.pairs) % 6).astype(np.uint8))  # The last layer needs no row.
+        return Call(f'{name}<{self.inner}{", true" if "w2" in name else ""}>', grid, 128, [Struct('16Q4i19Q3I4x', *x, 'rows', 'shares', 'place', 'starts', 'active', some, count, 'slots_at', 'codes', 'scales', At(sums, -ahead * self.width * 4), At('work_', 4 * work), At('counters_', 384 * 73 * 2 * work), 'fault_', *self.fields)])
+
+
+def down(rust, inner, cases, **how):
+    """The experts' last layer by itself, for all experts or some."""
+    @test(rust, cases=cases, order='the original marks in shared memory with atomics which rows begin an expert, and ours has the list for that', **{'seeds': 1, 'flips': 8} | how)
+    def _(rng, m, grid=5, some=None, k=inner, width=256, **more):
+        it = Slots(rng, m, k, width=width, **more); b = it.b; pairs = 6 * m; b |= dict(codes=fp8(rng, (pairs, k)), scales=scales(rng, (pairs, k // 32)), pairs=junk(rng, (pairs, width), np.float32), counts=np.zeros(1, np.uint32)); theirs, mine = it.tables('w2', 's2', 'o2')
+        if some: b['some'] = junk(rng, 384, np.uint32); b['some'][:some] = np.sort(rng.choice(it.n, some, replace=False)); b['count'][0] = some
+        return b, it.launch('rt_split_w2_strips_kernel', 2, 'some' if some else None, 'count', 0, 'pairs'), port(b, rust, grid, 128, [*map(Slice, ['codes', 'scales', 'starts', 'active', 'count']), *mine, Slice('pairs'), *([] if inner else [k]), width, Slice('counts'), *(([Slice('some')] if some else EMPTY) if rust.endswith('_masked') else [])], codes=16, pairs=16), \
+            ('counts', 'work_', 'counters_'), it.links
+
+
+down('down_tiles_16_1152', 1152, [dict(m=4), dict(m=20, pool=6), dict(m=1, grid=20)])
+down('down_tiles_16_1152_masked', 1152, [dict(m=4), dict(m=20, pool=6, some=2), dict(m=2, grid=20, some=1)], early=ALONE)
+down('down_tiles_16_chunked', None, [dict(m=4, k=1152), dict(m=20, pool=6, k=1152), dict(m=1, k=2304)])
+down('down_tiles_32_chunked', None, [dict(m=4, k=1152), dict(m=36, pool=6, k=1152), dict(m=1, k=2304)])
+
+
+@test('up_tiles_16_masked', cases=[dict(m=9), dict(m=22, pool=7, parts=[0]), dict(m=22, pool=7, parts=[1]), dict(m=2, grid=20)], seeds=1, flips=16)
+def _(rng, m, grid=5, parts=(0, 1), k=64, **more):
+    """The first layers of the experts that are in memory, and those of the others. The original gets a launch for each expert that ours takes."""
+    it = Experts(rng, m, k, HIDDEN, **more); pairs = 6 * m; b = it.b; it.layer('w1', 's1', 'o1', k, HIDDEN); it.layer('w3', 's3', 'o3', k, HIDDEN); theirs, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3'); b['starts'][it.n:] = pairs; del b['s1_starts'], b['s3_starts']
+    cold = rng.random(it.n) < 0.4; cold[:2] = 0, 1; state = np.zeros(16, np.uint32); state[12] = cold.sum(); outs = ['codes', 'scales']
+    for e in b['active'][:it.n][cold]: state[e >> 5] |= np.uint32(1 << (e & 31))
+    b |= dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, HIDDEN // 32)), codes=junk(rng, (pairs, k), np.uint8), scales=junk(rng, (pairs, k // 32), np.uint8), cold=state, counts=np.zeros(2, np.uint32), one=np.ones(1, np.uint32), theirs=np.zeros(it.n, np.uint32)); common = ['x', 'xs', 'rows', 'shares']
+    cpp = [Call('rt_moe_tc_decode_w1w3_kernel<1>', grid, 128, [*common, At('starts', 4 * i), At('active', 4 * i), *theirs, *outs, HIDDEN, k, 'one', At('theirs', 4 * i)]) for i in range(it.n) if cold[i] in parts]
+    return b, cpp, [port(b, 'up_tiles_16_masked', grid, 128, [*map(Slice, [*common, 'starts', 'active']), *mine, *map(Slice, outs), k, Slice('count'), Slice('counts', 1, 4 * part), Slice('cold'), part], x=16) for part in parts], ('counts', 'theirs'), it.links
+
+
+def split(name, cases, zeroed=False, waves=False, **how):
+    """All three layers in one launch. The words that count aren't those of the original, and the test says what they have to be at the end. Most kernels leave zeros for the next launch where they count what is ready, and those that begin with zeros leave it to others.
+    A launch takes tasks until there are none, for an expert 144 strips of the first two layers and 160 tiles of the last one. The test begins behind most of them, as if other blocks had done them."""
+    @test(name, cases=cases, early=ALONE, handover='a warp counts a strip once its results are written, and who reads them has seen the number, with acquire and release', **dict(seeds=1, flips=4) | how)
+    def _(rng, m, grid=4, some=1, up=112, down=100, second=False, **more):
+        it = Slots(rng, m, 1152, pool=6 * m if waves else 6, **more); b = it.b; pairs, n = it.pairs, it.n; rows = np.diff(b['starts'][:n + 1].astype(int)); picked = np.sort(np.argsort(-rows, kind='stable')[:some]); groups = int((-(-rows[picked] // 8)).sum()); strips, tiles = 144 * groups, 160 * groups
+        b |= dict(x=fp8(rng, (m, HIDDEN)), xs=scales(rng, (m, 160)), codes=fp8(rng, (pairs, 1152)), scales=scales(rng, (pairs, 36)), sums=junk(rng, (pairs, HIDDEN), np.float32), some=np.concatenate([picked, np.full(384 - some, 9999)]).astype(np.uint32), number=np.array([some], np.uint32))
+        # In waves a ticket is for four tasks. The first two tasks of a block, or four, are its own. Only the first 16 of the 96 blocks run then.
+        own, theirs = (384, 64) if waves else (2 * grid,) * 2; tasks = np.arange(tiles); left = tasks[(tasks >= theirs) & (tasks < own + down)]; ready = np.bincount(np.arange(up // 4) // 36, minlength=groups); done = np.bincount(left // 160, minlength=groups); per = 4 if waves else 1
+        b['work_'][:2] = up, own + down - theirs; b['counts'] = np.array([up // per, down // per], np.uint32); b['counters_'][0, :groups] = ready; first = 96 * second; words = np.zeros(3648, np.uint32); ups = rng.integers(0, 2 ** 30, 3456) * 4; words[192:] = ups; words[first:first + groups] = ready
+        if zeroed: words[96 * (not second):][:96] = 5  # The other launch has these.
+        else: words[:groups][done == 160] = 0; words[96:96 + groups] = done % 160  # Who does the last tile of a group leaves zeros.
+        after = words.copy(); after[192 + up // 4:192 + 36 * groups] += 4; after[first:first + groups] = 36 if zeroed else 0
+        if not zeroed: after[96:192] = 0
+        b['counters'] = expects(words, (0, after)); _, mine = it.tables('w1', 's1', 'o1', 'w3', 's3', 'o3', 'w2', 's2', 'o2')
+        return b, it.launch('rt_split_experts_kernel', theirs // 2, 'some', 'number', 0, 'sums'), \
+            port(b, name, grid, 128, [*map(Slice, ['x', 'xs', 'rows', 'shares', 'starts', 'active', 'some', 'number']), *mine, Slice('codes'), Slice('scales'), Slice('sums'), Slice('counts'), Slice('counters', 3648 - first, 4 * first)], memory=44032, x=16, xs=4, **dict(only=range(16)) if waves else {}), ('counts', 'work_', 'counters_'), it.links
+
+
+for name in 'early', 'staged', 'unrolled', 'reuse': split('split_experts_1152_' + name, [dict(m=3)] + [dict(m=11, up=256, down=260)] * (name == 'early'))
+split('split_experts_1152_precleared', [dict(m=3), dict(m=2, second=True)], zeroed=True); split('split_experts_1152_stride', [dict(m=3, kinds=('packed',)), dict(m=1, kinds=('packed', 'mixed'), some=2, up=256, down=260)])
+# Blocks take four tasks at once if there are 96 of them and at least eight experts.
+WAVES = dict(m=2, grid=96, some=8, up=1120, down=752, kinds=('packed',)); split('split_experts_1152_group4', [WAVES], waves=True, flips=2); split('split_experts_1152_group4_precleared', [WAVES], zeroed=True, waves=True, flips=2)
+
+
+@test('add_experts_direct', cases=[dict(), dict(m=1), dict(m=16, shared=False), dict(m=3, failed=1)], seeds=1, handover=SENT, early=ALONE)
+def _(rng, shared=True, m=5, width=HIDDEN, **ring):
+    """`rt_tp2_combine_tx_begin_kernel` waits for a free send buffer, and then the sums go there. The original has a row's experts after one another, so it gets them in this order."""
+    r = Ring(rng, send=4 * m * width, receive=64, aux=64, **ring); r.write(r.state, 192, r.seq); r.write(r.state, 200, r.slot(r.seq), OPS['two'], m, dtype=np.uint32); b = r.buffers(waves=counters(20))
+    b |= dict(pairs=floats(rng, (6 * m, width)), of=rng.permutation(6 * m).reshape(m, 6).astype(np.int32), fault=np.zeros(1, np.uint32), begun=np.zeros(2, np.uint64)); b['pairs'][b['of'][0], 0] = [2**25, 1, -(2**25), 2, 0, 0]; b['sorted'] = b['pairs'][b['of'].reshape(-1)]
+    # Our first block to come notes in the state that it asks for the buffer, and that it is free. The original's asks alone.
+    if not r.state[20:24].any(): b['state'] = expects(b['state'], (224, np.array([r.seq + 1] * 2, np.uint64)))
+    if shared: b['shared'] = floats(rng, (m, width))
+    op, flags = OPS['sum'], 5; tx = Struct('QQII', 'control', 'state', op, flags); first = 'shared' if shared else None
+    cpp = [Call('rt_tp2_combine_tx_begin_kernel', 1, 32, ['fault', 'begun', tx]), Call('rt_tp2_canonical_combine_f32_kernel<true>', (width // 128, m), 32, [first, 'sorted', None, m, width, False, 'begun', 0, 0, None, True, 'begun', tx])]
+    return b, cpp, port(b, 'add_experts_direct', (5, m), 256, [Slice('pairs'), Slice('of'), *([Slice('shared')] if shared else EMPTY), m, 6 * m, Slice('control', 1), Slice('state', 1), Slice('waves', 1), Slice('slab'), op, flags], pairs=16, shared=16), ('begun',), dict(state=r.links)
+
+
+@test('publish_forecast', cases=[dict(m=1), dict(m=9), dict(m=16)])
+def _(rng, m):
+    """Each row's six experts, the best one first. The original's kernel for the router sorts them by number, so here a better one always has a lower number."""
+    b = gate(rng, m, 'F32') | dict(words=junk(rng, 97, np.uint32), weights=junk(rng, (m, 6), np.float32)); b['bias'][~np.isfinite(b['bias'])] = 0; sums = b['scores'] + b['bias']; b['scores'][sums > 30] = 1
+    for row in range(m): best = np.sort(np.argsort(-sums[row], kind='stable')[:6]); b['scores'][row, best] = 40 - np.arange(6, dtype=np.float32) - b['bias'][best]
+    b['weights'] = spared(b['weights']); b['words'] = expects(b['words'], (0, np.uint32(m)))
+    return b, Call('rt_router_topk6_canonical_kernel', m, 32, ['scores', 'bias', DTYPE['F32'], At('words', 4), 'weights', m, None, 0, None, 0, None, 0, 1]), port(b, 'publish_forecast', 1, 256, [Slice('scores'), Slice('bias'), Slice('words'), m])
+
+
+DOOR = 'the CPU side of the original reads another layout, so the test says what ours has to find'
+
+
+def door(rng, n, cold, waits=None, records=False, ready=384, layer=23, asked=2):
+    """Which active experts are in memory, and which the CPU has to read. The maps, the numbers, the bits of the cold ones and the zeros are those of the original. Its doorbell has the bits right before the words that say how many there are, as `cold_state` does.
+    With `waits` a wait for the CPU comes after that, which has answered already, or it is the kernel that asks and waits, and leaves nothing else. Then only what the CPU has to find is compared."""
+    active = np.sort(rng.choice(384, n, replace=False)).astype(np.uint32); out = rng.choice(active, cold, replace=False); of = np.zeros(3 * 384, np.uint64); links = {}; word = np.uint32
+    for e in (int(e) for e in active if e not in out): of[385 + 2 * e] = 4; links[8 * e] = links[3072 + 16 * e] = 'w', 0
+    b = dict(active=np.concatenate([active, np.full(384 - n, 9999, word)]), actives=np.array([n], word), w=raw(rng, 64), w_of=of, seq=np.array([asked], np.uint64)) | {k: junk(rng, size, word) for k, size in dict(hot=384, chosen=384, work=4, ready=384, ids=384, needs=1).items()} | dict(fault=np.zeros(1, word))
+    # The number of our request is that of the cold experts: where ours notes it, the original has how many it must read from the drive.
+    bell = junk(rng, 1600 + 64 * 386 if records else 800, word); bell[:8] = max(cold - 1, 0), cold, 0, 9, 9, 100, 200, 2 ** 32 - 3; base = 1600 + (int(bell[7]) & 63) * 386 if records else 392
+    if cold: its = [(0, word(cold)), (12, np.array([layer, n], word)), (24, word(201)), (32, active)]
+    else: its = [(4 * base, active), (4 * base + 1536, np.array([layer, n], word)), (3112, word(int(bell[778]) + n & UNSET)), (20, word(101)), (28, word(2 ** 32 - 2))]
+    state = np.zeros(1024, word); at = 384 + 128 * (asked + 1 & 3) + 80; state[at // 4:at // 4 + 16] = junk(rng, 16, word); state[32] = asked + 1; state = expects(state, (at + 60, word(0)), *([] if cold else [(at, np.zeros(12, word))])); state.spared = [(0, at), (at + 64, 4096 - at - 64)]
+    b |= dict(door=expects(bell, *its), bell=state) | {k: spared(b[k]) for k in ('ids', 'needs', 'seq', 'fault')}
+    if waits == 'asks': state.expected = []; state.spared = [(0, 4096)]; b |= {k: spared(b[k]) for k in ('hot', 'chosen', 'work', 'ready')}
+    if not ready: b['ready'] = spared(b['ready'])
+    cpp = [Call('rt_tp2_split_hot_cold_csr_kernel', 1, 256, ['active', None, None, None, 'actives', 'w_of', None, 'hot', 'chosen', 'ids', At('bell', at + 56), At('bell', at + 48), At('bell', at + 52), 'needs', None, 'work', 'bell', 'seq', 5, layer, 0, 0, 0, False, None, 0, 1000, None, None, None, 0.0, 'ready'])]
+    first = [Slice('active'), Slice('actives'), Slice('w_of', 384, 3072), Slice('door')]; port_ = [port(b, 'doorbell_ring_cold_v2', 1, 32, [*first, Slice('bell', 16, at), Slice('work'), Slice('ready', ready), Slice('hot'), Slice('chosen'), layer])]
+    if waits: cpp.append(Call('rt_tp2_wait_cold_kernel', 1, 32, ['bell', 'seq', 'needs', At('bell', at + 48), 'fault', 1000, None, None, None, None, None]))
+    if waits == 'after': port_.append(port(b, 'doorbell_wait_done', 1, 32, [Slice('door'), Slice('bell', 16, at)]))
+    return b, cpp, [port(b, 'doorbell_wait_cold', 1, 32, [*first, layer])] if waits == 'asks' else port_, (), dict(w_of=links)
+
+
+ASKS = [dict(n=30, cold=5), dict(n=30, cold=0), dict(n=30, cold=0, records=True), dict(n=384, cold=200), dict(n=1, cold=1), dict(n=60, cold=60, records=True)]
+test('doorbell_ring_cold_v2', cases=[*ASKS, dict(n=31, cold=3, ready=0)], order=DOOR, bells={'bell+0': 'door+0'})(door)
+test('doorbell_wait_done', cases=ASKS[:2], seeds=1, order=DOOR, bells={'bell+0': 'door+0'})(lambda rng, **how: door(rng, waits='after', **how))
+test('doorbell_wait_cold', cases=ASKS, order=DOOR, bells={'bell+0': 'door+0'})(lambda rng, **how: door(rng, waits='asks', **how))
 
 
 if __name__ == '__main__':
