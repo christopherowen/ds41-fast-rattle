@@ -1,0 +1,574 @@
+//! Where the prompt has the next value of a field.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌, ◌-◌ };
+ghost {
+    from Rattle.fields.specs use
+        before_spaces, behind, column_of, count, end_from, end_of, ends_so, field_in_line, first_byte, key_after,
+        key_back, key_before, key_forward, key_of, keys_between, length_at, line_further, line_in_front, line_start,
+        lines_between, mark_of, next, next_at_key, next_in_column, next_key, next_line, or_end, place_of, stop_of,
+        stops_key, times
+};
+ghost { from Rattle.fields.types use source-Value as ValueOf };
+ghost { from RattleGenerated.Prelude use Ok, Some };
+ghost { from native.List use length };
+ghost { from std.Logic use ◌⊎◌ };
+
+use crate::letters::{byte_at, ends_line, greater, is_strong, is_word, lesser, part, stands};
+
+/// `kNear`: so far from the last place anything is looked for.
+pub const NEAR: usize = 16_000;
+/// `kLine`: a longer line has no columns.
+const LINE: usize = 2_000;
+/// The longest field.
+pub const WIDEST: usize = 160;
+/// The longest key.
+const KEY: usize = 32;
+/// So many lines the next record may be away.
+const LINES: usize = 400;
+
+/// What leads from a value to the next one.
+#[derive(Clone, Copy)]
+pub enum Rule {
+    /// The same column of another line.
+    Column,
+    /// The same text stands in front of it.
+    Key,
+}
+
+/// A value in the prompt.
+#[derive(Clone, Copy)]
+pub struct Value {
+    pub at: usize,
+    pub len: usize,
+}
+
+/// `Place`: how a value stands in its line.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub line: usize,
+    /// What separates the columns, or 0 if the value is the whole line.
+    pub mark: u8,
+    pub column: usize,
+    /// What stands behind the value.
+    pub end: u8,
+    /// Whether there is anything to go by. If not, all others but `line` are 0.
+    pub known: bool,
+}
+
+/// A field that already has its next value: the prompt had the last one at `from`, and has this one at `to`.
+#[derive(Clone, Copy)]
+pub struct Moved {
+    pub from: usize,
+    pub to: usize,
+}
+
+/// Why there is no next value.
+#[derive(Clone, Copy)]
+pub enum Miss {
+    /// There is no further record.
+    End,
+    Nowhere,
+}
+
+/// `line_start`: where the line of a place starts, or a place more than `LINE` bytes in front.
+#[total]
+pub fn line_start(prompt: &[u8], from: usize) -> usize
+    ensures is { result ≡ line_start prompt.now from }
+    ensures before { result ≤ from }
+{
+    let (mut at, mut left) = (from, LINE + 1);
+    while 0 < left && 0 < at && !ends_line(byte_at(prompt, at - 1)) {
+        at -= 1;
+        left -= 1;
+    }
+    at
+}
+
+/// Where the spaces start that end before `at`, but not before `from`.
+#[total]
+fn before_spaces(prompt: &[u8], from: usize, at: usize) -> usize
+    ensures is { result ≡ before_spaces prompt.now (at - from) at }
+    ensures before { result ≤ at }
+    ensures behind { from ≤ at → from ≤ result }
+{
+    let (mut at, mut left) = (at, at.saturating_sub(from));
+    while 0 < left && byte_at(prompt, at - 1) == b' ' {
+        at -= 1;
+        left -= 1;
+    }
+    at
+}
+
+/// How often a byte stands in a text.
+#[total]
+fn count_of(text: &[u8], byte: u8) -> usize
+    ensures is { result ≡ count byte text.now }
+    ensures few { result ≤ length text.now }
+{
+    let mut count = 0;
+    for &one in text {
+        if one == byte {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// What separates the value from `at` to `end` from the one in front of it in the line, or from the one behind it, or
+/// nothing if that can't be said. `left` is where the spaces in front of it start.
+#[total]
+fn mark_of(prompt: &[u8], line: usize, left: usize, at: usize, end: usize) -> Option<u8>
+    requires { end ≤ length prompt.now }
+    ensures { result ≡ mark_of prompt.now line left at end }
+{
+    if left <= line {
+        let (right, next) = (behind(prompt, end), byte_at(prompt, end + 1));
+        return Some(if right == b' ' && is_strong(next) { next } else { right });
+    }
+    let before = byte_at(prompt, left - 1);
+    if is_strong(before) {
+        Some(before)
+    } else if left < at {
+        Some(b' ')
+    } else {
+        None
+    }
+}
+
+/// The byte behind a value. The prompt ends as a line does.
+#[total]
+fn behind(prompt: &[u8], end: usize) -> u8
+    ensures { result ≡ behind prompt.now end }
+{
+    if end < prompt.len() { byte_at(prompt, end) } else { b'\n' }
+}
+
+/// Where a value ends, if that is in the prompt.
+#[total]
+fn end_of(prompt: &[u8], value: Value) -> Option<usize>
+    ensures is { result ≡ end_of prompt.now value }
+    ensures inside { (end : ℕ) → result ≡ Some end → end ≡ value.at + value.len × end ≤ length prompt.now }
+{
+    if value.at <= prompt.len() && value.len <= prompt.len() - value.at { Some(value.at + value.len) } else { None }
+}
+
+/// `place_of`: the column of a value.
+#[total]
+pub fn place_of(prompt: &[u8], value: Value) -> Place
+    ensures is { result ≡ place_of prompt.now value }
+{
+    let line = line_start(prompt, value.at);
+    let nothing = Place { line, mark: 0, column: 0, end: 0, known: false };
+    let Some(end) = end_of(prompt, value) else {
+        return nothing;
+    };
+    if value.at - line > LINE {
+        return nothing;
+    }
+    let left = before_spaces(prompt, line, value.at);
+    let Some(mark) = mark_of(prompt, line, left, value.at, end) else {
+        return nothing;
+    };
+    let end = behind(prompt, end);
+    if mark == b'\n' || mark == 0 {
+        return Place { line, mark: 0, column: 0, end, known: true };
+    }
+    Place { line, mark, column: count_of(part(prompt, line, value.at), mark), end, known: true }
+}
+
+/// `move_lines`: the line that is so many lines further, if it is near enough.
+#[total]
+fn line_after(prompt: &[u8], line: usize, count: usize) -> Option<usize>
+    ensures { result ≡ line_further prompt.now count line }
+{
+    let (mut at, mut left, mut room) = (line, count, NEAR + 1);
+    while 0 < left {
+        if room == 0 || prompt.len() <= at {
+            return None;
+        }
+        if byte_at(prompt, at) == b'\n' {
+            left -= 1;
+        }
+        at += 1;
+        room -= 1;
+    }
+    if at < prompt.len() { Some(at) } else { None }
+}
+
+/// `move_lines`: the same for a line in front.
+#[total]
+fn line_before(prompt: &[u8], line: usize, count: usize) -> Option<usize>
+    ensures { result ≡ line_in_front prompt.now count line }
+{
+    let far = line.saturating_sub(NEAR);
+    let (mut at, mut left) = (line, count);
+    while 0 < left {
+        if at == 0 || at < far {
+            return None;
+        }
+        at = line_start(prompt, at - 1);
+        left -= 1;
+    }
+    if at < prompt.len() { Some(at) } else { None }
+}
+
+/// Where the line has its column number `count`, no more than `NEAR` bytes from its start.
+#[total]
+fn column_at(prompt: &[u8], line: usize, mark: u8, count: usize) -> Result<usize, Miss>
+    ensures { result ≡ column_of prompt.now mark count line }
+{
+    let (mut at, mut left, mut room) = (line, count, NEAR);
+    while 0 < left {
+        if at >= prompt.len() || ends_line(byte_at(prompt, at)) {
+            return Err(Miss::End);
+        }
+        if room == 0 {
+            return Err(Miss::Nowhere);
+        }
+        if byte_at(prompt, at) == mark {
+            left -= 1;
+        }
+        at += 1;
+        room -= 1;
+    }
+    Ok(at)
+}
+
+/// Where the spaces from `from` on end, or a place `NEAR` bytes further.
+#[total]
+fn after_spaces(prompt: &[u8], from: usize) -> usize
+    ensures is { result ≡ first_byte prompt.now from }
+    ensures behind { from ≤ result }
+{
+    let (mut at, mut left) = (from, NEAR);
+    while 0 < left && at < prompt.len() && byte_at(prompt, at) == b' ' {
+        at += 1;
+        left -= 1;
+    }
+    at
+}
+
+/// Where the field from `from` on ends: before `stop`, or with the line. It has to be within `NEAR` bytes.
+#[total]
+fn field_end(prompt: &[u8], from: usize, stop: u8) -> Option<usize>
+    ensures is { result ≡ end_from prompt.now stop from }
+    ensures inside { (end : ℕ) → result ≡ Some end → from ≤ end × (end ≤ length prompt.now ⊎ end ≡ from) }
+{
+    let (mut at, mut left) = (from, NEAR);
+    while at < prompt.len() && !ends_line(byte_at(prompt, at)) && byte_at(prompt, at) != stop {
+        if left == 0 {
+            return None;
+        }
+        at += 1;
+        left -= 1;
+    }
+    Some(at)
+}
+
+/// Which byte ends the values of a column.
+#[total]
+fn stop_of(place: Place) -> u8
+    ensures { result ≡ stop_of place }
+{
+    if place.end == b' ' && place.mark != b' ' { place.mark } else { place.end }
+}
+
+/// `field_in_line`: the value in the same column of another line.
+///
+/// This looks at no more than about `NEAR` bytes of the line. The original reads a line of any length to its end.
+#[total]
+fn field_in_line(prompt: &[u8], line: usize, place: Place) -> Result<Value, Miss>
+    ensures is { result ≡ field_in_line prompt.now line place }
+    ensures inside {
+        (value : ValueOf) → result ≡ Ok value
+          → 0 < value.len × value.len ≤ 160 × value.at + value.len ≤ length prompt.now
+    }
+{
+    let column = column_at(prompt, line, place.mark, place.column)?;
+    let at = after_spaces(prompt, column);
+    let Some(end) = field_end(prompt, at, stop_of(place)) else {
+        return Err(Miss::Nowhere);
+    };
+    let end = before_spaces(prompt, at, end);
+    if end <= at || end - at > WIDEST {
+        return Err(Miss::Nowhere);
+    }
+    Ok(Value { at, len: end - at })
+}
+
+/// Whether the text in front of a value starts behind this byte. It has only one word up to one of the marks.
+#[total]
+fn stops_key(byte: u8, words: usize) -> bool
+    ensures { result ≡ stops_key byte words }
+{
+    ends_line(byte) || (2 <= words
+        && (byte == b',' || byte == b'{' || byte == b';' || byte == b'|' || byte == b'(' || byte == b'['))
+}
+
+/// `key_of`: where the text in front of a value starts that names it, for example `"city": "`.
+#[total]
+pub fn key_of(prompt: &[u8], value: usize) -> Option<usize>
+    ensures is { result ≡ key_of prompt.now value }
+{
+    let (mut at, mut left, mut words) = (value, KEY, 0);
+    while 0 < left && 0 < at && !stops_key(byte_at(prompt, at - 1), words) {
+        if is_word(byte_at(prompt, at - 1)) {
+            words += 1;
+        }
+        at -= 1;
+        left -= 1;
+    }
+    if 2 <= words { Some(at) } else { None }
+}
+
+/// `field_at_key`: how long the value at a place is. It ends as the last one did.
+#[total]
+fn length_at(prompt: &[u8], from: usize, last: Value) -> Option<usize>
+    ensures is { result ≡ length_at prompt.now from last }
+    ensures inside { (len : ℕ) → result ≡ Some len → 0 < len × len ≤ 160 × from + len ≤ length prompt.now }
+{
+    let Some(behind) = end_of(prompt, last) else {
+        return None;
+    };
+    if behind + 1 >= prompt.len() {
+        return None;
+    }
+    let (one, two) = (byte_at(prompt, behind), byte_at(prompt, behind + 1));
+    let (mut at, mut len) = (from, 0);
+    while len < WIDEST && at < prompt.len() {
+        if ends_so(prompt, at, one, two) {
+            return if 0 < len { Some(len) } else { None };
+        }
+        if ends_line(byte_at(prompt, at)) {
+            return None;
+        }
+        at += 1;
+        len += 1;
+    }
+    None
+}
+
+/// Whether a value ends in front of these two bytes. If the first one ends any field, the second one doesn't matter.
+#[total]
+fn ends_so(prompt: &[u8], at: usize, one: u8, two: u8) -> bool
+    requires { at < length prompt.now }
+    ensures { result ≡ ends_so prompt.now at one two }
+{
+    byte_at(prompt, at) == one
+        && (is_strong(one) || (at + 1 < prompt.len() && byte_at(prompt, at + 1) == two))
+}
+
+/// How often a key stands in the `most` bytes from `from` on.
+#[total]
+fn times(prompt: &[u8], key: &[u8], from: usize, most: usize) -> usize
+    requires { from + most < 18446744073709551616 }
+    ensures is { result ≡ times prompt.now key.now most from }
+    ensures few { result ≤ most }
+{
+    let (mut count, mut at, mut left) = (0, from, most);
+    while 0 < left && key.len() <= left {
+        if stands(prompt, at, key) {
+            count += 1;
+        }
+        at += 1;
+        left -= 1;
+    }
+    count
+}
+
+/// The key that is number `count` in the `most` bytes from `from` on.
+#[total]
+fn key_after(prompt: &[u8], key: &[u8], from: usize, most: usize, count: usize) -> Option<usize>
+    requires { from + most < 18446744073709551616 }
+    ensures is { result ≡ key_after prompt.now key.now most from count }
+    ensures inside { (at : ℕ) → result ≡ Some at → at + length key.now ≤ from + most }
+{
+    let (mut at, mut left, mut count) = (from, most, count);
+    while 0 < left && key.len() <= left {
+        if stands(prompt, at, key) {
+            if count <= 1 {
+                return Some(at);
+            }
+            count -= 1;
+        }
+        at += 1;
+        left -= 1;
+    }
+    None
+}
+
+/// The same, counted from the end of these bytes.
+#[total]
+fn key_before(prompt: &[u8], key: &[u8], from: usize, most: usize, count: usize) -> Option<usize>
+    requires { from + most < 18446744073709551616 }
+    ensures is { result ≡ key_before prompt.now key.now from most count }
+    ensures inside { (at : ℕ) → result ≡ Some at → at + length key.now ≤ from + most }
+{
+    let (mut left, mut count) = (most, count);
+    while 0 < left && key.len() <= left {
+        let at = from + (left - key.len());
+        if stands(prompt, at, key) {
+            if count <= 1 {
+                return Some(at);
+            }
+            count -= 1;
+        }
+        left -= 1;
+    }
+    None
+}
+
+/// How many lines there are between two places, if they are near enough.
+#[total]
+fn lines_between(prompt: &[u8], from: usize, last: usize) -> Option<usize>
+    ensures { result ≡ lines_between prompt.now from last }
+{
+    let (low, high) = (lesser(from, last), greater(from, last));
+    if high - low > NEAR {
+        return None;
+    }
+    let lines = count_of(part(prompt, low, high), b'\n');
+    if lines <= LINES { Some(lines) } else { None }
+}
+
+/// If a record isn't found, there is no further one.
+#[total]
+fn or_end(found: Option<usize>) -> Result<usize, Miss>
+    ensures { result ≡ or_end found }
+{
+    match found {
+        Some(at) => Ok(at),
+        None => Err(Miss::End),
+    }
+}
+
+/// The line that has the next value of a column. With `beside`, that one is as many lines away from the new place as
+/// the last value was from the old one.
+#[total]
+fn next_line(prompt: &[u8], line: usize, last: usize, beside: Option<Moved>) -> Result<usize, Miss>
+    ensures { result ≡ next_line prompt.now line last beside }
+{
+    let Some(moved) = beside else {
+        return or_end(line_after(prompt, line, 1));
+    };
+    let Some(lines) = lines_between(prompt, moved.from, last) else {
+        return Err(Miss::Nowhere);
+    };
+    let start = line_start(prompt, moved.to);
+    if moved.from <= last {
+        or_end(line_after(prompt, start, lines))
+    } else {
+        or_end(line_before(prompt, start, lines))
+    }
+}
+
+#[total]
+fn next_in_column(prompt: &[u8], last: Value, beside: Option<Moved>) -> Result<Value, Miss>
+    ensures is { result ≡ next_in_column prompt.now last beside }
+    ensures inside {
+        (value : ValueOf) → result ≡ Ok value
+          → 0 < value.len × value.len ≤ 160 × value.at + value.len ≤ length prompt.now
+    }
+{
+    let place = place_of(prompt, last);
+    if !place.known {
+        return Err(Miss::Nowhere);
+    }
+    field_in_line(prompt, next_line(prompt, place.line, last.at, beside)?, place)
+}
+
+/// How often a key starts between two places, if they are near enough. Its end may be behind them.
+#[total]
+fn keys_between(prompt: &[u8], key: &[u8], from: usize, last: usize) -> Option<usize>
+    ensures is { result ≡ keys_between prompt.now key.now from last }
+    ensures few { (count : ℕ) → result ≡ Some count → count ≤ 16000 + length key.now }
+{
+    let (low, high) = (lesser(from, last), greater(from, last));
+    if high - low > NEAR {
+        return None;
+    }
+    let start = low.saturating_sub(key.len().saturating_sub(1));
+    Some(times(prompt, key, start, high - start))
+}
+
+/// Where the key ends that is number `count` from a place on.
+#[total]
+fn key_forward(prompt: &[u8], key: &[u8], from: usize, count: usize) -> Result<usize, Miss>
+    ensures { result ≡ key_forward prompt.now key.now from count }
+{
+    if count == 0 {
+        return Err(Miss::Nowhere);
+    }
+    let low = lesser(from.saturating_sub(key.len().saturating_sub(1)), prompt.len());
+    match key_after(prompt, key, low, lesser(prompt.len() - low, NEAR + key.len()), count) {
+        Some(at) => Ok(at + key.len()),
+        None => Err(Miss::End),
+    }
+}
+
+/// The same, counted back from a place.
+#[total]
+fn key_back(prompt: &[u8], key: &[u8], to: usize, count: usize) -> Result<usize, Miss>
+    ensures { result ≡ key_back prompt.now key.now to count }
+{
+    let low = to.saturating_sub(NEAR);
+    let end = if to <= prompt.len() { lesser(prompt.len(), to + key.len().saturating_sub(1)) } else { prompt.len() };
+    let high = greater(low, end);
+    match key_before(prompt, key, low, high - low, count) {
+        Some(at) => Ok(at + key.len()),
+        None => Err(Miss::Nowhere),
+    }
+}
+
+/// Where the next place of a key ends that stood in front of `last`. With `beside`, that one is as many keys away from
+/// the new place as the last value was from the old one.
+#[total]
+fn next_key(prompt: &[u8], key: &[u8], last: usize, beside: Option<Moved>) -> Result<usize, Miss>
+    ensures { result ≡ next_key prompt.now key.now last beside }
+{
+    let Some(moved) = beside else {
+        return key_forward(prompt, key, last, 1);
+    };
+    let Some(count) = keys_between(prompt, key, moved.from, last) else {
+        return Err(Miss::Nowhere);
+    };
+    if last < moved.from {
+        key_back(prompt, key, moved.to, count + 1)
+    } else {
+        key_forward(prompt, key, moved.to, count)
+    }
+}
+
+#[total]
+fn next_at_key(prompt: &[u8], last: Value, beside: Option<Moved>) -> Result<Value, Miss>
+    ensures is { result ≡ next_at_key prompt.now last beside }
+    ensures inside {
+        (value : ValueOf) → result ≡ Ok value
+          → 0 < value.len × value.len ≤ 160 × value.at + value.len ≤ length prompt.now
+    }
+{
+    let Some(start) = key_of(prompt, last.at) else {
+        return Err(Miss::Nowhere);
+    };
+    let at = next_key(prompt, part(prompt, start, last.at), last.at, beside)?;
+    match length_at(prompt, at, last) {
+        Some(len) => Ok(Value { at, len }),
+        None => Err(Miss::Nowhere),
+    }
+}
+
+/// `next_source`: where a rule finds the value after `last`. With `beside`, another field of the same record has its
+/// next value already, and this one stands as far from it as the last ones stood from each other.
+#[total]
+pub fn next(prompt: &[u8], rule: Rule, last: Value, beside: Option<Moved>) -> Result<Value, Miss>
+    ensures is { result ≡ next prompt.now rule last beside }
+    ensures inside {
+        (value : ValueOf) → result ≡ Ok value
+          → 0 < value.len × value.len ≤ 160 × value.at + value.len ≤ length prompt.now
+    }
+{
+    match rule {
+        Rule::Column => next_in_column(prompt, last, beside),
+        Rule::Key => next_at_key(prompt, last, beside),
+    }
+}

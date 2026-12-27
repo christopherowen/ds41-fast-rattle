@@ -1,0 +1,23 @@
+-- Whether a value stands somewhere as a whole.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.fields.specs.Letters use byte, is_word, stands
+from RattleGenerated.Prelude use leb
+from native.List use length
+from std.Bool use Bool, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- No word goes on behind the end of the value.
+abbrev pub ends_there : (text : List ℕ) → (end : ℕ) → (value : List ℕ) → Bool
+ends_there text end value = not (is_word (byte text end)) || not (is_word (byte value (length value - 1)))
+
+abbrev pub whole_at : (text value : List ℕ) → (place : ℕ) → Bool
+whole_at text value place = stands text place value && ends_there text (place + length value) value
+
+-- The same, by where the byte with the number `first` stands.
+abbrev pub stands_whole : (text : List ℕ) → (at first : ℕ) → (value : List ℕ) → Bool
+stands_whole text at first value = leb first at && whole_at text value (at - first)
+
+abbrev pub all_whole : (text value : List ℕ) → (places : List ℕ) → Bool
+all_whole _ _ [] = true
+all_whole text value (place ∷ rest) = whole_at text value place && all_whole text value rest

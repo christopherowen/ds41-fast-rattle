@@ -1,0 +1,166 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.fields.crate.given as given
+use Rattle.fields.specs as specs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length
+from std.Bool use true
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub letters-same {𝓁} : given.letters-same-given {𝓁, _}
+letters-same = record {
+  loop-at = λ now.
+      (now.at ≤ length now.other.now) × (now.at ≤ length now.one.now)
+        × (specs.same (drop now.at now.one.now) (drop now.at now.other.now) ≡ specs.same now.one.now now.other.now);
+  loop-at-measure = λ now. length now.one - now.at;
+}
+
+-- ## Lines
+
+abbrev pub source-line_start {𝓁} : given.source-line_start-given {𝓁, _}
+source-line_start = record {
+  loop-left = λ now.
+      (now.at ≤ now.from)
+        × (specs.back_to_line now.prompt.now now.left now.at ≡ specs.line_start now.prompt.now now.from);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-line_after {𝓁} : given.source-line_after-given {𝓁, _}
+source-line_after = record {
+  loop-left = λ now.
+      specs.line_after now.prompt.now now.left now.room now.at
+        ≡ specs.line_further now.prompt.now now.count now.line;
+  loop-left-measure = λ now. now.room;
+}
+
+abbrev pub source-line_before {𝓁} : given.source-line_before-given {𝓁, _}
+source-line_before = record {
+  loop-left = λ now.
+      specs.line_before now.prompt.now now.far now.left now.at
+        ≡ specs.line_in_front now.prompt.now now.count now.line;
+  loop-left-measure = λ now. now.left;
+}
+
+-- ## Columns
+
+abbrev pub source-before_spaces {𝓁} : given.source-before_spaces-given {𝓁, _}
+source-before_spaces = record {
+  loop-left = λ now.
+      (now.left ≡ now.at - now.from) × (now.at ≤ now.at-initial) × (now.from ≤ now.at-initial → now.from ≤ now.at)
+        × (specs.before_spaces now.prompt.now now.left now.at
+          ≡ specs.before_spaces now.prompt.now (now.at-initial - now.from) now.at-initial);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-count_of {𝓁} : given.source-count_of-given {𝓁, _}
+source-count_of = record {
+  loop-one = λ now.
+      (now.count + specs.count now.byte now.one-iterator ≡ specs.count now.byte now.text.now)
+        × (now.count + length now.one-iterator ≤ length now.text.now);
+}
+
+abbrev pub source-column_at {𝓁} : given.source-column_at-given {𝓁, _}
+source-column_at = record {
+  loop-left = λ now.
+      specs.column_at now.prompt.now now.mark now.left now.room now.at
+        ≡ specs.column_of now.prompt.now now.mark now.count now.line;
+  loop-left-measure = λ now. now.room;
+}
+
+abbrev pub source-after_spaces {𝓁} : given.source-after_spaces-given {𝓁, _}
+source-after_spaces = record {
+  loop-left = λ now.
+      (now.from ≤ now.at)
+        × (specs.after_spaces now.prompt.now now.left now.at
+          ≡ specs.first_byte now.prompt.now now.from);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-field_end {𝓁} : given.source-field_end-given {𝓁, _}
+source-field_end = record {
+  loop-at = λ now.
+      (now.from ≤ now.at) × (now.from < now.at → now.at ≤ length now.prompt.now)
+        × (specs.field_end now.prompt.now now.stop now.left now.at
+          ≡ specs.end_from now.prompt.now now.stop now.from);
+  loop-at-measure = λ now. now.left;
+}
+
+-- ## Keys
+
+abbrev pub source-key_of {𝓁} : given.source-key_of-given {𝓁, _}
+source-key_of = record {
+  loop-left = λ now.
+      (now.words + now.left ≤ 32)
+        × (specs.key_from now.prompt.now now.left now.at now.words ≡ specs.key_of now.prompt.now now.value);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-length_at {𝓁} : given.source-length_at-given {𝓁, _}
+source-length_at = record {
+  loop-len = λ now.
+      (now.len ≤ 160) × (now.at ≡ now.from + now.len) × (0 < now.len → now.at ≤ length now.prompt.now)
+        × (specs.length_from now.prompt.now now.one now.two (160 - now.len) now.at now.len
+          ≡ specs.length_so now.prompt.now now.one now.two now.from);
+  loop-len-measure = λ now. 160 - now.len;
+}
+
+abbrev pub source-times {𝓁} : given.source-times-given {𝓁, _}
+source-times = record {
+  loop-left = λ now.
+      (now.at + now.left ≡ now.from + now.most) × (now.count + now.left ≤ now.most)
+        × (now.count + specs.times now.prompt.now now.key.now now.left now.at
+          ≡ specs.times now.prompt.now now.key.now now.most now.from);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-key_after {𝓁} : given.source-key_after-given {𝓁, _}
+source-key_after = record {
+  loop-left = λ now.
+      (now.at + now.left ≡ now.from + now.most)
+        × (specs.key_after now.prompt.now now.key.now now.left now.at now.count
+          ≡ specs.key_after now.prompt.now now.key.now now.most now.from now.count-initial);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub source-key_before {𝓁} : given.source-key_before-given {𝓁, _}
+source-key_before = record {
+  loop-left = λ now.
+      (now.left ≤ now.most)
+        × (specs.key_before now.prompt.now now.key.now now.from now.left now.count
+          ≡ specs.key_before now.prompt.now now.key.now now.from now.most now.count-initial);
+  loop-left-measure = λ now. now.left;
+}
+
+-- ## Words
+
+abbrev pub words-first_word {𝓁} : given.words-first_word-given {𝓁, _}
+words-first_word = record {
+  loop-at = λ now. now.at ≤ length now.text.now;
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub words-word_end {𝓁} : given.words-word_end-given {𝓁, _}
+words-word_end = record {
+  loop-at = λ now. (now.from ≤ now.at) × (now.at ≤ length now.text.now ⊎ now.at ≡ now.from);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub words-bucket {𝓁} : given.words-bucket-given {𝓁, _}
+words-bucket = record {
+  loop-at = λ now. now.at ≤ length now.word.now;
+  loop-at-measure = λ now. length now.word - now.at;
+}
+
+abbrev pub words-impl-Words-read {𝓁} : given.words-impl-Words-read-given {𝓁, _}
+words-impl-Words-read = record {
+  loop-at = λ now. now.at-initial ≤ now.at;
+  loop-at-measure = λ now. length now.prompt - now.at;
+}
+
+abbrev pub words-impl-Words-places {𝓁} : given.words-impl-Words-places-given {𝓁, _}
+words-impl-Words-places = record {
+  loop-left = λ now.
+      (length now.places ≤ now.most) × (specs.all_whole now.prompt.now now.value.now now.places ≡ true);
+  loop-left-measure = λ now. now.left;
+}

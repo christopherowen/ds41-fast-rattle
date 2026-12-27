@@ -1,0 +1,226 @@
+if at < text.len() { text[at] } else { 0 }
+=>
+if at < text.len() { text[at] } else { 10 }
+----
+let start = lesser(from, end);
+=>
+let start = lesser(from, end.saturating_sub(1));
+----
+    at == other.len()
+=>
+    at <= other.len()
+----
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+=>
+        if one[at] < other[at] {
+            return false;
+        }
+        at += 1;
+----
+same(part(text, at, at.saturating_add(what.len())), what)
+=>
+same(part(text, at, at.saturating_add(what.len()).saturating_sub(1)), what)
+----
+byte == b'\n' || byte == ESCAPE
+=>
+byte == b'\n'
+----
+let (mut at, mut left) = (from, LINE + 1);
+=>
+let (mut at, mut left) = (from, LINE);
+----
+while 0 < left && byte_at(prompt, at - 1) == b' ' {
+=>
+while 1 < left && byte_at(prompt, at - 1) == b' ' {
+----
+Some(if right == b' ' && is_strong(next) { next } else { right })
+=>
+Some(if right == b' ' { next } else { right })
+----
+    if left <= line {
+=>
+    if left < line {
+----
+    } else if left < at {
+        Some(b' ')
+=>
+    } else if left <= at {
+        Some(b' ')
+----
+if end < prompt.len() { byte_at(prompt, end) } else { b'\n' }
+=>
+byte_at(prompt, end)
+----
+value.at <= prompt.len() && value.len <= prompt.len() - value.at
+=>
+value.at <= prompt.len() && value.len < prompt.len() - value.at
+----
+    if value.at - line > LINE {
+=>
+    if value.at - line >= LINE {
+----
+    if mark == b'\n' || mark == 0 {
+=>
+    if mark == b'\n' || mark == 1 {
+----
+column: count_of(part(prompt, line, value.at), mark)
+=>
+column: count_of(part(prompt, line, end as usize), mark)
+----
+(line, count, NEAR + 1);
+=>
+(line, count, NEAR);
+----
+        if at == 0 || at < far {
+=>
+        if at == 0 || at <= far {
+----
+        at = line_start(prompt, at - 1);
+=>
+        at = line_start(prompt, at);
+----
+        if byte_at(prompt, at) == mark {
+            left -= 1;
+        }
+        at += 1;
+        room -= 1;
+=>
+        if byte_at(prompt, at) == mark {
+            left -= 1;
+            if left == 0 {
+                return Ok(at);
+            }
+        }
+        at += 1;
+        room -= 1;
+----
+while at < prompt.len() && !ends_line(byte_at(prompt, at)) && byte_at(prompt, at) != stop {
+=>
+while at < prompt.len() && byte_at(prompt, at) != stop {
+----
+place.end == b' ' && place.mark != b' '
+=>
+place.end == b' ' && place.mark == b' '
+----
+    if end <= at || end - at > WIDEST {
+=>
+    if end - at > WIDEST {
+----
+    if end <= at || end - at > WIDEST {
+=>
+    if end <= at {
+----
+        if is_word(byte_at(prompt, at - 1)) {
+            words += 1;
+=>
+        if is_word(byte_at(prompt, at - 1)) {
+            words += 2;
+----
+(value, KEY, 0)
+=>
+(value, KEY + 1, 0)
+----
+    if 2 <= words { Some(at) } else { None }
+=>
+    if 1 <= words { Some(at) } else { None }
+----
+    if behind + 1 >= prompt.len() {
+=>
+    if behind >= prompt.len() {
+----
+            return if 0 < len { Some(len) } else { None };
+=>
+            return Some(len);
+----
+&& (is_strong(one) || (at + 1 < prompt.len() && byte_at(prompt, at + 1) == two))
+=>
+&& at + 1 < prompt.len() && byte_at(prompt, at + 1) == two
+----
+    if high - low > NEAR {
+        return None;
+    }
+    let lines
+=>
+    if high - low >= NEAR {
+        return None;
+    }
+    let lines
+----
+    if lines <= LINES { Some(lines) } else { None }
+=>
+    Some(lines)
+----
+    if moved.from <= last {
+        or_end(line_after(
+=>
+    if moved.from < last {
+        or_end(line_after(
+----
+    let start = line_start(prompt, moved.to);
+=>
+    let start = moved.to;
+----
+        return or_end(line_after(prompt, line, 1));
+=>
+        return or_end(line_after(prompt, line, 0));
+----
+    let start = low.saturating_sub(key.len().saturating_sub(1));
+=>
+    let start = low.saturating_sub(key.len());
+----
+    if count == 0 {
+        return Err(Miss::Nowhere);
+    }
+=>
+    if count == 0 {
+        return Err(Miss::End);
+    }
+----
+lesser(prompt.len() - low, NEAR + key.len())
+=>
+lesser(prompt.len() - low, NEAR)
+----
+        key_back(prompt, key, moved.to, count + 1)
+=>
+        key_back(prompt, key, moved.to, count)
+----
+    match key_before(prompt, key, low, high - low, count) {
+        Some(at) => Ok(at + key.len()),
+        None => Err(Miss::Nowhere),
+=>
+    match key_before(prompt, key, low, high - low, count) {
+        Some(at) => Ok(at + key.len()),
+        None => Err(Miss::End),
+----
+    let at = next_key(prompt, part(prompt, start, last.at), last.at, beside)?;
+=>
+    let at = next_key(prompt, part(prompt, start, last.at), last.at, None)?;
+----
+        Rule::Column => next_in_column(prompt, last, beside),
+=>
+        Rule::Column => next_in_column(prompt, last, None),
+----
+>> 48) as usize
+=>
+>> 47) as usize
+----
+    if at < first || !stands(prompt, at - first, value) {
+=>
+    if !stands(prompt, at - first, value) {
+----
+&& places.len() < most {
+=>
+&& places.len() <= most {
+----
+                places.push(word.at as usize - first);
+=>
+                places.push(word.at as usize);
+----
+    let mut at = from;
+    while at < text.len() && is_word(text[at]) {
+=>
+    let mut at = 0;
+    while at < text.len() && is_word(text[at]) {
