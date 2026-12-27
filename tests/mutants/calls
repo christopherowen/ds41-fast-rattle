@@ -56,7 +56,7 @@
 =>
                 if letter.code != '\n' {
 ----
-                    if self.started {
+                    if self.started || !self.called {
                         self.spaces.push(letter.code);
                     }
 =>
@@ -90,7 +90,7 @@
 =>
 
 ----
-        state.give_up(&mut found);
+        state.end(&mut found);
 
 =>
 
@@ -147,3 +147,43 @@
     hears(tools, found)
 =>
     hears(true, found)
+----
+                    if self.started || !self.called {
+=>
+                    if self.started {
+----
+            Sign::OpenCalls => self.begin_calls(),
+=>
+            Sign::OpenCalls => self.place = Place::InCalls,
+----
+        if !self.started {
+            self.spaces = Vec::new();
+        }
+=>
+        self.spaces = Vec::new();
+----
+        self.place = Place::InCalls;
+        self.called = true;
+=>
+        self.place = Place::InCalls;
+----
+                    self.started = true;
+                    self.called = false;
+=>
+                    self.started = true;
+----
+            if !self.called {
+                self.say_spaces(out);
+            }
+=>
+            self.say_spaces(out);
+----
+        if let Place::InText = self.place {
+            if !self.called {
+                self.say_spaces(out);
+            }
+        } else {
+            self.give_up(out);
+        }
+=>
+        self.give_up(out);

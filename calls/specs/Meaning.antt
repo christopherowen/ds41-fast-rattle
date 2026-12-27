@@ -2,9 +2,8 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
 from Rattle.calls.specs use
-    Waits, again, begins, could, could_be, fault, find, first, go, is_broken, is_strict, look, ordinary, pass, plain,
-    plains, read, same, settle, sign_at, signs, step, step_for,
-    steps, text_of
+    Waits, again, begins, could, could_be, fault, find, first, go, is_broken, is_strict, look, ordinary, over, over_at,
+    pass, plain, plains, read, same, settle, sign_at, signs, step, step_for, steps, text_of
 from Rattle.calls.types use Event, Letter, Place, Sign, State
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -261,12 +260,15 @@ one-lost : (state : State) (first : Letter) (text : List Letter) → is_strict s
     → read state 0 (first ∷ text) ≡ fault state.place ++ read (go state Place.InCalls) 0 (first ∷ text)
 one-lost _ _ _ strict none = rw (strict, none) refl
 
+strict-over : (place : Place) (state : State) → is_strict place ≡ true → over_at place state ≡ fault place ++ []
+strict-over place state strict = grind_qf
+
 -- The letters that were held are plain, or lost if only a sign could stand there.
 passed : (state : State) (held rest : List Letter) → Waits state held
     → find (signs state.place) (held ++ rest) ≡ None
     → read state 0 (held ++ rest) ≡ (pass state held).0 ++ read (pass state held).1 0 rest
 passed state [] [] _ _ = elim (true_or_not (is_strict state.place)) [
-  | inl strict ↦ rw strict (sym (append-nil (fault state.place)))
+  | inl strict ↦ rw strict (strict-over state.place state strict)
   | inr loose ↦ rw loose refl
 ]
 passed state [] (last ∷ rest) _ none = elim (true_or_not (is_strict state.place)) [
@@ -362,7 +364,7 @@ step-read state held letter rest waits = go-on (find (signs state.place) (held +
 -- ## The end
 
 pub end-read : (state : State) (held : List Letter) → Waits state held
-    → read state 0 (held ++ []) ≡ (pass state held).0 ++ fault (pass state held).1.place
+    → read state 0 (held ++ []) ≡ (pass state held).0 ++ over (pass state held).1
 end-read state held waits =
     passed state held [] waits
       (subst (λ those. find (signs state.place) those ≡ None) (sym (append-nil held))
@@ -390,6 +392,16 @@ known-broken (one ∷ _) event is same = grind only (is, same)
 fault-broken : (place : Place) → only_broken (fault place) ≡ true
 fault-broken place = grind_qf
 
+over-broken : (place : Place) (state : State) → is_live place ≡ false → only_broken (over_at place state) ≡ true
+over-broken place state is_late = grind_qf
+
+abbrev is_text : Place → Bool
+is_text Place.InText = true
+is_text _ = false
+
+over-other : (place : Place) (state : State) → is_text place ≡ false → only_broken (over_at place state) ≡ true
+over-other place state other = grind_qf
+
 calls-over : (state : State) (held : List Letter) → plains (go state Place.InCalls) held ≡ ([], go state Place.InCalls)
 calls-over _ [] = refl
 calls-over state (_ ∷ held) = rw (calls-over state held) refl
@@ -408,21 +420,21 @@ broken-more [] _ never = absurd (grind only never)
 broken-more (_ ∷ _) _ is = is
 
 late : (state : State) (held : List Letter) → is_live state.place ≡ false
-    → only_broken ((plains state held).0 ++ fault (plains state held).1.place) ≡ true
-late state [] _ = fault-broken state.place
+    → only_broken ((plains state held).0 ++ over (plains state held).1) ≡ true
+late state [] is_late = over-broken state.place state is_late
 late state (letter ∷ held) is_late =
     let next = plain state letter in
     let after = plains next.1 held in
-    subst (λ those. only_broken those ≡ true) (sym (append_assoc next.0 after.0 (fault after.1.place)))
+    subst (λ those. only_broken those ≡ true) (sym (append_assoc next.0 after.0 (over after.1)))
       (elim (plain-late state letter is_late) [
         | inl (nothing, still) ↦
-            subst (λ those. only_broken (those ++ (after.0 ++ fault after.1.place)) ≡ true) (sym nothing)
+            subst (λ those. only_broken (those ++ (after.0 ++ over after.1)) ≡ true) (sym nothing)
                 (late next.1 held still)
-        | inr is ↦ broken-more next.0 (after.0 ++ fault after.1.place) is
+        | inr is ↦ broken-more next.0 (after.0 ++ over after.1) is
       ])
 
 late-pass : (state : State) (held : List Letter) → is_live state.place ≡ false
-    → only_broken ((pass state held).0 ++ fault (pass state held).1.place) ≡ true
+    → only_broken ((pass state held).0 ++ over (pass state held).1) ≡ true
 late-pass state held is_late = elim (true_or_not (is_strict state.place)) [
   | inl strict ↦ rw strict (rw (append-nil (fault state.place)) (fault-broken state.place))
   | inr loose ↦ rw loose (late state held is_late)
@@ -452,7 +464,7 @@ can-come (one ∷ all) held is = elim (true_or_not (could_be held (text_of one))
 -- What comes first after such a sign.
 after-sign : (state : State) (held rest : List Letter) (sign : Sign) → held ++ rest ≡ text_of sign
     → find (signs state.place) (text_of sign) ≡ Some sign
-    → read state 0 (held ++ rest) ≡ (sign_at state sign).0 ++ fault (sign_at state sign).1.place
+    → read state 0 (held ++ rest) ≡ (sign_at state sign).0 ++ over (sign_at state sign).1
 after-sign state held rest sign whole found =
     ap (read state 0) (whole ∙ sym (append-nil (text_of sign))) ∙ sign-read state (text_of sign) [] sign refl found
 
@@ -462,7 +474,7 @@ no-first nothing is = grind only (nothing, is)
 live-sign : (state : State) (held rest : List Letter) (sign : Sign) (event : Event) → is_live state.place ≡ true
     → OneOf (signs state.place) sign → held ++ rest ≡ text_of sign
     → ((more : List Letter) → first (read state 0 (held ++ more)) ≡ Some event)
-    → first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event
+    → first ((sign_at state sign).0 ++ over (sign_at state sign).1) ≡ Some event
 live-sign state held rest sign event live among whole all =
     subst (λ those. first those ≡ Some event)
         (after-sign state held rest sign whole (own state.place sign live among)) (all rest)
@@ -485,8 +497,8 @@ live-sign state held rest sign event live among whole all =
 value-goes-on : (state : State) (letter : Letter) (held : List Letter) (sign : Sign) (event : Event)
     → state.place ≡ Place.InValue
     → OneOf (signs Place.InValue) sign
-    → first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event
-    → first ((pass state (letter ∷ held)).0 ++ fault (pass state (letter ∷ held)).1.place) ≡ Some event → ⊥
+    → first ((sign_at state sign).0 ++ over (sign_at state sign).1) ≡ Some event
+    → first ((pass state (letter ∷ held)).0 ++ over (pass state (letter ∷ held)).1) ≡ Some event → ⊥
 value-goes-on state letter held sign event here among one other = by-sign among
   where
     part : Event.Part letter.code ≡ event
@@ -499,34 +511,65 @@ value-goes-on state letter held sign event here among one other = by-sign among
     by-sign (inr (inr (inr (inr (inl is))))) = grind_qf only (is, one, part, here)
     by-sign (inr (inr (inr (inr (inr never))))) = absurd never
 
+-- Before the first text, or after it, calls may begin, and the blanks that wait don't come then.
+calls-next : (state : State) → state.place ≡ Place.InText → read state 0 (text_of Sign.OpenCalls) ≡ []
+calls-next state here =
+    ap (read state 0) (sym (append-nil (text_of Sign.OpenCalls)))
+      ∙ sign-read state (text_of Sign.OpenCalls) [] Sign.OpenCalls refl (rw here refl)
+
+-- After the thinking, too.
+thought-ends : (state : State) (held : List Letter) (event : Event) → state.place ≡ Place.InThought
+    → could (signs Place.InThought) held ≡ true
+    → ((rest : List Letter) → first (read state 0 (held ++ rest)) ≡ Some event) → ⊥
+thought-ends state held event here holds all =
+    let (sign, rest, among, whole) = can-come (signs Place.InThought) held holds in by-sign sign rest among whole
+  where
+    by-sign : (sign : Sign) (rest : List Letter) → OneOf (signs Place.InThought) sign → held ++ rest ≡ text_of sign → ⊥
+    by-sign sign rest (inl is) whole =
+        let next = (sign_at state Sign.EndThought).1 in
+        let all_of : held ++ (rest ++ text_of Sign.OpenCalls) ≡ text_of Sign.EndThought ++ text_of Sign.OpenCalls =
+            sym (append_assoc held rest (text_of Sign.OpenCalls))
+              ∙ ap (◌++ text_of Sign.OpenCalls) (whole ∙ ap text_of is) in
+        no-first
+          (ap (read state 0) all_of
+            ∙ sign-read state (text_of Sign.EndThought) (text_of Sign.OpenCalls) Sign.EndThought refl (rw here refl)
+            ∙ calls-next next refl)
+          (all (rest ++ text_of Sign.OpenCalls))
+    by-sign _ _ (inr never) _ = absurd never
+
 pub soon : (state : State) (held : List Letter) (event : Event) → Waits state held
     → ((rest : List Letter) → first (read state 0 (held ++ rest)) ≡ Some event) → is_broken event ≡ true
-soon state [] event _ all = known-broken (fault state.place) event (fault-broken state.place) (all [])
+soon state [] event _ all = by-place state.place refl
+  where
+    by-place : (place : Place) → state.place ≡ place → is_broken event ≡ true
+    by-place Place.InText here = absurd (no-first (calls-next state here) (all (text_of Sign.OpenCalls)))
+    by-place _ here = known-broken (over state) event (over-other state.place state (ap is_text here)) (all [])
 soon state (letter ∷ held) event (inl never) all = absurd (grind only never)
 soon state (letter ∷ held) event (inr (none, holds)) all = by-place state.place refl
   where
-    ends : first ((pass state (letter ∷ held)).0 ++ fault (pass state (letter ∷ held)).1.place) ≡ Some event
+    ends : first ((pass state (letter ∷ held)).0 ++ over (pass state (letter ∷ held)).1) ≡ Some event
     ends = subst (λ those. first those ≡ Some event) (end-read state (letter ∷ held) (inr (none, holds))) (all [])
-    over : (place : Place) → state.place ≡ place → is_live place ≡ true
+    after : (place : Place) → state.place ≡ place → is_live place ≡ true
         → (sign : Sign) × OneOf (signs place) sign
-          × (first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event)
-    over place here live =
+          × (first ((sign_at state sign).0 ++ over (sign_at state sign).1) ≡ Some event)
+    after place here live =
         let (sign, rest, among, whole) = can-come (signs state.place) (letter ∷ held) holds in
         (sign, subst (λ those. OneOf (signs those) sign) here among,
           live-sign state (letter ∷ held) rest sign event (ap is_live here ∙ live) among whole all)
     others : is_live state.place ≡ false → is_broken event ≡ true
-    others is_late = known-broken ((pass state (letter ∷ held)).0 ++ fault (pass state (letter ∷ held)).1.place) event
+    others is_late = known-broken ((pass state (letter ∷ held)).0 ++ over (pass state (letter ∷ held)).1) event
         (late-pass state (letter ∷ held) is_late) ends
     text-over : (sign : Sign) → OneOf (signs Place.InText) sign
-        → first ((sign_at state sign).0 ++ fault (sign_at state sign).1.place) ≡ Some event → ⊥
+        → first ((sign_at state sign).0 ++ over (sign_at state sign).1) ≡ Some event → ⊥
     text-over sign (inl is) comes = grind_qf only (is, comes)
     text-over sign (inr never) _ = absurd never
     by-place : (place : Place) → state.place ≡ place → is_broken event ≡ true
-    by-place Place.InThought here = let (sign, among, comes) = over Place.InThought here refl in
-        absurd (elim among [ inl is ↦ grind_qf only (is, comes) | inr never ↦ absurd never ])
-    by-place Place.InText here = let (sign, among, comes) = over Place.InText here refl in
+    by-place Place.InThought here =
+        absurd (thought-ends state (letter ∷ held) event here
+          (subst (λ place. could (signs place) (letter ∷ held) ≡ true) here holds) all)
+    by-place Place.InText here = let (sign, among, comes) = after Place.InText here refl in
         absurd (text-over sign among comes)
-    by-place Place.InValue here = let (sign, among, comes) = over Place.InValue here refl in
+    by-place Place.InValue here = let (sign, among, comes) = after Place.InValue here refl in
         absurd (value-goes-on state letter held sign event here among comes ends)
     by-place _ here = others (ap is_live here)
 
