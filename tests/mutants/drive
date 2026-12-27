@@ -379,9 +379,9 @@ Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
                     break;
                 }
 ----
-    let order = if row.len() == 1 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
+    let order = if row.len() == 1 { row.remove(0) } else { in_a_row(row.as_slice()) };
 =>
-    let order = if row.len() > 0 { Some(row.remove(0)) } else { in_a_row(row.as_slice()) };
+    let order = if row.len() == 2 { row.remove(0) } else { in_a_row(row.as_slice()) };
 ----
             words += count;
 =>
@@ -914,3 +914,23 @@ Order::Mask { rows: masks.rows, words: Vec::new() });
 =>
             slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
                     slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+----
+        let ways = if self.others.is_full() { Vec::new() } else { ways };
+        let Some(got) = stepper.restart(
+=>
+        let ways = if self.others.is_full() { ways } else { ways };
+        let Some(got) = stepper.restart(
+----
+            let ways = if self.others.is_full() { Vec::new() } else { ways };
+            let Some(got) = stepper.submit_text(
+=>
+            let ways = if self.others.is_full() { ways } else { ways };
+            let Some(got) = stepper.submit_text(
+----
+const WORDS: usize = 65_536;
+=>
+const WORDS: usize = 1_048_576;
+----
+        all.push(Asked { prompt: if kind == DECODE { 0 } else { job.prompt }, sample: line.sample });
+=>
+        all.push(Asked { prompt: if kind == DECODE { 0 } else { u32::MAX }, sample: line.sample });

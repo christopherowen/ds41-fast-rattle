@@ -77,8 +77,9 @@ ds41-fast does this for one pair: what is cut goes along with the next draft (`D
 
 It is proved that the orders of each message are exactly the steps that `stage` and `shown` have taken, one after another and
 none left out (`In_turn` in `drive/specs/Turns.antt`), that a row's words are those of its orders one behind the other
-(`in_a_row` in `orders`), and that all but the last are of the kinds that are only answered with "done". `crew`, `ranks` and
-the cards know nothing of this: for them a row is an order like any other.
+(`in_a_row` in `orders`), and that all but the last are of the kinds that are only answered with "done". Whatever `next` gives
+can be written as one message, a row too (`sends` in its contract). `crew`, `ranks` and the cards know nothing of this: for them
+a row is an order like any other.
 
 An order that waits isn't forgotten either. All that waited before `next` are in its message or still wait, and none passes
 another (`Among` in `drive/specs/Queue.antt`). A message stops only for a reason (`Stops` in `drive/specs/Stops.antt`): the
@@ -182,10 +183,10 @@ A turn of `step` can need several passes, since the mover computes long and shor
 from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
-`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run`, the engine ends
-and says so, before any rank has begun it. That can't happen with any other order, as said below. For a pass it is proved so far
-that each of its rows has a slot with a request, and that the driver knows how that request's tokens are chosen. All
-slots that write have up to 192 rows together, and each has one token that hasn't run and up to eight drafts.
+`stage` mirrors what the mover has. Each order goes through it first. If the mover wouldn't take a `Run` with branches, the
+engine ends and says so, before any rank has begun it. That can't happen with any other order, as said below. Each row of a pass
+has a slot with a request, and the driver knows how that request's tokens are chosen. All slots that write have up to 192 rows
+together, and each has one token that hasn't run and up to eight drafts.
 `stage` also refuses orders that the mover would take although the result would be wrong, such as a draft from a slot whose
 last drafts nobody has judged. Its comments name each of them.
 `mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
@@ -346,7 +347,7 @@ is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
 - **A row of a picture is alone**, since the turn is planned so (`shapes_of` in `drive/src/flying.rt`).
 
 `message` writes no order with a list that is too long for its count, with a list that has to rise and doesn't, or with a slot that is
-there twice. For every order but a pass it is proved that `message` writes it (`Sendable` in `orders/specs`), in two steps:
+there twice. It is proved that `message` writes every order that the driver makes (`Sendable` in `orders/specs`), in three steps:
 
 - **Each order is made right** (`Made` in `orders/specs`). The slabs that get or lose memory rise, and there are never more than
   1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. The masks have 4,040 words for each row, and
@@ -354,11 +355,15 @@ there twice. For every order but a pass it is proved that `message` writes it (`
   (`ghost made` in `Books` and `Drive`), so it is proved where the order is made (`drive/proofs/Making.antt`).
 - **What `stage` takes is short enough.** It never has more than 64 slots, and none is longer than 1,048,576 tokens (`Within` in
   `stage/specs`). So a list with something for each slot is short, and so are the tokens to replay (`stage/lemmas/Goes.antt`).
+- **A pass is short, too** (`drive/proofs/Saying.antt`, `drive/proofs/Weighing.antt`). It has up to 16,384 rows in up to 64 slots,
+  and each slot's four tables have no more pages than a text of 1,048,576 tokens needs. Only the copies of pages could be many,
+  since they wait for the next pass. A new request and a branch bring at most four each. From 1,048,576 on a new request
+  starts from nothing, which needs no copy (`Others::is_full`). It takes a quarter of a million requests that begin and are
+  cancelled before anything runs to get there. In all that is less than half of what a message may have.
 
 What it doesn't say:
 
-- That the driver never stops with an error. Two are left. One is that a pass can't go out: `stage` or `shown` doesn't take one with
-  branches, or a list in the message of a pass is too long for its count. No list ever comes near that, but it isn't proved. The
+- That the driver never stops with an error. Two are left. One is that `stage` or `shown` doesn't take a pass with branches. The
   other is that the mover's answer doesn't fit its order. In both cases the engine ends.
 - That the mover does what `World` and `stage` say. That is tested.
 

@@ -335,9 +335,6 @@ Answer::Scored { words } => true,
 =>
         Order::Draft { count: _, slots } => Some(2 + 8 * slots.len()),
 ----
-        if !plain_fits(order) {
-            return None;
-        }
-        all.push
+        all.push(Message { kind: kind(order), words: body(order) });
 =>
-        all.push
+        all.push(Message { kind: kind(order), words: Vec::new() });

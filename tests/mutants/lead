@@ -3,9 +3,9 @@
         self.copies = Vec::new();
         self.copies.extend_from_copies(copies);
 ----
-            if at >= parts.len() || parts[at].slot >= engine.memory().count()
+            self.push_own(&mut words, engine, &parts[at]);
 =>
-            if at >= parts.len() || parts[at].slot > engine.memory().count()
+            self.push_own(&mut words, engine, &parts[which[0]]);
 ----
             rows.push(self.rows_of(engine, &parts[at]));
 =>
@@ -58,13 +58,13 @@ from: span.to, to: span.from,
 =>
             self.tables.put(0, tables);
 ----
-        if at >= parts.len() || parts[at].slot >= count {
+        self.copies.len() >= 1048576
 =>
-        if at >= parts.len() || parts[at].slot > count {
+        self.copies.len() > 1048576
 ----
- || !fits(engine, &parts[at]) {
+copies.as_slice(), which.len() + forks.len());
 =>
- {
+copies.as_slice(), which.len());
 ----
     tables.push(copy(slots.row(slot, 0)));
 =>
@@ -86,9 +86,9 @@ from: span.to, to: span.from,
         self.copies = first;
 
 ----
-parts[at].slot >= engine.memory().count()
+            push_part(&mut words, self.tables.lists.as_slice(), &rows_of_fork(fork));
 =>
-parts[at].slot > engine.memory().count()
+            push_part(&mut words, self.tables.lists.as_slice(), &rows_of_fork(&forks[0]));
 ----
         Rows { slot: part.slot, from: part.from, tokens: copy(part.tokens.as_slice()), drafts: copy(part.drafts.as_slice()), tables }
     }

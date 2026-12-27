@@ -8,7 +8,7 @@ from Rattle.orders.crate.proofs.Again use
     answer_again, begins, count_small, front_is, head_of, joined, likely_length, long_enough, message_small, order_again,
     row_words, size_of, told_length, too_short, whole
 from Rattle.orders.specs use
-    Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_fits, each_words, kind, message_fits, message_words, order_fits, plain_fits, read_answer, read_order, row_fits, row_size, short, told, told_fits, told_words
+    Sized, all_told, answer_fits, answer_kind, answer_message, answer_words, body, each_fits, each_words, kind, message_fits, message_words, order_fits, plain_fits, read_answer, read_order, row_size, short, told, told_fits, told_words
 from Rattle.orders.types use Answer, Order, Taken
 from Rattle.wire.specs use AreWords, bytes, starts_with
 from RattleGenerated.Prelude use None, Option, Some, cond
