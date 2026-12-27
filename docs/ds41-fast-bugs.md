@@ -2,9 +2,11 @@
 
 What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
 entries 1 to 14, of `d29e908` from 15 on, and of `45a2f1b` (v0.18.0) in 41. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25,
-and those that were open there with v0.19.0 (`471610f`), on 2026-12-26.
+those that were open there with v0.19.0 (`471610f`), on 2026-12-26,
+and those that were still open with v0.20.2 (`329734c`), on 2026-12-27.
 v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
-all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, in nine commits that name this list. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
+all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, in nine commits that name this list. v0.20.0 fixes 38
+and two more of 35. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
@@ -48,10 +50,10 @@ all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, i
 | 32 | [Some images are decoded with old memory](#32-some-images-are-decoded-with-old-memory) | Colors are random | Confirmed | Yes, with a damaged PNG | Fixed in v0.18.0 |
 | 33 | [A PNG can keep a decoder busy for minutes](#33-a-png-can-keep-a-decoder-busy-for-minutes) | Other images wait | Confirmed | Yes, with a PNG made for it | Fixed in v0.18.0 |
 | 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Fixed in v0.19.0 |
-| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | 22 fixed, 5 are told in the log now, and the others are open |
+| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | 24 fixed, 5 are told in the log now, and the others are open |
 | 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Fixed in v0.19.0 |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open, but the comment says so since v0.19.0 |
-| 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Open |
+| 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Fixed in v0.20.0 |
 | 39 | [After a fault of the ring, a long prompt can wait for good](#39-after-a-fault-of-the-ring-a-long-prompt-can-wait-for-good) | The process has to be killed, and the log doesn't say why | Read | Only after a fault of the ring, with a prompt of 640 rows or more | Open |
 | 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
 | 41 | [Other names match everything](#41-other-names-match-everything) | The model checks drafts of which 5 in 100 are right. Slower, never wrong | Confirmed | Yes, for one or two greedy requests | Open |
@@ -305,6 +307,7 @@ It still isn't 0, so everybody stops as they should. Only the reason is wrong. A
 `include/ds41_cdfp16_ring_cuda.cuh:723` and `:809`, `include/ds41_pdl_fused_epilogue.cuh:1530`, `include/ds41_ring4_paired_rs.hpp:197`,
 `include/ds41_tp3_qtail.cuh:111`, `include/ds41_vision_roce_bcast.hpp:477`, `include/ds41_wormhole_roce.cuh:817`, and
 `include/ds41_wormhole_roce.hpp:960`, `:1000` and `:1491`. The kernels here keep the first one everywhere.
+In v0.20.2 it is the same.
 
 ## 22. Reads that hang are never cancelled
 
@@ -384,7 +387,8 @@ them. Nobody has seen one fail on a GPU, or tried to.
 A fix: `alignas(16)` for the arrays, and `alignas(1024)` for the memory of the boxes, which the port has.
 
 **Partly fixed** in `d103d5d` (v0.18.0): `sm_val` and `sm_sc`, and `sm_x`, `sm_emk`, `sm_tbn`, `sm_u`, `sm_h` and `sm_rh` of the causal
-refiner have `alignas(16)` now. The other rows are as they were, also `sm_yn`, `sm_m0` and `sm_m1` of the refiner.
+refiner have `alignas(16)` now. The other rows are as they were, also `sm_yn`, `sm_m0` and `sm_m1` of the refiner,
+and v0.20.2 changed none of them.
 
 ## 26. A merge whose result isn't a token gives other bytes
 
@@ -504,12 +508,12 @@ Most of these were found by reading. The first could affect answers even with th
 | `pack/pack_model_1214.py:339-342`, `src/engine/14_c_api.cuh:840-844`, `include/ds41_startup_agree.hpp:470` | **Fixed** in `b001c00` and `579239f` (v0.19.0). **Confirmed for the startup comparison.** A stale rank pack passes if the checkpoints have the same index and tensor count. Only those two inputs enter the pack comparison. Packed `norm.weight` twice with the same index, once with ones and once with twos. Both passed the loader's checksums. With the other fields fixed, `verify_cluster_agreement` accepted replacing rank 1 with the second pack. A newline added to the index made it refuse. A full run on mixed weights wasn't tried. Comparing the local tensor table with the common manifest catches the substitution, as do the checksums after copying |
 | `src/runtime/34_eagle3.cuh:590` | **Fixed** in `d103d5d` (v0.18.0). Copies the confidences also if the head has fewer than two features. Then no kernel has written them (`:523`), and the copy has old numbers. Only with `DS41_EAGLE3_PATH` |
 | `include/ds41_nvme_kv_store.hpp:570` | **Fixed** in `d103d5d` (v0.18.0). `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
-| `include/ds41_dspark_b3_adapter.hpp:82` | `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
+| `include/ds41_dspark_b3_adapter.hpp:82` | **Gone** since `2be0d31` (v0.20.0), which removed the file. `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
 | `include/ds41_dspark_svd_head.cuh:706` | **Fixed** in `d103d5d` (v0.18.0). Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
 | `include/ds41_dspark_diet_cuda.cuh:1153` | **Fixed** in `f3b6f71` (v0.16.0), as 8. The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
 | `include/ds41_dspark_diet_cuda.cuh:1418` | **Fixed** in `d103d5d` (v0.18.0). Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
 | `front/src/main.rs:8057` | **Fixed** in `ea2d99a` (v0.19.0). Without `--tokenizer`, the server also starts with real weights, on a built-in vocabulary, and says so in one line. No byte has the number there that it has in DeepSeek's file, and `</think>` is 128799, which is `<｜System｜>` in the file. The model gets a prompt without sense |
-| `include/ds41_kv_database.hpp:1505` | `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
+| `include/ds41_kv_database.hpp:1505` | **Gone** since `2be0d31` (v0.20.0). `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
 | `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
 | `front/src/dsml_parser.rs:749` | After a broken call, the later calls of an answer have other numbers in a stream (`call_N_I`) than in a whole answer, because the stream has already sent the broken one |
 | `front/src/pace.rs:189` | `deadline_us` counts a pause before each token that waits, but the first token of an answer goes out at once. Until it has, the engine believes that it has up to 0.9 of the gap more time than it has, 225 ms by default. That lasts only until the thread that sends has woken up |
@@ -581,9 +585,11 @@ scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kerne
 
 **Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
 
-Since `73ad5aa` (v0.19.0) the comment says where the two differ. The code is the same.
+Since `73ad5aa` (v0.19.0) the comment says where the two differ. The code is the same, also in v0.20.2.
 
 ## 38. Special tokens in an answer take minutes
+
+**Fixed** in `6f998d0` (v0.20.0), as below: it goes through the text once.
 
 **Confirmed** by `tests/stall_diff.rs`. An earlier answer of the model may contain eight special tokens, such as `<｜box｜>`.
 `push_assistant_content` (`front/src/encoding1214.rs:54`) searches for all eight, takes the first one that it finds, and
@@ -681,7 +687,7 @@ its tokens were compared with how the text goes on. Of 15,932 rows, 755 were rig
 A place that really is the same, which is tried first, gives rows of which 30 to 53 of 100 are right in these texts. No answer is wrong because
 of this, since the model checks each token. How much time these rows cost wasn't measured.
 
-A fix: give it the tokens without a letter and the keywords, or leave this source out. The port leaves it out. In v0.19.0 it is the same.
+A fix: give it the tokens without a letter and the keywords, or leave this source out. The port leaves it out. In v0.19.0 and v0.20.2 it is the same.
 
 ## Kernels that nothing launches
 
@@ -689,8 +695,9 @@ This is dead code and no bug: it makes no output wrong. 117 of the kernels, with
 by the engine or the runtime, with any setting. 99 of them are compiled into the library all the same, which costs build time and
 size. The port leaves them all out. The lines are those of `d29e908`.
 
-**Mostly open**: `c8f22e2` (v0.17.0) removed 43 of them, **R** below. The other 74 are still in v0.19.0, which has seven new
-ones, and two that nothing can reach. They have a [table of their own](#new-in-v0190).
+**Mostly open**: `c8f22e2` (v0.17.0) removed 43 of them, **R** below, and `2be0d31` (v0.20.0) four more, **S**. The other 70 are
+still in v0.20.2. v0.19.0 has seven new ones, and two that nothing can reach. They have a [table of their own](#new-in-v0190), and are
+in v0.20.2 too. Each kernel that came with v0.20 has a launch.
 
 How we know: in the object files there is no way from the library's functions to a launch of them (`tests/ptx/launched.py`). And in the source,
 either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
@@ -706,6 +713,7 @@ Kernels that this model never reaches, and those that only a setting reaches, ha
 
 **T**: a test of ds41-fast launches it, so removing it means changing that test. **P**: `pack/build_svd_head.cu` does. **A**: the
 runtime sets its attributes at the start, and never launches it. **N**: it isn't in the library either. **R**: v0.17.0 removed it.
+**S**: v0.20.0 did.
 
 | File | Kernels, with their lines |
 | :--- | :--- |
@@ -714,7 +722,7 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_csa2_longctx.cuh` | `lctx_pack_idx_k_pages_kernel` (297, **T**), `lctx_unpack_idx_k_pages_kernel` (389, **R**), `lctx_csa2_split_tree_merge_step_kernel` (1824, **T**), `lctx_csa2_indexer_prefill_tc_kernel` (1981, **A**), `lctx_csa2_indexer_decode_mxf4_splitk_kernel` (4624, **A**) |
 | `kernels/ds41_mxfp4_moe.cu` | `ds41_moe_union_up_swiglu_kernel` (55, **T**), `ds41_moe_combine_canonical_kernel` (188, **T**), `ds41_moe_down_mxfp4_0ulp_kernel` (211, **T**), `ds41_moe_cold_m1_smem_h_kernel` (303), `ds41_moe_tc_fused_w1w3_swiglu_kernel` (380) |
 | `include/ds41_prefill_attn_opt.cuh` | `rt_prefill_csa2_flash_attn_opt_kernel` (1141, **T**, **A**) |
-| `kernels/ds41_c1_megakernel.cu` | `ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel` (49, **N**), `ds41_c1_fused_router_csr_kernel` (212, **N**) |
+| `kernels/ds41_c1_megakernel.cu` | `ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel` (49, **N**, **S**), `ds41_c1_fused_router_csr_kernel` (212, **N**, **S**) |
 | `kernels/ds41_mxfp4_blackwell_mma.cu` | `ds41_moe_lockfree_gather_reduce_kernel` (560), `ds41_moe_m1_bf16_w1w3_swiglu_kernel` (641), `ds41_moe_m1_w2_scatter_kernel` (722), `ds41_moe_cold_grouped_w1w3_swiglu_kernel` (791), `ds41_moe_cold_grouped_w2_scatter_kernel` (907) |
 | `kernels/ds41_layer_full.cu` | `ds41_mhc_pre_mix_kernel` (25), `ds41_mhc_post_residual_kernel` (47, **T**), `ds41_rope_qk_kernel` (81), `ds41_csa2_swa_flash_decode_kernel` (107, **T**), `ds41_mla_fp4kv_splitk_kernel` (184, **T**), `ds41_mla_splitk_reduce_kernel` (290, **T**), `ds41_swiglu_clamp_kernel` (318, **T**), `ds41_device_bucket_partition_kernel` (335, **T**), `ds41_device_pack_routed_pairs_kernel` (434, **T**) |
 | `include/ds41_hfd_fastweights_cuda.cuh` | `rt_hfd_compute_keys_kernel` (399, **R**), `rt_hfd_update_from_block_verify_kernel` (463, **R**), `rt_hfd_update_greedy_pa_kernel` (926, **R**), `rt_hfd_add_logits_kernel` (1062, **R**) |
@@ -744,7 +752,7 @@ runtime sets its attributes at the start, and never launches it. **N**: it isn't
 | `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
 | `include/ds41_cert_head_tc_cuda.cuh` | `p17c_cert_split_reconstruct_row_int8_kernel` (1654, **R**) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
-| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**), `score_depth` (327, **T**, **N**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` does nothing, see [35](#35-small-ones). The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
+| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**, **S**), `score_depth` (327, **T**, **N**, **S**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` does nothing, see [35](#35-small-ones). The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
 
 ### New in v0.19.0
 
