@@ -1,0 +1,379 @@
+-- A pass shows its requests all pictures in its rows, and the mover takes it. Start at `parts-whole`, `parts-fit` and `pass-shows`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Feeding ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Lemmas.Lists use append-more, append-nil, at-drop, is-there
+from Rattle.begin.types use Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Seen use is-first, is-later, none-of, of-both, of-left, of-right, one-or-later
+from Rattle.drive.specs.Pictured use
+    Covers, Has_run, Is_for, One_of, Pictured, Stands, first_row, mark_end, row_end
+from Rattle.drive.specs.Pictures use
+    all_there, are_whole, as_shown, is_placed, is_there, is_whole, marks_at, one_as_shown, one_whole, part_as_shown
+from Rattle.drive.types use pictures-Album as Album, pictures-Held as Held, pictures-Owing as Owing
+from Rattle.forwards.specs.Turn use has
+from Rattle.gallery.specs use overlapped
+from Rattle.gallery.types use prefix_image-Mark as Mark
+from Rattle.lead.specs use all_rows, nobody, picked, rows_of
+from Rattle.serve.specs use job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Rows
+from Rattle.shown.specs use
+    all_shown, are_images, between, end_of, fits_part, fits_parts, left_after, no_places, overlaps, ran_parts, shows
+from Rattle.shown.types use Place, Shown
+from RattleGenerated.Prelude use None, Option, Some, cond
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What is so of a row when its pass comes: nobody owes its request a picture, and no row of its slot has run in this turn.
+pub record Comes_next (album : Album) (pasts : Pasts) (engine : Engine) (done : List Part) (row : Part) : Type 0 where
+  pub job : Job
+  pub runs : job_of row.slot engine ≡ Some job
+  pub from_ : row.from ≡ first_row pasts engine row.slot
+  pub tokens : row.tokens ≡ take (length row.tokens) (drop row.from (text_of row.slot engine))
+  pub fed : (one : Owing) → One_of one album.owing → one.slot ≡ row.slot → one.id ≡ job.id → one.left ≡ []
+  pub none_ran : (other : Part) → One_of other done → other.slot ≢ row.slot
+
+-- ## Every picture is there
+
+there-is : (slot number : ℕ) (mark : Mark) (places : List Place) {place : Place} → One_of place places → place.slot ≡ slot
+    → place.number ≡ number → place.from ≡ mark.start → place.end ≡ mark_end mark → is_there slot number mark places ≡ true
+there-is _ _ _ [] there _ _ _ _ = absurd (none-of there)
+there-is slot number mark (one ∷ rest) there its same from_ end = elim (one-or-later there) [
+  | inl is ↦ grind only (ap (λ (one : Place). one.slot) is, ap (λ (one : Place). one.number) is, ap (λ (one : Place). one.from) is,
+      ap (λ (one : Place). one.end) is, its, same, from_, end)
+  | inr later ↦ grind only (there-is slot number mark rest later its same from_ end)
+]
+
+stands-placed : {album : Album} {own : ℕ} {mark : Mark} {place : Place} (places : List Place) → One_of place places
+    → Stands album own mark place → is_placed album.held places own mark ≡ true
+stands-placed {own = own} {mark = mark} {place = place} places there it =
+    ap (λ number. elim number as (λ _. Bool) [ None ↦ false | Some number ↦ is_there own number mark places ]) it.number
+      ∙ there-is own place.number mark places there it.slot refl it.from_ it.end
+
+all-in : (held : List Held) (places : List Place) (slot low high : ℕ) (marks : List Mark)
+    → ((mark : Mark) → One_of mark marks → low < mark_end mark → is_placed held places slot mark ≡ true)
+    → all_there held places slot low high marks ≡ true
+all-in _ _ _ _ _ [] _ = refl
+all-in held places slot low high (mark ∷ rest) each =
+    on (ltb low (mark_end mark)) refl (all-in held places slot low high rest (λ other there. each other (is-later mark there)))
+  where
+    on : (more : Bool) → ltb low (mark_end mark) ≡ more → all_there held places slot low high rest ≡ true
+        → all_there held places slot low high (mark ∷ rest) ≡ true
+    on true more later = let here = each mark (is-first mark rest) (grind only more) in grind only (here, later)
+    on false more later = grind only (more, later)
+
+mod _ {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} {places : List Place}
+    (it : Pictured album pasts engine done [] places) where
+  row-whole : (row : Part) → Comes_next album pasts engine done row → is_whole album places row ≡ true
+  row-whole row next =
+      all-in album.held places row.slot row.from (row.from + length row.tokens) (marks_at album row.slot) (λ mark among later.
+        elim (it.whole row.slot next.job mark next.runs among (subst (◌< mark_end mark) next.from_ later)) [
+          | inl owed ↦ absurd (none-of (subst (One_of owed.picture) (next.fed owed.one owed.among owed.slot owed.id) owed.left))
+          | inr (inl there) ↦ stands-placed {album = album} {own = row.slot} {mark = mark} {place = there.place} places there.among there.stands
+          | inr (inr ran) ↦ absurd (next.none_ran ran.row ran.among ran.slot)
+        ])
+
+  pub parts-whole : (rows : List Part) (which : List ℕ)
+      → ((at : ℕ) → has at which ≡ true → (at < length rows) × Comes_next album pasts engine done (get_or rows at nobody))
+      → are_whole album places rows which ≡ true
+  parts-whole _ [] _ = refl
+  parts-whole rows (at ∷ rest) each =
+      let (inside, next) = each at (grind) in
+      let here : one_whole album places (get_elem? rows at) ≡ true =
+        ap (one_whole album places) (is-there rows at nobody inside) ∙ row-whole (get_or rows at nobody) next in
+      let later = parts-whole rows rest (λ other there. each other (grind only there)) in
+      grind only (here, later)
+
+-- ## The mover takes the pass
+
+shows-one : (part : Rows) (places : List Place) → shows part places ≡ true → (place : Place) × One_of place places × (overlaps part place ≡ true)
+shows-one _ [] never = absurd (grind only never)
+shows-one part (one ∷ rest) shown = on (overlaps part one) refl shown (λ later. shows-one part rest later)
+  where
+    on : (here : Bool) → overlaps part one ≡ here → (here || shows part rest) ≡ true
+        → (shows part rest ≡ true → (place : Place) × One_of place rest × (overlaps part place ≡ true))
+        → (place : Place) × One_of place (one ∷ rest) × (overlaps part place ≡ true)
+    on true is _ _ = (one, is-first one rest, is)
+    on false _ later more = let (place, there, over) = more later in (place, is-later one there, over)
+
+none-there : (slot : ℕ) (places : List Place) → ((place : Place) → One_of place places → place.slot ≢ slot) → no_places slot places ≡ true
+none-there _ [] _ = refl
+none-there slot (one ∷ rest) each =
+    let later = none-there slot rest (λ place there. each place (is-later one there)) in
+    let here = each one (is-first one rest) in
+    grind only (here, later)
+
+overlapped-is : (low high : ℕ) (marks : List Mark) {mark : Mark} → One_of mark marks → mark.start < high → low < mark_end mark
+    → overlapped low high marks ≡ true
+overlapped-is _ _ [] there _ _ = absurd (none-of there)
+overlapped-is low high (first ∷ rest) {mark} there before after = elim (one-or-later there) [
+  | inl same ↦ subst (λ (first : Mark). overlapped low high (first ∷ rest) ≡ true) same (grind only (before, after))
+  | inr later ↦ grind only (overlapped-is low high rest later before after)
+]
+
+taken-from : {A : Type 0} (count : ℕ) (all : List A) (at : ℕ) {one : A} → get_elem? (take count all) at ≡ Some one
+    → (at < count) × (get_elem? all at ≡ Some one)
+taken-from zero _ _ never = absurd (grind only never)
+taken-from (suc _) [] _ never = absurd (grind only never)
+taken-from (suc _) (_ ∷ _) zero found = (omega, found)
+taken-from (suc count) (_ ∷ rest) (suc at) found =
+    let (few, there) = taken-from count rest at found in (omega only few, there)
+
+all-images : (tokens : List ℕ) → ((at token : ℕ) → get_elem? tokens at ≡ Some token → token ≡ 129264) → are_images tokens ≡ true
+all-images [] _ = refl
+all-images (one ∷ rest) each =
+    let later = all-images rest (λ at token found. each (suc at) token found) in
+    let here = each 0 one refl in
+    grind only (here, later)
+
+-- The rows of a picture have its token.
+covered-images : {mark : Mark} {prompt : ℕ} {text : List ℕ} (row : Rows) (from_ end : ℕ) → Covers mark prompt text
+    → row.tokens ≡ take (length row.tokens) (drop row.from text) → mark.start ≡ from_ → end ≤ mark_end mark
+    → are_images (between row from_ end) ≡ true
+covered-images {mark} {text = text} row from_ end covers tokens start inside =
+    all-images (between row from_ end) (λ at token found.
+      let (few, there) = taken-from (end - row.from - (from_ - row.from)) (drop (from_ - row.from) row.tokens) at found in
+      let deeper : get_elem? row.tokens (from_ - row.from + at) ≡ Some token = sym (at-drop (from_ - row.from) at row.tokens) ∙ there in
+      let (_, later) = taken-from (length row.tokens) (drop row.from text) (from_ - row.from + at)
+        (ap (λ tokens. get_elem? tokens (from_ - row.from + at)) (sym tokens) ∙ deeper) in
+      let its : get_elem? text (row.from + (from_ - row.from + at)) ≡ Some token =
+        sym (at-drop row.from (from_ - row.from + at) text) ∙ later in
+      let image = covers.images (row.from + (from_ - row.from + at)) (omega only start) (omega only (few, inside)) in
+      grind only (its, image))
+
+short-not-as : (chunk : ℕ) (album : Album) (row : Part) → length row.tokens ≡ 1 → part_as_shown chunk album row ≡ false
+short-not-as chunk album row one =
+    let few : ltb 1024 (row.from + length row.tokens - row.from) ≡ false = grind only (one) in
+    grind only few
+
+shown-not-as : (chunk : ℕ) (album : Album) (row : Part)
+    → overlapped row.from (row.from + length row.tokens) (marks_at album row.slot) ≡ true → part_as_shown chunk album row ≡ false
+shown-not-as chunk album row over = grind only over
+
+-- Only one part by itself runs as if it had a picture.
+as-one : (chunk : ℕ) (album : Album) (rows : List Part) (which : List ℕ) (at : ℕ) → at < length rows → has at which ≡ true
+    → part_as_shown chunk album (get_or rows at nobody) ≡ false → as_shown chunk album rows which ≡ false
+as-one _ _ _ [] _ _ never _ = absurd (grind only never)
+as-one _ _ _ (_ ∷ _ ∷ _) _ _ _ _ = refl
+as-one chunk album rows (one ∷ []) at inside there not_as =
+    let same : one ≡ at = grind only there in
+    ap (λ at. one_as_shown chunk album (get_elem? rows at)) same ∙ ap (one_as_shown chunk album) (is-there rows at nobody inside) ∙ not_as
+
+-- What a pass of this kind has beside: whoever writes has read its prompt, and a row with a picture is alone.
+pub record Goes_well (engine : Engine) (places : List Place) (kind count : ℕ) (row : Part) : Type 0 where
+  pub writes : eqb kind 2 ≡ true → (job : Job) → job_of row.slot engine ≡ Some job → (job.prompt ≤ row.from) × (length row.tokens ≡ 1)
+  pub alone : eqb kind 2 ≡ false → shows (rows_of engine row) places ≡ true → count ≡ 1
+
+mod _ {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} {places : List Place}
+    (it : Pictured album pasts engine done [] places) where
+  its-place : (row : Part) → Comes_next album pasts engine done row → (place : Place) → One_of place places → place.slot ≡ row.slot
+      → Is_for album pasts engine done place
+  its-place row next place among same = elim (it.placed place among) [
+    | inl never ↦ absurd (grind only never)
+    | inr (inl gone) ↦ absurd (grind only (sym gone ∙ ap (λ slot. job_of slot engine) same ∙ next.runs))
+    | inr (inr its) ↦ its
+  ]
+
+  -- A slot that writes has no picture to come.
+  no-more : (row : Part) → (next : Comes_next album pasts engine done row) → next.job.prompt ≤ row.from → no_places row.slot places ≡ true
+  no-more row next read = none-there row.slot places (λ place among same.
+      let its = its-place row next place among same in
+      let covers = it.covered place.slot its.job its.runs its.mark its.among in
+      let job : its.job ≡ next.job = grind only (sym its.runs ∙ ap (λ slot. job_of slot engine) same ∙ next.runs) in
+      let first : first_row pasts engine place.slot ≡ row.from = ap (first_row pasts engine) same ∙ sym next.from_ in
+      absurd (omega only (covers.inside, its.stands.end, its.later, first, ap (λ (job : Job). job.prompt) job, read)))
+
+  -- The rows of a place that the pass shows.
+  one-covered : (row : Part) → Comes_next album pasts engine done row → (place : Place) → One_of place places
+      → overlaps (rows_of engine row) place ≡ true
+      → (overlapped row.from (row.from + length row.tokens) (marks_at album row.slot) ≡ true)
+        × (are_images (between (rows_of engine row) place.from (cond (ltb place.end (end_of (rows_of engine row))) place.end (end_of (rows_of engine row)))) ≡ true)
+  one-covered row next place among over =
+      let same : place.slot ≡ row.slot = grind only over in
+      let before : place.from < row.from + length row.tokens = grind only over in
+      let after : row.from < place.end = grind only over in
+      let its = its-place row next place among same in
+      let covers = subst (λ slot. Covers its.mark its.job.prompt (text_of slot engine)) same
+        (it.covered place.slot its.job its.runs its.mark its.among) in
+      (overlapped-is row.from (row.from + length row.tokens) (marks_at album row.slot)
+          (subst (λ slot. One_of its.mark (marks_at album slot)) same its.among)
+          (omega only (before, its.stands.from_)) (omega only (after, its.stands.end)),
+        covered-images (rows_of engine row) place.from
+          (cond (ltb place.end (end_of (rows_of engine row))) place.end (end_of (rows_of engine row))) covers next.tokens
+          (sym its.stands.from_) (least (ltb place.end (end_of (rows_of engine row))) refl its.stands.end))
+    where
+      least : (less : Bool) {end other last : ℕ} → ltb end other ≡ less → end ≡ last → cond less end other ≤ last
+      least true _ is = omega only is
+      least false less is = grind only (less, is)
+
+  all-covered : (row : Part) → Comes_next album pasts engine done row → (some : List Place)
+      → ((place : Place) → One_of place some → One_of place places) → all_shown (rows_of engine row) some ≡ true
+  all-covered _ _ [] _ = refl
+  all-covered row next (one ∷ rest) among =
+      on (overlaps (rows_of engine row) one) refl (all-covered row next rest (λ place there. among place (is-later one there)))
+    where
+      on : (over : Bool) → overlaps (rows_of engine row) one ≡ over → all_shown (rows_of engine row) rest ≡ true
+          → all_shown (rows_of engine row) (one ∷ rest) ≡ true
+      on true over later =
+          let (_, images) = one-covered row next one (among one (is-first one rest)) over in grind only (images, later)
+      on false over later = grind only (over, later)
+
+  -- One row of the pass. `is` says whether the pass runs as if it had a picture.
+  row-fits : (kind count : ℕ) (is : Bool) (chunk : ℕ) (row : Part) → (next : Comes_next album pasts engine done row)
+      → Goes_well engine places kind count row → (part_as_shown chunk album row ≡ false → is ≡ false)
+      → fits_part is (eqb kind 2) (eqb count 1) places (rows_of engine row) ≡ true
+  row-fits kind count is chunk row next goes not_as = on (eqb kind 2) refl
+    where
+      on : (writes : Bool) → eqb kind 2 ≡ writes → fits_part is writes (eqb count 1) places (rows_of engine row) ≡ true
+      on true writes =
+          let (read, one) = goes.writes writes next.job next.runs in
+          let none = no-more row next read in
+          let other = not_as (short-not-as chunk album row one) in
+          grind only (none, other)
+      on false reads = shown (shows (rows_of engine row) places) refl
+        where
+          shown : (any : Bool) → shows (rows_of engine row) places ≡ any
+              → fits_part is false (eqb count 1) places (rows_of engine row) ≡ true
+          shown true any =
+              let (place, among, over) = shows-one (rows_of engine row) places any in
+              let (marked, _) = one-covered row next place among over in
+              let other = not_as (shown-not-as chunk album row marked) in
+              let alone = goes.alone reads any in
+              let all = all-covered row next places (λ _ there. there) in
+              grind only (any, other, alone, all)
+          shown false none = grind only none
+
+  some-fit : (kind count : ℕ) (is : Bool) (chunk : ℕ) (rows : List Part) (which : List ℕ)
+      → ((at : ℕ) → has at which ≡ true → Comes_next album pasts engine done (get_or rows at nobody)
+        × Goes_well engine places kind count (get_or rows at nobody) × (part_as_shown chunk album (get_or rows at nobody) ≡ false → is ≡ false))
+      → fits_parts is (eqb kind 2) (eqb count 1) places (all_rows engine (picked rows which)) ≡ true
+  some-fit _ _ _ _ _ [] _ = refl
+  some-fit kind count is chunk rows (at ∷ rest) each =
+      let (next, goes, not_as) = each at (grind) in
+      let here = row-fits kind count is chunk (get_or rows at nobody) next goes not_as in
+      let later = some-fit kind count is chunk rows rest (λ other there. each other (grind only there)) in
+      grind only (here, later)
+
+  pub parts-fit : (kind chunk : ℕ) (rows : List Part) (which : List ℕ)
+      → ((at : ℕ) → has at which ≡ true → (at < length rows) × Comes_next album pasts engine done (get_or rows at nobody)
+        × Goes_well engine places kind (length which) (get_or rows at nobody))
+      → fits_parts (as_shown chunk album rows which) (eqb kind 2) (eqb (length which) 1) places (all_rows engine (picked rows which)) ≡ true
+  parts-fit kind chunk rows which each =
+      some-fit kind (length which) (as_shown chunk album rows which) chunk rows which (λ at there.
+        let (inside, next, goes) = each at there in (next, goes, as-one chunk album rows which at inside there))
+
+-- ## After the pass
+
+-- What a slot has left once all rows before `long` have run.
+left-was : (slot long : ℕ) (places : List Place) (place : Place) → One_of place (left_after slot long places)
+    → One_of place places × (place.slot ≡ slot → long < place.end)
+left-was _ _ [] _ there = absurd (none-of there)
+left-was slot long (one ∷ rest) place there =
+    on (not (eqb one.slot slot) || ltb long one.end) refl there (left-was slot long rest place)
+  where
+    on : (stays : Bool) → (not (eqb one.slot slot) || ltb long one.end) ≡ stays
+        → One_of place (cond stays (one ∷ left_after slot long rest) (left_after slot long rest))
+        → (One_of place (left_after slot long rest) → One_of place rest × (place.slot ≡ slot → long < place.end))
+        → One_of place (one ∷ rest) × (place.slot ≡ slot → long < place.end)
+    on true stays there was = elim (one-or-later there) [
+      | inl same ↦ (subst (λ first. One_of place (first ∷ rest)) same (is-first place rest), λ its.
+          grind only (stays, its, ap (λ (one : Place). one.slot) same, ap (λ (one : Place). one.end) same))
+      | inr later ↦ let (before, after) = was later in (is-later one before, after)
+    ]
+    on false _ there was = let (before, after) = was there in (is-later one before, after)
+
+left-has : (slot long : ℕ) (places : List Place) (place : Place) → One_of place places
+    → One_of place (left_after slot long places) ⊎ ((place.slot ≡ slot) × (place.end ≤ long))
+left-has _ _ [] _ there = absurd (none-of there)
+left-has slot long (one ∷ rest) place there = elim (one-or-later there) [
+    | inl same ↦ on (not (eqb one.slot slot) || ltb long one.end) refl same
+    | inr later ↦ elim (left-has slot long rest place later) [
+        | inl left ↦ inl (more (not (eqb one.slot slot) || ltb long one.end) left)
+        | inr gone ↦ inr gone
+      ]
+  ]
+  where
+    more : (stays : Bool) → One_of place (left_after slot long rest)
+        → One_of place (cond stays (one ∷ left_after slot long rest) (left_after slot long rest))
+    more true left = is-later one left
+    more false left = left
+
+    on : (stays : Bool) → (not (eqb one.slot slot) || ltb long one.end) ≡ stays → place ≡ one
+        → One_of place (cond stays (one ∷ left_after slot long rest) (left_after slot long rest))
+          ⊎ ((place.slot ≡ slot) × (place.end ≤ long))
+    on true _ same = inl (subst (λ first. One_of place (first ∷ left_after slot long rest)) same (is-first place (left_after slot long rest)))
+    on false gone same = inr (grind only (gone, ap (λ (one : Place). one.slot) same),
+      let end : one.end ≤ long = grind only gone in omega only (end, ap (λ (one : Place). one.end) same))
+
+one-shows : {album : Album} {pasts : Pasts} {engine : Engine} {done : List Part} {places : List Place} (row : Part)
+    → Pictured album pasts engine done [] places
+    → Pictured album pasts engine (done ++ [ row ]) [] (left_after row.slot (row_end row) places)
+one-shows {album} {pasts} {engine} {done} {places} row it = record {
+  placed = λ place there.
+    let (before, after) = left-was row.slot (row_end row) places place there in
+    elim (it.placed place before) [
+      | inl never ↦ inl never
+      | inr (inl free) ↦ inr (inl free)
+      | inr (inr its) ↦ inr (inr (record {
+          job = its.job; runs = its.runs; mark = its.mark; among = its.among; stands = its.stands; later = its.later;
+          not_run = λ other among same. elim (of-both done [ row ] among) [
+            | inl early ↦ its.not_run other early same
+            | inr late ↦ elim (one-or-later {first = row} {rest = []} late) [
+                | inl is ↦
+                    let more = after (sym same ∙ ap (λ (row : Part). row.slot) is) in
+                    subst (λ row. row_end row < place.end) (sym is) more
+                | inr never ↦ absurd (none-of never)
+              ]
+          ];
+        }))
+    ];
+  whole = λ slot job mark is_job among more. elim (it.whole slot job mark is_job among more) [
+    | inl owed ↦ inl owed
+    | inr (inl there) ↦ elim (left-has row.slot (row_end row) places there.place there.among) [
+        | inl left ↦ inr (inl (record { place = there.place; among = left; stands = there.stands; kept = there.kept; }))
+        | inr (its, end) ↦ inr (inr (record {
+            row = row; among = of-right done [ row ] (is-first row []); slot = sym its ∙ there.stands.slot;
+            end = omega only (end, there.stands.end);
+          }))
+      ]
+    | inr (inr ran) ↦ inr (inr (record { row = ran.row; among = of-left done [ row ] ran.among; slot = ran.slot; end = ran.end; }))
+  ];
+  owed = it.owed;
+  covered = it.covered;
+}
+
+-- The pass has gone through all layers.
+pub pass-shows : {album : Album} {pasts : Pasts} {engine : Engine} (done rows : List Part) (shown : Shown)
+    → Pictured album pasts engine done [] shown.places
+    → Pictured album pasts engine (done ++ rows) [] (ran_parts (all_rows engine rows) shown).places
+pass-shows {album} {pasts} {engine} done [] shown it =
+    subst (λ done. Pictured album pasts engine done [] shown.places) (sym (append-nil done)) it
+pass-shows {album} {pasts} {engine} done (row ∷ rest) shown it =
+    let next = record shown { places = left_after row.slot (row_end row) shown.places } in
+    subst (λ done. Pictured album pasts engine done [] (ran_parts (all_rows engine rest) next).places) (append-more done [ row ] rest)
+      (pass-shows (done ++ [ row ]) rest next (one-shows row it))
+
+-- And no other place has come.
+pub ran-less : (parts : List Rows) (shown : Shown) (place : Place) → One_of place (ran_parts parts shown).places → One_of place shown.places
+ran-less [] _ _ there = there
+ran-less (part ∷ rest) shown place there =
+    (left-was part.slot (end_of part) shown.places place
+      (ran-less rest (record shown { places = left_after part.slot (end_of part) shown.places }) place there)).0
+
+-- So a row that shows a picture then did so before.
+pub shows-less : (part : Rows) (places before : List Place) → ((place : Place) → One_of place places → One_of place before)
+    → shows part places ≡ true → shows part before ≡ true
+shows-less part places before less shown = let (place, there, over) = shows-one part places shown in some-shown before (less place there) over
+  where
+    some-shown : (all : List Place) {place : Place} → One_of place all → overlaps part place ≡ true → shows part all ≡ true
+    some-shown [] there _ = absurd (none-of there)
+    some-shown (one ∷ rest) there over = elim (one-or-later there) [
+      | inl same ↦ let here = ap (overlaps part) (sym same) ∙ over in grind only here
+      | inr later ↦ grind only (some-shown rest later over)
+    ]

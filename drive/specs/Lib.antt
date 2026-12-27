@@ -19,6 +19,7 @@ pub mod Pictured
 pub mod Pictures
 pub mod Queue
 pub mod Sent
+pub mod Shown
 pub mod Sizes
 pub mod Split
 pub mod Steps

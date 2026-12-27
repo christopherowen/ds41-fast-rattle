@@ -1,0 +1,83 @@
+-- The pictures at every moment while the engine runs, whatever it is doing. Start at `Shows_so`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.drive.specs.Halves use gone_by
+from Rattle.drive.specs.Pictured use All_fed, Pictured, Shows_right, Waits_right
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.specs.Taken use length_for
+from Rattle.drive.types use Doing, Sent, books-Books as Books
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, flight-Flight as Flight
+from Rattle.lead.specs use nobody, picked, rows_of
+from Rattle.orders.types use Order
+from Rattle.serve.types use Engine, Part
+from Rattle.shown.specs use give, shows
+from Rattle.shown.types use Place, Shown
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running, Stepper
+from Rattle.turn.specs use hold_of
+from RattleGenerated.Prelude use None, Some
+from native.List use get_elem?, get_or, length, take
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## In a turn
+
+-- The rows of these passes.
+abbrev pub rows_run : (rows : List Part) → List Forward → List Part
+rows_run _ [] = []
+rows_run rows (forward ∷ rest) = picked rows forward.parts ++ rows_run rows rest
+
+-- A row with a picture runs alone.
+abbrev pub Shown_alone : Engine → (rows : List Part) → List Forward → List Place → Type 0
+Shown_alone engine rows forwards places =
+    (place : ℕ) (forward : Forward) (at : ℕ) → get_elem? forwards place ≡ Some forward → has at forward.parts ≡ true
+    → shows (rows_of engine (get_or rows at nobody)) places ≡ true → length forward.parts ≡ 1
+
+-- Nobody who runs waits for another request.
+abbrev pub None_waits : Running → Type 0
+None_waits run = (at : ℕ) (part : Part) → get_elem? (parts_in run) at ≡ Some part → hold_of part.slot run.waits.holds ≡ None
+
+-- The stepper that the turn came from, but for its parts.
+abbrev pub stepper_in : Running → Stepper
+stepper_in run = record {
+  inner = record { engine = engine_in run; begun = run.step.begun };
+  waits = run.waits; pacer = run.pacer; layer = run.layer; owed = run.owed; started = run.started;
+}
+
+-- `done` have run, and nothing else waits to go out.
+pub record In_midst (books : Books) (run : Running) (done : List Part) (places : List Place) : Type 0 where
+  pub pictured : Pictured books.album books.pasts (engine_in run) done [] places
+  pub waits : Waits_right books.album books.pasts (stepper_in run)
+  pub fed : All_fed books.album (engine_in run)
+  pub runs : None_waits run
+
+-- So many of its passes have run.
+abbrev pub Flies_shown : Books → Running → Flight → (count : ℕ) → List Place → Type 0
+Flies_shown books run flight count places =
+    In_midst books run (rows_run flight.parts (take count flight.forwards)) places
+      × Shown_alone (engine_in run) flight.parts flight.forwards places
+
+-- A chunk runs some of its layers.
+abbrev pub Slice_shown : Books → Stepper → List Place → Type 0
+Slice_shown books stepper places = Shows_right books stepper places × All_fed books.album stepper.inner.engine
+
+-- ## At every moment
+
+-- Once the order that comes next has gone out.
+abbrev pub Then_shown : Stage → Shown → (held : Option Order) → (List Place → Type 0) → Type 0
+Then_shown _ shown none Good = Good shown.places
+Then_shown stage shown (some order) Good =
+    (next : Shown) → give order (length_for order stage) shown ≡ some next → Good next.places
+
+abbrev pub Shows_so : Doing → Sent → Stage → Shown → (held : Option Order) → Books → Type 0
+Shows_so (Doing.Rests stepper) _ stage shown held books = Then_shown stage shown held (Shows_right books stepper)
+Shows_so (Doing.Layers stepper _) _ stage shown held books = Then_shown stage shown held (Slice_shown books stepper)
+Shows_so (Doing.Turn run flight _) sent stage shown held books =
+    Then_shown stage shown held (Flies_shown books run flight (gone_by sent flight.at))
+Shows_so (Doing.Tries run flight _) sent stage shown held books =
+    Then_shown stage shown held (Flies_shown books run flight (gone_by sent flight.at))
+Shows_so (Doing.Asks run flight _ _ _) _ stage shown held books =
+    Then_shown stage shown held (Flies_shown books run flight (length flight.forwards))
