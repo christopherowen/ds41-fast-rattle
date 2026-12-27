@@ -180,10 +180,11 @@ known.whole <= one.prompt
 =>
 true
 ----
-&& tokens_fit(part.drafts.as_slice())
-
+ && tokens_fit(part.drafts.as_slice()))
+        {
 =>
-
+)
+        {
 ----
             && cover(part.tables.as_slice(), reach_of(&self.forked, &known, part))
 
@@ -292,12 +293,11 @@ if forked.slot != part.slot { longest(
 ----
 if work.kind == DECODE && rows <= ROUTES { rows as u32 }
 =>
-if work.kind == DECODE { rows as u32 }
+if work.kind == DECODE && rows < ROUTES { rows as u32 }
 ----
         this.slots = without_rows(this.slots.as_slice());
-
 =>
-
+        let slots = without_rows(this.slots.as_slice());
 ----
 rows: if kind == DECODE { rows } else { 0 },
 =>
