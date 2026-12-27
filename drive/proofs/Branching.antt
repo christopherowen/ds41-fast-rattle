@@ -9,13 +9,13 @@ use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Backed use still-follows
 from Rattle.drive.crate.proofs.Known use passed, passed-one
 from Rattle.drive.types use books-Books as Books
-from Rattle.drive.specs.Branches use Rows_of, join_of
+from Rattle.drive.specs.Branches use Rows_of, join_of, rows_all
 from Rattle.orders.types use Order
 from Rattle.serve.types use Fork, Won
 from Rattle.vocabulary.specs use All_tell, Tells
 from Rattle.vocabulary.specs.Lemmas.Words use drop-tells, none-tell, push-tells, take-tells
 from RattleGenerated.Prelude use None, Some
-from native.List use drop, get_elem?, length, length-append, length-take_of_le, take, take-append-drop
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take-append-drop
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌
 from std.Option use Option
@@ -44,7 +44,9 @@ branching-apart-loop-fork-init it =
     (grind, grind,
       subst Tells (sym it.split_at-own.ensures.rest)
         (drop-tells (it.len-2.result - it.theirs.result) it.args.tokens.now it.requires.words),
-      subst All_tell (sym it.new.ensures.value) (λ _. none-tell))
+      subst All_tell (sym it.new.ensures.value) (λ _. none-tell),
+      λ few. omega only (ap length it.split_at-own.ensures.rest, length-drop (it.len-2.result - it.theirs.result) it.args.tokens.now,
+        it.theirs.is, it.all_rows.ensures.value few, ap rows_all it.into_iter.ensures.value, it.len.ensures.value, it.len-2.ensures.value, it.if-len-theirs.is))
 
 pub branching-apart-loop-fork-preserved : goal.branching-apart-loop-fork-preserved-goal
 branching-apart-loop-fork-preserved it =
@@ -66,7 +68,9 @@ branching-apart-loop-fork-preserved it =
         subst (Rows_of it.split_at-own.result.1.now it.args.forks.now) (grind only (pushed, append_assoc now.forked [ mine ] later)) before,
       subst Tells (sym it.split_at-one.ensures.rest) (drop-tells it.rows_of-count.result now.rest.now now.invariant.2),
       subst All_tell (sym pushed) (push-tells now.forked mine now.invariant.3
-        (subst Tells (sym it.split_at-one.ensures.front) (take-tells it.rows_of-count.result now.rest.now now.invariant.2))) )
+        (subst Tells (sym it.split_at-one.ensures.front) (take-tells it.rows_of-count.result now.rest.now now.invariant.2))),
+      λ few. omega only (ap length it.split_at-one.ensures.rest, length-drop it.rows_of-count.result now.rest.now,
+        now.invariant.4 few, ap rows_all is, it.rows_of-count.ensures.value) )
 
 pub branching-apart-returns-clause-theirs : goal.branching-apart-returns-clause-theirs-goal
 branching-apart-returns-clause-theirs it own forked is =

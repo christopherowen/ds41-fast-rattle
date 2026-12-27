@@ -89,7 +89,7 @@ pub steps-tell : (doing : Doing) {stage next : Stage} {order : Order} {orders : 
     → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
     → Steps doing Sent.Nothing next none orders pasts
 steps-tell (Doing.Rests _) {order = order} {orders = orders} settled given = settled-tells order orders settled given
-steps-tell (Doing.Layers _ _) {order = order} (empty, settled) given = (empty, settled-tells order [] settled given)
+steps-tell (Doing.Layers _ _) {order = order} (empty, (_, settled)) given = (empty, (tt, settled-tells order [] settled given))
 steps-tell (Doing.Turn run flight _) (empty, turn) given = (empty, turns-tell {run = run} {flight = flight} turn given)
 steps-tell (Doing.Tries run flight forks) {stage} {next} {order} (empty, tries) given = (empty, elim tries.waits [
   | inl (are, same) ↦
@@ -116,7 +116,7 @@ pub steps-map : (doing : Doing) {stage next : Stage} {slabs : List ℕ} {orders 
     → Steps doing Sent.Nothing stage (some (Order.Map slabs)) orders pasts → give (Order.Map slabs) stage ≡ some next
     → Steps doing Sent.Map next none orders pasts
 steps-map (Doing.Rests _) {slabs = slabs} {orders = orders} settled given = settled-map slabs orders settled given
-steps-map (Doing.Layers _ _) {slabs = slabs} (empty, settled) given = (empty, settled-map slabs [] settled given)
+steps-map (Doing.Layers _ _) (_, (never, _)) _ = absurd never
 steps-map (Doing.Turn run flight _) {slabs = slabs} (empty, (_, _, (_, waits))) given = (empty, elim waits [
   | inl never ↦ absurd (grind only never)
   | inr (one, are, no_map, _) ↦
@@ -308,7 +308,7 @@ all-too too (inr (some_tried, ran)) = inr (some_tried, tried-too too ran)
 pub steps-too : (doing : Doing) {stage : Stage} {held : Option Order} {orders : List Order} {pasts pasts' : Pasts}
     → Fit_too pasts pasts' → Steps doing Sent.Nothing stage held orders pasts → Steps doing Sent.Nothing stage held orders pasts'
 steps-too (Doing.Rests _) too settled = settled-as (matches-too too) settled
-steps-too (Doing.Layers _ _) too (empty, settled) = (empty, settled-as (matches-too too) settled)
+steps-too (Doing.Layers _ _) too (empty, (no_map, settled)) = (empty, (no_map, settled-as (matches-too too) settled))
 steps-too (Doing.Turn _ _ _) too (empty, (ran_out, ran, waits)) = (empty, (ran_out, ran-too too ran, waits))
 steps-too (Doing.Tries _ _ _) too (empty, tries) = (empty, forks-too too tries)
 steps-too (Doing.Asks _ _ _ _ _) too (empty, (are, ran)) = (empty, (are, all-too too ran))
@@ -323,7 +323,7 @@ pub steps-unmap : (doing : Doing) {stage next : Stage} {held : Option Order} {or
     → Steps doing Sent.Map stage held orders pasts → give (Order.Unmap slabs) stage ≡ some next
     → Steps doing Sent.Nothing next held orders pasts
 steps-unmap (Doing.Rests _) slabs plain given = plain-unmap slabs plain given
-steps-unmap (Doing.Layers _ _) slabs (empty, plain) given = (empty, plain-unmap slabs plain given)
+steps-unmap (Doing.Layers _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Turn _ _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Tries _ _ _) _ (_, never) _ = absurd never
 steps-unmap (Doing.Asks _ _ _ _ _) _ (_, never) _ = absurd never

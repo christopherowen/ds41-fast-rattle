@@ -1323,6 +1323,7 @@ impl Books {
         ensures vocabulary { self.new.forms.vocabulary ≡ self.old.forms.vocabulary }
         ensures slabs { mapped_in stepper.new.inner.engine ≡ mapped_in stepper.old.inner.engine }
         ensures each { result ≡ true → length parts.now ≡ length answers.now }
+        ensures always { length parts.now ≡ length answers.now → result ≡ true }
         ensures stops { Stops_some parts.now stepper.old.inner.engine stepper.new.inner.engine }
         ensures begun { Still_begun stepper.old.inner.begun stepper.new.inner }
         ensures waits { stepper.new.waits ≡ stepper.old.waits }
@@ -1434,6 +1435,7 @@ impl Books {
         }
         ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
         ensures shows { (it : _) → result ≡ Some it → Lands_shown self.old self.new run flight it }
+        ensures always { length flight.given ≡ length run.step.pass.parts → result ≢ None }
     {
         let parts = copy_parts(run.parts());
         let alone = are_alone(flight.forwards.as_slice(), parts.len());

@@ -958,3 +958,78 @@ let is_plain = writer.slot == part.slot && row.from <= part.from
     if forks.len() > 0 && let [part] = run.parts()
 =>
     if let [part] = run.parts()
+----
+                if tokens.len() != 1 {
+                    return Err(Fault::Answer);
+=>
+                if tokens.len() != 2 {
+                    return Err(Fault::Answer);
+----
+                    if tokens.len() > 0 {
+                        return Err(Fault::Answer);
+=>
+                    if tokens.len() == 0 {
+                        return Err(Fault::Answer);
+----
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
+=>
+
+----
+                books.guesses.heard(answer);
+=>
+                if !books.guesses.heard(answer) {
+                    return Err(Fault::Answer);
+                }
+----
+                books.guesses.followed(answer);
+=>
+                if !books.guesses.followed(answer) {
+                    return Err(Fault::Answer);
+                }
+----
+            (Sent::Look { number }, Answer::Full) => {
+=>
+            (Sent::Look { number }, Answer::Full) if number > 0 => {
+----
+                    if let Some(_) = flight.forward() {
+                        return Err(Fault::Answer);
+                    }
+=>
+                    if flight.at > 0 {
+                        return Err(Fault::Answer);
+                    }
+----
+    if tokens.len() < theirs {
+        return None;
+=>
+    if tokens.len() <= theirs {
+        return None;
+----
+        if rest.len() < count {
+            return None;
+=>
+        if rest.len() <= count {
+            return None;
+----
+        all = all.saturating_add(number(rows_of(fork)));
+=>
+        all = all.saturating_add(number(rows_of(fork)) + 1);
+----
+        if flight.given.len() != parts.len() {
+            return None;
+=>
+        if flight.given.len() == parts.len() {
+            return None;
+----
+        let [answer, answers @ ..] = answers else { return parts.len() == 0 };
+=>
+        let [answer, answers @ ..] = answers else { return false };
+----
+            if let Some(order) = ahead(stepper.engine(), soon, &stage) {
+                return say(books, Doing::Layers(stepper, piece), stage, shown, order);
+            }
+=>
+            if let Some(_) = ahead(stepper.engine(), soon, &stage) {
+                let order = Order::Map { slabs: Vec::new() };
+                return say(books, Doing::Layers(stepper, piece), stage, shown, order);
+            }

@@ -266,9 +266,7 @@ pub halves-refused : (doing : Doing) {stage next : Stage} {held : Option Order} 
     → Halves_so doing Sent.Map stage held orders pasts → Halves_so doing Sent.Nothing next held orders pasts
 halves-refused (Doing.Rests stepper) {pasts = pasts} slabs plain no_memory given so =
     unmaps {Good = Matches pasts stepper.inner} slabs plain no_memory given so
-halves-refused (Doing.Layers stepper _) {stage} {held = held} {pasts = pasts} slabs (empty, plain) no_memory given so =
-    unmaps {Good = Matches pasts stepper.inner} slabs
-      (subst (λ orders. Plain (Matches pasts stepper.inner) stage (waiting held orders)) (sym empty) plain) no_memory given so
+halves-refused (Doing.Layers _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Turn _ _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Tries _ _ _) _ (_, never) _ _ _ = absurd never
 halves-refused (Doing.Asks _ _ _ _ _) _ (_, never) _ _ _ = absurd never

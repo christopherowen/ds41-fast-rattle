@@ -79,7 +79,7 @@ try_out-pass-books-requires-clause-goes it =
 
 pub slice-pass-books-requires-clause-goes : goal.slice-pass-books-requires-clause-goes-goal
 slice-pass-books-requires-clause-goes it =
-    let (_, settled) = it.requires.steps in
+    let (_, (_, settled)) = it.requires.steps in
     let (world, agrees, matches) = settled-now settled in
     let books = it.args.books in
     let inner = it.args.stepper.inner in

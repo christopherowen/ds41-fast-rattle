@@ -70,7 +70,7 @@ pub maps-between : (doing : Doing) {stage next : Stage} {held : Option Order} {o
     → Steps doing Sent.Map stage held orders pasts → Can_ask doing next
 maps-between (Doing.Asks _ _ _ _ _) (_, never) = absurd never
 maps-between (Doing.Rests _) _ = tt
-maps-between (Doing.Layers _ _) _ = tt
+maps-between (Doing.Layers _ _) (_, never) = absurd never
 maps-between (Doing.Turn _ _ _) _ = tt
 maps-between (Doing.Tries _ _ _) _ = tt
 

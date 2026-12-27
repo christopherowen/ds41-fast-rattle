@@ -5,7 +5,7 @@
 
 ghost { from native.List use get_elem?, length };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
-ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_in, said_of, winner_of };
+ghost { from Rattle.drive.specs.Branches use Rows_of, alike, rows_all, rows_in, said_of, winner_of };
 ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.drive.specs.Fitting use Ran_as, Still_begun };
 ghost { from Rattle.drive.specs.Follows use Follows };
@@ -70,7 +70,9 @@ fn rows_of(fork: &Fork) -> usize
 
 /// The rows of all branches.
 #[total]
-pub fn all_rows(forks: &[Fork]) -> u32 {
+pub fn all_rows(forks: &[Fork]) -> u32
+    ensures { rows_all forks.now ≤ 4294967295 → result ≡ rows_all forks.now }
+{
     let mut all: u32 = 0;
     for fork in forks {
         all = all.saturating_add(number(rows_of(fork)));
@@ -102,6 +104,7 @@ pub fn apart(tokens: &[Option<u32>], forks: &[Fork]) -> Option<(Vec<Option<u32>>
         → (rest : _) × (tokens.now ≡ own ++ rest) × Rows_of rest forks.now forked
     }
     ensures words { (own : _) (forked : _) → result ≡ Some (own, forked) → Tells own × All_tell forked }
+    ensures takes { rows_all forks.now ≤ 4294967295 → rows_all forks.now ≤ length tokens.now → result ≢ None }
 {
     let theirs = all_rows(forks) as usize;
     if tokens.len() < theirs {

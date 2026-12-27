@@ -31,6 +31,11 @@ alike _ [] = []
 alike [] (_ ∷ _) = []
 alike (first ∷ rest) (_ ∷ forks) = record { prompt = 0; sample = first.sample; } ∷ alike (first ∷ rest) forks
 
+-- The rows of all branches.
+abbrev pub rows_all : List Fork → ℕ
+rows_all [] = 0
+rows_all (fork ∷ rest) = rows_in fork + rows_all rest
+
 -- Each branch has its own rows of these, in the order of the pass, and none is left.
 abbrev pub Rows_of : List (Option ℕ) → List Fork → List (List (Option ℕ)) → Type 0
 Rows_of all [] forked = (all ≡ []) × (forked ≡ [])

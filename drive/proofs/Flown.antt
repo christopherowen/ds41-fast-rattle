@@ -202,7 +202,7 @@ chunk-finds {album} {pasts} {stepper} {places} {part} chunk kind plan widens ((p
 
 pub slice-pass-books-requires-clause-pictured : goal.slice-pass-books-requires-clause-pictured-goal
 slice-pass-books-requires-clause-pictured it =
-    let (empty, settled) = it.requires.steps in
+    let (empty, (_, settled)) = it.requires.steps in
     let (world, _, matches) = settled-now settled in
     let books = it.args.books in
     let inner = it.args.stepper.inner in

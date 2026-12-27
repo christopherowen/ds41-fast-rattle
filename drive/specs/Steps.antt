@@ -102,6 +102,11 @@ abbrev pub Rests_so : Sent → Stage → List Order → Pasts → Loop → Type 
 Rests_so Sent.Map stage orders pasts inner = Plain (Matches pasts inner) stage orders
 Rests_so _ stage orders pasts inner = Settled (Matches pasts inner) stage orders
 
+-- Before a piece of a chunk no slab gets memory.
+abbrev pub Cut_so : Sent → Stage → (held : Option Order) → Pasts → Loop → Type 0
+Cut_so Sent.Map _ _ _ _ = ⊥
+Cut_so _ stage held pasts inner = No_map (waiting held []) × Settled (Matches pasts inner) stage (waiting held [])
+
 abbrev pub Turns_so : Sent → Stage → (held : Option Order) → Pasts → Running → Flight → Type 0
 Turns_so Sent.Run stage held pasts run flight =
     (held ≡ none) × Ran_to pasts run flight (take (flight.at + 1) flight.forwards) stage
@@ -149,7 +154,7 @@ abbrev pub Steps : Doing → Sent → Stage → (held : Option Order) → (order
 Steps (Doing.Rests stepper) sent stage held orders pasts = Rests_so sent stage (waiting held orders) pasts stepper.inner
 -- The chunk is there as begun from its first piece on.
 Steps (Doing.Layers stepper _) sent stage held orders pasts =
-    (orders ≡ []) × Rests_so sent stage (waiting held []) pasts stepper.inner
+    (orders ≡ []) × Cut_so sent stage held pasts stepper.inner
 Steps (Doing.Turn run flight _) sent stage held orders pasts = (orders ≡ []) × Turns_so sent stage held pasts run flight
 Steps (Doing.Tries run flight forks) sent stage held orders pasts = (orders ≡ []) × Tries_so sent stage held pasts run flight forks
 Steps (Doing.Asks run flight forks _ _) sent stage held orders pasts =
