@@ -123,6 +123,7 @@ mod compares {
         put(&mut out, params.temperature.to_bits());
         put(&mut out, params.top_p.to_bits());
         put(&mut out, params.top_k as u32);
+        put(&mut out, opts.min_p.to_bits());
         put(&mut out, params.reasoning_effort as u32);
         put(&mut out, opts.ignore_eos as u32);
         // Both have the same number for a salt: this one's.

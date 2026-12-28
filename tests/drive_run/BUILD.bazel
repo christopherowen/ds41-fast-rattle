@@ -16,6 +16,7 @@ rattle_binary(
         "//orders",
         "//resume",
         "//schema",
+        "//sieve",
         "//slabs",
         "//step",
         "//wire",

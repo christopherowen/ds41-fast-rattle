@@ -89,11 +89,9 @@ Ok(Written { parts, pictures: talk.pictures, shown: talk.shown })
 =>
 Ok(Written { parts, pictures: talk.pictures, shown: Vec::new() })
 ----
-        return other(Err(fault));
-
+    let options = other_options(root);
 =>
-        let _ = fault;
-
+    let options = Ok(Options { salt: None, ignore_eos: false, min_p: 0 });
 ----
     if options.salt.is_some() {
         return Some(b"cache_salt");

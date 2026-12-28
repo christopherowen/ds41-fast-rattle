@@ -326,7 +326,7 @@ mod compares {
         if next(rest) == 1 {
             let count = next(rest);
             let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
-            asked = Some((prompt, [(); 8].map(|_| next(rest))));
+            asked = Some((prompt, [(); 9].map(|_| next(rest))));
         }
         if closed != 1 {
             return Some(format!("closed {closed} times, got {}", String::from_utf8_lossy(got)));
@@ -346,13 +346,15 @@ mod compares {
             return asked.map(|asked| format!("asked for {asked:?}"));
         };
         let is_probe = client.request.starts_with("GET /health_generate");
+        let [temperature, top_p, top_k, min_p] = crate::requests::taken(params, opts);
         let expected = [
             params.max_tokens as u32,
             (opts.ignore_eos == 0) as u32,
             if client.has_seed || is_probe { params.seed as u32 } else { 5 },
-            params.temperature.to_bits(),
-            params.top_p.to_bits(),
-            params.top_k as u32,
+            temperature,
+            top_p,
+            top_k,
+            min_p,
             client.held[0],
             client.held[1],
         ];

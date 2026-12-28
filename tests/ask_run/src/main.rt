@@ -78,12 +78,16 @@ fn put_options(output: &mut Vec<u8>, root: &Json) {
                 Some(salt) => put_frame(output, &salt),
                 None => put_frame(output, b""),
             }
+            put_number(output, options.min_p as usize);
         }
         Err(fault) => put_refusal(output, &open_said(fault)),
     }
     match other_options(root) {
-        None => put_number(output, 0),
-        Some(fault) => put_refusal(output, &other_said(fault)),
+        Ok(options) => {
+            put_number(output, 0);
+            put_number(output, options.min_p as usize);
+        }
+        Err(fault) => put_refusal(output, &other_said(fault)),
     }
 }
 

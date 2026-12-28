@@ -240,7 +240,7 @@ fn submit(
             answer.push(1);
             answer.push(whole.slot);
             orders = whole.orders;
-            let sample = Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 };
+            let sample = Sample { seed: 0, temperature: 0 };
             let mut slots = Vec::new();
             slots.push(Sampling { slot: whole.slot, position: low(count as u64 - 1), sample });
             orders.push(Order::Choose { slots });
@@ -330,7 +330,7 @@ fn pass(
                 return None;
             }
             let prompt = if one.kind == DECODE { 0 } else { plan.engine().job(rows[which].slot)?.prompt };
-            asked.push(Asked { prompt, sample: Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 } });
+            asked.push(Asked { prompt, sample: Sample { seed: 0, temperature: 0 } });
         }
         stage = stage.run(asked.as_slice(), &work)?;
     }

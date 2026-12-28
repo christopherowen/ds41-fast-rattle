@@ -26,6 +26,17 @@ mod requests {
         }
     }
 
+    /// The bits of what the engine draws with: the temperature, `top_p`, `top_k` and `min_p`. `take_filter` of
+    /// `include/ds41_sampler.hpp`.
+    pub fn taken(params: &crate::ffi::Ds41ReqParams, opts: &crate::ffi::Ds41SubmitOpts) -> [u32; 4] {
+        let top_k = if params.top_k < 129280 { params.top_k.max(0) } else { 0 };
+        if params.temperature <= 0.0 || top_k == 1 {
+            return [0, 1.0_f32.to_bits(), 0, 0];
+        }
+        let temperature = params.temperature.max(2.0_f32.powi(-20));
+        [temperature.to_bits(), params.top_p.to_bits(), top_k as u32, (opts.min_p + 0.0).to_bits()]
+    }
+
     const NUMBERS: [&str; 27] = [
         "0", "1", "2", "-1", "-0", "1.0", "0.0", "0.5", "1e400", "1e-50", "16", "100", "101", "8192", "131072",
         "131073", "2147483647", "2147483648", "-2147483649", "4294967297", "9223372036854775807",

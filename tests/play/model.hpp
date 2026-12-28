@@ -69,8 +69,10 @@ private:
     u32 at_ = 0;
 };
 
-// How a request wants its tokens chosen, as five words. Without a temperature the rest doesn't matter.
-using Sample = std::array<u32, 5>;
+// How a request wants its tokens chosen, as three words. Without a temperature the seed doesn't matter.
+using Sample = std::array<u32, 3>;
+// Which tokens it lets come, as the bits of `top_p`, `top_k`, and the bits of `min_p`.
+using Filter = std::array<u32, 3>;
 
 // ---- What one rank computes for a row
 

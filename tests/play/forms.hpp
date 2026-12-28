@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <set>
@@ -43,6 +45,59 @@ inline u64 mask_hash(const u32 *mask) {
     u64 sum = 0;
     for (u32 at = 0; at < kMaskWords; ++at) if (mask[at]) sum += mix(at, mask[at]);
     return sum;
+}
+
+// ---- Only the likeliest tokens
+
+// What rank 0 says of a row, as ten words, and the token that this makes.
+struct Said { List words = List(10); u32 token = 0; bool keeps = false; };
+// So much of `total` may stand ahead of a token, as `tests/sieve_diff.cpp` compares it with the original's.
+inline u64 border_of(u32 top_p, u64 total) {
+    if (top_p >= 0x3f800000) return ~0ull;
+    int exponent = 0;
+    float part;
+    memcpy(&part, &top_p, 4);
+    const u64 digits = (u64)std::ldexp(std::frexp(part, &exponent), 24);
+    const int shift = 24 - exponent;
+    if (shift > 100) return total > 0;
+    return (u64)(((unsigned __int128)digits * total + ((unsigned __int128)1 << shift) - 1) >> shift);
+}
+// `own` is the token that the row gives without a filter. The toy has no logits. It makes up what is likely from what all
+// ranks say, and the filter: whether `own` stays, and if it doesn't, which other one comes.
+inline Said weigh(u64 sum, u32 own, const u32 *mask, const Filter &filter, u32 words, u32 image) {
+    Said said;
+    const auto wide = [&](u32 at, u64 value) { said.words[at] = (u32)value; said.words[at + 1] = (u32)(value >> 32); };
+    const u64 seed = mix(mix(sum, filter[1]), filter[2]), total = (1ull << 45) + mix(seed, 5) % (1ull << 46);
+    const u64 border = border_of(filter[0], total);
+    wide(1, total);
+    const bool may = !mask || may_say(mask, own);
+    // Another one that may come, if there is one.
+    std::optional<u32> other;
+    if (mask) {
+        List rest(mask, mask + kMaskWords);
+        if (may) rest[own / 32] &= ~(1u << own % 32);
+        other = say_one_of(mix(sum, 8), ~0u, rest.data());
+    } else {
+        for (u32 at = 0; at < 8 && !other; ++at) {
+            const u32 token = token_of(mix(sum, 9 + at), words, image);
+            if (token != own) other = token;
+        }
+    }
+    const u64 ahead = mix(seed, 7) % 4 == 0 ? 0 : mix(seed, 6) % total;
+    if (may && (!other || (mix(seed, 4) % 4 != 0 && ahead < border))) {
+        said.words[0] = 2;
+        wide(3, other ? ahead : 0);
+        said.token = own;
+        said.keeps = true;
+        return said;
+    }
+    // Neither `top_k` nor `min_p` may leave it out if `top_p` does.
+    said.words[0] = 4 + (may && ahead >= border ? 2 : 0);
+    if (may && ahead >= border) wide(3, ahead);
+    said.token = said.words[5] = *other;
+    wide(6, mix(seed, 3) % std::min(border, total));
+    wide(8, border == ~0ull ? border : border + mix(seed, 2) % 1000);
+    return said;
 }
 
 // ---- Schemas
@@ -258,7 +313,7 @@ private:
 // The bytes of the tokens that have some, and how many tokens there are.
 struct Letters {
     u32 size = 0, end = 0, until = 0;
-    u64 free = 0;  // the mask of all tokens but the end, as one number
+    List free;     // the mask of all tokens but the end
     std::map<u32, std::string> words;
     bool is_free(u32 token) const { return token < size && token != end; }
 };

@@ -32,13 +32,13 @@
 
 namespace play {
 
-constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kRemembered = 16, kBranches = 4, kBranch = 3;
+constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kAgain = 8, kRemembered = 16, kBranches = 4, kBranch = 3;
 
 enum Kind : u32 {
     kLoad = 1, kMap, kUnmap, kWarm, kRun, kDraft, kCut, kBranchOff, kJoin, kKeep, kRestore, kForget, kReset, kReplay,
-    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kMask = 49, kFollow = 56, kRow,
+    kChoose, kAhead, kStop, kExperts = 32, kLook = 40, kPlace, kDrop, kRedraw = 50, kWeigh, kFollow = 56, kRow,
 };
-enum Heard : u32 { kDone = 1, kFull, kTokens, kDrafts, kFailed, kExpertsOf = 32 };
+enum Heard : u32 { kDone = 1, kFull, kTokens, kDrafts, kFailed, kExpertsOf = 32, kWeighed = 51 };
 enum Pass : u32 { kPrompt, kPromptEnd, kDecode };
 
 inline std::string text(const char *format, ...) {
@@ -108,8 +108,9 @@ inline std::vector<List> in_a_row(const List &order) {
     std::vector<List> all;
     for (u32 at = 0; at < count; ++at) {
         const u32 kind = from.one();
-        const bool quiet = (kCut <= kind && kind <= kReplay) || kind == kAhead || kind == kPlace || kind == kDrop || kind == kMask;
-        const bool last = kind == kRun || kind == kDraft || kind == kChoose || kind == kExperts || kind == kFollow;
+        const bool quiet = (kCut <= kind && kind <= kReplay) || kind == kAhead || kind == kPlace || kind == kDrop;
+        const bool last = kind == kRun || kind == kDraft || kind == kChoose || kind == kExperts || kind == kFollow
+            || kind == kRedraw || kind == kWeigh;
         PLAY_NEED(quiet || (last && at + 1 == count), "order %u is at place %u of %u in a row", kind, at, count);
         all.push_back(message(kind, from.list()));
     }
@@ -335,8 +336,9 @@ public:
     // For each token that is asked for: the low half of its sample's seed, after how many tokens it comes, what all
     // ranks say about it, whether the row had no numbers, and the slot of the branch that it is for, or `kSlots`.
     std::function<void(u32, u32, u64, bool, u32)> told;
-    // For the same tokens, and as the first two of these: which ones the row may say, or nothing if it may say any.
-    std::function<void(u32, u32, const u32 *)> limited;
+    // For the rows that draw again or are weighed, and as the first two of these: which tokens may come, or nothing if all
+    // may, and which ones the filter lets come, or nothing if there is none.
+    std::function<void(u32, u32, const u32 *, const Filter *)> limited;
     // How many slabs have memory, and whether this one has.
     u32 slabs() const { return mapped_; }
     // The pages that a slot had in its last pass.
@@ -360,7 +362,7 @@ public:
     u32 first_page(u32 slot) const { return slots_[slot].tables[3].empty() ? ~0u : slots_[slot].tables[3][0]; }
     // Counts for whoever wants to know what happened.
     u64 passes = 0, runs = 0, copies = 0, stops = 0, replays = 0, restores = 0, keeps = 0, cuts = 0, forks = 0, follows = 0;
-    u64 looks = 0, places = 0, drops = 0, with_one = 0, like_one = 0, masks = 0;
+    u64 looks = 0, places = 0, drops = 0, with_one = 0, like_one = 0, redrawn = 0, weighed = 0;
 
     std::vector<u64> obey(const List &order) {
         need(order.size() >= 2 && order[1] == order.size() - 2, "an order whose length isn't right");
@@ -372,10 +374,12 @@ public:
         answer_ = message(kDone, {});
         rounds_ = 0;
         std::vector<u64> shares;
-        // Masks are for the next tokens. Only orders about memory and experts may come between.
+        // Only orders about memory and experts, and more of the same, may come between.
         limits_.clear();
-        const bool between = kind == kMap || kind == kUnmap || kind == kExperts || kind == kFollow;
-        if (!between) { limits_.swap(masks_); alone_.reset(); }
+        ways_.clear();
+        const bool between = kind == kMap || kind == kUnmap || kind == kExperts || kind == kFollow || kind == kRedraw
+            || kind == kWeigh;
+        if (!between) { alone_.reset(); states_.clear(); }
         switch (kind) {
             case kLoad: load(from); break;
             case kMap: map(from); break;
@@ -399,12 +403,11 @@ public:
             case kLook: look(from); break;
             case kPlace: place(from); break;
             case kDrop: drop(from); break;
-            case kMask: mask(from); break;
+            case kRedraw: shares = again(from, false); break;
+            case kWeigh: shares = again(from, true); break;
             default: throw Refused{text("order %u isn't one", kind)};
         }
         from.end();
-        PLAY_NEED(limits_.empty() || limits_.rbegin()->first < shares.size(), "a mask for row %u, and %zu rows have a token",
-            limits_.rbegin()->first, shares.size());
         return shares;
     }
 
@@ -412,11 +415,14 @@ public:
         if (rounds_ > 0) return draft_on(sums);
         List tokens;
         for (size_t at = 0; at < sums.size(); ++at) {
-            const u32 *mask = limit(at);
-            tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at], mask));
             if (rank_ == 0 && told) told(asked_[at], asked_at_[at], sums[at], bad_rows_[at], beside_[at]);
-            if (rank_ == 0 && limited) limited(asked_[at], asked_at_[at], mask);
+            if (rank_ == 0 && limited && draws_again_) limited(asked_[at], asked_at_[at], limit(at),
+                ways_.empty() ? nullptr : &ways_[at].filter);
+            PLAY_NEED(!draws_again_ || !ways_.empty() || !may_say(limit(at), token_for(sums[at])),
+                "row %zu draws again, and the token that it gave may stay", at);
         }
+        if (!ways_.empty()) return say_ways(sums);
+        for (size_t at = 0; at < sums.size(); ++at) tokens.push_back(bad_rows_[at] ? kAbsent : token_for(sums[at], limit(at)));
         if (rank_ == 0 && breaker_) say_anything(tokens, sums);
         if (rank_ == 0 && breaker_ && !tokens.empty()) { wrong_row(tokens); agree(tokens); }
         List words;
@@ -454,23 +460,91 @@ private:
         const u32 best = told == says_.end() ? token_of(sum, words_, image_) : told->second;
         return mask ? *say_one_of(sum, best, mask) : best;
     }
-    // The masks for the next tokens, by the row that gives each, and those for the tokens of this order.
-    std::map<u32, List> masks_, limits_;
-    const u32 *limit(size_t row) const {
-        const auto found = limits_.find(row);
-        return found == limits_.end() ? nullptr : found->second.data();
-    }
-    void mask(Words &from) {
-        const List rows = from.list(), words = from.list();
-        PLAY_NEED(!rows.empty() && words.size() == rows.size() * kMaskWords, "%zu words for the masks of %zu rows", words.size(),
-            rows.size());
-        for (size_t at = 0; at < rows.size(); ++at) {
-            PLAY_NEED(at == 0 || rows[at - 1] < rows[at], "the mask of row %u isn't in order", rows[at]);
-            const List mask(words.begin() + at * kMaskWords, words.begin() + (at + 1) * kMaskWords);
-            PLAY_NEED(std::any_of(mask.begin(), mask.end(), [](u32 word) { return word != 0; }), "row %u may say nothing", rows[at]);
-            masks_[rows[at]] = mask;
+    // The rows of the last decode pass, which can give a token again until an order that does anything else.
+    struct Old { u64 state; u32 slot, at; bool bad; };
+    std::vector<Old> states_;
+    // Whether rows give a token again in this order, their masks, and what those that are weighed ask for.
+    struct Way { u32 own; Filter filter; };
+    bool draws_again_ = false;
+    List limits_;
+    std::vector<Way> ways_;
+    const u32 *limit(size_t row) const { return limits_.empty() ? nullptr : &limits_[row * kMaskWords]; }
+    std::vector<u64> again(Words &from, bool weighs) {
+        const u32 count = from.count(weighs ? 10 : 6);
+        PLAY_NEED(0 < count && count <= kAgain, "%u rows give a token again", count);
+        std::vector<u64> shares;
+        ask_nobody();
+        draws_again_ = true;
+        for (u32 at = 0; at < count; ++at) {
+            const u32 row = from.one(), number = from.one(), position = from.one();
+            const Sample sample = from.sample();
+            Old old;
+            if (row == kAbsent) {
+                const Slot &one = whole_slot(number, "give a token again");
+                PLAY_NEED(one.whole && one.now.ends && position + 1 == one.length,
+                    "slot %u has %u tokens, and no state after token %u", number, one.length, position);
+                old = {one.now.last, number, position, one.now.bad};
+            } else {
+                PLAY_NEED(row < states_.size(), "row %u gives a token again, and %zu can", row, states_.size());
+                old = states_[row];
+                PLAY_NEED(old.slot == number && old.at == position, "row %u is that of slot %u at %u, and not of slot %u at %u",
+                    row, old.slot, old.at, number, position);
+            }
+            if (weighs) {
+                Way way{from.one(), {}};
+                for (u32 &word : way.filter) word = from.one();
+                need(sample[2] << 1, "a row without a temperature is weighed");
+                ways_.push_back(way);
+            }
+            shares.push_back(share_of(rank_, old.state, position, sample));
+            ask(sample[0], position + 1, kAbsent, kSlots, old.bad);
         }
-        masks += rows.size();
+        limits_ = from.list();
+        PLAY_NEED(limits_.size() == count * kMaskWords || (weighs && limits_.empty()), "%zu words for the masks of %u rows",
+            limits_.size(), count);
+        for (u32 at = 0; at < count && !limits_.empty(); ++at) {
+            PLAY_NEED(std::any_of(limit(at), limit(at) + kMaskWords, [](u32 word) { return word != 0; }), "row %u may say nothing", at);
+        }
+        (weighs ? weighed : redrawn) += count;
+        return shares;
+    }
+    // Only rank 0 knows what is likely.
+    std::vector<u64> say_ways(const std::vector<u64> &sums) {
+        List words{(u32)sums.size()};
+        for (size_t at = 0; at < sums.size(); ++at) {
+            Said said;
+            const u32 own = token_for(sums[at]);
+            PLAY_NEED(ways_[at].own == own, "row %zu gave token %u, and not %u", at, own, ways_[at].own);
+            if (rank_ == 0 && bad_rows_[at]) said.words[0] = 1;
+            else if (rank_ == 0) {
+                said = weigh(sums[at], own, limit(at), ways_[at].filter, words_, image_);
+                // It says of a token that may not come that it is the likeliest.
+                const bool refused = limit(at) && !may_say(limit(at), own);
+                if (breaker_ && !said.keeps && breaker_->now(refused ? "mask" : "filter")) {
+                    said.words[0] |= 2;
+                    said.words[3] = said.words[4] = 0;
+                    breaker_->who = asked_[at];
+                }
+            }
+            words.insert(words.end(), said.words.begin(), said.words.end());
+        }
+        answer_ = message(kWeighed, words);
+        return {};
+    }
+    void ask_nobody() {
+        bad_rows_.clear();
+        asked_.clear();
+        asked_at_.clear();
+        drafted_.clear();
+        beside_.clear();
+        draws_again_ = false;
+    }
+    void ask(u32 who, u32 after, u32 draft, u32 slot, bool bad) {
+        asked_.push_back(who);
+        asked_at_.push_back(after);
+        drafted_.push_back(draft);
+        beside_.push_back(slot);
+        bad_rows_.push_back(bad);
     }
     // The rows whose tokens are asked for: which have no numbers, and whose they are.
     std::vector<bool> bad_rows_;
@@ -862,7 +936,7 @@ private:
 
     Work read_work(Words &from) {
         Work work;
-        const u32 as_many = from.one(), asked = from.count(6);
+        const u32 as_many = from.one(), asked = from.count(4);
         need(as_many <= 3, "a switch that isn't one");
         work.as_many = as_many & 1;
         work.as_shown = as_many & 2;
@@ -870,8 +944,8 @@ private:
         for (u32 at = 0; at < asked; ++at) {
             const u32 prompt = from.one();
             wants.push_back({prompt, from.sample()});
-            const float heat = as_float(wants.back().second[2]), top = as_float(wants.back().second[3]);
-            need(heat >= 0 && heat < 1e30 && top >= 0 && top <= 1, "a sample that isn't one");
+            const float heat = as_float(wants.back().second[2]);
+            need(heat >= 0 && heat < 1e30, "a sample that isn't one");
             PLAY_NEED(prompt <= kLongest, "a prompt of %u tokens", prompt);
         }
         List words = from.list();
@@ -1129,7 +1203,8 @@ private:
             [&](u32 a, u32 b) { return !branch(work.parts[a].slot) && branch(work.parts[b].slot); });
         std::vector<std::vector<u64>> shares(work.parts.size());
         std::vector<std::vector<bool>> bad(work.parts.size());
-        for (u32 at : order) run_part(work, work.parts[at], shares[at], bad[at]);
+        std::vector<std::vector<Old>> states(work.parts.size());
+        for (u32 at : order) run_part(work, work.parts[at], shares[at], bad[at], states[at]);
         running_ = 0;
         if (branched_) branched_->ran = true;
         ran_decode_ = work.kind == kDecode && work.rows() <= 64;
@@ -1140,30 +1215,26 @@ private:
         }
         if (work.to != kLayers) ++stops;
         std::vector<u64> all;
-        bad_rows_.clear();
-        asked_.clear();
-        asked_at_.clear();
-        drafted_.clear();
-        beside_.clear();
+        ask_nobody();
         for (u32 at = 0; at < shares.size(); ++at) {
             all.insert(all.end(), shares[at].begin(), shares[at].end());
-            bad_rows_.insert(bad_rows_.end(), bad[at].begin(), bad[at].end());
-            asked_.insert(asked_.end(), shares[at].size(), work.parts[at].sample[0]);
             const u32 end = work.parts[at].from + work.parts[at].rows();
             const List &drafts = work.parts[at].drafts;
             const u32 number = work.parts[at].slot;
-            beside_.insert(beside_.end(), shares[at].size(), branch(number) ? number : kSlots);
             for (u32 left = shares[at].size(); left > 0; --left) {
-                asked_at_.push_back(end - left + 1);
-                drafted_.push_back(left - 1 <= drafts.size() && left > 1 ? drafts[drafts.size() + 1 - left] : kAbsent);
+                ask(work.parts[at].sample[0], end - left + 1,
+                    left - 1 <= drafts.size() && left > 1 ? drafts[drafts.size() + 1 - left] : kAbsent,
+                    branch(number) ? number : kSlots, bad[at][shares[at].size() - left]);
             }
+            if (work.kind == kDecode) states_.insert(states_.end(), states[at].begin(), states[at].end());
         }
         // Without tokens the answer has none.
         if (all.empty()) answer_ = message(kTokens, {0});
         return all;
     }
 
-    void run_part(const Work &work, const Part &part, std::vector<u64> &shares, std::vector<bool> &bad_rows) {
+    void run_part(const Work &work, const Part &part, std::vector<u64> &shares, std::vector<bool> &bad_rows,
+        std::vector<Old> &states) {
         Slot &one = slots_[part.slot];
         const u32 rows = part.rows(), length = part.from;
         const bool decodes = work.kind == kDecode;
@@ -1331,6 +1402,7 @@ private:
             if (decodes || (work.kind == kPromptEnd && at + 1 == rows)) {
                 shares.push_back(share_of(rank_, state, length + at, part.sample));
                 bad_rows.push_back(at >= bad_from);
+                states.push_back({state, part.slot, length + at, at >= bad_from});
                 now.last = state;
                 now.ends = true;
             } else {
@@ -1359,15 +1431,11 @@ private:
     // ---- Tokens from states that are there, and drafts
 
     std::vector<u64> choose(Words &from) {
-        const u32 count = from.count(7);
+        const u32 count = from.count(5);
         need(count > 0, "nothing to choose");
         u64 seen = 0;
         std::vector<u64> shares;
-        bad_rows_.clear();
-        asked_.clear();
-        asked_at_.clear();
-        drafted_.clear();
-        beside_.clear();
+        ask_nobody();
         for (u32 at = 0; at < count; ++at) {
             const u32 number = from.one(), position = from.one();
             const Sample sample = from.sample();
@@ -1376,11 +1444,7 @@ private:
             PLAY_NEED(one.whole && one.now.ends && position + 1 == one.length,
                 "slot %u has %u tokens, and no state after token %u", number, one.length, position);
             shares.push_back(share_of(rank_, one.now.last, position, sample));
-            bad_rows_.push_back(one.now.bad);
-            asked_.push_back(sample[0]);
-            asked_at_.push_back(position + 1);
-            drafted_.push_back(kAbsent);
-            beside_.push_back(kSlots);
+            ask(sample[0], position + 1, kAbsent, kSlots, one.now.bad);
         }
         return shares;
     }
@@ -1396,7 +1460,7 @@ private:
     enum { kNewDraft, kSecond, kFollowed } purpose_ = kNewDraft;
 
     std::vector<u64> draft(Words &from) {
-        const u32 rounds = from.one(), count = from.count(9);
+        const u32 rounds = from.one(), count = from.count(7);
         PLAY_NEED(1 <= rounds && rounds < kUnsure && 0 < count && count <= kSlots, "%u drafts for %u slots", rounds,
             count);
         all_heard();

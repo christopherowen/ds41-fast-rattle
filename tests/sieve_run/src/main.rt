@@ -1,0 +1,99 @@
+//! Chooses tokens as a request's filter says, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. A number of eight bytes is two words, the lower one
+//! first. One that may be missing has a word before it, 0 or 1. There are two questions:
+//! - 0, and the bits of a temperature, `top_p`, `top_k` and `min_p`. The answer is the temperature that the request draws
+//!   with, whether it has a filter, and then `top_p`, `top_k` and `min_p` of that, or zeros.
+//! - 1, `top_p`, the token that the row gives without a filter, if it may come, and what the mover says: whether the row is
+//!   faulty, the sum, what is ahead of that token, and the best one with what is ahead of it and of the next. The answer is
+//!   the row's token.
+
+#![targets("x86_64-linux")]
+
+use sieve::{pick, take, Best, Filter, Weighed};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        if next(&input, &mut at) == 0 {
+            let heat = next(&input, &mut at);
+            let (top_p, top_k, min_p) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
+            let (heat, filter) = take(heat, Filter { top_p, top_k, min_p });
+            put(&mut output, heat);
+            put(&mut output, if let Some(_) = filter { 1 } else { 0 });
+            let Filter { top_p, top_k, min_p } = filter.unwrap_or(Filter { top_p: 0, top_k: 0, min_p: 0 });
+            put(&mut output, top_p);
+            put(&mut output, top_k);
+            put(&mut output, min_p);
+        } else {
+            let top_p = next(&input, &mut at);
+            let own = if next(&input, &mut at) == 1 { Some(next(&input, &mut at)) } else { None };
+            let faulty = next(&input, &mut at) == 1;
+            let total = wide(&input, &mut at);
+            let ahead = if next(&input, &mut at) == 1 { Some(wide(&input, &mut at)) } else { None };
+            let best = if next(&input, &mut at) == 1 {
+                let token = next(&input, &mut at);
+                let ahead = wide(&input, &mut at);
+                Some(Best { token, ahead, next: wide(&input, &mut at) })
+            } else {
+                None
+            };
+            let token = pick(top_p, own, Weighed { faulty, total, own: ahead, best });
+            put(&mut output, if let Some(_) = token { 1 } else { 0 });
+            put(&mut output, token.unwrap_or(0));
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn wide(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + 4_294_967_296 * next(input, at) as u64
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

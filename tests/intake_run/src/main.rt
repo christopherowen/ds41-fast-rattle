@@ -65,7 +65,7 @@ fn one(vocabulary: &Vocabulary, input: &[u8], at: &mut usize, output: &mut Vec<u
 fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     let Asking { prompt, starts, most, params, options, wish, form, until } = asking;
     let Params { seed, temperature, top_p, top_k, effort, .. } = params;
-    let Options { salt, ignore_eos } = options;
+    let Options { salt, ignore_eos, min_p } = options;
     let Wanted::Answer(Wish { kind, streams, tools, stops, .. }) = wish else {
         put(8, output);
         return;
@@ -83,6 +83,7 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     put(temperature, output);
     put(top_p, output);
     put(top_k, output);
+    put(min_p, output);
     put(effort, output);
     put(ignore_eos as u32, output);
     put_text(salt.unwrap_or(Vec::new()).as_slice(), output);

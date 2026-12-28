@@ -1,10 +1,10 @@
 // Says what the toy model gives to a prompt, for tests that are no C++.
 //
 //     g++ -std=c++17 -O2 tests/play/alone.cpp -o alone
-//     echo WORDS MOST STOP LOW HIGH TEMPERATURE TOP_P TOP_K TOKEN... | ./alone
+//     echo WORDS MOST STOP LOW HIGH TEMPERATURE TOP_P TOP_K MIN_P TOKEN... | ./alone
 //
-// A line has how many tokens the model has, how many a request may get, the token that ends a text, the five words of
-// its sample as in the pipes of `mover/README.md`, and the prompt. The answer is a line with the tokens, with the last
+// A line has how many tokens the model has, how many a request may get, the token that ends a text, the three words of
+// its sample and the three of its filter as in the pipes of `mover/README.md`, and the prompt. The answer is a line with the tokens, with the last
 // one.
 //
 // `@HIGH,WIDE,FILE` in a prompt is a picture of so many patches. The file has the red, green and blue of all its pixels,
@@ -12,7 +12,7 @@
 //
 // If a `:` and more tokens follow, the model is to say these. Then the line has the sum of all ranks before each of
 // them, and the token. A mover whose pack has these numbers says them after this prompt, and after no other.
-#include "model.hpp"
+#include "forms.hpp"
 
 #include <cstring>
 #include <fstream>
@@ -64,6 +64,9 @@ int main() {
         play::Sample sample{};
         from >> words >> most >> stop;
         for (play::u32 &word : sample) from >> word;
+        play::Filter filter{};
+        for (play::u32 &word : filter) from >> word;
+        const bool filters = sample[2] != 0 && filter != play::Filter{0x3f800000, 0, 0};
         play::Alone model;
         std::string word;
         while (from >> word && word != ":") {
@@ -77,6 +80,7 @@ int main() {
         if (words == 0 || model.size() == 0) { std::cerr << "a line without a model or a prompt\n"; return 1; }
         for (token = stop + 1; most > 0 && token != stop; --most) {
             token = model.next(sample, words);
+            if (filters) token = play::weigh(model.sum(sample), token, nullptr, filter, words, 0).token;
             std::cout << token << ' ';
             model.add(token);
         }

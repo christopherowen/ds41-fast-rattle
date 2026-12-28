@@ -207,7 +207,7 @@ private:
         one.used = true;
         const u32 count = rng_.once_in(4) ? rng_.within(2000, 7000) : rng_.scaled(900);
         for (u32 at = 0; at < count; ++at) one.prompt.push_back(rng_.below(rng_.once_in(3) ? 2 : kImage));
-        one.sample = {(u32)rng_(), (u32)rng_(), rng_.below(2) ? as_word(0.5f) : 0, as_word(1), 3};
+        one.sample = {(u32)rng_(), (u32)rng_(), rng_.below(2) ? as_word(0.5f) : 0};
         Alone alone;
         for (u32 token : one.prompt) alone.add(token);
         for (u32 left = rng_.within(2, 60); left > 0; --left) {

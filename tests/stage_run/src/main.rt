@@ -111,7 +111,7 @@ fn give(now: Option<Both>, words: &[u32]) -> (u32, Option<Both>) {
 /// In this order: each slot, with 10 numbers. Then lists: which slabs have memory, the number and the length of each
 /// checkpoint, the chunk that has stopped (slot, first position, rows, layer, kind, prompt), the branches (slot, base,
 /// whether they ran, and the slot, the drafts before it and the length of each). At last for how many rows `Experts`
-/// may ask, and for how many drafts `Follow`.
+/// may ask, for how many drafts `Follow`, and how many rows may draw again.
 fn tell(output: &mut Vec<u32>, stage: &Stage) {
     for known in stage.slots.as_slice() {
         tell_slot(output, known);
@@ -147,6 +147,7 @@ fn tell(output: &mut Vec<u32>, stage: &Stage) {
     put_list(output, list.as_slice());
     output.push(stage.routed);
     output.push(stage.drafted);
+    output.push(stage.again);
 }
 
 /// Two lists: the number and the rows of each picture, and the slot, the first position, the end and the number of each

@@ -10,6 +10,7 @@
 #![targets("x86_64-linux")]
 
 use orders::{message, order_of, suits, take, Answer, Likely, Order, Taken};
+use sieve::Weighed;
 use std::io;
 use std::vec::Vec;
 use wire::words::{from_bytes, word};
@@ -90,6 +91,14 @@ fn answer(output: &mut Vec<u8>, question: &[u8]) {
                     put(output, 32);
                     put_tokens(output, experts.as_slice());
                 }
+                // Here a word says of each of the two whether it is there.
+                Answer::Weighed { rows } => {
+                    put(output, 51);
+                    put_size(output, rows.len());
+                    for row in rows.as_slice() {
+                        put_weighed(output, row);
+                    }
+                }
             }
         }
     }
@@ -107,6 +116,31 @@ fn put(output: &mut Vec<u8>, value: u32) {
 
 fn put_size(output: &mut Vec<u8>, size: usize) {
     put(output, (size % 4294967296) as u32);
+}
+
+fn put_wide(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+fn put_weighed(output: &mut Vec<u8>, row: &Weighed) {
+    put(output, if row.faulty { 1 } else { 0 });
+    put_wide(output, row.total);
+    match row.own {
+        Some(own) => {
+            put(output, 1);
+            put_wide(output, own);
+        }
+        None => put(output, 0),
+    }
+    match row.best {
+        Some(best) => {
+            put(output, 1);
+            put(output, best.token);
+            put_wide(output, best.ahead);
+            put_wide(output, best.next);
+        }
+        None => put(output, 0),
+    }
 }
 
 fn put_list(output: &mut Vec<u8>, list: &[u32]) {

@@ -1,6 +1,6 @@
 //! Compares what requests ask for with the original's reading: PROGRAM SEED COUNT.
 //!
-//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn parse_submit_opts, fn reject_unsupported_anthropic_submit_opts, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
+//! original main.rs: enum JsonVal, enum NumText, impl NumText, impl std::ops::Deref for NumText, impl std::fmt::Display for NumText, impl std::fmt::Debug for NumText, impl JsonVal, struct JsonParser, impl<'a> JsonParser<'a>, fn parse_json, fn last_values, fn python_number, fn json_escape, fn push_json_escaped, fn json_bool_or, fn thinking_allowed, fn parse_seed, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn parse_chat_req_params, fn top_p_f32, fn parse_min_p, fn parse_submit_opts, fn parse_anthropic_submit_opts, fn parse_completion_req_params, fn parse_openai_stop_sequences, fn parse_anthropic_stop_sequences, fn parse_anthropic_req_params, fn anthropic_thinking_config, const VOCAB_SIZE, const DEFAULT_MAX_TOKENS, const MAX_TOKENS_CAP, const MAX_CACHE_SALT_BYTES, fn parse_image_block_to_prepared, fn strip_claude_billing_header
 //! original vision.rs: const MAX_BASE64_BYTES, const MAX_RAW_IMAGE_BYTES, fn decode_base64, fn is_supported_media_type, fn parse_data_image_url
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -18,11 +18,13 @@ mod ffi {
         pub reasoning_effort: i32,
         pub thinking_mode: u8,
     }
+    #[derive(Default)]
     pub struct Ds41SubmitOpts {
         pub cache_salt_hash: u64,
         pub ignore_eos: u8,
         pub flags: u8,
-        pub reserved: [u8; 6],
+        pub reserved: [u8; 2],
+        pub min_p: f32,
     }
 }
 
@@ -54,15 +56,16 @@ fn cache_salt_id(salt: &str) -> Option<u64> {
     Some(1)
 }
 
-const NUMBERS: [&str; 60] = [
+const NUMBERS: [&str; 70] = [
     "0", "1", "2", "-1", "-0", "-2", "1.0", "0.0", "-0.0", "0.5", "0.7", "0.95", "1e0", "1E-3", "1e400", "-1e400", "1e-400", "-1e-400", "1e-50", "-1e-50", "3.5e38",
     "3.4028235e38", "3.4028236e38", "1.0000000000000000000001", "1.0000000001", "0.99999999999999999999", "0.9999999999", "16", "50", "99", "100", "101", "8192", "131071", "131072", "131073",
     "2147483647", "2147483648", "-2147483648", "-2147483649", "4294967296", "9223372036854775807", "9223372036854775808", "-9223372036854775808",
     "-9223372036854775809", "18446744073709551615", "18446744073709551616", "18446744073709551626", "99999999999999999999999999", "2048", "2048.9", "2049", "8192.5", "8193", "24576", "24576.99", "24577", "0.9", "-5.5", "7e-46",
+    "129279", "129280", "129281", "7.1e-46", "1.4e-45", "-7e-46", "0.99999997", "0.99999999", "0.9999999999999999", "1.00000001",
 ];
 const WORDS: [&str; 14] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "", "Low", "enabled", "adaptive", "disabled", "é\u{1F600}", "a\\n\\\"b"];
-const NAMES: [&str; 17] = [
-    "temperature", "top_p", "top_k", "seed", "max_tokens", "max_completion_tokens", "reasoning_effort", "enable_thinking", "thinking", "chat_template_kwargs",
+const NAMES: [&str; 18] = [
+    "temperature", "top_p", "top_k", "min_p", "seed", "max_tokens", "max_completion_tokens", "reasoning_effort", "enable_thinking", "thinking", "chat_template_kwargs",
     "output_config", "ignore_eos", "cache_salt", "stop", "stop_sequences", "stream", "effort",
 ];
 
@@ -103,8 +106,10 @@ fn value(r: &mut Random, name: &str) -> String {
         return anything(r, 0);
     }
     match name {
-        "temperature" | "top_p" => r.pick(&["1", "1.0", "1", "0", "0.0", "0", "0.7", "null", "0.95", "1e-50", "2"]).to_string(),
-        "top_k" => r.pick(&["0", "-1", "0", "1", "50", "null", "2147483647", "2147483648"]).to_string(),
+        "temperature" | "top_p" | "min_p" => {
+            r.pick(&["1", "1.0", "1", "0", "0.0", "0", "0.7", "null", "0.95", "1e-50", "2", "0.05", "0.99999999", "-0.0"]).to_string()
+        }
+        "top_k" => r.pick(&["0", "-1", "0", "1", "50", "null", "2147483647", "2147483648", "129279", "129280"]).to_string(),
         "seed" | "max_tokens" | "max_completion_tokens" => match r.below(4) {
             0 => r.pick(&NUMBERS).to_string(),
             1 => r.next().to_string(),
@@ -173,6 +178,13 @@ fn params(answers: &mut Answers, counts: &mut Counts, wanted: Result<ffi::Ds41Re
     answers.want_number(it.max_tokens as usize, &of);
     answers.want_number(it.reasoning_effort as usize, &of);
     assert_eq!(it.thinking_mode, u8::from(it.reasoning_effort > 0), "{of}");
+}
+
+// The original rounds twice here too.
+fn min_p(answers: &mut Answers, counts: &mut Counts, wanted: f32, of: &str) {
+    let (found, wanted) = (answers.number(), wanted.to_bits() as usize);
+    assert!(found.abs_diff(wanted) <= 1, "{found:x} and not {wanted:x} for {of}");
+    counts.rounded += usize::from(found != wanted);
 }
 
 fn stops(answers: &mut Answers, counts: &mut Counts, wanted: Result<Vec<String>, String>, of: &str) {
@@ -304,11 +316,15 @@ fn main() {
                 let salt = SALT.with(|it| it.borrow().clone());
                 assert_eq!(it.cache_salt_hash, u64::from(!salt.is_empty()));
                 answers.want(salt.as_bytes(), of);
+                min_p(&mut answers, &mut counts, it.min_p, of);
             }
             Err(said) => refusal(&mut answers, &mut counts, &said, of),
         }
-        match reject_unsupported_anthropic_submit_opts(&root) {
-            Ok(()) => answers.want_number(0, of),
+        match parse_anthropic_submit_opts(&root) {
+            Ok(it) => {
+                answers.want_number(0, of);
+                min_p(&mut answers, &mut counts, it.min_p, of);
+            }
             Err(said) => refusal(&mut answers, &mut counts, &said, of),
         }
         stops(&mut answers, &mut counts, parse_openai_stop_sequences(&root), of);

@@ -271,11 +271,11 @@ class Model:
         self.process.stdout.close()
         self.process.wait()
 
-    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, stop=END, told=None):
+    def says(self, prompt, most, seed=0, temperature=0.0, top_p=1.0, top_k=0, min_p=0.0, stop=END, told=None):
         """The tokens that a request gets, with the one that ends them. If the toy is `told` what to say, then the
         numbers that make it do so."""
-        bits = [struct.unpack('<I', struct.pack('<f', one))[0] for one in (temperature, top_p)]
-        line = [self.words, most, stop, seed & 0xffffffff, seed >> 32, *bits, top_k, *prompt]
+        heat, top_p, min_p = [struct.unpack('<I', struct.pack('<f', one))[0] for one in (temperature, top_p, min_p)]
+        line = [self.words, most, stop, seed & 0xffffffff, seed >> 32, heat, top_p, top_k, min_p, *prompt]
         if told: line += [':', *told]
         with self.lock:
             print(*line, file=self.process.stdin, flush=True)
@@ -661,8 +661,10 @@ class Whole(unittest.TestCase):
         most = most or dice.choice([1, 2, 7, 40, 120, 300])
         sampled = dice.random() < 0.5 if sampled is None else sampled
         sample = {'seed': dice.randrange(1 << 53), 'temperature': 0.0}
-        # Four machines sample without `top_p` and `top_k`.
-        if sampled: sample['temperature'] = dice.choice([0.25, 0.5, 1.0])
+        if sampled:
+            sample['temperature'] = dice.choice([0.25, 0.5, 1.0])
+            for name, some in ('top_p', [0.1, 0.9, 1]), ('top_k', [0, 1, 40, -1]), ('min_p', [0, 0.05, 1]):
+                if dice.random() < 0.3: sample[name] = dice.choice(some)
         prompt = prompt if prompt is not None else words(dice, dice.choice([1, 5, 40, 200, 1500, 6000]))
         body = {'model': 'toy', 'max_tokens': most, 'stream': streams, **sample}
         if kind == 'text':
@@ -686,7 +688,10 @@ class Whole(unittest.TestCase):
                 if system: body['system'] = system[0]
                 if thinks: body['thinking'] = {'type': 'enabled', 'budget_tokens': 9000}
                 if stops: body['stop_sequences'] = list(stops)
-        want = Wanted(self.model.says(tokens, most, sample['seed'], sample['temperature']), most, stops)
+        # Without noise there is nothing to choose among, and the likeliest token alone is what comes then.
+        heat = 0.0 if sample.get('top_k') == 1 else sample['temperature']
+        filters = {'top_p': sample.get('top_p', 1), 'top_k': max(0, sample.get('top_k', 0)), 'min_p': sample.get('min_p', 0)}
+        want = Wanted(self.model.says(tokens, most, sample['seed'], heat, **filters), most, stops)
         return path, body, tokens, want
 
     def ask(self, dice, kind, streams, cached=None, **how):
@@ -1564,7 +1569,7 @@ class Whole(unittest.TestCase):
         self.start()
         for path, body, status in (
             ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': -1}, 400),
-            ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': 1, 'top_p': 0.5}, 400),
+            ('/v1/completions', {'prompt': 'a', 'max_tokens': 5, 'temperature': 1, 'top_p': 1.5}, 400),
             ('/v1/completions', {'max_tokens': 5}, 400),
             ('/v1/chat/completions', {'messages': 'none'}, 400),
             ('/v1/messages', {'messages': [], 'max_tokens': 5}, 400),

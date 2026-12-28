@@ -134,8 +134,10 @@ fn writers<'a>(input: &Vec<u8>, at: &mut usize, texts: &'a Vec<Vec<u32>>) -> Vec
     let (mut all, mut left) = (Vec::new(), next(input, at));
     while 0 < left && *at < input.len() / 4 {
         let (slot, id) = (next(input, at), next(input, at) as u64);
-        let sample = Sample { seed: 1, temperature: next(input, at), top_p: next(input, at), top_k: next(input, at) };
-        let (may, can) = (next(input, at), next(input, at) == 1);
+        let sample = Sample { seed: 1, temperature: next(input, at) };
+        // A request with a filter has no branches.
+        let is_free = next(input, at) >= 1_065_353_216 && next(input, at) == 0;
+        let (may, can) = (next(input, at), next(input, at) == 1 && is_free);
         all.push(Writer { slot, id, sample, left: may, can, text: known(texts[slot as usize % 64].as_slice()).unwrap() });
         left -= 1;
     }

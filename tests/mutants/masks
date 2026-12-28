@@ -242,26 +242,6 @@ one[i] <= other[i]
 =>
 
 ----
-                None => words.extend_from_copies(zeros(self.width).as_slice()),
-=>
-                None => {}
-----
-        0 < count && count <= MOST_ROWS &&
-=>
-        count <= MOST_ROWS &&
-----
-        Some(rows + 4 * (known * width))
-=>
-        Some(rows + 4 * (rows * width))
-----
-        if flag > 1 || (flag == 1 && rest.len() < width) {
-=>
-        if flag == 1 && rest.len() < width {
-----
-    if staged.known() == sent.head.known as usize { Some(staged) } else { None }
-=>
-    if staged.known() == sent.head.known as usize { None } else { Some(staged) }
-----
             if self.rows[i].state.is_same(state) {
 =>
             if state.is_wide() {

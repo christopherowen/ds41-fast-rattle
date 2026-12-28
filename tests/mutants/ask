@@ -22,9 +22,9 @@ tokens_of(limit, given(root, b"max_tokens"))
 =>
 tokens_of(USUAL_TOKENS, given(root, b"max_tokens"))
 ----
-if p.negative || p.double < ONE || k > 0 {
+    if whole.size < VOCABULARY { Some(whole.size as u32) } else { Some(0) }
 =>
-if p.negative || p.double < ONE {
+    Some(whole.size as u32)
 ----
     if both.double < 4_656_724_213_724_348_416 {
 =>
@@ -346,3 +346,19 @@ if self.order.len() > MOST_SALTS {
         if self.leaves_none() {
             return Ok((Vec::new(), false));
         }
+----
+    if p.double < ONE && p.single >= SINGLE_ONE { Some(SINGLE_ONE - 1) } else { Some(p.single) }
+=>
+    Some(p.single)
+----
+    if p.negative || p.single == 0 || p.double > ONE {
+=>
+    if p.negative || p.double > ONE {
+----
+    if t.negative && above || t.single >= NOT_FINITE {
+=>
+    if t.negative || t.single >= NOT_FINITE {
+----
+    if t.single == 0 && above { Some(1) } else { Some(bits_of(t)) }
+=>
+    Some(bits_of(t))

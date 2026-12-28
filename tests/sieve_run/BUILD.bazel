@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Chooses tokens for tests/sieve_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "sieve_run",
+    deps = [
+        "//sieve",
+        "@rattle//library/std",
+    ],
+)

@@ -11,6 +11,7 @@ rattle_binary(
         "//orders",
         "//pace",
         "//replies",
+        "//sieve",
         "//talks",
         "//tests/spelled",
         "//tokens",

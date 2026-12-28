@@ -12,6 +12,7 @@ use drive::request::{End, News, Request};
 use errands::{does, Errand, Rules, What};
 use pace::rule::Rule;
 use replies::Limits;
+use sieve::Filter;
 use spelled::words;
 use std::io;
 use std::sync::Arc;
@@ -397,7 +398,7 @@ fn client(game: &mut Game, key: u64) -> Option<&mut Client> {
 }
 
 fn put_request(request: Request, output: &mut Vec<u8>) {
-    let Request { prompt, most, stop, sample, held, .. } = request;
+    let Request { prompt, most, stop, sample, filter, held, .. } = request;
     put(1, output);
     put(small(prompt.len()), output);
     for &token in &prompt {
@@ -407,8 +408,10 @@ fn put_request(request: Request, output: &mut Vec<u8>) {
     put(stop.is_some() as u32, output);
     put((sample.seed % 4294967296) as u32, output);
     put(sample.temperature, output);
-    put(sample.top_p, output);
-    put(sample.top_k, output);
+    let Filter { top_p, top_k, min_p } = filter.unwrap_or(Filter { top_p: 1_065_353_216, top_k: 0, min_p: 0 });
+    put(top_p, output);
+    put(top_k, output);
+    put(min_p, output);
     let until = match held {
         None => {
             put(0, output);

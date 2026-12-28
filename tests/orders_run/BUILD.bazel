@@ -5,6 +5,7 @@ rattle_binary(
     name = "orders_run",
     deps = [
         "//orders",
+        "//sieve",
         "//wire",
         "@rattle//library/std",
     ],

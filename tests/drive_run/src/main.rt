@@ -19,7 +19,7 @@
 //! The answer to it is empty. Later messages begin with their kind. An order is its message, as the mover gets it.
 //!
 //! - 0, a new request: the most tokens to make, 1 and the token that ends the text or 0 and 0, the seed (64 bits), the
-//!   temperature, `top_p`, `top_k`, the salt (64 bits), and the prompt. Then its pictures: a count, and for each its
+//!   temperature, 1 and `top_p`, `top_k` and `min_p` or four zeros, the salt (64 bits), and the prompt. Then its pictures: a count, and for each its
 //!   first row, how many rows it has, its two sides in patches, a number that stands for its file, and a list with the
 //!   patches. Then 0, or 1 if its answer has to follow a schema: after that 1 and the token after which it begins, or 0
 //!   and 0, and a list with the bytes of the schema. The answer is 1 and its number (64 bits), 0 if it could never run,
@@ -55,6 +55,7 @@ use order::{Order as Rule, Shape};
 use orders::{message, take, Sample, Taken, MASK};
 use resume::Engine as Rules;
 use schema::compile::compile;
+use sieve::Filter;
 use slabs::usual;
 use std::io;
 use std::vec::Vec;
@@ -237,7 +238,10 @@ fn read_request(text: &Vec<u32>, at: &mut usize) -> Option<Request> {
     let most = next(text, at);
     let (has_stop, stop) = (next(text, at), next(text, at));
     let seed = next_wide(text, at);
-    let sample = Sample { seed, temperature: next(text, at), top_p: next(text, at), top_k: next(text, at) };
+    let sample = Sample { seed, temperature: next(text, at) };
+    let has_filter = next(text, at) != 0;
+    let filter = Filter { top_p: next(text, at), top_k: next(text, at), min_p: next(text, at) };
+    let filter = if has_filter { Some(filter) } else { None };
     let salt = next_wide(text, at);
     let stop = if has_stop == 0 { None } else { Some(stop) };
     let prompt = read_list(text, at);
@@ -250,7 +254,7 @@ fn read_request(text: &Vec<u32>, at: &mut usize) -> Option<Request> {
         left -= 1;
     }
     let held = read_held(text, at)?;
-    Some(Request { prompt, most, stop, sample, salt, pictures, held })
+    Some(Request { prompt, most, stop, sample, filter, salt, pictures, held })
 }
 
 fn write_news(answer: &mut Vec<u32>, drive: &mut Drive) {

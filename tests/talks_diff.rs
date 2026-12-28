@@ -516,7 +516,7 @@ mod compares {
         closed: u32,
         cancelled: u32,
         text: Vec<u8>,
-        asked: Option<(Vec<i32>, [u32; 8])>,
+        asked: Option<(Vec<i32>, [u32; 9])>,
     }
 
     fn got(rest: &mut &[u8]) -> Got {
@@ -527,7 +527,7 @@ mod compares {
         let asked = (next(rest) == 1).then(|| {
             let count = next(rest);
             let prompt: Vec<i32> = (0..count).map(|_| next(rest) as i32).collect();
-            (prompt, [(); 8].map(|_| next(rest)))
+            (prompt, [(); 9].map(|_| next(rest)))
         });
         Got { closed, cancelled, text: text.to_vec(), asked }
     }
@@ -567,13 +567,15 @@ mod compares {
         let Some((params, prompt, opts)) = &client.asked else {
             return got.asked.as_ref().map(|asked| format!("asked for {asked:?}"));
         };
+        let [temperature, top_p, top_k, min_p] = crate::requests::taken(params, opts);
         let expected = [
             params.max_tokens as u32,
             (opts.ignore_eos == 0) as u32,
             if client.has_seed { params.seed as u32 } else { 5 },
-            params.temperature.to_bits(),
-            params.top_p.to_bits(),
-            params.top_k as u32,
+            temperature,
+            top_p,
+            top_k,
+            min_p,
             client.held[0],
             client.held[1],
         ];
