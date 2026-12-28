@@ -1723,7 +1723,7 @@ class Whole(unittest.TestCase):
         first = ['Look at these', *all_of[:60]]
         _, _, _, want = self.request(dice, 'chat', False, prompt=[('user', first)], most=30, sampled=False)
         self.shows(dice, 'chat', False, *first, most=30, sampled=False)
-        turns = [('user', first), ('assistant', want.text.strip(BLANKS))]
+        turns = [('user', first), ('assistant', want.text)]
         usage = self.shows(dice, 'chat', True, *all_of[60:], 'And these?', turns=turns, most=30, sampled=False)
         self.assertGreater(usage['cached'], 11000)
         # Nobody reads a file now, and those that the ranks have need nobody.
