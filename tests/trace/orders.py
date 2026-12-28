@@ -52,7 +52,7 @@ def run_12(page, *copies, slot=0, start=0):
     pages that are copied before it."""
     work = [1, 0, 40, len(copies), 1, *(page for pair in copies for page in pair), slot, start, 12, *range(12), 0]
     for each in (page, 1, 2, 3): work += [0, start // 64 + 1, *[each] * (start // 64 + 1)]
-    return message(RUN, 0, 1, 12, 42, 0, 0, 0, 0, len(work), *work)
+    return message(RUN, 0, 1, 12, 42, 0, 0, len(work), *work)
 NONE = 0xffffffff
 def branch(slot, base, *branches):
     return message(BRANCH, slot, base, len(branches), *(word for one in branches for word in one))

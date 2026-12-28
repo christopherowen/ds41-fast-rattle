@@ -240,7 +240,7 @@ class Switch(whole.Whole):
             if name in ('Run', 'Draft'): self.assertEqual(waits, set(), 'the drafter never got the last rows of these slots')
             if name != 'Run': continue
             # What each part wants, the kind of the pass, its layers, the copies and the parts.
-            at = 3 + 6 * rest[1]
+            at = 3 + 4 * rest[1]
             if rest[at] != 2: continue
             copies, parts = rest[at + 3], rest[at + 4]
             at += 5 + 2 * copies

@@ -290,7 +290,7 @@ class Slots:
                 pages, first = -(-(end if table == 3 else end // 2) // 64), 2048 * slot + 512 * table
                 work += [had[table], pages - had[table], *range(first + had[table], first + pages)]
                 had[table] = pages
-        return message(RUN, 0, len(parts), *[prompt, 42, 0, 0, 0, 0] * len(parts), len(work), *work)
+        return message(RUN, 0, len(parts), *[prompt, 42, 0, 0] * len(parts), len(work), *work)
 
 LAYERS = 1, 14
 def looked_up(start, rows):
