@@ -341,9 +341,9 @@ Plan::Look(draft) => if !draft.shown.is_empty() {
 =>
         Some(form) => Some(Held { grammar: form.grammar, until: None }),
 ----
-pictures: Vec::new(), held: held_for(form, until) })
+    let held = held_for(form, until);
 =>
-pictures: Vec::new(), held: held_for(None, until) })
+    let held = held_for(None, until);
 ----
                     End::Stuck => Done::Fails(Fault::Form),
 =>
@@ -386,3 +386,7 @@ if seat.is_open() {
         if is_due(self.places.as_slice(), 0) {
             self.ticks(now);
         }
+----
+Filter { top_p: params.top_p, top_k: params.top_k, min_p: options.min_p }
+=>
+Filter { top_p: params.top_p, top_k: params.top_k, min_p: 0 }

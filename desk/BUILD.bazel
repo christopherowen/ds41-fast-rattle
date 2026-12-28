@@ -19,6 +19,7 @@ rattle_library(
         "//respond",
         "//schema",
         "//seat",
+        "//sieve",
         "//tokens",
         "@rattle//library/std",
     ],

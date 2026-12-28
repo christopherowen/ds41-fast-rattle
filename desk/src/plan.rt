@@ -22,6 +22,7 @@ use respond::Run;
 use schema::format::Form;
 use seat::said::{unwell, well};
 use seat::Work;
+use sieve::{take, Filter};
 use std::vec::Vec;
 use tokens::prompt::END_ID;
 
@@ -105,9 +106,8 @@ fn probe() -> Request
     let mut prompt = Vec::new();
     prompt.push(0);
     prompt.push(42);
-    // The bits of an `f32` that is 1.
-    let sample = Sample { seed: 1, temperature: 0, top_p: 1_065_353_216, top_k: 0 };
-    Request { prompt, most: 1, stop: Some(END_ID), sample, salt: 0, pictures: Vec::new(), held: None }
+    let sample = Sample { seed: 1, temperature: 0 };
+    Request { prompt, most: 1, stop: Some(END_ID), sample, filter: None, salt: 0, pictures: Vec::new(), held: None }
 }
 
 /// The number that keeps the prompts of requests with another salt apart. Without a salt it is 0.
@@ -158,10 +158,13 @@ fn ask_for(asking: Asking, salt: u64, facts: &Facts) -> Plan
         Some(seed) => seed,
         None => facts.seed,
     };
-    let sample = Sample { seed, temperature: params.temperature, top_p: params.top_p, top_k: params.top_k };
+    let (temperature, filter) =
+        take(params.temperature, Filter { top_p: params.top_p, top_k: params.top_k, min_p: options.min_p });
+    let sample = Sample { seed, temperature };
     let work = work_for(wish, prompt.len() as u32, facts);
     let stop = if options.ignore_eos { None } else { Some(END_ID) };
-    Plan::Ask(work, Request { prompt, most, stop, sample, salt, pictures: Vec::new(), held: held_for(form, until) })
+    let held = held_for(form, until);
+    Plan::Ask(work, Request { prompt, most, stop, sample, filter, salt, pictures: Vec::new(), held })
 }
 
 /// What is done for a request that wants this.

@@ -17,6 +17,8 @@ from Rattle.respond.specs use run_of, told_fault
 from Rattle.schema.types use format-Form as Form
 from Rattle.seat.specs use unwell, well
 from Rattle.seat.types use Answer, Fresh, Probe, Response, Work
+from Rattle.sieve.specs use filter_of, heat_of
+from Rattle.sieve.types use Filter
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use length
 from std.Bool use Bool, false
@@ -38,13 +40,14 @@ no_room (Fresh job) _ = busy job.kind
 no_room (Answer job) _ = busy job.kind
 no_room (Response _) _ = told_fault Fault.Refused
 
--- The token that ends a text is 1, and the bits of an `f32` that is 1 are 1065353216.
+-- The token that ends a text is 1.
 abbrev pub probe : Request
 probe = record {
   prompt = 0 ∷ 42 ∷ [];
   most = 1;
   stop = Some 1;
-  sample = record { seed = 1; temperature = 0; top_p = 1065353216; top_k = 0; };
+  sample = record { seed = 1; temperature = 0; };
+  filter = None;
   salt = 0;
   pictures = [];
   held = None;
@@ -65,6 +68,9 @@ abbrev pub held_for : Option Form → (until : Option ℕ) → Option Held
 held_for None _ = None
 held_for (Some form) until = Some (record { grammar = form.grammar; until = until; })
 
+abbrev pub asked_filter : Asking → Filter
+asked_filter asking = record { top_p = asking.params.top_p; top_k = asking.params.top_k; min_p = asking.options.min_p; }
+
 abbrev pub request_for : Asking → (salt : ℕ) → Facts → Plan
 request_for asking salt facts = Plan.Ask
   (work_for asking.wish (length asking.prompt) facts)
@@ -74,10 +80,9 @@ request_for asking salt facts = Plan.Ask
     stop = cond asking.options.ignore_eos None (Some 1);
     sample = record {
       seed = elim asking.params.seed [ Some seed ↦ seed | None ↦ facts.seed ];
-      temperature = asking.params.temperature;
-      top_p = asking.params.top_p;
-      top_k = asking.params.top_k;
+      temperature = heat_of asking.params.temperature asking.params.top_k;
     };
+    filter = filter_of asking.params.temperature (asked_filter asking);
     salt = salt;
     pictures = [];
     held = held_for asking.form asking.until;
