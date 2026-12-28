@@ -15,6 +15,7 @@ use mover::device::{Device, Stream};
 use mover::engram::store;
 use mover::error::{During, Error, Result};
 use mover::kernels::Kernels;
+use mover::kinds::LEAST_FREE;
 use mover::memory::{Buffer, Fixed};
 use mover::model::HIDDEN;
 use mover::mover::{Connect, Mover};
@@ -610,7 +611,7 @@ fn serve() -> Result<()> {
             *exam.borrow_mut() = Some(Exam::new(device, kernels, &ring, rank)?);
             Ok((ring as Rc<dyn Ring>, Rc::new(store::Missing) as Rc<dyn store::Store>))
         });
-        Connect { world: RANKS as u8, now }
+        Connect { world: RANKS as u8, keep: Some(LEAST_FREE), now }
     };
     pipe::serve(&mut orders, &mut answers, &mut Examined { mover: Mover::new(None, Ok(connect)), exam })
 }

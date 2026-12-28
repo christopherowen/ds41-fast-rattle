@@ -130,6 +130,7 @@ macro_rules! shared {
 // A crate of kernels that has types of its own for this adds them here.
 shared! {
     cuda_device::atomic::DeviceAtomicU32
+    cuda_device::atomic::DeviceAtomicU64
     SystemAtomicU32
     ds41_ring::state::Control
     ds41_ring::state::State

@@ -3,7 +3,7 @@
 # the container of cuda-oxide and needs no network. The steps, in this order:
 #   std      Rust's library for ARM64, from the sources in the toolchain
 #   build    the mover and its test programs, with the kernels
-#   mover    only the mover, `bells`, `both_ways` and `digests`, which takes two minutes if no kernel has changed
+#   mover    only the mover, `bells`, `both_ways`, `sorted` and `digests`, which takes two minutes if no kernel has changed
 #   library  the stand-ins for CUDA's driver, cuBLASLt and libibverbs, and those in which the ring's kernels really run.
 #            If ORIG is the tree of ds41-fast, also what `four.py engram` needs. If SPARKNET is that of
 #            dgx-spark-networking at v0.8.0, also its library for a ring of cables
@@ -66,7 +66,7 @@ made_by_ptxas() {
   python3 -I "$here/tools/ptxas.py" "${programs[@]}" || { rm -f "${programs[@]}"; return 1; }
 }
 
-mover() { build --bin mover --bin bells --bin both_ways --bin digests; }
+mover() { build --bin mover --bin bells --bin both_ways --bin sorted --bin digests; }
 
 library() {
   # Ubuntu's packages have libstdc++ for ARM64, but its headers only for this computer. They are the same.
@@ -94,6 +94,7 @@ library() {
   cp "$at/live/verbs/libibverbs.so.1" "$at/lib/"
   # For the store of the Engram's rows: another free memory, and a disk that a container has too.
   clang++ $flags -std=c++20 -O2 -shared "$traces/memory.cpp" "$cpp" -o "$at/live/libmemory.so"
+  cp "$at/live/libmemory.so" "$at/lib/"
   clang++ $flags -std=c++20 -O2 -U_FORTIFY_SOURCE -shared "$traces/disk/standin.cpp" "$cpp" -o "$at/live/libdisk.so"
   if [ -n "${SPARKNET:-}" ]; then
     # As in `tests/trace/verbs/sparknet.sh`. Clang also warns of unused functions if they are inline, and gcc doesn't.
@@ -163,7 +164,7 @@ rows() {
 
 check() {
   local each made=$at/target/$host/release
-  for each in "$made"/{mover,traced,bells,both_ways,digests}; do
+  for each in "$made"/{mover,traced,bells,both_ways,sorted,digests}; do
     echo "$each needs $(readelf -d "$each" | grep NEEDED | grep -o '\[.*\]' | tr -d '\n') and" \
       "$(readelf -V "$each" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
     python3 "$here/tests/ptx/same.py" "$KERNELS" "$each"

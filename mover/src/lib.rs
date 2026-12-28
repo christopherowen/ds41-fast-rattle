@@ -19,6 +19,7 @@ pub mod error;
 pub mod experts;
 pub mod faults;
 pub mod kernels;
+pub mod kinds;
 pub mod layers;
 pub mod long;
 pub mod memory;

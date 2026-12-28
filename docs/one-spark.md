@@ -25,7 +25,7 @@ and the processor.
 
 | File | From | Size |
 | :--- | :--- | ---: |
-| `mover`, `bells`, `both_ways` | `tools/mover-arm64.sh`, step `mover`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
+| `mover`, `bells`, `both_ways`, `sorted` | `tools/mover-arm64.sh`, step `mover`, with `CUDA_OXIDE_EMBED=cubin` | 66 MB each |
 | `try_kernels.py`, `try_one.py` | `tests/` | |
 | `fake_pack.py` | `tests/trace/` | |
 | `rows/` | `tools/mover-arm64.sh`, step `rows` | 23 MB |
@@ -354,6 +354,28 @@ many rare exponents, and with the real weights that is so for 15 to 17 matrices 
 It has passed with the real packs of all four ranks, each on a Spark of its own: 204 products both ways, and no byte
 differs. It took 12 seconds. The packed way was quicker for all matrices but one kind, the `w2` of the shared experts with
 a single row, where it took 16.5 us instead of 15.9.
+
+## 8. Are the weights right in sorted memory, and read faster?
+
+This needs the real pack of one rank too, any of them, and nobody else on the GPU or in memory. Before the mover loads the
+weights, it [sorts nearly all free memory](running.md#sorted-memory) by the kind of its pages. `sorted` does only that, and
+then compares every byte on the GPU with the file. The second line does the same with memory as it comes:
+
+```sh
+free -m; ./sorted rank0.ds41; echo "ended with $?"; free -m
+./sorted rank0.ds41 --plain; echo "ended with $?"
+```
+
+- The last line has to be `PASS` both times. With `FAIL` no engine may start with this mover.
+- The first run should say `sorted by the kind of the memory page`. If it says `not sorted by kind`, the reason is beside
+  it. That is no mistake if it says that the kinds could not be shown, but it needs an explanation.
+- `random pages of one part read together at … GB/s` should be 250 or more in the first run, and about 235 in the second one.
+  On a Spark that was started a moment ago the memory can be sorted already, and then both are alike.
+- It says how much memory the tables for single pages take (`about … MiB for … handles`), and how long the sorting took.
+- `free -m` has to show as much afterwards as before.
+
+**No GPU has done this yet.** What has run is [the same with a stand-in](../tests/trace/sorted.py), which has pages of two
+kinds, and lets each kind of call fail.
 
 ## Afterwards
 
