@@ -1,6 +1,6 @@
 //! Answers that can't be finished: `GenerationError`, `write_sse_error` and `write_anthropic_sse_error`.
 
-ghost { from Rattle.job.specs use code_of, fault_body, fault_said, message_of, plain_failure, status_of, text_failure };
+ghost { from Rattle.job.specs use code_of, fault_body, fault_said, message_of, no_room_for, plain_failure, status_of, text_failure };
 ghost { from Rattle.json.types use Str, make };
 
 use crate::shape::Kind;
@@ -120,29 +120,48 @@ fn body_of(kind: Kind, fault: Fault) -> Json
             Fault::Form => open_failure(b"server_error", code, message),
             _ => plain_failure(message),
         },
-        Kind::Message => other_failure(b"api_error", message),
-        Kind::Text => text_failure(code, message),
+        Kind::Message => match fault {
+            Fault::Refused => other_failure(b"overloaded_error", message),
+            Fault::Memory => other_failure(b"overloaded_error", message),
+            _ => other_failure(b"api_error", message),
+        },
+        Kind::Text => match fault {
+            Fault::Refused => plain_failure(message),
+            Fault::Memory => plain_failure(message),
+            _ => text_failure(code, message),
+        },
+    }
+}
+
+/// The status of an answer without room for the request. `/v1/messages` has its own.
+#[total]
+fn no_room_for(kind: Kind) -> Status
+    ensures { result ≡ no_room_for kind }
+{
+    match kind {
+        Kind::Message => Status::Overloaded,
+        _ => Status::Unavailable,
     }
 }
 
 #[total]
-fn status_of(fault: Fault) -> Status
-    ensures { result ≡ status_of fault }
+fn status_of(kind: Kind, fault: Fault) -> Status
+    ensures { result ≡ status_of kind fault }
 {
     match fault {
-        Fault::Refused => Status::Unavailable,
-        Fault::Memory => Status::Unavailable,
+        Fault::Refused => no_room_for(kind),
+        Fault::Memory => no_room_for(kind),
         _ => Status::Internal,
     }
 }
 
-/// Adds what the client is told: the last event of a stream, or an answer with the status 500 or 503.
+/// Adds what the client is told: the last event of a stream, or an answer with the status 500, 503 or 529.
 #[total]
 pub fn push_fault(out: &mut Vec<u8>, kind: Kind, streams: bool, fault: Fault)
     ensures { out.new ≡ out.old ++ fault_said kind streams fault }
 {
     if !streams {
-        push_answer(out, status_of(fault), Body::JsonText, to_json(&body_of(kind, fault), false).as_slice());
+        push_answer(out, status_of(kind, fault), Body::JsonText, to_json(&body_of(kind, fault), false).as_slice());
         return;
     }
     match kind {

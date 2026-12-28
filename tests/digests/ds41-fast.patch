@@ -218,7 +218,7 @@ new file mode 100644
 diff --git a/src/ds41_tp4_runtime.cu b/src/ds41_tp4_runtime.cu
 --- a/src/ds41_tp4_runtime.cu
 +++ b/src/ds41_tp4_runtime.cu
-@@ -26,6 +26,7 @@
+@@ -27,6 +27,7 @@
  #include "ds41_conc_unify.hpp"
  #include "ds41_prefill_cdfp16_gate.hpp"
  #include "ds41_decode_stage_telemetry.hpp"
@@ -229,18 +229,18 @@ diff --git a/src/ds41_tp4_runtime.cu b/src/ds41_tp4_runtime.cu
 diff --git a/src/runtime/24_engram_kv_write.cuh b/src/runtime/24_engram_kv_write.cuh
 --- a/src/runtime/24_engram_kv_write.cuh
 +++ b/src/runtime/24_engram_kv_write.cuh
-@@ -83,6 +83,7 @@ bool Ds41Tp4Runtime::run_engram_layer(
+@@ -83,6 +83,7 @@
              }
              return false;
          }
 +        ds41::digests::with_engram(layer_id);
-         // Pass 6B P1-1: When a >8-row chunk intersects this rank's SP slice in <=8 rows,
+         // P1-1: When a >8-row chunk intersects this rank's SP slice in <=8 rows,
          // project the full `mc` chunk on MMA to preserve exact 0-ULP K32 accumulation order!
          const SpEngramChunkPlan plan = plan_sp_engram_chunk(m0, mc, sp_active, sp_row_off, sp_rows);
 diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.cuh
 --- a/src/runtime/29_decode_forward.cuh
 +++ b/src/runtime/29_decode_forward.cuh
-@@ -87,6 +87,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+@@ -87,6 +87,7 @@
          rt_embed_mhc_init_kernel<<<dim3((kHiddenSize + 255) / 256, M), 256, 0, stream_>>>(
              src.ids, src.data, src.dtype, d_h4_a_, d_pre_mix_a_, M, kHiddenSize, src.rows,
              d_comp_topk_n_, d_cand_count_);
@@ -248,7 +248,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
      }
  
      // Note: At L=0->1 and L=13->14, `is_engram_layer(L + 1)` is true so `next_lw` is ALWAYS
-@@ -140,6 +141,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+@@ -140,6 +141,7 @@
              (void)rejoin_aux_stream("run_decode_graph_segment layer error aux join");
              return false;
          }
@@ -256,7 +256,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
          stamp_decode(p36a::offset(L, p36a::LayerEnd));
          attn_carry = next_carry;
          glp_fused_prev = glp_fused_next;
-@@ -184,6 +186,7 @@ bool Ds41Tp4Runtime::run_decode_graph_segment(
+@@ -184,6 +186,7 @@
                  rt_mhc_pre_mix_rmsnorm_kernel<false><<<M, 256, 0, stream_>>>(
                      d_h4_a_, d_pre_mix_a_, fnw.data, fnw.dtype, d_x_norm_, M, kHiddenSize, kRmsNormEps);
              }
@@ -264,7 +264,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
  
              const int V_local = hw.rows;
              const int vocab_off = weights_->head_vocab_offset();
-@@ -515,6 +518,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -508,6 +511,7 @@
          return false;
      }
      if (!prefill_slice_rows_ok(M, err_out)) return false;
@@ -272,15 +272,15 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
      if (aux_stream_drain_failed_) {
          if (!rejoin_aux_stream_checked(err_out, "forward_tokens entry")) return false;
      }
-@@ -1673,6 +1677,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -1684,6 +1688,7 @@
                  l1_lid,
                  l14_lid);
  
 +            ds41::digests::decodes(M, do_head);
              uint8_t engram_bits = 0u;
+             tp2_pass_open_ = tp2_promo_in_wait_ != 0; // closed behind the last segment, a return before that leaves it open
              if (use_engram_split) {
-                 prestaged_engram_mask_ = 0x80u;
-@@ -1757,6 +1762,9 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -1786,6 +1791,9 @@
              // forward below. No read is open after any other batch.
              if (!finish_tp2_prefill_reads(err_out)) return false;
  
@@ -290,7 +290,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
              dspark_last_batch_m_ = M;
              for (int m = 0; m < M; ++m) {
                  sync_dspark_slot_state(slot_ids[m]);
-@@ -1856,7 +1864,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -1885,7 +1893,7 @@
                      }
                      inflight_win_guard.retire_synced();
                      fwd_dma_guard.armed = false;
@@ -299,7 +299,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
                  }
                  if (weights_->world_size() > 1 && !use_graph_ring_argmax) {
                      const uint32_t seq = comm_seq_++;
-@@ -1882,7 +1890,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -1911,7 +1919,7 @@
                      inflight_win_guard.retire_synced();
                  }
                  fwd_dma_guard.armed = false;
@@ -308,7 +308,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
              }
              if (!sync_forward(true, "sync forward_tokens graph")) {
                  return false;
-@@ -1902,7 +1910,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -1931,7 +1939,7 @@
              }
              inflight_win_guard.retire_synced();
              fwd_dma_guard.armed = false;
@@ -317,7 +317,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
          }
      }
  
-@@ -2450,6 +2458,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -2479,6 +2487,7 @@
                                     d_comp_topk_n_, d_cand_count_, err_out)) {
              return false;
          }
@@ -325,7 +325,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
          if (vis_chunk_active_) {
              const int K_vis = static_cast<int>(vis_plan.chunk_rows.size());
              if (vis_buf_cap_ < M || (pin_vis_plan && (!h_vis_chunk_rows_ || !h_vis_embed_idx_ || !h_vis_row_mask_))) {
-@@ -3775,6 +3784,8 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -3804,6 +3813,8 @@
              (void)rejoin_aux_stream_checked(err_out, "forward_tokens layer error aux join");
              return false;
          }
@@ -334,7 +334,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
          attn_carry = next_carry;
          if (cur_M_q == 0) {
              ced_stopped_early = true;
-@@ -3885,7 +3896,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -3914,7 +3925,7 @@
          if (!validate_vision_rx_completion()) return false;
          fwd_dma_guard.armed = false;
          l20_publish_capture();
@@ -343,7 +343,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
      }
  
      // Optional 4-stream output capture (for single-layer parity tests; copies surviving rows [final_off..M))
-@@ -3946,6 +3957,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -3975,6 +3986,7 @@
                  d_pre_mix_a_ + static_cast<size_t>(m_head_start) * kHcMult,
                  fnw.data, fnw.dtype, d_x_norm_, M_head, kHiddenSize, kRmsNormEps);
          }
@@ -351,7 +351,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
  
          const int V_local = hw.rows;
          const int vocab_off = weights_->head_vocab_offset();
-@@ -4168,7 +4180,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -4169,7 +4181,7 @@
              if (out) out->sampled.clear();
              inflight_win_guard.retire_synced();
              fwd_dma_guard.armed = false;
@@ -360,7 +360,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
          }
          // A terminal prompt needs just one candidate. Use the same
          // rank-ordered byte gather as decode, then reproduce both host
-@@ -4272,7 +4284,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -4272,7 +4284,7 @@
          inflight_win_guard.retire_synced();
          fwd_dma_guard.armed = false;
          l20_publish_capture();
@@ -369,7 +369,7 @@ diff --git a/src/runtime/29_decode_forward.cuh b/src/runtime/29_decode_forward.c
      }
  
      if (!rejoin_aux_stream_checked(err_out, "forward_tokens no-head aux join")) return false;
-@@ -4288,7 +4300,7 @@ bool Ds41Tp4Runtime::forward_tokens(
+@@ -4288,7 +4300,7 @@
      if (!validate_vision_rx_completion()) return false;
      fwd_dma_guard.armed = false;
      l20_publish_capture();

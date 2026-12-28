@@ -162,10 +162,6 @@ if step == 0 { 0 } else if step == 1 { 1 } else { 2 }
 =>
             (partner(me, area), step)
 ----
-    op == 8 && in_phases && cables && both
-=>
-    op == 8 && in_phases && cables
-----
 ((me + 3) % 4, (me + step) % 4)
 =>
 ((me + 3) % 4, (me + 4 - step) % 4)
