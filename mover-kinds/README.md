@@ -32,7 +32,6 @@ There is no `unsafe` here, and no access to the clock or to the GPU: a `Gauge` h
   to be the same, to the last bit.
 - `tests/trace/sorted.py` runs the mover's part with [a stand-in for CUDA](../tests/trace/pages.hpp) that has such memory,
   and lets each kind of call fail. Every byte of the weights is compared in the end.
-
 - `tests/trace/mutants.py mover-kinds OUT` puts the bugs of `tests/mutants/mover-kinds` into this crate, one at a time, and
   the unit tests or one of the two comparisons have to fail.
 
