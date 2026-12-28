@@ -1,0 +1,120 @@
+-- A request's line has what the request asked for. What that means stands in `drive/specs/Asks.antt`.
+
+from RattleGenerated.Prelude use Some, ThisTarget
+mod Asks ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.drive.crate.proofs.Seen use is-first, is-later, none-of, of-both, one-or-later
+from Rattle.drive.specs.Asks use Line_for, Line_was, Same_asks, Same_line, Waited
+from Rattle.drive.specs.Pictured use One_of
+from Rattle.drive.types use
+    books-Books as Books, request-Line as Line, request-Request as Request, request-Waiting as Waiting
+from native.List use drop, get_elem?, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Lists
+
+pub one-dropped : {A : Type 0} {one : A} (count : ℕ) (all : List A) → One_of one (drop count all) → One_of one all
+one-dropped zero _ there = there
+one-dropped (suc _) [] there = there
+one-dropped (suc count) (first ∷ rest) there = is-later first (one-dropped count rest there)
+
+pub one-taken : {A : Type 0} {one : A} (count : ℕ) (all : List A) → One_of one (take count all) → One_of one all
+one-taken zero _ there = absurd (none-of there)
+one-taken (suc _) [] there = there
+one-taken (suc count) (first ∷ rest) there = elim (one-or-later there) [
+  | inl same ↦ subst (λ one. One_of one (first ∷ rest)) (sym same) (is-first first rest)
+  | inr later ↦ is-later first (one-taken count rest later)
+]
+
+-- One of them is gone.
+pub one-without : {A : Type 0} {one : A} (at : ℕ) (all : List A) → One_of one (take at all ++ drop (at + 1) all) → One_of one all
+one-without at all there = elim (of-both (take at all) (drop (at + 1) all) there) [
+  | inl before ↦ one-taken at all before
+  | inr after ↦ one-dropped (at + 1) all after
+]
+
+pub one-set : {A : Type 0} {now one : A} (all : List A) (at : ℕ) → One_of one (set all at now) → (one ≡ now) ⊎ One_of one all
+one-set [] _ there = inr there
+one-set (_ ∷ rest) zero there = elim (one-or-later there) [
+  | inl same ↦ inl same
+  | inr later ↦ inr (is-later _ later)
+]
+one-set (first ∷ rest) (suc at) there = elim (one-or-later there) [
+  | inl same ↦ inr (subst (λ one. One_of one (first ∷ rest)) (sym same) (is-first first rest))
+  | inr later ↦ elim (one-set rest at later) [
+      | inl same ↦ inl same
+      | inr before ↦ inr (is-later first before)
+    ]
+]
+
+-- ## One thing after the other
+
+line-same : {was now : Line} → now ≡ was → Same_line was now
+line-same same = (ap (λ (line : Line). line.id) same, ap (λ (line : Line). line.sample) same,
+  ap (λ (line : Line). line.filter) same, ap (λ (line : Line). line.salt) same)
+
+pub asks-same : (old new : Books) → new.lines ≡ old.lines → new.waiting ≡ old.waiting → Same_asks old new
+asks-same old new lines waiting =
+    ( λ line there. inl (line, subst (One_of line) lines there, (refl, refl, refl, refl))
+    , λ one there. (one, subst (One_of one) waiting there, refl, refl) )
+
+pub asks-then : (a b c : Books) → Same_asks a b → Same_asks b c → Same_asks a c
+asks-then a b c (lines, waiting) (lines', waiting') =
+    ( λ line there. elim (lines' line there) [
+        | inl (was, has, (id, sample, filter, salt)) ↦ elim (lines was has) [
+            | inl (first, had, (id', sample', filter', salt')) ↦
+                inl (first, had, (id ∙ id', sample ∙ sample', filter ∙ filter', salt ∙ salt'))
+            | inr (one, had, (id', sample', filter', salt')) ↦
+                inr (one, had, (id ∙ id', sample ∙ sample', filter ∙ filter', salt ∙ salt'))
+          ]
+        | inr (one, has, (id, sample, filter, salt)) ↦
+            let (was, had, same, asked) = waiting one has in
+            inr (was, had, (id ∙ same, sample ∙ ap (λ (request : Request). request.sample) asked,
+              filter ∙ ap (λ (request : Request). request.filter) asked, salt ∙ ap (λ (request : Request). request.salt) asked))
+      ]
+    , λ one there.
+        let (was, has, same, asked) = waiting' one there in
+        let (first, had, same', asked') = waiting was has in
+        (first, had, same ∙ same', asked ∙ asked') )
+
+-- The lines are those of before, but for how many tokens didn't have to run.
+pub asks-noted : (old new : Books) → ((line : Line) → One_of line new.lines → (was : Line) × One_of was old.lines × Same_line was line)
+    → new.waiting ≡ old.waiting → Same_asks old new
+asks-noted old new lines waiting =
+    (λ line there. inl (lines line there), λ one there. (one, subst (One_of one) waiting there, refl, refl))
+
+-- One that waited is gone.
+pub asks-left : (old new : Books) (at : ℕ) → new.lines ≡ old.lines → new.waiting ≡ take at old.waiting ++ drop (at + 1) old.waiting
+    → Same_asks old new
+asks-left old new at lines waiting =
+    ( λ line there. inl (line, subst (One_of line) lines there, (refl, refl, refl, refl))
+    , λ one there. (one, one-without at old.waiting (subst (One_of one) waiting there), refl, refl) )
+
+-- The first one that waited gets a slot.
+pub asks-got : (old new : Books) (kept : List Line) {line : Line} {one : Waiting} (rest : List Waiting) → old.waiting ≡ one ∷ rest
+    → new.waiting ≡ take 0 old.waiting ++ drop (0 + 1) old.waiting → ((line : Line) → One_of line kept → One_of line old.lines)
+    → new.lines ≡ kept ++ [ line ] → Line_for one line → Same_asks old new
+asks-got old new kept {line} {one} rest waits left were lines own =
+    ( λ other there. elim (of-both kept [ line ] (subst (One_of other) lines there)) [
+        | inl before ↦ inl (other, were other before, (refl, refl, refl, refl))
+        | inr last ↦ elim (one-or-later {rest = []} last) [
+            | inl same ↦
+                let (id, sample, filter, salt) = line-same same in
+                inr (one, subst (One_of one) (sym waits) (is-first one rest),
+                  (id ∙ own.0, sample ∙ own.1, filter ∙ own.2, salt ∙ own.3))
+            | inr never ↦ absurd (none-of never)
+          ]
+      ]
+    , λ other there. (other, one-without 0 old.waiting (subst (One_of other) left there), refl, refl) )
+
+-- The first one that waited gets its first token, and waits on.
+pub asks-told : (old new : Books) (at : ℕ) {was now : Waiting} → new.lines ≡ old.lines → new.waiting ≡ set old.waiting at now
+    → get_elem? old.waiting at ≡ Some was → now.id ≡ was.id → now.request ≡ was.request → Same_asks old new
+asks-told old new at {was} lines waiting found same asked =
+    ( λ line there. inl (line, subst (One_of line) lines there, (refl, refl, refl, refl))
+    , λ one there. elim (one-set old.waiting at (subst (One_of one) waiting there)) [
+        | inl is ↦ (was, (at, found), ap (λ (one : Waiting). one.id) is ∙ same, ap (λ (one : Waiting). one.request) is ∙ asked)
+        | inr before ↦ (one, before, refl, refl)
+      ] )

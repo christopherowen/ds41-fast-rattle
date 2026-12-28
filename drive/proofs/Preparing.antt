@@ -16,6 +16,7 @@ from Rattle.begin.specs.Agrees use Agrees, Same_place
 from Rattle.begin.specs.Lemmas.Told use told-both, told-neutral, told-none
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Told use All_neutral, Told
+from Rattle.drive.crate.proofs.Asks use asks-same, asks-then
 from Rattle.drive.crate.proofs.Between use
     closed-now, empties-all, job-below, lets-all, nothing-counted, nothing-said, tidy-matches
 from Rattle.drive.crate.proofs.Coming use goes-then
@@ -26,6 +27,7 @@ from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.crate.proofs.Lined use lets-no-more, lines-same
 from Rattle.drive.crate.proofs.Slabs use slabs-match
 use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Asks use Same_asks
 from Rattle.drive.specs.Fitting use Empties, Makes_right
 from Rattle.drive.specs.Follows use Follows
 from Rattle.drive.specs use unmaps
@@ -173,25 +175,27 @@ books-impl-Books-prepare-loop-self-init it =
     let old = it.args.self.old in
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl,
-      nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, λ _ right. right)
+      nothing-counted it.args.stage.now old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, λ _ right. right,
+      asks-same old old refl refl)
 
 pub books-impl-Books-prepare-loop-self-preserved : goal.books-impl-Books-prepare-loop-self-preserved-goal
 books-impl-Books-prepare-loop-self-preserved it =
     let whole = it.ranges-returned-self.self-invariant in
-    let (_, _, _, settings, says, slabs, lines, limit, halves, shows) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs, lines, limit, halves, shows, asks) = it.loop-self.invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.end_one.ensures.size, it.end_one.ensures.knows,
       it.end_one.ensures.same ∙ settings,
       counted-then it.args.stage.now it.args.self.old it.loop-self.self it.borrow-end_one.new says it.end_one.ensures.says,
       same-then it.args.self.old it.loop-self.self it.borrow-end_one.new slabs it.end_one.ensures.slabs,
       λ has. it.end_one.ensures.lines (lines has), it.end_one.ensures.paced ∙ limit, leaves-both halves it.end_one.ensures.halves,
-      λ places right. it.end_one.ensures.shows places (shows places right))
+      λ places right. it.end_one.ensures.shows places (shows places right),
+      asks-then it.args.self.old it.loop-self.self it.borrow-end_one.new asks it.end_one.ensures.asks)
 
 pub books-impl-Books-prepare-loop-self-2-init : goal.books-impl-Books-prepare-loop-self-2-init-goal
 books-impl-Books-prepare-loop-self-2-init it =
     let whole = it.ranges-returned-self-3.self-invariant in
     let stage = it.args.stage.now in
     let old = it.args.self.old in
-    let (_, _, _, settings, says, slabs, lines, limit, halves, shows) = it.loop-self.invariant in
+    let (_, _, _, settings, says, slabs, lines, limit, halves, shows, asks) = it.loop-self.invariant in
     let one = agreed-first stage old it.loop-self.self says in
     let two = agreed-then stage old it.loop-self.self it.borrow-tidy.new one
           (tidy-said it.loop-self.self it.borrow-tidy.new it.tidy.ensures.orders it.tidy.ensures.empties
@@ -215,11 +219,16 @@ books-impl-Books-prepare-loop-self-2-init it =
         (λ _ known _. it.tidy.ensures.shows it.args.shown.now.places (shows it.args.shown.now.places known.2))
         (goes-then it.borrow-tidy.new it.borrow-go_on-2.new it.borrow-admit-2.new it.go_on.ensures.says it.go_on.ensures.lines
           it.go_on.ensures.shows (it.admit.ensures.shows it.borrow-go_on.new.inner.engine.memory.count))
-        (it.go_on.ensures.size ∙ sym (it.admit.ensures.size ∙ ap (λ (settings : Settings). settings.slots) it.admit.ensures.same)))
+        (it.go_on.ensures.size ∙ sym (it.admit.ensures.size ∙ ap (λ (settings : Settings). settings.slots) it.admit.ensures.same)),
+      asks-then old it.borrow-go_on-2.new it.borrow-admit-2.new
+        (asks-then old it.borrow-tidy.new it.borrow-go_on-2.new
+          (asks-then old it.loop-self.self it.borrow-tidy.new asks
+            (asks-same it.loop-self.self it.borrow-tidy.new it.tidy.ensures.lines it.tidy.ensures.left.1)) it.go_on.ensures.asks)
+        it.admit.ensures.asks)
 
 pub books-impl-Books-prepare-returns-in-Nothing-clause-says : goal.books-impl-Books-prepare-returns-in-Nothing-clause-says-goal
 books-impl-Books-prepare-returns-in-Nothing-clause-says it =
-    let (_, _, _, _, _, _, says, _, _, _, _, _) = it.loop-self-2.invariant in
+    let (_, _, _, _, _, _, says, _, _, _, _, _, _) = it.loop-self-2.invariant in
     let old = it.args.self.old in
     let same : Says it.loop-self-2.self it.borrow-pictures.new it.loop-self-2.stepper.inner it.loop-self-2.stepper.inner =
       nothing-said it.loop-self-2.self it.borrow-pictures.new
@@ -230,13 +239,30 @@ books-impl-Books-prepare-returns-in-Nothing-clause-says it =
 
 pub books-impl-Books-prepare-returns-in-Nothing-clause-lines : goal.books-impl-Books-prepare-returns-in-Nothing-clause-lines-goal
 books-impl-Books-prepare-returns-in-Nothing-clause-lines it has =
-    let (_, _, _, _, _, _, _, _, lines, _, _, _) = it.loop-self-2.invariant in
+    let (_, _, _, _, _, _, _, _, lines, _, _, _, _) = it.loop-self-2.invariant in
     it.shrink.ensures.lines
       (subst (λ (books : Books). Has_lines books.lines it.loop-self-2.stepper.inner.engine) (sym it.pictures.ensures.same) (lines has))
 
+-- Looking for pictures leaves the requests alone.
+looked-asks : (old before now : Books) → now ≡ record before { album = now.album } → Same_asks old before → Same_asks old now
+looked-asks old before now same asks = asks-then old before now asks
+    (asks-same before now (ap (λ (books : Books). books.lines) same) (ap (λ (books : Books). books.waiting) same))
+
+pub books-impl-Books-prepare-returns-in-Nothing-clause-asks : goal.books-impl-Books-prepare-returns-in-Nothing-clause-asks-goal
+books-impl-Books-prepare-returns-in-Nothing-clause-asks it =
+    let (_, _, _, _, _, _, _, _, _, _, _, _, asks) = it.loop-self-2.invariant in
+    asks-then it.args.self.old it.borrow-pictures.new it.args.self.new
+      (looked-asks it.args.self.old it.loop-self-2.self it.borrow-pictures.new it.pictures.ensures.same asks) it.shrink.ensures.asks
+
+pub books-impl-Books-prepare-returns-in-Order-clause-asks : goal.books-impl-Books-prepare-returns-in-Order-clause-asks-goal
+books-impl-Books-prepare-returns-in-Order-clause-asks it =
+    let (_, _, _, _, _, _, _, _, _, _, _, _, asks) = it.loop-self-2.invariant in
+    subst (Same_asks it.args.self.old) (sym it.end-self)
+      (looked-asks it.args.self.old it.loop-self-2.self it.borrow-pictures.new it.pictures.ensures.same asks)
+
 pub books-impl-Books-prepare-loop-self-2-preserved : goal.books-impl-Books-prepare-loop-self-2-preserved-goal
 books-impl-Books-prepare-loop-self-2-preserved it =
-    let (_, _, _, size, knows, settings, says, slabs, lines, limit, halves, shows) = it.loop-self-2.invariant in
+    let (_, _, _, size, knows, settings, says, slabs, lines, limit, halves, shows, asks) = it.loop-self-2.invariant in
     let looked = it.pictures.ensures.same in
     let none : it.borrow-pictures.new.orders ≡ [] =
       ap (λ (books : Books). books.orders) looked ∙ grind (it.len.ensures.value, it.loop-self-2-test.is) in
@@ -257,6 +283,8 @@ books-impl-Books-prepare-loop-self-2-preserved it =
     let end_half = leaves-both halves (leaves-both (looked-halves before it.borrow-pictures.new {stepper = it.loop-self-2.stepper}
           (ap (λ (books : Books). books.orders) looked) (ap (λ (books : Books). books.pasts) looked)) it.end_in.ensures.halves) in
     let ends = agreed-again stage old it.borrow-pictures.new ended shown none it.end_in.ensures.says in
+    let end_asks : Same_asks old ended = asks-then old it.borrow-pictures.new ended
+          (looked-asks old before it.borrow-pictures.new looked asks) it.end_in.ensures.asks in
     let places = it.args.shown.now.places in
     let end_shows : (world : World) → Known_there old it.args.stepper.old world places → Agrees world stage
           → Shows_right ended it.borrow-end_in-in-Refuse.new places = λ world known agrees.
@@ -284,17 +312,20 @@ books-impl-Books-prepare-loop-self-2-preserved it =
                     then.go_on-then-len-eq0.ensures.shows
                     (then.admit-then-len-eq0.ensures.shows then.borrow-go_on-then-len-eq0.new.inner.engine.memory.count))
                   (then.go_on-then-len-eq0.ensures.size
-                    ∙ sym (then.admit-then-len-eq0.ensures.size ∙ ap (λ (settings : Settings). settings.slots) then.admit-then-len-eq0.ensures.same)) ))
+                    ∙ sym (then.admit-then-len-eq0.ensures.size ∙ ap (λ (settings : Settings). settings.slots) then.admit-then-len-eq0.ensures.same))
+              , asks-then old gone_on admitted (asks-then old ended gone_on end_asks then.go_on-then-len-eq0.ensures.asks)
+                  then.admit-then-len-eq0.ensures.asks ))
       | inr then ↦
           subst (λ books. Now books it.if-len-eq0.stepper) (sym then.self-is)
             (subst (Now ended) (sym then.stepper-is)
               (it.end_in.ensures.size, it.end_in.ensures.knows, kept, ends,
                 (λ mapped none. inl (end_none mapped none)), end_lines, end_limit, end_half,
-                λ world known agrees. (end_shows world known agrees, λ none. absurd (then.if-len-eq0.is (it.len-in-Refuse.ensures.value ∙ ap length none)))))
+                λ world known agrees. (end_shows world known agrees, λ none. absurd (then.if-len-eq0.is (it.len-in-Refuse.ensures.value ∙ ap length none))),
+                end_asks))
     ] in
     let whole = it.ranges-if-len-eq0.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), whole.right, whole.some,
-      now.0, now.1, now.2, now.3, now.4, now.5, now.6, now.7, now.8)
+      now.0, now.1, now.2, now.3, now.4, now.5, now.6, now.7, now.8, now.9)
   where
     old : Books
     old = it.args.self.old
@@ -312,7 +343,7 @@ books-impl-Books-prepare-loop-self-2-preserved it =
         × Keeps_lines old.lines books.lines it.args.stepper.old.inner.engine stepper.inner.engine
         × (stepper.pacer.config ≡ it.args.stepper.old.pacer.config)
         × Leaves_half old.orders books.orders (half_in old.pasts it.args.stepper.old) (half_in books.pasts stepper)
-        × Goes_agreed it.args.stage.now it.args.shown.now.places old books it.args.stepper.old stepper
+        × Goes_agreed it.args.stage.now it.args.shown.now.places old books it.args.stepper.old stepper × Same_asks old books
 
     seen : (world : World) → Known_there old it.args.stepper.old world it.args.shown.now.places → Agrees world stage
         → Shows_right it.borrow-pictures.new it.loop-self-2.stepper it.args.shown.now.places

@@ -13,12 +13,14 @@ from Rattle.begin.specs.Told use Told
 from Rattle.begin.types use Past
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.drive.crate.proofs.Albums use moved-length
+from Rattle.drive.crate.proofs.Asks use asks-same, asks-then
 from Rattle.drive.crate.proofs.Between use nothing-said, part-slot
 from Rattle.drive.crate.proofs.Gets use gets-matches, restarted-free, restarted-others, says-then
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.crate.proofs.Layers use chunk-job
 from Rattle.drive.crate.proofs.Owed use still-there
+from Rattle.drive.specs.Asks use Same_asks
 from Rattle.drive.specs.Halves use Leaves_half, half_in
 from Rattle.drive.specs.Lines use Keeps_lines
 from Rattle.drive.specs.Matches use Matches, Says
@@ -135,7 +137,7 @@ Kept first start books stepper =
       × Keeps_lines first.lines books.lines start.inner.engine stepper.inner.engine
       × (stepper.pacer.config ≡ start.pacer.config)
       × Leaves_half first.orders books.orders (half_in first.pasts start) (half_in books.pasts stepper)
-      × (books.waiting ≡ first.waiting) × (length books.album.owing ≤ length first.album.owing)
+      × (books.waiting ≡ first.waiting) × (length books.album.owing ≤ length first.album.owing) × Same_asks first books
 
 pub books-impl-Books-go_on-loop-slot-init : goal.books-impl-Books-go_on-loop-slot-init-goal
 books-impl-Books-go_on-loop-slot-init it =
@@ -146,7 +148,7 @@ books-impl-Books-go_on-loop-slot-init it =
         ∙ ap (λ (engine : Engine). engine.memory) it.engine.ensures.value) ∙ it.requires.size in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl, count, omega,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, refl, leaves-same refl refl, refl, omega,
-      λ _ _ known. (known.2, λ over. over))
+      λ _ _ known. (known.2, λ over. over), asks-same old old refl refl)
 
 -- This slot doesn't have to begin anew.
 one-over : {stepper : Stepper} {slot next : ℕ} → None_over stepper slot → next ≡ slot + 1
@@ -168,8 +170,8 @@ books-impl-Books-go_on-loop-slot-preserved it =
     let first = it.args.self.old in
     let start = it.args.stepper.old in
     let whole = it.ranges-if-has_waited.self-invariant in
-    let (_, size, knows, settings, count, _, says, slabs, lines, limit, halves, waiting, owing, over) = it.loop-slot.invariant in
-    let (size', knows', settings', says', slabs', lines', limit', halves', waiting', owing') : Kept first start it.if-has_waited.self it.if-has_waited.stepper =
+    let (_, size, knows, settings, count, _, says, slabs, lines, limit, halves, waiting, owing, over, asks) = it.loop-slot.invariant in
+    let (size', knows', settings', says', slabs', lines', limit', halves', waiting', owing', asks') : Kept first start it.if-has_waited.self it.if-has_waited.stepper =
       elim it.if-has_waited.branch [
         | inl way ↦
             subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
@@ -178,10 +180,11 @@ books-impl-Books-go_on-loop-slot-preserved it =
                   says-then first it.loop-slot.self way.borrow-restart-then-has_waited.new says way.restart.ensures.says,
                   same-then first it.loop-slot.self way.borrow-restart-then-has_waited.new slabs way.restart.ensures.slabs,
                   λ has. way.restart.ensures.lines (lines has), way.restart.ensures.paced ∙ limit,
-                  leaves-both halves way.restart.ensures.halves, way.restart.ensures.owes.0 ∙ waiting, omega only (way.restart.ensures.owes.1, owing)))
+                  leaves-both halves way.restart.ensures.halves, way.restart.ensures.owes.0 ∙ waiting, omega only (way.restart.ensures.owes.1, owing),
+                  asks-then first it.loop-slot.self way.borrow-restart-then-has_waited.new asks way.restart.ensures.asks))
         | inr way ↦
             subst (λ books. Kept first start books it.if-has_waited.stepper) (sym way.self-is)
-              (subst (Kept first start it.loop-slot.self) (sym way.stepper-is) (size, knows, settings, says, slabs, lines, limit, halves, waiting, owing))
+              (subst (Kept first start it.loop-slot.self) (sym way.stepper-is) (size, knows, settings, says, slabs, lines, limit, halves, waiting, owing, asks))
       ] in
     let over' : Goes_over first it.if-has_waited.self start it.if-has_waited.stepper 0 it.slot.result =
       λ world places known.
@@ -202,7 +205,7 @@ books-impl-Books-go_on-loop-slot-preserved it =
         ] in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), size', knows', settings',
       count ∙ ap (λ (settings : Settings). settings.slots) (settings ∙ sym settings'),
-      omega only (it.slot.is, it.loop-slot-test.is), says', slabs', lines', limit', halves', waiting', owing', over')
+      omega only (it.slot.is, it.loop-slot-test.is), says', slabs', lines', limit', halves', waiting', owing', over', asks')
 
 pub books-impl-Books-restart-returns-clause-owes : goal.books-impl-Books-restart-returns-clause-owes-goal
 books-impl-Books-restart-returns-clause-owes it =

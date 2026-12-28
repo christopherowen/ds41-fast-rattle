@@ -6,7 +6,8 @@ from Rattle.drive.specs.Few use writing
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, half_in
 from Rattle.drive.specs.Lines use All_run, Has_line, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Pictured use Goes_agreed, Goes_over, One_of, Still_shows
-from Rattle.drive.types use Sent, pictures-Held as Held, pictures-Owing as Owing
+from Rattle.drive.specs.Asks use Same_asks, Same_line
+from Rattle.drive.types use Sent, pictures-Held as Held, pictures-Owing as Owing, request-Line as Line
 from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote
@@ -95,7 +96,8 @@ books-impl-Books-prepare = record {
       × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
         (half_in now.self.old.pasts now.stepper.old)
-      × Still_shows now.args.self.old now.self.old now.args.stepper.old now.stepper.old;
+      × Still_shows now.args.self.old now.self.old now.args.stepper.old now.stepper.old
+      × Same_asks now.args.self.old now.self.old;
   loop-self-measure = λ now. length now.self.unwanted;
   loop-self-2 = λ now.
     Whole now.self.old × Right now.self.old.guesses × (0 < now.self.old.settings.slab) × (now.stepper.old.inner.engine.memory.count ≡ now.self.old.settings.slots)
@@ -107,7 +109,8 @@ books-impl-Books-prepare = record {
       × (now.stepper.old.pacer.config ≡ now.args.stepper.old.pacer.config)
       × Leaves_half now.args.self.old.orders now.self.old.orders (half_in now.args.self.old.pasts now.args.stepper.old)
         (half_in now.self.old.pasts now.stepper.old)
-      × Goes_agreed now.args.stage.now now.args.shown.now.places now.args.self.old now.self.old now.args.stepper.old now.stepper.old;
+      × Goes_agreed now.args.stage.now now.args.shown.now.places now.args.self.old now.self.old now.args.stepper.old now.stepper.old
+      × Same_asks now.args.self.old now.self.old;
   loop-self-2-measure = λ now. length now.self.waiting + length now.self.album.owing;
 }
 
@@ -126,7 +129,8 @@ books-impl-Books-go_on = record {
         (half_in now.self.old.pasts now.stepper.old)
       × (now.self.old.waiting ≡ now.args.self.old.waiting)
       × (length now.self.old.album.owing ≤ length now.args.self.old.album.owing)
-      × Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old 0 now.slot;
+      × Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old 0 now.slot
+      × Same_asks now.args.self.old now.self.old;
   loop-slot-measure = λ now. now.count - now.slot;
 }
 
@@ -211,7 +215,8 @@ books-impl-Books-blame = record {
 abbrev pub books-note {𝓁} : given.books-note-given {𝓁, _}
 books-note = record {
   loop-at = λ now. ((one : ℕ) → Has_line now.args.lines.old one → Has_line now.lines.old one)
-      × ((next : ℕ) → Lines_below next now.args.lines.old → Lines_below next now.lines.old);
+      × ((next : ℕ) → Lines_below next now.args.lines.old → Lines_below next now.lines.old)
+      × ((line : Line) → One_of line now.lines.old → (was : Line) × One_of was now.args.lines.old × Same_line was line);
   loop-at-measure = λ now. length now.lines - now.at;
 }
 
@@ -236,7 +241,8 @@ books-impl-Books-admit = record {
         (half_in now.self.old.pasts now.stepper.old)
       × (length now.self.old.waiting + length now.self.old.album.owing
         ≤ length now.args.self.old.waiting + length now.args.self.old.album.owing)
-      × ((count : ℕ) → Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old count count);
+      × ((count : ℕ) → Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old count count)
+      × Same_asks now.args.self.old now.self.old;
   loop-self-measure = λ now. length now.self.waiting;
 }
 
@@ -512,5 +518,6 @@ abbrev pub books-kept {𝓁} : given.books-kept-given {𝓁, _}
 books-kept = record {
   loop-line = λ now. ((slot : ℕ) (job : Job) → slot < now.engine.now.memory.count → job_of slot now.engine.now ≡ Some job
         → Has_line now.lines.now job.id → Has_line now.all job.id ⊎ Has_line now.line-iterator job.id)
-      × ((next : ℕ) → Lines_below next now.lines.now → Lines_below next now.all × Lines_below next now.line-iterator);
+      × ((next : ℕ) → Lines_below next now.lines.now → Lines_below next now.all × Lines_below next now.line-iterator)
+      × ((line : Line) → One_of line now.all ⊎ One_of line now.line-iterator → One_of line now.lines.now);
 }

@@ -1,0 +1,31 @@
+-- What requests asked for goes from the list of those that wait to the lines of those with a slot. So a pass draws for each one, and
+-- its tokens are looked at, by its own sample, filter and salt. Start at `Same_asks`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.drive.specs.Pictured use One_of
+from Rattle.drive.types use books-Books as Books, request-Line as Line, request-Waiting as Waiting
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Two lines of a request may only differ in how many tokens of its prompt didn't have to run.
+abbrev pub Same_line : (was now : Line) → Type 0
+Same_line was now = (now.id ≡ was.id) × (now.sample ≡ was.sample) × (now.filter ≡ was.filter) × (now.salt ≡ was.salt)
+
+-- This line is that of a request that waited, and has what it asked for.
+abbrev pub Line_for : Waiting → Line → Type 0
+Line_for one line =
+    (line.id ≡ one.id) × (line.sample ≡ one.request.sample) × (line.filter ≡ one.request.filter) × (line.salt ≡ one.request.salt)
+
+abbrev pub Line_was : (lines : List Line) → (waiting : List Waiting) → Line → Type 0
+Line_was lines waiting line =
+    ((was : Line) × One_of was lines × Same_line was line) ⊎ ((one : Waiting) × One_of one waiting × Line_for one line)
+
+abbrev pub Waited : (waiting : List Waiting) → Waiting → Type 0
+Waited waiting one = (was : Waiting) × One_of was waiting × (one.id ≡ was.id) × (one.request ≡ was.request)
+
+-- Each line afterwards was there before, or a request that waited has got it. And whoever waits afterwards has waited before, for
+-- the same.
+abbrev pub Same_asks : (old new : Books) → Type 0
+Same_asks old new = ((line : Line) → One_of line new.lines → Line_was old.lines old.waiting line)
+    × ((one : Waiting) → One_of one new.waiting → Waited old.waiting one)

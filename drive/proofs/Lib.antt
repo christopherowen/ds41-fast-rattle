@@ -8,6 +8,7 @@ pub mod Answering
 pub mod Answers
 pub mod Asked
 pub mod Asking
+pub mod Asks
 pub mod Backed
 pub mod Beginning
 pub mod Between

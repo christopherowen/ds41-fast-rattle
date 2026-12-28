@@ -559,7 +559,13 @@ stopped = Some(stage.known(0).length);
 ----
                 let paths = books.first_path(chosen, tokens[0]);
 =>
-                let paths = books.first_path(chosen, None);
+                let paths = books.first_path(None, tokens[0]);
+----
+                tokens.push(token);
+                let (slot, position, drafts) =
+=>
+                tokens.push(None);
+                let (slot, position, drafts) =
 ----
                 (None, Some(ways)) => ways,
 =>
@@ -729,6 +735,23 @@ stage.may_follow(*before, 0),
             lines.push(Line { id, sample, filter, salt, cached });
 =>
             lines.push(Line { id, sample, filter: None, salt, cached });
+----
+            lines.push(Line { id, sample, filter, salt, cached });
+=>
+            lines.push(Line { id, sample, filter, salt: 0, cached });
+----
+            lines.push(Line { id, sample, filter, salt, cached });
+=>
+            lines.push(Line { id, sample: Sample { seed: salt, temperature: sample.temperature }, filter, salt, cached });
+----
+            lines[at].cached = cached;
+=>
+            lines[at].cached = cached;
+            lines[at].salt = 0;
+----
+            all.push(line);
+=>
+            all.push(Line { salt: 0, ..line });
 ----
             lines[at].cached = cached;
 =>

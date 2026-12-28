@@ -15,7 +15,11 @@ from Rattle.drive.crate.proofs.Lined use
 from Rattle.drive.crate.proofs.Known use begun-again
 from Rattle.drive.crate.proofs.Numbers use
     line-below, lines-more, lines-push, lines-set, waiting-more, waiting-push, waiting-without
+from Rattle.drive.crate.proofs.Asks use asks-left, asks-same, asks-told, one-set
+from Rattle.drive.crate.proofs.Seen use is-later, none-of, of-both, one-or-later
 from Rattle.drive.specs use engine_of
+from Rattle.drive.specs.Asks use Same_line
+from Rattle.drive.specs.Pictured use One_of
 from Rattle.drive.specs.Again use Came_in
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, No_more, Waiting_below
 from Rattle.drive.specs.Sizes use sized-still
@@ -35,7 +39,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 -- ## The lines
 
 pub books-note-loop-at-preserved : goal.books-note-loop-at-preserved-goal
-books-note-loop-at-preserved it = (kept_line, below)
+books-note-loop-at-preserved it = (kept_line, below, alike)
   where
     now_with : (Good : List Line → Type 0)
         → ((was : Line) → get_elem? it.loop-at.lines it.loop-at.at ≡ Some was
@@ -58,6 +62,20 @@ books-note-loop-at-preserved it = (kept_line, below)
         (λ was found. lines-set it.loop-at.lines it.loop-at.at {was = was} found refl (it.loop-at.invariant.1 next all))
         (it.loop-at.invariant.1 next all)
 
+    Alike : List Line → Type 0
+    Alike lines = (line : Line) → One_of line lines → (was : Line) × One_of was it.args.lines.old × Same_line was line
+
+    alike : Alike it.if-id-id.lines
+    alike = now_with Alike
+        (λ was found line there. elim (one-set it.loop-at.lines it.loop-at.at there) [
+          | inl same ↦
+              let (first, had, (id, sample, filter, salt)) = it.loop-at.invariant.2 was (it.loop-at.at, found) in
+              (first, had, (ap (λ (line : Line). line.id) same ∙ id, ap (λ (line : Line). line.sample) same ∙ sample,
+                ap (λ (line : Line). line.filter) same ∙ filter, ap (λ (line : Line). line.salt) same ∙ salt))
+          | inr before ↦ it.loop-at.invariant.2 line before
+        ])
+        it.loop-at.invariant.2
+
 pub books-kept-loop-line-preserved : goal.books-kept-loop-line-preserved-goal
 books-kept-loop-line-preserved it = (λ slot job below there has.
     let one = it.in-Some.field-0.now in
@@ -76,7 +94,24 @@ books-kept-loop-line-preserved it = (λ slot job below there has.
     (elim it.after-match-slot_of.branch [
       | inl way ↦ subst (Lines_below next) (sym (way.all-is ∙ way.push.ensures.value)) (lines-push it.loop-line.all one kept here)
       | inr way ↦ subst (Lines_below next) (sym way.all-is) kept
-    ], later))
+    ], later), λ line there.
+    let one = it.in-Some.field-0.now in
+    let left : One_of line (one ∷ it.borrow-next.new) → One_of line it.args.lines.now = λ there.
+      it.loop-line.invariant.2 line (inr (subst (One_of line) {x = one ∷ it.borrow-next.new}
+        (grind only (it.next.ensures.value, it.in-Some.is)) there)) in
+    elim there [
+      | inl kept ↦ elim it.after-match-slot_of.branch [
+          | inl way ↦ elim (of-both it.loop-line.all [ one ] (subst (One_of line) (way.all-is ∙ way.push.ensures.value) kept)) [
+              | inl before ↦ it.loop-line.invariant.2 line (inl before)
+              | inr last ↦ elim (one-or-later {rest = []} last) [
+                  | inl same ↦ left (0, ap Some (sym same))
+                  | inr never ↦ absurd (none-of never)
+                ]
+            ]
+          | inr way ↦ it.loop-line.invariant.2 line (inl (subst (One_of line) way.all-is kept))
+        ]
+      | inr later ↦ left (is-later one later)
+    ])
 
 -- ## The slots
 
@@ -146,6 +181,42 @@ books-impl-Books-restart-returns-clause-lines it =
         it.note.ensures.value in
     subst (λ (books : Books). Keeps_lines old.lines books.lines before it.args.stepper.new.inner.engine) (sym it.end-self)
       (subst (λ (inner : Loop). Keeps_lines old.lines it.borrow-note.new before inner.engine) (sym same) again)
+
+-- ## Requests that wait no more
+
+pub books-impl-Books-end_one-returns-then-id-id-clause-asks : goal.books-impl-Books-end_one-returns-then-id-id-clause-asks-goal
+books-impl-Books-end_one-returns-then-id-id-clause-asks it =
+    asks-left it.args.self.old it.args.self.new it.loop-at.at (ap (λ (books : Books). books.lines) it.end-self)
+      (ap (λ (books : Books). books.waiting) it.end-self ∙ it.remove.ensures.rest)
+
+pub books-impl-Books-end_one-returns-clause-asks : goal.books-impl-Books-end_one-returns-clause-asks-goal
+books-impl-Books-end_one-returns-clause-asks it = elim it.after-match-slot_of.branch [
+      | inl way ↦ way.end_in.ensures.asks
+      | inr way ↦ asks-same it.args.self.old it.args.self.new (ap (λ (books : Books). books.lines) way.end-self)
+          (ap (λ (books : Books). books.waiting) way.end-self)
+    ]
+
+pub books-impl-Books-first-returns-clause-asks : goal.books-impl-Books-first-returns-clause-asks-goal
+books-impl-Books-first-returns-clause-asks it = elim it.after-match-end.branch [
+      | inl way ↦ asks-left old new 0 lines (waiting ∙ way.self-waiting-is ∙ way.remove.ensures.rest)
+      | inr way ↦ asks-told old new 0 {was = way.element-value-2.value}
+          {now = record way.element-value-2.value { first = it.args.token; }} lines
+          (waiting ∙ way.self-waiting-is
+            ∙ grind only (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value))
+          (grind only (way.element-value-2.is, way.deref_mut.ensures.before)) refl refl
+    ]
+  where
+    old : Books
+    old = it.args.self.old
+
+    new : Books
+    new = it.args.self.new
+
+    lines : new.lines ≡ old.lines
+    lines = ap (λ (books : Books). books.lines) it.end-self
+
+    waiting : new.waiting ≡ it.after-match-end.self-waiting
+    waiting = ap (λ (books : Books). books.waiting) it.end-self
 
 -- ## Numbers
 

@@ -13,6 +13,7 @@ ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
 ghost { from Rattle.drive.specs.Answers use Answers_to, Is_tokens };
+ghost { from Rattle.drive.specs.Asks use Same_asks, Same_line };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, rows_all, winner_of };
 ghost { from Rattle.drive.specs.Cuts use Slots_rise, cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, end_as, sessions_in };
@@ -324,6 +325,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
         ensures made { (order : _) → result ≡ Some order → Made order }
         ensures shows {
             (world : _) → Known_there self.old stepper.old world shown.now.places → Agrees world stage.now
@@ -371,6 +373,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
         ensures shows { Goes_over self.old self.new stepper.old stepper.new 0 stepper.new.inner.engine.memory.count }
     {
         let (count, mut slot) = (stepper.engine().memory().count(), 0);
@@ -438,6 +441,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures waiting { self.new.waiting ≡ self.old.waiting }
     {
         let backing = stepper.engine().memory().backing();
         self.pages = backing.pages;
@@ -465,6 +469,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
     {
         for &slab in self.mapping.as_slice() {
             stepper.add_slab(slab);
@@ -482,6 +487,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures waiting { self.new.waiting ≡ self.old.waiting }
     {
         let mut slabs = Vec::new();
         slabs.append(&mut self.mapping);
@@ -522,6 +528,7 @@ impl Books {
                 × Few gone stepper.old.inner.engine.memory.slots.pool.free
         }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
     {
         if let Some(_) = stepper.part() {
             return;
@@ -645,6 +652,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
     {
         let mut at = 0;
         while at < self.waiting.len() {
@@ -687,6 +695,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
     {
         self.album.forget(slot);
         let Some(job) = stepper.engine().job(slot) else {
@@ -782,6 +791,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
         requires waited { hold_of slot stepper.old.waits.holds ≢ None }
         ensures shows { Goes_over self.old self.new stepper.old stepper.new slot (slot + 1) }
     {
@@ -836,6 +846,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
         ensures shows { (count : ℕ) → Goes_over self.old self.new stepper.old stepper.new count count }
     {
         while self.waiting.len() > 0 {
@@ -961,6 +972,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures asks { Same_asks self.old self.new }
     {
         if self.waiting.len() == 0 {
             return;
@@ -1004,6 +1016,7 @@ impl Books {
         ensures others { self.new.others ≡ self.old.others }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures waiting { self.new.waiting ≡ self.old.waiting }
     {
         if self.guessed {
             return None;
@@ -1034,7 +1047,11 @@ impl Books {
     /// Whether the slot that writes may have a branch. No other slot has a request, nobody looks at its tokens, and there is
     /// a slot for the branch. With at most two requests, a parked slot counts too: `make_room` gives it up.
     #[total]
-    fn has_room(&self, engine: &Engine, writers: &[Writer]) -> bool {
+    fn has_room(&self, engine: &Engine, writers: &[Writer]) -> bool
+        ensures {
+            result ≡ true → (writer : _) → writers.now ≡ [ writer ] → is_held self.now.forms.all self.now.lines writer.id ≡ false
+        }
+    {
         let [writer] = writers else {
             return false;
         };
@@ -1075,6 +1092,7 @@ impl Books {
         requires knows { Follows self.old.settings self.old.others stepper.old.inner.engine }
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
+        ensures asks { Same_asks self.old self.new }
     {
         if has_idle(stepper.engine()) || !self.has_side(stepper.engine(), stage, shown) {
             return;
@@ -1272,6 +1290,7 @@ impl Books {
                   ≡ Some result.1)
         }
         ensures lines { result.0.lines ≡ self.lines }
+        ensures waiting { result.0.waiting ≡ self.waiting }
         ensures sends { Sendable result.3 }
         ensures gives {
             (answer : _) → Answers_to result.3 answer
@@ -1456,6 +1475,7 @@ impl Books {
                 (half_in self.new.pasts it)
         }
         ensures lines { (it : _) → result ≡ Some it → self.new.lines ≡ self.old.lines }
+        ensures waiting { (it : _) → result ≡ Some it → self.new.waiting ≡ self.old.waiting }
         ensures shows { (it : _) → result ≡ Some it → Lands_shown self.old self.new run flight it }
         ensures always { length flight.given ≡ length run.step.pass.parts → result ≢ None }
     {
@@ -1575,6 +1595,7 @@ fn origin(ways: &[Way], choice: usize) -> Option<Origin>
 fn note(lines: &mut Vec<Line>, id: u64, cached: u32)
     ensures { (one : ℕ) → Has_line lines.old one → Has_line lines.new one }
     ensures below { (next : ℕ) → Lines_below next lines.old → Lines_below next lines.new }
+    ensures alike { (line : _) → One_of line lines.new → (was : _) × One_of was lines.old × Same_line was line }
 {
     let mut at = 0;
     while at < lines.len() {
@@ -1657,6 +1678,7 @@ fn kept(lines: &[Line], engine: &Engine) -> Vec<Line>
         → Has_line result job.id
     }
     ensures below { (next : ℕ) → Lines_below next lines.now → Lines_below next result }
+    ensures some { (line : _) → One_of line result → One_of line lines.now }
 {
     let mut all = Vec::new();
     for &line in lines {

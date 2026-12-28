@@ -21,6 +21,7 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Albums use elsewhere-less, new-length
+from Rattle.drive.crate.proofs.Asks use asks-got, asks-left, asks-same, asks-then
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Coming use Gets_slot, Waits_so, gets-over, goes-then, longer-covered, one-restore, takes-in
@@ -39,7 +40,7 @@ from Rattle.drive.specs use cached_by
 from Rattle.drive.specs.Follows use Of_size
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, Waiting_below
 from Rattle.drive.specs.Matches use Matches, Says
-from Rattle.drive.specs.Pictured use All_cover, Goes_over, None_over, Pictured, Shows_right, Waits_right, drops_any
+from Rattle.drive.specs.Pictured use All_cover, Goes_over, None_over, One_of, Pictured, Shows_right, Waits_right, drops_any
 from Rattle.drive.specs.Pictures use left_by, marks_in, owes_new, those_elsewhere
 from Rattle.drive.specs.Sizes use Takes_all
 from Rattle.drive.types use books-Books as Books, request-Waiting as Waiting
@@ -63,6 +64,18 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
+-- One that could never have a slot is gone.
+pub books-impl-Books-admit-loop-self-preserved : goal.books-impl-Books-admit-loop-self-preserved-goal
+books-impl-Books-admit-loop-self-preserved it =
+    let old = it.args.self.old in
+    let was : Books = record old { lines = it.loop-self.self-lines; waiting = it.loop-self.self-waiting; } in
+    let now : Books = record old { lines = it.loop-self.self-lines; waiting = it.borrow-remove.new; } in
+    let (whole, size, knows, settings, says, slabs, lines, numbers, waiting, limit, halves, owes, over, asks) = it.loop-self.invariant in
+    (whole, size, knows, settings, says, slabs, lines, numbers,
+      subst (Waiting_below old.next_id) (sym it.remove-one.ensures.rest) (waiting-without it.loop-self.self-waiting 0 waiting),
+      limit, halves, omega only (owes, it.remove-one.ensures.len), over,
+      asks-then old was now asks (asks-left was now 0 refl it.remove-one.ensures.rest))
+
 pub books-impl-Books-admit-loop-self-preserved-2 : goal.books-impl-Books-admit-loop-self-preserved-2-goal
 books-impl-Books-admit-loop-self-preserved-2 it =
     let got = it.in-Some-submit_text.field-0 in
@@ -70,7 +83,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes, over) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes, over, asks) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -123,7 +136,11 @@ books-impl-Books-admit-loop-self-preserved-2 it =
         (λ other one _ has. (λ here. absurd (not-none (sym has ∙ ap (λ slot. job_of slot before) here ∙ submitted.was_free)),
           subst (λ (inner : Loop). Runs_on other before inner.engine) (sym same)
             (it.submit_text-got.ensures.running other one has)))), fewer owes,
-      λ count. goes-then old was_books now_books says lines (over count) (shows count))
+      λ count. goes-then old was_books now_books says lines (over count) (shows count),
+      asks-then old was_books now_books asks (asks-got was_books now_books it.kept-lines.result (drop 1 it.loop-self.self-waiting)
+        waiting it.remove-one-2.ensures.rest
+        (λ line there. subst (One_of line) it.as_slice-6.ensures.value (it.kept-lines.ensures.some line there))
+        it.push-2.ensures.value (refl, refl, refl, refl)))
   where
     old : Books
     old = it.args.self.old
@@ -131,11 +148,13 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     was_books : Books
     was_books = record old {
       orders = it.loop-self.self-orders; pasts = it.loop-self.self-pasts; album = it.loop-self.self-album; lines = it.loop-self.self-lines;
+      waiting = it.loop-self.self-waiting;
     }
 
     now_books : Books
     now_books = record old {
       orders = it.borrow-append-3.new; pasts = it.borrow-begins-2.new; album = it.borrow-begins-3.new; lines = it.borrow-push-2.new;
+      waiting = it.borrow-remove-2.new;
     }
 
     pasts : Pasts
@@ -434,7 +453,7 @@ books-impl-Books-admit-loop-self-init it =
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega,
-      λ _ _ _ known. let (_, _, right) = known in (right, λ over. over))
+      λ _ _ _ known. let (_, _, right) = known in (right, λ over. over), asks-same old old refl refl)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =
