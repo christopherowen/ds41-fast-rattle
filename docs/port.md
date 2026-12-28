@@ -377,12 +377,8 @@ Not in it yet:
   original less than 1 ms.
 - **`masks`, which rows are kept.** The original keeps the rows of 256 states of any kind. Here only the rows of texts, and
   of names that may be any text, are kept, for 256 states too. The others are made anew each time.
-- **`masks`, the message.** The byte for each row that says whether there is a mask has to be 0 or 1. The C++ takes any
-  other one for 1. A message that doesn't fit into its buffer isn't made.
 - **`wire`** refuses flags that it doesn't know, slots from 64 on, and padding that isn't zero. The C++ ignores the
   first and doesn't check the second.
-- **`wire`, a grammar's masks.** Each row has a byte that says whether it has a mask, and the first mask starts at the
-  next whole word. In the C++ it starts right after those bytes.
 - **`wire`, a block to check.** Places without a draft, and bytes that only align a field, are zero. The C++ sends what
   was in memory there. A fork's depth has to be one of the slot's drafts, and each other choice has to be the token at
   its place in the list.
@@ -638,8 +634,8 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
 
 This comes from reading both engines and from the counts above. No time was taken on a Spark.
 
-- **What needs no answer** doesn't wait any more. What a pass cuts goes out with the next `Draft`, the masks with the `Run`
-  that they are for, and a slot's `Reset` with its first pass. That saves the way to the mover and to all ranks and back for
+- **What needs no answer** doesn't wait any more. What a pass cuts goes out with the next `Draft`, and a
+  slot's `Reset` with its first pass. That saves the way to the mover and to all ranks and back for
   each of them, and a little of rank 0's work. The original does it for what is cut, unless `DS41_CTRL_COALESCE_TRUNC` is 0.
 - **`Draft` can't go out before the tokens of the pass are there**, since it begins with the last one that was accepted. The
   original has a way around this too, for one stream: with `DS41_C1_GPU_PIPELINE` the GPU itself compares the tokens and
@@ -793,6 +789,12 @@ to three Sparks, and aren't ported.
 needed: not for a picture that the ranks still have, nor for one in the part of the prompt that needn't run again
 ([engine.md](engine.md)). All ranks have a picture here, so nothing is sent again, where the original keeps the rows on rank 0
 and sends them.
+
+**Which tokens may come.** With v0.20 a pass draws among all tokens, also for a request with a schema. Only if the grammar
+refuses the token does the row draw again, with its mask. `top_p`, `top_k` and `min_p`, which is new, now go by exact rules, and rank 0
+chooses from all logits of the row ([engine.md](engine.md#which-tokens-may-come)). Here `redraw` says which rows are looked at again,
+and `sieve` which token a filter leaves. The mover says of a row only what that choice needs, and not all its logits, for
+Rattle's ARM64 has no logarithm. The tokens are the same. Drafts that a grammar refuses still don't go out here.
 
 **Sorted memory.** Before the mover loads the weights, it finds out which of two kinds each free page of memory has, and gives each
 layer pages of one kind ([running.md](running.md#sorted-memory)). `kinds` proves that each page is given away once or is left over, and
