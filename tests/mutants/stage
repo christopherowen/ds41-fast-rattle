@@ -352,7 +352,7 @@ self.is_whole(slot) && self.known(slot).length <= from + count as u32 && from <=
 ----
 if work.kind == DECODE && rows <= FEW { rows as u32 } else { 0 }
 =>
-if rows <= FEW { rows as u32 } else { 0 }
+if work.kind == DECODE && rows <= FEW { rows as u32 } else { 1 }
 ----
 if work.kind == DECODE && rows <= FEW { rows as u32 } else { 0 }
 =>

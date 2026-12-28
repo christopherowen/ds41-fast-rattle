@@ -72,23 +72,23 @@ position: self.position, sample
 ----
 (self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 0))
 =>
-(self.weighs == weighs)
+(self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 4040))
 ----
 (self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 0))
 =>
-((self.masks.len() > 0) == (wants.masks.len() > 0))
+(self.weighs == self.weighs && (self.masks.len() > 0) == (wants.masks.len() > 0))
 ----
-wants.count == 0 || held >= MOST_AGAIN || !alike
+        self.weighs = weighs;
 =>
-wants.count == 0 || !alike
+        self.weighs = !weighs;
 ----
         path.done = wants.first;
-
 =>
+        path.done = 0;
 ----
-wants.count < MOST_AGAIN - held { wants.count } else { MOST_AGAIN - held }
+wants.count < MOST_AGAIN - held { wants.count } else
 =>
-wants.count < MOST_AGAIN { wants.count } else { MOST_AGAIN }
+wants.count < MOST_AGAIN - held { MOST_AGAIN - held } else
 ----
             Answer::Tokens { tokens } => !self.weighs && tokens
 =>
@@ -100,19 +100,15 @@ wants.count < MOST_AGAIN { wants.count } else { MOST_AGAIN }
 ----
                 pick(asked.filter.top_p, asked.own, rows[at])
 =>
-                pick(1_065_353_216, asked.own, rows[at])
+                pick(asked.filter.top_k, asked.own, rows[at])
 ----
-        if let Some(it) = token && lets(self.masks.as_slice(), at, it) { Some(it) } else { None }
+lets(self.masks.as_slice(), at, it)
 =>
-        token
+lets(self.masks.as_slice(), 0, it)
 ----
         asks.add(&mut paths, at, forms);
-        at += 1;
 =>
-        if at == 0 {
-            asks.add(&mut paths, at, forms);
-        }
-        at += 1;
+        asks.add(&mut paths, 0, forms);
 ----
         if self.asks.weighs {
             let mut rows
