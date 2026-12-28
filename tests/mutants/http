@@ -172,3 +172,23 @@ Status::Unavailable => out.extend_from_copies(b"500 Service Unavailable")
         if self.is_over() || !head.newer {
 =>
         if self.is_over() {
+----
+            return at + 4;
+=>
+            return at;
+----
+        if stands_at(reply, at, b"\r\n\r\n") {
+=>
+        if stands_at(reply, at, b"\r\n") {
+----
+    if is_head { without_body(reply) } else { reply }
+=>
+    if is_head { reply } else { without_body(reply) }
+----
+        stands_at(&self.head, 0, b"HEAD ")
+=>
+        stands_at(&self.head, 0, b"HEAD")
+----
+    stands_at(b"HEAD ", 0, begun)
+=>
+    stands_at(begun, 0, b"HEAD ")

@@ -386,3 +386,11 @@ if seat.is_open() {
         if is_due(self.places.as_slice(), 0) {
             self.ticks(now);
         }
+----
+        self.places.len() >= self.hall.most
+=>
+        self.places.len() > self.hall.most
+----
+Seat::full(bare, now
+=>
+Seat::full(!bare, now

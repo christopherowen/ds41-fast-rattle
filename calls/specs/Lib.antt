@@ -129,9 +129,14 @@ close Place.InKey = [ Event.Ended false ]
 close Place.AtKind = [ Event.Ended false ]
 close Place.InValue = [ Event.Ended false ]
 
+-- Blanks between a call and the text beside it only separate the two. So they go, unless there is text on both sides.
+abbrev pub begin_calls : State → State
+begin_calls state =
+    record state { place = Place.InCalls; called = true; spaces = cond state.started state.spaces [] }
+
 abbrev pub sign_at : State → Sign → List Event × State
 sign_at state Sign.EndThought = ([], record state { place = Place.InText; started = false })
-sign_at state Sign.OpenCalls = ([], go state Place.InCalls)
+sign_at state Sign.OpenCalls = ([], begin_calls state)
 sign_at state Sign.CloseCalls = (fault state.place, go state Place.InText)
 sign_at state Sign.OpenCall = (fault state.place, go state Place.AtCall)
 sign_at state Sign.CloseCall = (close state.place, go state Place.InCalls)
@@ -163,8 +168,8 @@ plain_at Place.InThought state letter =
       ([ Event.Thought letter.code ], record state { started = true }) ([], state)
 plain_at Place.InText state letter =
     cond (is_whitespace letter.code)
-      ([], cond state.started (record state { spaces = state.spaces ++ [ letter.code ] }) state)
-      (said state.spaces ++ [ Event.Said letter.code ], record state { spaces = []; started = true })
+      ([], cond (state.called && not state.started) state (record state { spaces = state.spaces ++ [ letter.code ] }))
+      (said state.spaces ++ [ Event.Said letter.code ], record state { spaces = []; started = true; called = false })
 plain_at Place.InName state letter = in_word state letter
 plain_at Place.InKey state letter = in_word state letter
 plain_at Place.InValue state letter = ([ Event.Part letter.code ], state)
@@ -200,9 +205,17 @@ turn_for state letter None = ((plain state letter).0, (plain state letter).1, 0)
 abbrev pub look : State → (first : Letter) (rest : List Letter) → List Event × State × ℕ
 look state first rest = turn_for state first (find (signs state.place) (first ∷ rest))
 
+-- What the end means. Blanks at the end of the text belong to it, but not those behind a call.
+abbrev pub over_at : Place → State → List Event
+over_at Place.InText state = cond state.called [] (said state.spaces)
+over_at place _ = fault place
+
+abbrev pub over : State → List Event
+over state = over_at state.place state
+
 -- All that the text means from this state on. The first `skip` characters belong to a sign that has been seen.
 abbrev pub read : State → (skip : ℕ) → (text : List Letter) → List Event
-read state _ [] = fault state.place
+read state _ [] = over state
 read state (suc skip) (_ ∷ text) = read state skip text
 read state zero (first ∷ text) =
     let (broken, now) = settle state (first ∷ text) in
@@ -214,6 +227,7 @@ abbrev pub state_for : (thinks : Bool) → State
 state_for thinks = record {
   place = cond thinks Place.InThought Place.InText;
   started = false;
+  called = false;
   spaces = [];
   names = [];
   word = [];
@@ -401,6 +415,15 @@ written calls = text_of Sign.OpenCalls ++ (ordinary [ 10 ] ++ (written_calls cal
 -- What ends the thinking, if there is any.
 abbrev pub before_calls : (thinks : Bool) → List Letter
 before_calls thinks = cond thinks (text_of Sign.EndThought) []
+
+-- A text without the blanks at its end.
+abbrev pub or_blank : (code : ℕ) → (rest : List ℕ) → List ℕ
+or_blank code [] = cond (is_whitespace code) [] [ code ]
+or_blank code (next ∷ rest) = code ∷ (next ∷ rest)
+
+abbrev pub without_end : List ℕ → List ℕ
+without_end [] = []
+without_end (code ∷ rest) = or_blank code (without_end rest)
 
 abbrev pub quoteless : List ℕ → Bool
 quoteless [] = true

@@ -19,8 +19,8 @@ use std::vec::Vec;
 
 ghost { from RattleGenerated.Prelude use Err, Ok };
 
-/// A token's ID must be less than this.
-pub const LIMIT: u32 = 1 << 20;
+/// A token's ID must be less than this: the model has no others.
+pub const LIMIT: u32 = 129_280;
 
 /// What a token stands for.
 #[derive(Drop)]

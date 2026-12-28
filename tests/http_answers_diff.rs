@@ -1,6 +1,6 @@
 //! Compares hosts, responses and events with the original's: PROGRAM SEED COUNT.
 //!
-//! original main.rs: fn json_escape, fn push_json_escaped, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn loopback_host, fn request_target, fn write_sse_frame, fn write_sse_error, fn write_anthropic_sse_error, const OPENAI_SSE_KEEPALIVE, const ANTHROPIC_SSE_PING, const WRITE_TIMEOUT
+//! original main.rs: fn json_escape, fn push_json_escaped, fn http_json_error, fn sampling_error, fn anthropic_invalid_error, fn loopback_host, fn omit_body_for_head, fn request_target, fn write_sse_frame, fn write_sse_error, fn write_anthropic_sse_error, const OPENAI_SSE_KEEPALIVE, const ANTHROPIC_SSE_PING, const WRITE_TIMEOUT
 use std::fmt::Write as _;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -97,7 +97,7 @@ fn host(r: &mut Random) -> String {
 }
 
 fn request(r: &mut Random) -> String {
-    let method = r.pick(&["POST", "POST", "POST", "GET", "DELETE", "post", "POSTS", "PUT"]);
+    let method = r.pick(&["POST", "POST", "POST", "GET", "DELETE", "post", "POSTS", "PUT", "HEAD"]);
     let target = r.pick(&["/v1/messages", "/v1/chat/completions?x=1", "/v1/responses", "/v1/responses/abc?y", "/v1/response", "/?/v1/responses", "/health", "?", "/a?b?c"]);
     let mut out = format!("{method} {target} HTTP/1.1\r\n");
     if r.below(3) == 0 {
@@ -135,7 +135,7 @@ fn main() {
     let mut open = [0; 3];
     let mut local = [0; 2];
     for _ in 0..count {
-        let order = r.below(12);
+        let order = r.below(13);
         number(&mut input, order);
         let (of, want) = match order {
             0 => {
@@ -162,10 +162,12 @@ fn main() {
                 number(&mut input, status);
                 number(&mut input, kind);
                 frame(&mut input, body.as_bytes());
-                let wanted = http_json_error(STATUSES[status], &body);
+                let head = r.below(3) == 0;
+                number(&mut input, usize::from(head));
+                let wanted = omit_body_for_head(head, http_json_error(STATUSES[status], &body));
                 // The original writes the other kinds with the same words around another type.
                 let wanted = wanted.replacen("Content-Type: application/json\r\n", ["Content-Type: application/json\r\n", "Content-Type: text/plain\r\n", "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\n", ""][kind], 1);
-                (format!("{status} {kind} {body:?}"), Wanted::Bytes(wanted.into_bytes()))
+                (format!("{status} {kind} {head} {body:?}"), Wanted::Bytes(wanted.into_bytes()))
             }
             3 => {
                 let (kind, said) = (r.pick(&["", "message_start", "error", "a: b"]), json_escape(&text(r)));
@@ -202,6 +204,12 @@ fn main() {
                 let message = text(r);
                 frame(&mut input, message.as_bytes());
                 (format!("{message:?}"), Wanted::Bytes(anthropic_invalid_error(&message).into_bytes()))
+            }
+            11 => {
+                let (head, reply) = (r.below(4) > 0, text(r) + r.pick(&["", "\r\n\r\n", "\r\n\r"]) + &text(r));
+                number(&mut input, usize::from(head));
+                frame(&mut input, reply.as_bytes());
+                (format!("{head} {reply:?}"), Wanted::Bytes(omit_body_for_head(head, reply.clone()).into_bytes()))
             }
             _ => {
                 let (takes, until, bytes) = (1 + r.below(9), 1 + r.below(12), text(r));

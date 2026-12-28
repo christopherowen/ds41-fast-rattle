@@ -90,15 +90,15 @@ entries_by (Order.Fetch id) now entries = touched id now entries
 entries_by (Order.Delete id) _ entries = without id entries
 entries_by (Order.Cancel id) now entries = touched id now entries
 
-abbrev pub entries_from : Option End → Talks → Stored → (now : ℕ) → List Entry
-entries_from None talks _ _ = talks.replies.shelf.entries
-entries_from (Some end) talks response now =
+abbrev pub entries_from : Option End → Talks → Stored → (little : Bool) (now : ℕ) → List Entry
+entries_from None talks _ _ _ = talks.replies.shelf.entries
+entries_from (Some end) talks response little now =
     cond (fits talks.replies end response.items (length response.body))
-      (inserted talks.replies end response.id response.body response.items now) talks.replies.shelf.entries
+      (inserted talks.replies little end response.id response.body response.items now) talks.replies.shelf.entries
 
--- Only a connection that waits can store a response.
-abbrev pub entries_with : Talks → (number : ℕ) → Stored → (now : ℕ) → List Entry
-entries_with talks number response now = entries_from (end_in number talks.running) talks response now
+-- Only a connection that waits can store a response. `little` says that the computer has little memory left.
+abbrev pub entries_with : Talks → (number : ℕ) → Stored → (little : Bool) (now : ℕ) → List Entry
+entries_with talks number response little now = entries_from (end_in number talks.running) talks response little now
 
 -- ## A new request
 

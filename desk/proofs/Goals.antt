@@ -238,6 +238,11 @@ impl-Desk-tell-returns it =
     in
     grind only (it.end-self, tells.1.is, tells.2, tally-is)
 
+pub impl-Desk-is_full-returns : goal.impl-Desk-is_full-returns-goal
+impl-Desk-is_full-returns it =
+    let size = view-length it.args.self.now.places it.ranges.self-invariant.sound.0 in
+    grind (size)
+
 pub impl-Desk-open-returns-else-there-most : goal.impl-Desk-open-returns-else-there-most-goal
 impl-Desk-open-returns-else-there-most it =
     let size = view-length it.args.self.old.places it.ranges.self-invariant.sound.0 in

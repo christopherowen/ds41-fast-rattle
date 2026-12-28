@@ -1,13 +1,15 @@
 //! Reading a request from bytes as they come.
 
 ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost { from Rattle.json.specs use ascii };
 ghost {
     from Rattle.http.specs use
         Complete, Explained, Sound, at_stage, behind_size, begin_body, endless, finished, fresh, has_word, hex_value,
-        in_size_line, in_trailer, is_hex, is_over, matched, new_line, refuse, run, sized, step, taken, waits
+        in_size_line, in_trailer, is_hex, is_over, matched, new_line, refuse, run, sized, starts, step, taken,
+        waits
 };
 
-use crate::bytes::{is_blank_byte, is_named, is_value_byte};
+use crate::bytes::{is_blank_byte, is_named, is_value_byte, stands_at};
 use crate::framing::{framing_from, values_of};
 use crate::head::read_head;
 use crate::{Framing, Head, Reader, Request, Stage, Why};
@@ -97,6 +99,14 @@ impl Reader {
             Stage::Refused(_) => true,
             _ => false,
         }
+    }
+
+    /// If the client asks with the method HEAD, as far as its bytes say. That is known even if the rest is no request.
+    #[total]
+    pub fn is_head(&self) -> bool
+        ensures { result ≡ starts (ascii "HEAD ") self.now.head }
+    {
+        stands_at(&self.head, 0, b"HEAD ")
     }
 
     /// The head is there: how long is the body?

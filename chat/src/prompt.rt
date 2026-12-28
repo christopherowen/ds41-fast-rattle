@@ -2,9 +2,10 @@
 
 ghost {
     from Rattle.chat.specs.Prompt use
-        answer_said, any_tools, asks, body_said, bounded, effort_said, encoded, end_said, ends_thinking, first_wrong,
-        goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over, reminder_said,
-        system_said, tail_said, thought_said, turn_said, unless_images, wrong_body, wrong_task
+        answer_said, any_tools, asks, body_said, bounded, effort_said, encoded, end_said, ends_thinking, ends_with,
+        first_wrong, goes_on_after, head_said, if_calls_said, is_next, keeps, later_said, message_said, over,
+        reminder_said, starts_answer, system_said, tail_said, thought_said, turn_said, unless_images, wrong_body,
+        wrong_task
 };
 ghost { from Rattle.chat.specs.Marks use bare, marked };
 ghost { from Rattle.chat.specs.Images use images_of, order_of_images, piece_images };
@@ -99,10 +100,10 @@ fn made(messages: &[Message], thinking: bool, effort: u32) -> Result<Vec<Part>, 
     Ok(parts)
 }
 
-/// `EncodedPrompt::opens_thinking`: the prompt ends in a thought, which the model goes on with.
+/// If the prompt ends in this special token.
 #[total]
-pub fn opens_thinking(parts: &[Part]) -> bool
-    ensures { result ≡ ends_thinking parts.now }
+fn ends_with(parts: &[Part], token: &[u8]) -> bool
+    ensures { result ≡ ends_with token.now parts.now }
 {
     if parts.len() == 0 {
         return false;
@@ -111,7 +112,24 @@ pub fn opens_thinking(parts: &[Part]) -> bool
     if !last.special {
         return false;
     }
-    same_text(&last.text, THINK.as_bytes())
+    same_text(&last.text, token)
+}
+
+/// `EncodedPrompt::opens_thinking`: the prompt ends in a thought, which the model goes on with.
+#[total]
+pub fn opens_thinking(parts: &[Part]) -> bool
+    ensures { result ≡ ends_thinking parts.now }
+{
+    ends_with(parts, THINK.as_bytes())
+}
+
+/// `EncodedPrompt::starts_answer`: the model begins an answer of its own. It doesn't after a task, nor in a message
+/// that it goes on with.
+#[total]
+pub fn starts_answer(parts: &[Part]) -> bool
+    ensures { result ≡ starts_answer parts.now }
+{
+    opens_thinking(parts) || ends_with(parts, THINK_END.as_bytes())
 }
 
 #[total]

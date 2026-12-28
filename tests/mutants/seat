@@ -203,3 +203,23 @@ count
         Work::Response(run) => Some(run.streams()),
 =>
         Work::Response(_) => Some(true),
+----
+    if bare {
+=>
+    if !bare {
+----
+HTTP/1.1 503 Service Unavailable\r\nConnection: close
+=>
+HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close
+----
+reply_for(is_head, refused(why))
+=>
+refused(why)
+----
+reply_for(reader.is_head(), late())
+=>
+late()
+----
+line.add(crowded(bare), now
+=>
+line.add(crowded(false), now

@@ -124,12 +124,16 @@ add place state =
         spots = state.spots ++ (record { number = state.next; place = place; } ∷ []);
       }, Some state.next )
 
-abbrev pub come : (now : ℕ) → State → State × Option ℕ
-come now state =
+abbrev pub is_full : State → Bool
+is_full state = not (ltb (length state.spots) state.hall.most)
+
+-- `bare` only counts if there is no place left (`crowded`).
+abbrev pub come : (bare : Bool) (now : ℕ) → State → State × Option ℕ
+come bare now state =
     let there = length state.spots in
     cond (state.lets_in && not_last state.next)
       (cond (ltb there state.hall.most) (add (fresh now state.hall.limits) state)
-        (cond (ltb (there / 2) state.hall.most) (add (full now state.hall.limits) state) (state, None)))
+        (cond (ltb (there / 2) state.hall.most) (add (full bare now state.hall.limits) state) (state, None)))
       (state, None)
   where
     not_last : ℕ → Bool

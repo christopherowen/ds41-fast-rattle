@@ -247,13 +247,13 @@ impl Talks {
     }
 
     /// The response of a connection is over, and it can be asked for from now on. It is stored with the conversation
-    /// that its request went on with, and then its own items.
+    /// that its request went on with, and then its own items. `little` says that the computer has little memory left.
     ///
     /// `there`: if there is room for it at all, a client that asks for it now gets it.
     #[total]
-    pub fn keep(&mut self, number: u64, stored: Stored, now: u64)
+    pub fn keep(&mut self, number: u64, stored: Stored, little: bool, now: u64)
         ensures running { self.new.running ≡ without_it number self.old.running }
-        ensures entries { self.new.replies.shelf.entries ≡ entries_with self.old number stored now }
+        ensures entries { self.new.replies.shelf.entries ≡ entries_with self.old number stored little now }
         ensures whole {
             (end : End) → end_in number self.old.running ≡ Some end
               → fits self.old.replies end stored.items (length stored.body) ≡ true
@@ -272,7 +272,7 @@ impl Talks {
         self.running = left;
         if let Some(talk) = own {
             let Stored { id, body, items } = stored;
-            self.replies.insert(talk, id, body, items, now);
+            self.replies.insert(talk, id, body, items, little, now);
         }
     }
 

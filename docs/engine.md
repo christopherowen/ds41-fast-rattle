@@ -618,8 +618,10 @@ answer (`answers`), and the bytes that the socket hasn't taken yet. `door` makes
 - `pace` holds tokens back while a long prompt runs, and tells `drive` how long the streams can wait.
 - Reading a request, building its grammar and its tokens takes long for a large one. `door` gives that to `errands`, which has
   threads for it, and goes on with all others. More on that is below.
-- When the engine is gone, whoever waits for it gets an error, also if its request is still being read. What a socket takes at once
-  still goes out.
+- When the engine is gone, whoever waits for it gets an error, also if its request is still being read. The sockets have half a
+  second to take what is left.
+- A request with the method HEAD gets the head of its reply and no body, also if it is refused, comes too late or finds no
+  place. An address below `/v1` that doesn't exist gives an error in JSON. All else that doesn't exist gives a plain 404.
 
 Its contract: each connection gets exactly the bytes that `answers` gives for the tokens of its own request, in order, and
 at most one answer for each request that it sent.
@@ -661,7 +663,8 @@ pipes meanwhile. It is the only part of the engine with threads. The other ranks
   runs, it serves the clients. When the answer comes, the next order goes out before the tokens do. Only a request's first
   token goes out before it, since the drafts then learn the whole prompt, and that takes longer the longer it is. It opens
   its port once the weights are there, the movers are connected and the kernels have run once. When its standard input
-  ends, the clients have 5 s to get the rest of their answers. Then it says `Stop` to all ranks.
+  ends, the clients have 5 s to get the rest of their answers. Whoever has none then gets an error, and half a second to take
+  it. Then it says `Stop` to all ranks.
 - `engine` on ranks 1 to 3: `links`, and the loop of `ranks::follow`. An order is checked with `orders::order_of`, passed on,
   and its answer sent back.
 - `launch/start.sh` checks the four nodes, starts a mover and an engine on each, and waits until rank 0 answers. On each node

@@ -23,6 +23,7 @@ ghost { from Rattle.seat.types use Limits as LimitsOf };
 ghost { from Rattle.tokens.specs.Words use Vocabulary as VocabularyOf };
 ghost { from RattleGenerated.Prelude use None, Some };
 
+use http::answer::reply_for;
 use http::{Reader, Request};
 use intake::Draft;
 use job::fault::Fault;
@@ -439,13 +440,13 @@ impl Seat {
         Seat { stage, line: Line::new(), until: later(now, limits.read) }
     }
 
-    /// There are too many clients.
+    /// There are too many clients. `bare` says that this one can only have a head (`said::crowded`).
     #[total]
-    pub fn full(now: u64, limits: &Limits) -> Seat
-        ensures { view result ≡ specs.full now limits.now }
+    pub fn full(bare: bool, now: u64, limits: &Limits) -> Seat
+        ensures { view result ≡ specs.full bare now limits.now }
     {
         let mut line = Line::new();
-        line.add(crowded(), now, limits.write, limits.alive);
+        line.add(crowded(bare), now, limits.write, limits.alive);
         Seat { stage: Stage::Ends, line, until: 0 }
     }
 
@@ -594,9 +595,10 @@ impl Seat {
         };
         reader.feed(bytes);
         if reader.is_over() {
+            let is_head = reader.is_head();
             return match reader.finish() {
                 Ok(request) => stay(Stage::Whole(request), line, until),
-                Err(why) => end(line, refused(why), None, now, limits),
+                Err(why) => end(line, reply_for(is_head, refused(why)), None, now, limits),
             };
         }
         let tells = !told && reader.waits();
@@ -634,7 +636,7 @@ impl Seat {
         }
         if until <= now {
             match stage {
-                Stage::Reads(_, _) => return end(line, late(), None, now, limits),
+                Stage::Reads(reader, _) => return end(line, reply_for(reader.is_head(), late()), None, now, limits),
                 Stage::Runs(id, work) => return end(line, too_late(work), Some(id), now, limits),
                 stage => return stay(stage, line, until),
             }

@@ -308,7 +308,9 @@ mod compares {
             return true;
         }
         if theirs.starts_with("HTTP/1.1 400") {
-            return ours.starts_with("HTTP/1.1 501") && ours.ends_with("does not support prompt logprobs\"}}");
+            let body = r#"{"error":{"type":"not_implemented","message":"loaded engine does not support prompt logprobs"}}"#;
+            let unscored = http_json_error("501 Not Implemented", body);
+            return unscored == ours || client.leaves && unscored.starts_with(&*ours);
         }
         let Some((before, error)) = ours.rsplit_once("event: error\n") else { return false };
         let Some((before, stop)) = before.rsplit_once("event: content_block_stop\n") else { return false };

@@ -10,8 +10,9 @@ ghost { from native.List use length };
 ghost { from Rattle.calls.types use Call, Letter };
 ghost {
     from Rattle.calls.specs use
-        before_calls, begins, could, could_be, fault, find, first, gather, has_name, InOrder, is_broken, means,
-        parts_of, pass, plain, same, same_text, sign_at, signs, state_for, step, text_of, Waits, writable, written
+        before_calls, begin_calls, begins, could, could_be, fault, find, first, gather, has_name, InOrder, is_broken,
+        means, ordinary, over, parts_of, pass, plain, said, same, same_text, sign_at, signs, state_for, step, text_of,
+        Waits, without_end, writable, written
 };
 
 use std::vec::Vec;
@@ -87,9 +88,11 @@ pub enum Sign {
 #[derive(Drop)]
 pub struct State {
     place: Place,
-    /// Whether there was a thought other than a newline, or, after the thinking, a character other than a space.
+    /// Whether there was a thought other than a newline, or, after the thinking, a character other than a blank.
     started: bool,
-    /// The spaces after the last other character of the text. They count only if another one comes.
+    /// Whether calls came after the last such character of the text.
+    called: bool,
+    /// The blanks after that character, or before the first one. Whether they count depends on what comes.
     spaces: Vec<char>,
     /// The parameters that the open call has.
     names: Vec<Vec<char>>,
@@ -358,7 +361,7 @@ impl State {
                 self.started = false;
                 self.place = Place::InText;
             }
-            Sign::OpenCalls => self.place = Place::InCalls,
+            Sign::OpenCalls => self.begin_calls(),
             Sign::CloseCalls => {
                 self.give_up(out);
                 self.place = Place::InText;
@@ -410,6 +413,28 @@ impl State {
         }
     }
 
+    /// `Prose::call`. Blanks between a call and the text beside it only separate the two. So they go, unless there is
+    /// text on both sides.
+    #[total]
+    fn begin_calls(&mut self)
+        ensures { self.new ≡ begin_calls self.old }
+    {
+        self.place = Place::InCalls;
+        self.called = true;
+        if !self.started {
+            self.spaces = Vec::new();
+        }
+    }
+
+    #[total]
+    fn say_spaces(&self, out: &mut Vec<Event>)
+        ensures { out.new ≡ out.old ++ said self.now.spaces }
+    {
+        for &space in self.spaces.as_slice() {
+            out.push(Event::Said(space));
+        }
+    }
+
     #[total]
     fn begin_value(&mut self, is_text: bool, out: &mut Vec<Event>)
         ensures then { self.new ≡ (specs.begin_value self.old is_text).1 }
@@ -435,16 +460,15 @@ impl State {
             }
             Place::InText => {
                 if letter.code.is_whitespace() {
-                    if self.started {
+                    if self.started || !self.called {
                         self.spaces.push(letter.code);
                     }
                 } else {
-                    for &space in self.spaces.as_slice() {
-                        out.push(Event::Said(space));
-                    }
+                    self.say_spaces(out);
                     out.push(Event::Said(letter.code));
                     self.spaces = Vec::new();
                     self.started = true;
+                    self.called = false;
                 }
             }
             Place::InName | Place::InKey => {
@@ -475,6 +499,21 @@ impl State {
             self.plain(letter, out);
         }
     }
+
+    /// The model has stopped. Blanks at the end of its text belong to it, for example the end of a line, but not those
+    /// behind a call. The original is `Prose::end`.
+    #[total]
+    fn end(&self, out: &mut Vec<Event>)
+        ensures { out.new ≡ out.old ++ over self.now }
+    {
+        if let Place::InText = self.place {
+            if !self.called {
+                self.say_spaces(out);
+            }
+        } else {
+            self.give_up(out);
+        }
+    }
 }
 
 /// Reads an answer of the model piece by piece.
@@ -492,19 +531,28 @@ impl Reader {
     /// `in_order` holds for all that comes until the end: a call's parameters come only in that call, a value's
     /// characters only in that value, and each call that begins is over before anything else comes.
     ///
-    /// `finds`: calls that the model writes as it should (`written`) are found as they are, and nothing else is.
+    /// `finds`: calls that the model writes as it should (`written`) are found as they are, and before them the text
+    /// without the blanks at its end. Nothing else is found.
+    ///
+    /// `keeps`: a text without calls is there as the model wrote it, with all blanks at both ends.
     #[total]
     pub fn new(thinks: bool) -> Reader
         ensures reads { (text : List Letter) → means result text ≡ specs.read (state_for thinks) 0 text }
         ensures in_order { (text : List Letter) → InOrder (means result text) }
         ensures finds {
-            (calls : List Call) → writable calls ≡ true
-              → parts_of (gather (means result (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
+            (text : List ℕ) (calls : List Call) → writable calls ≡ true
+              → parts_of (gather (means result (before_calls thinks ++ (ordinary text ++ written calls))))
+                ≡ (calls, [], without_end text, false)
+        }
+        ensures keeps {
+            (text : List ℕ)
+              → parts_of (gather (means result (before_calls thinks ++ ordinary text))) ≡ ([], [], text, false)
         }
         ensures made { result ≡ record { state = state_for thinks; held = [] } }
     {
         let place = if thinks { Place::InThought } else { Place::InText };
-        let state = State { place, started: false, spaces: Vec::new(), names: Vec::new(), word: Vec::new() };
+        let (spaces, names, word) = (Vec::new(), Vec::new(), Vec::new());
+        let state = State { place, started: false, called: false, spaces, names, word };
         Reader { state, held: Vec::new() }
     }
 
@@ -539,7 +587,7 @@ impl Reader {
         let Reader { mut state, held } = self;
         let mut found = Vec::new();
         state.pass(held.as_slice(), &mut found);
-        state.give_up(&mut found);
+        state.end(&mut found);
         found
     }
 

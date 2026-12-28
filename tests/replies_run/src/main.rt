@@ -4,8 +4,8 @@
 //! input is its length and a seed, and in the output its length and a digest.
 //!
 //! A play in the input is the three limits, a count, and that many events: what happens, to which of four requests,
-//! when, and the name of a reply. A new reply also has its body, a count, and that many items. The output has for each
-//! event what the store says, and then how many replies it has and their bytes.
+//! when, and the name of a reply. A new reply also has whether there is little memory, its body, a count, and that many
+//! items. The output has for each event what the store says, and then how many replies it has and their bytes.
 
 #![targets("x86_64-linux")]
 
@@ -92,12 +92,12 @@ fn event(
         },
         2 => end(replies, std::mem::replace(place, Request::None)),
         3 => {
-            let (body, items) = (text(input, at), texts(input, at));
+            let (little, body, items) = (next(input, at) == 1, text(input, at), texts(input, at));
             match std::mem::replace(place, Request::None) {
                 Request::None => put(output, 2),
                 Request::Some(talk) => {
                     put(output, replies.fits(&talk, items.as_slice(), body.len() as u64) as u32);
-                    put(output, replies.insert(talk, id, body, items, now) as u32);
+                    put(output, replies.insert(talk, id, body, items, little, now) as u32);
                 }
             }
         }

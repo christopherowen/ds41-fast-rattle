@@ -130,7 +130,7 @@ mod compares {
         ];
         CLOSINGS.iter().all(|closing| {
             let root = parse_json(body).ok();
-            root.and_then(|root| prepare(root, store, tokenizer, false, room).ok()).is_some_and(|prepared| {
+            root.and_then(|root| prepare(root, store, tokenizer, false, false, room, &|| false).ok()).is_some_and(|prepared| {
                 let mut tokens: Vec<i32> = steps.iter().flat_map(|(step, _)| step.clone()).collect();
                 tokens.retain(|token| *token != 1);
                 crate::scripts::add(&mut tokens, closing);
@@ -233,7 +233,7 @@ mod compares {
         if !clients.is_empty() && r.rarely(3) {
             let name = name.unwrap_or(r.pick(&["resp_0", "x", "%20", "", "resp_\u{e9}"]).into());
             let (method, more) = r.pick(&[
-                ("GET", ""), ("GET", ""), ("GET", ""), ("DELETE", ""), ("DELETE", ""), ("POST", "/cancel"),
+                ("GET", ""), ("GET", ""), ("GET", ""), ("DELETE", ""), ("DELETE", ""), ("POST", "/cancel"), ("HEAD", ""),
                 ("GET", "?stream=true"), ("POST", ""), ("GET", "/input_items"), ("PUT", ""), ("DELETE", "?x"),
                 ("POST", "/cancel?a=b"), ("GET", "/"),
             ]);
