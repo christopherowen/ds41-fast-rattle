@@ -161,7 +161,7 @@ fn vocabulary_of(settings: &Settings) -> Option<Vocabulary>
 }
 
 /// How many rows a pass may have. The original looks at the memory after it has read the weights. This comes before that, so
-/// it counts them too. All ranks get the same number, and in the original each chooses for itself.
+/// it counts them too. Only rank 0 looks, and all ranks get its number. The original takes the smallest of all ranks.
 fn rows_for(settings: &Settings) -> u32
     ensures { (result ≡ 16384) ⊎ (result ≡ 8192) }
     always io { ⊤ }
