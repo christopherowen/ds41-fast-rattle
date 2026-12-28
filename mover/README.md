@@ -455,7 +455,10 @@ bug on a busy machine, and `real.sh` 7 to 9. So these eight ran again with the c
 the first run 34, 36 and 37 got through: no check cut a picture between two chunks and looked at which rows came, none had
 a rank without memory for a picture, and none compared which quarter of the rows a rank passes on. Now they do.
 
-42 to 57 are bugs with rows that draw again or are weighed.
+42 to 57 are bugs with rows that draw again or are weighed, and all 16 were caught on 28 December 2026. The unit tests find 44
+to 48, which change what a row draws with, and 53 to 57, which weigh a row wrongly. The comparison with ds41-fast's calls
+(`run.sh` and `compare.py`) finds 42, 43 and 49 to 52: a row's state comes from the wrong place, too many or too few words are
+copied, too many rows or a row that no pass had are taken, and the question whether the ring still works is left out.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
