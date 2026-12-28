@@ -348,7 +348,7 @@ mod tests {
             places.add(1, 0, at * 1024, 7, 1024).unwrap();
         }
         let last = MOST_PLACED / 1024 * 1024;
-        places.add(1, 0, last, 7, MOST_PLACED - last).unwrap();
+        places.add(1, 0, last, 7, (MOST_PLACED - last) as usize).unwrap();
         assert!(places.add(1, 0, MOST_PLACED, 7, 4).is_err(), "too many rows");
         for at in 0..MOST_PLACES as u32 {
             places.add(2, 0, at * 4, 7, 4).unwrap();
