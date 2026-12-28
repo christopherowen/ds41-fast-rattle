@@ -19,7 +19,7 @@ ghost { from Rattle.drive.specs.More use Has_more };
 ghost { from Rattle.drive.specs.Pictured use May_pass, Shows_right };
 ghost { from Rattle.drive.specs.Queue use Among, Still_wait, waiting };
 ghost { from Rattle.drive.specs.Shown use Flies_shown, In_midst, Shows_so };
-ghost { from Rattle.drive.specs.Sight use Keeps, matches, rows_due, sight_of };
+ghost { from Rattle.drive.specs.Sight use Keeps, joined, matches, plus, rows_due, sight_of };
 ghost { from Rattle.drive.specs.Sizes use Sizes_so, Takes_all, all_slabs };
 ghost { from Rattle.drive.specs.Steps use All_ran, Comes_sent, Steps, Turn_fits, awaited_by };
 ghost { from Rattle.drive.specs.Stops use Holds, Idle, Means, Stops, words_in };
@@ -209,7 +209,18 @@ impl Drive {
 
     /// A new request, and its number. Nothing if it could never run. `rows` is what `sight` has just said.
     #[total]
-    pub fn enter(&mut self, request: Request, rows: u64) -> Option<u64> {
+    pub fn enter(&mut self, request: Request, rows: u64) -> Option<u64>
+        ensures waits {
+            elim result [
+              | Some id ↦ self.new.books.waiting ≡ joined self.old.books.waiting request rows id
+              | None ↦ self.new.books ≡ self.old.books
+            ]
+        }
+        // So all requests together never have more rows of pictures than the mover may hold.
+        ensures room {
+            plus rows (rows_due self.old.books self.old.shown) ≤ 26214 → rows_due self.new.books self.new.shown ≤ 26214
+        }
+    {
         self.books.enter(request, rows)
     }
 

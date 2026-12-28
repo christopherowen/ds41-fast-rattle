@@ -21,7 +21,7 @@ from RattleGenerated.Prelude use None, Some, cond, min
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length, take
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -101,6 +101,11 @@ waiting_from all (one ∷ rest) = waiting_from (plus all one.rows) rest
 abbrev pub rows_due : Books → Shown → ℕ
 rows_due books shown =
     waiting_from (owed_from (placed_from 0 shown.places books.album.held) books.album.owing) books.waiting
+
+-- A new request waits behind all others, with the rows that count for it.
+abbrev pub joined : List Waiting → Request → (rows id : ℕ) → List Waiting
+joined all request rows id =
+    all ++ record { id = id; request = record request { held = None; }; rows = rows; first = None; } ∷ []
 
 abbrev pub room_for : (rows due : ℕ) → Sight
 room_for rows due = cond (ltb 26214 (plus rows due)) Sight.Full (Sight.Whole rows)

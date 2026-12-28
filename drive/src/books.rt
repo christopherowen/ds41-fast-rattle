@@ -29,6 +29,7 @@ ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictured use Blank, Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
 ghost { from Rattle.drive.specs.Shown use Lands_shown };
+ghost { from Rattle.drive.specs.Sight use joined };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -276,6 +277,9 @@ impl Books {
         ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures waits {
+            elim result [ Some id ↦ self.new.waiting ≡ joined self.old.waiting request rows id | None ↦ self.new ≡ self.old ]
+        }
         ensures forms {
             (id : ℕ) → id < self.old.next_id → session_of id self.new.forms.all ≡ session_of id self.old.forms.all
         }

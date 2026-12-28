@@ -1,17 +1,20 @@
--- `sight` lists every picture whose pixels are missing, once and in the order of the prompt.
+-- `sight` lists every picture whose pixels are missing, once and in the order of the prompt. `enter` keeps the sum of all rows.
 
 from RattleGenerated.Prelude use ThisTarget
 mod Sights {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.drive.crate.needs {𝓁} as goal
-from Rattle.drive.specs.Sight use lacking, lacking_from, lacks_pixels
-from Rattle.drive.types use pictures-Held as Held, pictures-Picture as Picture
-from RattleGenerated.Prelude use cond
+from Rattle.drive.specs.Sight use joined, lacking, lacking_from, lacks_pixels, owed_from, placed_from, plus, rows_due, waiting_from
+from Rattle.drive.types use
+    Drive, books-Books as Books, pictures-Album as Album, pictures-Held as Held, pictures-Picture as Picture,
+    request-Request as Request, request-Waiting as Waiting
+from Rattle.shown.types use Shown
+from RattleGenerated.Prelude use None, Option, Some, cond
 from native.List use length
 from std.Bool use false, true
-from std.List use List, append_assoc, ◌++◌, ◌∷◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 lacking-step : (kept : ℕ) (held : List Held) (pictures : List Picture) (at count : ℕ) → at < count
     → lacking_from kept held pictures at (count - at)
@@ -45,3 +48,28 @@ sight-impl-Books-sight-loop-at-preserved it =
     subst (λ at. (at ≤ length pictures)
         × (it.if-lacks_pixels.which ++ lacking_from kept held pictures at (length pictures - at) ≡ lacking kept held pictures))
       (sym it.at.is) (omega only (less), goes_on)
+
+-- The rows of a new request come on top of those before it.
+waits-more : (all : ℕ) (waiting : List Waiting) (request : Request) (rows id : ℕ)
+    → waiting_from all (joined waiting request rows id) ≡ plus (waiting_from all waiting) rows
+waits-more all [] request rows id = refl
+waits-more all (one ∷ rest) request rows id = waits-more (plus all one.rows) rest request rows id
+
+room-kept : (old books : Books) (shown : Shown) (request : Request) (rows : ℕ) (result : Option ℕ) → books.album ≡ old.album
+    → elim result [ Some id ↦ books.waiting ≡ joined old.waiting request rows id | None ↦ books ≡ old ]
+    → plus rows (rows_due old shown) ≤ 26214 → rows_due books shown ≤ 26214
+room-kept old books shown request rows (Some id) album waits room =
+    let before = owed_from (placed_from 0 shown.places old.album.held) old.album.owing in
+    let sum : rows_due books shown ≡ plus (rows_due old shown) rows =
+          ap (λ (album : Album). waiting_from (owed_from (placed_from 0 shown.places album.held) album.owing) books.waiting) album
+            ∙ ap (waiting_from before) waits ∙ waits-more before old.waiting request rows id in
+    omega only (sum, room)
+room-kept old books shown request rows None _ same room =
+    subst (λ (books : Books). rows_due books shown ≤ 26214) (sym same) (omega only (room))
+
+pub impl-Drive-enter-returns-clause-room : goal.impl-Drive-enter-returns-clause-room-goal
+impl-Drive-enter-returns-clause-room it room =
+    let old = it.args.self.old in
+    subst (λ (all : Drive). rows_due all.books all.shown ≤ 26214) (sym it.end-self)
+      (room-kept old.books it.borrow-enter.new old.shown it.args.request it.args.rows it.enter.result it.enter.ensures.album
+        it.enter.ensures.waits room)
