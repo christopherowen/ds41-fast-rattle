@@ -146,7 +146,7 @@ static bool reuse_pays(u64, int32_t prompt, const char *, int32_t start, int32_t
     return ds41::reuse_cost::pays(prompt, start, first, passes, margin);
 }
 static std::vector<ds41::prefix_split::Leader> split_leaders_locked(const ds41_engine_t *, u64, u64) { return {}; }
-static bool split_short_only_locked(const ds41_engine_t *, bool) { return false; }
+static bool split_short_only_locked(const ds41_engine_t *) { return false; }
 static pr::InflightChoice split_hold_choice(const ds41::prefix_split::Leader &) { return {}; }
 #endif
 
@@ -213,6 +213,8 @@ static int original(ds41_engine_t *engine, const Tokens &prompt, const ds41::pre
     const int32_t *prompt_tokens = prompt.data();
     const size_t prompt_len = prompt.size();
     const bool prefix_ok = true;
+    // No request has a fault that waits to be cleared.
+    const bool reuse_ok = prefix_ok;
 #ifdef SINCE_19
     const bool has_vision = !img_marks.empty();
     const FakeOptions opts;

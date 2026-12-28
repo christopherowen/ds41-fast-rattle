@@ -80,9 +80,9 @@ const EARLY: usize = 15;
 =>
         take(piece, 0)?;
 ----
-            None => all.seen(first + from..first + from + count)?,
+                    None => all.seen(first + from..first + from + count)?,
 =>
-            None => all.seen(from..from + count)?,
+                    None => all.seen(from..from + count)?,
 ----
                     gather_bytes_wide(&state, &slab, &mut out, n, apart, at, lag, peer, peer + 1));
 =>
@@ -315,11 +315,9 @@ slot.map_or(LAST, |slot| slot as u32));
 slot.map_or(LAST, |_| LAST));
         let (Parts
 ----
-                self.add_partners(on, n, None, most)
-            },
+return self.add_partners(on, n, None, most);
 =>
-                Ok(())
-            },
+return Ok(());
 ----
             return self.add_partners(on, values, None, most_for_bands(on));
 =>

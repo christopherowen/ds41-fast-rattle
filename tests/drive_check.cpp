@@ -1540,8 +1540,8 @@ private:
         static const char *names[] = {"?", "Load", "Map", "Unmap", "Warm", "Run", "Draft", "Shorten", "Fork", "Join",
             "Keep", "Restore", "Forget", "Reset", "Replay", "Choose", "Ahead", "Stop"};
         static const char *shown[] = {"Look", "Place", "Drop"};
-        if (order[0] == kExperts || order[0] == kFollow || order[0] == kMask) {
-            printf(" %s\n", order[0] == kExperts ? "Experts" : order[0] == kMask ? "Mask"
+        if (order[0] == kExperts || order[0] == kFollow || order[0] == kRedraw || order[0] == kWeigh) {
+            printf(" %s\n", order[0] == kExperts ? "Experts" : order[0] == kRedraw ? "Redraw" : order[0] == kWeigh ? "Weigh"
                 : text("Follow %u %u %u", order.at(2), order.at(3), order.at(4)).c_str());
             return;
         }
