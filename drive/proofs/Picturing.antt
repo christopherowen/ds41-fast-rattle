@@ -84,6 +84,12 @@ pictures-impl-Album-next-returns-then-rows_of-count-clause-shows it pasts was _ 
     still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
       (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was
 
+pub pictures-impl-Album-next-returns-then-is_empty-clause-shows : goal.pictures-impl-Album-next-returns-then-is_empty-clause-shows-goal
+pictures-impl-Album-next-returns-then-is_empty-clause-shows it pasts was _ =
+    let end = it.end-self in
+    still it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) end) (ap (λ (album : Album). names album.held) end) (ap (λ (album : Album). album.owing) end) was
+
 -- `Look`: nothing has its place yet.
 pub pictures-impl-Album-next-returns-clause-shows : goal.pictures-impl-Album-next-returns-clause-shows-goal
 pictures-impl-Album-next-returns-clause-shows it pasts was _ next gives =
@@ -198,8 +204,16 @@ pub pictures-impl-Album-next-returns-then-rows_of-count-clause-owing : goal.pict
 pictures-impl-Album-next-returns-then-rows_of-count-clause-owing it =
     still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
 
+pub pictures-impl-Album-next-returns-then-is_empty-clause-owing : goal.pictures-impl-Album-next-returns-then-is_empty-clause-owing-goal
+pictures-impl-Album-next-returns-then-is_empty-clause-owing it =
+    still-were {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
 pub pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer-goal
 pictures-impl-Album-next-returns-then-rows_of-count-clause-fewer it =
+    still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-is_empty-clause-fewer : goal.pictures-impl-Album-next-returns-then-is_empty-clause-fewer-goal
+pictures-impl-Album-next-returns-then-is_empty-clause-fewer it =
     still-fewer {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} it.args.engine.now it.tidy.ensures.owing (ap (λ (album : Album). album.owing) it.end-self)
 
 pub pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-owing : goal.pictures-impl-Album-next-returns-then-saturating_add-gt268435456-clause-owing-goal
@@ -287,6 +301,12 @@ pictures-impl-Album-next-returns-then-rows_of-count-clause-refuses it slot is =
       {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
       (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)
 
+pub pictures-impl-Album-next-returns-then-is_empty-clause-refuses : goal.pictures-impl-Album-next-returns-then-is_empty-clause-refuses-goal
+pictures-impl-Album-next-returns-then-is_empty-clause-refuses it slot is =
+    refused-one {old = it.args.self.old} {left = it.borrow-tidy.new} {new = it.args.self.new} {engine = it.args.engine.now} {at = it.in-Some.field-0}
+      {slot = slot} {one = it.element-value.value} it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.owing
+      (ap (λ (album : Album). album.owing) it.end-self) (grind only (it.deref.ensures.value, it.element-value.is)) (grind only is)
+
 -- ## Who waits
 
 waits-on : {old new : Album} {pasts : Pasts} {stepper : Stepper} (engine : Engine) → length engine.jobs ≡ engine.memory.count
@@ -338,6 +358,11 @@ pictures-impl-Album-next-returns-then-has-clause-waiting it _ _ =
 
 pub pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting : goal.pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting-goal
 pictures-impl-Album-next-returns-then-rows_of-count-clause-waiting it _ _ =
+    still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
+      (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
+
+pub pictures-impl-Album-next-returns-then-is_empty-clause-waiting : goal.pictures-impl-Album-next-returns-then-is_empty-clause-waiting-goal
+pictures-impl-Album-next-returns-then-is_empty-clause-waiting it _ _ =
     still-waits {left = it.borrow-tidy.new} it.args.engine.now it.ranges.engine-invariant.sane.size.1 it.tidy.ensures.same it.tidy.ensures.owing
       (ap (λ (album : Album). album.marks) it.end-self) (ap (λ (album : Album). album.owing) it.end-self)
 

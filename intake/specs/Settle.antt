@@ -1,13 +1,13 @@
--- From a conversation whose pictures are there to a request for the engine.
+-- From a conversation whose pictures have sizes to a request for the engine.
 
 from Prim.Native.Nat use ℕ
 from Rattle.chat.specs.Prompt use ends_thinking
 from Rattle.http.specs use answer, other_failure
-from Rattle.http.types use JsonText, Overloaded, Unavailable
+from Rattle.http.types use BadRequest, JsonText, Overloaded, Unavailable
 from Rattle.intake.specs.Draft use ask_for, count_said, reads_after, unfit, until_of
 from Rattle.intake.specs.Refuse use misfit_said, open_wrong, other_wrong, refusal
 from Rattle.intake.specs.Reply use input_wrong, reply_ask
-from Rattle.intake.types use Aim, Draft, Goal, Say, Task
+from Rattle.intake.types use Aim, Draft, Goal, Say, Task, Voice
 from Rattle.job.types use shape-Kind as Kind
 from Rattle.job.specs use plain_failure
 from Rattle.json.specs use ascii, written
@@ -28,24 +28,29 @@ wrong_in (Goal.Answer Kind.Message _) message = other_wrong message
 wrong_in (Goal.Answer _ _) message = open_wrong message
 wrong_in (Goal.Response _) message = input_wrong Value message
 
-abbrev pub overloaded : (message : List ℕ) → List ℕ
-overloaded message = answer Overloaded JsonText (written false (other_failure (ascii "overloaded_error") message))
-
 abbrev pub path_at : (places : List (List ℕ)) (at : ℕ) → List ℕ
 path_at places at = elim (get_elem? places at) [ Some path ↦ path | None ↦ ascii "input" ]
 
--- What a client hears whose picture at `at` can't be read. `is_full` says that all requests together have too many
--- pictures now.
-abbrev pub picture_wrong : Goal → (at : ℕ) (message : List ℕ) (is_full : Bool) → List ℕ
-picture_wrong (Goal.Response reply) at message true =
-    said Unavailable (ascii "server_error") (Some (path_at reply.places at)) None message
-picture_wrong (Goal.Response reply) at message false =
-    refused (record { reason = Value; param = path_at reply.places at; message = message; })
-picture_wrong (Goal.Answer Kind.Message _) _ message true = overloaded message
-picture_wrong Goal.Count _ message true = overloaded message
-picture_wrong (Goal.Answer _ _) _ message true =
-    answer Unavailable JsonText (written false (plain_failure message))
-picture_wrong goal _ message false = wrong_in goal message
+-- Each interface says it in its own way.
+abbrev pub voice_of : Goal → Voice
+voice_of (Goal.Response reply) = Voice.Response reply.places
+voice_of (Goal.Answer Kind.Message _) = Voice.Other
+voice_of (Goal.Answer _ _) = Voice.Open
+voice_of Goal.Count = Voice.Other
+
+-- What a client hears who can't have its pictures, or not the one at `at`. `is_full` says that it may try again later.
+abbrev pub picture_wrong : Voice → (at : Option ℕ) (message : List ℕ) (is_full : Bool) → List ℕ
+picture_wrong Voice.Open _ message true = answer Unavailable JsonText (written false (plain_failure message))
+picture_wrong Voice.Open _ message false = open_wrong message
+picture_wrong Voice.Other _ message true = answer Overloaded JsonText (written false (other_failure (ascii "overloaded_error") message))
+picture_wrong Voice.Other _ message false = other_wrong message
+picture_wrong (Voice.Response places) (Some at) message true =
+    said Unavailable (ascii "server_error") (Some (path_at places at)) None message
+picture_wrong (Voice.Response places) (Some at) message false =
+    refused (record { reason = Value; param = path_at places at; message = message; })
+picture_wrong (Voice.Response _) None message true =
+    said Unavailable (ascii "server_error") None (Some (ascii "server_is_overloaded")) message
+picture_wrong (Voice.Response _) None message false = said BadRequest (ascii "invalid_request_error") None None message
 
 abbrev pub settle_aim : Kind → Aim → WithImages → (thinks : Bool) (until : Option ℕ) (pictures most : ℕ) → Task
 settle_aim kind aim made thinks until pictures most = elim (unfit aim.options pictures) [

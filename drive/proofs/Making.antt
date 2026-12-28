@@ -112,7 +112,7 @@ looks-all [] _ _ _ _ _ = _
 looks-all (one ∷ rest) prompt text are covers short =
     let inside = (covers one.mark (0, refl)).inside in
     let count : picture_rows one.mark.rows one.mark.columns ≡ one.mark.count = grind only are in
-    ((grind only are, omega only (inside, count, short)),
+    ((grind only are, omega only (inside, count, short), count),
       looks-all rest prompt text (grind only are) (λ mark there. covers mark (suc there.0, there.1)) short)
 
 needed-looks : (kept : ℕ) (all : List Picture) → All_look all → All_look (needed kept all)

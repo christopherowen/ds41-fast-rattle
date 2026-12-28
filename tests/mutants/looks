@@ -40,19 +40,6 @@ self.groups[0].left.pop().unwrap()
 =>
     group.wrong.is_some() || !works
 ----
-shots: Ok(sorted(shots, order.as_slice()))
-=>
-shots: Ok(sorted(shots, order.as_slice().split_at(order.len() / 2).0))
-----
-        let Group { number, shots, order, wrong, .. } = self.groups.remove(0);
-=>
-        let Group { shots, order, wrong, .. } = self.groups.remove(0);
-        let number = if self.groups.is_empty() { 0 } else { self.groups[0].number };
-----
-            if let Some(shot) = left[at].take() {
-=>
-            if let Some(shot) = left.remove(at) {
-----
                 self.groups.remove(at);
 =>
                 self.groups.remove(self.groups.len() - 1);
@@ -67,11 +54,6 @@ shots: Ok(sorted(shots, order.as_slice().split_at(order.len() / 2).0))
 =>
             works = true;
         }
-----
-            self.key.more(left.split_at(count).0);
-=>
-            if count == left.len() { return; }
-            self.key.more(left.split_at(count).0);
 ----
                 asking.went(if count < most { count } else { most });
 =>
@@ -93,3 +75,122 @@ if asking.next().len() < 65536 { Work::Hears(asking.sent()) }
 Heard::Wrong => self.ends(),
 =>
 Heard::Wrong => {}
+----
+shots: Ok(shots) })
+=>
+shots: Ok(Vec::new()) })
+----
+            if let Some(file) = left[at].take() {
+
+=>
+            if let Some(file) = left.remove(at) {
+
+----
+all.push(File { at, key, bytes, size, grid });
+=>
+all.push(File { at: 0, key, bytes, size, grid });
+----
+return Err(wrong(at, text(refusal(why))))
+=>
+return Err(wrong(0, text(refusal(why))))
+----
+if rows > MOST_ROWS as u64 {
+=>
+if rows >= MOST_ROWS as u64 {
+----
+let key = Key::of(&[], bytes.as_slice());
+=>
+let key = Key::of(&[], bytes.as_slice().split_at(bytes.len() / 2).0);
+----
+at = at.saturating_add(tokens as usize);
+=>
+at = at.saturating_add(rows as usize);
+----
+Mark { start, count: tokens, rows, columns, key: file.key }
+=>
+Mark { start, count: tokens, rows: columns, columns: rows, key: file.key }
+----
+    if needs > MOST_HELD {
+
+=>
+    if needs >= MOST_HELD {
+
+----
+if beside.is_busy { later() } else {
+=>
+if !beside.is_busy { later() } else {
+----
+let files = beside.files.saturating_add(beside.keeps);
+=>
+let files = beside.files;
+----
+    if files > limit {
+
+=>
+    if files > MOST_KEPT {
+
+----
+let held = beside.patches.saturating_add(waiting);
+=>
+let held = beside.patches;
+----
+let held = beside.patches.saturating_add(waiting);
+=>
+let held = waiting;
+----
+if held > MOST_HELD || needs > MOST_HELD - held {
+=>
+if needs > MOST_HELD {
+----
+let above = there.saturating_sub(floor.saturating_mul(1_048_576));
+=>
+let above = there;
+----
+if above < MOST_KEPT { above } else { MOST_KEPT }
+=>
+above
+----
+bytes.saturating_add(1_048_575) / 1_048_576
+=>
+bytes / 1_048_576
+----
+push_number(&mut out, mib(needs));
+    out.extend_from_copies(b" MiB, the server
+=>
+push_number(&mut out, needs);
+    out.extend_from_copies(b" MiB, the server
+----
+judged(beside, self.needs(), needs)
+=>
+judged(beside, 0, needs)
+----
+shots: Vec::new(), at: 0, wrong: None, needs });
+=>
+shots: Vec::new(), at: 0, wrong: None, needs: 0 });
+----
+            return Err(wrong);
+        }
+        if self.is_gone() {
+=>
+            self.groups = Vec::new();
+            return Err(wrong);
+        }
+        if self.is_gone() {
+----
+        all = all.saturating_add(patch_bytes(file.grid.rows, file.grid.columns));
+=>
+        all = patch_bytes(file.grid.rows, file.grid.columns);
+----
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+=>
+    while at < prompt.len() && prompt[at] == PLACEHOLDER {
+----
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+        at += 1;
+=>
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+        at += 2;
+----
+        at = next_row(prompt, at);
+=>
+        at = next_row(prompt, 0);

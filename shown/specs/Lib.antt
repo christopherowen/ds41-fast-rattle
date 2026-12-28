@@ -72,12 +72,12 @@ rows_in slot (one ∷ rest) = cond (eqb one.slot slot) (one.end - one.from) 0 + 
 abbrev pub place_fits : (slot from_ rows length : ℕ) → List Place → Bool
 place_fits slot from_ rows length places =
     leb (from_ + rows) 1048576 && (ltb length (from_ + rows) && (leb (end_in slot 0 places) from_
-      && (ltb (count_in slot places) 32 && leb (rows_in slot places) (16384 - rows))))
+      && (ltb (count_in slot places) 128 && leb (rows_in slot places) (26214 - rows))))
 
 abbrev pub may_place : (slot from_ number length : ℕ) → Shown → Bool
 may_place slot from_ number length old =
     let rows = rows_of number old.pictures in
-    has_picture number old.pictures && (leb rows 16384 && place_fits slot from_ rows length old.places)
+    has_picture number old.pictures && (leb rows 26214 && place_fits slot from_ rows length old.places)
 
 abbrev pub placed : (slot from_ number length : ℕ) → Shown → Option Shown
 placed slot from_ number length old =

@@ -1,10 +1,13 @@
--- The bytes that a key is the hash of.
+-- The bytes that a key is the hash of, and when two keys are the same.
 
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.digest.specs use Holds, sha256
 from Rattle.gallery.types use key-Making as Making
+from RattleGenerated.Prelude use ◌&&◌
+from native.Bool use eqb
 from native.List use length
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌≢◌
 from std.Path use ◌≡◌
@@ -28,3 +31,9 @@ pub record Collision : Type 0 where
 -- The key in the making is that of these weights, and of a file that begins with these bytes.
 abbrev pub Makes : Making → (weights before : List ℕ) → Type 0
 Makes now weights before = Holds now.hash (message weights before)
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (one ∷ rest) (other ∷ others) = eqb one other && same rest others

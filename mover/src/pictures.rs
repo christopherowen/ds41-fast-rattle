@@ -35,8 +35,8 @@ pub const MOST_TILES: usize = MOST_ROWS - 3;
 pub const MOST_PATCHES: usize = MOST_TILES * TILE * TILE;
 /// Of the places of a slot that haven't run: what a prompt may have. `kVisionMaxImagesPerReq` and
 /// `kVisionMaxTokensPerReq`.
-const MOST_PLACES: usize = 32;
-const MOST_PLACED: u32 = 16384;
+const MOST_PLACES: usize = 128;
+const MOST_PLACED: u32 = 26_214;
 
 /// How many rows and columns of patches a picture has. `VisionGrid1214`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,9 +344,11 @@ mod tests {
         assert!(places.add(0, 0, LONGEST - 3, 7, 4).is_err(), "it ends past the longest text");
         places.add(0, 0, LONGEST - 4, 7, 4).unwrap();
         assert!(places.add(0, 0, 10, 7, 4).is_err(), "it comes before the last one");
-        for at in 0..16 {
+        for at in 0..MOST_PLACED / 1024 {
             places.add(1, 0, at * 1024, 7, 1024).unwrap();
         }
+        let last = MOST_PLACED / 1024 * 1024;
+        places.add(1, 0, last, 7, (MOST_PLACED - last) as usize).unwrap();
         assert!(places.add(1, 0, MOST_PLACED, 7, 4).is_err(), "too many rows");
         for at in 0..MOST_PLACES as u32 {
             places.add(2, 0, at * 4, 7, 4).unwrap();

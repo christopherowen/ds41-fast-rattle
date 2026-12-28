@@ -5,5 +5,3 @@ pub mod Goals
 pub mod Keys
 pub mod Kinds
 pub mod Lists
-pub mod Promises
-pub mod States

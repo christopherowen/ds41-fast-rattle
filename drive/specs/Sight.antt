@@ -1,0 +1,118 @@
+-- What the engine needs of a request's pictures before it can have the request. Sums end at the largest number of 64
+-- bits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.admit.specs.Memory use IsFirst
+from Rattle.begin.specs use Lists, all_starts, way_at
+from Rattle.begin.specs.Faults use allowed
+from Rattle.begin.types use Way
+from Rattle.drive.specs use cached_by
+from Rattle.drive.specs.Pictures use is_held, marks_in
+from Rattle.drive.types use
+    books-Books as Books, pictures-Held as Held, pictures-Owing as Owing, pictures-Picture as Picture,
+    request-Request as Request, request-Waiting as Waiting, sight-Sight as Sight
+from Rattle.gallery.specs use same
+from Rattle.gallery.types use key-Key as Key
+from Rattle.serve.specs use sensible
+from Rattle.serve.types use Engine
+from Rattle.shown.specs use has_place
+from Rattle.shown.types use Place, Shown
+from RattleGenerated.Prelude use None, Some, cond, min
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub plus : ℕ → ℕ → ℕ
+plus one other = min (one + other) 18446744073709551615
+
+-- `enter` refuses all others.
+abbrev pub matches : (prompt : List ℕ) (most : ℕ) → Type 0
+matches prompt most = (0 < length prompt) × (length prompt ≤ 1048576) × (most ≤ 1048576)
+
+-- ## How many rows of others it begins with
+
+-- As many as `admit` would find for it now.
+abbrev pub Reuses : Books → Engine → Request → (kept : ℕ) → Type 0
+Reuses books engine request kept =
+    (limits : List ℕ) × (ways : List Way) × (choice : ℕ)
+      × Lists books.pasts engine (length request.prompt) request.prompt (marks_in request.pictures) request.salt
+          (allowed books.pasts.origins.slots limits) ways
+      × IsFirst (sensible engine.texts request.prompt (all_starts ways)) (length request.prompt + request.most) engine.memory choice
+      × (kept ≡ cached_by (way_at ways choice))
+
+-- If it has to wait, nobody knows that yet.
+abbrev pub Keeps : Books → Engine → Request → (is_busy : Bool) → (kept : ℕ) → Type 0
+Keeps books engine request is_busy kept =
+    ((is_busy ≡ true ⊎ request.pictures ≡ []) × (kept ≡ 0)) ⊎ ((is_busy ≡ false) × Reuses books engine request kept)
+
+abbrev pub is_after : (kept : ℕ) → Picture → Bool
+is_after kept one = ltb kept (one.mark.start + one.mark.count)
+
+abbrev pub comes_before : (kept : ℕ) → Key → List Picture → Bool
+comes_before _ _ [] = false
+comes_before kept key (one ∷ rest) =
+    (is_after kept one && same one.mark.key.hash key.hash) || comes_before kept key rest
+
+abbrev pub rows_from : (all kept : ℕ) → List Picture → ℕ
+rows_from all _ [] = all
+rows_from all kept (one ∷ rest) = rows_from (cond (is_after kept one) (plus all one.mark.count) all) kept rest
+
+-- ## Whose pixels have to be read
+
+-- No row of it may be missing from the ones that the request takes from others, or that the mover has.
+abbrev pub lacks_here : (kept : ℕ) → List Held → (before : List Picture) → Picture → Bool
+lacks_here kept held before one = is_after kept one
+    && (eqb (length one.patches) 0 && (not (is_held one.mark.key held) && not (comes_before kept one.mark.key before)))
+
+abbrev pub lacks_pixels : (kept : ℕ) → List Held → List Picture → (at : ℕ) → Bool
+lacks_pixels kept held pictures at = elim (get_elem? pictures at) [
+  | None ↦ false
+  | Some one ↦ lacks_here kept held (take at pictures) one
+]
+
+abbrev pub lacking_from : (kept : ℕ) → List Held → List Picture → (at left : ℕ) → List ℕ
+lacking_from _ _ _ _ zero = []
+lacking_from kept held pictures at (suc left) =
+    let later = lacking_from kept held pictures (at + 1) left in
+    cond (lacks_pixels kept held pictures at) (at ∷ later) later
+
+abbrev pub lacking : (kept : ℕ) → List Held → List Picture → List ℕ
+lacking kept held pictures = lacking_from kept held pictures 0 (length pictures)
+
+-- ## Whether there is room
+
+-- They are in their places, and the text of some slot still needs them.
+abbrev pub placed_from : (all : ℕ) → List Place → List Held → ℕ
+placed_from all _ [] = all
+placed_from all places (one ∷ rest) =
+    placed_from (cond (has_place one.number places) (plus all one.rows) all) places rest
+
+abbrev pub owed_from : (all : ℕ) → List Owing → ℕ
+owed_from all [] = all
+owed_from all (one ∷ rest) = owed_from (rows_from all 0 one.left) rest
+
+abbrev pub waiting_from : (all : ℕ) → List Waiting → ℕ
+waiting_from all [] = all
+waiting_from all (one ∷ rest) = waiting_from (plus all one.rows) rest
+
+abbrev pub rows_due : Books → Shown → ℕ
+rows_due books shown =
+    waiting_from (owed_from (placed_from 0 shown.places books.album.held) books.album.owing) books.waiting
+
+-- A new request waits behind all others, with the rows that count for it.
+abbrev pub joined : List Waiting → Request → (rows id : ℕ) → List Waiting
+joined all request rows id =
+    all ++ record { id = id; request = record request { held = None; }; rows = rows; first = None; } ∷ []
+
+abbrev pub room_for : (rows due : ℕ) → Sight
+room_for rows due = cond (ltb 26214 (plus rows due)) Sight.Full (Sight.Whole rows)
+
+-- First come the pixels. Only then does it count how many rows all others need.
+abbrev pub sight_of : (kept due : ℕ) (is_busy : Bool) → List Held → List Picture → Sight
+sight_of kept due is_busy held pictures = elim (lacking kept held pictures) [
+  | [] ↦ room_for (rows_from 0 kept pictures) due
+  | at ∷ rest ↦ Sight.Lacks (at ∷ rest) is_busy
+]

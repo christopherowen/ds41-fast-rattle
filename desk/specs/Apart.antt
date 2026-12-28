@@ -12,10 +12,10 @@ from Rattle.job.types use fault-Fault as Fault
 from Rattle.pace.types use stream-Sent as Sent
 from Rattle.respond.specs use told_fault
 from Rattle.seat.specs use
-    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, has_same,
+    Ask, Came, Enter, Moment, News as Heard, Place as Seated, Request, Say, Tick, Took, has_same,
     is_entry, is_reading, number_after, number_in, step
 from Rattle.seat.specs.Meaning use number-kept, true_or_not
-from Rattle.seat.types use Asks, Ends, Fails, Limits, Looks, Open, Reads, Runs, Whole
+from Rattle.seat.types use Asks, Ends, Fails, Limits, Open, Reads, Runs, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -153,7 +153,6 @@ break-same vocabulary limits ready now place = by place.stage
     by (Runs id work) = kept (Runs id work) (Heard [] (Some (Fails Fault.Gone)) 0 now) refl
     by (Asks work) = kept (Asks work) (Say (no_room work ready) now) refl
     by Open = kept Open (Say (told_fault Fault.Gone) now) refl
-    by (Looks draft) = kept (Looks draft) (Say (told_fault Fault.Gone) now) refl
     by (Reads _ _) = refl
     by (Whole _) = refl
     by Ends = refl
@@ -247,7 +246,6 @@ enter-number vocabulary limits place id now = by place.stage
     by (Reads _ _) = inl refl
     by (Whole _) = inl refl
     by Open = inl refl
-    by (Looks _) = inl refl
     by Ends = inl refl
 
 pub told-rises : (vocabulary : Vocabulary) (limits : Limits) (number : ℕ) (event : Moment) (spots : List Spot)
@@ -358,8 +356,6 @@ told-fine vocabulary limits number (Took count now) spots next _ fine =
     fewer-fine (told-fewer vocabulary limits number (Took count now) spots refl) next fine
 told-fine vocabulary limits number (Tick now) spots next _ fine =
     fewer-fine (told-fewer vocabulary limits number (Tick now) spots refl) next fine
-told-fine vocabulary limits number (Look draft) spots next _ fine =
-    fewer-fine (told-fewer vocabulary limits number (Look draft) spots refl) next fine
 told-fine vocabulary limits number (Say answer now) spots next _ fine =
     fewer-fine (told-fewer vocabulary limits number (Say answer now) spots refl) next fine
 told-fine vocabulary limits number (Ask work) spots next _ fine =
@@ -368,5 +364,3 @@ told-fine vocabulary limits number (Heard tokens done cached now) spots next _ f
     fewer-fine (told-fewer vocabulary limits number (Heard tokens done cached now) spots refl) next fine
 told-fine vocabulary limits number Request spots next _ fine =
     fewer-fine (told-fewer vocabulary limits number Request spots refl) next fine
-told-fine vocabulary limits number Pictures spots next _ fine =
-    fewer-fine (told-fewer vocabulary limits number Pictures spots refl) next fine

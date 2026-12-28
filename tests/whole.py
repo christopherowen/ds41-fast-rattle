@@ -121,13 +121,14 @@ def text_of(tokens):
 
 class Picture:
     """An image with noise, `high` and `wide` patches of 14 by 14 pixels. From 1510 patches on, and with 1024 rows at most,
-    nobody makes it larger or smaller. `folder` gets its pixels for the toy, with no format around them."""
+    nobody makes it larger or smaller. `folder` gets its pixels for the toy, with no format around them. The file of a
+    plain one is small: its lines are all the same."""
 
-    def __init__(self, dice, folder, high, wide):
+    def __init__(self, dice, folder, high, wide, plain=False):
         self.high, self.wide, self.rows = high, wide, (high + 2) // 3 * ((wide + 2) // 3 + 1) + 2
         assert high * wide >= 1510 and self.rows <= 1024
         line = 3 * 14 * wide
-        pixels = dice.randbytes(14 * high * line)
+        pixels = dice.randbytes(line) * (14 * high) if plain else dice.randbytes(14 * high * line)
         self.file = Path(folder) / f'{dice.randrange(1 << 64):x}.rgb'
         self.file.write_bytes(pixels)
         # Each line has the number of its filter first, and 0 is none.
@@ -477,8 +478,8 @@ class Whole(unittest.TestCase):
         self.album = rows
         shutil.copy(self.built / 'pictures', self.home(0) / 'ds41-run' / 'pictures')
 
-    def picture(self, dice, high=39, wide=42):
-        return Picture(dice, self.nodes, high, wide)
+    def picture(self, dice, high=39, wide=42, plain=False):
+        return Picture(dice, self.nodes, high, wide, plain)
 
     def start(self, words=FEW, bad=0, right=75, missing=5, manner=0, told=(), **settings):
         """All ranks run, with a toy that has so many tokens. One row in `bad` has no numbers. Of 100 drafts so many are
@@ -1745,6 +1746,34 @@ class Whole(unittest.TestCase):
             self.assertIn('error', json.loads(answer.bytes))
             self.assertIn(why, answer.bytes)
 
+    def test_many_pictures(self):
+        """The patches of all pictures of a conversation would need too much memory, but the ranks have most of them. So
+        nobody reads their files again, and only a request with as many new ones is refused."""
+        self.sees(26214)
+        self.start()
+        dice = random.Random(35)
+        # Each needs 3.7 MiB for its patches, and 197 rows.
+        all_of = [self.picture(dice, plain=True) for _ in range(75)]
+        first = ['Look at these', *all_of[:60]]
+        _, _, _, want = self.request(dice, 'chat', False, prompt=[('user', first)], most=30, sampled=False)
+        self.shows(dice, 'chat', False, *first, most=30, sampled=False)
+        turns = [('user', first), ('assistant', want.text)]
+        usage = self.shows(dice, 'chat', True, *all_of[60:], 'And these?', turns=turns, most=30, sampled=False)
+        self.assertGreater(usage['cached'], 11000)
+        # Nobody reads a file now, and those that the ranks have need nobody.
+        reads = self.child(0, 'pictures')
+        os.kill(reads, signal.SIGSTOP)
+        self.shows(dice, 'message', False, all_of[70], 'and', all_of[3], 'and', all_of[70], most=20)
+        os.kill(reads, signal.SIGCONT)
+        # 75 new ones need 276 MiB.
+        news = [self.picture(dice, plain=True) for _ in range(75)]
+        why = b'the pixels of the images in this request need 276 MiB, the server takes 256 MiB at a time'
+        self.no_picture(*news, why=why)
+        # The others go when these need their memory.
+        self.shows(dice, 'chat', False, *news[:40], 'What are they?', most=20)
+        self.works()
+        self.stop()
+
     def test_pictures_that_are_refused(self):
         self.sees(600)
         self.start()
@@ -1755,10 +1784,10 @@ class Whole(unittest.TestCase):
         self.no_picture(text, why=b'neither valid PNG nor valid JPEG')
         self.no_picture(fine, 'and', cut, why=b'failed to decode PNG/JPEG pixel data')
         tiny = 'data:image/png;base64,' + base64.b64encode(fine.png[:40]).decode()
-        self.no_picture(*[{'type': 'image_url', 'image_url': {'url': tiny}}] * 33, why=b'32')
+        self.no_picture(*[{'type': 'image_url', 'image_url': {'url': tiny}}] * 129, why=b'128')
         self.no_picture({'type': 'image_url', 'image_url': {'url': 'https://example.com/a.png'}})
         # There is memory for 600 rows, and this has 926.
-        self.no_picture(large, statuses=(503, 503), why=b'the engine has no room for this request')
+        self.no_picture(large, statuses=(503, 503), why=b'not enough free memory for this request right now')
         self.shows(dice, 'chat', True, fine, 'What is this?')
         self.works()
         self.stop()
@@ -1787,8 +1816,10 @@ class Whole(unittest.TestCase):
         self.works()
         os.kill(reads, signal.SIGCONT)
         self.check(waits.whole(), want, tokens, 'chat', True)
-        # Nobody reads pictures any more.
+        # Nobody reads pictures any more. The ranks still have this one.
         os.kill(reads, signal.SIGSTOP)
+        self.check(Answer(path, body).whole(), want, tokens, 'chat', True)
+        path, body, _, _ = self.request(dice, 'chat', True, prompt=[('user', [self.picture(dice)])], most=20)
         waits = Answer(path, body)
         self.works()
         os.kill(reads, signal.SIGKILL)

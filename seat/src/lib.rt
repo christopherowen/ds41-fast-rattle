@@ -25,7 +25,6 @@ ghost { from RattleGenerated.Prelude use None, Some };
 
 use http::answer::reply_for;
 use http::{Reader, Request};
-use intake::Draft;
 use job::fault::Fault;
 use job::shape::Kind;
 use job::{Job, Then};
@@ -77,8 +76,6 @@ pub enum Stage {
     Whole(Request),
     /// Somebody reads it.
     Open,
-    /// The request waits for its pictures. Later it can wait for the form of its answer too.
-    Looks(Draft),
     /// The engine is asked, and hasn't given it a number.
     Asks(Work),
     /// The engine has the request, by this number.
@@ -117,8 +114,6 @@ pub enum Event<'a> {
     Took(usize),
     /// Time has gone by.
     Tick,
-    /// The pictures of the request aren't there.
-    Look(Draft),
     /// The answer to a request that needs no engine, or that the engine doesn't take.
     Say(Vec<u8>),
     /// The engine is asked for this.
@@ -515,7 +510,6 @@ impl Seat {
             Event::Came(bytes) => self.came(bytes, now, limits),
             Event::Took(count) => self.took(count, now, limits),
             Event::Tick => self.tick(now, limits),
-            Event::Look(draft) => After { seat: Some(self.look(draft)), cancel: None, stored: None },
             Event::Say(answer) => self.say(answer, now, limits),
             Event::Ask(work) => After { seat: Some(self.ask(work)), cancel: None, stored: None },
             Event::Enter(id) => After { seat: Some(self.enter(id, now, limits)), cancel: None, stored: None },
@@ -569,17 +563,6 @@ impl Seat {
         ensures { result ≡ specs.is_stuck now (view self.now).line }
     {
         self.line.is_stuck(now)
-    }
-
-    /// The conversation, while its pictures aren't there.
-    #[total]
-    pub fn looks(&self) -> Option<&Draft>
-        ensures { elim result [ Some draft ↦ Some draft.now | None ↦ None ] ≡ specs.looks self.now.stage }
-    {
-        match &self.stage {
-            Stage::Looks(draft) => Some(draft),
-            _ => None,
-        }
     }
 
     /// These bytes came from the client. What comes after its request is of no use.
@@ -659,30 +642,6 @@ impl Seat {
         }
     }
 
-    /// The conversation whose pictures are there now.
-    #[total]
-    pub fn draft(self) -> (Seat, Option<Draft>)
-        ensures { (view result.0, result.1) ≡ specs.drafted (view self) }
-    {
-        let Seat { stage, line, until } = self;
-        match stage {
-            Stage::Looks(draft) => (Seat { stage: Stage::Open, line, until }, Some(draft)),
-            stage => (Seat { stage, line, until }, None),
-        }
-    }
-
-    /// The pictures of the request aren't there.
-    #[total]
-    fn look(self, draft: Draft) -> Seat
-        ensures { view result ≡ specs.looked (view self) draft }
-    {
-        let Seat { stage, line, until } = self;
-        match stage {
-            Stage::Open => Seat { stage: Stage::Looks(draft), line, until },
-            stage => Seat { stage, line, until },
-        }
-    }
-
     /// The answer to a request that needs no engine, or that the engine doesn't take.
     #[total]
     fn say(self, answer: Vec<u8>, now: u64, limits: &Limits) -> After
@@ -692,7 +651,6 @@ impl Seat {
         let Seat { stage, line, until } = self;
         match stage {
             Stage::Open => end(line, answer, None, now, limits),
-            Stage::Looks(_) => end(line, answer, None, now, limits),
             Stage::Asks(_) => end(line, answer, None, now, limits),
             stage => stay(stage, line, until),
         }

@@ -1,15 +1,18 @@
 -- What the books know of the pictures in the texts of the slots.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
-from Rattle.drive.types use pictures-Album as Album, pictures-Held as Held, pictures-Owing as Owing, pictures-Picture as Picture
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.drive.types use
+    pictures-Album as Album, pictures-Held as Held, pictures-Owing as Owing, pictures-Picture as Picture,
+    request-Waiting as Waiting
 from Rattle.gallery.specs use overlapped, runs_as, same
 from Rattle.gallery.types use key-Key as Key, prefix_image-Mark as Mark
 from Rattle.orders.specs use picture_fits, picture_rows
 from Rattle.orders.types use Order
 from Rattle.serve.specs use is_its, job_of
 from Rattle.serve.types use Engine, Part
-from Rattle.shown.types use Place
-from RattleGenerated.Prelude use None, Some, cond, leb, ⊤
+from Rattle.shown.specs use has_place
+from Rattle.shown.types use Place, Shown
+from RattleGenerated.Prelude use None, Some, cond, leb, min, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_elem?, get_or, length, set
 from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
@@ -35,16 +38,21 @@ prompt_fits _ _ [] = true
 prompt_fits at pictures (token ∷ rest) =
     (ltb token 129280 && (not (eqb token 129264) || has_row at pictures)) && prompt_fits (at + 1) pictures rest
 
+-- The mover takes its patches, if it has some.
+abbrev pub may_look : Picture → Bool
+may_look one = eqb (length one.patches) 0 || picture_fits one.mark.rows one.mark.columns one.patches
+
 -- The mover takes them, and they have as many rows as the prompt has for them.
 abbrev pub are_pictures : List Picture → Bool
 are_pictures [] = true
 are_pictures (one ∷ rest) =
-    (picture_fits one.mark.rows one.mark.columns one.patches && eqb (picture_rows one.mark.rows one.mark.columns) one.mark.count)
-      && are_pictures rest
+    (may_look one && eqb (picture_rows one.mark.rows one.mark.columns) one.mark.count) && are_pictures rest
 
--- The mover can compute it, and its first row can be one of a prompt.
+-- The mover can compute it once it has patches, its first row can be one of a prompt, and it has as many rows as it
+-- says.
 abbrev pub Can_look : Picture → Type 0
-Can_look one = (picture_fits one.mark.rows one.mark.columns one.patches ≡ true) × (one.mark.start < 1048576)
+Can_look one = (may_look one ≡ true) × (one.mark.start < 1048576)
+    × (picture_rows one.mark.rows one.mark.columns ≡ one.mark.count)
 
 abbrev pub All_look : List Picture → Type 0
 All_look [] = ⊤
@@ -96,6 +104,37 @@ put_marks all slot marks = cond (ltb slot (length all)) (set all slot marks) all
 abbrev pub number_of : Key → List Held → Option ℕ
 number_of _ [] = None
 number_of key (one ∷ rest) = cond (same one.key.hash key.hash) (Some one.number) (number_of key rest)
+
+abbrev pub is_held : Key → List Held → Bool
+is_held _ [] = false
+is_held key (one ∷ rest) = same one.key.hash key.hash || is_held key rest
+
+-- One of them has no patches, so it needs what the mover has of this very picture.
+abbrev pub counts_on : Key → List Picture → Bool
+counts_on _ [] = false
+counts_on key (one ∷ rest) = (eqb (length one.patches) 0 && same one.mark.key.hash key.hash) || counts_on key rest
+
+abbrev pub owing_counts_on : Key → List Owing → Bool
+owing_counts_on _ [] = false
+owing_counts_on key (one ∷ rest) = counts_on key one.left || owing_counts_on key rest
+
+abbrev pub waiting_counts_on : Key → List Waiting → Bool
+waiting_counts_on _ [] = false
+waiting_counts_on key (one ∷ rest) = counts_on key one.request.pictures || waiting_counts_on key rest
+
+-- The bytes of what the mover has.
+abbrev pub held_from : (all : ℕ) → List Held → ℕ
+held_from all [] = all
+held_from all (one ∷ rest) = held_from (min (all + one.rows * 10240) 18446744073709551615) rest
+
+-- The mover forgets one of these. No request counts on it, and no text needs it.
+pub record Goes (album : Album) (waiting : List Waiting) (shown : Shown) (number : ℕ) : Type 0 where
+  pub one : Held
+  pub among : (at : ℕ) × (get_elem? album.held at ≡ Some one)
+  pub is : one.number ≡ number
+  pub unplaced : has_place number shown.places ≡ false
+  pub unowed : owing_counts_on one.key album.owing ≡ false
+  pub unawaited : waiting_counts_on one.key waiting ≡ false
 
 -- Some request still needs these, in this order.
 abbrev pub Waited : List Owing → List Picture → Type 0

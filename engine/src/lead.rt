@@ -15,8 +15,8 @@ use crate::log::{copy, digit, say};
 use crate::{files, look, net_of, shown, tell, usual, CARDS, FROM_PICTURES, MESSAGE, PIPES, TO_PICTURES};
 use decimal::fixed::push_number;
 use desk::Hall;
-use door::{Asked, Door, Eyes};
-use drive::{Drive, Fault, Next};
+use door::{Asked, Door, Eyes, Room};
+use drive::{Drive, Fault, Next, Sight};
 use forms::Forms;
 use links::clock::{self, SECOND};
 use links::star::Links;
@@ -381,15 +381,21 @@ fn serve_until(settings: &Settings, guide: Guide, drive: Drive, door: &mut Door)
         let now = time()?;
         for asked in door.asked() {
             match asked {
-                Asked::Request { key, request } => {
-                    let id = drive.enter(request);
-                    door.entered(key, id, now);
-                    if rests {
-                        there = there.saturating_add(1);
+                Asked::Request { key, request } => match drive.sight(&request) {
+                    Sight::Whole { rows } => {
+                        let id = drive.enter(request, rows);
+                        door.entered(key, id, now);
+                        if rests {
+                            there = there.saturating_add(1);
+                        }
                     }
-                }
+                    Sight::Lacks { which, is_busy } => {
+                        let (patches, free, floor) = (drive.patch_memory(), free(&guide), settings.floor as u64);
+                        door.look(key, request, which, Room { patches, is_busy, free, floor }, now);
+                    }
+                    Sight::Full => door.full(key, now),
+                },
                 Asked::Cancel { id } => drive.cancel(id),
-                Asked::Look { key } => door.look(key, drive.patch_memory(), now),
                 Asked::Page { key } => door.page(key, gauges::page(&shown::engine(&drive, settings), door.front()), now),
             }
         }

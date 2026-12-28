@@ -66,6 +66,18 @@ impl Memory {
         if wanted < there { 0 } else { wanted - there }
     }
 
+    /// The first of these choices that is possible. It is their number if the request can only begin with nothing.
+    #[total]
+    pub fn first(&self, choices: &[Start], end: u32) -> usize
+        ensures { IsFirst choices.now end self.now result }
+    {
+        let mut at = 0;
+        while at < choices.len() && !self.usable(choices[at], end) {
+            at += 1;
+        }
+        at
+    }
+
     /// How many pages more need memory, so that `admit` can take the first of these choices that is possible without
     /// evicting a slot for want of pages, and isn't short of them.
     #[total]
@@ -75,10 +87,7 @@ impl Memory {
                 × (result ≡ lacking (start_at choices.now choice) end self.now)
         }
     {
-        let mut at = 0;
-        while at < choices.len() && !self.usable(choices[at], end) {
-            at += 1;
-        }
+        let at = self.first(choices, end);
         let start = if at < choices.len() { choices[at] } else { Start::Cold };
         let (takes, free) = (self.takes(start, end), self.slots.free_pages());
         let (wanted, there) = (self.wanted() + fork_pages(0, end), self.slots.pages());

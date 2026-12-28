@@ -3,14 +3,13 @@
 from Prim.Native.Nat use suc, ℕ
 from Rattle.http.specs use finished, is_over, run, waits
 from Rattle.http.types use Reader, Request as Asked, Why
-from Rattle.intake.types use Draft
 from Rattle.job.specs use begun, client, taken
 from Rattle.job.types use Job, Then as Next
 from Rattle.respond.specs use News as RunNews, client as run_client, taken as run_taken
 from Rattle.respond.types use Run, Stored, Then
 from Rattle.seat.specs.Line use Flow, is_empty, is_stuck, later, took
 from Rattle.seat.specs.Play use
-    Answer, Ask, Aside, Batch, Came, Enter, Look, Moment, News, Piece, Pictures, Real, Request, Say, Tick, Took,
+    Answer, Ask, Aside, Batch, Came, Enter, Moment, News, Piece, Real, Request, Say, Tick, Took,
     and_then, answer_for, has_same, hurries, in_steps, is_calm, is_entry, late_for, news_in, number_after, play, real,
     refuses, saying, says, silent, speaks, step, storing, then_on
 from Rattle.seat.specs.Said use go_on
@@ -18,7 +17,7 @@ from Rattle.seat.specs.Step use
     Place, add, answered, comment_for, end, entered, fresh, late_by, made, number_in, refused_by, started, time_for,
     too_late
 from Rattle.seat.types use
-    Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Length, Limits, Looks, Open, Reads, Response, Runs, Stage,
+    Answer as Answer-of, Asks, Done, Ends, Fails, Fresh, Length, Limits, Open, Reads, Response, Runs, Stage,
     Stop, Whole, Work
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, leb, ⊤
@@ -57,8 +56,6 @@ quiet-end vocabulary limits line until (Took count now ∷ rest) =
 quiet-end vocabulary limits line until (Tick now ∷ rest) =
     grind only (quiet-end vocabulary limits line until rest)
 quiet-end vocabulary limits line until (Request ∷ rest) = quiet-end vocabulary limits line until rest
-quiet-end vocabulary limits line until (Pictures ∷ rest) = quiet-end vocabulary limits line until rest
-quiet-end vocabulary limits line until (Look _ ∷ rest) = quiet-end vocabulary limits line until rest
 quiet-end vocabulary limits line until (Say _ _ ∷ rest) = quiet-end vocabulary limits line until rest
 quiet-end vocabulary limits line until (Ask _ ∷ rest) = quiet-end vocabulary limits line until rest
 quiet-end vocabulary limits line until (Enter _ _ ∷ rest) = quiet-end vocabulary limits line until rest
@@ -160,12 +157,6 @@ runs-right vocabulary limits id (Came _ _ ∷ rest) work line until =
 runs-right vocabulary limits id (Request ∷ rest) work line until =
     let all = runs-right vocabulary limits id rest work line until in
     record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
-runs-right vocabulary limits id (Pictures ∷ rest) work line until =
-    let all = runs-right vocabulary limits id rest work line until in
-    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
-runs-right vocabulary limits id (Look _ ∷ rest) work line until =
-    let all = runs-right vocabulary limits id rest work line until in
-    record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
 runs-right vocabulary limits id (Say _ _ ∷ rest) work line until =
     let all = runs-right vocabulary limits id rest work line until in
     record { heard = all.heard; is_late = all.is_late; bytes = all.bytes }
@@ -243,10 +234,6 @@ asks-right vocabulary limits work (Came bytes now ∷ rest) line until =
     next-one vocabulary work (Came bytes now) rest _ (asks-right vocabulary limits work rest line until)
 asks-right vocabulary limits work (Request ∷ rest) line until =
     next-one vocabulary work Request rest _ (asks-right vocabulary limits work rest line until)
-asks-right vocabulary limits work (Pictures ∷ rest) line until =
-    next-one vocabulary work Pictures rest _ (asks-right vocabulary limits work rest line until)
-asks-right vocabulary limits work (Look draft ∷ rest) line until =
-    next-one vocabulary work (Look draft) rest _ (asks-right vocabulary limits work rest line until)
 asks-right vocabulary limits work (Ask other ∷ rest) line until =
     next-one vocabulary work (Ask other) rest _ (asks-right vocabulary limits work rest line until)
 asks-right vocabulary limits work (News tokens done cached now ∷ rest) line until =
@@ -256,7 +243,6 @@ abbrev IsEarly : Stage → Type 0
 IsEarly (Reads _ _) = ⊤
 IsEarly (Whole _) = ⊤
 IsEarly Open = ⊤
-IsEarly (Looks _) = ⊤
 IsEarly _ = ⊥
 
 asked-first : (vocabulary : Vocabulary) (work : Work) (rest : List Moment) (out : List ℕ)
@@ -316,7 +302,6 @@ early-tick vocabulary limits rest early now stage line until is = elim (true_or_
     quiet goes soon (Reads _ _) _ = grind only (goes, soon)
     quiet goes soon (Whole _) _ = grind only (goes, soon)
     quiet goes soon Open _ = grind only (goes, soon)
-    quiet goes soon (Looks _) _ = grind only (goes, soon)
     quiet _ _ (Asks _) is = elim is [ ]
     quiet _ _ (Runs _ _) is = elim is [ ]
     quiet _ _ Ends is = elim is [ ]
@@ -328,8 +313,6 @@ early-tick vocabulary limits rest early now stage line until is = elim (true_or_
         (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early (Whole request) line until tt))
     by goes over Open _ = more vocabulary (Tick now) rest _
         (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early Open line until tt))
-    by goes over (Looks draft) _ = more vocabulary (Tick now) rest _
-        (subst (λ out. Answer vocabulary rest out) (grind only (goes, over)) (early (Looks draft) line until tt))
     by _ _ (Asks _) is = elim is [ ]
     by _ _ (Runs _ _) is = elim is [ ]
     by _ _ Ends is = elim is [ ]
@@ -342,10 +325,6 @@ early-right vocabulary limits (Came bytes now ∷ rest) (Reads reader told) line
     read-word vocabulary limits rest (early-right vocabulary limits rest) reader told bytes now line until
 early-right vocabulary limits (Request ∷ rest) (Whole _) line until _ =
     more vocabulary Request rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Pictures ∷ rest) (Looks _) line until _ =
-    more vocabulary Pictures rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Look draft ∷ rest) Open line until _ =
-    more vocabulary (Look draft) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right vocabulary limits (Say answer now ∷ rest) Open line until _ =
     subst (λ out. Answer vocabulary (Say answer now ∷ rest) out)
       (grind only (last-word vocabulary limits line answer None now rest)) (says [] rest answer now refl)
@@ -360,54 +339,28 @@ early-right vocabulary limits (Took count now ∷ rest) (Whole request) line unt
 early-right vocabulary limits (Took count now ∷ rest) Open line until _ =
     more vocabulary (Took count now) rest _
       (early-right vocabulary limits rest Open (took count (later now limits.write) line) until tt)
-early-right vocabulary limits (Took count now ∷ rest) (Looks draft) line until _ =
-    more vocabulary (Took count now) rest _
-      (early-right vocabulary limits rest (Looks draft) (took count (later now limits.write) line) until tt)
 early-right vocabulary limits (Came bytes now ∷ rest) (Whole request) line until _ =
     more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
 early-right vocabulary limits (Came bytes now ∷ rest) Open line until _ =
     more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Came bytes now ∷ rest) (Looks draft) line until _ =
-    more vocabulary (Came bytes now) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right vocabulary limits (Request ∷ rest) (Reads reader told) line until _ =
     more vocabulary Request rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
 early-right vocabulary limits (Request ∷ rest) Open line until _ =
     more vocabulary Request rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Request ∷ rest) (Looks draft) line until _ =
-    more vocabulary Request rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
-early-right vocabulary limits (Pictures ∷ rest) (Reads reader told) line until _ =
-    more vocabulary Pictures rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
-early-right vocabulary limits (Pictures ∷ rest) (Whole request) line until _ =
-    more vocabulary Pictures rest _ (early-right vocabulary limits rest (Whole request) line until tt)
-early-right vocabulary limits (Pictures ∷ rest) Open line until _ =
-    more vocabulary Pictures rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Look other ∷ rest) (Reads reader told) line until _ =
-    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
-early-right vocabulary limits (Look other ∷ rest) (Whole request) line until _ =
-    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
-early-right vocabulary limits (Look other ∷ rest) (Looks draft) line until _ =
-    more vocabulary (Look other) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right vocabulary limits (Say answer now ∷ rest) (Reads reader told) line until _ =
     more vocabulary (Say answer now) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
 early-right vocabulary limits (Say answer now ∷ rest) (Whole request) line until _ =
     more vocabulary (Say answer now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
-early-right vocabulary limits (Say answer now ∷ rest) (Looks _) line until _ =
-    subst (λ out. Answer vocabulary (Say answer now ∷ rest) out)
-      (grind only (last-word vocabulary limits line answer None now rest)) (says [] rest answer now refl)
 early-right vocabulary limits (Ask work ∷ rest) (Reads reader told) line until _ =
     more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
 early-right vocabulary limits (Ask work ∷ rest) (Whole request) line until _ =
     more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
-early-right vocabulary limits (Ask work ∷ rest) (Looks draft) line until _ =
-    more vocabulary (Ask work) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right vocabulary limits (Enter id now ∷ rest) (Reads reader told) line until _ =
     more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Reads reader told) line until tt)
 early-right vocabulary limits (Enter id now ∷ rest) (Whole request) line until _ =
     more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Whole request) line until tt)
 early-right vocabulary limits (Enter id now ∷ rest) Open line until _ =
     more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (Enter id now ∷ rest) (Looks draft) line until _ =
-    more vocabulary (Enter id now) rest _ (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right vocabulary limits (News tokens done cached now ∷ rest) (Reads reader told) line until _ =
     more vocabulary (News tokens done cached now) rest _
       (early-right vocabulary limits rest (Reads reader told) line until tt)
@@ -417,9 +370,6 @@ early-right vocabulary limits (News tokens done cached now ∷ rest) (Whole requ
 early-right vocabulary limits (News tokens done cached now ∷ rest) Open line until _ =
     more vocabulary (News tokens done cached now) rest _
       (early-right vocabulary limits rest Open line until tt)
-early-right vocabulary limits (News tokens done cached now ∷ rest) (Looks draft) line until _ =
-    more vocabulary (News tokens done cached now) rest _
-      (early-right vocabulary limits rest (Looks draft) line until tt)
 early-right _ _ (_ ∷ _) (Asks _) _ _ is = elim is [ ]
 early-right _ _ (_ ∷ _) (Runs _ _) _ _ is = elim is [ ]
 early-right _ _ (_ ∷ _) Ends _ _ is = elim is [ ]
@@ -471,10 +421,6 @@ all-told vocabulary limits id (Took count now ∷ rest) work line until calm =
 all-told vocabulary limits id (Came _ _ ∷ rest) work line until calm =
     all-told vocabulary limits id rest work line until calm
 all-told vocabulary limits id (Request ∷ rest) work line until calm =
-    all-told vocabulary limits id rest work line until calm
-all-told vocabulary limits id (Pictures ∷ rest) work line until calm =
-    all-told vocabulary limits id rest work line until calm
-all-told vocabulary limits id (Look _ ∷ rest) work line until calm =
     all-told vocabulary limits id rest work line until calm
 all-told vocabulary limits id (Say _ _ ∷ rest) work line until calm =
     all-told vocabulary limits id rest work line until calm
@@ -629,7 +575,6 @@ same-news vocabulary limits (Runs id work) line until tokens done cached now =
 same-news _ _ (Reads _ _) _ _ _ _ _ _ = refl
 same-news _ _ (Whole _) _ _ _ _ _ _ = refl
 same-news _ _ Open _ _ _ _ _ _ = refl
-same-news _ _ (Looks _) _ _ _ _ _ _ = refl
 same-news _ _ (Asks _) _ _ _ _ _ _ = refl
 same-news _ _ Ends _ _ _ _ _ _ = refl
 
@@ -648,56 +593,36 @@ number-kept vocabulary limits (Reads reader told) line until (Came bytes now) _ 
     by (Err why) is = grind only is
 number-kept vocabulary limits (Whole request) line until (Came bytes now) _ = grind
 number-kept vocabulary limits Open line until (Came bytes now) _ = grind
-number-kept vocabulary limits (Looks draft) line until (Came bytes now) _ = grind
 number-kept vocabulary limits (Asks work) line until (Came bytes now) _ = grind
 number-kept vocabulary limits (Runs id work) line until (Came bytes now) _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until (Came bytes now) _ = grind
 number-kept vocabulary limits (Reads reader told) line until (Took count now) _ = grind
 number-kept vocabulary limits (Whole request) line until (Took count now) _ = grind
 number-kept vocabulary limits Open line until (Took count now) _ = grind
-number-kept vocabulary limits (Looks draft) line until (Took count now) _ = grind
 number-kept vocabulary limits (Asks work) line until (Took count now) _ = grind
 number-kept vocabulary limits (Runs id work) line until (Took count now) _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until (Took count now) _ = grind
 number-kept vocabulary limits (Reads reader told) line until (Tick now) _ = grind
 number-kept vocabulary limits (Whole request) line until (Tick now) _ = grind
 number-kept vocabulary limits Open line until (Tick now) _ = grind
-number-kept vocabulary limits (Looks draft) line until (Tick now) _ = grind
 number-kept vocabulary limits (Asks work) line until (Tick now) _ = grind
 number-kept vocabulary limits (Runs id work) line until (Tick now) _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until (Tick now) _ = grind
 number-kept vocabulary limits (Reads reader told) line until Request _ = grind
 number-kept vocabulary limits (Whole request) line until Request _ = grind
 number-kept vocabulary limits Open line until Request _ = grind
-number-kept vocabulary limits (Looks draft) line until Request _ = grind
 number-kept vocabulary limits (Asks work) line until Request _ = grind
 number-kept vocabulary limits (Runs id work) line until Request _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until Request _ = grind
-number-kept vocabulary limits (Reads reader told) line until Pictures _ = grind
-number-kept vocabulary limits (Whole request) line until Pictures _ = grind
-number-kept vocabulary limits Open line until Pictures _ = grind
-number-kept vocabulary limits (Looks draft) line until Pictures _ = grind
-number-kept vocabulary limits (Asks work) line until Pictures _ = grind
-number-kept vocabulary limits (Runs id work) line until Pictures _ = grind (eqb-same id)
-number-kept vocabulary limits Ends line until Pictures _ = grind
-number-kept vocabulary limits (Reads reader told) line until (Look draft) _ = grind
-number-kept vocabulary limits (Whole request) line until (Look draft) _ = grind
-number-kept vocabulary limits Open line until (Look draft) _ = grind
-number-kept vocabulary limits (Looks other) line until (Look draft) _ = grind
-number-kept vocabulary limits (Asks work) line until (Look draft) _ = grind
-number-kept vocabulary limits (Runs id work) line until (Look draft) _ = grind (eqb-same id)
-number-kept vocabulary limits Ends line until (Look draft) _ = grind
 number-kept vocabulary limits (Reads reader told) line until (Say answer now) _ = grind
 number-kept vocabulary limits (Whole request) line until (Say answer now) _ = grind
 number-kept vocabulary limits Open line until (Say answer now) _ = grind
-number-kept vocabulary limits (Looks draft) line until (Say answer now) _ = grind
 number-kept vocabulary limits (Asks work) line until (Say answer now) _ = grind
 number-kept vocabulary limits (Runs id work) line until (Say answer now) _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until (Say answer now) _ = grind
 number-kept vocabulary limits (Reads reader told) line until (Ask work) _ = grind
 number-kept vocabulary limits (Whole request) line until (Ask work) _ = grind
 number-kept vocabulary limits Open line until (Ask work) _ = grind
-number-kept vocabulary limits (Looks draft) line until (Ask work) _ = grind
 number-kept vocabulary limits (Asks other) line until (Ask work) _ = grind
 number-kept vocabulary limits (Runs id other) line until (Ask work) _ = grind (eqb-same id)
 number-kept vocabulary limits Ends line until (Ask work) _ = grind

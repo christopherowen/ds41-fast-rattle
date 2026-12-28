@@ -3,14 +3,14 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.errands.crate.needs {𝓁} as goal
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.errands.specs use Does, has_room, next_of, without
+from Rattle.errands.specs use Does, has_room, next_of, sizes_of as sizes_in, without
 from Rattle.errands.types use Waiting
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Some
 from native.Bool use eqb
 from native.List use drop, get_elem?, take
 from std.Bool use false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -20,6 +20,23 @@ done-invariant_of-result it = record {
     subst (λ (vocabulary : Vocabulary). Does vocabulary it.args.rules it.args.errand it.does-task.result)
       it.deref-vocabulary.ensures.value it.does-task.ensures.value);
 }
+
+-- ## What the pictures need
+
+pub sizes_of-loop-file-preserved : goal.sizes_of-loop-file-preserved-goal
+sizes_of-loop-file-preserved it =
+    let sizes = it.loop-file.sizes in
+    let rest = it.borrow-next.new in
+    let file = it.in-Some.field-0.now in
+    let step : it.loop-file.file-iterator ≡ file ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    ap (λ all. all ++ sizes_in rest) it.push.ensures.value ∙ append_assoc sizes [ file.grid.tokens ] (sizes_in rest)
+      ∙ ap (λ files. sizes ++ sizes_in files) (sym step) ∙ it.loop-file.invariant
+
+pub sizes_of-returns : goal.sizes_of-returns-goal
+sizes_of-returns it =
+    let sizes = it.loop-file.sizes in
+    let done : it.loop-file.file-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    sym (append-nil sizes) ∙ ap (λ files. sizes ++ sizes_in files) (sym done) ∙ it.loop-file.invariant
 
 -- ## The three lines
 

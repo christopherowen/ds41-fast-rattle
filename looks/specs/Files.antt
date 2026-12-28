@@ -1,0 +1,97 @@
+-- What comes of the files of a request. The sentences are those of the original.
+
+from native.Bool use ltb
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.digest.specs use sha256
+from Rattle.gallery.specs use message
+from Rattle.images.specs use IsPlan, size_of
+from Rattle.images.types use grid-Grid as Grid, grid-NoPlan as NoPlan, size-Refusal as Refusal, size-Size as Size, Empty, Header,
+    TooLarge, TooLong, TooManyTokens, Unknown
+from Rattle.json.specs use ascii
+from Rattle.looks.types use plan-File as File, plan-Wrong as Wrong
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.List use get_elem?
+from std.Bool use cond, false
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Hash : Type 0
+Hash = List ℕ
+
+-- What the engine knows a picture by.
+abbrev pub hash_of_file : List ℕ → Hash
+hash_of_file file = sha256 (message [] file)
+
+-- ## What can be wrong
+
+abbrev pub said : Refusal → List ℕ
+said Empty = ascii "empty image data"
+said TooLong = ascii "image payload too large"
+said Unknown = ascii "image bytes are neither valid PNG nor valid JPEG"
+said Header = ascii "failed to parse PNG/JPEG header"
+said TooLarge = ascii "image exceeds max 16384 pixels on a side or max 32000000 pixels"
+
+abbrev pub unplanned : NoPlan → List ℕ
+unplanned Empty = ascii "image dimensions must be positive"
+unplanned TooLarge = ascii "image exceeds max 16384 pixels on a side or max 32000000 pixels"
+unplanned TooManyTokens = ascii "computed image token grid exceeds max_image_tokens"
+
+abbrev pub too_many : (rows : ℕ) → List ℕ
+too_many rows = ascii "total image tokens (" ++ (of_natural rows ++ ascii ") exceeds per-request limit (26214)")
+
+-- The client has to change this file, or send fewer.
+abbrev pub wrong_at : (at : ℕ) → List ℕ → Wrong
+wrong_at at why = record { at = Some at; is_full = false; why = why; }
+
+-- ## What is right
+
+abbrev pub Is_file : (at : ℕ) (bytes : List ℕ) → Size → Grid → File → Type 0
+Is_file at bytes size grid file =
+    (file.at ≡ at) × (file.bytes ≡ bytes) × (file.size ≡ size) × (file.grid ≡ grid)
+      × (file.key.hash ≡ hash_of_file bytes)
+
+abbrev pub with_file : File → Result (List File) Wrong → Result (List File) Wrong
+with_file file came = elim came [ Ok files ↦ Ok (file ∷ files) | Err wrong ↦ Err wrong ]
+
+-- What comes of this file and those after it, once it is known how its patches are laid. `Rest` says what comes of the
+-- others when so many rows are before them.
+abbrev pub Reads_grid : (at rows : ℕ) (bytes : List ℕ) → Size → (Rest : (rows : ℕ) → Result (List File) Wrong → Type 0)
+    → Result Grid NoPlan → Result (List File) Wrong → Type 0
+Reads_grid at rows bytes size Rest (Err why) came = came ≡ Err (wrong_at at (unplanned why))
+Reads_grid at rows bytes size Rest (Ok grid) came =
+    cond (ltb 26214 (rows + grid.tokens)) (came ≡ Err (wrong_at at (too_many (rows + grid.tokens))))
+      ((file : File) × (later : Result (List File) Wrong) × Is_file at bytes size grid file × Rest (rows + grid.tokens) later
+        × (came ≡ with_file file later))
+
+abbrev pub Reads_size : (at rows : ℕ) (bytes : List ℕ) → (Rest : (rows : ℕ) → Result (List File) Wrong → Type 0)
+    → Result Size Refusal → Result (List File) Wrong → Type 0
+Reads_size at rows bytes Rest (Err why) came = came ≡ Err (wrong_at at (said why))
+Reads_size at rows bytes Rest (Ok size) came =
+    (planned : Result Grid NoPlan) × IsPlan size.width size.height planned × Reads_grid at rows bytes size Rest planned came
+
+-- The files come one after the other, the first one with the place `at`. Those before have `rows` rows. The first one
+-- that is wrong decides what the client hears.
+abbrev pub Reads : (at rows : ℕ) → List (List ℕ) → Result (List File) Wrong → Type 0
+Reads at rows [] came = came ≡ Ok []
+Reads at rows (one ∷ rest) came =
+    Reads_size at rows one (λ rows later. Reads (at + 1) rows rest later) (size_of one) came
+
+-- ## The order in which the prompt shows them
+
+-- Without what is at this place.
+abbrev pub taken : (at : ℕ) → List (Option File) → List (Option File)
+taken _ [] = []
+taken zero (_ ∷ all) = None ∷ all
+taken (suc at) (one ∷ all) = one ∷ taken at all
+
+abbrev pub picked_from : (left : List (Option File)) (order : List ℕ) → List File
+picked_from left [] = []
+picked_from left (at ∷ order) = elim (get_elem? left at) [
+  | Some (Some file) ↦ file ∷ picked_from (taken at left) order
+  | _ ↦ picked_from left order
+]
+
+-- The files at these places. Each is there once at most.
+abbrev pub picked : List File → (order : List ℕ) → List File
+picked all order = picked_from (map Some all) order

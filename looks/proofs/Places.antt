@@ -1,0 +1,53 @@
+-- Where the pictures of a request are.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Places {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+use Rattle.looks.crate.needs {𝓁} as goal
+from Rattle.looks.specs.Places use pictures_from, text_before
+from RattleGenerated.Prelude use Some
+from native.Bool use eqb
+from native.List use drop, drop_of_length-le, get_elem?, length
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+drop-one : (all : List ℕ) (at : ℕ) {one : ℕ} → get_elem? all at ≡ Some one → drop at all ≡ one ∷ drop (at + 1) all
+drop-one [] at is = absurd (grind (is))
+drop-one (first ∷ rest) zero is = grind (is)
+drop-one (first ∷ rest) (suc at) is = grind (drop-one rest at is)
+
+-- One more token of text.
+text-one : (all : List ℕ) (at : ℕ) {one : ℕ} → get_elem? all at ≡ Some one → eqb one 129264 ≡ false
+    → at + text_before (drop at all) ≡ at + 1 + text_before (drop (at + 1) all)
+text-one all at {one} is text = grind (drop-one all at is, text)
+
+-- A row of an image.
+text-none : (all : List ℕ) (at : ℕ) {one : ℕ} → get_elem? all at ≡ Some one → eqb one 129264 ≡ true
+    → at + text_before (drop at all) ≡ at
+text-none all at {one} is image = grind (drop-one all at is, image)
+
+-- The end of the prompt.
+text-end : (all : List ℕ) (at : ℕ) → length all ≤ at → at + text_before (drop at all) ≡ at
+text-end all at over = grind (drop_of_length-le all over)
+
+pub place-next_row-loop-at-preserved : goal.place-next_row-loop-at-preserved-goal
+place-next_row-loop-at-preserved it = grind (it.loop-at.invariant, text-one)
+
+pub place-next_row-returns : goal.place-next_row-returns-goal
+place-next_row-returns it = grind (it.loop-at.invariant, text-none, text-end)
+
+pub place-placed-loop-file-preserved : goal.place-placed-loop-file-preserved-goal
+place-placed-loop-file-preserved it =
+    let all = it.loop-file.all in
+    let rest = it.borrow-next.new in
+    let file = it.in-Some.field-0.now in
+    let step : it.loop-file.file-iterator ≡ file ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    grind (step, it.loop-file.invariant, it.push.ensures.value, it.next_row-at.ensures.value, append_assoc)
+
+pub place-placed-returns : goal.place-placed-returns-goal
+place-placed-returns it =
+    let all = it.loop-file.all in
+    let done : it.loop-file.file-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    sym (append-nil all) ∙ ap (λ files. all ++ pictures_from it.loop-file.at it.args.prompt.now files) (sym done)
+      ∙ it.loop-file.invariant

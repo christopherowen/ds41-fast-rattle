@@ -5,15 +5,14 @@ mod Ask {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian
 use Rattle.looks.crate.needs {𝓁} as goal
-from Rattle.gallery.specs use Makes, message
 from Rattle.looks.specs use all_of, has_come, missing, next_of, zeros
 from Rattle.looks.types use ask-Asking as Asking, ask-Hearing as Hearing
 from Rattle.wire.specs use bytes
 from RattleGenerated.Prelude use Some
-from native.List use drop, get_elem?, length, length-append, take
+from native.List use drop, get_elem?, length, take
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ## Parts of lists
 
@@ -40,11 +39,6 @@ take-over zero [] _ = grind
 take-over zero (_ ∷ _) few = absurd (omega only few)
 take-over (suc count) [] _ = grind
 take-over (suc count) (one ∷ all) few = grind (take-over count all (omega only few))
-
-take-more : (at count : ℕ) (all : List ℕ) → take at all ++ take count (drop at all) ≡ take (at + count) all
-take-more zero count all = grind
-take-more (suc at) count [] = grind
-take-more (suc at) count (one ∷ all) = grind (take-more at count all)
 
 take-few : (count : ℕ) (all : List ℕ) → length (take count all) ≤ length all
 take-few zero all = grind
@@ -121,73 +115,31 @@ next-right now long = elim (split now.gone 28) [
 pub ask-impl-Asking-went-invariant_of-self : goal.ask-impl-Asking-went-invariant_of-self-goal
 ask-impl-Asking-went-invariant_of-self it =
     let old = it.args.self.old in
-    let at = old.gone - 28 in
     let promise = it.ranges.self-invariant in
-    let few = it.requires in
-    let size = length old.file in
-    let less : 28 ≤ old.gone → at < size → it.args.count ≤ size - at = λ past inside.
-      let same : next_of old ≡ take 65536 (drop at old.file) = grind only (past, inside) in
-      let some = take-few 65536 (drop at old.file) in
-      omega only (few, ap length same, some, drop-left at old.file) in
     record {
       few = promise.few;
       begins = promise.begins;
-      some = elim it.after-if-gone-ge28.branch [
-        | inl way ↦
-            let fits = less way.if-gone-ge28.is (omega only (way.if-gone-len.is, way.len.ensures.value)) in
-            omega only (fits, way.if-gone-ge28.is, way.if-gone-len.is, way.len.ensures.value)
-        | inr way ↦ elim way.not-then-gone-ge28.branch [
-            | inl front ↦
-                let same : next_of old ≡ drop old.gone old.head = grind only (front.if-gone-ge28.is) in
-                omega only (few, ap length same, drop-left old.gone old.head, promise.begins, front.if-gone-ge28.is)
-            | inr back ↦ in-tail back.if-gone-ge28.is (omega only (back.if-gone-len.is, back.len.ensures.value))
+      some = elim (split old.gone 28) [
+        | inl front ↦
+            let same : next_of old ≡ drop old.gone old.head = grind only (front) in
+            omega only (it.requires, ap length same, drop-left old.gone old.head, promise.begins, front)
+        | inr past ↦ elim (split (old.gone - 28) size) [
+            | inl inside ↦
+                let same : next_of old ≡ take 65536 (drop (old.gone - 28) old.file) = grind only (past, inside) in
+                let some = take-few 65536 (drop (old.gone - 28) old.file) in
+                omega only (it.requires, ap length same, some, drop-left (old.gone - 28) old.file, past, inside)
+            | inr over ↦
+                let same : next_of old ≡ drop (old.gone - 28 - size) (take (missing size) zeros) = grind only (past, over) in
+                omega only (it.requires, ap length same, drop-left (old.gone - 28 - size) (take (missing size) zeros),
+                  take-most (missing size) zeros, promise.some, past, over)
           ]
       ];
-      same = elim it.after-if-gone-ge28.branch [
-        | inl way ↦
-            let next : way.split_at.result.0.now ≡ take it.args.count (drop at old.file) =
-              grind only (way.split_at.ensures.front, way.split_at-left.ensures.rest, way.as_slice.ensures.value) in
-            subst (λ made. Makes made [] (take (old.gone + it.args.count - 28) old.file)) (sym way.self-key-is)
-              (subst (Makes way.borrow-more.new [])
-                (ap (take at old.file ++◌) next ∙ take-more at it.args.count old.file
-                  ∙ ap (λ count. take count old.file) (omega only (way.if-gone-ge28.is)))
-                (way.more.ensures.value [] (take at old.file) promise.same))
-        | inr way ↦
-            let still : take at old.file ≡ take (old.gone + it.args.count - 28) old.file =
-              elim way.not-then-gone-ge28.branch [
-                | inl front ↦
-                    let same : next_of old ≡ drop old.gone old.head = grind only (front.if-gone-ge28.is) in
-                    ap (λ count. take count old.file)
-                      (omega only (few, ap length same, drop-left old.gone old.head, promise.begins, front.if-gone-ge28.is))
-                | inr back ↦
-                    let over : size ≤ at = omega only (back.if-gone-len.is, back.len.ensures.value) in
-                    take-over at old.file over
-                      ∙ sym (take-over (old.gone + it.args.count - 28) old.file (omega only (over, back.if-gone-ge28.is)))
-              ] in
-            subst (λ made. Makes made [] (take (old.gone + it.args.count - 28) old.file)) (sym way.self-key-is)
-              (subst (Makes old.key []) still promise.same)
-      ];
+      own = promise.own;
       small = promise.small;
     }
   where
-    in-tail : 28 ≤ it.args.self.old.gone → length it.args.self.old.file ≤ it.args.self.old.gone - 28
-        → it.args.self.old.gone + it.args.count ≤ 28 + length it.args.self.old.file + missing (length it.args.self.old.file)
-    in-tail past over =
-        let old = it.args.self.old in
-        let size = length old.file in
-        let same : next_of old ≡ drop (old.gone - 28 - size) (take (missing size) zeros) = grind only (past, over) in
-        omega only (it.requires, ap length same, drop-left (old.gone - 28 - size) (take (missing size) zeros),
-          take-most (missing size) zeros, it.ranges.self-invariant.some, past, over)
-
-pub ask-impl-Asking-sent-returns-clause-key : goal.ask-impl-Asking-sent-returns-clause-key-goal
-ask-impl-Asking-sent-returns-clause-key it =
-    let now = it.args.self in
-    let long : now.gone ≡ length now.head + (length now.file + length (take (missing (length now.file)) zeros)) =
-      it.requires ∙ length-append now.head (rest_of now.file)
-        ∙ ap (length now.head +◌) (length-append now.file (take (missing (length now.file)) zeros)) in
-    let whole : length now.file ≤ now.gone - 28 = omega only (long, it.ranges.self-invariant.begins) in
-    it.finish.ensures.value [] now.file
-      (subst (Makes now.key []) (take-over (now.gone - 28) now.file whole) it.ranges.self-invariant.same)
+    size : ℕ
+    size = length it.args.self.old.file
 
 -- ## The answer
 

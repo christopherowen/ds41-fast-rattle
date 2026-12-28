@@ -158,7 +158,7 @@ inline u64 text_with(u64 text, u64 picture, u32 row) { return mix(mix(text, pict
 
 // ---- Pictures
 
-constexpr u32 kSide = 3072, kPictureRows = 1024, kPlaces = 32, kPlacedRows = 16384, kLong = 1024;
+constexpr u32 kSide = 3072, kPictureRows = 1024, kPlaces = 128, kPlacedRows = 26214, kLong = 1024;
 constexpr u64 kRowBytes = 10240, kMostHeld = 256ull << 20;
 
 // The rows of a slot's text that have a picture.
@@ -348,13 +348,19 @@ public:
         for (const List &table : slots_[slot].tables) all.insert(all.end(), table.begin(), table.end());
         return all;
     }
+    // Whether it has a picture with these patches.
+    bool holds(u64 hash) const {
+        return std::any_of(pictures_.begin(), pictures_.end(), [&](const auto &it) { return it.second.hash == hash; });
+    }
     // The rows of all pictures, how many pictures there are, and how many of these are in no text now.
     u64 rows_shown() const { u64 all = 0; for (const auto &[number, one] : pictures_) all += one.rows; return all; }
     u32 pictures() const { return pictures_.size(); }
-    // Those in `claimed` aren't idle either.
-    u32 idle_pictures(const std::set<u32> &claimed) const {
+    // Those in `claimed` aren't idle either, and those with patches in `counted`.
+    u32 idle_pictures(const std::set<u32> &claimed, const std::set<u64> &counted) const {
         u32 all = 0;
-        for (const auto &[number, one] : pictures_) all += !placed(number) && !claimed.count(number);
+        for (const auto &[number, one] : pictures_) {
+            all += !placed(number) && !claimed.count(number) && !counted.count(one.hash);
+        }
         return all;
     }
     bool has(u32 slab) const { return (u64)slab * slab_ < count_ && pages_[slab * slab_] != nullptr; }
