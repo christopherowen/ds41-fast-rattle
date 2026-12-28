@@ -84,8 +84,8 @@ def one(words):
         if done.returncode != 0:
             # Without a difference one of the programs has stopped, and says why at its end. `ranks.py` prints that.
             return " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done)
-        done = timed("masked.py", "python3", root / "tests/trace/masked.py", f"{out}/ring_rust.{{rank}}.txt")
-        return done.returncode and "masked.py says " + " / ".join(done.stdout.splitlines()[:2])[:160]
+        done = timed("again.py", "python3", root / "tests/trace/again.py", f"{out}/ring_rust.{{rank}}.txt")
+        return done.returncode and "again.py says " + " / ".join(done.stdout.splitlines()[:2])[:160]
     if words.startswith("maps.py"):
         put(target / "map_table", f"{out}/map_table")
         done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",

@@ -432,12 +432,7 @@ bug on a busy machine, and `real.sh` 7 to 9. So these eight ran again with the c
 the first run 34, 36 and 37 got through: no check cut a picture between two chunks and looked at which rows came, none had
 a rank without memory for a picture, and none compared which quarter of the rows a rank passes on. Now they do.
 
-42 to 57 are bugs with masks. The unit tests find 53, and `real.sh` the others: most of them where it compares the launches
-with ds41-fast's, 46, 51 and 57 with `masked.py`, which looks at what ds41-fast can't be compared for, and 56 since the
-mover takes an order that it has to refuse. In the first run three got through. With 51, a graph for a pass with masks also
-chooses the tokens without them, and then they are chosen again. 56 and 57 run a pass although a mask is for a row that gets
-no token. Now `masked.py` says that no such graph may choose, and `traced` gives four masks of that kind, after which nothing
-may run.
+42 to 57 are bugs with rows that draw again or are weighed.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
@@ -587,7 +582,7 @@ refused. After any error the mover answers `Failed` and ends with status 1. If t
 
 In the tables, `x*` is a list: how many there are, and then each. A text is its length in bytes, and then the bytes,
 filled up with zeros to whole words. A 64-bit number is its low word and its high word. "None" is `0xffffffff`. `sample`
-stands for `seed (2 words), temperature (bits of a float), top_p (the same), top_k`.
+stands for `seed (2 words), temperature (bits of a float)`.
 
 | Kind | Order | Words | Answer |
 |---|---|---|---|
@@ -614,7 +609,8 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 35 | `Start` | whether messages can go between all ranks (0 or 1), the CPU of the mover's thread, or none | Started |
 | 36 | `OpenCables`, in place of `Open` if cables connect the ranks in a ring | text: the path of the map of the cables, 1 to 4095 bytes | OpenedCables |
 | 48 | `RunScored` | as for `Run` | Scored |
-| 49 | `Mask`, before the `Run` or `Choose` that it is for | row*, and for all of these 4,040 words each* | Done |
+| 50 | `Redraw`: rows of the last pass, or the last ones of slots, draw again with masks | (row or none, slot, position, sample)*, and for all of these 4,040 words each* | Tokens |
+| 51 | `Weigh`: what the logits of such rows say to a filter | (row or none, slot, position, sample, the token that it gave or none, top_p, top_k, min_p)*, and 4,040 words for each or nothing* | Weighed |
 | 56 | `Follow`, after a `Draft` for one slot | how many guesses of it stay before, the token after these, how many more (1 or 2) | Drafts |
 | 57 | `Row`: two orders or more, one after the other | (kind, word*)* | that to the last one |
 
@@ -631,6 +627,7 @@ stands for `seed (2 words), temperature (bits of a float), top_p (the same), top
 | 35 | `Started`: this rank has heard from all others over the ring | |
 | 36 | `OpenedCables` | the 207 words of an offer with cables, see below |
 | 48 | `Scored` | for each row, token or none, then score (2 words) |
+| 51 | `Weighed`, to which only rank 0 knows the answer | for each row (which of these there are: 1 a fault, 2 what is ahead of its token, 4 the best token; the sum of all that `top_k` and `min_p` leave, what is ahead of its token, the best token that is kept, what is ahead of it, and of the first one that isn't kept)*. The sums have 2 words each |
 
 The last list of `Run` is the message of `share/src/lib.rt` as it is: rank 0 writes it for all ranks, and each engine
 passes it on. It has the rows, the tokens and the pages.
@@ -652,12 +649,12 @@ Orders and answers from 32 on came later than the others. These numbers are give
 | 32 | `Experts` |
 | 33 to 39 | the ring's set-up |
 | 40 to 47 | images |
-| 48 to 55 | masks for grammars |
+| 48 to 55 | which tokens may come. 49 was `Mask` |
 | 56, 58 to 63 | the drafter |
 | 57 | orders in a row |
 
-In a `Row` all orders but the last are such that are only ever answered with `Done`, on all ranks alike: 7 to 14, 16, 41, 42
-and 49. The last one is one of these too, or 5, 6, 15, 32, 48 or 56. So a slot that goes back to a length does so in the
+In a `Row` all orders but the last are such that are only ever answered with `Done`, on all ranks alike: 7 to 14, 16, 41
+and 42. The last one is one of these too, or 5, 6, 15, 32, 48, 50, 51 or 56. So a slot that goes back to a length does so in the
 message of the next drafts or the next pass, and the engine waits once instead of twice. The mover carries them out one after
 the other, and stops at the first that fails. A row is never in a row.
 
@@ -1062,8 +1059,7 @@ Notes for them:
 - A pass calls the Engram so (3). Before the layers comes `Engram::begin`, which takes `Slots::fours`. A decode pass is
   cut before layers 1 and 14, and calls `Engram::bring` before each of its three graphs. `Engram::way` belongs to the
   key of a graph, since layer 14 needs fewer launches if its rows were made early. After a prompt's last wait comes
-  `Engram::end`. A decode pass with masks has graphs for its layers but not for the choice of the tokens. In ds41-fast
-  it runs without any graph, and with a kernel for prompts, which gives the same numbers.
+  `Engram::end`.
 - `Early::read_layer_0` comes after the drafter's tokens are on their way to the host (4). `engram::join` puts the
   ranks' quarters of some rows together.
 - `Rows` has the memory that attention, the Engram and the experts take turns with (`shared`), and that for the quarters

@@ -13,13 +13,14 @@ use crate::words::{ABSENT, Reader, count, put_list, put_text, put_wide};
 /// How many words the mask of a row has: a bit for each token.
 pub const MASK: usize = crate::model::VOCABULARY.div_ceil(32);
 
-/// How to choose a token from the logits. `SampleParams`. The temperature and `top_p` are the bits of floats.
+/// So many rows draw again in one order. `kMaxMaskedRows`.
+pub const MOST_AGAIN: usize = 8;
+
+/// How to choose a token from the logits. `SampleParams`. The temperature is the bits of a float.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
     pub seed: u64,
     pub temperature: u32,
-    pub top_p: u32,
-    pub top_k: u32,
 }
 
 /// What a pass has to know of a part beside its rows.
@@ -65,6 +66,49 @@ pub struct Sampling {
     pub slot: u32,
     pub position: u32,
     pub sample: Sample,
+}
+
+/// A row that gives a token once more. It is a row of the last pass, or none for the state after the last row of its slot.
+/// `MaskedRow`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub row: Option<u32>,
+    pub slot: u32,
+    pub position: u32,
+    pub sample: Sample,
+}
+
+/// A row whose logits are weighed. `own` is the token that it gave, if that may come. `top_p` and `min_p` are the bits of
+/// floats, and 0 for `top_k` or `min_p` is no limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Weighing {
+    pub again: Again,
+    pub own: Option<u32>,
+    pub top_p: u32,
+    pub top_k: u32,
+    pub min_p: u32,
+}
+
+/// What a filter needs to know of a row's logits. A chance is a whole number: `ahead` is how much all tokens before one have
+/// together. The engine finds the row's token with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Weighed {
+    /// Some number of the row isn't finite.
+    pub faulty: bool,
+    /// How much all tokens have together that `top_k` and `min_p` leave.
+    pub total: u64,
+    /// How much stands ahead of `own`, if they leave it.
+    pub own: Option<u64>,
+    /// The token with the best score of those that the whole filter leaves.
+    pub best: Option<Best>,
+}
+
+/// `next` is how much stands ahead of the first token with a better score, or more than all have together if there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Best {
+    pub token: u32,
+    pub ahead: u64,
+    pub next: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,11 +184,12 @@ pub enum Order {
     Place { slot: u32, from: u32, number: u32 },
     /// Nobody needs these pictures any more.
     Drop { numbers: Vec<u32> },
-    /// Which tokens may come in these rows of the next order, if that is `Run` or `Sample`. After any other but `Map`,
-    /// `Unmap`, `Experts` and `Follow` it holds no more. A row is a row of the pass if the slots write, else a part, or
-    /// a slot of `Sample`. `words` has `MASK` words for each, one after the other. Token `n` may come if bit `n % 32` of
-    /// word `n / 32` is 1. `stage_and_upload_grammar_masks`.
-    Mask { rows: Vec<u32>, words: Vec<u32> },
+    /// These rows draw again, and only what their masks allow. `masks` has `MASK` words for each, one after the other. Token
+    /// `n` may come if bit `n % 32` of word `n / 32` is 1. `sample_rows_masked`.
+    Redraw { rows: Vec<Again>, masks: Vec<u32> },
+    /// What the logits of these rows say to their filters. There is a mask for each, or none for all. Rank 0 has the logits
+    /// of all tokens then, and the others say zeros. `gather_row_logits`.
+    Weigh { rows: Vec<Weighing>, masks: Vec<u32> },
     /// Two orders or more, one after the other. All but the last are such that are only ever answered with `Done`, and the
     /// answer is that of the last one. So the engine doesn't wait for answers with nothing in them. The C++ sends some of
     /// these with the next command too: `prepare_fork`, `cut` and the look ahead of `CMD_FORWARD`.
@@ -152,15 +197,15 @@ pub enum Order {
 }
 
 /// Whether an order of this kind is only ever answered with `Done`, on all ranks alike: `Cut`, `Branch`, `Join`, `Keep`,
-/// `Restore`, `Forget`, `Reset`, `Replay`, `Ahead`, `Place`, `Drop` and `Mask`.
+/// `Restore`, `Forget`, `Reset`, `Replay`, `Ahead`, `Place` and `Drop`.
 fn is_quiet(kind: u32) -> bool {
-    matches!(kind, 7..=14 | 16 | 41 | 42 | 49)
+    matches!(kind, 7..=14 | 16 | 41 | 42)
 }
 
-/// Whether one of this kind may be the last in a row, beside those: `Run`, `Draft`, `Sample`, `Experts`, `RunScored` and
-/// `Follow`.
+/// Whether one of this kind may be the last in a row, beside those: `Run`, `Draft`, `Sample`, `Experts`, `RunScored`,
+/// `Redraw`, `Weigh` and `Follow`.
 fn is_last(kind: u32) -> bool {
-    matches!(kind, 5 | 6 | 15 | 32 | 48 | 56)
+    matches!(kind, 5 | 6 | 15 | 32 | 48 | 50 | 51 | 56)
 }
 
 /// What the mover says to an order.
@@ -169,8 +214,8 @@ pub enum Answer {
     Done,
     /// There is no memory for these slabs. Nothing has changed.
     Full,
-    /// To `Run` and `Sample`: a token for each row that the pass was asked for, in their order. `None` if a row had
-    /// numbers that aren't any.
+    /// To `Run`, `Sample` and `Redraw`: a token for each row that was asked for, in their order. `None` if a row had numbers
+    /// that aren't any.
     Tokens(Vec<Option<u32>>),
     /// Token or ABSENT, low and high halves of the binary64 score for each row.
     Scored(Vec<u32>),
@@ -179,6 +224,8 @@ pub enum Answer {
     /// To `Experts`: twelve words for each row of the last pass, in its order. They have six experts for layer 8, and
     /// then as many for layers 16, 24 and 36, two in a word with the first one in the low half.
     Experts(Vec<u32>),
+    /// To `Weigh`, for each row.
+    Weighed(Vec<Weighed>),
     /// The last answer. The mover ends, and what the GPU has is lost.
     Failed(String),
 }
@@ -208,20 +255,83 @@ pub struct Guess {
 impl Sample {
     fn read(from: &mut Reader<'_>) -> Self {
         let seed = from.wide();
-        let [temperature, top_p, top_k] = from.words();
-        Self { seed, temperature, top_p, top_k }
+        Self { seed, temperature: from.word() }
     }
 
     fn put(&self, to: &mut Vec<u32>) {
         put_wide(to, self.seed);
-        to.extend([self.temperature, self.top_p, self.top_k]);
+        to.push(self.temperature);
     }
 
     fn check(&self) -> Result<()> {
-        let (temperature, top_p) = (f32::from_bits(self.temperature), f32::from_bits(self.top_p));
-        check!(temperature >= 0.0 && temperature.is_finite(), "a temperature of {temperature}");
-        check!((0.0..=1.0).contains(&top_p), "a top_p of {top_p}");
+        let temperature = f32::from_bits(self.temperature);
+        check!(temperature.is_sign_positive() && temperature.is_finite(), "a temperature of {temperature}");
         Ok(())
+    }
+}
+
+impl Again {
+    fn read(from: &mut Reader<'_>) -> Self {
+        Self { row: from.small(), slot: from.word(), position: from.word(), sample: Sample::read(from) }
+    }
+
+    fn put(&self, to: &mut Vec<u32>) {
+        to.extend([self.row.unwrap_or(ABSENT), self.slot, self.position]);
+        self.sample.put(to);
+    }
+
+    fn check(&self) -> Result<()> {
+        check!((self.slot as usize) < SLOTS, "there is no slot {}", self.slot);
+        check!(self.position < LONGEST, "position {} is past the end", self.position);
+        self.sample.check()
+    }
+}
+
+impl Weighing {
+    fn read(from: &mut Reader<'_>) -> Self {
+        let (again, own) = (Again::read(from), from.small());
+        let [top_p, top_k, min_p] = from.words();
+        Self { again, own, top_p, top_k, min_p }
+    }
+
+    fn put(&self, to: &mut Vec<u32>) {
+        self.again.put(to);
+        to.extend([self.own.unwrap_or(ABSENT), self.top_p, self.top_k, self.min_p]);
+    }
+
+    fn check(&self) -> Result<()> {
+        self.again.check()?;
+        check!(self.again.sample.temperature > 0, "a filter for a row without noise");
+        check!(self.own.is_none_or(|token| (token as usize) < crate::model::VOCABULARY), "a token that isn't one");
+        for (name, bits) in [("top_p", self.top_p), ("min_p", self.min_p)] {
+            check!(bits <= 1f32.to_bits(), "a {name} of {}", f32::from_bits(bits));
+        }
+        Ok(())
+    }
+}
+
+impl Weighed {
+    fn read(from: &mut Reader<'_>) -> Self {
+        let has = from.word();
+        let (total, own) = (from.wide(), from.wide());
+        let best = Best { token: from.word(), ahead: from.wide(), next: from.wide() };
+        Self {
+            faulty: has & 1 != 0,
+            total,
+            own: Some(own).filter(|_| has & 2 != 0),
+            best: Some(best).filter(|_| has & 4 != 0),
+        }
+    }
+
+    /// Ten words. The first one says which of the others there are.
+    fn put(&self, to: &mut Vec<u32>) {
+        let best = self.best.unwrap_or(Best { token: 0, ahead: 0, next: 0 });
+        to.push(u32::from(self.faulty) | u32::from(self.own.is_some()) << 1 | u32::from(self.best.is_some()) << 2);
+        put_wide(to, self.total);
+        put_wide(to, self.own.unwrap_or(0));
+        to.push(best.token);
+        put_wide(to, best.ahead);
+        put_wide(to, best.next);
     }
 }
 
@@ -280,7 +390,8 @@ impl Order {
             Self::Look { .. } => 40,
             Self::Place { .. } => 41,
             Self::Drop { .. } => 42,
-            Self::Mask { .. } => 49,
+            Self::Redraw { .. } => 50,
+            Self::Weigh { .. } => 51,
             Self::Row { .. } => 57,
         }
     }
@@ -337,8 +448,12 @@ impl Order {
             }
             Self::Place { slot, from, number } => to.extend([*slot, *from, *number]),
             Self::Drop { numbers } => put_list(to, numbers),
-            Self::Mask { rows, words: masks } => {
-                put_list(to, rows);
+            Self::Redraw { rows, masks } => {
+                put_each(to, rows, |to, one| one.put(to));
+                put_list(to, masks);
+            }
+            Self::Weigh { rows, masks } => {
+                put_each(to, rows, |to, one| one.put(to));
                 put_list(to, masks);
             }
             Self::Row { orders } => put_each(to, orders, |to, order| {
@@ -421,7 +536,8 @@ impl Order {
                 Self::Place { slot, from, number }
             }
             42 => Self::Drop { numbers: from.list() },
-            49 => Self::Mask { rows: from.list(), words: from.list() },
+            50 => Self::Redraw { rows: from.each(Again::read), masks: from.list() },
+            51 => Self::Weigh { rows: from.each(Weighing::read), masks: from.list() },
             56 => {
                 let [before, token, wanted] = from.words();
                 Self::Follow { before, token, wanted }
@@ -521,9 +637,16 @@ impl Order {
                 let twice = numbers.iter().enumerate().find(|(at, number)| numbers[..*at].contains(number));
                 check!(twice.is_none(), "picture {} goes twice", twice.map_or(0, |(_, &number)| number));
             }
-            Self::Mask { rows, words } => {
-                check!(!rows.is_empty() && rows.is_sorted_by(|a, b| a < b), "the rows with a mask aren't in order");
-                check!(words.len() == MASK * rows.len(), "{} words for the masks of {} rows", words.len(), rows.len());
+            Self::Redraw { rows, masks } => {
+                check!((1..=MOST_AGAIN).contains(&rows.len()), "{} rows draw again", rows.len());
+                rows.iter().try_for_each(Again::check)?;
+                check!(masks.len() == MASK * rows.len(), "{} words for the masks of {} rows", masks.len(), rows.len());
+            }
+            Self::Weigh { rows, masks } => {
+                check!((1..=MOST_AGAIN).contains(&rows.len()), "{} rows are weighed", rows.len());
+                rows.iter().try_for_each(Weighing::check)?;
+                let fits = masks.is_empty() || masks.len() == MASK * rows.len();
+                check!(fits, "{} words for the masks of {} rows", masks.len(), rows.len());
             }
             Self::Row { orders } => check!(orders.len() > 1, "a row of {} orders", orders.len()),
             Self::Warm | Self::Forget { .. } | Self::Stop | Self::Experts => {}
@@ -542,6 +665,7 @@ impl Answer {
             Self::Drafts(_) => 4,
             Self::Failed(_) => 5,
             Self::Experts(_) => 32,
+            Self::Weighed(_) => 51,
         }
     }
 
@@ -562,6 +686,7 @@ impl Answer {
             }
             Self::Failed(why) => put_text(&mut words, why),
             Self::Experts(of) => put_list(&mut words, of),
+            Self::Weighed(rows) => put_each(&mut words, rows, |to, one| one.put(to)),
         }
         words
     }
@@ -592,6 +717,7 @@ impl Answer {
             }),
             5 => Self::Failed(from.text()),
             32 => Self::Experts(from.list()),
+            51 => Self::Weighed(from.each(Weighed::read)),
             _ => return Err(Error::new(format!("there is no answer {kind}"))),
         };
         check!(answer.words() == words, "answer {kind} has {} words that nobody writes", words.len());
@@ -607,8 +733,11 @@ pub(crate) mod tests {
     use super::*;
 
     pub(crate) fn one_of_each() -> Vec<Order> {
-        let sample = Sample { seed: 1 << 40, temperature: 0.7f32.to_bits(), top_p: 1f32.to_bits(), top_k: 0 };
+        let sample = Sample { seed: 1 << 40, temperature: 0.7f32.to_bits() };
         let drafting = |slot| Drafting { slot, token: 5, position: 100, depth: 3, sample };
+        let again = |row| Again { row, slot: 3, position: 105, sample };
+        let filter = (0.9f32.to_bits(), 40, 0.05f32.to_bits());
+        let weighing = |row, own| Weighing { again: again(row), own, top_p: filter.0, top_k: filter.1, min_p: filter.2 };
         vec![
             Order::Load { rank: 3, rows: 16384, pages: 9, slab: 2, checks: true, pack: "/a/päck".into() },
             Order::Map { slabs: vec![0, 1, 7] },
@@ -633,7 +762,9 @@ pub(crate) mod tests {
             Order::Look { number: 7, size: Size { high: 1, wide: 2 }, patches: vec![0.5f32.to_bits(); 2 * PATCH] },
             Order::Place { slot: 1, from: 105, number: 7 },
             Order::Drop { numbers: vec![7, 0] },
-            Order::Mask { rows: vec![0, 5], words: (0..2 * MASK as u32).collect() },
+            Order::Redraw { rows: vec![again(Some(5)), again(None)], masks: (0..2 * MASK as u32).collect() },
+            Order::Weigh { rows: vec![weighing(None, None), weighing(Some(0), Some(129_279))], masks: vec![] },
+            Order::Weigh { rows: vec![weighing(Some(9), Some(7))], masks: (0..MASK as u32).collect() },
             Order::Row {
                 orders: vec![
                     Order::Cut { slots: vec![Cut { slot: 1, length: 105, rows: 2 }] },
@@ -666,6 +797,16 @@ pub(crate) mod tests {
             }),
             Answer::Failed("no memory".into()),
             Answer::Experts(vec![7 << 16 | 5; 12]),
+            Answer::Weighed(vec![
+                Weighed::default(),
+                Weighed {
+                    faulty: false,
+                    total: 1 << 45,
+                    own: Some(1 << 33),
+                    best: Some(Best { token: 129_279, ahead: 1 << 40 | 3, next: u64::MAX }),
+                },
+                Weighed { faulty: true, own: Some(0), ..Weighed::default() },
+            ]),
         ];
         for answer in answers {
             assert_eq!(Answer::read(answer.kind(), &answer.words()), Ok(answer));
@@ -698,7 +839,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_order_that_makes_no_sense_is_refused() {
-        let sample = Sample { top_p: 1f32.to_bits(), ..Sample::default() };
+        let sample = Sample::default();
         let refused = |order: Order| Order::read(order.kind(), &order.words()).is_err();
         assert!(refused(Order::Reset { slots: vec![64] }));
         assert!(refused(Order::Reset { slots: vec![5, 5] }));
@@ -722,9 +863,20 @@ pub(crate) mod tests {
         assert!(refused(look(2, 1, 2 * PATCH, f32::NAN.to_bits())) && refused(look(0, 1, 0, 0)));
         assert!(refused(Order::Place { slot: 0, from: LONGEST, number: 0 }));
         assert!(refused(Order::Drop { numbers: vec![] }) && refused(Order::Drop { numbers: vec![4, 5, 4] }));
-        let mask = |rows: &[u32], count| Order::Mask { rows: rows.to_vec(), words: vec![0; count] };
-        assert!(!refused(mask(&[0, 7], 2 * MASK)) && refused(mask(&[], 0)) && refused(mask(&[7, 0], 2 * MASK)));
-        assert!(refused(mask(&[3, 3], 2 * MASK)) && refused(mask(&[3], MASK - 1)) && refused(mask(&[3], MASK + 1)));
+        let again = Again { row: Some(3), slot: 63, position: LONGEST - 1, sample: Sample { temperature: 1, ..sample } };
+        let redraw = |rows: Vec<Again>, words| Order::Redraw { rows, masks: vec![0; words] };
+        assert!(!refused(redraw(vec![again], MASK)) && !refused(redraw(vec![again; 8], 8 * MASK)));
+        assert!(refused(redraw(vec![], 0)) && refused(redraw(vec![again; 9], 9 * MASK)));
+        assert!(refused(redraw(vec![again], 0)) && refused(redraw(vec![again; 2], 2 * MASK - 1)));
+        assert!(refused(redraw(vec![Again { slot: 64, ..again }], MASK)));
+        assert!(refused(redraw(vec![Again { position: LONGEST, ..again }], MASK)));
+        let weighing = Weighing { again, own: None, top_p: 0.5f32.to_bits(), top_k: 3, min_p: 0 };
+        let weigh = |one: Weighing, words| Order::Weigh { rows: vec![one], masks: vec![0; words] };
+        assert!(!refused(weigh(weighing, 0)) && !refused(weigh(weighing, MASK)) && refused(weigh(weighing, 1)));
+        assert!(refused(weigh(Weighing { again: Again { sample, ..again }, ..weighing }, 0)));
+        assert!(refused(weigh(Weighing { own: Some(129_280), ..weighing }, 0)));
+        assert!(refused(weigh(Weighing { min_p: 1.5f32.to_bits(), ..weighing }, 0)));
+        assert!(refused(weigh(Weighing { top_p: (-0.0f32).to_bits(), ..weighing }, 0)));
         let hot = Sample { temperature: f32::NAN.to_bits(), ..sample };
         assert!(refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample: hot }] }));
         assert!(!refused(Order::Sample { slots: vec![Sampling { slot: 0, position: 0, sample }] }));

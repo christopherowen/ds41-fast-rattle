@@ -3,12 +3,12 @@
 //!
 //! The paths and lines are those of ds41-fast's src/runtime and include, at d29e908 (v0.15.0).
 
-use crate::{Check, Quad, bf16, float, join, of_e4m3};
+use crate::{Check, Quad, bf16, join, of_e4m3};
 use cuda_core::{CudaContext, DeviceBuffer, DeviceCopy, LaunchConfig1D, LaunchConfig2D};
 use cuda_device::atomic::{AtomicOrdering::Relaxed, SystemAtomicU32};
 use cuda_device::{
     SharedArray, convert, cuda_module, kernel, launch_bounds, launch_contract, programmatic_dependent_launch,
-    thread, verify, warp,
+    thread, verify,
 };
 use ds41_common::{let_the_next_kernel_start, wait_for_the_kernel_before};
 use std::error::Error;
@@ -429,40 +429,6 @@ pub mod kernels {
         }
     }
 
-    /// `rt_row_fault_kernel` (16_lm_head.cuh:158): 1 for a row that has a NaN or an infinity, or only zeros. The
-    /// C++ votes in the block. Here each warp does, and then the first thread joins the eight results.
-    #[kernel(launch_context = launch)]
-    #[launch_bounds(256)]
-    #[launch_contract(domain = 1, coordinates = u32, block = (256, 1, 1), requires = (
-        hidden.len() == 5120 * faults.len(), faults.len() <= grid.x,
-    ))]
-    #[verify(no_oob_idx(hidden, faults, SEEN), no_data_race(SEEN), disjoint_writes(faults), uniform_barriers)]
-    pub fn find_faults(hidden: &[u16], faults: &mut [u32]) {
-        static mut SEEN: SharedArray<u32, 8> = SharedArray::UNINIT;
-        let _ = launch;
-        let row = thread::blockIdx_x() as usize;
-        let lane = thread::threadIdx_x() as usize;
-        if row >= faults.len() {
-            return;
-        }
-        let mut seen = 0u32;
-        let mut step = 0usize;
-        while step < 20 {
-            let bits = hidden[row * HIDDEN + step * 256 + lane] as u32 & 0x7FFF;
-            seen |= (bits >= 0x7F80) as u32 | ((bits != 0) as u32) << 1;
-            step += 1;
-        }
-        let seen = warp::redux_sync_or(u32::MAX, seen);
-        if lane % 32 == 0 {
-            SEEN[lane / 32] = seen;
-        }
-        thread::sync_threads();
-        if lane == 0 {
-            let seen = SEEN[0] | SEEN[1] | SEEN[2] | SEEN[3] | SEEN[4] | SEEN[5] | SEEN[6] | SEEN[7];
-            faults[row] = (seen != 2) as u32;
-        }
-    }
-
     /// `rt_lm_head_pack_arg_cands_kernel` (16_lm_head.cuh:123). An empty slice stands for a null
     /// pointer. The host and kernels on other streams use the words about faults at the same time.
     #[kernel(launch_context = launch)]
@@ -749,23 +715,6 @@ pub(crate) fn check(ctx: &Arc<CudaContext>, check: &mut Check) -> Result<(), Box
         .collect();
     let expected: Vec<Quad> = expected.chunks(4).map(Quad::of).collect();
     check.same("window.values", &values, &expected)?;
-
-    // Rows of plain values, zeros of both signs, an infinity, a NaN, and one value that is barely there.
-    let mut rows: Vec<u16> = check.halves(6 * HIDDEN).iter().map(|bits| bits & 0xBFFF).collect();
-    rows[HIDDEN..2 * HIDDEN].fill(0);
-    rows[HIDDEN + 7] = 0x8000;
-    rows[2 * HIDDEN + 5000] = 0xFF80;
-    rows[3 * HIDDEN + 300] = 0x7FC1;
-    rows[4 * HIDDEN..5 * HIDDEN].fill(0x8000);
-    rows[4 * HIDDEN + 4999] = 1;
-    let mut faults = DeviceBuffer::<u32>::zeroed(&stream, 6)?;
-    let launch = module.prepare_find_faults(LaunchConfig1D::new(6, 256, 0))?;
-    module.find_faults(&stream, &launch, &check.give("faults.rows", &rows)?, &mut faults)?;
-    let expected: Vec<u32> = rows
-        .chunks(HIDDEN)
-        .map(|row| (row.iter().any(|it| !float(*it).is_finite()) || row.iter().all(|it| float(*it) == 0.0)) as u32)
-        .collect();
-    check.same("faults.out", &faults, &expected)?;
 
     // 70 rows over 64 slots, some with a fault that is newer than its clearing and at or before the position.
     let (scores, ids) = (check.longs(70), check.words(70));

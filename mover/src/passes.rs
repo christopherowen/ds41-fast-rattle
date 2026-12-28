@@ -1,16 +1,17 @@
 //! A pass through all layers and the head. `forward_tokens` and what it calls: `src/runtime/27b_prefill_slice.cuh`,
 //! `29_decode_forward.cuh`, and `sample_from_slots_last_hidden_batch` of `35_slot_state.cuh`.
 
+pub mod again;
 mod decode;
 pub mod draft_head;
 pub mod graphs;
 pub mod head;
-pub mod masks;
 mod moves;
 pub mod paged_decode;
 pub mod pause;
 mod prompt;
 pub(crate) mod states;
+pub mod weigh;
 pub use graphs::GraphGate;
 pub use paged_decode::{PagedDecode, PagedPrefill, PagedSpecRunner};
 
@@ -28,18 +29,19 @@ use crate::pass::{Part, Pass};
 use crate::slots::Slots;
 use crate::weights::Weights;
 use crate::work::{Kind, SLOTS};
+use again::Again;
 use draft_head::DraftHead;
 use ds41_core::slots::Candidate;
 use graphs::Graphs;
 use head::{Head, Suspects};
-use masks::{Masked, Masks};
 use pause::Paused;
 
 /// What passes have on the GPU for themselves: what the head needs, and the graphs of decode passes.
 pub struct Passes {
     graphs: Graphs,
     head: Head,
-    pub masks: Masks,
+    /// Rows of the last pass that draw again.
+    again: Again,
     /// The head for the drafter.
     pub draft_head: DraftHead,
     /// When a pass with drafts has ended but for what the drafter gets of it. `ev_fwd_out`.
@@ -65,8 +67,8 @@ impl Passes {
         let draft_head = DraftHead::new(device, kernels, &weights.head)?;
         let mut routes = device.pinned("h_tetris_eids", ROUTED.len() * ROUTES * 6)?;
         routes.values_mut(..)?.fill(u16::MAX);
-        let masks = Masks::new(device)?;
-        Ok(Self { graphs, head, masks, draft_head, ended, paused: None, first, routes, routed: None })
+        let again = Again::new(device, weights.rank, weights.ranks)?;
+        Ok(Self { graphs, head, again, draft_head, ended, paused: None, first, routes, routed: None })
     }
 }
 
@@ -81,19 +83,12 @@ impl Passes {
 /// This is the entry for one to four ranks, `world_size`; `gate` says whether the layers may run as graphs.
 #[allow(clippy::too_many_arguments)]
 pub fn pass_for_world(
-    all: &mut Loaded, as_shown: bool, asked: &[Asked], work: &[u32], masked: Option<Masked>, scores: bool,
-    world_size: usize, gate: graphs::GraphGate,
+    all: &mut Loaded, as_shown: bool, asked: &[Asked], work: &[u32], scores: bool, world_size: usize,
+    gate: graphs::GraphGate,
 ) -> Result<Answer> {
     check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     let work = all.tables.follow(work)?;
     check!(asked.len() == work.parts.len(), "{} parts, and {} samples", work.parts.len(), asked.len());
-    if let Some(masked) = masked {
-        masked.check(match work.kind()? {
-            Kind::Decode => work.rows(),
-            Kind::PromptEnd if work.to as usize == LAYERS => work.parts.len(),
-            Kind::Prompt | Kind::PromptEnd => 0,
-        })?;
-    }
     drafter::catch_up(all)?;
     pause::follow(all, &work)?;
     all.passes.routed = None;
@@ -108,8 +103,8 @@ pub fn pass_for_world(
         digests.begin(&work)?;
     }
     let rows = match work.kind()? {
-        Kind::Decode => decode::run_for_world(all, &work, masked, world_size as u8, gate),
-        Kind::Prompt | Kind::PromptEnd => prompt::run_for_world(all, &work, asked, masked, world_size),
+        Kind::Decode => decode::run_for_world(all, &work, world_size as u8, gate),
+        Kind::Prompt | Kind::PromptEnd => prompt::run_for_world(all, &work, asked, world_size),
     }?;
     if work.to as usize == LAYERS {
         all.pictures.ran(&work);
@@ -194,19 +189,16 @@ pub fn warm_for_world(all: &mut Loaded, world_size: usize) -> Result<Answer> {
     Ok(Answer::Done)
 }
 
-/// `Order::Sample`. `sample_from_slots_last_hidden_batch`, and `sample_from_slot_last_hidden` with a mask.
+/// `Order::Sample`. `sample_from_slots_last_hidden_batch`.
 ///
 /// Each slot's row goes into the first of four streams that are empty otherwise, and is weighed with 1, so that the
 /// same norm runs as at the end of a pass.
 ///
 /// For one to four ranks, `world_size`.
-pub fn sample_for_world(
-    all: &mut Loaded, asked: &[Sampling], masked: Option<Masked>, world_size: usize,
-) -> Result<Answer> {
+pub fn sample_for_world(all: &mut Loaded, asked: &[Sampling], world_size: usize) -> Result<Answer> {
     check!((1..=RANKS).contains(&world_size), "unsupported world_size {world_size}");
     let count = asked.len();
     check!(0 < count && count <= SLOTS, "a token for {count} slots");
-    masked.map_or(Ok(()), |masked| masked.check(count))?;
     pause::check_whole(all, asked.iter().map(|of| of.slot))?;
     let Loaded { gpu, weights, slots, pass, layers, passes, .. } = &mut *all;
     let (on, stream, rows) = (gpu.on(), &gpu.stream, &mut layers.rows);
@@ -222,17 +214,12 @@ pub fn sample_for_world(
     let head = &mut passes.head;
     states::norm(on, &weights.norm, rows, 0..count, 0, false)?;
     pass.send_samples(stream, &samples)?;
-    if let Some(masked) = masked {
-        head.choose_among(on, weights, rows, pass, &slots.faults, count, &passes.masks, masked)?;
-    } else {
-        head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, false, world_size)?;
-    }
+    head.choose_for_world(on, weights, &rows.input, pass, &slots.faults, count, false, world_size)?;
     head.pack(on, pass, &slots.faults, count, Suspects::None, false)?;
     head.send(on, count)?;
     stream.finish()?;
     let asked: Vec<_> = asked.iter().map(|of| (of.slot as usize, of.position)).collect();
-    let bad = if masked.is_some() { head.bad(count)? } else { Vec::new() };
-    Ok(tokens(&by_host_for_world(on, weights, slots, head, &asked, &bad, world_size)?))
+    Ok(tokens(&by_host_for_world(on, weights, slots, head, &asked, world_size)?))
 }
 
 fn tokens(rows: &[Candidate]) -> Answer {
@@ -255,9 +242,9 @@ fn scored(rows: &[Candidate]) -> Result<Vec<u32>> {
     Ok(words)
 }
 
-/// Mark faults at or before the requested position before exchanging candidates. `bad` are rows of `choose_among`.
+/// Mark faults at or before the requested position before exchanging candidates.
 pub(crate) fn by_host_for_world<E>(
-    on: On<'_>, weights: &Weights<E>, slots: &Slots, head: &Head, asked: &[(usize, u32)], bad: &[bool], world_size: usize,
+    on: On<'_>, weights: &Weights<E>, slots: &Slots, head: &Head, asked: &[(usize, u32)], world_size: usize,
 ) -> Result<Vec<Candidate>> {
     gather_for_world(
         on.ring,
@@ -265,21 +252,17 @@ pub(crate) fn by_host_for_world<E>(
         world_size,
         head.sent(asked.len())?,
         asked,
-        bad,
         |slot| slots.faults.first(slot),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn gather_for_world(
     ring: &dyn crate::ring::Ring, rank: usize, world_size: usize, mut own: Vec<Candidate>, asked: &[(usize, u32)],
-    bad: &[bool],
     first_fault: impl Fn(usize) -> Option<u32>,
 ) -> Result<Vec<Candidate>> {
     check!(own.len() == asked.len(), "wrong number of candidates");
-    check!(bad.is_empty() || bad.len() == own.len(), "wrong number of bad rows");
-    for (at, (candidate, &(slot, position))) in own.iter_mut().zip(asked).enumerate() {
-        if bad.get(at) == Some(&true) || first_fault(slot).is_some_and(|first| first <= position) {
+    for (candidate, &(slot, position)) in own.iter_mut().zip(asked) {
+        if first_fault(slot).is_some_and(|first| first <= position) {
             candidate.0 = f64::INFINITY.to_bits();
         }
     }
@@ -323,15 +306,11 @@ mod tests {
             }
         }
         let own = vec![Candidate(0, 7, 0), Candidate(0, 42, 0)];
-        let rows = gather_for_world(&Ring, 0, RANKS, own.clone(), &[(9, 50), (2, 127)], &[], |slot| match slot {
+        let rows = gather_for_world(&Ring, 0, RANKS, own, &[(9, 50), (2, 127)], |slot| match slot {
             9 => Some(51),
             2 => Some(127),
             _ => unreachable!(),
         }).unwrap();
         assert_eq!(tokens(&rows), Answer::Tokens(vec![Some(7), None]));
-        // A row whose numbers were bad before its choice.
-        let rows = gather_for_world(&Ring, 0, RANKS, own.clone(), &[(9, 50), (2, 127)], &[false, true], |_| None).unwrap();
-        assert_eq!(tokens(&rows), Answer::Tokens(vec![Some(7), None]));
-        assert!(gather_for_world(&Ring, 0, RANKS, own, &[(9, 50), (2, 127)], &[true], |_| None).is_err());
     }
 }

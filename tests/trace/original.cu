@@ -182,7 +182,7 @@ static const SampleParams* params(size_t count) {
     SampleParams one;
     one.seed = 42;
     one.temperature = 0.6f;
-    one.top_p = 0.95f;
+    one.top_p = 1.0f;  // `take_filter` leaves nothing else
     all.assign(count, one);
     return all.data();
 }

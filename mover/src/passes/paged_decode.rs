@@ -195,7 +195,7 @@ impl PagedDecode {
                 // and distinct `engram = 2` so its key never aliases 3-segment Engram graphs.
                 (pass.alike()?.clone(), 2)
             };
-            let key = Key { first, alike: alike_key, engram: engram_way, chooses: end == LAYERS };
+            let key = Key { first, alike: alike_key, engram: engram_way };
             self.graphs.run_gated(on.stream, key, gate, || {
                 if first == 0 {
                     super::embed_into(on, resident.weights(), pass, rows, attention)?;
@@ -344,7 +344,7 @@ impl PagedDecode {
                 wanted.push((part.slot as usize, part.from + offset as u32));
             }
         }
-        super::by_host_for_world(on, resident.weights(), slots, head, &wanted, &[], world_size)
+        super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)
     }
 }
 
@@ -875,7 +875,7 @@ impl PagedPrefill {
         resident.report_prefill();
         on.ring.check()?;
         resident.check_packed_rows()?;
-        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, &[], world_size)?;
+        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
         if engram_active {
             engram.end()?;
         }
@@ -1460,7 +1460,7 @@ impl PagedPrefill {
             on.ring.check()?;
         }
         resident.check_packed_rows()?;
-        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, &[], world_size)?;
+        let winners = super::by_host_for_world(on, resident.weights(), slots, head, &wanted, world_size)?;
         if engram_active {
             engram.end()?;
         }

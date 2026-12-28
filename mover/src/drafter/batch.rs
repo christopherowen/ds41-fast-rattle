@@ -220,7 +220,8 @@ fn write(to: &mut setup::Batch, shape: Shape, slots: &[(Drafting, Known)]) -> Re
         to.seeds[at] = slot.sample.seed;
         to.steps[at] = position as u64;
         to.temperatures[at] = f32::from_bits(slot.sample.temperature);
-        to.most_likely[at] = f32::from_bits(slot.sample.top_p);
+        // Rank 0 looks at a request's `top_p`, and the drafter knows of none.
+        to.most_likely[at] = 1.0;
         for guess in 0..length {
             to.tokens[at * length + guess] = if guess == 0 { slot.token as i32 } else { NOISE };
             to.positions[at * length + guess] = position as i32 + guess as i32;
@@ -265,7 +266,7 @@ mod tests {
     }
 
     fn drafting(slot: u32, token: u32, position: u32, depth: u32) -> Drafting {
-        let sample = Sample { seed: 1 << 40, temperature: 0.5f32.to_bits(), top_p: 0.9f32.to_bits(), top_k: 0 };
+        let sample = Sample { seed: 1 << 40, temperature: 0.5f32.to_bits() };
         Drafting { slot, token, position, depth, sample }
     }
 
@@ -294,7 +295,7 @@ mod tests {
         assert_eq!(it.tokens[..11], [11, NOISE, NOISE, NOISE, NOISE, 12, NOISE, NOISE, NOISE, NOISE, -7]);
         assert_eq!(it.positions[..11], [300, 301, 302, 303, 304, 40, 41, 42, 43, 44, -7]);
         assert_eq!((it.steps[..2].to_vec(), it.seeds[1]), (vec![300, 40], 1 << 40));
-        assert_eq!((it.temperatures[1], it.most_likely[1]), (0.5, 0.9));
+        assert_eq!((it.temperatures[1], it.most_likely[1]), (0.5, 1.0));
     }
 
     #[test]

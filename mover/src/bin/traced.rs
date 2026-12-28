@@ -24,7 +24,7 @@ use mover::kernels::{Kernels, On};
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE, RANKS};
 use mover::mover::{Connect, Mover};
-use mover::orders::{Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sample, Sampling};
+use mover::orders::{Again, Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sample, Sampling, Weighing};
 use mover::pictures::{PATCH, Size};
 use mover::pipe::Obey;
 use mover::ring::{Band, Columns, DraftMixing, Meanwhile, Memory, Mixing, Ring, Sent, Then, Way};
@@ -329,8 +329,8 @@ impl Store for Told {
 }
 
 /// As the driver of `original.cu` samples.
-const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 };
-const GREEDY: Sample = Sample { seed: 0, temperature: 0, top_p: 0, top_k: 0 };
+const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits() };
+const GREEDY: Sample = Sample { seed: 0, temperature: 0 };
 /// As many pages as `kv_pool_layout` gives for 20,971,520 tokens and 64 slots, and those of a slab.
 const PAGES: u32 = 819_456;
 const SLAB: u32 = 2048;
@@ -356,11 +356,6 @@ struct Engine {
     lengths: BTreeMap<u32, usize>,
     /// Where the text of a slot has the token 129264, as if the model had written it: slots and positions.
     written: BTreeSet<(u32, u32)>,
-    /// Whether the rows that get a token have masks now, and whether some of them have none.
-    masked: bool,
-    but_some: bool,
-    /// Whether an order that leaves the masks as they are comes between them and the pass.
-    between: bool,
 }
 
 /// How branches end: one of them wins and keeps so many of its rows, or the slot keeps so many of its own.
@@ -373,7 +368,7 @@ impl Engine {
     fn new(recorder: Recorder, mover: Box<dyn Obey>) -> Self {
         let (tables, free, lengths, written) = Default::default();
         let known = Tables::new(PAGES, ROWS);
-        Self { recorder, mover, tables, known, free, next: 0, lengths, written, masked: false, but_some: false, between: false }
+        Self { recorder, mover, tables, known, free, next: 0, lengths, written }
     }
 
     /// The token of a slot at a position.
@@ -455,11 +450,6 @@ impl Engine {
     fn run_as(&mut self, work: &Work, prompt: usize, sample: Sample, as_shown: bool) -> Result<Answer> {
         let words = self.known.write(work);
         self.known.follow(&words)?;
-        self.mask(match work.kind()? {
-            Kind::Decode => work.rows(),
-            Kind::PromptEnd if work.to as usize == LAYERS => work.parts.len(),
-            Kind::Prompt | Kind::PromptEnd => 0,
-        })?;
         for part in &work.parts {
             self.lengths.insert(part.slot, part.from as usize + part.len());
         }
@@ -468,19 +458,18 @@ impl Engine {
         Ok(answer)
     }
 
-    /// Masks for the next pass or choice, in which so many rows get a token. As in `original.cu`, but that has all zeros
-    /// for the rows without one.
-    fn mask(&mut self, rows: usize) -> Result<()> {
-        if !self.masked || rows == 0 {
-            return Ok(());
-        }
-        let rows: Vec<u32> = (0..rows as u32).filter(|row| !self.but_some || row % 3 != 1).collect();
-        let of = |&row: &u32| (0..MASK as u32).map(move |at| (row * MASK as u32 + at).wrapping_mul(2_654_435_761));
-        let words = rows.iter().flat_map(of).collect();
-        self.order(Order::Mask { rows, words })?;
-        if self.between {
-            self.order(Order::Experts)?;
-        }
+    /// Rows of the last pass say more: they draw again with masks, or if `weighs`, rank 0 gets their logits. `None` is for
+    /// the last token of `slot`. `again` of `original.cu`.
+    fn again(&mut self, rows: &[Option<u32>], weighs: bool, slot: u32) -> Result<()> {
+        let position = self.length(slot) as u32 - 1;
+        let rows = rows.iter().map(|&row| Again { row, slot, position, sample: SAMPLE });
+        self.order(if weighs {
+            let of = |again| Weighing { again, own: Some(1), top_p: 0.95_f32.to_bits(), top_k: 0, min_p: 0 };
+            Order::Weigh { rows: rows.map(of).collect(), masks: Vec::new() }
+        } else {
+            let masks = (0..(rows.len() * MASK) as u32).map(|at| at.wrapping_mul(2_654_435_761));
+            Order::Redraw { rows: rows.collect(), masks: masks.collect() }
+        })?;
         Ok(())
     }
 
@@ -631,30 +620,14 @@ impl Engine {
         }
     }
 
-    /// Masks for a row that gets no token. Each order after one is refused, and `masked.py` looks that nothing has run.
-    fn mask_too_far(&mut self) -> Result<()> {
-        self.prompts(&[10], 100)?;
-        self.phase("masks_too_far");
-        let position = self.length(10);
-        // Only the last pass of a prompt gives a token, and only if it runs all layers.
-        for (kind, slot, from, count, to, row) in [
-            (Kind::Prompt, 9, 0, 300, LAYERS, 0),
-            (Kind::PromptEnd, 11, 0, 300, 5, 0),
-            (Kind::PromptEnd, 12, 0, 300, LAYERS, 1),
-            (Kind::Decode, 10, position, 1, LAYERS, 1),
-        ] {
-            let mut work = self.work(kind, &[(slot, from, count)]);
-            work.to = to as u32;
-            let words = self.known.write(&work);
-            self.known.follow(&words)?;
-            self.order(Order::Mask { rows: vec![row], words: vec![u32::MAX; MASK] })?;
-            let asked = vec![Asked { prompt: (from + count) as u32, sample: SAMPLE }];
-            let run = Order::Run { as_many: false, as_shown: false, asked, work: words };
-            self.refused(run, &format!("a mask for row {row}, and only {row} rows get a token"))?;
-        }
-        self.order(Order::Mask { rows: vec![0, 1], words: vec![u32::MAX; 2 * MASK] })?;
-        let slots = vec![Sampling { slot: 10, position: position as u32 - 1, sample: SAMPLE }];
-        self.refused(Order::Sample { slots }, "a mask for row 1, and only 1 rows get a token")
+    /// Rows that aren't there. Nothing runs for them, and `again.py` looks that it is so.
+    fn again_too_far(&mut self) -> Result<()> {
+        self.phase("again_too_far");
+        let again = |row, slot| Again { row, slot, position: 5, sample: SAMPLE };
+        let few = |row, slot, count| Order::Redraw { rows: vec![again(row, slot); count], masks: vec![7; count * MASK] };
+        self.refused(few(Some(2048), 9, 1), "the state after row Some(2048) isn't kept")?;
+        self.refused(few(None, 64, 1), "there is no slot 64")?;
+        self.refused(few(None, 9, 9), "9 rows draw again")
     }
 
     /// A pass over so many rows, up to six for each slot.
@@ -1118,45 +1091,34 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
     all.order(Order::Map { slabs: vec![8] })?;
     all.phase("unmap");
     all.order(Order::Unmap { slabs: vec![8] })?;
-    // Answers that are held to a schema. `masked.py` compares each of these passes with the one before it.
-    for count in [6, 17, 40, 129, 192] {
-        for (name, masked) in [("unmasked", false), ("masked", true)] {
-            all.phase(&format!("{name}_{count}_rows"));
-            all.masked = masked;
-            all.wide(count, SAMPLE)?;
+    // Rows whose token a schema refused, or for which rank 0 chooses among fewer tokens. The rows are of the pass before.
+    for (name, weighs) in [("again", false), ("logits", true)] {
+        all.phase(&format!("{name}_of_6"));
+        all.wide(6, SAMPLE)?;
+        all.again(&[Some(0)], weighs, 9)?;
+        for rows in [[3].as_slice(), &[1, 2], &[0, 2, 5], &[0, 1, 2, 3, 4, 5]] {
+            all.phase(&format!("{name}_{}_rows", rows.len()));
+            all.again(&rows.iter().copied().map(Some).collect::<Vec<_>>(), weighs, 9)?;
+        }
+        all.phase(&format!("{name}_of_40"));
+        all.wide(40, SAMPLE)?;
+        all.again(&[0, 1, 2, 3, 20, 37, 38, 39].map(Some), weighs, 9)?;
+        all.phase(&format!("{name}_last"));
+        all.again(&[None], weighs, 9)?;
+        all.phase(&format!("{name}_last_two"));
+        all.again(&[None; 2], weighs, 9)?;
+        for (after, length) in [("a_prompt", 700), ("long", 2000)] {
+            all.phase(&format!("{name}_after_{after}"));
+            all.prompt(52, length)?;
+            all.again(&[None], weighs, 52)?;
         }
     }
-    for (name, masked) in [("unmasked", false), ("masked", true)] {
-        all.phase(&format!("{name}_verify"));
-        all.masked = masked;
-        all.verify(&[9], 5, 2)?;
-    }
-    all.phase("masked_greedy");
-    all.between = true;
-    all.wide(6, GREEDY)?;
-    all.between = false;
-    for length in [1, 100, 2000] {
-        all.phase(&format!("masked_prefill_{length}"));
-        all.prompt(52, length)?;
-    }
-    all.phase("masked_prefill_2x301");
-    all.chunks(51, 602, 301)?;
-    all.phase("masked_sample");
-    let position = all.length(9) as u32 - 1;
-    all.mask(1)?;
-    all.order(Order::Sample { slots: vec![Sampling { slot: 9, position, sample: SAMPLE }] })?;
-    all.but_some = true;
-    all.phase("masked_some_of_6");
-    all.wide(6, SAMPLE)?;
-    all.phase("masked_prefill_3x300");
-    all.prompts(&[10, 11, 12], 300)?;
-    (all.masked, all.but_some) = (false, false);
     // ds41-fast drafts these 224 rows at once, and here they are two batches. So there is nothing to compare,
     // and it comes last.
     all.phase("draft_in_two");
     all.draft(&(0..32).collect::<Vec<_>>(), 7)?;
     all.given_up()?;
-    all.mask_too_far()?;
+    all.again_too_far()?;
     all.phase("stop");
     all.order(Order::Stop)?;
     Ok(())

@@ -1,7 +1,6 @@
 //! A pass over a chunk of a prompt, or over several short prompts. `forward_tokens` with `is_prefill_chunk`.
 
 use super::head::{self, Suspects};
-use super::masks::Masked;
 use super::pause::Paused;
 use super::{moves, states};
 use crate::drafter;
@@ -26,7 +25,7 @@ const COMPARED: RangeInclusive<usize> = 16..=128;
 
 /// A pass of a prompt, for one to four ranks.
 pub fn run_for_world(
-    all: &mut Loaded, work: &Work, asked: &[Asked], masked: Option<Masked>, world_size: usize,
+    all: &mut Loaded, work: &Work, asked: &[Asked], world_size: usize,
 ) -> Result<Vec<Candidate>> {
     let rows = work.rows();
     // How many tokens of a prompt that is alone come in later passes.
@@ -112,16 +111,10 @@ pub fn run_for_world(
     }
     layers.rows.show_heads(on, rows - wanted.len()..rows)?;
     pass.send_samples(on.stream, &samples)?;
-    if let Some(masked) = masked {
-        let (rows, count) = (&mut layers.rows, wanted.len());
-        head.choose_among(on, weights, rows, pass, &slots.faults, count, &passes.masks, masked)?;
-    } else {
-        head.choose_for_world(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false, world_size)?;
-    }
+    head.choose_for_world(on, weights, &layers.rows.input, pass, &slots.faults, wanted.len(), false, world_size)?;
     on.side.join(on.stream)?;
     // Four ranks compare on the GPU; fewer do it on the host.
-    let compared =
-        world_size == crate::model::RANKS && wanted.len() == 1 && COMPARED.contains(&rows) && masked.is_none();
+    let compared = world_size == crate::model::RANKS && wanted.len() == 1 && COMPARED.contains(&rows);
     let suspects = if compared { Suspects::One(wanted[0].0) } else { Suspects::None };
     head.pack(on, pass, &slots.faults, wanted.len(), suspects, false)?;
     if compared {
@@ -139,8 +132,7 @@ pub fn run_for_world(
         let gathered = head.sent_gathered()?;
         vec![head::best_for_world(&gathered, weights.rank, world_size)?]
     } else {
-        let bad = if masked.is_some() { head.bad(wanted.len())? } else { Vec::new() };
-        super::by_host_for_world(on, weights, slots, head, &wanted, &bad, world_size)?
+        super::by_host_for_world(on, weights, slots, head, &wanted, world_size)?
     };
     engram.end()?;
     Ok(rows)

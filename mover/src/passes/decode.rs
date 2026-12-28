@@ -2,12 +2,10 @@
 //! `run_decode_graph_segment`.
 //!
 //! It is cut into three graphs, and the last one ends with a token for each row. The rows that layers 1 and 14 look up
-//! come from other ranks through the host, and are brought while the graph before runs. If rows have masks, the choice
-//! comes after the last graph.
+//! come from other ranks through the host, and are brought while the graph before runs.
 
 use super::graphs::{GraphGate, Key};
 use super::head::{Head, Suspects};
-use super::masks::Masked;
 use super::states;
 use crate::check;
 use crate::drafter;
@@ -33,7 +31,7 @@ const SEEDED: usize = 64;
 
 /// A decode pass of any slots, for one to four ranks. The host doesn't wait between its layers.
 pub fn run_for_world(
-    all: &mut Loaded, work: &Work, masked: Option<Masked>, world_size: u8, gate: GraphGate,
+    all: &mut Loaded, work: &Work, world_size: u8, gate: GraphGate,
 ) -> Result<Vec<Candidate>> {
     check!((1..=crate::model::RANKS as u8).contains(&world_size), "unsupported world_size {world_size}");
     check!((work.from, work.to) == (0, LAYERS as u32), "a decode pass through some of the layers");
@@ -48,8 +46,8 @@ pub fn run_for_world(
     for (at, first) in FIRST.into_iter().enumerate() {
         engram.bring(on, first, weights)?;
         let end = FIRST.get(at + 1).copied().unwrap_or(LAYERS);
-        let chooses = end == LAYERS && masked.is_none();
-        let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first), chooses };
+        let chooses = end == LAYERS;
+        let key = Key { first, alike: pass.alike()?.of_layers(first), engram: engram.way(first) };
         passes.graphs.run_gated(on.stream, key, gate, || {
             if first == 0 {
                 super::embed(on, weights, pass, layers)?;
@@ -70,15 +68,6 @@ pub fn run_for_world(
             }
             Ok(())
         })?;
-    }
-    if let Some(masked) = masked {
-        let count = pass.rows();
-        states::keep_last(on, 0..count, &layers.rows, pass, slots, false)?;
-        states::norm(on, &weights.norm, &mut layers.rows, 0..count, 0, false)?;
-        layers.rows.show_heads(on, 0..count)?;
-        let (head, masks) = (&mut passes.head, &passes.masks);
-        head.choose_among(on, weights, &mut layers.rows, pass, &slots.faults, count, masks, masked)?;
-        head.pack(on, pass, &slots.faults, count, Suspects::None, false)?;
     }
     // The drafter gets these rows now if none of them can be taken back. Otherwise they are only made ready for it.
     let sure = work.parts.iter().all(|part| part.len() == 1);
@@ -103,16 +92,6 @@ pub fn run_for_world(
     }
     if world_size > 1 {
         all.gpu.ring.check()?;
-    }
-    if masked.is_some() {
-        let parts = work.parts.iter();
-        let asked = parts.flat_map(|part| (part.from..).take(part.len()).map(|at| (part.slot as usize, at)));
-        let asked: Vec<_> = asked.collect();
-        let bad = all.passes.head.bad(rows)?;
-        let head = &all.passes.head;
-        return super::by_host_for_world(
-            all.gpu.on(), &all.weights, &all.slots, head, &asked, &bad, world_size as usize,
-        );
     }
     // The ranks have compared their tokens on the GPU already: `choose_for_world`.
     all.passes.head.sent(rows)

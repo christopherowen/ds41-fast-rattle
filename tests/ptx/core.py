@@ -142,12 +142,6 @@ def _(rng, n=13):
     return dict(packed=np.concatenate([fp8(rng, (n, 512)), scales(rng, (n, 16))], 1), values=junk(rng, (n, 512), np.uint16)), Call('rt_kv_win_mxfp8_dequant_to_bf16_kernel', 2, 256, ['packed', 'values', n]), Call('unpack_window', 4, 256, [Slice('packed'), Slice('values'), n])
 
 
-@test('find_faults')
-def _(rng, n=6):
-    it = bf16_any(rng, (n, HIDDEN)); it[1, 77] = 0x7F80; it[4, 5119] = 0xFFC1
-    return dict(hidden=it, faults=junk(rng, n, np.uint32)), Call('rt_row_fault_kernel', n, 256, ['hidden', 'faults', n, HIDDEN]), Call('find_faults', n, 256, [Slice('hidden'), Slice('faults')])
-
-
 @test('gather_hidden')
 def _(rng, n=3, rows=4):
     b = dict(hidden=junk(rng, (rows, HIDDEN), np.uint16), slots=np.array([2, 0, 3], np.uint32), streams=junk(rng, (n, 4 * HIDDEN), np.uint16), mix=junk(rng, (n, 4), np.float32))

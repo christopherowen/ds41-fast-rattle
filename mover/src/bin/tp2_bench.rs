@@ -848,7 +848,7 @@ struct EvalCase {
 }
 
 fn greedy_sample(seed: u64) -> Sample {
-    Sample { seed, temperature: 0.0f32.to_bits(), top_p: 1.0f32.to_bits(), top_k: 1 }
+    Sample { seed, temperature: 0.0f32.to_bits() }
 }
 
 fn load(args: &Args, cases: &[EvalCase]) -> Result<(Control, StepControl, Mover)> {

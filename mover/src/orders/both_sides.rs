@@ -5,7 +5,9 @@
 //!     bazel build //tests/orders_run && ORDERS_RUN=$PWD/bazel-bin/tests/orders_run/orders_run \
 //!         sh -c 'cd mover && RUSTC_BOOTSTRAP=1 cargo test --lib both_sides -- --ignored'
 
-use super::{Answer, Asked, Branch, Cut, Drafting, Drafts, Guess, Order, Sample, Sampling};
+use super::{
+    Again, Answer, Asked, Best, Branch, Cut, Drafting, Drafts, Guess, MASK, Order, Sample, Sampling, Weighed, Weighing,
+};
 use crate::pictures::{PATCH, Size};
 use crate::pipe;
 use std::io::{Read, Write};
@@ -61,7 +63,30 @@ impl Random {
 
     fn sample(&mut self) -> Sample {
         let seed = if self.one_in(4) { self.next() } else { self.next() >> 40 };
-        Sample { seed, temperature: self.float(), top_p: self.float(), top_k: self.up_to(100) }
+        Sample { seed, temperature: self.float() }
+    }
+
+    fn maybe(&mut self, end: u32) -> Option<u32> {
+        if self.one_in(4) { None } else { Some(self.up_to(end)).filter(|&one| one != u32::MAX) }
+    }
+
+    fn again(&mut self) -> Again {
+        Again { row: self.maybe(2047), slot: self.up_to(63), position: self.up_to(LONGEST - 1), sample: self.sample() }
+    }
+
+    fn weighing(&mut self) -> Weighing {
+        let (again, own) = (self.again(), self.maybe(VOCABULARY - 1));
+        Weighing { again, own, top_p: self.float(), top_k: self.up_to(VOCABULARY), min_p: self.float() }
+    }
+
+    /// For so many rows, and mostly few words, since they are many. `without` says whether there may be none.
+    fn masks(&mut self, rows: usize, without: bool) -> Vec<u32> {
+        let count = if without && !self.one_in(8) { 0 } else { MASK * rows };
+        let mut masks = vec![u32::MAX; count];
+        if self.one_in(9) {
+            masks.push(0);
+        }
+        masks
     }
 
     /// Different slots, but for a mistake now and then.
@@ -84,11 +109,11 @@ impl Random {
     }
 
     fn order(&mut self) -> Order {
-        let which = self.below(25);
+        let which = self.below(27);
         self.one(which)
     }
 
-    /// One that may be in the middle of a row. `Mask` has too many words for so many tries, and has a test of its own.
+    /// One that may be in the middle of a row.
     fn quiet(&mut self) -> Order {
         let which = self.pick(&[6, 7, 8, 9, 10, 11, 12, 13, 15, 20, 21]);
         self.one(which)
@@ -182,7 +207,7 @@ impl Random {
                 if self.one_in(2) {
                     orders.pop();
                     // Mostly one that may be the last, but any that isn't a row itself now and then.
-                    let few = [4, 5, 14, 16, 17, 18];
+                    let few = [4, 5, 14, 16, 17, 18, 24];
                     let which = if self.one_in(8) { self.below(22) } else { self.pick(&few) };
                     orders.push(self.one(which));
                 }
@@ -192,6 +217,16 @@ impl Random {
                     orders.insert(at, self.one(which));
                 }
                 Order::Row { orders }
+            }
+            23 => {
+                let count = self.pick(&[1, 1, 1, 2, 8, 0, 9]);
+                let rows: Vec<_> = (0..count).map(|_| self.again()).collect();
+                Order::Redraw { masks: self.masks(rows.len(), false), rows }
+            }
+            24 => {
+                let count = self.pick(&[1, 1, 2, 3, 8, 0, 9]);
+                let rows: Vec<_> = (0..count).map(|_| self.weighing()).collect();
+                Order::Weigh { masks: self.masks(rows.len(), true), rows }
             }
             _ => Order::Stop,
         }
@@ -240,6 +275,22 @@ impl Random {
         tokens.map(|token| if token % 9 == 0 { None } else { Some(token) }).collect()
     }
 
+    /// A chance, or any number.
+    fn wide(&mut self) -> u64 {
+        let any = self.next();
+        self.pick(&[0, 1, 1 << 45, u64::MAX, any, any >> 19])
+    }
+
+    fn weighed(&mut self) -> Weighed {
+        let best = Best { token: self.up_to(VOCABULARY - 1), ahead: self.wide(), next: self.wide() };
+        Weighed {
+            faulty: self.one_in(4),
+            total: self.wide(),
+            own: Some(self.wide()).filter(|_| !self.one_in(3)),
+            best: Some(best).filter(|_| !self.one_in(4)),
+        }
+    }
+
     fn rising(&mut self) -> Vec<u32> {
         let mut slabs = self.list(1000);
         if !self.one_in(8) {
@@ -252,7 +303,7 @@ impl Random {
     }
 
     fn answer(&mut self) -> Answer {
-        match self.below(8) {
+        match self.below(9) {
             0 => Answer::Done,
             1 => Answer::Full,
             2 => Answer::Tokens(self.maybe_tokens()),
@@ -264,6 +315,7 @@ impl Random {
                 after: self.guesses(),
             }),
             5 => Answer::Experts(self.experts()),
+            7 => Answer::Weighed((0..self.below(10)).map(|_| self.weighed()).collect()),
             6 => {
                 let count = self.pick(&[0, 1, 2, 8, 192, 193]);
                 let mut rows = Vec::new();
@@ -339,13 +391,25 @@ fn maybe_tokens(said: &mut &[u8]) -> Vec<Option<u32>> {
     (0..word(said)).map(|_| maybe_token(said)).collect()
 }
 
+fn wide(said: &mut &[u8]) -> u64 {
+    u64::from(word(said)) | u64::from(word(said)) << 32
+}
+
+/// The program says for each of the two whether it is there, and then only what is.
+fn weighed(said: &mut &[u8]) -> Weighed {
+    let (faulty, total) = (word(said) == 1, wide(said));
+    let own = (word(said) == 1).then(|| wide(said));
+    let best = (word(said) == 1).then(|| Best { token: word(said), ahead: wide(said), next: wide(said) });
+    Weighed { faulty, total, own, best }
+}
+
 /// The program says how many there are, and not how many words they have.
 fn guesses(said: &mut &[u8]) -> Vec<Guess> {
     (0..word(said)).map(|_| Guess { token: maybe_token(said), chance: word(said) }).collect()
 }
 
 /// The kinds of orders, and where each has its counts. The first place is for all others.
-const KINDS: usize = 25;
+const KINDS: usize = 27;
 
 fn place(kind: u32) -> usize {
     match kind {
@@ -355,6 +419,7 @@ fn place(kind: u32) -> usize {
         48 => 20,
         40..=42 => kind as usize - 19,
         57 => 24,
+        50 | 51 => kind as usize - 25,
         _ => 0,
     }
 }
@@ -449,6 +514,9 @@ fn both_sides_know_the_same_answers() {
                 let whole = (12..=768).contains(&count) && count % 12 == 0;
                 whole && experts.iter().all(|word| one(word % 65_536) && one(word >> 16))
             }
+            Some(Answer::Weighed(rows)) => {
+                rows.iter().filter_map(|row| row.best).all(|best| best.token < VOCABULARY)
+            }
             _ => true,
         };
         if result == 0 {
@@ -475,6 +543,7 @@ fn both_sides_know_the_same_answers() {
                 let experts = maybe_tokens(&mut said);
                 Answer::Experts(experts.chunks(2).map(|two| half(two[0]) | half(two[1]) << 16).collect())
             }
+            51 => Answer::Weighed((0..word(&mut said)).map(|_| weighed(&mut said)).collect()),
             _ => {
                 let count = word(&mut said) as usize;
                 let (text, rest) = said.split_at(count);

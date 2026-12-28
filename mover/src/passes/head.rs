@@ -8,16 +8,12 @@
 use crate::error::{Error, Result};
 use crate::faults::Faults;
 use crate::kernels::On;
-use crate::layers::Rows;
 use crate::memory::{Buffer, Pinned};
 use crate::model::{HIDDEN, RANKS, SCALED, VOCABULARY};
-use crate::orders::MASK;
 use crate::pass::{FEW, Part, Pass};
-use crate::products;
 use crate::ring::Ring;
 use crate::weights::Weights;
 use crate::{check, device::Device};
-use super::masks::{Masked, Masks};
 use ds41_core::slots::Candidate;
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -112,8 +108,6 @@ pub struct Head {
     own: Buffer<Candidate>,
     gathered: Buffer<Candidate>,
     here: Pinned<Candidate>,
-    /// Which rows of `choose_among` had numbers that aren't any, or only zeros. `h_row_fault_`.
-    bad: Pinned<u32>,
 }
 
 /// Which slots' faults make a score bad on the GPU.
@@ -166,7 +160,6 @@ impl Head {
             own: device.zeros("d_lm_arg_local", FEW)?,
             gathered: device.zeros("d_lm_arg_gather", FEW * world_size)?,
             here: device.pinned("h_lm_arg_out", FEW)?,
-            bad: device.pinned_for_kernels("h_row_fault", FEW)?,
         })
     }
 
@@ -413,55 +406,6 @@ impl Head {
             first as i32,
         )?;
         Ok(())
-    }
-
-    /// The same with `masks`: in a row that has one, only the tokens in it may come. A bound for the best score would be
-    /// one for a token that may not, so here all logits are made. `HeadPath::kDense`.
-    pub fn choose_among(
-        &mut self, on: On<'_>, weights: &Weights, rows: &mut Rows, pass: &Pass, faults: &Faults, count: usize,
-        masks: &Masks, masked: Masked,
-    ) -> Result<()> {
-        check!(0 < count && count <= FEW, "tokens for {count} rows");
-        masked.check(count)?;
-        let first = head_row_offset_for_world(weights.rank, self.world_size)
-            .ok_or_else(|| Error::new(format!("no tokens for rank {} of {}", weights.rank, self.world_size)))?;
-        let head_rows = self.head_rows;
-        let On { kernels, stream, .. } = on;
-        let find = &kernels.core.slots;
-        find.find_faults(
-            stream,
-            &*kernels.one(count, 256, |shape| find.prepare_find_faults(shape))?,
-            &*stream.read(&rows.input, ..count * HIDDEN)?,
-            &mut *stream.write_here(&mut self.bad, ..count)?,
-        )?;
-        // There is room for the coarse logits of as many rows.
-        let logits = stream.write(&mut self.scores, ..count * head_rows)?;
-        let input = stream.read(&rows.input, ..count * HIDDEN)?;
-        let product = if count <= 16 { products::plain_few } else { products::plain };
-        product(on, &mut rows.large, input, &weights.head, logits)?;
-        let program = &kernels.core.head;
-        program.choose_tokens(
-            stream,
-            &*kernels.one(count, 256, |shape| program.prepare_choose_tokens(shape))?,
-            &*stream.read(&self.scores, ..count * head_rows)?,
-            &*pass.read_rows(stream, Part::Seeds, 0..count)?.of()?,
-            &*pass.read_rows(stream, Part::SampledAt, 0..count)?.of()?,
-            &*pass.read_rows(stream, Part::Temperatures, 0..count)?.of()?,
-            &*stream.read(&masks.limited, ..masked.end)?,
-            &*stream.read(&masks.allowed, ..masked.end * MASK)?,
-            &mut *stream.write(&mut self.best, ..count)?,
-            &mut *stream.write(&mut self.tokens, ..count)?.of()?,
-            &*faults.head()?,
-            head_rows as u32,
-            first as u32,
-            MASK as u32,
-        )?;
-        Ok(())
-    }
-
-    /// Which rows of `choose_among` were bad, after the stream has ended.
-    pub fn bad(&self, count: usize) -> Result<Vec<bool>> {
-        Ok(self.bad.values(..count)?.iter().map(|&bad| bad != 0).collect())
     }
 
     /// Joins the scores and the tokens of `count` rows. A slot whose entries are bad gets a score that no token can

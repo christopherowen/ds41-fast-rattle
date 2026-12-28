@@ -112,7 +112,6 @@ core copy_entry: ld.global.nc
 core count_experts: atom.relaxed.cta.shared.add bar.sync ld.global.nc ld.relaxed.cta st.relaxed.cta
 core embed_tokens: ld.global.nc
 core find_bad_logits: bar.sync ld.global.nc redux.sync.or
-core find_faults: bar.sync ld.global.nc redux.sync.or
 core gather_hidden: ld.global.nc
 core inverse_rms: bar.sync ld.global.nc shfl.sync.down
 core last_scale: ld.global.nc

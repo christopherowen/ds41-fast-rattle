@@ -19,7 +19,7 @@ src/runtime/16_lm_head.cuh rt_lm_head_reduce4_argmax_kernel ported best_of_ranks
 src/runtime/16_lm_head.cuh rt_logits_fault_or_kernel ported find_bad_logits
 src/runtime/16_lm_head.cuh rt_logits_fault_or_slot_kernel ported mark_bad_drafts
 src/runtime/16_lm_head.cuh rt_logits_nonfinite_kernel ported find_bad_logits
-src/runtime/16_lm_head.cuh rt_row_fault_kernel ported find_faults
+src/runtime/16_lm_head.cuh rt_row_fault_kernel off DS41_SPEC_VERIFY_MODE
 src/runtime/18_dspark_kernels.cuh rt_fork_commit_carry_from_spec_even_kernel ported commit_carry
 src/runtime/18_dspark_kernels.cuh rt_fork_commit_win_ring_kernel ported commit_win_ring
 src/runtime/18_dspark_kernels.cuh rt_fork_copy_single_comp_entry_kernel ported copy_entry

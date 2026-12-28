@@ -75,7 +75,7 @@ const ROWS: usize = 1024;
 const IN_A_SLOT: usize = ROWS / PAGE;
 const SLAB: usize = 2048;
 const PAGES: usize = SLOTS * 4 * IN_A_SLOT;
-const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits(), top_p: 0.95_f32.to_bits(), top_k: 0 };
+const SAMPLE: Sample = Sample { seed: 42, temperature: 0.6_f32.to_bits() };
 /// The numbers are whole ones, or a quarter of one apart.
 const NEAR: f32 = 0.01;
 /// The heads read keys that were turned by their positions and then rounded to 8 bits. So from a slot's second row on

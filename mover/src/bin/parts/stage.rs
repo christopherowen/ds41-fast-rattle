@@ -18,7 +18,7 @@ use mover::error::{Error, Result};
 use mover::kernels::Kernels;
 use mover::model::{LAYERS, PAGE, RANKS};
 use mover::mover::{Connect, Mover};
-use mover::orders::{Answer, Asked, Branch, Cut, Drafting, MASK, Order, Sampling};
+use mover::orders::{Again, Answer, Asked, Branch, Cut, Drafting, MASK, MOST_AGAIN, Order, Sampling, Weighing};
 use mover::pictures::{PATCH, Size};
 use mover::pipe::{self, Obey};
 use mover::ring::Ring;
@@ -106,6 +106,8 @@ struct Seen {
     /// For how many rows `Experts` may ask, and for how many drafts `Follow`.
     routed: u32,
     drafted: u32,
+    /// How many rows of the last pass may draw again.
+    again: u32,
     /// The number and the rows of each picture.
     pictures: Vec<(u32, u32)>,
     places: Vec<Place>,
@@ -156,7 +158,7 @@ impl Seen {
             _ => None,
         };
         let points = points.chunks_exact(2).map(|of| (of[0], of[1])).collect();
-        let [routed, drafted] = [take(1)?[0], take(1)?[0]];
+        let [routed, drafted, again] = [take(1)?[0], take(1)?[0], take(1)?[0]];
         let mut list = || -> Result<Vec<u32>> {
             let count = take(1)?[0];
             Ok(take(count as usize)?.to_vec())
@@ -164,7 +166,7 @@ impl Seen {
         let pictures = list()?.chunks_exact(2).map(|of| (of[0], of[1])).collect();
         let place = |of: &[u32]| Place { slot: of[0], from: of[1], end: of[2], number: of[3] };
         let places = list()?.chunks_exact(4).map(place).collect();
-        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed, drafted, pictures, places })
+        Ok(Self { slots, mapped, points, half: half.try_into().ok(), forked, routed, drafted, again, pictures, places })
     }
 
     fn places(&self, slot: u32) -> impl Iterator<Item = &Place> {
@@ -276,10 +278,6 @@ struct Run<'a> {
     tables: BTreeMap<u32, [Vec<u32>; 4]>,
     /// The chunk that has stopped.
     half: Option<(Work, Vec<Asked>)>,
-    /// What comes after an order with masks.
-    after: Option<Given>,
-    /// Whether the last order had some.
-    masked: bool,
     next: u32,
     /// How often each thing came.
     counts: BTreeMap<String, u64>,
@@ -444,6 +442,30 @@ impl Run<'_> {
         Order::Sample { slots: slots.collect() }
     }
 
+    /// Rows of the last pass that draw again or are weighed, and last tokens of slots.
+    fn again(&mut self) -> Order {
+        let fits = |seen: &Seen, slot| seen.is_whole(slot) && seen.has_all(slot) && seen.slot(slot).end;
+        let count = 1 + self.random.below(MOST_AGAIN as u32) as usize;
+        let mut rows = Vec::new();
+        for _ in 0..count {
+            let slot = self.slot(fits);
+            let position = self.seen.slot(slot).length.saturating_sub(1);
+            let one_too_far = u32::from(self.random.one_in(30));
+            let ends = self.seen.again == 0 || self.random.one_in(4);
+            let row = (!ends).then(|| self.random.below(self.seen.again + one_too_far));
+            rows.push(Again { row, slot, position, sample: SAMPLE });
+        }
+        let weighs = self.random.one_in(2);
+        let words = if weighs && self.random.one_in(2) { 0 } else { count * MASK };
+        let masks = (0..words).map(|_| self.random.next() as u32).collect();
+        if !weighs {
+            return Order::Redraw { rows, masks };
+        }
+        let own = if self.random.one_in(4) { None } else { Some(self.random.below(129_280)) };
+        let of = |again| Weighing { again, own, top_p: 0.9_f32.to_bits(), top_k: 40, min_p: 0.05_f32.to_bits() };
+        Order::Weigh { rows: rows.into_iter().map(of).collect(), masks }
+    }
+
     fn branch(&mut self) -> Order {
         let fits = |seen: &Seen, slot| seen.is_whole(slot) && seen.has_all(slot) && seen.slot(slot).length > 0;
         let slot = self.slot(fits);
@@ -573,34 +595,6 @@ impl Run<'_> {
         }
     }
 
-    /// Masks for some rows of a pass or a choice, and then that itself.
-    fn with_masks(&mut self, given: Given) -> Given {
-        let heads = match (&given.order, &given.work) {
-            (Order::Sample { slots }, _) => slots.len(),
-            (_, Some((work, _))) if work.kind == Kind::Decode as u32 => work.rows(),
-            (_, Some((work, _))) => work.parts.len(),
-            _ => return given,
-        };
-        let mut rows: BTreeSet<u32> = (0..heads as u32).filter(|_| self.random.one_in(2)).collect();
-        if self.random.one_in(10) {
-            rows.insert(self.random.number(&[heads as u32, 191, 192, 1000]));
-        }
-        if rows.is_empty() {
-            rows.insert(0);
-        }
-        let words = (0..rows.len() * MASK).map(|_| self.random.next() as u32).collect();
-        self.after = Some(given);
-        Order::Mask { rows: rows.into_iter().collect(), words }.into()
-    }
-
-    fn order(&mut self) -> Given {
-        if let Some(after) = self.after.take() {
-            return after;
-        }
-        let given = self.some_order();
-        if self.random.one_in(4) { self.with_masks(given) } else { given }
-    }
-
     fn some_order(&mut self) -> Given {
         if let Some(forked) = &self.seen.forked && self.random.below(8) > 0 {
             return if forked.ran { self.join().into() } else { self.branches_run() };
@@ -608,6 +602,9 @@ impl Run<'_> {
         // What is taken away comes back soon, since most pages are there.
         if let Some(slab) = (0..MAPPED).find(|slab| !self.seen.mapped.contains(slab)) && self.random.one_in(2) {
             return Order::Map { slabs: vec![slab] }.into();
+        }
+        if self.seen.again > 0 && self.random.one_in(4) {
+            return self.again().into();
         }
         if self.seen.routed > 0 && self.random.one_in(8) {
             return Order::Experts.into();
@@ -643,7 +640,7 @@ impl Run<'_> {
             29 => Order::Reset { slots: self.slots(3, |_, _| true) }.into(),
             30..32 => self.replay().into(),
             32..35 => self.ahead().into(),
-            35 => self.choose().into(),
+            35 => if self.random.one_in(2) { self.choose().into() } else { self.again().into() },
             36..38 => self.slabs().into(),
             38 => {
                 let points: Vec<u32> = self.seen.points.iter().map(|&(number, _)| number).collect();
@@ -757,6 +754,19 @@ impl Run<'_> {
                 let next = |one: &Sampling| one.position + 1 == seen.slot(one.slot).length;
                 add(!slots.iter().all(next), "a token after another row");
             }
+            (Order::Redraw { .. } | Order::Weigh { .. }, _) => {
+                let rows: Vec<Again> = match &given.order {
+                    Order::Redraw { rows, .. } => rows.clone(),
+                    Order::Weigh { rows, .. } => rows.iter().map(|of| of.again).collect(),
+                    _ => Vec::new(),
+                };
+                let lacks = |slot| seen.slot(slot).unsure || !seen.has_all(slot) || !seen.slot(slot).end;
+                let ends = || rows.iter().filter(|one| one.row.is_none());
+                add(rows.iter().any(|one| one.row.is_some_and(|row| row >= seen.again)), "a row that the last pass didn't have");
+                add(ends().any(|one| seen.in_fork(one.slot)), branches);
+                add(ends().any(|one| lacks(one.slot)), state);
+                add(ends().any(|one| one.position + 1 != seen.slot(one.slot).length), "a token after another row");
+            }
             (Order::Run { as_shown, .. }, Some((work, asked))) => {
                 let decodes = work.kind == Kind::Decode as u32;
                 add(work.to < LAYERS as u32, "a chunk that stops where the engine never stops one");
@@ -810,7 +820,7 @@ impl Run<'_> {
     }
 
     fn step(&mut self) -> Result<()> {
-        let mut given = self.order();
+        let mut given = self.some_order();
         let wrong = self.random.one_in(4);
         if wrong {
             given = self.mistake(given);
@@ -834,10 +844,6 @@ impl Run<'_> {
         match said {
             Said::NoMessage => self.count(format!("no message: {name}")),
             Said::Taken => {
-                let masked = std::mem::replace(&mut self.masked, matches!(given.order, Order::Mask { .. }));
-                if masked && (given.work.is_some() || matches!(given.order, Order::Sample { .. })) {
-                    self.count(format!("both take it with masks: {name}"));
-                }
                 let order = Order::read(given.order.kind(), &given.order.words());
                 match order.and_then(|order| self.mover.obey(order)) {
                     Ok(Answer::Full | Answer::Failed(_)) => return Err(Error::new("the mover has no memory")),
@@ -948,7 +954,6 @@ fn one(mover: &mut Mover, program: &str, seed: u64) -> Result<(BTreeMap<String, 
     let random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut run = Run {
         random, stage, mover, seen, known: Tables::new(PAGES, ROWS as usize), tables: BTreeMap::new(), half: None,
-        after: None, masked: false,
         next: 0, counts: BTreeMap::new(), orders: Vec::new(),
     };
     let done = (0..ORDERS).try_for_each(|_| run.step());

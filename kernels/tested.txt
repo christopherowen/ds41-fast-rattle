@@ -106,7 +106,6 @@ core copy_entry 09019f54692fa3f7 f6877d45
 core count_experts 21cc2ef2925a3999 f6877d45
 core embed_tokens b069c8767a7d2a73 f6877d45
 core find_bad_logits 7b2bffb5b60bdfed f6877d45
-core find_faults a592824ee2211221 f6877d45
 core gather_hidden d631421d84535f9b f6877d45
 core inverse_rms 9911a80e82343ee3 f6877d45
 core last_scale 3e07197daedf34e4 f6877d45

@@ -171,73 +171,73 @@ launch!(on, tiles + 1, 256, vision_shapes.prepare_unfold
 =>
         if part == 0 { self.finish(on, model, size, to) }
 ----
-        limited.fill(0);
+            let from = match of.row {
+                Some(row) => stream.read(&slots.pass_last, part(row as usize * HIDDEN, HIDDEN, 1))?,
+=>
+            let from = match of.row {
+                Some(_) => stream.read(&slots.pass_last, part(at * HIDDEN, HIDDEN, 1))?,
+----
+None => stream.read(&slots.last, part(of.slot as usize * HIDDEN, HIDDEN, 1))?,
+=>
+None => stream.read(&slots.last, part(at * HIDDEN, HIDDEN, 1))?,
+----
+            here[POSITIONS + 2 * at] = of.position;
+=>
+            here[POSITIONS + 2 * at] = of.position + 1;
+----
+            here[TEMPERATURES + at] = of.sample.temperature;
+=>
+            here[TEMPERATURES + at] = 0;
+----
+            here[WEIGHED + 4 * at] = 1.0_f32.to_bits();
+=>
+            here[WEIGHED + at] = 1.0_f32.to_bits();
+----
+            here[LIMITED + at / 4] |= 1 << (8 * (at % 4));
+=>
+            here[LIMITED + at / 4] |= 1 << (at % 4);
+----
+        here[..MASKS].fill(0);
+
 =>
 
 ----
-            limited[row as usize] = 1;
+        stream.put(&mut self.words, 0, &self.here, ..words)?;
 =>
-            limited[row as usize] = 0;
+        stream.put(&mut self.words, 0, &self.here, ..MASKS)?;
 ----
-            allowed[row as usize * MASK..][..MASK].copy_from_slice(mask);
+    check!((1..=MOST_AGAIN).contains(&count) && masks.len() == count * MASK, "{count} rows draw again");
 =>
-            allowed[(end - 1 - row as usize) * MASK..][..MASK].copy_from_slice(mask);
+    check!(masks.len() == count * MASK, "{count} rows draw again");
 ----
-        if end > FEW {
+of.row.is_none_or(|row| (row as usize) < TAPPED)
 =>
-        if end >= FEW {
+of.row.is_none_or(|row| (row as usize) <= TAPPED)
 ----
-        for together in rows.chunk_by(|row, next| row + 1 == *next) {
+        gpu.ring.check()?;
+        check!(gpu.ring.vote(true)?, "another rank could not weigh");
 =>
-        for together in rows.chunk_by(|row, next| row < next) {
+        check!(gpu.ring.vote(true)?, "another rank could not weigh");
 ----
-        self.end.take().map(|end| Masked { end })
+    other.logit.total_cmp(&one.logit).then(one.id.cmp(&other.id))
 =>
-        self.end.map(|end| Masked { end })
+    other.logit.total_cmp(&one.logit).then(other.id.cmp(&one.id))
 ----
-        self.end = Some(end).filter(|&end| end > 0);
+        left.truncate(count);
 =>
-        self.end = Some(rows.len()).filter(|&end| end > 0);
+        left.truncate(count + 1);
 ----
-Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }
+        if chance < least {
 =>
-Order::Map { .. } | Order::Unmap { .. } | Order::Follow { .. }
+        if chance <= least {
 ----
-        let chooses = end == LAYERS && masked.is_none();
+        let small = (total - border) / left.len() as u64;
 =>
-        let chooses = end == LAYERS;
+        let small = total / left.len() as u64;
 ----
-engram: engram.way(first), chooses };
+            next += if stays { token.mass } else { 0 };
 =>
-engram: engram.way(first), chooses: end == LAYERS };
-----
-COMPARED.contains(&rows) && masked.is_none();
-=>
-COMPARED.contains(&rows);
-----
-        if bad.get(at) == Some(&true) || first_fault
-=>
-        if first_fault
-----
-            &*stream.read(&masks.limited, ..masked.end)?,
-=>
-            &*stream.read(&masks.limited, ..masked.end - 1)?,
-----
-        let product = if count <= 16 { products::plain_few } else { products::plain };
-=>
-        let product = if count <= 17 { products::plain_few } else { products::plain };
-----
-            Kind::Prompt | Kind::PromptEnd => 0,
-        })?;
-    }
-=>
-            Kind::Prompt | Kind::PromptEnd => work.parts.len(),
-        })?;
-    }
-----
-    masked.map_or(Ok(()), |masked| masked.check(count))?;
-=>
-
+            next += token.mass;
 ----
         to_all && 8 + 4 * words <= self.most
 =>

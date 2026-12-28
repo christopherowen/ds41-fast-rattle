@@ -21,7 +21,7 @@ use crate::pass::Pass;
 use crate::passes::draft_head::DraftHead;
 use crate::passes::head::{self, Head, Suspects, head_rows_for_world};
 use crate::passes::paged_decode::{PagedDecode, PagedPrefill};
-use crate::passes::{self, Passes, pause, states};
+use crate::passes::{self, Passes, again, pause, states};
 use crate::pictures::{self, Pictures};
 use crate::pipe::Obey;
 use crate::products::Large;
@@ -848,10 +848,8 @@ impl Obey for Mover {
                 return Ok(Answer::Done);
             }
         };
-        let mut masked = None;
         if !matches!(order, Order::Map { .. } | Order::Unmap { .. } | Order::Experts | Order::Follow { .. }) {
             all.drafter.moves_on();
-            masked = all.passes.masks.take();
         }
         if !matches!(order, Order::Map { .. }) {
             all.slots.pages.release();
@@ -871,11 +869,11 @@ impl Obey for Mover {
             Order::Warm => return passes::warm_for_world(all, all.world_size()),
             Order::Run { as_shown, asked, work, .. } => {
                 let (world, gate) = all.world_and_gate();
-                return passes::pass_for_world(all, as_shown, &asked, &work, masked, false, world, gate);
+                return passes::pass_for_world(all, as_shown, &asked, &work, false, world, gate);
             }
             Order::RunScored { as_shown, asked, work, .. } => {
                 let (world, gate) = all.world_and_gate();
-                return passes::pass_for_world(all, as_shown, &asked, &work, masked, true, world, gate);
+                return passes::pass_for_world(all, as_shown, &asked, &work, true, world, gate);
             }
             Order::Draft { count, slots } => {
                 pause::check_whole(all, slots.iter().map(|one| one.slot))?;
@@ -917,7 +915,7 @@ impl Obey for Mover {
                 return branches::reset(all, &slots);
             }
             Order::Replay { slot, from, kept } => return branches::replay(all, slot, from, kept),
-            Order::Sample { slots } => return passes::sample_for_world(all, &slots, masked, all.world_size()),
+            Order::Sample { slots } => return passes::sample_for_world(all, &slots, all.world_size()),
             Order::Experts => return passes::experts(all),
             Order::Ahead { slot, from, tokens } => {
                 pause::check_whole(all, [slot])?;
@@ -926,7 +924,8 @@ impl Obey for Mover {
             Order::Look { number, size, patches } => return pictures::look(all, number, size, &patches),
             Order::Place { slot, from, number } => pictures::place(all, slot, from, number)?,
             Order::Drop { numbers } => pictures::drop(all, &numbers)?,
-            Order::Mask { rows, words } => all.passes.masks.put(stream, &rows, &words)?,
+            Order::Redraw { rows, masks } => return again::redraw(all, &rows, &masks, all.world_size()),
+            Order::Weigh { rows, masks } => return again::weigh(all, &rows, &masks, all.world_size()),
             Order::Stop => {
                 stream.finish()?;
                 all.gpu.ring.close()?;

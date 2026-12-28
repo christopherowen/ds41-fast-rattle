@@ -47,7 +47,8 @@ const fn listed_for_world(rank: usize, world_size: usize) -> Option<u32> {
 }
 /// The words of a `Choice`.
 const WORDS: u32 = (size_of::<Choice>() / 4) as u32;
-/// When another token than the best one is chosen, for a `top_p` below 1 and for 1: `Top8SwitchConfig`.
+/// When another token than the best one is chosen, for a `top_p` below 1 and for 1: `Top8SwitchConfig`. No slot of a batch has
+/// one below 1, but the kernels take both.
 const BELOW: [f64; 3] = [1.5, 0.2, 1.3];
 const WHOLE: [f64; 3] = [1.1, 0.05, 3.5];
 /// How far the drafter's logits are from the model's. `posterior_sigma`.
