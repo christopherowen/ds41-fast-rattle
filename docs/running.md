@@ -477,6 +477,27 @@ numbers, and the second text was that of the third one.
 No request brings the mover's orders `Branch`, `Join`, `Follow` and `Experts`. They are for trees of drafts, and the engine
 doesn't make any yet.
 
+### Sorted memory
+
+The memory of a Spark has pages of 2 MiB of two kinds, about half each. Pages of one kind are read together at 254 to
+259 GB/s, and a mix of both at 234, says ds41-fast. So before a mover loads the weights, it takes nearly all free memory,
+finds the kind of each page by timing reads, gives each layer pages of one kind, and gives the rest back. The numbers are
+the same as without that. On three Sparks ds41-fast's steps got 4 to 5 % shorter, its start took 12 to 16 s longer, and
+0.2 to 0.4 GiB less stayed free. Nobody has measured it with this mover yet.
+
+Each rank's log says what came of it:
+
+| Line | What it means |
+| :--- | :--- |
+| `[ds41_pages]` | How the kinds were found, or why not |
+| `[ds41_memory] rank=0 weights: 79638 MiB, … of it sorted by the kind of the memory page` | It worked. What follows says how much of the experts got pages of the other kind, since none of theirs were left |
+| `[ds41_memory] rank=0 weights: memory pages are not sorted by kind: …` | It didn't, and says why. The weights are in memory as it comes, and all works as usual, only slower. If it says `not enough free memory`, something else uses it |
+| `[ds41_memory] rank=0 weights: random pages of one part read together at … GB/s` | How fast the weights are read now. With one kind in each part it is 250 or more |
+| `the memory pages could not be sorted by kind: …` | The GPU didn't answer, or didn't take memory back. The mover ends, and so do all ranks. Start again, and if it comes back, restart that Spark |
+
+`sorted` tries it on one GPU with one pack, compares every byte there with the file, and
+[says how fast they are read](one-spark.md#8-are-the-weights-right-in-sorted-memory-and-read-faster).
+
 ### Large requests and the memory
 
 One request may be 32 MB long, and rank 0's engine needs memory of its own to read it. Of the kinds that we tried, these need
@@ -495,6 +516,9 @@ can come at once, but rank 0 reads one after the other.
 - **What is free:** with all weights loaded and 4 slots, a Spark had 9.8 GB free at the least, and 10.0 to 10.5 GB while
   it ran. With more slots and more tokens (`DS41_KV_TOKENS`) it is less: the engine takes memory for tokens until
   `DS41_KV_FLOOR_MIB` are left, 4,096 by default.
+- **At the start:** `start.sh` refuses to start a rank if less is free than its pack takes, 3,000 MiB more for the rest,
+  and `DS41_MIN_FREE_MIB`. Then the mover takes nearly all free memory for a few seconds, to
+  [sort its pages](#sorted-memory).
 - **What happens if it isn't enough:** if less than `DS41_MIN_FREE_MIB`, 3,072 by default, are free for three seconds in a
   row, the script ends that rank, and so all of them. All clients lose their answers. With 9.8 GB free, about 6.8 GB are
   there for requests. With only 4,096 MiB free, a request of the last kinds can end the engine.
@@ -521,6 +545,7 @@ gone.
 | `rank 2 doesn't run the same as rank 0, or can't run it` | Another program, other settings or other weights | Its log and its settings |
 | `not all ranks are there` | They didn't meet in time | `ssh` to each node, `DS41_HOSTS`, and a firewall |
 | `the network cards of rank 2 can't be used`, `… don't fit to the others` | The cards, their names or the map | [Trying the network](#trying-the-network-before-the-engine) |
+| `the weights of … MiB do not fit` | The mover waited 10 s for enough free memory, and there wasn't | What else uses the memory of that Spark: `ps aux --sort=-rss` |
 | `only … MiB of memory are free, and 3072 have to be`, from the keeper | Too little memory was free for three seconds, and the keeper ended the rank | [Large requests and the memory](#large-requests-and-the-memory). Something else that runs on that Spark can be the reason too: `ps aux --sort=-rss` |
 | `a rank has no memory for this order` | A Spark has too little memory left | `free -m` there, and fewer slots |
 | `the mover's answer doesn't fit its order` | A mistake in the engine | Keep all four logs. It isn't the Sparks |

@@ -210,8 +210,10 @@ if [ "$COMPACT" = 1 ]; then
   if echo 3 2>/dev/null >/proc/sys/vm/drop_caches || echo 3 | sudo -n tee /proc/sys/vm/drop_caches >/dev/null 2>&1; then SPACE=caches; fi
   if echo 1 2>/dev/null >/proc/sys/vm/compact_memory || echo 1 | sudo -n tee /proc/sys/vm/compact_memory >/dev/null 2>&1; then SPACE=done; fi
 fi 2>/dev/null
+# All weights go into memory, and the rest of a start takes at least about 3000 MiB. Later the keeper would end the rank.
+WEIGHTS=$(($(stat -L -c %s "$PACKS/rank$RANK.ds41") / 1048576)); NEEDED=$((WEIGHTS + 3000 + LEAST))
 FREE="$(available)"
-[ -n "$FREE" ] && [ "$FREE" -ge "$LEAST" ] || fail "only ${FREE:-0} MiB of memory are free, and $LEAST have to be"
+[ -n "$FREE" ] && [ "$FREE" -ge "$NEEDED" ] || fail "only ${FREE:-0} MiB of memory are free, and $NEEDED have to be: the weights take $WEIGHTS, the rest of the start 3000, and $LEAST stay free (DS41_MIN_FREE_MIB)"
 echo "FREE $FREE MiB, compaction $SPACE"
 echo "SUMS $(sha256sum <"$ENGINE" | cut -c1-64) $(sha256sum <"$MOVER" | cut -c1-64) $(sha256sum <"$MANIFEST" | cut -c1-64) $(sha256sum <"$TOKENIZER" | cut -c1-64) $(sha256sum <"$TABLE" | cut -c1-64) $(if [ "$MAP" = none ]; then echo none; else cat "$MAP" "$LIBRARY/libsparknet_roce.so"; fi | sha256sum | cut -c1-64)"
 '
@@ -242,8 +244,9 @@ trap "" PIPE
 TOLD=0
 told() { [ $TOLD = 1 ] || { TOLD=1; exec {STOP_IN}>&-; }; }
 trap told TERM INT HUP
-# The mover opens the tables of the Engram itself: what they were made with, and the folder with those of its rank.
-"$MOVER" "$TABLE" "$PACKS" <&$ORDERS_OUT >&$ANSWERS_IN \
+# The mover opens the tables of the Engram itself: what they were made with, and the folder with those of its rank. While it
+# sorts the memory for the weights, it takes all but a little more than what has to stay free.
+DS41_MIN_FREE_MIB="$LEAST" "$MOVER" "$TABLE" "$PACKS" <&$ORDERS_OUT >&$ANSWERS_IN \
   {ORDERS_OUT}<&- {ORDERS_IN}>&- {ANSWERS_OUT}<&- {ANSWERS_IN}>&- {STOP_OUT}<&- {STOP_IN}>&- \
   {FILES_OUT}<&- {FILES_IN}>&- {SEEN_OUT}<&- {SEEN_IN}>&- &
 MOVER_PID=$!

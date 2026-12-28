@@ -67,8 +67,8 @@ class Switch(whole.Whole):
         super().setUp()
         slow = {'RING_SLOW': '5' if self.cables else '10', 'RING_DELAY': '3', 'TRACE_NO_COPIES': '1', 'TRACE_LIVE':
                 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums,wait_for_partner'}
-        extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', **{name: os.environ.get(name, value)
-                                                                  for name, value in slow.items()}}
+        extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', 'TRACE_ROOM': '86016',
+                 **{name: os.environ.get(name, value) for name, value in slow.items()}}
         # `start.sh` puts these folders before all others in which a program looks for its libraries.
         self.settings.update(DS41_CUDA_LIB_DIR=f'{FOUR}:{FOUR}/verbs', DS41_HEALTH_TIMEOUT='1500')
         if self.cables:
@@ -82,6 +82,8 @@ class Switch(whole.Whole):
                 (packs / name).unlink()
                 (packs / name).symlink_to(FOUR / 'tables' / name)
             (packs / f'rank{rank}.ds41').symlink_to(FOUR / 'pack' / f'rank{rank}.ds41')
+            # What the movers see is in `meminfo`. This is for the scripts.
+            (self.home(rank) / 'free').write_text('117000')
             self.write(self.home(rank) / 'ds41-run' / 'mover', MOVER_HERE.format(
                 four=FOUR, settings=' '.join(f"{name}='{value}'" for name, value in extra.items())))
             if whole.STRACE: self.listen(rank)
