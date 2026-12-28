@@ -26,6 +26,10 @@ mod compares {
     struct Notes(Mutex<Option<Vec<i32>>>);
 
     impl EngineBackend for Notes {
+        // As with an engine of v0.20.2 (`DS41_CAP_TOKEN_FILTER`).
+        fn token_filters(&self) -> bool {
+            true
+        }
         fn max_model_len(&self) -> usize {
             ROOM.load(Ordering::Relaxed)
         }

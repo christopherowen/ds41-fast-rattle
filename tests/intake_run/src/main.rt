@@ -83,7 +83,8 @@ fn put_asking(asking: Asking, output: &mut Vec<u8>) {
     put(temperature, output);
     put(top_p, output);
     put(top_k, output);
-    put(min_p, output);
+    // The original clears it at a temperature of 0. Ours takes no filter there, whatever it says (`sieve::take`).
+    put(if temperature % 2147483648 == 0 { 0 } else { min_p }, output);
     put(effort, output);
     put(ignore_eos as u32, output);
     put_text(salt.unwrap_or(Vec::new()).as_slice(), output);

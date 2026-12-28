@@ -751,7 +751,7 @@ void agreement(Requests& all) {
         switch (any(0, 12)) {
         case 0: it.abi_version = value; break; case 1: it.world_size = uint8_t(value); break; case 2: it.max_slots = uint8_t(value); break;
         case 3: it.max_graph_m = uint16_t(value); break; case 4: it.max_model_len = value; break; case 5: it.kv_pool_tokens = value; break;
-        case 6: if (chance(3)) it.reserved = value; break; case 7: it.flags ^= 1u << any(0, 31); break; case 8: it.engram_meta_digest = chance(2) ? 0 : rng(); break;
+        case 6: if (chance(3)) it.settings = chance(2) ? value : 1u << any(0, 5); break; case 7: it.flags ^= 1u << any(0, 31); break; case 8: it.engram_meta_digest = chance(2) ? 0 : rng(); break;
         case 9: it.pack_digest_u64 ^= 1ull << any(0, 63); break; case 10: it.glp_digest_u64 = chance(2) ? 0 : rng(); break;
         case 11: it.binary_digest_u64 ^= 1ull << any(0, 63); break; default: it.engram_digest_u64 ^= 1ull << any(0, 63);
         }
@@ -762,12 +762,12 @@ void agreement(Requests& all) {
     const bool starts = ds41::verify_cluster_agreement(ranks.data(), count, &report);
     uint32_t problems = starts ? 0 : 1;
     for (size_t at = report.find("; rank "); at != std::string::npos; at = report.find("; rank ", at + 1)) ++problems;
-    bool reserved = false;
-    for (const auto& it : ranks) reserved = reserved || it.reserved != 0;
-    if (reserved && starts) std::exit(2);
+    // The bits name switches that a rank has set. Ours has none of these, so it takes no agreement with one.
+    bool has_settings = false;
+    for (const auto& it : ranks) has_settings = has_settings || it.settings != 0;
     Message out; out.put(ranks.data(), ranks.size());
-    all.add(5, out.bytes, reserved ? Words{0} : count == 0 || count > 64 ? Words{1} : Words{2, problems},
-            starts ? "agreement that starts" : reserved ? "agreement with a reserved word" : "agreement that doesn't start");
+    all.add(5, out.bytes, has_settings ? Words{0} : count == 0 || count > 64 ? Words{1} : Words{2, problems},
+            has_settings ? "agreement with settings" : starts ? "agreement that starts" : "agreement that doesn't start");
 }
 
 Words run(char** command, const Words& input) {

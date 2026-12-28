@@ -164,7 +164,7 @@ mod requests {
         let flags = ["true", "false", "null"];
         let all: [(&str, &[&str]); 26] = [
             ("stream", &["true", "true", "false", "null"]),
-            ("temperature", &["0", "1", "0.7", "null", "0.0"]),
+            ("temperature", &["0", "1", "0.7", "null", "0.0", "1e-9"]),
             ("top_p", &["1", "1.0", "0.9", "null", "0.25", "1e-50"]),
             ("top_k", &["0", "-1", "5", "null", "1", "129280"]),
             ("min_p", &["0", "0.05", "1", "null", "-0.0", "1.5"]),
@@ -581,7 +581,7 @@ mod talks {
             ("max_output_tokens", &["1", "50", "9223372036854775807", "null", "007", "3000", "16"]),
             ("max_output_tokens", &["0", "1.0", "9223372036854775808", "-1", "1e3"]),
             ("temperature", &["0", "1", "0.7", "null", "1.0", "0.123456789", "2"]),
-            ("temperature", &["-1", "3", "1e999", "\"1\"", "1e-9"]),
+            ("temperature", &["-1", "3", "1e999", "\"1\"", "0.0001"]),
             ("top_p", &["1", "0.9", "null", "0.25", "5e-1"]),
             ("top_k", &["1", "5", "0", "null"]),
             ("seed", &["7", "18446744073709551615", "null", "-1", "1.5"]),
@@ -686,6 +686,10 @@ mod scripts {
     }
 
     impl EngineBackend for Script {
+        // As with an engine of v0.20.2 (`DS41_CAP_TOKEN_FILTER`).
+        fn token_filters(&self) -> bool {
+            true
+        }
         fn max_model_len(&self) -> usize {
             self.most
         }

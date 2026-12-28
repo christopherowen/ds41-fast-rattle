@@ -9,7 +9,8 @@ ghost { from native.List use get_elem? };
 use crate::words::{at, has, push_wide, starts_with, wide};
 use std::vec::Vec;
 
-/// `StartupAgreement`, which has 64 bytes. Its reserved word is always 0.
+/// `StartupAgreement`, which has 64 bytes. Its word `settings` names switches that a rank has set. There are none here, so it
+/// is always 0.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Agreement {
     pub version: u32,
@@ -85,7 +86,7 @@ pub fn encode(agreement: &Agreement) -> Vec<u32>
     words
 }
 
-/// Nothing if there are not 16 words, or if the reserved one isn't 0.
+/// Nothing if there are not 16 words, or if the one for settings isn't 0.
 #[total]
 pub fn decode(words: &[u32]) -> Option<Agreement>
     ensures only_these { (found : _) → result ≡ Some found → words.now ≡ agreement_words found }
