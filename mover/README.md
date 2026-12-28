@@ -457,7 +457,7 @@ a rank without memory for a picture, and none compared which quarter of the rows
 
 42 to 57 are bugs with rows that draw again or are weighed, and all 16 were caught on 28 December 2026. The unit tests find 44
 to 48, which change what a row draws with, and 53 to 57, which weigh a row wrongly. The comparison with ds41-fast's calls
-(`run.sh` and `compare.py`) finds 42, 43 and 49 to 52: a row's state comes from the wrong place, too many or too few words are
+(`run.sh` and `compare.py`) finds 42, 43 and 49 to 52: a row's state comes from the wrong place, too few words are
 copied, too many rows or a row that no pass had are taken, and the question whether the ring still works is left out.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
