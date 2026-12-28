@@ -13,4 +13,5 @@ def multiply_weights(l):
 
 @same.launch('g16_build_kernel')
 def pack_head(l):
+    l.built_in('the rows of the head are in their own order', {5: 0})
     return 'pack_head', [l[0], HEAD * ROW, l[1], HEAD * 1440, l[2], HEAD * 1440, l[3], HEAD, l[4], HEAD]

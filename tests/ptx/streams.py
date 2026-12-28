@@ -670,7 +670,7 @@ def _(rng, less=False, wrong=None, layers=2, **how):
     if wrong == 'carry': carry_at[of_forks[0] * 3 + 1] = 5
     if wrong == 'even': even_at[(of_forks[0] * 3 + 2) * 8:][:8] = 5
     m = len(pages)
-    b |= dict(ring=raw(rng, slots * layers * 65536, np.uint16), before=raw(rng, slots * layers * 9 * 512, np.uint16), carry=raw(rng, n * 512, np.uint32), score=raw(rng, n * 512, np.uint32), even=raw(rng, n * 4096, np.uint32), even_score=raw(rng, n * 4096, np.uint32),
+    b |= dict(ring=raw(rng, slots * layers * 65536, np.uint16), before=raw(rng, slots * layers * 16 * 512, np.uint16), carry=raw(rng, n * 512, np.uint32), score=raw(rng, n * 512, np.uint32), even=raw(rng, n * 4096, np.uint32), even_score=raw(rng, n * 4096, np.uint32),
               carry_at=carry_at, even_at=even_at, pages=pages, whole=raw(rng, 1 if less else m * 32768, np.uint16), index=raw(rng, 1 if less else m * 8192, np.uint16), packed=raw(rng, m * 64 * 288), packed_index=raw(rng, m * 4352))
     maybe = lambda it: None if less else it; some = lambda it: Slice(it, 0 if less else None); grid = span * layers + 7
     view = Struct('QQi4xQQQQQQQi4xQQQQ', 'ring', 'before', layers, 'carry', 'score', 'even', 'even_score', 'carry_at', 'even_at', 'pages', given, maybe('whole'), maybe('index'), 'packed', 'packed_index')

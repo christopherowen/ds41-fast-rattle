@@ -1714,7 +1714,7 @@ fn run() -> Result<()> {
                     slot_drafts[pos_in_batch] = corpus_skip;
                     continue;
                 }
-                // Default (`!fixed_k`): live `DYNAMIC_K` + `C=1` `5 -> 7 -> 8` (`Slots::UNSURE = 9`)
+                // Default (`!fixed_k`): live `DYNAMIC_K` + `C=1` `5 -> 7 -> 8` (`DRAFTED = 8`)
                 // streak promotion capped by confidence-gated `early_stop_draft_depth` so low-survival
                 // prose steps skip GPU Markov rollout steps that `dead_rows` would immediately prune.
                 // `--fixed-k`: bypasses governor/early-stop for clean fixed `K=3`/`4`/`5` A/B sweeps.

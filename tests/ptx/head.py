@@ -111,13 +111,18 @@ TOKENS = 32320
 def _(rng, tokens=16):
     weights = np.concatenate([bf16(rng, HIDDEN // 16, k, k + 5) for k in rng.integers(-34, -3, tokens * 16)]).reshape(tokens, HIDDEN); weights[1] = bf16_any(rng, HIDDEN); weights[2, 40] = 0x7FC1; weights[3, 77] = 0xFF80; weights[4] = 0; weights[5, :32] = 0x7F7F
     b = dict(weights=weights, coarse=junk(rng, (tokens, 1440), np.uint16), rest=junk(rng, (tokens, 1440), np.uint16), bounds=junk(rng, tokens, np.float32), finer=junk(rng, tokens, np.float32))
-    return b, Call('g16_build_kernel', tokens, 160, list(b)), Call('pack_head', tokens, 160, [Slice('weights'), *out(b, 'coarse', 'rest', 'bounds', 'finer')])
+    return b, Call('g16_build_kernel', tokens, 160, [*b, None]), Call('pack_head', tokens, 160, [Slice('weights'), *out(b, 'coarse', 'rest', 'bounds', 'finer')])
 
 
 def rows_of(rng, rows):
     """How each row of X chooses its token. Some are greedy, one of them by a temperature that is no number."""
     temps = rng.choice([0.7, 1.0, 1.3, 0.01, 40], rows).astype(np.float32); temps[1::4] = 0; temps[2:3] = np.nan; temps[5:6] = -1
     return dict(norms=np.sqrt(rng.uniform(50, 200, rows)).astype(np.float32), seeds=junk(rng, rows, np.uint64), pos=rng.integers(0, 1 << 40, rows).astype(np.uint64), temps=temps)
+
+
+def lowest(b, row=4):
+    """Makes all scores of a row lower than -3.4e38, and still f32: it has such a temperature. Some tokens have an exact logit."""
+    b['temps'][row] = 2.93962e-39; b['logits'][row] = -1; b['bounds'][10:20] = 0; b['best'][row] = ordered(-1e300)
 
 
 ROWS, ROW_NAMES = Struct('4Qi4x', 'norms', 'seeds', 'pos', 'temps', 3 * TOKENS), ('norms', 'seeds', 'pos', 'temps')
@@ -241,6 +246,7 @@ for rust_name, cpp_name, few, most, threads in (('scan_int8_16', 'p17c_cert_int8
 def bound_logits(rng, cpp, rust, rows, tokens=1400, wide=2, plain=False):
     b = dict(logits=rng.normal(0, 4, (rows, tokens)).astype(np.float32), bounds=rng.uniform(0.02, 0.08, tokens).astype(np.float32), **rows_of(rng, rows), most=junk(rng, (rows, tokens), np.float32), best=ordered(np.where(rng.random(rows) < 0.5, -1e300, 9.0)), found=np.zeros(rows, np.uint64))
     b['logits'][0, 5:7] = np.inf, np.nan; b['bounds'][::9] = np.inf; b['logits'][rows - 1, 9] = 3e38; theirs, ours = known(b, plain=plain)
+    if rows > 5: lowest(b)
     return b, Call(cpp, (wide, rows + 1), 256, ['logits', 'bounds', 'norms', *theirs, 'most', 'best', 'found', rows, tokens, FIRST]), \
         Call(rust, (wide, rows + 1), 256, [*map(Slice, ('logits', 'bounds', 'norms')), *ours, *out(b, 'most'), Slice('best'), Slice('found'), FIRST])
 
@@ -363,6 +369,7 @@ def _(rng, rows, plain=False, start=11.0, tokens=1500):
     logits = rng.normal(0, 3, (rows, tokens)).astype(np.float32); logits[0, 3:6] = np.inf, np.nan, -np.inf; logits[1, 9] = 3e38
     b = dict(logits=logits, bounds=rng.uniform(0.01, 0.2, tokens).astype(np.float32), **rows_of(rng, rows), most=junk(rng, (rows, tokens), np.float32), best=ordered(np.full(rows, start)), found=np.zeros(rows, np.uint64))
     b['bounds'][::99] = np.inf; theirs, ours = known(b, plain=plain); grid = (tokens // 512 + 1, rows + 1)
+    if rows > 5: lowest(b)
     return b, Call('rt_cert_int8_bounds_from_yhat_kernel', grid, 256, ['logits', 'bounds', 'norms', *theirs, 'most', 'best', 'found', rows, tokens, FIRST], jobs=1), \
         Call('bound_drafted', grid, 256, [*map(Slice, ('logits', 'bounds', 'norms')), *ours, *out(b, 'most'), Slice('best'), Slice('found'), FIRST], jobs=1)
 

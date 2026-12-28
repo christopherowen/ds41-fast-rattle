@@ -136,13 +136,15 @@ def commit_window_of_some(l):
                                   layers, ordered]
 
 # ---------------------------------------------------------------- products.rs
-# The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts these.
+# The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts
+# these. Rank 0 alone has one for rows of logits before them.
+less = int(same.rank != 0)
 TILED = {1316: '2.attn.indexer.wq_b', 1347: '8.attn.indexer.wq_b', 1378: '14.attn.indexer.wq_b',
          1410: '20.attn.indexer.wq_b', 1431: '24.attn.indexer.wq_b', 1452: '28.attn.indexer.wq_b',
          1473: '32.attn.indexer.wq_b', 1494: '36.attn.indexer.wq_b', 1312: '1.engram.wkv', 1381: '14.engram.wkv'}
-for number, name in TILED.items(): same.name(f'device{number}', f'layers.{name}.scale.tiles')
-same.name('device1300', 'd_large_room')
-same.name('device1301', 'd_large_scales')
+for number, name in TILED.items(): same.name(f'device{number - less}', f'layers.{name}.scale.tiles')
+same.name(f'device{1300 - less}', 'd_large_room')
+same.name(f'device{1301 - less}', 'd_large_scales')
 same.line(r'^(allocate device d_large_scales) 2621440$', r'\1 442368', "a rank never has so many rows of a prompt")
 
 def tile_scales(l, each):
@@ -553,6 +555,7 @@ def ask(l):
 
 @same.launch('score_kernel')
 def score_early(l):
+    l.built_in('4,096 bytes for each key at once, and the lists', {'shared': 8704 + 4096 * int(l.template[0])})
     scores, histogram, tops, counts, blocks, rows, layer, source, ratio, most, stride = l[6:]
     m = int(rows)
     # The original asks for shared memory at the launch, and here the kernel has it.
@@ -776,8 +779,9 @@ def balance_shares(l):
 @same.launch('p20b_attn_window_l2pf_kernel')
 def prefetch_two(l):
     l.built_in('its number of threads', {'<0>': l.block})
-    a, size, b, other, pause, *how = l.arguments
-    assert (b, other) == ('0', '0')
+    # The last one can stop it when it runs, and only for the experts of two nodes.
+    a, size, b, other, pause, *how, unless = l.arguments
+    assert (b, other, unless) == ('0', '0', '0')
     return 'prefetch_two', [a, size, *no, pause, *how]
 
 @same.launch('lctx_csa2_flash_decode_cqsp_splitk_kernel')

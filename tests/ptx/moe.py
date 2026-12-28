@@ -386,7 +386,7 @@ def _(rng, m, pdl=False, inner=576):
 @test('prefetch_two', cases=[dict(), dict(normal=True), dict(bulk=(True, False)), dict(bulk=(True, True), normal=True, off=5), dict(sizes=(77, 0)), dict(sizes=(3, 50000), bulk=(True, True), off=9), dict(pause=8)], hints=True)
 def _(rng, sizes=(300000, 40001), bulk=(False, False), normal=False, off=0, pause=0, grid=2):
     b = dict(a=raw(rng, sizes[0] + 16), b=raw(rng, sizes[1] + 16)); a, c = At('a', off), At('b', off) if sizes[1] else None
-    return b, Call('p20b_attn_window_l2pf_kernel<128>', grid, 128, [a, sizes[0], c, sizes[1], pause, *bulk, normal]), Call('prefetch_two', grid, 128, [Slice('a', sizes[0], off), Slice('b', sizes[1], off), pause, *bulk, normal])
+    return b, Call('p20b_attn_window_l2pf_kernel<128>', grid, 128, [a, sizes[0], c, sizes[1], pause, *bulk, normal, None]), Call('prefetch_two', grid, 128, [Slice('a', sizes[0], off), Slice('b', sizes[1], off), pause, *bulk, normal])
 
 
 # ---------------------------------------------------------------- certified.rs

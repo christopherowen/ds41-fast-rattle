@@ -126,7 +126,7 @@ void slots() {
     ds41::multislot_sync::SpecSnapshotBatchMeta meta;
     meta.count = 2;
     meta.items[0] = {2, 300, 4};
-    meta.items[1] = {0, 125, 9};
+    meta.items[1] = {0, 125, 16};
     auto* batch = given<Bf16>("batch.saved.before");
     auto* batch_key = given<float>("batch.key.before");
     auto* batch_score = given<float>("batch.score.before");
@@ -298,8 +298,8 @@ void head() {
     auto* tokens = zeros<int32_t>(10);
     rt_lm_head_local_argmax_kernel<true><<<10, 256>>>(
         given<float>("choose.logits"), given<uint64_t>("choose.seeds"), given<uint64_t>("choose.positions"),
-        given<float>("choose.temperatures"), scores, tokens, 10, 3000, 3000, given<uint32_t>("choose.allowed"),
-        given<uint8_t>("choose.limited"), 2 * 3000 / 32 + 1);
+        given<float>("choose.temperatures"), scores, tokens, 10, 3000, 3000, given<Bf16>("choose.hidden"),
+        given<uint32_t>("choose.allowed"), given<uint8_t>("choose.limited"), 2 * 3000 / 32 + 1);
     must(cudaGetLastError());
     compare("choose.scores", scores);
     compare("choose.tokens", tokens);

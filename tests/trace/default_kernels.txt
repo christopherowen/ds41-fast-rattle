@@ -5,164 +5,166 @@
 # The phases are in `original.cu`. They are a sample of widths and lengths, so only the order of size says something.
 # The kernels of the ring are missing, since the hooks that launch them are stand-ins here (see `kernels/ring`).
 #   all  start prefill   one  many crate       state  kernel
-   7780      0    7180     0     0 prefill     ported rt_prefill_moe_w2_p24a_kernel
-   6458      0    1898   520  4040 streams     ported rt_mhc_project_hilo_tc_split40_kernel
-   5782      0       0   880  4902 streams     ported rt_linear_mxfp8_tc_decode_p12_kernel
-   5012      0    4772     0     0 attention   ported rt_prefill_mxfp8_128x128_k64_s3_kernel
-   4832      0    4388     0   356 moe         ported rt_linear_mxfp8_mma_tiled_kernel
-   4025      0    3293     0   572 attention   ported rt_prefill_bf16_64x128_k64_opt_kernel
-   3736      0    3656     0     0 core        ported rt_mhc_split_sinkhorn_kernel
-   3552      0    3293    12    87 attention   ported rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel
-   3170      0    2930     0     0 prefill     ported rt_mhc_p21b_128t_kernel
-   3051      0    3051     0     0 attention   ported rt_prefill_mxfp8_narrow_k64_s4_kernel
-   2930      0     410   440  2080 streams     ported rt_router_topk6_csr_pdl_p15i_kernel
-   2780      0    2196     0   424 moe         ported rt_moe_decode_w1w3_p13c_k32pp_kernel
-   2650      0    2410     0     0 prefill     ported rt_mhc_presplit_hc_fn_f32_p21b_kernel
-   2609      0       0   452  2157 streams     ported rt_fused_qkv_shard_mxfp8_p12_kernel
-   2520      0       0   440  2080 attention   ported lctx_csa2_flash_decode_cqsp_splitk_kernel
-   2520      0       0   440  2080 streams     ported rt_fused_qkv_post_norms_pdl_p15i_kernel
-   2436      0     276   440  1720 moe         ported rt_moe_decode_w1w3_lpt_redasync_kernel
-   2436      0     276   440  1720 moe         ported rt_moe_decode_w2_lpt_redasync_kernel
-   2408      0    2248     0     0 attention   ported rt_prefill_shared_w1w3_128x64_k64_s3_kernel
-   2100      0    2000     0     0 prefill     ported rt_p15k_csa2_flash_attn_opt_kernel
-   2052      0       0   418  1634 attention   ported lctx_csa2_flash_split_merge_pdl_kernel
-   2050      0    1139    72   839 attention   ported lctx_radix_topk_filter_kernel
-   2050      0    1139    72   839 attention   ported lctx_radix_topk_finalize_kernel
-   2034      0    1894     0     0 prefill     ported rt_tma_256t_dense_kernel
-   1899      0    1739     0     0 moe         ported rt_router_topk6_canonical_kernel
-   1898      0    1898     0     0 streams     ported rt_mhc_prefill_premix_kernel
-   1893      0    1733     0     0 core        ported rt_moe_pack_csr_hist_kernel
-   1893      0    1733     0     0 core        ported rt_moe_pack_csr_scan_kernel
-   1893      0    1733     0     0 moe         ported rt_moe_pack_csr_scatter_kernel
-   1875      0    1835     0     0 attention   ported rt_kv_win_norm_rope_fp8qdq_kernel
-   1735      0    1659     0     0 streams     ported rt_mhc_post_update_next_fused_p13e_kernel
-   1711      0    1591     0     0 prefill     ported rt_prefill_moe_w1w3_p24d_384t_kernel
-   1697      0       0    80  1617 moe         ported z2b_mxfp8_decode_wide_allwarp_kernel
-   1640      0    1126    22   332 attention   ported rt_kv_win_ring_commit_kernel
-   1605      0    1605     0     0 prefill     ported rt_ced_w2_direct_mr_p24b_kernel
-   1353      0    1293     0     0 prefill     ported rt_kv_win_norm_rope_mxfp8_emit_kernel
-   1353      0    1293     0     0 prefill     ported rt_prefill_cqsp64_inv_rope_table_kernel
-   1320      0       0   440   880 moe         ported p20b_attn_window_l2pf_kernel
-   1312      0    1072     0   120 prefill     ported rt_prefill_moe_w1w3_a4_opt_kernel
-   1302      0    1160    77    65 attention   ported lctx_csa2_indexer_mq_mxf4_radix_score_kernel
-   1292      0    1052     0   120 moe         ported rt_moe_split_sparse_dense_w1w3_kernel
-   1233      0    1233     0     0 prefill     ported rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel
-   1162      0       0    22  1140 attention   ported lctx_csa2_indexer_grouped_radix_score_kernel
-   1149      0       0   372   777 moe         ported z2b_mxfp8_decode_seq16_kernel
-   1120      0     978     9   133 attention   ported lctx_select_l20_blocks_kernel
-   1120      0       0   360   760 moe         ported router_shared_ldg256
-   1120      0       0   360   760 moe         ported wide
-   1065      0     705     0   360 moe         ported rt_moe_decode_w2_wormhole_p15o_kernel
-   1061      0     957     0    72 attention   ported lctx_resolve_topk_phys_rows_kernel
-    975      0     975     0     0 prefill     ported rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel
-    960      0       0   360   600 streams     ported rt_mhc_shard_dmr_rx_sinkhorn_kernel
-    960      0       0   360   600 streams     ported rt_mhc_shard_split30_dmr_kernel
-    955      0     915     0     0 moe         ported rt_moe_decode_w2_fast_p13c_kernel
-    941      0     941     0     0 prefill     ported rt_prefill_kv_win_ring_commit_contig_kernel
+   7700      0    6860     0   240 prefill     ported rt_prefill_moe_w2_p24a_kernel
+   5579      0    1739   760  3080 streams     ported rt_mhc_project_hilo_tc_split40_kernel
+   5462      0       0  1280  4182 streams     ported rt_linear_mxfp8_tc_decode_p12_kernel
+   4901      0    4283     0   378 attention   ported rt_prefill_mxfp8_128x128_k64_s3_kernel
+   4418      0    4024     0   306 moe         ported rt_linear_mxfp8_mma_tiled_kernel
+   3788      0    3056     0   572 attention   ported rt_prefill_bf16_64x128_k64_opt_kernel
+   3475      0    3056    12   247 attention   ported rt_rmsnorm_bf16_and_quant_fp8_inplace_kernel
+   3440      0    3336     0    24 core        ported rt_mhc_split_sinkhorn_kernel
+   3312      0    2776     0   296 prefill     ported rt_mhc_p21b_128t_kernel
+   2821      0    2801     0    20 attention   ported rt_prefill_mxfp8_narrow_k64_s4_kernel
+   2811      0     367   640  1804 streams     ported rt_router_topk6_csr_pdl_p15i_kernel
+   2792      0    2256     0   296 prefill     ported rt_mhc_presplit_hc_fn_f32_p21b_kernel
+   2582      0    2002     0   420 moe         ported rt_moe_decode_w1w3_p13c_k32pp_kernel
+   2529      0       0   652  1877 streams     ported rt_fused_qkv_shard_mxfp8_p12_kernel
+   2516      0     276   640  1600 moe         ported rt_moe_decode_w1w3_lpt_redasync_kernel
+   2516      0     276   640  1600 moe         ported rt_moe_decode_w2_lpt_redasync_kernel
+   2440      0       0   640  1800 attention   ported lctx_csa2_flash_decode_cqsp_splitk_kernel
+   2440      0       0   640  1800 streams     ported rt_fused_qkv_post_norms_pdl_p15i_kernel
+   2408      0    2096     0   152 attention   ported rt_prefill_shared_w1w3_128x64_k64_s3_kernel
+   2128      0       0   608  1520 attention   ported lctx_csa2_flash_split_merge_pdl_kernel
+   2048      0    1870     0    38 prefill     ported rt_tma_256t_dense_kernel
+   1968      0    1816     0    52 prefill     ported rt_p15k_csa2_flash_attn_opt_kernel
+   1899      0    1587     0   152 moe         ported rt_router_topk6_canonical_kernel
+   1893      0    1581     0   152 core        ported rt_moe_pack_csr_hist_kernel
+   1893      0    1581     0   152 core        ported rt_moe_pack_csr_scan_kernel
+   1893      0    1581     0   152 moe         ported rt_moe_pack_csr_scatter_kernel
+   1739      0    1739     0     0 streams     ported rt_mhc_prefill_premix_kernel
+   1726      0    1674     0    12 attention   ported rt_kv_win_norm_rope_fp8qdq_kernel
+   1720      0    1480     0   120 prefill     ported rt_prefill_moe_w1w3_p24d_384t_kernel
+   1700      0    1540     0   160 prefill     ported rt_ced_w2_direct_mr_p24b_kernel
+   1697      0    1082    36   579 attention   ported lctx_radix_topk_filter_kernel
+   1697      0    1082    36   579 attention   ported lctx_radix_topk_finalize_kernel
+   1665      0       0   120  1545 moe         ported z2b_mxfp8_decode_wide_allwarp_kernel
+   1602      0    1506     0    20 streams     ported rt_mhc_post_update_next_fused_p13e_kernel
+   1408      0    1240     0   108 prefill     ported rt_kv_win_norm_rope_mxfp8_emit_kernel
+   1408      0    1240     0   108 prefill     ported rt_prefill_cqsp64_inv_rope_table_kernel
+   1400      0       0   600   800 moe         ported p20b_attn_window_l2pf_kernel
+   1365      0    1003    32   170 attention   ported rt_kv_win_ring_commit_kernel
+   1308      0    1200     0   108 prefill     ported rt_prefill_kv_win_ring_commit_mxfp8_contig_kernel
+   1248      0    1103    21   124 attention   ported lctx_csa2_indexer_mq_mxf4_radix_score_kernel
+   1229      0     957     0   152 prefill     ported rt_prefill_moe_w1w3_a4_opt_kernel
+   1229      0       0   532   697 moe         ported z2b_mxfp8_decode_seq16_kernel
+   1209      0     937     0   152 moe         ported rt_moe_split_sparse_dense_w1w3_kernel
+   1200      0       0   520   680 moe         ported router_shared_ldg256
+   1200      0       0   520   680 streams     ported rt_mhc_shard_dmr_rx_sinkhorn_kernel
+   1200      0       0   520   680 streams     ported rt_mhc_shard_split30_dmr_kernel
+   1200      0       0   520   680 moe         ported wide
+   1120      0     927    14   179 attention   ported lctx_select_l20_blocks_kernel
+   1002      0     948     0    54 prefill     ported rt_prefill_csa2_flash_attn_cqsp64_halfregq_kernel
+    982      0     878     0    72 attention   ported lctx_resolve_topk_phys_rows_kernel
     915      0     875     0     0 prefill     ported rt_tma_256t_wq_a_wkv_kernel
-    880      0       0    80   800 streams     ported rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel
-    801      0     801     0     0 prefill     ported rt_moe_build_tiles_seq_kernel
-    788      0     124    74   538 moe         ported rt_linear_mxfp8_tc_decode_kernel
-    744      0     624     0     0 streams     ported rt_sp_unpack_moe_ag_kernel
+    913      0     797     0    76 moe         ported rt_moe_decode_w2_fast_p13c_kernel
+    907      0     859     0    48 prefill     ported rt_prefill_kv_win_ring_commit_contig_kernel
+    880      0       0   120   760 streams     ported rt_binv_cosched_shared_w1w3_plus_router_p17e_kernel
+    867      0     663     0   204 moe         ported rt_moe_decode_w2_wormhole_p15o_kernel
+    820      0     788     0    32 prefill     ported rt_moe_build_tiles_seq_kernel
+    808      0     116   108   532 moe         ported rt_linear_mxfp8_tc_decode_kernel
+    796      0     560     0   116 streams     ported rt_sp_unpack_moe_ag_kernel
+    725      0       0    33   692 attention   ported lctx_csa2_indexer_grouped_radix_score_kernel
     722      0     722     0     0 prefill     ported rt_tma_256t_wob_128x128_k128_s2_regckpt_kernel
-    661      0     393    44   208 attention   ported rt_rmsnorm_bf16_inplace_kernel
-    646      0     554     0    76 moe         ported rt_linear_bf16_mma_large_kernel
-    631      0     571     0     0 prefill     ported rt_prefill_wob_canon4_128x128_persist_2cta_kernel
-    624      0     624     0     0 moe         ported rt_router_topk6_pack_csr_fused_kernel
-    621      0     306    72   243 attention   ported lctx_pack_iq_bf16_to_mxf4_kernel
-    621      0     306    72   243 attention   ported lctx_scale_index_weights_kernel
-    617      0     577     0     0 prefill     ported rt_p24d_build_work_96_kernel
-    555      0     334    16   173 draft_body  ported rt_dsv41_iota_vis_kernel
+    686      0     518     0   108 prefill     ported rt_prefill_wob_canon4_128x128_persist_2cta_kernel
+    651      0     369    64   202 attention   ported rt_rmsnorm_bf16_inplace_kernel
+    620      0     540     0    40 prefill     ported rt_p24d_build_work_96_kernel
+    599      0     517     0    66 moe         ported rt_linear_bf16_mma_large_kernel
+    586      0     582     0     4 moe         ported rt_router_topk6_pack_csr_fused_kernel
     520      0     520     0     0 prefill     ported rt_prefill_p39e_router_packed_kernel
-    520      0       0     0   520 moe         ported rt_shared_w1w3_swiglu_quant_decode_kernel
     520      0     520     0     0 prefill     ported rt_swa_boundary_scatter_mxfp8_kernel
-    505      0     187    44   209 core        ported rt_mhc_pre_mix_rmsnorm_kernel
-    480      0     279    33   156 moe         ported rt_linear_dense_kernel
-    459      0     191    44   208 attention   ported rt_csa2_write_compressed_pool_kernel
-    454      0       5   116   333 moe         ported rt_linear_bf16_tc_decode_kernel
-    443      0     215    35   180 head        ported rt_act_quant_mxfp8_bf16_kernel
-    439      0       0   160   279 moe         ported z2b_mxfp8_decode_tide_sma_kernel
-    435      0      93    47   256 draft_body  ported rt_dspark_kv_norm_rope_qdq_scatter_kernel
-    432      0       0    88   344 attention   ported lctx_resolve_topk_phys_rows_pdl_kernel
-    414      0      21    27   366 attention   ported lctx_decode_cutoffs_kernel
-    390      0     198    33   156 draft_body  ported rt_capture_mhc_mean_tap_kernel
-    388      0     195    33   156 core        ported rt_mhc_post_update_kernel
-    378      0     318     0     0 prefill     ported rt_prefill_csa2_flash_attn_cqsp64_kernel
-    375      0     174    33   156 draft_body  ported rt_csa2_check_even_carry_kernel
-    354      0     153    33   156 attention   ported rt_csa2_pool_2to1_kernel
-    354      0     153    33   156 attention   ported rt_csa2_save_even_carry_kernel
-    342      0       0     0   342 attention   ported lctx_csa2_flash_split_merge_kernel
+    512      0     293    24   195 attention   ported lctx_pack_iq_bf16_to_mxf4_kernel
+    512      0     293    24   195 attention   ported lctx_scale_index_weights_kernel
+    511      0     174    64   208 core        ported rt_mhc_pre_mix_rmsnorm_kernel
+    494      0     299    16   147 draft_body  ported rt_dsv41_iota_vis_kernel
+    468      0     261    48   147 moe         ported rt_linear_dense_kernel
+    447      0      87    65   256 draft_body  ported rt_dspark_kv_norm_rope_qdq_scatter_kernel
+    443      0     201    51   178 head        ported rt_act_quant_mxfp8_bf16_kernel
+    431      0     171    64   180 attention   ported rt_csa2_write_compressed_pool_kernel
+    406      0     292     0    54 prefill     ported rt_prefill_csa2_flash_attn_cqsp64_kernel
+    383      0     185    48   147 draft_body  ported rt_capture_mhc_mean_tap_kernel
+    382      0       0    88   294 moe         ported rt_linear_bf16_tc_decode_kernel
+    381      0       0   152   229 moe         ported z2b_mxfp8_decode_tide_sma_kernel
+    370      0     179    48   139 core        ported rt_mhc_post_update_kernel
+    360      0       0     0   360 moe         ported rt_shared_w1w3_swiglu_quant_decode_kernel
+    354      0     159    48   135 draft_body  ported rt_csa2_check_even_carry_kernel
+    350      0       0    64   286 attention   ported lctx_resolve_topk_phys_rows_pdl_kernel
+    340      0     308     0    32 prefill     ported rt_cyclic4_extract_meta_kernel
+    340      0     308     0    32 prefill     ported rt_cyclic4_unpack_moe_ag_kernel
+    333      0     138    48   135 attention   ported rt_csa2_pool_2to1_kernel
+    333      0     138    48   135 attention   ported rt_csa2_save_even_carry_kernel
+    328      0     300     0    28 prefill     ported rt_cyclic4_unpack_kv_mxfp8_kernel
     325      0     325     0     0 streams     ported rmsnorm_bf16_kernel
-    321      0     321     0     0 prefill     ported rt_cyclic4_extract_meta_kernel
-    321      0     321     0     0 prefill     ported rt_cyclic4_unpack_moe_ag_kernel
-    321      0     273     0    48 prefill     ported rt_prefill_rope_tail64_bf16_kernel
     320      0     320     0     0 streams     ported add_bias_residual_bf16_kernel
-    313      0     313     0     0 prefill     ported rt_cyclic4_unpack_kv_mxfp8_kernel
-    280      0      73    29   163 ring        ported rt_unpack_rowshard_bf16
+    299      0     261     0    38 prefill     ported rt_prefill_rope_tail64_bf16_kernel
+    277      0      70    42   150 ring        ported rt_unpack_rowshard_bf16
+    276      0      21    18   237 attention   ported lctx_decode_cutoffs_kernel
     260      0     260     0     0 prefill     ported rt_moe_pack_csr_hist_ab_packed_kernel
     260      0     260     0     0 prefill     ported rt_moe_pack_csr_scan_ab_kernel
     260      0     260     0     0 prefill     ported rt_moe_pack_csr_scatter_ab_packed_kernel
-    232      0     172     0     0 prefill     ported rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel
-    232      0     172     0     0 prefill     ported rt_p15k_wo_a_quant_sp_a2a_kernel
-    232      0     172     0     0 prefill     ported rt_p15k_wo_b_sp_a2a_64x128_k128_kernel
-    224      0     164     0     0 prefill     ported rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel
-    214      0     190     0    16 attention   ported rt_engram_gate_add_prefill_kernel
-    214      0     214     0     0 prefill     ported rt_prefill_csa2_pack_356b_local_kernel
+    248      0     148     0    40 prefill     ported rt_p15k_kv_win_norm_rope_qkv_ag_pack_kernel
+    248      0     148     0    40 prefill     ported rt_p15k_wo_a_quant_sp_a2a_kernel
+    248      0     148     0    40 prefill     ported rt_p15k_wo_b_sp_a2a_64x128_k128_kernel
+    238      0     210     0    28 prefill     ported rt_prefill_csa2_pack_356b_local_kernel
+    236      0     140     0    36 prefill     ported rt_p15k_sp_unpack_qkv_ag_mxfp8_kernel
+    210      0     178     0    20 streams     ported rt_mhc_post_update_skip_h4b_kernel
     210    210       0     0     0 prefill     ported sb_swizzle_sfb_blk32_kernel
-    199      0     187     0     0 streams     ported rt_mhc_post_update_skip_h4b_kernel
+    208      0     186     0    22 prefill     ported rt_prefill_csa2_scatter_356b_to_pools_kernel
     198      0       0    24   174 draft_body  ported dspark_mhc_project_sinkhorn_kernel
-    190      0     190     0     0 prefill     ported rt_prefill_csa2_scatter_356b_to_pools_kernel
-    189      0     153     0    24 attention   ported rt_csa2_build_pairs_kernel
-    189      0       0    33   156 core        ported rt_mhc_rsqrt_kernel
+    194      0     178     0     8 attention   ported rt_engram_gate_add_prefill_kernel
+    190      0       0     0   190 attention   ported lctx_csa2_flash_split_merge_kernel
+    183      0       0    48   135 core        ported rt_mhc_rsqrt_kernel
     178     19     159     0     0 prefill     ported sb_swizzle_sfa_kernel
     160      0     160     0     0 streams     ported qkv_bias_split_rope_1214_kernel
     160      0     160     0     0 streams     ported swiglu_bf16_kernel
     160      0     160     0     0 streams     ported vit_attn_mma_d64_kernel
-    147      0      80    11    52 core        ported rt_embed_mhc_init_kernel
+    150      0     138     0     0 attention   ported rt_csa2_build_pairs_kernel
     146      0       0    24   122 draft_body  ported dspark_asym_lse_final_pack_p17f_kernel
     146      0       0    24   122 draft_body  ported dspark_markov_asym_p17f_part_kernel
     146      0       0    24   122 draft_body  ported dspark_reduce_asym_top16_lse_pack_p17f_kernel
     146      0       0    24   122 draft_body  ported rt_dspark_confidence_step_kernel
-    141      0     141     0     0 moe         ported rt_moe_decode_w1w3_p15i_k16seq_kernel
-    133      0      66    11    52 draft_body  ported rt_capture_last_hidden_kernel
-    133      0      66    11    52 core        ported rt_lm_head_pack_arg_cands_kernel
-    131      0      62    11    54 head        ported g16_exact_kernel
-    131      0      62    11    54 head        ported g16_final_kernel
-    131      0      62    11    54 head        ported g16_seed_kernel
-    131      0      62    11    54 head        ported g16_stage1_kernel
-    131      0      62    11    54 head        ported g16_stage2_kernel
-    131      0      62    11    54 head        ported rt_cert_int8_xnorm_init_kernel
+    143      0      74    16    49 core        ported rt_embed_mhc_init_kernel
+    140      0      61    16    59 core        ported rt_lm_head_pack_arg_cands_kernel
+    138      0       0    88    50 attention   ported front_kernel
+    137      0      62    16    55 head        ported g16_exact_kernel
+    137      0      62    16    55 head        ported g16_final_kernel
+    137      0      62    16    55 head        ported g16_seed_kernel
+    137      0      62    16    55 head        ported g16_stage1_kernel
+    137      0      62    16    55 head        ported g16_stage2_kernel
+    137      0      62    16    55 head        ported rt_cert_int8_xnorm_init_kernel
+    135      0      63    12    60 attention   ported lctx_cand_radix_kernel
+    135      0      63    12    60 attention   ported lctx_csa2_indexer_cand_mxf4_kernel
+    132      0     120     0    12 attention   ported rt_rebase_batch_win_prev_kernel
     130      0       0     0   130 draft_body  ported dspark_sinkhorn_tiles_kernel
-    126      0     126     0     0 attention   ported rt_rebase_batch_win_prev_kernel
-    123      0      31    13    66 draft_body  ported dspark_main_norm_quant_5120_kernel
-    120      0     120     0     0 attention   ported lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel
-    120      0      60     0     0 core        ported rt_kv_win_mxfp8_dequant_to_bf16_kernel
-    111      0      63     0    48 attention   ported lctx_cand_radix_kernel
-    111      0      63     0    48 attention   ported lctx_csa2_indexer_cand_mxf4_kernel
-    110      0       0    22    88 streams     ported rt_engram_gate_add_fast_kernel
-    110      0     106     0     0 streams     ported rt_mhc_project_and_pre_mix_fused_hilo_kernel
-    102      0     102     0     0 prefill     ported rt_prefill_csa2_local_pool_2to1_kernel
+    130      0      61    16    49 draft_body  ported rt_capture_last_hidden_kernel
+    127      0      29    19    66 draft_body  ported dspark_main_norm_quant_5120_kernel
+    124      0     116     0     8 attention   ported lctx_csa2_indexer_prefill_mxf4_q8_512t_kernel
+    122      0       0    32    90 streams     ported rt_engram_gate_add_fast_kernel
+    105      0      61    16    25 head        ported p17c_cert_filter_f32_m16_kernel
+    105      0      97     0     4 streams     ported rt_mhc_project_and_pre_mix_fused_hilo_kernel
+    105      0      99     0     6 prefill     ported rt_prefill_csa2_local_pool_2to1_kernel
+    102      0      98     0     4 moe         ported rt_moe_decode_w1w3_p15i_k16seq_kernel
+    101      0      32     0    69 attention   ported rt_rope_tail64_bf16_kernel
+    100      0      40     0     0 core        ported rt_kv_win_mxfp8_dequant_to_bf16_kernel
     100    100       0     0     0 moe         ported z2b_verify_roundtrip_gpu_kernel
      99      0       0    12    87 draft_body  ported dspark_inv_rope_tail64_quant_fp8_kernel
      99      0       0    12    87 draft_body  ported rt_dspark_bidir_attn_kernel
      99      0       0     0    99 head        ported rt_dspark_publish_step_toks_host_kernel
-     98      0      33     0    65 attention   ported rt_rope_tail64_bf16_kernel
-     94      0      94     0     0 attention   ported lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel
-     94      0      61    11    19 head        ported p17c_cert_filter_f32_m16_kernel
+     98      0      88     0    10 attention   ported lctx_csa2_indexer_prefill_mxf4_q4_256t_kernel
+     98      0       0    64    34 attention   ported score_kernel
+     98      0       0    64    34 attention   ported select_kernel
+     94      0       0    20    74 streams     ported rt_early_l2_prefetch_kernel
      89      0       0    12    77 ring        ported rt_unpack_qkv_ag_bf16
-     88      0       0    15    73 streams     ported rt_early_l2_prefetch_kernel
-     65      0       0    11    54 head        ported g16_merge_kernel
+     67      0       0    16    51 head        ported g16_merge_kernel
      64      0       0     0    64 draft_body  ported dspark_moe_w2_fused_combine_kernel
      64      0       0     0    64 draft_body  ported dspark_router_bf16_tc_kernel
      64      0       0     0    64 draft_body  ported dspark_router_topk3_csr_kernel
      64      0       0     0    64 draft_body  ported dspark_shared_w1w3_swiglu_quant_m32_kernel
+     61      0       0    16    45 core        ported rt_lm_head_reduce4_argmax_kernel
      60      0      60     0     0 prefill     ported rt_prefill_moe_w1w3_p24d_ws_kernel
      60      0      60     0     0 prefill     ported rt_prefill_moe_w1w3_pipe_kernel
-     55      0       0    11    44 core        ported rt_lm_head_reduce4_argmax_kernel
-     42      0       0    27    15 draft_body  ported rt_csa2_record_spec_even_kernel
-     42      0      42     0     0 prefill     ported rt_prefill_csa2_pack_raw_row_kernel
+     51      0       0    39    12 draft_body  ported rt_csa2_record_spec_even_kernel
+     48      0      42     0     6 prefill     ported rt_prefill_csa2_pack_raw_row_kernel
      40     40       0     0     0 moe         ported build_w2_table
-     37      0       1     0    35 head        ported g16_filter_wide_kernel
      35      0       0    12    23 draft_body  ported dspark_moe_w1w3_fused_pdl_kernel
      35      0       0    12    23 draft_body  ported dspark_moe_w2_compact_pdl_kernel
      35      0       0    12    23 draft_body  ported dspark_router_topk3_csr_pdl_kernel
@@ -171,38 +173,38 @@
      33      0       0     4    29 draft_body  ported dspark_dedup_embed_mhc_init_norm_quant_kernel
      33      0       0     4    29 draft_body  ported dspark_dedup_kv_norm_rope_qdq_kernel
      33      0       0     4    29 draft_body  ported dspark_unpack_meta_slab_kernel
+     32      0       1     0    30 head        ported g16_filter_wide_kernel
      30      0       0     0    30 draft_body  ported dspark_mhc_post_update_norm_quant_256t_kernel
+     30      0      24     0     6 prefill     ported rt_prefill_csa2_local_pool_2to1_off_kernel
+     30      0      24     0     6 prefill     ported rt_prefill_csa2_scatter_356b_any_m_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_pack_block_to_c4_h4_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_pack_h4_pm_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_pack_idx_topk_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_unpack_block_to_c4_h4_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_unpack_h4_pm_kernel
+     29      0      25     0     4 prefill     ported rt_cyclic4_unpack_idx_topk_kernel
      28      0       0     4    24 draft_body  ported dspark_dedup_wq_b_rope_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_pack_block_to_c4_h4_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_pack_h4_pm_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_pack_idx_topk_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_unpack_block_to_c4_h4_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_unpack_h4_pm_kernel
-     26      0      26     0     0 prefill     ported rt_cyclic4_unpack_idx_topk_kernel
-     24      0      24     0     0 prefill     ported rt_prefill_csa2_local_pool_2to1_off_kernel
-     24      0      24     0     0 prefill     ported rt_prefill_csa2_scatter_356b_any_m_kernel
+     27      0      21     0     6 prefill     ported rt_prefill_csa2_pool_straddle2_kernel
      22      0       0     8    14 draft_head  ported dspark_int8_head_gemv_kernel
      22      0       0     0    22 draft_head  ported dspark_int8_head_mma_kernel
-     21      0      21     0     0 prefill     ported rt_prefill_csa2_pool_straddle2_kernel
      21      0      21     0     0 prefill     ported rt_prefill_csa2_save_trailer_carry_kernel
      20      0       0    20     0 draft_body  ported rt_fork_sync_prefix_comp_kv_kernel
-     18      0       6     0     4 streams     ported rt_engram_gather_quant_mxfp8_kernel
-     18      0       9     0     0 draft_body  ported rt_sp_mhc_mean_tap_local_kernel
-     18      0       9     0     0 draft_body  ported rt_sp_scatter_taps_kernel
+     17      0       0    13     4 streams     ported rt_dspark_commit_staged_kernel
      16      0       0    16     0 core        ported rt_fork_copy_single_comp_entry_kernel
      15      0      15     0     0 attention   ported csa2_build_page_certs_kernel
-     15      0       5     0    10 core        ported rt_lm_head_local_argmax_kernel
-     14      0       5     0     9 core        ported rt_row_fault_kernel
+     15      0       6     0     0 draft_body  ported rt_sp_mhc_mean_tap_local_kernel
+     15      0       6     0     0 draft_body  ported rt_sp_scatter_taps_kernel
+     14      0       6     0     0 streams     ported rt_engram_gather_quant_mxfp8_kernel
+     14      0       0    11     3 core        ported rt_kv_restore_carry_kernel
+     14      0       0    11     3 core        ported rt_kv_win_ring_restore_kernel
+     14      0       0    13     1 core        ported rt_kv_win_ring_snapshot_kernel
      13      0      13     0     0 attention   ported csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel
-     13      0       0     9     4 streams     ported rt_dspark_commit_staged_kernel
-     12      0       0     9     3 core        ported rt_kv_win_ring_snapshot_kernel
+     12      0       8     0     4 prefill     ported rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel
+     11      0       0     0    11 core        ported rt_lm_head_local_argmax_kernel
      10      0      10     0     0 streams     ported add_bias_bf16_kernel
-     10      0       0     7     3 core        ported rt_kv_restore_carry_kernel
-     10      0       0     7     3 core        ported rt_kv_win_ring_restore_kernel
       9      0       9     0     0 prefill     ported rt_prefill_csa2_write_compressed_pool_opt_kernel
       9      0       9     0     0 attention   ported rt_repack_index_prefix_kernel
       8      0       0     4     4 draft_body  ported rt_dspark_seed_y_kernel
-      8      0       8     0     0 prefill     ported rt_p15k_c4_unpack_qkv_ag_mxfp8_kernel
       7      0       0     0     7 draft_body  ported rt_dspark_compact_mtp2_h4_meta_kernel
       6      0       0     0     6 draft_body  ported rt_dspark_compact_mtp2_rows_bf16_kernel
       6      0       6     0     0 moe         ported rt_moe_pack_csr_kernel
@@ -213,14 +215,14 @@
       5      0       0     0     5 draft_body  ported dspark_dedup_scatter_rope_tail64_bf16_kernel
       5      0       5     0     0 streams     ported gelu_erf_bias_inplace_kernel
       5      0       5     0     0 streams     ported rope_cos_sin_2d_1214_kernel
-      5      0       0     0     5 head        ported rt_gather_slot_taps_kernel
       4      0       0     4     0 core        ported rt_fork_commit_win_ring_kernel
+      4      0       0     0     4 head        ported rt_gather_slot_taps_kernel
       3      0       3     0     0 attention   ported lctx_csa2_tp4_merge_top512_kernel
       3      0       3     0     0 prefill     ported rt_cyclic4_gather_cand_kernel
+      3      0       0     0     3 core        ported rt_kv_spec_snapshot_batch_kernel
       2      0       2     0     0 attention   ported csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel
       2      0       2     0     0 prefill     ported rt_cyclic4_unpack_i32_rows_kernel
       2      2       0     0     0 streams     ported rt_engram_weight_product_kernel
-      2      0       0     0     2 core        ported rt_kv_spec_snapshot_batch_kernel
       1      1       0     0     0 draft_head  ported dspark_quant_mk_head_bf16_to_i8_kernel
       1      1       0     0     0 head        ported g16_build_kernel
       1      1       0     0     0 draft_body  ported pack_draft5_kernel

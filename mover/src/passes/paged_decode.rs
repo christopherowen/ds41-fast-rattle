@@ -32,7 +32,7 @@ use crate::memory::{Read, Table, Write};
 use crate::model::{ENGRAM_LAYERS, EXPERTS, HIDDEN, LAYERS, SCALED, WINDOW};
 use crate::orders::{Asked, Drafting, Sample};
 use crate::pass::{Part, Pass};
-use crate::slots::{Slots, UNSURE};
+use crate::slots::{DRAFTED, Slots, UNSURE};
 use crate::weights::Weights;
 use crate::work::{Kind, Work};
 use ds41_common::Quad;
@@ -1496,7 +1496,7 @@ impl PagedSpecRunner {
 
     /// Proposes speculative draft tokens for one slot:
     /// 1. Tries zero-GPU-cost `PLD` first when the context has an n-gram match (bounded by
-    ///    `Slots::UNSURE - 1 = 8` for single-pass snapshot rollback, or `48 / active_reqs - 1` at `C >= 2`).
+    ///    `DRAFTED = 8` for single-pass snapshot rollback, or `48 / active_reqs - 1` at `C >= 2`).
     /// 2. Otherwise runs full 3-layer neural `DSpark` using Candidate-90 batch-gated depth (`5 <-> 7`,
     ///    `MAX_LONG_REQUESTS = 2`: promotes to `7` only after 2 full accepts and `active_reqs <= 2`,
     ///    keeping `C = 3..=8` strictly `<= 5` so `8 × 6 = 48` rows stay inside captured CUDA graphs).
@@ -1516,7 +1516,7 @@ impl PagedSpecRunner {
         active_reqs: u32,
         remaining_room: u32,
     ) -> Result<Vec<u32>> {
-        let slot_room = remaining_room.min((UNSURE - 1) as u32);
+        let slot_room = remaining_room.min(DRAFTED as u32);
         let pld_drafts = self.controller.propose_pld(active_reqs, slot_room);
         if !pld_drafts.is_empty() {
             return Ok(pld_drafts);
