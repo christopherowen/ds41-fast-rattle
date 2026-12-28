@@ -130,8 +130,8 @@ struct Breaker {
     bool done = false;
     u32 slot = kSlots, page = ~0u;  // where it went wrong, if that is one slot or page
     u32 who = 0;                    // whose token it was, or the first that ran there from then on: the low half of a seed
-    u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft
-    bool gone = false;              // whether that draft was taken back, on all ranks
+    u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft or a row's token
+    bool gone = false;              // whether that draft or row was taken back, on all ranks
     bool same = false;              // whether all that an order says otherwise is a copy of what was there already
     u32 beside = kSlots;            // the slot of a branch, if only that one has it
     std::string what;               // what is missing after a copy that didn't happen, or which word changed
@@ -465,7 +465,7 @@ private:
     struct Old { u64 state; u32 slot, at; bool bad; };
     std::vector<Old> states_;
     // Whether rows give a token again in this order, their masks, and what those that are weighed ask for.
-    struct Way { u32 own; Filter filter; };
+    struct Way { u32 slot, at, own; Filter filter; };
     bool draws_again_ = false;
     List limits_;
     std::vector<Way> ways_;
@@ -492,7 +492,7 @@ private:
                     row, old.slot, old.at, number, position);
             }
             if (weighs) {
-                Way way{from.one(), {}};
+                Way way{number, position, from.one(), {}};
                 for (u32 &word : way.filter) word = from.one();
                 need(sample[2] << 1, "a row without a temperature is weighed");
                 ways_.push_back(way);
@@ -525,6 +525,8 @@ private:
                     said.words[0] |= 2;
                     said.words[3] = said.words[4] = 0;
                     breaker_->who = asked_[at];
+                    // It doesn't matter if this row follows a draft that isn't kept.
+                    breaker_->drafted = ways_[at].slot, breaker_->place = ways_[at].at;
                 }
             }
             words.insert(words.end(), said.words.begin(), said.words.end());

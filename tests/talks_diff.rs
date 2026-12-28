@@ -130,7 +130,7 @@ mod compares {
         ];
         CLOSINGS.iter().all(|closing| {
             let root = parse_json(body).ok();
-            root.and_then(|root| prepare(root, store, tokenizer, false, false, room, &|| false).ok()).is_some_and(|prepared| {
+            root.and_then(|root| prepare(root, store, tokenizer, false, true, room, &|| false).ok()).is_some_and(|prepared| {
                 let mut tokens: Vec<i32> = steps.iter().flat_map(|(step, _)| step.clone()).collect();
                 tokens.retain(|token| *token != 1);
                 crate::scripts::add(&mut tokens, closing);

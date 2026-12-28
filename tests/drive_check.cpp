@@ -523,6 +523,9 @@ public:
         const u32 who = breaker_->who;
         return who > 0 && who <= all_.size() && (request(who).end == 1 || request(who).end == 2);
     }
+    // A row agreed with a wrong draft, and got all the right tokens anyway: the grammar refuses what the row wants, and the
+    // draft is the best token that may come.
+    bool is_meant() { return breaker_->kind == "draft" && hurt_whole() && request(breaker_->who).held; }
 
 private:
     Rng rng_;
@@ -1624,19 +1627,23 @@ int main(int count, char **words) {
             Schedule again(at, requests, path, &breaker, others);
             again.play();
             const bool whole = again.hurt_whole();
-            if (whole && !breaker.gone && !breaker.same) {
+            const bool meant = again.is_meant();
+            if (whole && !breaker.gone && !breaker.same && !meant) {
                 printf("nobody noticed the one in schedule %" PRIu64 ": slot %u, page %d, request %u %s\n", at,
                     breaker.slot, (int)breaker.page, breaker.who, breaker.what.c_str());
             }
-            // A draft that all ranks take back leaves nothing, whatever it was, and neither does a branch that isn't taken.
+            // A draft that all ranks take back leaves nothing, whatever it was, and neither does what a row said after it or
+            // a branch that isn't taken.
             ++reasons[!whole ? "nothing was left to compare"
-                : breaker.gone ? "a draft or a branch that was taken back anyway"
-                : breaker.same ? "a copy of what was there already" : "nobody noticed"];
+                : breaker.gone ? "a draft, a row or a branch that was taken back anyway"
+                : breaker.same ? "a copy of what was there already"
+                : meant ? "the token that the grammar gives" : "nobody noticed"];
         } catch (const Failure &failure) {
             const std::string how = failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"
                 : failure.why.find("mask") != std::string::npos ? "a mask for other tokens"
-                : failure.why.find("gets") != std::string::npos ? "wrong tokens" : "something else";
+                : failure.why.find("gets") != std::string::npos ? "wrong tokens"
+                : failure.why.find("ends with an error") != std::string::npos ? "a request that fails" : "something else";
             if (++reasons[how] <= 3 && how == "something else")
                 printf("schedule %" PRIu64 " with the one that is wrong: %s\n", at, failure.why.c_str());
         }

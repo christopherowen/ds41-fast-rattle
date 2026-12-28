@@ -707,7 +707,7 @@ int main(int argc, char** argv) {
                 Request& r = all[size_t(late)];
                 More& m = more[size_t(late)];
                 const uint32_t token = m.said < m.script.size() ? m.script[m.said++] : next_token(r);
-                in.insert(in.end(), {5, uint32_t(late), more[size_t(late)].id, 0, 0, 0, 0, 1, token, 1, token, 0});
+                in.insert(in.end(), {5, uint32_t(late), more[size_t(late)].id, 0, 0, 0, 0, 0, 1, token, 1, token, 0});
                 in.insert(in.end(), {2, uint32_t(late), 1, token});
                 r.text.push_back(token), r.index->append(int32_t(token)), ++r.next_pos;
                 more[size_t(late)].there = --r.left > 0;
