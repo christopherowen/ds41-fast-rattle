@@ -13,7 +13,7 @@ ghost {
     from Rattle.drive.specs use Asks, Blamed, CanRun, Few, Loses, Tells, Told, cached_by, origin_by, spans_in, unmaps
 };
 ghost { from Rattle.drive.specs.Answers use Answers_to, Is_tokens };
-ghost { from Rattle.drive.specs.Asks use Same_asks, Same_line };
+ghost { from Rattle.drive.specs.Asks use First_draws, Same_asks, Same_line };
 ghost { from Rattle.drive.specs.Branches use alike, capped, join_of, rows_all, winner_of };
 ghost { from Rattle.drive.specs.Cuts use Slots_rise, cuts_after };
 ghost { from Rattle.drive.specs.Limits use Heard, end_as, sessions_in };
@@ -847,6 +847,7 @@ impl Books {
         ensures knows { Follows self.new.settings self.new.others stepper.new.inner.engine }
         ensures lines { Keeps_lines self.old.lines self.new.lines stepper.old.inner.engine stepper.new.inner.engine }
         ensures asks { Same_asks self.old self.new }
+        ensures draws { First_draws self.old self.new }
         ensures shows { (count : ℕ) → Goes_over self.old self.new stepper.old stepper.new count count }
     {
         while self.waiting.len() > 0 {

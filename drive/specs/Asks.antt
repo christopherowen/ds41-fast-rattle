@@ -1,10 +1,12 @@
 -- What requests asked for goes from the list of those that wait to the lines of those with a slot. So a pass draws for each one, and
 -- its tokens are looked at, by its own sample, filter and salt. Start at `Same_asks`.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.drive.specs.Pictured use One_of
 from Rattle.drive.types use books-Books as Books, request-Line as Line, request-Waiting as Waiting
-from std.List use List
+from Rattle.orders.types use Order, Sampling
+from native.List use length
+from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
@@ -29,3 +31,15 @@ Waited waiting one = (was : Waiting) × One_of was waiting × (one.id ≡ was.id
 abbrev pub Same_asks : (old new : Books) → Type 0
 Same_asks old new = ((line : Line) → One_of line new.lines → Line_was old.lines old.waiting line)
     × ((one : Waiting) → One_of one new.waiting → Waited old.waiting one)
+
+-- If a checkpoint has the whole prompt of a request, no pass runs. Then the mover draws its first token from the last row of the
+-- prompt, with what the request asked for.
+abbrev pub Draws_for : Waiting → List Sampling → Type 0
+Draws_for one slots = (draw : Sampling) × (slots ≡ [ draw ]) × (draw.sample ≡ one.request.sample)
+    × (draw.position + 1 ≡ length one.request.prompt)
+
+-- Such an order is only for the first one that waits.
+abbrev pub First_draws : (old new : Books) → Type 0
+First_draws old new = (slots : List Sampling) → One_of (Order.Choose slots) new.orders
+    → One_of (Order.Choose slots) old.orders
+      ⊎ ((one : Waiting) × (rest : List Waiting) × (new.waiting ≡ one ∷ rest) × Draws_for one slots)

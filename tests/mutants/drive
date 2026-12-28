@@ -648,6 +648,10 @@ slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
 =>
 slots.push(Sampling { slot, position: prompt, sample: one.request.sample });
 ----
+slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
+=>
+slots.push(Sampling { slot, position: prompt - 1, sample: Sample { seed: salt, temperature: one.request.sample.temperature } });
+----
                         books.first(first_token(paths.as_slice(), None));
 =>
                         books.first(first_token(paths.as_slice(), Some(0)));

@@ -1,14 +1,19 @@
 -- A request's line has what the request asked for. What that means stands in `drive/specs/Asks.antt`.
 
-from RattleGenerated.Prelude use Some, ThisTarget
+from RattleGenerated.Prelude use None, Option, Some, ThisTarget, cond
 mod Asks ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.begin.specs use first_orders, forget
+from Rattle.begin.types use Way
 from Rattle.drive.crate.proofs.Seen use is-first, is-later, none-of, of-both, one-or-later
 from Rattle.drive.specs.Asks use Line_for, Line_was, Same_asks, Same_line, Waited
 from Rattle.drive.specs.Pictured use One_of
 from Rattle.drive.types use
     books-Books as Books, request-Line as Line, request-Request as Request, request-Waiting as Waiting
+from Rattle.orders.types use Order, Sampling
+from native.Bool use ltb
 from native.List use drop, get_elem?, set, take
+from std.Bool use Bool, false, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -118,3 +123,45 @@ asks-told old new at {was} lines waiting found same asked =
         | inl is ↦ (was, (at, found), ap (λ (one : Waiting). one.id) is ∙ same, ap (λ (one : Waiting). one.request) is ∙ asked)
         | inr before ↦ (one, before, refl, refl)
       ] )
+
+-- ## First tokens
+
+abbrev pub chooses : Order → Bool
+chooses (Order.Choose _) = true
+chooses _ = false
+
+abbrev pub chooses_any : List Order → Bool
+chooses_any [] = false
+chooses_any (order ∷ rest) = chooses order || chooses_any rest
+
+abbrev pub sampled : Order → List Sampling
+sampled (Order.Choose slots) = slots
+sampled _ = []
+
+pub none-chooses : (orders : List Order) {slots : List Sampling} → chooses_any orders ≡ false → One_of (Order.Choose slots) orders → ⊥
+none-chooses [] _ there = none-of there
+none-chooses (order ∷ rest) none there = elim (one-or-later there) [
+  | inl same ↦ absurd (grind only (none, ap chooses same))
+  | inr later ↦ none-chooses rest (on (chooses order) none) later
+]
+  where
+    on : (test : Bool) → (test || chooses_any rest) ≡ false → chooses_any rest ≡ false
+    on true never = absurd (grind only never)
+    on false none = none
+
+first-chooses-none : (way : Option Way) (slot prompt : ℕ) (text : List ℕ) → chooses_any (first_orders way slot prompt text) ≡ false
+first-chooses-none None _ _ _ = refl
+first-chooses-none (Some (Way.Wait _ _ _)) _ _ _ = refl
+first-chooses-none (Some (Way.Replay _ _ _ _)) _ _ _ = refl
+first-chooses-none (Some (Way.Share _ tokens _ _)) slot prompt _ = on (ltb tokens prompt || ltb tokens 512)
+  where
+    on : (test : Bool) → chooses_any (cond test [] [ Order.Keep slot tokens slot ]) ≡ false
+    on true = refl
+    on false = refl
+first-chooses-none (Some (Way.Adopt _ _ _ _)) _ _ _ = refl
+
+-- What the mover does before a request's first pass is no draw.
+pub begins-chooses-none : (gone : List ℕ) (way : Option Way) (slot prompt : ℕ) (text : List ℕ)
+    → chooses_any (forget gone ++ first_orders way slot prompt text) ≡ false
+begins-chooses-none [] way slot prompt text = first-chooses-none way slot prompt text
+begins-chooses-none (_ ∷ _) way slot prompt text = first-chooses-none way slot prompt text

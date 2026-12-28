@@ -601,7 +601,8 @@ This is proved:
 - The client gets the beginning of a right text whatever the GPUs give, and all of one if the answer ends as a whole one (`right`
   of `Forms::heard`).
 - What a request asked for stays with it from the list of those that wait to its slot, so its rows draw with its own seed and
-  temperature, and its own filter is asked (`Same_asks` in `drive/specs/Asks.antt`).
+  temperature, and its own filter is asked (`Same_asks` in `drive/specs/Asks.antt`). If a checkpoint has the whole prompt, the
+  first token is drawn from the prompt's last row with the same (`First_draws`).
 - A request without a schema and without a filter gets what the passes gave (`given_after` in `drive/specs/Again.antt`).
 
 ## The memory of the pages
