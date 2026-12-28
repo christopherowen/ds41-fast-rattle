@@ -222,7 +222,7 @@ Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches }
 ----
     let first = if writes { Some(row + (part.tokens.len() - 1) as u32) } else { None };
 =>
-    let first = if writes { Some(row) } else { None };
+    let first = if writes { Some(row + (part.tokens.len() - 1) as u32 + 1) } else { None };
 ----
     if given.len() != part.drafts.len() + 1 {
 =>
@@ -238,7 +238,7 @@ Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches }
 ----
     add(forms, lines, engine, flight, writes, rest, row + heads_in(writes, part), into);
 =>
-    add(forms, lines, engine, flight, writes, rest, row + 1, into);
+    add(forms, lines, engine, flight, writes, rest, row + heads_in(!writes, part), into);
 ----
         Some(line) => line.filter.is_some(),
 =>
@@ -559,7 +559,7 @@ stopped = Some(stage.known(0).length);
 ----
                 let paths = books.first_path(chosen, tokens[0]);
 =>
-                let paths = Vec::new();
+                let paths = books.first_path(chosen, None);
 ----
                 (None, Some(ways)) => ways,
 =>
