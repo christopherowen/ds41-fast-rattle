@@ -338,6 +338,7 @@ qkv_bias_split_rope_sharded_kernel vision
 qkv_norm_done_kernel launched 1
 qtail_place_kernel launched 2
 qtail_submit_kernel launched 2
+read_tests_kernel launched 1
 reduce_f32_kernel launched 1
 res16_add_logits_inplace_kernel launched 1
 res16_mlp_all_rows_kernel launched 1

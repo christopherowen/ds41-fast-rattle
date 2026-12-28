@@ -20,6 +20,7 @@ g++ $flags -shared -Wl,-soname,libcublasLt.so.13 -I"$here" "$here/cublaslt.cpp" 
     -l:libcuda.so.1
 g++ $flags -shared -Wl,-soname,libcublas.so.13 -I"$here" "$here/cublas.cpp" -o "$out/libcublas.so.13" -L"$out" \
     -l:libcuda.so.1
+g++ -std=c++20 -O2 -Wall -Wextra -shared -fPIC "$here/memory.cpp" -o "$out/libmemory.so" -ldl
 [ -n "$ONLY_STAND_INS" ] && exit
 mkdir -p "$obj"
 [ -f "$obj/runtime.o" ] || (cd "$orig" && "$here/host_only.sh" src/ds41_tp4_runtime.cu "$obj/runtime.o")

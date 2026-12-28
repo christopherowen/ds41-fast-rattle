@@ -1,0 +1,467 @@
+//! Which pages of memory the weights get.
+//!
+//! The pages of 2 MiB that a GB10 has are of two kinds, and pages of one kind are read faster together than a mix. So
+//! at the start the mover takes most of the free memory, finds out the kind of each page, and lays the weights so that
+//! what a layer reads together has one kind. This is `include/ds41_page_kinds.hpp`, and the choices of `build` in
+//! `src/ds41_page_kinds.cu`.
+//!
+//! The mover can't call Rattle, and the engine has no part in this. So the mover has the same functions in Rust, in
+//! `mover-kinds/src/rules.rs`, and `tests/kinds_diff.cpp` asks both the same as ds41-fast's.
+//!
+//! A wrong kind only costs speed. What would harm is a page that two parts of the weights share, or a part without
+//! memory. `share` proves that each page is given away once or is left over, and `cut_up` that the pieces are all.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌, ◌<◌ };
+ghost { from native.List use length };
+ghost { from std.List use List, reverse, ◌++◌ };
+
+use std::marker::Model;
+use std::vec::Vec;
+
+/// `kPageBytes`: a page.
+pub const PAGE: u64 = 2_097_152;
+/// `kDraft`: what stands for the drafter and the head, which are read together. The layers are those below it.
+pub const DRAFT: u32 = 40;
+/// `kBlock`: added to a layer, it stands for that layer's experts. A stretch of them is one piece of memory.
+pub const EXPERTS: u32 = 64;
+/// `kCold`: no pass reads this, or not often.
+pub const COLD: u32 = 128;
+
+/// Two of the sections that a pack puts its tensors in: the experts, and the images' encoder.
+const OF_EXPERTS: u32 = 3;
+const OF_IMAGES: u32 = 6;
+
+/// Whether a name begins like this.
+#[total]
+fn begins(name: &[u8], start: &[u8]) -> bool
+    ensures { result ≡ specs.begins start.now name.now }
+{
+    let mut same = 0;
+    while same < start.len() {
+        if name.len() <= same {
+            return false;
+        }
+        if name[same] != start[same] {
+            return false;
+        }
+        same += 1;
+    }
+    true
+}
+
+/// The layer that a text begins with, if it is one of the model and has a dot behind it. Else it is `COLD`.
+#[total]
+fn layer_in(text: &[u8]) -> u32
+    ensures { result ≡ specs.layer_in text.now 0 true }
+    ensures small { result ≤ 128 }
+{
+    let mut layer: u32 = 0;
+    let mut is_first = true;
+    for &byte in text {
+        if !byte.is_ascii_digit() {
+            return if byte == b'.' && !is_first && layer < DRAFT { layer } else { COLD };
+        }
+        if layer >= DRAFT {
+            return COLD;
+        }
+        layer = 10 * layer + (byte - 48) as u32;
+        is_first = false;
+    }
+    COLD
+}
+
+/// `read_in_layer`: who reads a tensor of the pack, as in `Span::layer`. A pass reads only a few rows of the table of
+/// the embedding, and nothing of the images' encoder.
+#[total]
+pub fn reader_of(name: &[u8], section: u32) -> u32
+    ensures { result ≡ specs.reader_of name.now section }
+{
+    if section == OF_IMAGES || name.len() == 12 && begins(name, "embed.weight".as_bytes()) {
+        return COLD;
+    }
+    let its = if section == OF_EXPERTS { EXPERTS } else { 0 };
+    if !begins(name, "layers.".as_bytes()) {
+        return its + DRAFT;
+    }
+    let layer = layer_in(&name[7..name.len()]);
+    if layer == COLD { COLD } else { its + layer }
+}
+
+/// A part of the weights that a pass reads together.
+#[derive(Clone, Copy)]
+pub struct Span {
+    pub from: u64,
+    pub len: u64,
+    /// A layer or `DRAFT`, with or without `EXPERTS`. Anything else is as good as `COLD`.
+    pub layer: u32,
+}
+
+/// `pages_for`: how many pages it takes for so many bytes.
+#[total]
+pub fn pages_for(bytes: u64) -> u64
+    ensures { result ≡ specs.pages_for bytes }
+{
+    bytes / PAGE + if bytes % PAGE == 0 { 0 } else { 1 }
+}
+
+/// The bytes of a span that are in the page `at`.
+#[total]
+fn part_in(span: &Span, at: u64, bytes: u64) -> u64
+    requires { at < specs.pages_for bytes }
+    ensures { result ≡ specs.part_in span.now at bytes }
+{
+    let from = at * PAGE;
+    let room = if bytes - from < PAGE { bytes - from } else { PAGE };
+    if span.from >= from {
+        let skip = span.from - from;
+        if skip >= room {
+            0
+        } else if span.len < room - skip {
+            span.len
+        } else {
+            room - skip
+        }
+    } else {
+        let before = from - span.from;
+        if span.len <= before {
+            0
+        } else if span.len - before < room {
+            span.len - before
+        } else {
+            room
+        }
+    }
+}
+
+#[total]
+fn is_read(layer: u32) -> bool
+    ensures { result ≡ specs.is_read layer }
+{
+    layer <= DRAFT || layer >= EXPERTS && layer <= EXPERTS + DRAFT
+}
+
+/// How many bytes of a page each layer has. The first to come is the first in the list.
+#[total]
+fn tally(spans: &[Span], at: u64, bytes: u64) -> Vec<(u32, u64)>
+    requires { at < specs.pages_for bytes }
+    ensures { result ≡ specs.tally spans.now at bytes [] }
+{
+    let mut found = Vec::new();
+    for span in spans {
+        let part = part_in(span, at, bytes);
+        if part > 0 && is_read(span.layer) {
+            found = add(found, span.layer, part);
+        }
+    }
+    found
+}
+
+/// Counts `part` more bytes for a layer.
+#[total]
+fn add(found: Vec<(u32, u64)>, layer: u32, part: u64) -> Vec<(u32, u64)>
+    ensures { result ≡ specs.add found layer part }
+{
+    let mut new = Vec::new();
+    let mut is_there = false;
+    for one in found.as_slice() {
+        let (its, had) = *one;
+        if its == layer && !is_there {
+            new.push((its, had.saturating_add(part)));
+            is_there = true;
+        } else {
+            new.push((its, had));
+        }
+    }
+    if !is_there {
+        new.push((layer, part));
+    }
+    new
+}
+
+/// `layers_of`: for each page of `bytes` bytes, the layer that has the most bytes in it, or the first of those that do.
+/// `COLD` if none has any.
+#[total]
+pub fn layers_of(bytes: u64, spans: &[Span]) -> Vec<u32>
+    ensures { result ≡ specs.layers_from 0 (specs.pages_for bytes) spans.now bytes }
+    ensures each_page { length result ≡ specs.pages_for bytes }
+{
+    let mut layers = Vec::new();
+    let pages = pages_for(bytes);
+    let mut at: u64 = 0;
+    while at < pages {
+        let found = tally(spans, at, bytes);
+        let mut layer = COLD;
+        let mut most: u64 = 0;
+        for one in found.as_slice() {
+            if one.1 > most {
+                most = one.1;
+                layer = one.0;
+            }
+        }
+        layers.push(layer);
+        at += 1;
+    }
+    layers
+}
+
+/// The places of all layers below `layer`.
+#[total]
+fn places_below(layers: &[u32], layer: u32) -> usize
+    ensures { result ≡ specs.places_below layers.now layer }
+{
+    let mut count: usize = 0;
+    for one in layers {
+        if *one < COLD && *one % EXPERTS < layer {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Whether the layers below `border` fit into `one` pages, and the others into `two`.
+#[total]
+fn fits(layers: &[u32], border: u32, one: usize, two: usize) -> bool
+    requires { border ≤ 40 }
+    ensures { result ≡ specs.fits layers.now border one two }
+{
+    let below = places_below(layers, border);
+    below <= one && places_below(layers, DRAFT) - below <= two
+}
+
+/// `border_of`: the layers below this one take pages of kind 1, and the others kind 2. It is the middle, or as near to
+/// it as both kinds suffice. If they nowhere do, kind 1 goes to as many layers as it has pages for.
+#[total]
+pub fn border_of(layers: &[u32], one: usize, two: usize) -> u32
+    ensures { result ≡ specs.border_of layers.now one two }
+    ensures in_range { result ≤ 40 }
+{
+    let middle = DRAFT / 2;
+    let mut away: u32 = 0;
+    while away <= middle {
+        if fits(layers, middle - away, one, two) {
+            return middle - away;
+        }
+        if fits(layers, middle + away, one, two) {
+            return middle + away;
+        }
+        away += 1;
+    }
+    let mut border: u32 = 0;
+    while border < DRAFT && places_below(layers, border + 1) <= one {
+        border += 1;
+    }
+    border
+}
+
+/// The pages of one kind that nobody has yet. The next one to go is the last.
+#[derive(Drop)]
+struct Pile {
+    pages: Vec<usize>,
+}
+
+impl Model for Pile {
+    ghost Value = { List ℕ };
+    ghost Pile = { λ pages. reverse pages };
+}
+
+impl Pile {
+    /// All pages of a kind. What isn't kind 1 or 2 is unclear, and has the number 0.
+    #[total]
+    fn of(kinds: &[u8], kind: u8) -> Pile
+        ensures { result ≡ specs.pile_of kind 0 kinds.now }
+    {
+        let mut pages = Vec::new();
+        let mut at = kinds.len();
+        while at > 0 {
+            at -= 1;
+            let its = if kinds[at] == 1 || kinds[at] == 2 { kinds[at] } else { 0 };
+            if its == kind {
+                pages.push(at);
+            }
+        }
+        Pile { pages }
+    }
+
+    #[total]
+    fn take(&mut self) -> Option<usize>
+        ensures { (result, self.new) ≡ specs.next self.old }
+    {
+        self.pages.pop()
+    }
+
+    #[total]
+    fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.pages.len()
+    }
+}
+
+/// `Piles`: all pages that nobody has yet.
+#[derive(Drop)]
+struct Piles {
+    unclear: Pile,
+    one: Pile,
+    two: Pile,
+}
+
+/// `Piles::pick`: a page of the first pile that has one.
+#[total]
+fn pick(wanted: &mut Pile, unclear: &mut Pile, other: &mut Pile) -> Option<usize>
+    ensures { (result, (wanted.new, (unclear.new, other.new))) ≡ specs.pick wanted.old unclear.old other.old }
+{
+    if let Some(page) = wanted.take() {
+        return Some(page);
+    }
+    if let Some(page) = unclear.take() {
+        return Some(page);
+    }
+    other.take()
+}
+
+/// A page for each place that has one of its own, or with `experts` for each place of an expert, in their order. A
+/// layer below `border` gets kind 1, and `draft` says that the drafter does too. If no page is left, a place gets none.
+#[total]
+fn serve(layers: &[u32], experts: bool, border: u32, draft: bool, piles: &mut Piles) -> Vec<Option<usize>>
+    ensures { (result, piles.new) ≡ specs.serve layers.now experts border draft piles.old }
+{
+    let mut found = Vec::new();
+    for layer in layers {
+        let is_mine = if experts { *layer >= EXPERTS && *layer < COLD } else { *layer < EXPERTS };
+        if !is_mine {
+            found.push(None);
+            continue;
+        }
+        let its = *layer % EXPERTS;
+        let is_one = if its == DRAFT { draft } else { its < border };
+        found.push(if is_one {
+            pick(&mut piles.one, &mut piles.unclear, &mut piles.two)
+        } else {
+            pick(&mut piles.two, &mut piles.unclear, &mut piles.one)
+        });
+    }
+    found
+}
+
+/// The pages of a pile after these.
+#[total]
+fn after(pages: Vec<usize>, mut pile: Pile) -> Vec<usize>
+    ensures { result ≡ pages ++ pile }
+{
+    let mut all = pages;
+    while let Some(page) = pile.take() {
+        all.push(page);
+    }
+    all
+}
+
+/// Who gets which page. Pages and places have their numbers.
+#[derive(Drop)]
+pub struct Shared {
+    /// The layers below this one have pages of kind 1, as far as there are any.
+    pub border: u32,
+    /// Whether the drafter and the head have kind 1, too. They take the kind of which more is left.
+    pub draft: bool,
+    /// The page of each place that has one of its own.
+    pub own: Vec<Option<usize>>,
+    /// The page that goes back to the driver for each place of an expert, right before their piece is taken. The driver
+    /// gives out first what came back last.
+    pub back: Vec<Option<usize>>,
+    /// All other pages.
+    pub left: Vec<usize>,
+}
+
+/// `Piles` and the loops of `build`: gives the sorted pages away. `kinds` has the kind of each page, and `layers` who
+/// reads each place, as in `Span::layer`. The places that nobody reads get nothing here. If there are as many pages as
+/// places with one of their own, each of these has one.
+#[total]
+pub fn share(kinds: &[u8], layers: &[u32]) -> Shared
+    ensures { result ≡ specs.share kinds.now layers.now }
+    ensures each_once { (page : ℕ) → page < length kinds.now → specs.used page result ≡ 1 }
+    ensures no_other { (page : ℕ) → length kinds.now ≤ page → specs.used page result ≡ 0 }
+    ensures all_served {
+        specs.count (specs.is_mine false) layers.now ≤ length kinds.now
+            → length (specs.given result.own) ≡ specs.count (specs.is_mine false) layers.now
+    }
+    ensures each_place { (length result.own ≡ length layers.now) × (length result.back ≡ length layers.now) }
+{
+    let mut piles = Piles { unclear: Pile::of(kinds, 0), one: Pile::of(kinds, 1), two: Pile::of(kinds, 2) };
+    let (one, two) = (piles.one.len(), piles.two.len());
+    let border = border_of(layers, one, two);
+    let below = places_below(layers, border);
+    let above = places_below(layers, DRAFT) - below;
+    let draft = two as u128 + below as u128 <= one as u128 + above as u128;
+    let own = serve(layers, false, border, draft, &mut piles);
+    let back = serve(layers, true, border, draft, &mut piles);
+    let Piles { unclear, one, two } = piles;
+    let left = after(after(after(Vec::new(), unclear), one), two);
+    Shared { border, draft, own, back, left }
+}
+
+/// A part of the weights that is one piece of memory: a page of its own, or a stretch of experts of one layer, or one
+/// that nobody reads.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    /// Its first place, and how many there are.
+    pub at: usize,
+    pub len: usize,
+    pub layer: u32,
+}
+
+/// The pieces of the weights in their order. They have every place once.
+#[total]
+pub fn cut_up(layers: &[u32]) -> Vec<Piece>
+    ensures { result ≡ specs.cut_up layers.now }
+    ensures whole { specs.spread result ≡ specs.numbered 0 layers.now }
+{
+    let mut pieces = Vec::new();
+    if layers.is_empty() {
+        return pieces;
+    }
+    let mut piece = Piece { at: 0, len: 1, layer: layers[0] };
+    for layer in &layers[1..] {
+        if *layer == piece.layer && *layer >= EXPERTS {
+            piece.len += 1;
+        } else {
+            pieces.push(piece);
+            piece = Piece { at: piece.at + piece.len, len: 1, layer: *layer };
+        }
+    }
+    pieces.push(piece);
+    pieces
+}
+
+/// `room` and `build`: how many pages to take and sort if `free` MiB are free and `keep` have to stay so. All that fit
+/// beside the places that nobody reads and 1 GiB more, but at least one for each place that has its own. A page with a
+/// handle of its own costs 64 KiB of the kernel's memory.
+#[total]
+pub fn to_sort(layers: &[u32], free: u32, keep: u32) -> usize
+    ensures { result ≡ specs.to_sort layers.now free keep }
+{
+    let (mut own, mut unread): (usize, usize) = (0, 0);
+    for layer in layers {
+        if *layer < EXPERTS {
+            own += 1;
+        } else if *layer >= COLD {
+            unread += 1;
+        }
+    }
+    let taken = keep as u128 + 2 * (unread as u128 + 512);
+    if free as u128 <= taken {
+        return own;
+    }
+    let room = ((free as u128 - taken) as usize * 16) / 33;
+    if own < room { room } else { own }
+}
+
+/// `room_for`: whether `free` MiB suffice for so many pages with so many handles, and `keep` stay free. The driver
+/// doesn't refuse memory that isn't there. Linux ends processes then.
+#[total]
+pub fn is_enough(free: u32, keep: u32, pages: u32, handles: u32) -> bool
+    ensures { result ≡ specs.is_enough free keep pages handles }
+{
+    keep as u64 + 2 * pages as u64 + handles as u64 / 16 <= free as u64
+}

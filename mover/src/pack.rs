@@ -6,7 +6,7 @@
 use crate::check;
 use crate::device::Device;
 use crate::error::{During, Error, Result};
-use crate::memory::{Fixed, Plain};
+use crate::memory::{Buffer, Fixed, Plain};
 use crate::sha256::Sha256;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -59,6 +59,8 @@ impl Kind {
 pub struct Entry {
     pub name: String,
     pub kind: Kind,
+    /// What sort of tensor it is: 3 for an expert, and 6 for the images' encoder.
+    pub section: u32,
     pub shape: Vec<usize>,
     /// Where its bytes are, counted from the first tensor on.
     pub start: usize,
@@ -103,7 +105,7 @@ fn entry(bytes: &[u8], header: &Header) -> Result<Entry> {
     let name = bytes[..128].split(|&byte| byte == 0).next().unwrap_or_default();
     let name = std::str::from_utf8(name).map_err(|_| Error::new("a name that isn't text"))?.to_owned();
     let kind = Kind::of(u32_at(bytes, 128)).during(format_args!("`{name}`"))?;
-    let dimensions = u32_at(bytes, 136) as usize;
+    let (section, dimensions) = (u32_at(bytes, 132), u32_at(bytes, 136) as usize);
     check!(dimensions <= 4, "`{name}` has {dimensions} dimensions");
     let shape = (0..dimensions).map(|i| u64_at(bytes, 144 + 8 * i)).collect::<Result<Vec<_>>>()?;
     let (start, stored, logical) = (u64_at(bytes, 176)?, u64_at(bytes, 184)?, u64_at(bytes, 192)?);
@@ -118,7 +120,7 @@ fn entry(bytes: &[u8], header: &Header) -> Result<Entry> {
     // The original takes any size if there are no dimensions. No pack has such a tensor.
     check!(size == Some(logical), "`{name}` has {logical} bytes, which isn't what {shape:?} needs");
     let sum = std::array::from_fn(|i| bytes[200 + i]);
-    Ok(Entry { name, kind, shape, start: start - header.data, bytes: stored, sum })
+    Ok(Entry { name, kind, section, shape, start: start - header.data, bytes: stored, sum })
 }
 
 /// The scales of coded rows. A row starts with how it is coded: 1 for one bit for each scale, 2 for two bits, both
@@ -1392,17 +1394,27 @@ impl Pack {
     /// Puts the file on the GPU. `check` says whether the checksums are taken, which costs more than reading.
     /// `PackVmmLoader::load_file`.
     pub fn load(device: &Device, path: &Path, check: bool) -> Result<Self> {
-        Self::load_from(device, path, check).during(path.display())
+        Self::load_into(device, path, check, |bytes, _| device.unwritten("pack", bytes))
     }
 
-    fn load_from(device: &Device, path: &Path, check: bool) -> Result<Self> {
+    /// The same, into memory that `room` makes for so many bytes and these tensors.
+    pub fn load_into(
+        device: &Device, path: &Path, check: bool, room: impl FnOnce(usize, &[Entry]) -> Result<Buffer<u8>>,
+    ) -> Result<Self> {
+        Self::load_from(device, path, check, room).during(path.display())
+    }
+
+    fn load_from(
+        device: &Device, path: &Path, check: bool, make: impl FnOnce(usize, &[Entry]) -> Result<Buffer<u8>>,
+    ) -> Result<Self> {
         let file = open(path).during("open")?;
         let mut room = Vec::new();
         let (header, mut entries) = directory(&file, &mut room)?;
         entries.sort_by_key(|entry| entry.start);
 
         let size = header.end - header.data;
-        let mut bytes = device.unwritten::<u8>("pack", size)?;
+        let mut bytes = make(size, &entries)?;
+        check!(bytes.len() == size, "the weights have {size} bytes, and got room for {}", bytes.len());
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(16));
         let (mut open, mut next) = (Vec::new(), 0);
         for at in (0..size).step_by(WINDOW) {
@@ -1430,6 +1442,11 @@ impl Pack {
 
     pub fn device(&self) -> &Device {
         &self.device
+    }
+
+    /// All tensors, as they lie in the file.
+    pub fn whole(&self) -> &Fixed<u8> {
+        &self.bytes
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -1516,7 +1533,7 @@ mod tests {
                 let shape = if w == 2 { vec![HIDDEN, INNER / 2] } else { vec![INNER, HIDDEN / 2] };
                 let data = vec![(id * 10 + w) as u8; bytes];
                 out.write_all_at(&data, (ALIGNED + start) as u64).unwrap();
-                let entry = Entry { name: name.clone(), kind: Kind::Fp4, shape, start, bytes, sum: sum(&data) };
+                let entry = Entry { name: name.clone(), kind: Kind::Fp4, section: 0, shape, start, bytes, sum: sum(&data) };
                 entries.insert(name, entry);
                 start += bytes;
             }
@@ -1578,7 +1595,7 @@ mod tests {
                         let name = format!("layers.{layer}.ffn.experts.{expert}.w{w}.{part}");
                         let shape = vec![rows, columns / group];
                         let bytes = rows * (columns / group);
-                        entries.insert(name.clone(), Entry { name, kind, shape, start: 0, bytes, sum: [0; 32] });
+                        entries.insert(name.clone(), Entry { name, kind, section: 0, shape, start: 0, bytes, sum: [0; 32] });
                     }
                 }
             }
@@ -1960,7 +1977,7 @@ mod tests {
     fn a_tensor_may_lie_in_several_windows() {
         let bytes: Vec<u8> = (0..100u8).collect();
         let entry = |name: &str, start: usize, bytes_: &[u8], kind, shape: &[usize], sum| Entry {
-            name: name.into(), kind, shape: shape.into(), start, bytes: bytes_.len(), sum,
+            name: name.into(), kind, section: 0, shape: shape.into(), start, bytes: bytes_.len(), sum,
         };
         let entries = [
             entry("a", 0, &bytes[..10], Kind::Fp8, &[10], sum(&bytes[..10])),

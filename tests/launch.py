@@ -35,6 +35,7 @@ MOVER = '''#!/usr/bin/env python3
 import os, signal, sys, time
 way = open(os.path.expanduser('~/way')).read().strip() if os.path.exists(os.path.expanduser('~/way')) else ''
 print('mover: libraries at', os.environ.get('LD_LIBRARY_PATH'), file=sys.stderr, flush=True)
+print('mover: keeps', os.environ.get('DS41_MIN_FREE_MIB'), 'MiB', file=sys.stderr, flush=True)
 print('mover: given', *sys.argv[1:], os.environ.get('SPARKNET_ROCE_PROXY_CPU'), os.environ.get('SPARKNET_ROCE_QP_TIMEOUT'), file=sys.stderr, flush=True)
 if way == 'broken': sys.exit(7)
 for line in sys.stdin:
@@ -93,8 +94,8 @@ if [ -e "$HOME/password" ]; then echo "sudo: a password is required" >&2; exit 1
 touch "$HOME/raised.${BASH_REMATCH[1]}"
 '''
 AWK = '''#!/bin/bash
-# Says that little memory is free if the node has a file `low`.
-if [ -e "$HOME/low" ]; then case "$*" in *MemAvailable*) echo 100; exit ;; esac; fi
+# If the node has a file `free`, so many MiB of memory are free.
+if [ -e "$HOME/free" ]; then case "$*" in *MemAvailable*) cat "$HOME/free"; exit ;; esac; fi
 exec /usr/bin/awk "$@"
 '''
 
@@ -361,7 +362,7 @@ class Launch(unittest.TestCase):
     def test_low_memory_ends_a_rank(self):
         self.start()
         keeper = self.keeper(1)
-        (self.home(1) / 'low').touch()
+        (self.home(1) / 'free').write_text('100')
         self.ends(keeper, 25)
         self.assertIn('only 100 MiB of memory are free, and 3072 have to be', self.log(1))
         status, said = self.call('stop.sh')
@@ -370,6 +371,19 @@ class Launch(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('rank 1 (node1): FAIL only 100 MiB', said)
         self.nothing_runs()
+
+    def test_too_little_memory_for_the_weights(self):
+        with open(self.home(2) / 'models' / 'ds41-pack-tp4' / 'rank2.ds41', 'r+b') as pack: pack.truncate(80000 << 20)
+        (self.home(2) / 'free').write_text('86071')
+        status, said = self.call('start.sh')
+        self.assertEqual(status, 1, said)
+        self.assertIn('rank 2 (node2): FAIL only 86071 MiB of memory are free, and 86072 have to be: the weights take 80000,', said)
+        self.nothing_runs()
+        (self.home(2) / 'free').write_text('86072')
+        self.start()
+        self.assertIn('mover: keeps 3072 MiB\n', self.log(2))
+        status, said = self.call('stop.sh')
+        self.assertEqual(status, 0, said)
 
     def test_pack_from_another_checkpoint(self):
         # Same index and tensor count on all ranks. Change one rank's data and its own checksum together.

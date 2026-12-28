@@ -168,7 +168,8 @@ void read_code(const char* code, size_t length) {
     change(text);
     const auto all = symbols(text);
     std::istringstream names(wanted);
-    std::set<std::string> left_out;
+    // `pages.hpp` says what this one leaves behind. It would read all memory, and nobody knows how long a page takes.
+    std::set<std::string> left_out{"read_sets"};
     bool is_wanted = false, is_ring = false;
     for (std::string name; std::getline(names, name, ',');) {
         if (name.empty()) continue;

@@ -1,6 +1,6 @@
 """The first kernels, kernels/core."""
 from inputs import *
-from ptx import Call, Slice, main, test
+from ptx import Call, Slice, main, paged, test
 
 # ---------------------------------------------------------------- small.rs
 @test('embed_tokens', cases=[dict(wide=True), dict(wide=False), dict(wide=False, counts=False)])
@@ -130,6 +130,19 @@ def _(rng, masked, hot, n=10, width=3000):
     if hot: b['logits'][5] = 1.0  # all lanes have a fault, and which tokens each skips depends on their timing
     return b, Call(f'rt_lm_head_local_argmax_kernel<{"true" if masked else "false"}>', n, 256, ['logits', 'seeds', 'positions', 'temperatures', 'scores', 'ids', n, width, width, 'hidden', 'allowed' if masked else None, 'limited' if masked else None, words]), \
         Call('choose_tokens', n, 256, [Slice('logits'), Slice('hidden'), Slice('seeds'), Slice('positions'), Slice('temperatures'), Slice('limited', None if masked else 0), Slice('allowed', None if masked else 0), Slice('scores'), Slice('ids'), Slice('ids', 0), width, width, words])
+
+
+# ---------------------------------------------------------------- pages.rs
+@test('read_sets', module='kinds', cases=[dict(tests=3, per_set=2), dict(tests=1, per_set=8, blocks=1), dict(tests=5, per_set=1, blocks=3), dict(tests=2, per_set=2, rare=True)], by_grid=('next', 'clocks'))
+def _(rng, tests, per_set, blocks=2, rare=False, pages=5):
+    memory = np.zeros((pages, 1024, 32, 4, 4), np.uint32) if rare else rng.integers(0, 1 << 32, (pages, 1024, 32, 4, 4), np.uint32); which = rng.integers(0, pages, tests * per_set).astype(np.uint32)
+    # The warp that reads this row has the number in the end that makes it write to `sink`.
+    if rare: which = np.array([2, 0, 1, 4], np.uint32); memory[1, 77, ::3, 1, 2] = 0x9E3779B9
+    # The clocks, then the counter and the sink as they are in one buffer of the C++. The C++ finds a page by its address.
+    b = dict(memory=paged(memory.reshape(-1, 4)), pages=which, numbers=junk(rng, tests * per_set, np.uint32), next=np.zeros(1, np.uint32), clocks=junk(rng, tests + 2, np.uint64), sink=junk(rng, 33, np.uint32))
+    log = per_set.bit_length() - 1
+    return b, Call('read_tests_kernel', blocks, 128, ['numbers', tests, log, 10, 511, 0, 'next', 'clocks', 'sink'], ticks=True), \
+        Call('read_sets', blocks, 128, [Slice(k) for k in ('memory', 'pages', 'next', 'clocks', 'sink')] + [tests, per_set], ticks=True), ('numbers',), dict(numbers={4 * k: ('memory', int(page) << 21, True) for k, page in enumerate(which)})
 
 
 # ---------------------------------------------------------------- slots.rs

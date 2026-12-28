@@ -16,6 +16,7 @@ use mover::engram::fours::{BEFORE, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result};
 use mover::kernels::Kernels;
+use mover::kinds::LEAST_FREE;
 use mover::model::{LAYERS, PAGE, RANKS};
 use mover::mover::{Connect, Mover};
 use mover::orders::{Again, Answer, Asked, Branch, Cut, Drafting, MASK, MOST_AGAIN, Order, Sampling, Weighing};
@@ -971,7 +972,7 @@ pub fn run(recorder: Recorder, pack: &str, out: &str, program: &str, runs: u64, 
             Ok((told.clone(), told))
         },
     );
-    let mut mover = Mover::new(None, Ok(Connect { world: RANKS as u8, now: connect }));
+    let mut mover = Mover::new(None, Ok(Connect { world: RANKS as u8, keep: Some(LEAST_FREE), now: connect }));
     for order in first(rank, pack) {
         check!(mover.obey(order)? == Answer::Done, "no memory");
     }

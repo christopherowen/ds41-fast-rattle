@@ -119,6 +119,7 @@ core pack_expert_ids 032a0c2e588ec6d7 f6877d45
 core place_experts 98cb73cc277ff59a f6877d45
 core place_image 4a6ef866204b8d8e f6877d45
 core project 82de70b18705324b f6877d45
+core read_sets 2cc8a6ac4874c32f f613712f
 core restore_carry 4290d4a058b8f983 f6877d45
 core restore_win_ring b04d3d151e7e912b a7104637
 core round_to_fp4 4c581d0f615b0b9a f6877d45

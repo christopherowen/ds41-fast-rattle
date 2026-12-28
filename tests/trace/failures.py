@@ -5,7 +5,8 @@ failures.py [--at REGEX | --calls REGEX] OUT PROGRAM ARGUMENTS...
 
 PROGRAM is run once as it is, and then with the first, the middle and the last call of each kind failing. `OUT` in its
 arguments stands for where it writes its trace. After the call that failed it may only clean up, and it has to end with
-status 1 and to say what went wrong.
+status 1 and to say what went wrong. Or the call was one that sorts the memory for the weights, and it says that it goes on
+without. `sorted.py` tries more of these.
 
 With --at only the launches and the memory whose lines in the trace match REGEX fail: the first, the middle and the last
 one of each kernel, and of each sort of buffer. So one can try what a change is about before all the others. With --calls
@@ -32,6 +33,8 @@ QUIET = {
     'cuMemRelease': 'the same',
     'cuMemAddressFree': 'the same',
 }
+# What the mover says when it can't sort the memory or measure it. Then it goes on, and all it does is the same.
+UNSORTED = re.compile(r'memory pages are not sorted by kind: |the speed of the memory could not be measured')
 # These only ask whether memory may be freed. If that fails, it isn't, and the mover may end as if nothing had been.
 ASKING = ('cuStreamQuery', 'cuEventQuery')
 
@@ -91,7 +94,7 @@ def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None, 
     those in `before`, and leaves out those in `apart` and `tried`. Adds each result to the file `keep`. `only` picks
     calls by their lines, and `names` by their names. Returns how many failures it missed."""
     status, said = run('', out)
-    assert status == 0, (status, said)
+    assert status == 0 and not UNSORTED.search(said), (status, said)
     print(f'nothing fails: status 0, {longest:.0f} s for the slowest run so far')
     tries = []
     for name, count in sorted(calls_of(out).items()):
@@ -114,6 +117,8 @@ def each_failure(out, run, before={}, apart=(), tried=(), keep=None, only=None, 
         after = [] if where is None else [line for line in lines[where + 1:] if not CLEANING.match(line)]
         if name in QUIET:
             bad = where is None or status not in (0, 1)
+        elif status == 0 and UNSORTED.search(said):
+            bad = where is None
         elif name in ASKING and status == 0:
             bad = where is None or after
         else:
@@ -145,7 +150,9 @@ def main():
     def run(fail, out):
         command = [out if word == 'OUT' else word for word in program]
         done = run_once(command, env={**os.environ, 'TRACE_FAIL': fail}, text=True)
-        return done.returncode, done.stderr.strip().split('\n')[-1][:160]
+        lines = done.stderr.strip().split('\n')
+        said = next(filter(UNSORTED.search, lines), lines[-1]) if done.returncode == 0 else lines[-1]
+        return done.returncode, said[:160]
     wrong = each_failure(sys.argv[1], run, tried=fine_before(), keep=tried_file(), **picked)
     ranks.end(wrong, f'{wrong} failures not handled')
 

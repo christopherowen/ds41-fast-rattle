@@ -8,6 +8,7 @@ use crate::engram::store::{Missing, Store};
 use crate::device::Device;
 use crate::error::{Error, Result};
 use crate::kernels::Kernels;
+use crate::kinds::LEAST_FREE;
 use crate::mover::Connect;
 use crate::ring::{LocalIdentity, Ring, TransportMode};
 use std::path::PathBuf;
@@ -30,6 +31,15 @@ pub fn configured_mode() -> Result<TransportMode> {
     let quad_rail = env_flag("DS41_TP2_QUAD_RAIL");
     let tp3_switched = env_flag("DS41_TP3_SWITCHED");
     parse_mode(world.as_deref(), quad_rail, tp3_switched)
+}
+
+/// `DS41_MIN_FREE_MIB`: how many MiB of memory stay free, or 3072. That is also the least.
+pub fn configured_keep() -> Result<u32> {
+    let Some(given) = std::env::var("DS41_MIN_FREE_MIB").ok().filter(|text| !text.trim().is_empty()) else {
+        return Ok(LEAST_FREE);
+    };
+    let mib = given.trim().parse::<u32>();
+    mib.map(|mib| mib.max(LEAST_FREE)).map_err(|_| Error(format!("DS41_MIN_FREE_MIB={given:?} is no number of MiB")))
 }
 
 fn env_flag(name: &str) -> bool {
@@ -73,7 +83,7 @@ pub fn connect_for_mode(mode: TransportMode, engram: Option<[PathBuf; 2]>) -> Re
         };
         Ok((ring as Rc<dyn Ring>, store))
     });
-    Ok(Connect { world: mode.world().as_u8(), now })
+    Ok(Connect { world: mode.world().as_u8(), keep: Some(configured_keep()?), now })
 }
 
 /// Connects the ranks with the real cards (selected via `DS41_WORLD_SIZE`), and opens these files.

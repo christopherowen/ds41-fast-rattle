@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Answers questions about memory pages for tests/kinds_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "kinds_run",
+    deps = [
+        "//kinds",
+        "@rattle//library/std",
+    ],
+)

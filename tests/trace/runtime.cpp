@@ -315,7 +315,11 @@ cudaError_t cudaEventQuery(cudaEvent_t e) {
     step(nullptr, "ask " + at(reinterpret_cast<Event*>(e)));
     return cudaSuccess;
 }
-cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t, cudaEvent_t) { *ms = 0; return cudaSuccess; }
+cudaError_t cudaEventElapsedTime(float* ms, cudaEvent_t from, cudaEvent_t to) {
+    MAY_FAIL(cudaErrorInvalidResourceHandle);
+    *ms = between(reinterpret_cast<Event*>(from), reinterpret_cast<Event*>(to));
+    return cudaSuccess;
+}
 
 // ---- graphs
 

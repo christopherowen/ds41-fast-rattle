@@ -10,6 +10,7 @@ use crate::drafter::{self, Drafter};
 use crate::engram::{self, Engram, store::Store};
 use crate::error::{Error, Result};
 use crate::kernels::{Kernels, On};
+use crate::kinds;
 use crate::layers::attention::Attention;
 use crate::layers::experts::PagedResident;
 use crate::layers::{Layers, Rows};
@@ -39,6 +40,9 @@ use std::rc::Rc;
 pub struct Connect {
     /// How many ranks there will be.
     pub world: u8,
+    /// How many MiB of memory stay free while the pages for the weights are sorted, which takes nearly all others for some
+    /// seconds. Without a number the weights get memory as it comes. That is for tests with a small pack.
+    pub keep: Option<u32>,
     #[allow(clippy::type_complexity)]
     pub now: Box<dyn FnOnce(&Device, &Rc<Kernels>, u32, usize) -> Result<(Rc<dyn Ring>, Rc<dyn Store>)>>,
 }
@@ -276,8 +280,15 @@ impl Loaded {
         device: Device, kernels: Rc<Kernels>, connect: Connect, rank: u32, rows: u32, pages: u32, slab: u32,
         checks: bool, pack: &str,
     ) -> Result<Self> {
-        let pack = Pack::load(&device, Path::new(pack), checks)?;
+        let room = |bytes, entries: &[_]| match connect.keep {
+            Some(keep) => kinds::room(&device, &kernels, rank, keep, bytes, entries),
+            None => device.unwritten("pack", bytes),
+        };
+        let pack = Pack::load_into(&device, Path::new(pack), checks, room)?;
         check!(pack.rank == rank as usize, "the pack is for rank {}, and not for {rank}", pack.rank);
+        if connect.keep.is_some() {
+            kinds::log_speed(&device, &kernels, rank, pack.whole())?;
+        }
         let most = rows as usize;
         let weights = Weights::bind(&pack, &kernels, most)?;
         let (ring, store) = connect.all(&device, &kernels, rank, most)?;

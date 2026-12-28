@@ -1,26 +1,13 @@
 // The part of the CUDA driver that the mover and ds41-fast's KV pool call, for tests/trace.
-#include "recorder.hpp"
+#include "pages.hpp"
 
 #include <cuda.h>
-
-#include <cstdio>
-#include <cstring>
-#include <map>
-#include <mutex>
 
 using namespace trace;
 
 namespace {
 
 #define MAY_FAIL(error) do { if (fails(__func__)) return error; } while (0)
-constexpr size_t kGranule = 2u << 20;
-
-std::mutex lock;
-struct Range { size_t bytes; int number; };
-std::map<uint64_t, Range> ranges;                  // reserved addresses
-std::map<uint64_t, std::pair<size_t, uint64_t>> mapped;   // address -> bytes, handle
-std::map<uint64_t, size_t> handles;
-uint64_t next_handle = 0;
 int device = 0;
 thread_local CUcontext current = nullptr;
 CUcontext primary = reinterpret_cast<CUcontext>(&device);
@@ -143,7 +130,7 @@ CUresult cuModuleGetFunction(CUfunction* out, CUmodule, const char* name) {
 }
 CUresult cuModuleGetGlobal_v2(CUdeviceptr* address, size_t* bytes, CUmodule, const char* name) {
     static std::map<std::string, uint64_t> all;
-    std::lock_guard<std::mutex> guard(lock);
+    const Guard guard(whole_lock());
     uint64_t& place = all[name];
     if (!place) place = reserve(1u << 16);
     if (address) *address = place;
@@ -293,20 +280,20 @@ CUresult cuMemGetAllocationGranularity(size_t* bytes, const CUmemAllocationProp*
 }
 CUresult cuMemAddressReserve(CUdeviceptr* out, size_t bytes, size_t, CUdeviceptr, unsigned long long) {
     MAY_FAIL(CUDA_ERROR_OUT_OF_MEMORY);
+    const Guard guard(whole_lock());
     if (bytes == 0 || bytes % kGranule) return CUDA_ERROR_INVALID_VALUE;
     *out = reinterpret_cast<CUdeviceptr>(allocate("range", bytes));
     if (!*out) return CUDA_ERROR_OUT_OF_MEMORY;
-    std::lock_guard<std::mutex> guard(lock);
-    ranges[*out] = {bytes, 0};
+    memory().ranges[*out] = bytes;
     return CUDA_SUCCESS;
 }
 CUresult cuMemAddressFree(CUdeviceptr address, size_t bytes) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
-    std::lock_guard<std::mutex> guard(lock);
+    const Guard guard(whole_lock());
+    auto& [ranges, places, pieces, handle, back, page, is_before, taken] = memory();
     const auto range = ranges.find(address);
-    const auto page = mapped.lower_bound(address);
-    if (range == ranges.end() || range->second.bytes != bytes || (page != mapped.end() && page->first < address
-        + bytes)) {
+    const auto place = places.lower_bound(address);
+    if (range == ranges.end() || range->second != bytes || (place != places.end() && place->first < address + bytes)) {
         return CUDA_ERROR_INVALID_VALUE;
     }
     ranges.erase(range);
@@ -314,40 +301,85 @@ CUresult cuMemAddressFree(CUdeviceptr address, size_t bytes) {
 }
 CUresult cuMemCreate(CUmemGenericAllocationHandle* out, size_t bytes, const CUmemAllocationProp*, unsigned long long) {
     MAY_FAIL(CUDA_ERROR_OUT_OF_MEMORY);
+    const Guard guard(whole_lock());
     if (bytes == 0 || bytes % kGranule) return CUDA_ERROR_INVALID_VALUE;
-    std::lock_guard<std::mutex> guard(lock);
-    handles[*out = ++next_handle] = bytes;
+    *out = take_piece(bytes);
+    if (memory().is_before) { tell_free(); step_again("take " + std::to_string(bytes)); }
     return CUDA_SUCCESS;
 }
 CUresult cuMemRelease(CUmemGenericAllocationHandle handle) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
-    std::lock_guard<std::mutex> guard(lock);
-    return handles.erase(handle) ? CUDA_SUCCESS : CUDA_ERROR_INVALID_VALUE;
+    const Guard guard(whole_lock());
+    auto& all = memory();
+    const auto piece = all.pieces.find(handle);
+    if (piece == all.pieces.end() || piece->second.is_released) return CUDA_ERROR_INVALID_VALUE;
+    const size_t bytes = piece->second.bytes;
+    piece->second.is_released = true;
+    end_piece(handle);
+    if (all.is_before) { tell_free(); step_again("give back " + std::to_string(bytes)); }
+    return CUDA_SUCCESS;
 }
 CUresult cuMemMap(CUdeviceptr address, size_t bytes, size_t offset, CUmemGenericAllocationHandle handle,
                   unsigned long long) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
-    std::lock_guard<std::mutex> guard(lock);
-    const auto page = handles.find(handle);
-    auto range = ranges.upper_bound(address);
-    if (page == handles.end() || page->second < offset + bytes
-        || range == ranges.begin()) return CUDA_ERROR_INVALID_VALUE;
-    --range;
-    if (address + bytes > range->first + range->second.bytes || mapped.count(address)) return CUDA_ERROR_INVALID_VALUE;
-    mapped[address] = {bytes, handle};
-    step(nullptr, "map " + at(static_cast<uint64_t>(address)) + " " + std::to_string(bytes));
+    const Guard guard(whole_lock());
+    auto& all = memory();
+    const auto piece = all.pieces.find(handle);
+    const auto range = all.ranges.upper_bound(address);
+    if (piece == all.pieces.end() || piece->second.is_released || range == all.ranges.begin() || address % kGranule
+        || bytes == 0 || bytes % kGranule || offset + bytes > piece->second.bytes) {
+        return CUDA_ERROR_INVALID_VALUE;
+    }
+    // CUDA allows that, and then two buffers are one.
+    if (piece->second.is_mapped || piece->second.bytes != bytes) {
+        std::fprintf(stderr, "trace: a piece of memory gets a second address, or only a part of it gets one\n");
+        std::_Exit(3);
+    }
+    const auto [start, there] = *std::prev(range);
+    const auto next = all.places.lower_bound(address);
+    if (address + bytes > start + there || (next != all.places.end() && next->first < address + bytes)
+        || (next != all.places.begin() && address < std::prev(next)->first + std::prev(next)->second.bytes)) {
+        return CUDA_ERROR_INVALID_VALUE;
+    }
+    piece->second.is_mapped = true;
+    all.places[address] = {bytes, handle, false};
+    if (!all.is_before) step(nullptr, "map " + at(static_cast<uint64_t>(address)) + " " + std::to_string(bytes));
     return CUDA_SUCCESS;
 }
-CUresult cuMemSetAccess(CUdeviceptr, size_t, const CUmemAccessDesc*, size_t) {
+CUresult cuMemSetAccess(CUdeviceptr address, size_t bytes, const CUmemAccessDesc*, size_t) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
+    const Guard guard(whole_lock());
+    auto& all = memory();
+    // Before the weights come there are tens of thousands of pieces, so all that get their access at once are one line,
+    // whatever their order was. The number depends on which page of the memory is where.
+    uint64_t end = address, count = 0, sum = 14695981039346656037u;
+    for (auto it = all.places.find(address); end < address + bytes; ++it, ++count) {
+        if (it == all.places.end() || it->first != end) return CUDA_ERROR_INVALID_VALUE;
+        it->second.is_open = true;
+        end += it->second.bytes;
+        for (const uint32_t page : all.pieces.at(it->second.handle).pages) sum = (sum ^ page) * 1099511628211u;
+        sum = (sum ^ it->second.bytes) * 1099511628211u;
+    }
+    if (end != address + bytes) return CUDA_ERROR_INVALID_VALUE;
+    if (!all.is_before) return CUDA_SUCCESS;
+    step(nullptr, "map " + at(static_cast<uint64_t>(address)) + " " + std::to_string(bytes) + " in "
+         + std::to_string(count) + " pieces, pages " + std::to_string(sum % 1000000007));
     return CUDA_SUCCESS;
 }
 CUresult cuMemUnmap(CUdeviceptr address, size_t bytes) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
-    std::lock_guard<std::mutex> guard(lock);
-    const auto page = mapped.find(address);
-    if (page == mapped.end() || page->second.first != bytes) return CUDA_ERROR_INVALID_VALUE;
-    mapped.erase(page);
+    const Guard guard(whole_lock());
+    auto& all = memory();
+    const auto first = all.places.find(address);
+    uint64_t end = address;
+    auto last = first;
+    for (; last != all.places.end() && last->first == end && end < address + bytes; ++last) end += last->second.bytes;
+    if (bytes == 0 || end != address + bytes) return CUDA_ERROR_INVALID_VALUE;
+    for (auto it = first; it != last; ++it) {
+        all.pieces.at(it->second.handle).is_mapped = false;
+        end_piece(it->second.handle);
+    }
+    all.places.erase(first, last);
     step(nullptr, "unmap " + at(static_cast<uint64_t>(address)) + " " + std::to_string(bytes));
     return CUDA_SUCCESS;
 }
@@ -417,7 +449,11 @@ CUresult cuEventQuery(CUevent e) {
     step(nullptr, "ask " + at(reinterpret_cast<Event*>(e)));
     return CUDA_SUCCESS;
 }
-CUresult cuEventElapsedTime_v2(float* ms, CUevent, CUevent) { *ms = 0; return CUDA_SUCCESS; }
+CUresult cuEventElapsedTime_v2(float* ms, CUevent from, CUevent to) {
+    MAY_FAIL(CUDA_ERROR_INVALID_HANDLE);
+    *ms = between(reinterpret_cast<Event*>(from), reinterpret_cast<Event*>(to));
+    return CUDA_SUCCESS;
+}
 
 CUresult cuStreamIsCapturing(CUstream s, CUstreamCaptureStatus* status) {
     *status = stream(s)->capture ? CU_STREAM_CAPTURE_STATUS_ACTIVE : CU_STREAM_CAPTURE_STATUS_NONE;

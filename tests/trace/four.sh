@@ -11,7 +11,6 @@ if [ ! -f "$folder/libcuda.so.1" ] || [ -n "$AGAIN" ]; then
     g++ -std=c++17 -O2 -g -Wall -Wextra -I"$here/verbs" -shared -fPIC -Wl,-soname,libibverbs.so.1 \
         "$here/verbs/standin.cpp" -o "$folder/verbs/libibverbs.so.1" -lpthread
     g++ -std=c++17 -O2 -Wall -Wextra -shared -fPIC "$here/verbs/slow.cpp" -o "$folder/verbs/libslow.so" -ldl
-    g++ -std=c++20 -O2 -Wall -Wextra -shared -fPIC "$here/memory.cpp" -o "$folder/libmemory.so" -ldl
 fi
 if [ -n "$sparknet" ]; then "$here/verbs/sparknet.sh" "$sparknet" "$folder/verbs"; fi
 for rank in 0 1 2 3; do
