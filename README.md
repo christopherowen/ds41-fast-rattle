@@ -165,8 +165,8 @@ authors say isn't maintained or audited.
 
 Rank 0 of `engine` [starts threads](docs/engine.md#requests-on-threads-of-their-own), and ARM64 lets other threads see what one
 stores in another order than x86-64 does. The backend has a second theorem for that, `pieces_run_well_on_arm`. It is about ARM's own
-rules for memory and any number of threads, and it holds for each program that `tools/arm64.sh` has checked. The script itself
-only states the first theorem. The second one doesn't promise that a process ends, and neither does the claim.
+rules for memory and any number of threads. `tools/arm64.sh` states and checks both for each program that it makes. The second one
+doesn't promise that a process ends, and neither does the claim.
 
 **The claim is about Linux with pages of 64 KiB**, as in NVIDIA's kernels whose names end in `-64k`. A Spark may also run one
 with pages of 4 KiB (`getconf PAGESIZE` says which), as the four of the next section did. The same executable runs there,
