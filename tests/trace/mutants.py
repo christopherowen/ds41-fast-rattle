@@ -7,7 +7,8 @@ that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled, or `build.sh` for `m
 `kinds_diff` and `sort_diff`. Run this in a copy of the tree, where `cargo --offline` works. MUTANTS=A,B,C takes only
 these bugs. For `mover`, REAL has the first three arguments of `real.sh`. With CABLES=1 it compares the launches in a
 ring of cables, and then the traces in OUT have to be from there too. FIRST=CHECK runs that check first, the one that
-most likely finds these bugs.
+most likely finds these bugs. LAST=FILE has what earlier runs said, and each bug's first check is the one that found it then.
+If that finds nothing, all others run as well.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
 bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
@@ -31,6 +32,9 @@ tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--rele
 bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / name).read_text().rstrip("\n").split("\n----\n")]
 os.environ["HASTE"] = "1"  # `sorted.py` ends with the first failure
 first = os.environ.get("FIRST")  # the check that most likely finds these bugs
+last_time = {}  # for a bug, as it is printed, the check that found it
+for line in open(os.environ["LAST"]) if "LAST" in os.environ else ():
+    if found := re.match(r"\d+ caught \| (.*) \| ([\w. ]+?): ", line): last_time[found[1]] = found[2]
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
 NEVER = "it never ends"
@@ -66,6 +70,10 @@ def build():
     done = run("cargo", *how, patience=None, cwd=root / crate)
     if done.returncode != 0: return done.stderr
     for program in programs: put(target / program, f"{out}/{program}")
+
+def said(old, new):
+    """A bug in one line."""
+    return " / ".join(line.strip() for line in new.splitlines())[:90] or "gone: " + old.strip().splitlines()[0][:80]
 
 def check(only=None):
     """What fails first, or nothing. `only` is the one check that has to run."""
@@ -139,11 +147,11 @@ for number, (file, old, new) in places.items():
     try:
         file.write_text(text.replace(old, new))
         if trouble := build(): sys.exit(f"{number}: this doesn't compile: {trouble}")
+        first = last_time.get(said(old, new), os.environ.get("FIRST"))
         why = twice()
     finally: file.write_text(text)
     if why and why.endswith(NEVER) and not why.startswith("UNSURE"): why = without_it(why)
     unsure = bool(why) and why.startswith("UNSURE"); caught += bool(why) and not unsure
-    print(number, "unsure" if unsure else "caught" if why else "MISSED", "|", " / ".join(line.strip() for line in new.splitlines())[:90]
-        or "gone: " + old.strip().splitlines()[0][:80], "|", why or "", flush=True)
+    print(number, "unsure" if unsure else "caught" if why else "MISSED", "|", said(old, new), "|", why or "", flush=True)
 build()
 print(f"{caught} of {len(some)} caught")
