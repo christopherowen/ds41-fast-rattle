@@ -18,9 +18,9 @@ if filter.top_p < ONE || filter.top_k > 0 || filter.min_p > 0 {
 =>
 if filter.top_p <= ONE || filter.top_k > 0 || filter.min_p > 0 {
 ----
-    if top_p >= ONE {
+        return 18_446_744_073_709_551_615;
 =>
-    if top_p > ONE {
+        return total;
 ----
 if top_p < LEAST { (top_p, 149) }
 =>

@@ -28,7 +28,7 @@ return Wants { first, count: 0, masks: Vec::new() };
 ----
             own.extend_from_copies(masks_from(masks.as_slice(), first));
 =>
-            own.extend_from_copies(masks.as_slice());
+            own.extend_from_copies(masks_from(masks.as_slice(), 0));
 ----
             return Wants { first, count: reach - first, masks: own };
 =>
@@ -52,7 +52,7 @@ position: self.position, sample
 ----
         Weighing { again, own: self.tokens[row], filter }
 =>
-        Weighing { again, own: None, filter }
+        Weighing { again, own: self.tokens[0], filter }
 ----
             self.places(at, first + 1, count - 1, into);
 =>
