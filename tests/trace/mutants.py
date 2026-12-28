@@ -5,10 +5,12 @@ check to fail. `mover-sorted` has those of the mover's `kinds.rs`, for which `so
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
 that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled, or `build.sh` for `mover-sorted`. For `mover-kinds` it has
 `kinds_diff` and `sort_diff`. Run this in a copy of the tree, where `cargo --offline` works. MUTANTS=A,B,C takes only
-these bugs. For `mover`, REAL has the first three arguments of `real.sh`. With CABLES=1 it compares the launches in a
-ring of cables, and then the traces in OUT have to be from there too. FIRST=CHECK runs that check first, the one that
-most likely finds these bugs. LAST=FILE has what earlier runs said, and each bug's first check is the one that found it then.
-If that finds nothing, all others run as well.
+these bugs. For `mover`, REAL has the first three arguments of `real.sh`, and PLAIN has those of `run.sh` and the traces of
+ds41-fast that it made with them, with `{rank}` in the names of packs and traces. The stand-in for the ring notes each
+question to it there, and the real one doesn't. With CABLES=1 it compares the launches in a ring of cables, and then the
+traces in OUT have to be from there too. FIRST=CHECK runs that check first, the one that most likely finds these bugs.
+LAST=FILE has what earlier runs said, and each bug's first check is the one that found it then. If that finds nothing, all
+others run as well.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
 bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
@@ -83,7 +85,7 @@ def check(only=None):
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
-    every = ["tests"] * (name != "mover-sorted") + checks + ["real.sh"] * (name == "mover")
+    every = ["tests"] * (name != "mover-sorted") + checks + ["real.sh", "run.sh"] * (name == "mover")
     every.sort(key=lambda words: words != first)
     for words in every if only is None else [only]:
         if why := one(words): return f"{words}: {why}"
@@ -101,6 +103,14 @@ def one(words):
             return " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done)
         done = timed("again.py", "python3", root / "tests/trace/again.py", f"{out}/ring_rust.{{rank}}.txt")
         return done.returncode and "again.py says " + " / ".join(done.stdout.splitlines()[:2])[:160]
+    if words == "run.sh":
+        built, obj, pack, original = os.environ["PLAIN"].split()
+        done = timed("run.sh", "python3", root / "tests/trace/ranks.py", "bash", root / "tests/trace/run.sh", built, obj,
+            pack, f"{out}/plain.{{rank}}.txt", f"{out}/traced")
+        if done.returncode != 0: return last(done)
+        done = timed("compare.py", "python3", root / "tests/trace/compare.py", original, f"{out}/plain.{{rank}}.txt",
+            "--show", "1")
+        return done.returncode and (" ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done))
     if words.startswith("maps.py"):
         put(target / "map_table", f"{out}/map_table")
         done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",
