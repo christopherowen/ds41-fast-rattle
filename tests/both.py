@@ -51,6 +51,11 @@ export RING_RANK=$rank DISK_SEED=$rank RING_SEA="$NODES/sea" RING_SEED=1 DISK_RO
 export LD_PRELOAD={four}/libmemory.so:{four}/tables/libdisk.so:{four}/verbs/libslow.so
 exec "$NODES/bin/mover" "$@"
 '''
+# So many MiB of memory are free for the scripts. What the movers see is in `meminfo`.
+AWK = '''#!/bin/bash
+case "$*" in *MemAvailable*) echo 117000; exit ;; esac
+exec /usr/bin/awk "$@"
+'''
 
 
 class Switch(whole.Whole):
@@ -67,10 +72,12 @@ class Switch(whole.Whole):
         super().setUp()
         slow = {'RING_SLOW': '5' if self.cables else '10', 'RING_DELAY': '3', 'TRACE_NO_COPIES': '1', 'TRACE_LIVE':
                 'wait_for_credit,reserve,wait_for_peers,end_after_wait,update_streams_from_sums,wait_for_partner'}
-        extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', **{name: os.environ.get(name, value)
-                                                                  for name, value in slow.items()}}
+        extra = {'TRACE_MEMINFO': FOUR / 'tables' / 'meminfo', 'TRACE_ROOM': '86016',
+                 **{name: os.environ.get(name, value) for name, value in slow.items()}}
         # `start.sh` puts these folders before all others in which a program looks for its libraries.
-        self.settings.update(DS41_CUDA_LIB_DIR=f'{FOUR}:{FOUR}/verbs', DS41_HEALTH_TIMEOUT='1500')
+        self.settings.update(DS41_CUDA_LIB_DIR=f'{FOUR}:{FOUR}/verbs', DS41_HEALTH_TIMEOUT='1500',
+                             PATH=f"{self.nodes / 'bin'}:{os.environ['PATH']}")
+        self.write(self.nodes / 'bin' / 'awk', AWK)
         if self.cables:
             extra.update(RING_CABLES='1', SPARKNET_REAL=FOUR / 'verbs' / 'sparknet_real.so')
             (self.nodes / 'map.json').write_text(json.dumps(ring_map()))
@@ -288,6 +295,7 @@ class Switch(whole.Whole):
         """The start, a short prompt, one that keeps more than 32 rows, a stream, two at once that begin alike, and the
         stop."""
         self.start()
+        for rank in range(4): self.assertIn(' MiB of it sorted by the kind of the memory page, ', self.log(rank))
         # A letter is about one token. With 150 rows a pass takes longer here than the engine waits.
         dice = random.Random(1)
         self.ask('four', 4, 'a short one')

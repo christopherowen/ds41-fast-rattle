@@ -89,10 +89,10 @@ program.mix_and_norm(
 - Weights are `Fixed`: nobody can write them any more, and nothing is noted for them.
 - Name buffers, streams and events as ds41-fast does. The names are in the traces.
 
-`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`, `cublaslt.rs`,
-`cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the ring's memory at
-the same time (`ring.rs`, `long/bands.rs`). In `sha256.rs` the mover and Engram use ARM instructions on little-endian
-AArch64 after checking for SHA2 and NEON. The vector loads and stores take complete groups of 16 bytes.
+`unsafe` is only in `device.rs`, `memory.rs`, `pages.rs`, `kinds.rs`, `slab.rs`, `tiles.rs`, `pack.rs`, `pipe.rs`,
+`cublaslt.rs`, `cluster/ahead.rs`, the two programs in `bin` and `bin/parts/stage.rs`, and where kernels write to the
+ring's memory at the same time (`ring.rs`, `long/bands.rs`). In `sha256.rs` the mover and Engram use ARM instructions on
+little-endian AArch64 after checking for SHA2 and NEON. The vector loads and stores take complete groups of 16 bytes.
 A port of a phase needs none.
 
 ## How a crate of kernels has to look
@@ -141,11 +141,34 @@ python3 tests/trace/ranks.py $R stage.{rank}.txt mover/target/release/traced ran
 python3 tests/trace/launchable.py
 ```
 
+A container may have no `io_uring`, and then the mover refuses its tables. For `orders.py` the stand-in for the disk helps:
+`SET="LD_PRELOAD=ROWS/libmemory.so:TABLES/libdisk.so DISK_ROOT=TABLES/ DISK_SEED=0 TRACE_MEMINFO=TABLES/meminfo"`, with whole
+paths.
+
 **The packs are made up**, and what the mover does with them says nothing about the real weights if these have other names,
 types or shapes. `python3 tests/trace/kinds.py` compares each rank's pack with `checkpoint_kinds.txt`, which has those of all
 tensors of the checkpoint, and `kinds.py PACK RANK` does it with a pack that is there, also a real one. The three gates of the
 compressor have 512 rows in the checkpoint. The packs above have one row there, unless `TRACE_GATE_WIDTH=512` is set, so compare
 with both.
+
+### Sorted memory for the weights
+
+Before the weights are loaded, `kinds.rs` takes nearly all free memory, finds the kind of each page, and puts the pages
+behind the weights in that order. [`mover-kinds`](../mover-kinds/README.md) has the rules for that. The stand-ins have
+such memory: `tests/trace/pages.hpp` gives each page a kind (`TRACE_PAGES=two`, `one` or `none`) and a time to a launch
+of `read_sets`. Both programs get the same pages and the same clock, so they have to ask for the same sets, find the
+same kinds and put the same pages at the same places. The noise is like that of ds41-fast's own test, and with it no
+memory of two kinds was left unsorted: 510 were tried. With noise that has sharp ends its sorter gave up in 3 of 20
+cases. The trace has a digest of the pages that each launch reads, and of those that are behind the weights in the end.
+The rules for comparing them are in `tests/trace/same/kinds.py`.
+
+`sorted.py` loads a small pack, lets the first five and the last five calls of each kind fail and some between, and
+compares every byte of the weights in the end:
+
+```sh
+ONLY_STAND_INS=1 tests/trace/build.sh ORIG OBJ OUT
+python3 tests/trace/sorted.py OUT mover/target/release/sorted
+```
 
 ### Parallel reads for paged experts
 
@@ -225,8 +248,8 @@ says so. A rule that is only for one rank asks for `same.rank`, and says why.
 of them. It runs in the image of `tests/ptx`: `python3 tests/trace/zeros.py TRACES/r.{rank}.txt`.
 
 `failures.py` lets the first, the middle and the last call of each kind fail. After that the mover may only clean up,
-and it has to end with status 1 and a message. `orders.py` does the same through the pipes, and sends messages that are
-none.
+and it has to end with status 1 and a message. If the call was one that sorts the memory for the weights, it may also
+say so and go on without. `orders.py` does the same through the pipes, and sends messages that are none.
 
 `failures.py --calls REGEX` only takes the calls whose names match, such as `cuMem`. With `--at REGEX` it only takes the
 launches and the memory whose lines in the trace match, and lets the first, the middle and the last one of each kernel

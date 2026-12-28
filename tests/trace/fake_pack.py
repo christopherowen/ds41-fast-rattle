@@ -45,6 +45,12 @@ def fp4(name, rows, columns):
     add(name + '.weight', FP4, rows, columns // 2)
     add(name + '.scale', HYBRID, rows, columns // 32, stored=rows * (1 + columns // 32))
 
+def section(name):
+    """`classify_section` of ds41-fast's pack/ds41_pack.py, but for the parts between which nobody tells apart."""
+    if '.ffn.experts.' in name: return 3
+    if name.startswith(('vision.', 'aligner.', 'image_')): return 6
+    return 0 if name.startswith(('embed.', 'head.', 'norm.')) else 1
+
 def layer(p, experts):
     for part in 'attn', 'ffn':
         add(f'{p}hc_{part}_fn', F32, 24, 4 * H); add(f'{p}hc_{part}_scale', F32, 3); add(f'{p}hc_{part}_base', F32, 24)
@@ -95,7 +101,7 @@ up = lambda n, to: (n + to - 1) // to * to
 start = up(112 + 232 * len(tensors), 65536)
 table, at = [], start
 for name, dtype, shape, stored, logical in tensors:
-    table.append(struct.pack('<128sIIII4QQQQ32s', name.encode(), dtype, 0, len(shape), 0, *(shape + (0,) * 4)[:4],
+    table.append(struct.pack('<128sIIII4QQQQ32s', name.encode(), dtype, section(name), len(shape), 0, *(shape + (0,) * 4)[:4],
                              at, stored, logical, b''))
     at = up(at + stored, 256)
 end = up(at, 65536)

@@ -16,8 +16,8 @@ pub const SLAB: u32 = 2048;
 /// How many rows a pass may have, and how many if there is little memory.
 pub const MANY: u32 = 16384;
 pub const FEW: u32 = 8192;
-/// How many MiB a pass of `MANY` rows needs beside the weights and the pages: `est_16k_mib`.
-pub const ROOM: u64 = 3586;
+/// How many MiB a start with passes of `MANY` rows needs beside the weights and the pages: `chunk_start_mib`.
+pub const ROOM: u64 = 5386;
 
 /// What the loop of the engine goes by, if a pass has `rows` rows at most.
 #[total]

@@ -542,7 +542,7 @@ impl Bench {
             let (ring, store): (Rc<dyn Ring>, Rc<dyn Store>) = (Rc::new(ring), Rc::new(NoTables { zeros }));
             Ok((ring, store))
         };
-        let mut mover = Mover::new(None, Ok(Connect { world: RANKS as u8, now: Box::new(connect) }));
+        let mut mover = Mover::new(None, Ok(Connect { world: RANKS as u8, keep: None, now: Box::new(connect) }));
         let (rows, pages, rank) = (ROWS as u32, PAGES as u32, given.rank);
         mover.obey(Order::Load { rank, rows, pages, slab: SLAB as u32, checks: false, pack: pack.into() })?;
         let slabs = (0..PAGES.div_ceil(SLAB) as u32).collect();

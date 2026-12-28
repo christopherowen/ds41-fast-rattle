@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.kinds.crate.given as given
+use Rattle.kinds.specs as specs
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from native.List use drop, length
+from std.Bool use cond, false, true
+from std.List use [], reverse, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub begins {𝓁} : given.begins-given {𝓁, _}
+begins = record {
+  loop-same = λ now.
+      specs.begins now.start.now now.name.now ≡ specs.begins (drop now.same now.start.now) (drop now.same now.name.now);
+  loop-same-measure = λ now. length now.start - now.same;
+}
+
+abbrev pub layer_in {𝓁} : given.layer_in-given {𝓁, _}
+layer_in = record {
+  loop-byte = λ now.
+      (specs.layer_in now.byte-iterator now.layer now.is_first ≡ specs.layer_in now.text.now 0 true) × (now.layer ≤ 399);
+}
+
+abbrev pub tally {𝓁} : given.tally-given {𝓁, _}
+tally = record {
+  loop-span = λ now.
+      specs.tally now.span-iterator now.at now.bytes now.found ≡ specs.tally now.spans.now now.at now.bytes [];
+}
+
+abbrev pub add {𝓁} : given.add-given {𝓁, _}
+add = record {
+  loop-one = λ now.
+      now.new ++ cond now.is_there now.one-iterator (specs.add now.one-iterator now.layer now.part)
+        ≡ specs.add now.found now.layer now.part;
+}
+
+abbrev pub layers_of {𝓁} : given.layers_of-given {𝓁, _}
+layers_of = record {
+  loop-at = λ now.
+      (now.layers ++ specs.layers_from now.at (now.pages - now.at) now.spans.now now.bytes
+        ≡ specs.layers_from 0 (specs.pages_for now.bytes) now.spans.now now.bytes)
+      × (now.at ≤ now.pages) × (now.pages ≡ specs.pages_for now.bytes);
+  loop-at-measure = λ now. now.pages - now.at;
+  loop-one = λ now.
+      specs.most_of now.one-iterator now.layer now.most ≡ specs.layer_at now.spans.now now.at now.bytes;
+}
+
+abbrev pub places_below {𝓁} : given.places_below-given {𝓁, _}
+places_below = record {
+  loop-one = λ now.
+      (now.count + specs.places_below now.one-iterator now.layer ≡ specs.places_below now.layers.now now.layer)
+      × (now.count + length now.one-iterator ≤ length now.layers.now);
+}
+
+abbrev pub border_of {𝓁} : given.border_of-given {𝓁, _}
+border_of = record {
+  loop-away = λ now.
+      (specs.nearest now.layers.now now.one now.two (21 - now.away) now.away (specs.filled now.layers.now now.one 40 0)
+        ≡ specs.border_of now.layers.now now.one now.two)
+      × (now.away ≤ 21) × (now.middle ≡ 20);
+  loop-away-measure = λ now. 21 - now.away;
+  loop-border = λ now.
+      (specs.filled now.layers.now now.one (40 - now.border) now.border ≡ specs.border_of now.layers.now now.one now.two)
+      × (now.border ≤ 40);
+  loop-border-measure = λ now. 40 - now.border;
+}
+
+abbrev pub impl-Pile-of {𝓁} : given.impl-Pile-of-given {𝓁, _}
+impl-Pile-of = record {
+  loop-at = λ now.
+      (reverse now.pages ≡ specs.pile_of now.kind now.at (drop now.at now.kinds.now)) × (now.at ≤ length now.kinds.now);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub serve {𝓁} : given.serve-given {𝓁, _}
+serve = record {
+  loop-layer = λ now.
+      let rest = specs.serve now.layer-iterator now.experts now.border now.draft now.piles.old in
+      (now.found ++ rest.0, rest.1) ≡ specs.serve now.layers.now now.experts now.border now.draft now.args.piles.old;
+}
+
+abbrev pub after {𝓁} : given.after-given {𝓁, _}
+after = record {
+  loop-pile = λ now. now.all ++ now.pile ≡ now.args.pages ++ now.args.pile;
+  loop-pile-measure = λ now. length now.pile;
+}
+
+abbrev pub cut_up {𝓁} : given.cut_up-given {𝓁, _}
+cut_up = record {
+  loop-layer = λ now.
+      (now.pieces ++ specs.cut_on now.piece now.layer-iterator ≡ specs.cut_up now.layers.now)
+      × (now.piece.at + now.piece.len + length now.layer-iterator ≡ length now.layers.now);
+}
+
+abbrev pub to_sort {𝓁} : given.to_sort-given {𝓁, _}
+to_sort = record {
+  loop-layer = λ now.
+      (now.own + specs.count (specs.is_mine false) now.layer-iterator ≡ specs.count (specs.is_mine false) now.layers.now)
+      × (now.unread + specs.count specs.is_cold now.layer-iterator ≡ specs.count specs.is_cold now.layers.now)
+      × (now.own + now.unread + length now.layer-iterator ≤ length now.layers.now);
+}

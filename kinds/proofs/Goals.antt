@@ -1,0 +1,510 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.kinds.specs as specs
+use Rattle.kinds.crate.needs {𝓁} as goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from Rattle.kinds.specs use
+    Held, count, cut_on, cut_up, filled, fits, given, is_below, is_mine, is_one, kind_of, layers_from, nearest,
+    next, numbered, pick, pick_for, pile_of, piles_of, places, places_below, serve, share, spread, times, used
+from Rattle.kinds.types use Piece, Span
+from RattleGenerated.Prelude use None, Option, Some, cond, min
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop_of_length-le, get_elem?, length, length-reverse, take, take-length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use
+    List, [], append-nil, append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Who reads a tensor
+
+-- The next byte of both.
+next-both : (start name : List ℕ) (same : ℕ) {one other : ℕ} → get_elem? start same ≡ Some one
+    → get_elem? name same ≡ Some other
+    → specs.begins (drop same start) (drop same name)
+      ≡ eqb other one && specs.begins (drop (same + 1) start) (drop (same + 1) name)
+next-both start name same first second = grind only (drop_next start same first, drop_next name same second)
+
+pub begins-returns-then-name-start : goal.begins-returns-then-name-start-goal
+begins-returns-then-name-start it =
+    let next = next-both it.args.start.now it.args.name.now it.loop-same.same it.element-start.is it.element-name.is in
+    grind only (next, it.loop-same.invariant, it.if-name-start.is)
+
+pub begins-returns-then-len-same : goal.begins-returns-then-len-same-goal
+begins-returns-then-len-same it =
+    let none : drop it.loop-same.same it.args.name.now ≡ [] =
+        drop_of_length-le it.args.name.now (omega only (it.if-len-same.is, it.len-2.ensures.value)) in
+    let (one, there) = has_some it.args.start.now it.loop-same.same
+        (omega only (it.loop-same-test.is, it.len.ensures.value)) in
+    grind only (none, drop_next it.args.start.now it.loop-same.same there, it.loop-same.invariant)
+
+pub begins-loop-same-preserved : goal.begins-loop-same-preserved-goal
+begins-loop-same-preserved it =
+    let next = next-both it.args.start.now it.args.name.now it.loop-same.same it.element-start.is it.element-name.is in
+    grind only (next, it.loop-same.invariant, it.if-name-start.is, it.same.is)
+
+pub reader_of-returns : goal.reader_of-returns-goal
+reader_of-returns it =
+    let text : it.index.result.now ≡ drop 7 it.args.name.now =
+        grind (it.index.ensures.value, take-length it.args.name.now, it.len-2.ensures.value) in
+    grind (text)
+
+-- ## The border
+
+one-below : (one two layer : ℕ) → one ≤ two → cond (is_below one layer) 1 0 ≤ cond (is_below two layer) 1 0
+one-below one two layer less = grind only less
+
+pub more-below : (one two : ℕ) (layers : List ℕ) → one ≤ two → places_below layers one ≤ places_below layers two
+more-below _ _ [] _ = omega only
+more-below one two (layer ∷ rest) less = omega only (one-below one two layer less, more-below one two rest less)
+
+pub fits-overflow_sub-places_below : goal.fits-overflow_sub-places_below-goal
+fits-overflow_sub-places_below it =
+    subst (λ all. it.places_below-below.result ≤ all) (sym it.places_below.ensures.value)
+      (subst (λ some. some ≤ places_below it.args.layers.now 40) (sym it.places_below-below.ensures.value)
+        (more-below it.args.border 40 it.args.layers.now it.requires))
+
+pub share-overflow_sub-above : goal.share-overflow_sub-above-goal
+share-overflow_sub-above it =
+    subst (λ all. it.places_below-below.result ≤ all) (sym it.places_below.ensures.value)
+      (subst (λ some. some ≤ places_below it.args.layers.now 40) (sym it.places_below-below.ensures.value)
+        (more-below it.border_of-border.result 40 it.args.layers.now it.border_of-border.ensures.in_range))
+
+nearest-below : (layers : List ℕ) (one two left away otherwise border : ℕ) → 0 < left → border ≡ 20 - away
+    → fits layers border one two ≡ true → nearest layers one two left away otherwise ≡ border
+nearest-below _ _ _ zero _ _ _ never _ _ = absurd (omega only never)
+nearest-below layers one two (suc left) away otherwise border _ is good =
+    let there : fits layers (20 - away) one two ≡ true = grind only (is, good) in
+    grind only (there, is)
+
+nearest-above : (layers : List ℕ) (one two left away otherwise low border : ℕ) → 0 < left → low ≡ 20 - away
+    → border ≡ 20 + away → fits layers low one two ≡ false → fits layers border one two ≡ true
+    → nearest layers one two left away otherwise ≡ border
+nearest-above _ _ _ zero _ _ _ _ never _ _ _ _ = absurd (omega only never)
+nearest-above layers one two (suc left) away otherwise low border _ is also bad good =
+    let first : fits layers (20 - away) one two ≡ false = grind only (is, bad) in
+    let there : fits layers (20 + away) one two ≡ true = grind only (also, good) in
+    grind only (first, there, also)
+
+nearest-on : (layers : List ℕ) (one two left away otherwise low high : ℕ) → low ≡ 20 - away → high ≡ 20 + away
+    → fits layers low one two ≡ false → fits layers high one two ≡ false
+    → nearest layers one two (suc left) away otherwise ≡ nearest layers one two left (suc away) otherwise
+nearest-on layers one two left away otherwise low high is also bad worse =
+    let first : fits layers (20 - away) one two ≡ false = grind only (is, bad) in
+    let there : fits layers (20 + away) one two ≡ false = grind only (also, worse) in
+    grind only (first, there)
+
+filled-on : (layers : List ℕ) (one left border : ℕ) → places_below layers (suc border) ≤ one
+    → filled layers one (suc left) border ≡ filled layers one left (suc border)
+filled-on layers one left border fits = grind only fits
+
+filled-ends : (layers : List ℕ) (one left border : ℕ) → one < places_below layers (suc border)
+    → filled layers one left border ≡ border
+filled-ends _ _ zero _ _ = refl
+filled-ends layers one (suc left) border more = grind only more
+
+pub border_of-returns-then-fits : goal.border_of-returns-then-fits-goal
+border_of-returns-then-fits it =
+    let (kept, few, middle) = it.loop-away.invariant in
+    let (layers, one, two) : List ℕ × ℕ × ℕ = (it.args.layers.now, it.args.one, it.args.two) in
+    sym (nearest-below layers one two (21 - it.loop-away.away) it.loop-away.away (filled layers one 40 0)
+          (it.middle.result - it.loop-away.away) (omega only (few, middle, it.loop-away-test.is)) (omega only middle)
+          (sym it.fits.ensures.value ∙ it.if-fits.is))
+      ∙ kept
+
+pub border_of-returns-then-fits-2 : goal.border_of-returns-then-fits-2-goal
+border_of-returns-then-fits-2 it =
+    let (kept, few, middle) = it.loop-away.invariant in
+    let (layers, one, two) : List ℕ × ℕ × ℕ = (it.args.layers.now, it.args.one, it.args.two) in
+    sym (nearest-above layers one two (21 - it.loop-away.away) it.loop-away.away (filled layers one 40 0)
+          (it.middle.result - it.loop-away.away) (it.middle.result + it.loop-away.away)
+          (omega only (few, middle, it.loop-away-test.is)) (omega only middle) (omega only middle)
+          (sym it.fits.ensures.value ∙ it.if-fits.is) (sym it.fits-2.ensures.value ∙ it.if-fits-2.is))
+      ∙ kept
+
+pub border_of-loop-away-preserved : goal.border_of-loop-away-preserved-goal
+border_of-loop-away-preserved it =
+    let (kept, few, middle) = it.loop-away.invariant in
+    let (layers, one, two) : List ℕ × ℕ × ℕ = (it.args.layers.now, it.args.one, it.args.two) in
+    let away = it.loop-away.away in
+    let other = filled layers one 40 0 in
+    let left : 21 - away ≡ suc (20 - away) = omega only (middle, it.loop-away-test.is) in
+    let later : 20 - away ≡ 21 - it.away.result = omega only it.away.is in
+    let next : suc away ≡ it.away.result = omega only it.away.is in
+    (ap (λ n. nearest layers one two (21 - n) n other) (sym next)
+        ∙ ap (λ n. nearest layers one two n (suc away) other) (ap (λ n. 21 - n) next ∙ sym later)
+        ∙ sym (nearest-on layers one two (20 - away) away other (it.middle.result - away) (it.middle.result + away)
+              (omega only middle) (omega only middle) (sym it.fits.ensures.value ∙ it.if-fits.is)
+              (sym it.fits-2.ensures.value ∙ it.if-fits-2.is))
+        ∙ ap (λ n. nearest layers one two n away other) (sym left)
+        ∙ kept,
+      omega only (it.away.is, middle, it.loop-away-test.is), middle)
+
+pub border_of-loop-border-preserved : goal.border_of-loop-border-preserved-goal
+border_of-loop-border-preserved it =
+    let (kept, _) = it.loop-border.invariant in
+    let (layers, one, border) : List ℕ × ℕ × ℕ = (it.args.layers.now, it.args.one, it.loop-border.border) in
+    let left : 40 - border ≡ suc (39 - border) = omega only it.if-border-lt40.is in
+    let later : 39 - border ≡ 40 - it.border.result = omega only it.border.is in
+    let next : suc border ≡ it.border.result = omega only it.border.is in
+    let small : places_below layers (suc border) ≤ one =
+      grind only (it.places_below.ensures.value, it.if-places_below-one.is, it.border.is, next) in
+    (ap (λ n. filled layers one (40 - n) n) (sym next)
+        ∙ ap (λ n. filled layers one n (suc border)) (ap (λ n. 40 - n) next ∙ sym later)
+        ∙ sym (filled-on layers one (39 - border) border small)
+        ∙ ap (λ n. filled layers one n border) (sym left)
+        ∙ kept,
+      omega only (it.border.is, it.if-border-lt40.is))
+
+pub border_of-returns : goal.border_of-returns-goal
+border_of-returns it =
+    let (kept, few) = it.loop-border.invariant in
+    let (layers, one, border) : List ℕ × ℕ × ℕ = (it.args.layers.now, it.args.one, it.loop-border.border) in
+    elim it.not-then-border-lt40.branch [
+      | inl way ↦
+        let left : 40 - border ≡ 0 = omega only way.if-border-lt40.is in
+        sym (ap (λ n. filled layers one n border) left) ∙ kept
+      | inr way ↦
+        let more : one < places_below layers (suc border) =
+          grind only (way.places_below.ensures.value, way.if-places_below-one.is) in
+        sym (filled-ends layers one (40 - border) border more) ∙ kept
+    ]
+
+-- ## The piles
+
+last-of : (rest : List ℕ) (page : ℕ) → (get_elem? (rest ++ [ page ]) (length rest) ≡ Some page)
+    × (take (length rest) (rest ++ [ page ]) ≡ rest)
+last-of [] _ = (refl, refl)
+last-of (one ∷ rest) page = (grind only (last-of rest page), grind only (last-of rest page))
+
+next-of : (pages : List ℕ) → (get_elem? (reverse pages) (length pages - 1), reverse (take (length pages - 1) (reverse pages))) ≡ next pages
+next-of [] = refl
+next-of (page ∷ rest) =
+    let same : length rest ≡ length (reverse rest) = sym (length-reverse rest) in
+    let (its, others) = last-of (reverse rest) page in
+    let short : length (page ∷ rest) - 1 ≡ length rest = omega only in
+    ap (λ n. (get_elem? (reverse (page ∷ rest)) n, reverse (take n (reverse (page ∷ rest))))) short
+      ∙ ap (λ all. (get_elem? all (length rest), reverse (take (length rest) all))) (reverse-cons page rest)
+      ∙ ap (λ n. (get_elem? (reverse rest ++ [ page ]) n, reverse (take n (reverse rest ++ [ page ])))) same
+      ∙ ap (λ one. (one, reverse (take (length (reverse rest)) (reverse rest ++ [ page ])))) its
+      ∙ ap (λ pages. (Some page, reverse pages)) others
+      ∙ ap (λ pages. (Some page, pages)) (reverse-reverse rest)
+
+pub impl-Pile-take-returns : goal.impl-Pile-take-returns-goal
+impl-Pile-take-returns it =
+    let pages = it.fields_of-self.pages in
+    let all : reverse (reverse pages) ≡ pages = reverse-reverse pages in
+    let long : length (reverse pages) ≡ length pages = length-reverse pages in
+    let value : (get_elem? pages (length pages - 1), reverse (take (length pages - 1) pages)) ≡ next (reverse pages) =
+      ap (λ n. (get_elem? pages (n - 1), reverse (take (n - 1) pages))) (sym long)
+        ∙ ap (λ old. (get_elem? old (length (reverse pages) - 1), reverse (take (length (reverse pages) - 1) old))) (sym all)
+        ∙ next-of (reverse pages) in
+    grind only (value, it.pop.ensures.last, it.pop.ensures.rest, it.fields_of-self.is, it.end-self)
+
+from-here : (kinds : List ℕ) (at one : ℕ) → get_elem? kinds at ≡ Some one → drop at kinds ≡ one ∷ drop (suc at) kinds
+from-here [] _ _ never = absurd (grind only never)
+from-here (_ ∷ _) zero _ is = grind only is
+from-here (_ ∷ rest) (suc at) one is = from-here rest at one is
+
+pub impl-Pile-of-loop-at-preserved : goal.impl-Pile-of-loop-at-preserved-goal
+impl-Pile-of-loop-at-preserved it =
+    let (kept, few) = it.loop-at.invariant in
+    let (kinds, kind, at) : List ℕ × ℕ × ℕ = (it.args.kinds.now, it.args.kind, it.at.result) in
+    let one = it.element-kinds.value in
+    let after : suc at ≡ it.loop-at.at = omega only (it.at.is, it.loop-at-test.is) in
+    let rest = pile_of kind (suc at) (drop (suc at) kinds) in
+    let before : reverse it.loop-at.pages ≡ rest = kept ∙ ap (λ n. pile_of kind n (drop n kinds)) (sym after) in
+    let here : pile_of kind at (drop at kinds) ≡ cond (eqb (kind_of one) kind) (at ∷ rest) rest =
+      ap (pile_of kind at) (from-here kinds at one it.element-kinds.is) in
+    let its : it.after-if-kinds-eq1.its ≡ kind_of one = grind only it.after-if-kinds-eq1.branch in
+    let value : reverse it.if-its-kind.pages ≡ cond (eqb (kind_of one) kind) (at ∷ rest) rest =
+      elim it.if-its-kind.branch [
+        | inl way ↦ ap reverse (way.pages-is ∙ way.push.ensures.value) ∙ reverse-append it.loop-at.pages [ at ]
+            ∙ ap (λ rest. at ∷ rest) before ∙ grind only (way.if-its-kind.is, its)
+        | inr way ↦ ap reverse way.pages-is ∙ before ∙ grind only (way.if-its-kind.is, its)
+      ] in
+    (value ∙ sym here, omega only (few, it.at.is))
+
+-- ## Each page once
+
+abbrev held : (page : ℕ) → Held → ℕ
+held page piles = times page piles.unclear + (times page piles.one + times page piles.two)
+
+times-append : (page : ℕ) (some more : List ℕ) → times page (some ++ more) ≡ times page some + times page more
+times-append _ [] _ = omega only
+times-append page (one ∷ some) more =
+    ap (λ rest. cond (eqb one page) 1 0 + rest) (times-append page some more) ∙ omega only
+
+abbrev of-one : (page : ℕ) → Option ℕ → ℕ
+of-one page None = 0
+of-one page (Some one) = cond (eqb one page) 1 0
+
+picked : (page : ℕ) (wanted unclear other : List ℕ) → let its = pick wanted unclear other in
+    of-one page its.0 + (times page its.1.0 + (times page its.1.1.0 + times page its.1.1.1))
+      ≡ times page wanted + (times page unclear + times page other)
+picked _ (_ ∷ _) _ _ = omega only
+picked _ [] (_ ∷ _) _ = omega only
+picked _ [] [] (_ ∷ _) = omega only
+picked _ [] [] [] = refl
+
+picked-for : (page : ℕ) (is : Bool) (piles : Held) → let its = pick_for is piles in
+    of-one page its.0 + held page its.1 ≡ held page piles
+picked-for page true piles = omega only (picked page piles.one piles.unclear piles.two)
+picked-for page false piles = omega only (picked page piles.two piles.unclear piles.one)
+
+given-on : (page : ℕ) (one : Option ℕ) (rest : List (Option ℕ))
+    → times page (given (one ∷ rest)) ≡ of-one page one + times page (given rest)
+given-on _ None _ = omega only
+given-on _ (Some _) _ = refl
+
+served-one : (page : ℕ) (mine is : Bool) (piles : Held) → let its = cond mine (pick_for is piles) (None, piles) in
+    of-one page its.0 + held page its.1 ≡ held page piles
+served-one page true is piles = picked-for page is piles
+served-one _ false _ _ = omega only
+
+-- What is given away and what is left are the same pages as before.
+served : (page : ℕ) (layers : List ℕ) (experts : Bool) (border : ℕ) (draft : Bool) (piles : Held)
+    → let its = serve layers experts border draft piles in
+      times page (given its.0) + held page its.1 ≡ held page piles
+served _ [] _ _ _ _ = omega only
+served page (layer ∷ rest) experts border draft piles =
+    let its = cond (is_mine experts layer) (pick_for (is_one (layer % 64) border draft) piles) (None, piles) in
+    let more = serve rest experts border draft its.1 in
+    omega only
+      (given-on page its.0 more.0, served page rest experts border draft its.1,
+        served-one page (is_mine experts layer) (is_one (layer % 64) border draft) piles)
+
+serve-length : (layers : List ℕ) (experts : Bool) (border : ℕ) (draft : Bool) (piles : Held)
+    → length (serve layers experts border draft piles).0 ≡ length layers
+serve-length [] _ _ _ _ = refl
+serve-length (layer ∷ rest) experts border draft piles =
+    ap suc
+      (serve-length rest experts border draft
+        (cond (is_mine experts layer) (pick_for (is_one (layer % 64) border draft) piles) (None, piles)).1)
+
+-- ## How many get a page
+
+abbrev size : Held → ℕ
+size piles = length piles.unclear + (length piles.one + length piles.two)
+
+abbrev is_some : Option ℕ → ℕ
+is_some None = 0
+is_some (Some _) = 1
+
+one-less : (wanted unclear other : List ℕ) → let its = pick wanted unclear other in
+    let before = length wanted + (length unclear + length other) in
+    (is_some its.0 ≡ min 1 before) × (length its.1.0 + (length its.1.1.0 + length its.1.1.1) ≡ before - 1)
+one-less (_ ∷ _) _ _ = (grind only, omega only)
+one-less [] (_ ∷ _) _ = (grind only, omega only)
+one-less [] [] (_ ∷ _) = (grind only, omega only)
+one-less [] [] [] = (refl, refl)
+
+one-less-for : (is : Bool) (piles : Held) → let its = pick_for is piles in
+    (is_some its.0 ≡ min 1 (size piles)) × (size its.1 ≡ size piles - 1)
+one-less-for true piles =
+    let (some, less) = one-less piles.one piles.unclear piles.two in
+    let same : length piles.one + (length piles.unclear + length piles.two) ≡ size piles = omega only in
+    (some ∙ ap (min 1) same, omega only (less, same))
+one-less-for false piles =
+    let (some, less) = one-less piles.two piles.unclear piles.one in
+    let same : length piles.two + (length piles.unclear + length piles.one) ≡ size piles = omega only in
+    (some ∙ ap (min 1) same, omega only (less, same))
+
+given-one : (one : Option ℕ) (rest : List (Option ℕ)) → length (given (one ∷ rest)) ≡ is_some one + length (given rest)
+given-one None _ = omega only
+given-one (Some _) _ = omega only
+
+one-less-if : (mine is : Bool) (piles : Held) → let its = cond mine (pick_for is piles) (None, piles) in
+    (is_some its.0 ≡ cond mine (min 1 (size piles)) 0) × (size its.1 ≡ cond mine (size piles - 1) (size piles))
+one-less-if true is piles = one-less-for is piles
+one-less-if false _ _ = (refl, refl)
+
+served-count : (layers : List ℕ) (experts : Bool) (border : ℕ) (draft : Bool) (piles : Held)
+    → count (is_mine experts) layers ≤ size piles
+    → length (given (serve layers experts border draft piles).0) ≡ count (is_mine experts) layers
+served-count [] _ _ _ _ _ = refl
+served-count (layer ∷ rest) experts border draft piles enough =
+    let is = is_one (layer % 64) border draft in
+    let its = cond (is_mine experts layer) (pick_for is piles) (None, piles) in
+    let (some, left) = one-less-if (is_mine experts layer) is piles in
+    let fits : count (is_mine experts) rest ≤ size its.1 = grind only (enough, left) in
+    let more = served-count rest experts border draft its.1 fits in
+    let one : is_some its.0 ≡ cond (is_mine experts layer) 1 0 = grind only (enough, some) in
+    given-one its.0 (serve rest experts border draft its.1).0 ∙ ap (λ n. n + length (given (serve rest experts border draft its.1).0)) one
+      ∙ ap (λ n. cond (is_mine experts layer) 1 0 + n) more
+
+pile-sizes : (at : ℕ) (kinds : List ℕ)
+    → length (pile_of 0 at kinds) + (length (pile_of 1 at kinds) + length (pile_of 2 at kinds)) ≡ length kinds
+pile-sizes _ [] = refl
+pile-sizes at (one ∷ rest) = grind only (pile-sizes (suc at) rest)
+
+three : (page at one : ℕ) (rest : List ℕ) → held page
+      (record { unclear = pile_of 0 at (one ∷ rest); one = pile_of 1 at (one ∷ rest); two = pile_of 2 at (one ∷ rest); })
+    ≡ cond (eqb at page) 1 0
+      + held page
+        (record { unclear = pile_of 0 (suc at) rest; one = pile_of 1 (suc at) rest; two = pile_of 2 (suc at) rest; })
+three page at one rest = grind only
+
+-- The three piles have each page of theirs once.
+all-pages : (page at : ℕ) (kinds : List ℕ)
+    → held page (record { unclear = pile_of 0 at kinds; one = pile_of 1 at kinds; two = pile_of 2 at kinds; })
+      ≡ cond (leb at page && ltb page (at + length kinds)) 1 0
+all-pages page at [] = grind only
+all-pages page at (one ∷ rest) =
+    three page at one rest ∙ ap (λ more. cond (eqb at page) 1 0 + more) (all-pages page (suc at) rest) ∙ grind only
+
+whole-share : (page : ℕ) (kinds layers : List ℕ) → used page (share kinds layers) ≡ cond (ltb page (length kinds)) 1 0
+whole-share page kinds layers =
+    let piles = piles_of kinds in
+    let border = specs.border_of layers (length piles.one) (length piles.two) in
+    let draft = specs.draft_of layers border (length piles.one) (length piles.two) in
+    let own = serve layers false border draft piles in
+    let back = serve layers true border draft own.1 in
+    let left = back.1 in
+    let cut = times-append page left.unclear (left.one ++ left.two) in
+    let cut-on = times-append page left.one left.two in
+    let all : cond (leb 0 page && ltb page (0 + length kinds)) 1 0 ≡ cond (ltb page (length kinds)) 1 0 = grind only in
+    let sum : times page (given own.0)
+        + (times page (given back.0) + times page (left.unclear ++ (left.one ++ left.two))) ≡ held page piles =
+      omega only
+        (served page layers false border draft piles, served page layers true border draft own.1, cut, cut-on) in
+    sum ∙ all-pages page 0 kinds ∙ all
+
+shared : goal.share-returns-goal
+shared it =
+    let (kinds, layers) : List ℕ × List ℕ = (it.args.kinds.now, it.args.layers.now) in
+    let piles = piles_of kinds in
+    let one : it.len.result ≡ length piles.one = it.len.ensures.value ∙ ap length it.of-2.ensures.value in
+    let two : it.len-2.result ≡ length piles.two = it.len-2.ensures.value ∙ ap length it.of-3.ensures.value in
+    let border = specs.border_of layers (length piles.one) (length piles.two) in
+    let its : it.border_of-border.result ≡ border =
+      it.border_of-border.ensures.value ∙ ap (λ n. specs.border_of layers n it.len-2.result) one
+        ∙ ap (specs.border_of layers (length piles.one)) two in
+    let draft = specs.draft_of layers border (length piles.one) (length piles.two) in
+    let below : it.places_below-below.result ≡ places_below layers border =
+      it.places_below-below.ensures.value ∙ ap (places_below layers) its in
+    let above : it.above.result ≡ places_below layers 40 - places_below layers border =
+      it.above.is ∙ ap (λ n. n - it.places_below-below.result) it.places_below.ensures.value
+        ∙ ap (λ n. places_below layers 40 - n) below in
+    let same : it.draft.result ≡ draft =
+      it.draft.is ∙ ap (λ n. leb (n + it.places_below-below.result) (it.len.result + it.above.result)) two
+        ∙ ap (λ n. leb (length piles.two + n) (it.len.result + it.above.result)) below
+        ∙ ap (λ n. leb (length piles.two + places_below layers border) (n + it.above.result)) one
+        ∙ ap (λ n. leb (length piles.two + places_below layers border) (length piles.one + n)) above in
+    let old : Held = record { unclear = it.of.result; one = it.of-2.result; two = it.of-3.result; } in
+    let held : old ≡ piles =
+      ap (λ pages. record { unclear = pages; one = it.of-2.result; two = it.of-3.result; }) it.of.ensures.value
+        ∙ ap (λ pages. record { unclear = pile_of 0 0 kinds; one = pages; two = it.of-3.result; }) it.of-2.ensures.value
+        ∙ ap (λ pages. record { unclear = pile_of 0 0 kinds; one = pile_of 1 0 kinds; two = pages; }) it.of-3.ensures.value in
+    let own = serve layers false border draft piles in
+    let first : (it.serve-own.result, it.borrow-serve.new) ≡ own =
+      it.serve-own.ensures.value ∙ ap (λ n. serve layers false n it.draft.result old) its
+        ∙ ap (λ is. serve layers false border is old) same ∙ ap (serve layers false border draft) held in
+    let back = serve layers true border draft own.1 in
+    let second : (it.serve-back.result, it.borrow-serve-2.new) ≡ back =
+      it.serve-back.ensures.value ∙ ap (λ n. serve layers true n it.draft.result it.borrow-serve.new) its
+        ∙ ap (λ is. serve layers true border is it.borrow-serve.new) same
+        ∙ ap (λ both. serve layers true border draft both.1) first in
+    let left : it.after-left.result
+        ≡ it.borrow-serve-2.new.unclear ++ (it.borrow-serve-2.new.one ++ it.borrow-serve-2.new.two) =
+      it.after-left.ensures.value ∙ ap (λ pages. pages ++ it.borrow-serve-2.new.two) it.after-2.ensures.value
+        ∙ append_assoc it.after.result it.borrow-serve-2.new.one it.borrow-serve-2.new.two
+        ∙ ap (λ pages. pages ++ (it.borrow-serve-2.new.one ++ it.borrow-serve-2.new.two))
+            (it.after.ensures.value ∙ ap (λ pages. pages ++ it.borrow-serve-2.new.unclear) it.new.ensures.value) in
+    let rest = λ (piles : Held). piles.unclear ++ (piles.one ++ piles.two) in
+    ap (λ n. record { border = n; draft = it.draft.result; own = it.serve-own.result; back = it.serve-back.result; left = it.after-left.result; })
+        its
+      ∙ ap (λ is. record { border = border; draft = is; own = it.serve-own.result; back = it.serve-back.result; left = it.after-left.result; })
+          same
+      ∙ ap (λ both. record { border = border; draft = draft; own = both.0; back = it.serve-back.result; left = it.after-left.result; }) first
+      ∙ ap (λ pages. record { border = border; draft = draft; own = own.0; back = it.serve-back.result; left = pages; }) left
+      ∙ ap (λ both. record { border = border; draft = draft; own = own.0; back = both.0; left = rest both.1; }) second
+
+pub share-returns-clause-each_place : goal.share-returns-clause-each_place-goal
+share-returns-clause-each_place it =
+    let (kinds, layers) : List ℕ × List ℕ = (it.args.kinds.now, it.args.layers.now) in
+    let piles = piles_of kinds in
+    let border = specs.border_of layers (length piles.one) (length piles.two) in
+    let draft = specs.draft_of layers border (length piles.one) (length piles.two) in
+    (ap (λ its. length its.own) (shared it) ∙ serve-length layers false border draft piles,
+      ap (λ its. length its.back) (shared it)
+        ∙ serve-length layers true border draft (serve layers false border draft piles).1)
+
+pub share-returns-clause-all_served : goal.share-returns-clause-all_served-goal
+share-returns-clause-all_served it enough =
+    let (kinds, layers) : List ℕ × List ℕ = (it.args.kinds.now, it.args.layers.now) in
+    let piles = piles_of kinds in
+    let border = specs.border_of layers (length piles.one) (length piles.two) in
+    ap (λ its. length (given its.own)) (shared it)
+      ∙ served-count layers false border (specs.draft_of layers border (length piles.one) (length piles.two)) piles
+          (omega only (enough, pile-sizes 0 kinds))
+
+layers-length : (at count : ℕ) (spans : List Span) (bytes : ℕ) → length (layers_from at count spans bytes) ≡ count
+layers-length _ zero _ _ = refl
+layers-length at (suc count) spans bytes = ap suc (layers-length (suc at) count spans bytes)
+
+layered : goal.layers_of-returns-goal
+layered it =
+    let (kept, few, pages) = it.loop-at.invariant in
+    let left : it.pages_for-pages.result - it.loop-at.at ≡ 0 = omega only it.loop-at-test.is in
+    let (at, spans, bytes) : ℕ × List Span × ℕ = (it.loop-at.at, it.args.spans.now, it.args.bytes) in
+    sym (ap (λ n. it.loop-at.layers ++ layers_from at n spans bytes) left ∙ append-nil it.loop-at.layers) ∙ kept
+
+pub layers_of-returns-clause-each_page : goal.layers_of-returns-clause-each_page-goal
+layers_of-returns-clause-each_page it =
+    ap length (layered it) ∙ layers-length 0 (specs.pages_for it.args.bytes) it.args.spans.now it.args.bytes
+
+pub share-returns-clause-each_once : goal.share-returns-clause-each_once-goal
+share-returns-clause-each_once it page inside =
+    ap (used page) (shared it) ∙ whole-share page it.args.kinds.now it.args.layers.now ∙ grind only inside
+
+pub share-returns-clause-no_other : goal.share-returns-clause-no_other-goal
+share-returns-clause-no_other it page outside =
+    ap (used page) (shared it) ∙ whole-share page it.args.kinds.now it.args.layers.now ∙ grind only outside
+
+-- ## The pieces
+
+places-on : (at count layer : ℕ) → places at (suc count) layer ≡ places at count layer ++ [ (at + count, layer) ]
+places-on at zero layer = grind only
+places-on at (suc count) layer =
+    let next : suc at + count ≡ at + suc count = omega only in
+    ap (λ rest. (at, layer) ∷ rest) (places-on (suc at) count layer)
+      ∙ ap (λ last. (at, layer) ∷ (places (suc at) count layer ++ [ (last, layer) ])) next
+
+cut-either : (piece : Piece) (layer : ℕ) (rest : List ℕ) (is : Bool) → (is ≡ true → layer ≡ piece.layer)
+    → ((next : Piece) → spread (cut_on next rest) ≡ places next.at next.len next.layer ++ numbered (next.at + next.len) rest)
+    → spread
+        (cond is (cut_on (record { at = piece.at; len = suc piece.len; layer = layer; }) rest)
+          (piece ∷ cut_on (record { at = piece.at + piece.len; len = 1; layer = layer; }) rest))
+      ≡ places piece.at piece.len piece.layer ++ ((piece.at + piece.len, layer) ∷ numbered (suc (piece.at + piece.len)) rest)
+cut-either piece layer rest true same after =
+    let next : piece.at + suc piece.len ≡ suc (piece.at + piece.len) = omega only in
+    after (record { at = piece.at; len = suc piece.len; layer = layer; })
+      ∙ ap (λ start. start ++ numbered (piece.at + suc piece.len) rest) (places-on piece.at piece.len layer)
+      ∙ append_assoc (places piece.at piece.len layer) [ (piece.at + piece.len, layer) ]
+          (numbered (piece.at + suc piece.len) rest)
+      ∙ ap (λ at. places piece.at piece.len layer ++ ((piece.at + piece.len, layer) ∷ numbered at rest)) next
+      ∙ ap (λ its. places piece.at piece.len its ++ ((piece.at + piece.len, layer) ∷ numbered (suc (piece.at + piece.len)) rest))
+          (same refl)
+cut-either piece layer rest false _ after =
+    let next : piece.at + piece.len + 1 ≡ suc (piece.at + piece.len) = omega only in
+    ap (λ more. places piece.at piece.len piece.layer ++ more)
+      (after (record { at = piece.at + piece.len; len = 1; layer = layer; })
+        ∙ ap (λ at. (piece.at + piece.len, layer) ∷ numbered at rest) next)
+
+spread-cut : (piece : Piece) (layers : List ℕ)
+    → spread (cut_on piece layers) ≡ places piece.at piece.len piece.layer ++ numbered (piece.at + piece.len) layers
+spread-cut piece [] = refl
+spread-cut piece (layer ∷ rest) =
+    cut-either piece layer rest (eqb layer piece.layer && leb 64 layer) (λ is. grind only is) (λ next. spread-cut next rest)
+
+whole-cut : (layers : List ℕ) → spread (cut_up layers) ≡ numbered 0 layers
+whole-cut [] = refl
+whole-cut (layer ∷ rest) = spread-cut (record { at = 0; len = 1; layer = layer; }) rest
+
+cut : goal.cut_up-returns-goal
+cut it = grind_qf
+
+pub cut_up-returns-clause-whole : goal.cut_up-returns-clause-whole-goal
+cut_up-returns-clause-whole it = ap spread (cut it) ∙ whole-cut it.args.layers.now

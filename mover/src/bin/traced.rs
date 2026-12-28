@@ -21,6 +21,7 @@ use mover::engram::fours::{Four, IMAGE};
 use mover::engram::store::Store;
 use mover::error::{Error, Result, leave_out_what_is_missing};
 use mover::kernels::{Kernels, On};
+use mover::kinds::LEAST_FREE;
 use mover::memory::{Read, Write};
 use mover::model::{HIDDEN, LAYERS, PAGE, RANKS};
 use mover::mover::{Connect, Mover};
@@ -916,7 +917,7 @@ fn run(recorder: Recorder, pack: &str) -> Result<()> {
             }
         },
     );
-    let mover = Mover::new(Some(names), Ok(Connect { world: RANKS as u8, now: connect }));
+    let mover = Mover::new(Some(names), Ok(Connect { world: RANKS as u8, keep: Some(LEAST_FREE), now: connect }));
     let shows = std::env::var("TRACE_DIGESTS").is_ok_and(|text| !text.is_empty());
     let mover: Box<dyn Obey> = if shows { Box::new(Shows(mover)) } else { Box::new(mover) };
     let mut all = Engine::new(recorder, mover);

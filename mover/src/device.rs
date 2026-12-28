@@ -105,6 +105,24 @@ impl Device {
         Ok(Event { cuda, name: name.into(), moment: RefCell::default(), graph: Cell::new(0) })
     }
 
+    /// An event with a time, for `milliseconds`.
+    pub(crate) fn timed_event(&self, name: &str) -> Result<Event> {
+        let flags = Some(sys::CUevent_flags_enum_CU_EVENT_DEFAULT);
+        let cuda = self.context.new_event_with_flags(flags).during(format_args!("make event {name}"))?;
+        self.name(Named::Event(cuda.cu_event() as u64), name);
+        Ok(Event { cuda, name: name.into(), moment: RefCell::default(), graph: Cell::new(0) })
+    }
+
+    /// The time between two events that have happened. Both have to be timed, or CUDA says that it knows none.
+    pub(crate) fn milliseconds(&self, from: &Event, to: &Event) -> Result<f32> {
+        let mut time = 0.0;
+        // SAFETY: both events are alive, and `time` is there to be written.
+        unsafe { sys::cu_event_elapsed_time(&mut time, from.raw(), to.raw()) }
+            .result()
+            .during(format_args!("ask how long it took from {} to {}", from.name, to.name))?;
+        Ok(time)
+    }
+
     /// The host waits for an event.
     pub fn reach(&self, event: &Event) -> Result<()> {
         event.is_outside()?;

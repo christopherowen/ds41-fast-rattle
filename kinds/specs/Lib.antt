@@ -1,0 +1,234 @@
+-- Who gets which page, and what the parts of the weights are.
+
+from Prim.Native.Char use char
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Prim.Native.String use String
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.kinds.types use Piece, Piles, Shared, Span
+from RattleGenerated.Prelude use leb, max, min
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub pages_for : (bytes : ℕ) → ℕ
+pages_for bytes = (bytes + 2097151) / 2097152
+
+-- ## Who reads a tensor
+
+abbrev pub characters : String → List ℕ
+characters Prim.Native.String.[] = []
+characters (Prim.Native.String.◌∷◌ (char code _) rest) = code ∷ characters rest
+
+-- The bytes of a text.
+abbrev pub utf8 : String → List ℕ
+utf8 text = encode_all (characters text)
+
+abbrev pub begins : (start name : List ℕ) → Bool
+begins [] _ = true
+begins (_ ∷ _) [] = false
+begins (one ∷ start) (other ∷ name) = eqb other one && begins start name
+
+abbrev pub is_digit : (byte : ℕ) → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub layer_in : (text : List ℕ) → (layer : ℕ) → (is_first : Bool) → ℕ
+layer_in [] _ _ = 128
+layer_in (byte ∷ rest) layer is_first =
+    cond (is_digit byte) (cond (leb 40 layer) 128 (layer_in rest (10 * layer + (byte - 48)) false))
+      (cond (eqb byte 46 && (not is_first && ltb layer 40)) layer 128)
+
+abbrev pub reader_of : (name : List ℕ) → (section : ℕ) → ℕ
+reader_of name section =
+    let its = cond (eqb section 3) 64 0 in
+    let layer = layer_in (drop 7 name) 0 true in
+    cond (eqb section 6 || (eqb (length name) 12 && begins (utf8 "embed.weight") name)) 128
+      (cond (begins (utf8 "layers.") name) (cond (eqb layer 128) 128 (its + layer)) (its + 40))
+
+-- ## The layer of each page
+
+-- The end of what a span has in a page, less its start.
+abbrev pub part_in : Span → (at bytes : ℕ) → ℕ
+part_in span at bytes =
+    min (span.from + span.len) (min (at * 2097152 + 2097152) bytes) - max span.from (at * 2097152)
+
+abbrev pub is_read : (layer : ℕ) → Bool
+is_read layer = leb layer 40 || (leb 64 layer && leb layer 104)
+
+abbrev pub add : List (ℕ × ℕ) → (layer part : ℕ) → List (ℕ × ℕ)
+add [] layer part = (layer, part) ∷ []
+add (one ∷ rest) layer part =
+    cond (eqb one.0 layer) ((one.0, min (one.1 + part) 18446744073709551615) ∷ rest) (one ∷ add rest layer part)
+
+-- The bytes of each layer in a page. A layer stands where its first span is.
+abbrev pub tally : List Span → (at bytes : ℕ) → (so_far : List (ℕ × ℕ)) → List (ℕ × ℕ)
+tally [] _ _ so_far = so_far
+tally (span ∷ rest) at bytes so_far =
+    let part = part_in span at bytes in
+    tally rest at bytes (cond (ltb 0 part && is_read span.layer) (add so_far span.layer part) so_far)
+
+abbrev pub most_of : List (ℕ × ℕ) → (layer most : ℕ) → ℕ
+most_of [] layer _ = layer
+most_of (one ∷ rest) layer most = cond (ltb most one.1) (most_of rest one.0 one.1) (most_of rest layer most)
+
+abbrev pub layer_at : List Span → (at bytes : ℕ) → ℕ
+layer_at spans at bytes = most_of (tally spans at bytes []) 128 0
+
+abbrev pub layers_from : (at count : ℕ) → List Span → (bytes : ℕ) → List ℕ
+layers_from _ zero _ _ = []
+layers_from at (suc count) spans bytes = layer_at spans at bytes ∷ layers_from (suc at) count spans bytes
+
+-- ## The border between the two kinds
+
+abbrev pub count : (is : ℕ → Bool) → List ℕ → ℕ
+count _ [] = 0
+count is (one ∷ rest) = cond (is one) 1 0 + count is rest
+
+abbrev pub is_below : (border layer : ℕ) → Bool
+is_below border layer = ltb layer 128 && ltb (layer % 64) border
+
+abbrev pub places_below : List ℕ → (border : ℕ) → ℕ
+places_below layers border = count (is_below border) layers
+
+abbrev pub fits : List ℕ → (border one two : ℕ) → Bool
+fits layers border one two =
+    leb (places_below layers border) one && leb (places_below layers 40 - places_below layers border) two
+
+-- The first that fits, from the middle on, or what comes after all of them.
+abbrev pub nearest : List ℕ → (one two left away otherwise : ℕ) → ℕ
+nearest _ _ _ zero _ otherwise = otherwise
+nearest layers one two (suc left) away otherwise =
+    cond (fits layers (20 - away) one two) (20 - away)
+      (cond (fits layers (20 + away) one two) (20 + away) (nearest layers one two left (suc away) otherwise))
+
+abbrev pub filled : List ℕ → (one left border : ℕ) → ℕ
+filled _ _ zero border = border
+filled layers one (suc left) border =
+    cond (leb (places_below layers (suc border)) one) (filled layers one left (suc border)) border
+
+abbrev pub border_of : List ℕ → (one two : ℕ) → ℕ
+border_of layers one two = nearest layers one two 21 0 (filled layers one 40 0)
+
+-- ## The pages
+
+abbrev pub kind_of : (kind : ℕ) → ℕ
+kind_of kind = cond (eqb kind 1 || eqb kind 2) kind 0
+
+abbrev pub Held : Type 0
+Held = Piles (List ℕ)
+
+-- The numbers of the pages of a kind, the lowest first.
+abbrev pub pile_of : (kind at : ℕ) → List ℕ → List ℕ
+pile_of _ _ [] = []
+pile_of kind at (one ∷ rest) =
+    cond (eqb (kind_of one) kind) (at ∷ pile_of kind (suc at) rest) (pile_of kind (suc at) rest)
+
+abbrev pub next : List ℕ → Option ℕ × List ℕ
+next [] = (none, [])
+next (page ∷ rest) = (some page, rest)
+
+abbrev pub pick : (wanted unclear other : List ℕ) → Option ℕ × (List ℕ × (List ℕ × List ℕ))
+pick (page ∷ wanted) unclear other = (some page, (wanted, (unclear, other)))
+pick [] (page ∷ unclear) other = (some page, ([], (unclear, other)))
+pick [] [] (page ∷ other) = (some page, ([], ([], other)))
+pick [] [] [] = (none, ([], ([], [])))
+
+abbrev pub pick_for : (is_one : Bool) → Held → Option ℕ × Held
+pick_for true piles =
+    let its = pick piles.one piles.unclear piles.two in
+    (its.0, record { unclear = its.1.1.0; one = its.1.0; two = its.1.1.1; })
+pick_for false piles =
+    let its = pick piles.two piles.unclear piles.one in
+    (its.0, record { unclear = its.1.1.0; one = its.1.1.1; two = its.1.0; })
+
+abbrev pub is_one : (layer border : ℕ) → (draft : Bool) → Bool
+is_one layer border draft = cond (eqb layer 40) draft (ltb layer border)
+
+-- Whether a place is one of these: those of experts, or those that have a page of their own.
+abbrev pub is_mine : (experts : Bool) → (layer : ℕ) → Bool
+is_mine experts layer = cond experts (leb 64 layer && ltb layer 128) (ltb layer 64)
+
+-- Each of these places gets a page, one after the other. The others get none.
+abbrev pub serve : List ℕ → (experts : Bool) → (border : ℕ) → (draft : Bool) → Held → List (Option ℕ) × Held
+serve [] _ _ _ piles = ([], piles)
+serve (layer ∷ rest) experts border draft piles =
+    let its = cond (is_mine experts layer) (pick_for (is_one (layer % 64) border draft) piles) (none, piles) in
+    let more = serve rest experts border draft its.1 in
+    (its.0 ∷ more.0, more.1)
+
+abbrev pub piles_of : List ℕ → Held
+piles_of kinds = record { unclear = pile_of 0 0 kinds; one = pile_of 1 0 kinds; two = pile_of 2 0 kinds; }
+
+-- The kind of which more is left than the layers need.
+abbrev pub draft_of : List ℕ → (border one two : ℕ) → Bool
+draft_of layers border one two =
+    leb (two + places_below layers border) (one + (places_below layers 40 - places_below layers border))
+
+abbrev pub share : (kinds layers : List ℕ) → Shared
+share kinds layers =
+    let piles = piles_of kinds in
+    let border = border_of layers (length piles.one) (length piles.two) in
+    let draft = draft_of layers border (length piles.one) (length piles.two) in
+    let own = serve layers false border draft piles in
+    let back = serve layers true border draft own.1 in
+    record {
+      border = border;
+      draft = draft;
+      own = own.0;
+      back = back.0;
+      left = back.1.unclear ++ (back.1.one ++ back.1.two);
+    }
+
+abbrev pub given : List (Option ℕ) → List ℕ
+given [] = []
+given (some page ∷ rest) = page ∷ given rest
+given (none ∷ rest) = given rest
+
+abbrev pub times : (page : ℕ) → List ℕ → ℕ
+times _ [] = 0
+times page (one ∷ rest) = cond (eqb one page) 1 0 + times page rest
+
+-- How often a page is given away, or left.
+abbrev pub used : (page : ℕ) → Shared → ℕ
+used page shared = times page (given shared.own) + (times page (given shared.back) + times page shared.left)
+
+-- ## The pieces
+
+abbrev pub cut_on : Piece → List ℕ → List Piece
+cut_on piece [] = piece ∷ []
+cut_on piece (layer ∷ rest) =
+    cond (eqb layer piece.layer && leb 64 layer)
+      (cut_on (record { at = piece.at; len = suc piece.len; layer = layer; }) rest)
+      (piece ∷ cut_on (record { at = piece.at + piece.len; len = 1; layer = layer; }) rest)
+
+abbrev pub cut_up : List ℕ → List Piece
+cut_up [] = []
+cut_up (layer ∷ rest) = cut_on (record { at = 0; len = 1; layer = layer; }) rest
+
+-- The places that the pieces have, each with its number and its layer.
+abbrev pub places : (at count layer : ℕ) → List (ℕ × ℕ)
+places _ zero _ = []
+places at (suc count) layer = (at, layer) ∷ places (suc at) count layer
+
+abbrev pub spread : List Piece → List (ℕ × ℕ)
+spread [] = []
+spread (piece ∷ rest) = places piece.at piece.len piece.layer ++ spread rest
+
+abbrev pub numbered : (at : ℕ) → List ℕ → List (ℕ × ℕ)
+numbered _ [] = []
+numbered at (layer ∷ rest) = (at, layer) ∷ numbered (suc at) rest
+
+-- ## The free memory, in MiB
+
+abbrev pub is_cold : (layer : ℕ) → Bool
+is_cold layer = leb 128 layer
+
+abbrev pub taken : List ℕ → (keep : ℕ) → ℕ
+taken layers keep = keep + 2 * (count is_cold layers + 512)
+
+abbrev pub to_sort : List ℕ → (free keep : ℕ) → ℕ
+to_sort layers free keep = max (count (is_mine false) layers) ((free - taken layers keep) * 1048576 / 2162688)
+
+abbrev pub is_enough : (free keep pages handles : ℕ) → Bool
+is_enough free keep pages handles = leb (keep + (pages * 2097152 + handles * 65536) / 1048576) free

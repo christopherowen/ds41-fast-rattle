@@ -1,0 +1,165 @@
+//! Gives memory pages away, for a comparison with the C++.
+//!
+//! The input and the output are words of four bytes, the lowest first. A long number has its low half first, and a list
+//! begins with how many there are.
+//!
+//! - 0, a long count of bytes, and a list of spans: a long start, a long length and a layer. The answer is the list of
+//!   the layers of all pages.
+//! - 1, the list of the kinds of all pages, and that of the layers of all places. The answer is the border, 0 or 1 for
+//!   the drafter's kind, for each place the page it has and then the one that goes back for it, both one higher and 0
+//!   for none, the list of the pages that are left, and the list of the pieces: place, length and layer.
+//! - 2, the list of the layers, and the free memory and what has to stay free, in MiB. The answer is how many pages to
+//!   sort.
+//! - 3, both of these, pages and handles. The answer is 1 if there is enough.
+//! - 4, the list of the layers, and how many pages of each kind there are. The answer is the border.
+//! - 5, a section and the bytes of a name, each as a word. The answer is the layer that reads this tensor.
+
+#![targets("x86_64-linux")]
+
+use kinds::{border_of, cut_up, is_enough, layers_of, reader_of, share, to_sort, Span};
+use std::io;
+use std::vec::Vec;
+
+#[unconfined]
+fn main() -> u8 {
+    let Some(input) = read_input() else {
+        return 1
+    };
+    let mut output = Vec::new();
+    let mut at = 0;
+    while at < input.len() / 4 {
+        let kind = next(&input, &mut at);
+        if kind == 0 {
+            let bytes = long(&input, &mut at);
+            let (mut spans, mut left) = (Vec::new(), next(&input, &mut at));
+            while 0 < left && at < input.len() / 4 {
+                let (from, len) = (long(&input, &mut at), long(&input, &mut at));
+                spans.push(Span { from, len, layer: next(&input, &mut at) });
+                left -= 1;
+            }
+            let layers = layers_of(bytes, spans.as_slice());
+            put_count(&mut output, layers.len());
+            for layer in layers.as_slice() {
+                put(&mut output, *layer);
+            }
+        } else if kind == 1 {
+            give(&input, &mut at, &mut output);
+        } else if kind == 2 {
+            let layers = words(&input, &mut at);
+            let (free, keep) = (next(&input, &mut at), next(&input, &mut at));
+            put_count(&mut output, to_sort(layers.as_slice(), free, keep));
+        } else if kind == 3 {
+            let (free, keep) = (next(&input, &mut at), next(&input, &mut at));
+            let (pages, handles) = (next(&input, &mut at), next(&input, &mut at));
+            put(&mut output, is_enough(free, keep, pages, handles) as u32);
+        } else if kind == 5 {
+            let section = next(&input, &mut at);
+            let name = bytes(&input, &mut at);
+            put(&mut output, reader_of(name.as_slice(), section));
+        } else {
+            let layers = words(&input, &mut at);
+            let (one, two) = (next(&input, &mut at), next(&input, &mut at));
+            put(&mut output, border_of(layers.as_slice(), one as usize, two as usize));
+        }
+    }
+    write_output(output.as_slice())
+}
+
+fn give(input: &Vec<u8>, at: &mut usize, output: &mut Vec<u8>) {
+    let kinds = bytes(input, at);
+    let layers = words(input, at);
+    let shared = share(kinds.as_slice(), layers.as_slice());
+    put(output, shared.border);
+    put(output, shared.draft as u32);
+    for page in shared.own.as_slice() {
+        put_page(output, *page);
+    }
+    for page in shared.back.as_slice() {
+        put_page(output, *page);
+    }
+    put_count(output, shared.left.len());
+    for page in shared.left.as_slice() {
+        put_count(output, *page);
+    }
+    let pieces = cut_up(layers.as_slice());
+    put_count(output, pieces.len());
+    for piece in pieces.as_slice() {
+        put_count(output, piece.at);
+        put_count(output, piece.len);
+        put(output, piece.layer);
+    }
+}
+
+fn put_page(output: &mut Vec<u8>, page: Option<usize>) {
+    match page {
+        None => put(output, 0),
+        Some(page) => put(output, (page as u64 % 4294967295) as u32 + 1),
+    }
+}
+
+fn put_count(output: &mut Vec<u8>, count: usize) {
+    put(output, (count as u64 % 4294967296) as u32);
+}
+
+fn words(input: &Vec<u8>, at: &mut usize) -> Vec<u32> {
+    let (mut words, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        words.push(next(input, at));
+        left -= 1;
+    }
+    words
+}
+
+fn bytes(input: &Vec<u8>, at: &mut usize) -> Vec<u8> {
+    let (mut bytes, mut left) = (Vec::new(), next(input, at));
+    while 0 < left && *at < input.len() / 4 {
+        bytes.push((next(input, at) % 256) as u8);
+        left -= 1;
+    }
+    bytes
+}
+
+// The next word, or 0 after the last one.
+fn next(input: &Vec<u8>, at: &mut usize) -> u32 {
+    if *at >= input.len() / 4 {
+        return 0;
+    }
+    let start = 4 * *at;
+    *at += 1;
+    u32::from_le_bytes([input[start], input[start + 1], input[start + 2], input[start + 3]])
+}
+
+fn long(input: &Vec<u8>, at: &mut usize) -> u64 {
+    let low = next(input, at) as u64;
+    low + next(input, at) as u64 * 4294967296
+}
+
+fn put(output: &mut Vec<u8>, value: u32) {
+    output.extend_from_copies(&value.to_le_bytes());
+}
+
+#[unconfined]
+fn read_input() -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    loop {
+        let Ok(count) = io::read(0, &mut buffer) else {
+            return None;
+        };
+        if count == 0 {
+            return Some(input);
+        }
+        input.extend_from_copies(buffer.split_at(count).0);
+    }
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> u8 {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return 1;
+        };
+        rest = rest.split_at(count).1;
+    }
+    0
+}

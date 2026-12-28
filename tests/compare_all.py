@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """compare_all.py DS41 BIN [--more N] [--seed N] [--jobs N] [NAME...]: runs all comparisons with the original, or those named.
 
-DS41 is a checkout of ds41-fast at the commit in upstreams.json, and BIN is the folder of the built programs, bazel-bin. Build
-them first: `bazel build //tests/... //wire/check //passes`. It needs g++, gcc, rustc and python3, and nvcc for two comparisons
-with the page pool, which it calls skipped if there is none. `recall` and `shelf` write 100 MB
-into /dev/shm, of which Docker gives only 64 (`--shm-size 2g`). `--more 10` asks ten times as much.
+DS41 is a checkout of ds41-fast at the commit in upstreams.json, and BIN is the folder of the built programs, bazel-bin.
+Build them first: `bazel build //tests/... //wire/check //passes`, and `cargo build --release` in `mover-kinds` for `sort`.
+It needs g++, gcc, rustc and python3, and nvcc for two comparisons with the page pool, which it calls skipped if there is
+none. `recall` and `shelf` write 100 MB into /dev/shm, of which Docker gives only 64 (`--shm-size 2g`). `--more 10` asks ten
+times as much.
 
 Each line has the first part of the SHA-256 of the program that was compared, so that nobody takes the result for one of
 another build. A comparison that ends with an error, or that can't be built, makes this one end with 1.
@@ -22,6 +23,7 @@ CPP = {
     'wire': ('20', ['include', 'src'], 100000, 'wire/check/check'), 'images': ('20', ['include'], 20000, None),
     'copies': ('17', ['include'], 1000, None), 'shares': ('17', ['include'], 20000, None), 'chances': ('17', ['include'], 200000, None),
     'habits': ('17', ['include'], 100000, None), 'drafts': ('17', ['include'], 50, None), 'misses': ('17', ['include'], 50000, None),
+    'kinds': ('20', ['include'], 5000, None), 'sort': ('20', ['include'], 300, None),
     'alone': ('17', ['include'], 100000, None), 'guesses': ('17', ['include'], 50, None),
     'guess': ('17', ['include'], 200, None), 'branch': ('17', ['include'], 20000, None),
     'tree': ('17', ['include'], 200000, None), 'earns': ('17', ['include'], 20000, None),
@@ -57,6 +59,10 @@ def build_and_run(name, ds41, programs, more, seed, made):
         steps, extra = [], []
         if name == 'begin':
             steps.append(['bash', f'{tests}/begin_parts.sh', str(ds41), str(made / 'parts')]); extra = [f'-I{made}/parts']
+        if name == 'kinds':
+            steps.append(['sh', f'{tests}/kinds_parts.sh', str(ds41), str(made / 'parts')]); extra = [f'-I{made}/parts']
+        # The sorter is a part of the mover, which has no program that bazel builds.
+        if name == 'sort': program = str(HERE.parent / 'mover-kinds/target/release/sort_table')
         if name == 'images':
             steps.append(['gcc', '-std=c11', '-O2', '-w', '-c', f'{ds41}/front/img/decode.c', '-o', f'{made}/decode.o'])
             extra = [f'{made}/decode.o']

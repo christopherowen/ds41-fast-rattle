@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.kinds_run.crate.given as given
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub main {𝓁} : given.main-given {𝓁, _}
+main = record { loop-at = λ _. ⊤; loop-left = λ _. ⊤; loop-layer = λ _. ⊤; }
+
+abbrev pub give {𝓁} : given.give-given {𝓁, _}
+give = record {
+  loop-page = λ _. ⊤;
+  loop-page-2 = λ _. ⊤;
+  loop-page-3 = λ _. ⊤;
+  loop-piece = λ _. ⊤;
+}
+
+abbrev pub words {𝓁} : given.words-given {𝓁, _}
+words = record { loop-left = λ _. ⊤; }
+
+abbrev pub bytes {𝓁} : given.bytes-given {𝓁, _}
+bytes = record { loop-left = λ _. ⊤; }

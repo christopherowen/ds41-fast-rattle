@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -25,11 +26,18 @@ struct Graph {
 };
 
 struct Stream { int id = 0; int priority = 0; unsigned flags = 0; Graph* capture = nullptr; };
-struct Event { int id = 0; unsigned flags = 0; Graph* in = nullptr; };   // `in`: the graph that it was recorded in
+// `in`: the graph that it was recorded in, and `when`: the GPU's time then.
+struct Event { int id = 0; unsigned flags = 0; Graph* in = nullptr; double when = 0; };
+
+// Everything here happens under this lock.
+using Guard = std::lock_guard<std::recursive_mutex>;
+std::recursive_mutex& whole_lock();
 
 // A line for the trace. `effect` is what the call does to memory that the host can see. If the stream is being
 // captured, both go into the graph, and happen when it is launched.
 void step(Stream* stream, const std::string& line, std::function<void()> effect = {});
+// The same outside of streams. If that is what the last line says, it only says how often.
+void step_again(const std::string& line);
 
 // How an address is written in a line. The names are filled in at the end, when they are all known.
 std::string at(const void* address);
@@ -37,9 +45,10 @@ std::string at(uint64_t address);
 std::string at(const Stream* stream);
 std::string at(const Event* event);
 
-void* allocate(const char* kind, size_t bytes, unsigned flags = 0);   // null if there is no space left
+// Null if there is no space left. A `range` starts at a multiple of 2 MiB.
+void* allocate(const char* kind, size_t bytes, unsigned flags = 0);
 bool release(const char* kind, void* address);             // false if it isn't the start of a buffer of that kind
-uint64_t reserve(size_t bytes);                            // addresses without a line in the trace
+uint64_t reserve(size_t bytes, size_t multiple = 1);       // addresses without a line in the trace
 bool known(const void* address, size_t* left = nullptr);   // whether it lies in a buffer, and how much follows
 bool whole(const void* address, uint64_t* start, size_t* bytes, int* number);   // the buffer around it
 
@@ -50,10 +59,17 @@ Event* new_event(unsigned flags);
 void record(Stream* stream, Event* event);
 // As with CUDA, a stream that waits for an event out of a graph becomes part of that graph until its capture ends.
 void wait(Stream* stream, Event* event);
+// The GPU takes no time for what isn't done here. A kernel for which that matters says how many ms have passed.
+void pass_time(double ms);
+float between(const Event* from, const Event* to);
 
 Graph* begin_graph(Stream* stream);
 Graph* end_graph(Stream* stream);                          // null if the stream wasn't captured
 void run_graph(Stream* stream, const Graph* graph);
+
+// `pages.hpp`: the first big copy brings the weights, and nothing may use addresses in a range that have no memory.
+void weights_come();
+bool has_memory(uint64_t address, uint64_t bytes);
 
 // Copies and fills, as far as the host can notice them. Big ones only leave a line.
 void copy(Stream* stream, const char* how, void* to, const void* from, size_t bytes, bool waits);

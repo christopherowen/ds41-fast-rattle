@@ -113,10 +113,12 @@ class Rules:
         """What `built_in` says, for all launches of these kernels."""
         self.always.append((reason, places, names))
 
-    def only(self, side, pattern, reason, phases='.*', until='$^'):
-        """Lines that only `cpp` or only `rust` has, in these phases, before the first line that matches `until`."""
+    def only(self, side, pattern, reason, phases='.*', until='$^', since='^'):
+        """Lines that only `cpp` or only `rust` has, in these phases, before the first line that matches `until`, and
+        from the first one on that matches `since`."""
         assert side in ('cpp', 'rust')
-        self.lines.append((side, re.compile(pattern), self.why(reason), re.compile(phases), re.compile(until)))
+        self.lines.append((side, re.compile(pattern), self.why(reason), re.compile(phases), re.compile(until),
+                           re.compile(since)))
 
     def host(self, pattern, reason):
         """Pinned memory here, where ds41-fast copies from memory that isn't pinned."""
@@ -173,8 +175,12 @@ class Rules:
 
     def left(self, side, lines, phase, used):
         """The lines that `only` leaves."""
-        found = [rule for rule in self.lines if rule[0] == side and rule[3].fullmatch(phase)]
+        later = [rule for rule in self.lines if rule[0] == side and rule[3].fullmatch(phase)]
+        found = []
         for line in lines:
+            if later:
+                found += [rule for rule in later if rule[5].search(line)]
+                later = [rule for rule in later if rule not in found]
             found = [rule for rule in found if not rule[4].search(line)]
             reason = next((rule[2] for rule in found if rule[1].search(line)), None)
             if reason: used[side, reason] += 1
