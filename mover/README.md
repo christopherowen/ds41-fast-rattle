@@ -356,7 +356,8 @@ RING=1 tests/trace/build.sh ORIG OBJ2 OUT2              # the traced original wi
 tests/trace/real.sh OUT2 OBJ2 FOUR/pack mover/target/release/traced OUT2    # all launches of both rings, in all phases
 RING=1 SPARKNET=TAG tests/trace/build.sh ORIG OBJ3 OUT3 # the same with the cables of ds41-fast
 CABLES=1 tests/trace/real.sh OUT3 OBJ3 FOUR/pack mover/target/release/traced OUT3
-REAL="OUT2 OBJ2 FOUR/pack" tests/trace/mutants.py mover FOUR                # with bugs: a check has to fail
+REAL="OUT2 OBJ2 FOUR/pack" REAL_CABLES="OUT3 OBJ3 FOUR/pack" PLAIN="OUT OBJ FOUR/pack/rank{rank}.ds41 CPP.{rank}.txt" \
+    tests/trace/mutants.py mover FOUR                   # with bugs: a check has to fail
 ```
 
 TAG is the tree of dgx-spark-networking at v0.8.0. Its library is built from there and runs unchanged, on the
@@ -406,13 +407,13 @@ stand-ins until one fails. A bug counts as caught only then.
 
 | Crate | Caught | When |
 | :--- | :--- | :--- |
-| `mover-disk` | 36 of 36 | 24 December 2026 |
-| `mover-ring` | 74 of 75, and the other one changes nothing | 26 December 2026 |
-| `mover` | 83 of 85, and the other two change nothing | 26 December 2026 |
+| `mover-disk` | 36 of 36 | 28 December 2026 |
+| `mover-ring` | 74 of 75, and the other one changes nothing | 28 December 2026 |
+| `mover` | 83 of 85, and the other two change nothing | 28 December 2026 |
 | `mover-kinds` | 44 of 44 | 28 December 2026 |
 | `mover-sorted`, which is `src/kinds.rs` of `mover` | 16 of 16 | 28 December 2026 |
 
-`mover-disk` ran with the code of 15077a07, and all of `mover-ring` again with the shorter routes in a ring of cables.
+All of them ran against v0.20.2.
 In the earlier runs 28, 29, 32 and 39 got through. The checks `behind`, `after` and `lost` of `verbs/run.py` find the
 last three, in this order. 29 was the only one that could make a wrong result.
 
@@ -461,6 +462,10 @@ a rank without memory for a picture, and none compared which quarter of the rows
 to 48, which change what a row draws with, and 53 to 57, which weigh a row wrongly. The comparison with ds41-fast's calls
 (`run.sh` and `compare.py`) finds 42, 43 and 49 to 52: a row's state comes from the wrong place, too few words are
 copied, too many rows or a row that no pass had are taken, and the question whether the ring still works is left out.
+
+On 28 December 52 got through first. Only the stand-in for the ring notes that question, and `mutants.py` had just the comparison with
+the real one, at a switch. 13 of 68 to 85 are found by the comparison over cables, for which it had to be started once more. Now it makes
+all three comparisons each time. In that run 1 to 67 had the old checks, and 19, 27, 52 and 68 to 85 the new ones too.
 
 A check that runs into the limit only counts now if it ends in time without the bug right after it. In the runs before, that had
 happened to one more bug that counted, 20 in `mover-disk`. It ran again: `same 12 1` never ended, and took 6 s without the bug.
