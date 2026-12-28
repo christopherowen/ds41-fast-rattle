@@ -25,8 +25,8 @@
 //
 // Some answers have to follow a schema, all of them or what comes after a certain token. The tokens have bytes for that, a
 // few of them at least. A row whose token may not come draws again, and then the movers say what its mask lets them.
-// `play/forms.hpp` says which tokens may come at each place, and each mask has to have just these. Sometimes no token fits, since the vocabulary lacks some byte, and the
-// request has to end there.
+// `play/forms.hpp` says which tokens may come at each place, and each mask has to have just these. Sometimes no token fits,
+// since the vocabulary lacks some byte, and the request has to end there.
 //
 // A request that writes alone may have branches: other tokens in place of one of its drafts, in a slot that nobody has. The
 // movers check what they get for them. Here the tokens of a branch are compared if it goes on from right ones, and then it

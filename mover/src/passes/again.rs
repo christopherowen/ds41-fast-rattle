@@ -67,7 +67,7 @@ impl Again {
         let logits = MOST_AGAIN * most * world_size;
         Ok(Self {
             words: device.zeros("d_masked", WORDS)?,
-            here: device.pinned_for_kernels("h_masked", FOUND + size_of::<[Candidate; MOST_AGAIN]>() / 4)?,
+            here: device.pinned("h_masked", FOUND + size_of::<[Candidate; MOST_AGAIN]>() / 4)?,
             logits: device.zeros("d_masked_logits", logits)?,
             logits_here: (rank == 0).then(|| device.pinned("h_row_logits", logits)).transpose()?,
             left: Vec::new(),
@@ -92,8 +92,8 @@ impl Again {
             stream.copy(to.of()?, from)?;
         }
         let words = MASKS + masks.len();
+        // What more rows have left behind these goes along, as in ds41-fast. Nobody reads it.
         let mut here = self.here.values_mut(..words)?;
-        here[..MASKS].fill(0);
         for (at, of) in rows.iter().enumerate() {
             here[SEEDS + 2 * at] = of.sample.seed as u32;
             here[SEEDS + 2 * at + 1] = (of.sample.seed >> 32) as u32;
@@ -165,7 +165,7 @@ pub fn redraw(all: &mut Loaded, rows: &[orders::Again], masks: &[u32], world_siz
         &*seeds.of()?,
         &*positions.of()?,
         &*temperatures.of()?,
-        &*limited.of()?,
+        &*limited.bytes::<u8>(0..count)?,
         &*allowed,
         &mut *scores.of()?,
         &mut *tokens.of()?,

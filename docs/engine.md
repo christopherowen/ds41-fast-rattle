@@ -369,10 +369,11 @@ is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
 `message` writes no order with a list that is too long for its count, with a list that has to rise and doesn't, or with a slot that is
 there twice. It is proved that `message` writes every order that the driver makes (`Sendable` in `orders/specs`), in three steps:
 
-- **Each order is made right** (`Made` in `orders/specs`). The slabs that get or lose memory rise, and there are never more than
-  1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. At most eight rows
-  draw again or are weighed in one order, and the masks have 4,040 words for each. The rows of each picture are as many as its size says. Each type that holds orders says it of its own
-  (`ghost made` in `Books` and `Drive`), so it is proved where the order is made (`drive/proofs/Making.antt`).
+- **Each order is made right** (`Made` in `orders/specs`). The slabs that get or lose memory rise, and there are never
+  more than 1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. At most eight rows
+  draw again or are weighed in one order, and the masks have 4,040 words for each. The rows of each picture are as many
+  as its size says. Each type that holds orders says it of its own (`ghost made` in `Books` and `Drive`), so it is
+  proved where the order is made (`drive/proofs/Making.antt`).
 - **What `stage` takes is short enough.** It never has more than 64 slots, and none is longer than 1,048,576 tokens (`Within` in
   `stage/specs`). So a list with something for each slot is short, and so are the tokens to replay (`stage/lemmas/Goes.antt`).
 - **A pass is short, too** (`drive/proofs/Saying.antt`, `drive/proofs/Weighing.antt`). It has up to 16,384 rows in up to 64 slots,
