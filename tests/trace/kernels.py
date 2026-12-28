@@ -25,8 +25,8 @@ def home(name):
     return '?'
 
 groups = [('start', r'load|start|warm|map'), ('prefill', r'(masked_)?prefill_.*|resume.*|image.*|sample'),
-          ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork.*'),
-          ('many', r'decode_.*|draft_.*|verify_.*|(un)?masked_.*'), ('state', r'checkpoint.*|restore|stop|unmap|more_slots|fill_.*')]
+          ('one', r'decode_1(_again)?|(verify|draft)_1(_deep)?(_again)?|fork.*|decode_far_of_1|verify_(far(_deep)?|most|least)'),
+          ('many', r'decode_.*|draft_.*|verify_.*|again_.*|logits_.*|(un)?masked_.*'), ('state', r'checkpoint.*|restore|stop|unmap|more_slots|fill_.*')]
 counts, variants = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
 phase, products = '', collections.defaultdict(collections.Counter)
 for line in open(trace):

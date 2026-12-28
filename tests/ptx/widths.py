@@ -58,8 +58,19 @@ def kernels(path):
     return module, found
 
 
+def apart(body):
+    """The same with other names for the registers that a block `{ .reg ... }` declares, so that no two blocks share one."""
+    number = iter(range(len(body)))
+    def renamed(hit):
+        block, own = hit.group(), next(number)
+        for name in re.findall(rf'\.reg\s+\.\w+\s+({NAME})\s*;', block): block = re.sub(re.escape(name) + r'(?![\w$])', f'{name}_{own}', block)
+        return block
+    return re.sub(r'\{(?:[^{}]|\{[^{}]*\})*\}', renamed, body)
+
+
 def look(module, args, body, tell=False):
     """For each array and argument the widest access, and the instruction."""
+    body = apart(body)
     arrays = {n: (space, int(align or SIZES.get(kind, 1)), int(count or 1) * SIZES.get(kind, 1)) for n, (space, align, kind, _, count) in module.items()}
     arrays.update({v[3]: (v[0], int(v[1] or SIZES.get(v[2], 1)), int(v[4] or 1) * SIZES.get(v[2], 1)) for v in map(lambda m: m.groups(), VAR.finditer(body))})
     depot, named = next((n for n, its in arrays.items() if its[0] == 'local' and 'depot' in n), None), {}

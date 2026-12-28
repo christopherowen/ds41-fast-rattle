@@ -26,8 +26,10 @@ const KEY_BYTES: usize = 68;
 /// Sources with an entry for each two tokens. The first of a pair waits in `carry`.
 pub const HALVED: usize = SOURCES.len() - 1;
 /// How many rows can be taken back, the first of which is no draft. `kMaxSpecSnapRing` and `kMaxSpecEvenSlots`.
-pub const UNSURE: usize = 9;
-pub const UNSURE_PAIRS: usize = 8;
+pub const UNSURE: usize = 16;
+pub const UNSURE_PAIRS: usize = UNSURE / 2;
+/// The most drafts from a drafter, or after which a branch can begin. `kMaxSpecK`.
+pub const DRAFTED: usize = 8;
 /// The entries of a table: the pages of the longest text. `max_pages_per_slot_`.
 pub const TABLE: usize = LONGEST as usize / PAGE;
 /// The most rows of a pass whose states after the last layer are kept. `dspark_max_tap_rows_`.
@@ -126,7 +128,7 @@ pub(crate) struct Known {
 }
 
 /// So many tokens are known after drafts are taken back too.
-const REMEMBERED: usize = 16;
+const REMEMBERED: usize = 32;
 const _: () = assert!(REMEMBERED >= UNSURE + BEFORE);
 
 impl Known {
@@ -459,11 +461,11 @@ mod tests {
     fn a_slot_remembers_its_last_tokens() {
         let mut slot = Known::default();
         slot.add(&(0..40).collect::<Vec<_>>());
-        assert_eq!(slot.last, (24..40).collect::<Vec<_>>());
+        assert_eq!(slot.last, (8..40).collect::<Vec<_>>());
         slot.add(&[40, 41]);
-        assert_eq!(slot.last, (26..42).collect::<Vec<_>>());
+        assert_eq!(slot.last, (10..42).collect::<Vec<_>>());
         slot.lose(8);
-        assert_eq!(slot.last, (26..34).collect::<Vec<_>>());
+        assert_eq!(slot.last, (10..34).collect::<Vec<_>>());
         slot.lose(100);
         assert_eq!(slot.last, []);
     }

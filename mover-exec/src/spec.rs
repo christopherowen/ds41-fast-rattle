@@ -34,7 +34,7 @@ pub const USUAL_DRAFT_DEPTH: u32 = 5;
 /// Promoted DSpark speculative depth (`long_drafts = 7`) when `active_reqs <= MAX_LONG_REQUESTS`
 /// after `LONG_PROMOTE_STREAK` consecutive full accepts (Candidate 90 `r10h`–`r10k`).
 pub const LONG_DRAFT_DEPTH: u32 = 7;
-/// Maximum `C=1` streak-promoted DSpark depth (`8`, so `1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots,
+/// Maximum `C=1` streak-promoted DSpark depth (`8`, so `1 + 8 = 9 <= Slots::UNSURE`, zero extra KV slots,
 /// staying strictly inside `rollout::FEW = 8` 4-bit G16 fast path).
 pub const STREAK_MAX_DEPTH: u32 = MAX_SPEC_K;
 /// Maximum active requests eligible for promoted depth 7 (`MAX_LONG_REQUESTS = 2`).
@@ -477,7 +477,7 @@ pub const fn batch_gated_draft_depth(
     if target < max_k { target } else { max_k }
 }
 
-/// Single-stream `5 -> 7 -> 8` (`1 + 8 = 9 == Slots::UNSURE`) streak-promoted draft depth:
+/// Single-stream `5 -> 7 -> 8` (`1 + 8 = 9 <= Slots::UNSURE`) streak-promoted draft depth:
 /// - `active_reqs == 1 && streak >= 3`: promotes to `STREAK_MAX_DEPTH (8)` (zero extra KV slots,
 ///   stays inside `rollout::FEW = 8` 4-bit G16 fast path).
 /// - `active_reqs <= 2 && streak >= 2`: promotes to `LONG_DRAFT_DEPTH (7)`.
@@ -735,12 +735,12 @@ impl DynamicKGovernor {
         self.choose_k_with_ceiling(active_reqs, ceiling_k)
     }
 
-    /// Candidate-90 + `C=1` `5 -> 7 -> 8` (`Slots::UNSURE = 9`) batch-gated dynamic depth selection:
+    /// Candidate-90 + `C=1` `5 -> 7 -> 8` (`Slots::DRAFTED = 8`) batch-gated dynamic depth selection:
     /// - When `active_reqs > 2`, caps ceiling strictly at `USUAL_DRAFT_DEPTH` (`<= 5`), keeping
     ///   `C = 3..=8` inside the 24..48-row CUDA-graph / MoE tiers.
     /// - When `active_reqs <= 2` and `consecutive_full_accepts >= 2`, unlocks `LONG_DRAFT_DEPTH` (`7`).
     /// - When `active_reqs == 1` and `consecutive_full_accepts >= 3`, unlocks `STREAK_MAX_DEPTH` (`8`,
-    ///   `1 + 8 = 9 == Slots::UNSURE`, zero extra KV slots).
+    ///   `1 + 8 = 9 <= Slots::UNSURE`, zero extra KV slots).
     pub fn choose_k_batch_gated(
         &mut self,
         active_reqs: u32,
@@ -1569,7 +1569,7 @@ mod tests {
             assert_eq!(p2.tokens.len(), expected_len);
             assert_eq!(p2.tokens, pattern[4..4 + expected_len]);
 
-            // Caller-supplied room=8 still clamps cleanly (e.g., slot UNSURE-1 cap).
+            // Caller-supplied room=8 still clamps cleanly (e.g., the `DRAFTED` cap).
             let p_clamped = pld.propose(8);
             assert_eq!(p_clamped.tokens.len(), 8);
             assert_eq!(p_clamped.tokens, pattern[4..12]);
@@ -1618,7 +1618,7 @@ mod tests {
                 assert!(c * (d + 1) <= MAX_FAST_DECODE_ROWS, "C={c} depth={d} exceeded 48 rows");
             }
         }
-        // Third full accept (7/7) promotes C=1 to K=8 (1+8=9 == Slots::UNSURE), while C=2 stays <=7 and C>=3 <=5!
+        // Third full accept (7/7) promotes C=1 to K=8 (1+8=9 <= Slots::UNSURE), while C=2 stays <=7 and C>=3 <=5!
         tracker.observe(7, 7);
         assert_eq!(tracker.consecutive_full_accepts(), 3);
         assert_eq!(tracker.next_depth(1, 8), 8);

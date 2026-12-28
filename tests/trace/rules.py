@@ -14,9 +14,8 @@ arguments = sys.argv[1:]
 wanted = arguments.pop(arguments.index('--kernel') + 1) if '--kernel' in arguments else ''
 crates = [it for it in arguments if it != '--kernel']
 sys.argv = [sys.argv[0]]
-# `compare.py` runs when it is imported, so that only what comes before its last line is taken.
 trace = {'__file__': f'{HERE}/compare.py', '__name__': 'compare'}
-exec(compile(open(f'{HERE}/compare.py').read().rsplit('main()', 1)[0], 'compare.py', 'exec'), trace)
+exec(compile(open(f'{HERE}/compare.py').read(), 'compare.py', 'exec'), trace)
 import numpy as np
 import ptx
 

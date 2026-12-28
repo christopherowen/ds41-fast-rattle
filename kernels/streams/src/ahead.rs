@@ -256,6 +256,9 @@ pub mod check_draft {
     }
 }
 
+/// Rows of a slot that its rings can take back. `kMaxSpecSnapRing`.
+const KEPT: usize = 16;
+
 /// One of four numbers of a fork. An index that isn't known here would copy the plan to the thread's own memory.
 #[inline(always)]
 fn of_fork(from: &[i32; FORKS], fork: i32) -> i32 {
@@ -307,7 +310,7 @@ pub mod take_back {
                 let value = if replace {
                     ring[((other * layers + layer) as usize * RING + lane) * WIDTH + i].get()
                 } else {
-                    before[(to * 9 + row as usize) * WIDTH + i]
+                    before[(to * KEPT + row as usize) * WIDTH + i]
                 };
                 ring[(to * RING + lane) * WIDTH + i].set(value);
                 i += 256;

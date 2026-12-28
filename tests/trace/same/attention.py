@@ -136,13 +136,15 @@ def commit_window_of_some(l):
                                   layers, ordered]
 
 # ---------------------------------------------------------------- products.rs
-# The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts these.
+# The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts
+# these. Rank 0 alone has one for rows of logits before them.
+less = int(same.rank != 0)
 TILED = {1316: '2.attn.indexer.wq_b', 1347: '8.attn.indexer.wq_b', 1378: '14.attn.indexer.wq_b',
          1410: '20.attn.indexer.wq_b', 1431: '24.attn.indexer.wq_b', 1452: '28.attn.indexer.wq_b',
          1473: '32.attn.indexer.wq_b', 1494: '36.attn.indexer.wq_b', 1312: '1.engram.wkv', 1381: '14.engram.wkv'}
-for number, name in TILED.items(): same.name(f'device{number}', f'layers.{name}.scale.tiles')
-same.name('device1300', 'd_large_room')
-same.name('device1301', 'd_large_scales')
+for number, name in TILED.items(): same.name(f'device{number - less}', f'layers.{name}.scale.tiles')
+same.name(f'device{1300 - less}', 'd_large_room')
+same.name(f'device{1301 - less}', 'd_large_scales')
 same.line(r'^(allocate device d_large_scales) 2621440$', r'\1 442368', "a rank never has so many rows of a prompt")
 
 def tile_scales(l, each):
@@ -544,6 +546,31 @@ def score_rows(l):
                   ratio, most, parts, stride, rank, ranks, all_keys, seeds,
                   *(no if cutoffs == '0' else (cutoffs, 16 * TIES))]
 
+@same.launch('front_kernel')
+def ask(l):
+    x, scales, w, w_scales, normed, heads, positions, speeds, packed, weights, rows = l.arguments
+    m = int(rows)
+    return 'ask', [x, 80 * m, scales, 5 * m, w, 327680, w_scales, 640, normed, 640 * m, heads, 20480, positions, m,
+                   speeds, 32, packed, m, weights, 32 * m]
+
+@same.launch('score_kernel')
+def score_early(l):
+    l.built_in('4,096 bytes for each key at once, and the lists', {'shared': 8704 + 4096 * int(l.template[0])})
+    scores, histogram, tops, counts, blocks, rows, layer, source, ratio, most, stride = l[6:]
+    m = int(rows)
+    # The original asks for shared memory at the launch, and here the kernel has it.
+    l.shared = '0'
+    return f'score_{l.template[0]}_early', [
+        *asked(l, m), scores, SCORES, histogram, BINS * m, tops, 512 * m, counts, m, blocks, m, layer, source, ratio,
+        most, stride]
+
+@same.launch('select_kernel')
+def choose_keys(l):
+    scores, stride, histogram, slots, positions, pages, tops, counts, blocks, entries, *rest = l.arguments
+    m = int(l.grid)
+    return 'choose_keys', [scores, SCORES, stride, histogram, BINS * m, slots, m, positions, m, pages, PAGES, tops,
+                           512 * m, counts, m, blocks, m, entries, 512 * m, *rest]
+
 @same.launch('lctx_radix_topk_filter_kernel')
 def filter_keys(l):
     l.built_in('a row reads 512 entries', {'<0>': 512})
@@ -752,8 +779,9 @@ def balance_shares(l):
 @same.launch('p20b_attn_window_l2pf_kernel')
 def prefetch_two(l):
     l.built_in('its number of threads', {'<0>': l.block})
-    a, size, b, other, pause, *how = l.arguments
-    assert (b, other) == ('0', '0')
+    # The last one can stop it when it runs, and only for the experts of two nodes.
+    a, size, b, other, pause, *how, unless = l.arguments
+    assert (b, other, unless) == ('0', '0', '0')
     return 'prefetch_two', [a, size, *no, pause, *how]
 
 @same.launch('lctx_csa2_flash_decode_cqsp_splitk_kernel')

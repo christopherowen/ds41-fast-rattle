@@ -402,7 +402,7 @@ impl Attention {
             side.wait_for_aux(stream)?;
         }
         if let Some(chooser) = &layer.chooser {
-            self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
+            self.choose_few(on, chooser, number, alike, weights.ranks, slots, pass, rows)?;
         }
         if m <= AHEAD {
             self.launch_attn_window_l2pf(on, own, shard, number, weights.ranks)?;
@@ -457,7 +457,7 @@ impl Attention {
             side.wait_for_aux(stream)?;
         }
         if let Some(chooser) = &layer.chooser {
-            self.choose_few(on, chooser, number, alike, slots, pass, rows)?;
+            self.choose_few(on, chooser, number, alike, weights.ranks, slots, pass, rows)?;
         }
         if m <= AHEAD {
             self.launch_attn_window_l2pf(on, own, shard, number, weights.ranks)?;
@@ -682,12 +682,14 @@ impl Attention {
         Ok(())
     }
 
-    /// All rows choose their entries, and find them.
+    /// All rows choose their entries, and find them. Four ranks have quicker kernels for up to eight rows, which find
+    /// the same: one for the queries, and two for the rest if no row is far. `DS41_KV_SEARCH_ASIDE`.
     #[allow(clippy::too_many_arguments)]
     fn choose_few(
-        &mut self, on: On<'_>, chooser: &weights::Chooser, number: usize, alike: Alike, slots: &Slots, pass: &Pass,
-        rows: &mut Rows,
+        &mut self, on: On<'_>, chooser: &weights::Chooser, number: usize, alike: Alike, ranks: usize, slots: &Slots,
+        pass: &Pass, rows: &mut Rows,
     ) -> Result<()> {
+        const AT_ONCE: usize = 8;
         let On { kernels, stream, .. } = on;
         let (m, source) = (alike.rows, source_for(number).unwrap_or(0));
         let Self { chosen, tops, candidates, blocks, search, speeds, few, .. } = self;
@@ -710,7 +712,12 @@ impl Attention {
                 blocks: To::Pass(0),
             };
             let (places, speeds) = (Places::Pass(pass), speeds_of(speeds, stream, number)?);
-            let queries = index::ask(on, &asks, few.layers[number].queries.as_ref(), places, &speeds, rows)?;
+            let at_once = ranks == RANKS && m <= AT_ONCE;
+            let queries = if at_once {
+                index::ask_at_once(on, chooser, m, pass, &speeds, rows)?
+            } else {
+                index::ask(on, &asks, few.layers[number].queries.as_ref(), places, &speeds, rows)?
+            };
             let asking = Asking {
                 places,
                 rows: 0..m,
@@ -721,6 +728,9 @@ impl Attention {
                 entries: asks.entries,
                 together: None,
             };
+            if at_once && !alike.some_far {
+                return search.near(on, &asking, slots, rows, &mut to, &mut few.found);
+            }
             search.few(on, &asking, alike.some_far, pass, slots, rows, &mut to)?;
         }
         macro_rules! find {

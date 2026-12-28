@@ -359,6 +359,72 @@ impl Search {
         Ok(())
     }
 
+    /// For up to eight rows of a decode pass, none of which can use as many as `MANY` entries. The kernel that takes the
+    /// best ones also writes to `found` where these are in the memory of the slots. `kv_search::launch_back`.
+    pub fn near(
+        &mut self, on: On<'_>, asking: &Asking<'_>, slots: &Slots, rows: &mut Rows, to: &mut Chosen<'_>,
+        found: &mut Buffer<i32>,
+    ) -> Result<()> {
+        const PARTS: usize = 96;
+        let On { kernels, stream, .. } = on;
+        let (m, scores) = (asking.count(), Scores::of(rows).all);
+        let at = to.at..to.at + m;
+        macro_rules! launch {
+            ($name:ident, $prepare:ident, $threads:literal) => {{
+                let program = &kernels.attention.$name;
+                let reads = [asking.queries.coded.clone(), asking.queries.counts.clone()];
+                let ([coded, counts], [scores]) = stream.parts(&mut rows.shared, reads, [scores.clone()])?;
+                program.$name(
+                    stream,
+                    &*kernels.one(PARTS, $threads, |shape| program.$prepare(shape))?,
+                    &*coded.of::<Query>()?,
+                    &*counts.of()?,
+                    &*asking.slots(stream, 0..m)?,
+                    &*asking.positions(stream, 0..m)?,
+                    &*stream.read(&slots.tables, ..)?,
+                    &*stream.read(&slots.keys, ..)?.of::<KeyPage>()?,
+                    &mut *scores.of()?,
+                    &mut *stream.write(&mut self.histogram, ..m * BINS)?,
+                    &mut *stream.write(to.tops, of(&at, TOP))?,
+                    &mut *stream.write(to.counts, at.clone())?.of()?,
+                    &mut *stream.write(to.block_counts, after(to.blocks_at, 0, m))?.of()?,
+                    asking.layer as i32,
+                    asking.source as u32,
+                    asking.ratio() as u32,
+                    TABLE as u32,
+                    LONGEST,
+                )?
+            }};
+        }
+        match width(m) {
+            1 => launch!(score_1_early, prepare_score_1_early, 256),
+            2 => launch!(score_2_early, prepare_score_2_early, 256),
+            4 => launch!(score_4_early, prepare_score_4_early, 256),
+            6 => launch!(score_6_early, prepare_score_6_early, 192),
+            _ => launch!(score_8_early, prepare_score_8_early, 256),
+        }
+        let program = &kernels.attention.choose_keys;
+        program.choose_keys(
+            stream,
+            &*kernels.one(m, 256, |shape| program.prepare_choose_keys(shape))?,
+            &*stream.read(&rows.shared, scores)?.of()?,
+            LONGEST,
+            &mut *stream.write(&mut self.histogram, ..m * BINS)?,
+            &*asking.slots(stream, 0..m)?,
+            &*asking.positions(stream, 0..m)?,
+            &*stream.read(&slots.tables, ..)?,
+            &mut *stream.write(to.tops, of(&at, TOP))?,
+            &mut *stream.write(to.counts, at)?.of()?,
+            &mut *stream.write(to.block_counts, after(to.blocks_at, 0, m))?.of()?,
+            &mut *stream.write(found, ..m * TOP)?,
+            asking.layer as i32,
+            asking.source as u32,
+            asking.ratio() as u32,
+            TABLE as u32,
+        )?;
+        self.list_blocks(on, asking, 0..m, rows, to)
+    }
+
     /// `score` for rows in groups. Each group gets some of the blocks, and its own width.
     /// `lctx_csa2_indexer_grouped_radix_score_kernel`.
     #[allow(clippy::too_many_arguments)]
@@ -572,10 +638,17 @@ impl Search {
             ratio,
             LONGEST,
         )?;
+        self.list_blocks(on, asking, here, rows, to)
+    }
+
+    /// Layer 20 also chooses blocks of entries from the scores of some rows. `launch_l20_blocks`.
+    fn list_blocks(
+        &mut self, on: On<'_>, asking: &Asking<'_>, here: Range<usize>, rows: &mut Rows, to: &mut Chosen<'_>,
+    ) -> Result<()> {
         if asking.layer != BLOCKS_FROM {
             return Ok(());
         }
-        // `launch_l20_blocks`.
+        let (On { kernels, stream, .. }, m, scores) = (on, here.len(), Scores::of(rows));
         let (program, parts) = (&kernels.attention.choose_blocks, (48 / m).clamp(1, 16));
         let ([all], [maxima]) = stream.parts(&mut rows.shared, [scores.all], [scores.maxima])?;
         let at = to.blocks_at + here.start..to.blocks_at + here.end;
@@ -584,8 +657,8 @@ impl Search {
             &*kernels.two([parts, m], [256, 1], |shape| program.prepare_choose_blocks(shape))?,
             &*all.of()?,
             LONGEST,
-            &*positions,
-            ratio,
+            &*asking.positions(stream, here)?,
+            asking.ratio() as u32,
             &mut *stream.write(to.blocks, of(&at, BLOCKS))?,
             &mut *stream.write(to.block_counts, at)?.of()?,
             &mut *maxima.of()?,

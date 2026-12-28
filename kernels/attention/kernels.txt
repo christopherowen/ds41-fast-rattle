@@ -37,6 +37,9 @@ include/ds41_csa2_longctx.cuh lctx_select_l20_blocks_kernel ported top_keys::cho
 include/ds41_csa2_prefill_prune.cuh csa2_build_page_certs_kernel ported bounded_keys::bound_pages
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q4_256t_kernel ported bounded_keys::search_4_bounded
 include/ds41_csa2_prefill_prune.cuh csa2_prefill_indexer_mxf4_pruned_q8_512t_kernel ported bounded_keys::search_pairs_bounded
+include/ds41_kv_search.cuh front_kernel ported short_search::ask
+include/ds41_kv_search.cuh score_kernel ported short_search::score_1_early, score_2_early, score_4_early, score_6_early and score_8_early
+include/ds41_kv_search.cuh select_kernel ported short_search::choose_keys
 include/ds41_prefill_attn_opt.cuh rt_prefill_bf16_64x128_k64_opt_kernel ported projections::project_scores (<false, 2, false>), project_wide (<false, 0, false>), project_narrow (<true, 0, false>), project_scores_of_norm (<false, 2, true>)
 include/ds41_prefill_attn_opt.cuh rt_prefill_csa2_flash_attn_opt_kernel never (only its attributes are set)
 include/ds41_prefill_attn_opt.cuh rt_prefill_mxfp8_128x128_k64_s3_kernel ported projections::project_twice (<true, false, false, true, false>), project_queries (<true, false, true, false, false>), project_groups (<true, true, false, false, false>) (<true, true, false, false, true> never reached: every caller leaves it off, include/ds41_prefill_attn_opt.cuh:1875)

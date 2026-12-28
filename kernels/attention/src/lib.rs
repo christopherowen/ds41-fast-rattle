@@ -9,6 +9,7 @@ pub mod norms;
 pub mod prim;
 pub mod projections;
 pub mod search_keys;
+pub mod short_search;
 pub mod top_keys;
 pub mod verify;
 pub mod wide_keys;
@@ -92,6 +93,13 @@ ds41_common::programs! {
     search_4 = search_keys::search_4,
     search_8 = search_keys::search_8,
     search_pairs = search_keys::search_pairs,
+    ask = short_search::ask,
+    score_1_early = short_search::score_1_early,
+    score_2_early = short_search::score_2_early,
+    score_4_early = short_search::score_4_early,
+    score_6_early = short_search::score_6_early,
+    score_8_early = short_search::score_8_early,
+    choose_keys = short_search::choose_keys,
     find_entries = top_keys::find_entries,
     find_entries_early = top_keys::find_entries_early,
     scale_weights = top_keys::scale_weights,
