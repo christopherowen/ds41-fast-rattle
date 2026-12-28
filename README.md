@@ -135,7 +135,7 @@ What there is:
 
 [docs/port.md](docs/port.md) has what comes next, and what is left of ds41-fast.
 [docs/running.md](docs/running.md) has the steps to a first start on four Sparks.
-[docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original.
+[docs/ds41-fast-bugs.md](docs/ds41-fast-bugs.md) lists the bugs that the port found in the original, and which release fixed them.
 
 ## What "proved down to its ARM64 machine code" means
 
@@ -224,7 +224,7 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `resume` | `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor`, `run_resume_admission`, and the plans, costs and boundaries of Layer-20 checkpoints | 5.5 million questions. The same, but `resume` finds a way for some long continuations that the C++ refuses |
 | `begin` | What `ds41_submit` does before a request has a slot, with `ParkedSlotPrefixManager`, `Provenance`, `plan_best`, `checkpoint_gate`, `choose_live_donor` and the limits on parked slots, and a simulated mover | 480,000 requests in 1.5 million passes. The same, with [some differences on purpose](docs/port.md) |
 | `store` | `l20_ckpt::Store`: every block, share, window and eviction | 6.5 million operations with 42 million numbers, all the same |
-| `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
+| `cut` | The adaptive policy of `ds41_prefill_slice.hpp` | 2.6 million pieces, 860,000 times to wait or not, and 5.5 million costs, which differ by 0.006 ms at most. 48 choices differ by rounding, 24 on purpose, and 8,570 because the C++ [stops too late](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could) |
 | `wire` | The C++ encoders and decoders, which way a message goes, and what goes along with it | 4.2 million requests. The same, but `wire` refuses more of the messages with a changed word |
 | `links` | `parse_peers_csv` | 100,000 lists of ranks. 23,000 are the same in both, and the C++ takes 1,150 more |
 | `orders` | The mover's own reader and writer, which are in Rust | 200,000 orders and 200,000 answers, half of them damaged. Both sides take the same ones and refuse the same ones |
@@ -480,7 +480,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
   ([list](tests/mutants/mover-sorted)).
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
-  say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
+  say if the reader can miss the data. Ours are sound. Three of the original's weren't, and v0.16.0 fixed them
+  ([8 to 10](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md#8-the-last-block-may-miss-what-the-others-wrote)).
 - The arithmetic of 28 of those kernels, on a stand-in for the GPU where each lane is a thread of the CPU: it gives what the
   references in `kernels` say. [That comparison](#the-kernels-on-a-gpu) came later.
 - Each ported kernel against the C++ one, by running the PTX of both on the CPU: [tests/ptx](tests/ptx). Both write the same

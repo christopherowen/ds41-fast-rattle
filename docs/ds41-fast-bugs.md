@@ -1,13 +1,15 @@
 # Bugs found in ds41-fast
 
-What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
-entries 1 to 14, of `d29e908` from 15 on, and of `45a2f1b` (v0.18.0) in 41. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25,
-those that were open there with v0.19.0 (`471610f`), on 2026-12-26,
-and those that were still open with v0.20.2 (`329734c`), on 2026-12-27 and again on 2026-12-28. That day all kernels ran against v0.20.2's, with the order
-check, and what that found is in 14 and 40.
-v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
-all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, in nine commits that name this list. v0.20.0 fixes 38
-and three more of 35. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
+What the port found in the original's code. When a release fixes some of it, one commit takes that
+out, and the rest keeps its numbers. [The full list](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md) of 28 December 2026 has all 41, with what
+was wrong and which commit fixed it. Taken out so far:
+
+- v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`.
+
+A place is a file and a line, of `d29e908` if nothing else is said, of `6ada186` (v0.15.0) in 1 to 14, and of `45a2f1b` (v0.18.0) in 41.
+What was still open in v0.19.0 was compared with v0.20.2 (`329734c`) on 27 and 28 December 2026. All kernels ran against v0.20.2's as well,
+with the order check, and what that found is in 14 and 40.
+Add an entry when you find something, and say how you know. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
@@ -17,19 +19,7 @@ and three more of 35. Add an entry when you find something, and say how you know
 
 | | What | Effect | How sure | Reachable | Upstream |
 | ---: | :--- | :--- | :--- | :--- | :--- |
-| 1 | [Some long continuations are refused](#1-some-long-continuations-are-refused) | Slower, never wrong | Confirmed | Yes, for long prompts. Rarely with the default chunk | Fixed in v0.16.0 |
 | 2 | [Each rank picks its chunk size alone](#2-each-rank-picks-its-chunk-size-alone) | The cluster doesn't start | Read | Yes, if free memory differs between the nodes | Fixed in v0.19.0 |
-| 3 | [A failed append keeps pages](#3-a-failed-append-keeps-pages) | Pages are out of use for a while | Confirmed for the pool | Not traced | Fixed in v0.16.0 |
-| 4 | [A worker doesn't check slot numbers](#4-a-worker-doesnt-check-slot-numbers) | Depends on who uses the slot | Read | Only with a damaged or foreign message | Fixed in v0.16.0 |
-| 5 | [The inline trailer ignores unknown flags](#5-the-inline-trailer-ignores-unknown-flags) | A new flag is lost without an error | Read | Only with a mixed build, which the startup check may catch | Fixed in v0.16.0 |
-| 6 | [Bytes after a command are ignored](#6-bytes-after-a-command-are-ignored) | A wrong length isn't noticed there | Read | Only with a damaged or foreign message | Fixed in v0.16.0 |
-| 7 | [A draft command can announce a mask that it doesn't send](#7-a-draft-command-can-announce-a-mask-that-it-doesnt-send) | The worker stops | Read | No, the only caller sends it | Fixed in v0.16.0 |
-| 8 | [The last block may miss what the others wrote](#8-the-last-block-may-miss-what-the-others-wrote) | A row could be computed from old values, without an error | Read. Two model checkers allow it, and nobody has seen it on a GPU | Yes, in normal decoding | Fixed in v0.16.0 |
-| 9 | [Lanes write to a send buffer after a vote](#9-lanes-write-to-a-send-buffer-after-a-vote) | The card could send zeros in place of old data | Confirmed: a model checker allows it, and the order check reports it. Nobody has seen it on a GPU | Yes, in a sharded prefill whose rows aren't a multiple of 4, and where the ranks share the projections of a decode pass | Fixed in v0.16.0 |
-| 10 | [A wave flag comes from a relaxed counter](#10-a-wave-flag-comes-from-a-relaxed-counter) | A reader could miss a part of the wave | Read. Two model checkers allow it | No, only tests use the flag | Fixed in v0.16.0 |
-| 11 | [The shutdown can overtake earlier commands](#11-the-shutdown-can-overtake-earlier-commands) | Some ranks keep the last conversations on disk and others don't | Read | Yes, but unlikely | Fixed in v0.16.0 |
-| 12 | [A long prompt stops later than it could](#12-a-long-prompt-stops-later-than-it-could) | The next tokens of the other requests are late, never wrong | Confirmed | Yes, when another long prompt waits, or if a chunk runs more than one layer at a time | Fixed in v0.16.0 |
-| 13 | [A long command doesn't fit in sparknet's ring](#13-a-long-command-doesnt-fit-in-sparknets-ring) | The engine stops until it is restarted | Reported by a user | Yes, with sparknet, when a command has 113 to 9,101 rows | Fixed in v0.16.0 |
 | 14 | [Two kernels overwrite a sum that others may still read](#14-two-kernels-overwrite-a-sum-that-others-may-still-read) | None | Confirmed: the race detector reports it | Yes, while the INT8 head is built | Fixed in v0.18.0 |
 | 15 | [A dropped conversation is erased while it still counts](#15-a-dropped-conversation-is-erased-while-it-still-counts) | After a crash the file offers a conversation whose data is zeros | Confirmed, with the original's own crash hook | Yes, with `DS41_NVME_KV` | Fixed in v0.18.0 |
 | 16 | [An entry that can't be read counts as free](#16-an-entry-that-cant-be-read-counts-as-free) | Later it may point to the data of another conversation | Confirmed | Yes, with `DS41_NVME_KV`, after a read error | Fixed in v0.18.0 |
@@ -59,22 +49,6 @@ and three more of 35. Add an entry when you find something, and say how you know
 | 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
 | 41 | [Other names match everything](#41-other-names-match-everything) | The model checks drafts of which 5 in 100 are right. Slower, never wrong | Confirmed | Yes, for one or two greedy requests | Open |
 
-## 1. Some long continuations are refused
-
-`include/ds41_prefix_resume.hpp:744`, `checkpoint_gate`. When the rows after a checkpoint leave a last chunk of at
-most 1024 rows, it tries one other first chunk: all rows divided by the count of chunks. After that it runs whole
-chunks, so what is left for the last one is about `(chunk + (n - 1) * rest) / n` rows. With many chunks that is too
-few again, and the verdict is `kContinuationClass`.
-
-It happens with a small rest from about 5 chunks of 4096 rows on, 9 of 8192, or 17 of 16384, the default. The request then uses a shorter
-checkpoint or a resume plan, or computes the whole prompt.
-
-Found by `tests/resume_diff.cpp`: in 80,000 rounds, `resume` allows 5,268 checkpoints that the gate refuses.
-A fix: give the first chunk half of a whole chunk and the rest, rounded up. `resume/src/checkpoint.rt` does that, and
-it is proved that no first chunk works with as few chunks where that one doesn't.
-
-**Fixed** in `f3b6f71` (v0.16.0), with that first chunk.
-
 ## 2. Each rank picks its chunk size alone
 
 `src/engine/14_c_api.cuh:484`. With more than 8192 rows in a chunk, which is the default, each rank reads its own
@@ -86,137 +60,6 @@ A fix: agree on the least chunk size of all ranks first, or name the setting in 
 
 **Fixed** in `e2e58e9` (v0.19.0): the ranks agree on the least one before they get their memory. Since `f3b6f71` (v0.16.0), the
 warning of the rank that goes down and the refusal both said that this may be the reason.
-
-## 3. A failed append keeps pages
-
-`src/runtime/21_kv_pool.cuh:1000`, `ensure_compressed_capacity`. It undoes its own work when pages run out, but it
-works on one of a slot's four tables. Callers go through the tables in turn (`src/runtime/29_decode_forward.cuh:1334`),
-so if the third one fails, the first two keep pages for entries that never come, and
-their counts of entries are already higher. `truncate_slot` to the present
-length returns early and doesn't free them (`:904`), and `share_prefix_pages` refuses the slot, because its tables
-aren't empty although its length is 0 (`:1510`). A reset frees them.
-
-Found by `tests/slots_diff.cu`. Not traced: what the engine does with the slot after the error. If it always resets the
-slot, nothing is lost.
-
-**Fixed** in `f3b6f71` (v0.16.0). All callers now give the pages and the counts of the earlier tables back
-(`ensure_compressed_capacity_all_sources`, and lists of what to undo in the two passes).
-
-## 4. A worker doesn't check slot numbers
-
-`src/engine/06_cluster_mesh.cuh:3302`, `:3327` and after. The worker checks how many slots a command has, and not that
-each is below `kMaxSlots`. `truncate_slot` checks again. The other users weren't traced.
-
-**Fixed** in `f3b6f71` (v0.16.0). Each command that names a slot is refused if the slot is out of range. `CMD_NVME_KV` is still
-tested only where it is carried out, which is enough.
-
-## 5. The inline trailer ignores unknown flags
-
-`include/ds41_ctrl_fastpath.hpp:740`, `read_inline_trailer`. It looks at one bit of `flags`. It also passes on the
-slots of the items unchecked, as in 4.
-
-**Fixed** in `f3b6f71` (v0.16.0). Unknown flags are refused, and so are slots out of range.
-
-## 6. Bytes after a command are ignored
-
-`src/engine/06_cluster_mesh.cuh`. Only `CMD_SAMPLE_FROM_HIDDEN_BATCH` (`:3302`) tests that nothing is left after it.
-
-**Fixed** in `f3b6f71` (v0.16.0) for commands over RDMA. Over TCP there is no length to compare with, and extra bytes would be
-refused as the start of the next command.
-
-## 7. A draft command can announce a mask that it doesn't send
-
-`src/engine/06_cluster_mesh.cuh:2315`. The flags say "enabled, some allowed, not all" even if the list of masked slots
-is null, and then the list isn't sent. The worker reads it all the same (`:3414`) and gives up.
-
-**Fixed** in `f3b6f71` (v0.16.0). Rank 0 refuses to send it.
-
-## 8. The last block may miss what the others wrote
-
-Blocks write a part of a row, fence, pass a barrier, and lane 0 counts them with `atomicAdd`. The block that comes last
-reads what all of them wrote. `atomicAdd` is relaxed. NVIDIA's memory model then promises nothing to the reader, because
-nothing on its side acquires. The original's own `last_arrival()` (`include/ds41_decode_fused.cuh:223`) counts with
-`acq_rel` and says why. These places don't use it:
-
-- By default: `include/ds41_mhc_split40.cuh:299`, `include/ds41_pdl_fused_epilogue.cuh:1027` and `:1376`,
-  `include/ds41_dspark_body_opt.cuh:1002` and `:1400`, and `include/ds41_dspark_diet_cuda.cuh:1153`.
-- With a setting or as a fallback: `src/runtime/05_embed_mhc.cuh:302`, `src/runtime/12_moe_router_csr.cuh:460`, and
-  `include/ds41_router_l2_prefetch_cuda.cuh:1016`, `:1172`, `:1287`, `:1499` and `:1727`.
-
-It likely works on today's GPUs. The readers skip the L1 cache, and NVIDIA's own sample `threadFenceReduction` reads
-the same way after a relaxed `atomicInc`. So this is a promise that is missing, and not a failure that anyone has seen.
-
-A fix: `last_arrival()` in all of them. `tests/litmus` has the pattern as it is (`01-counter-relaxed`, possible) and
-with the fix (`01-counter-acqrel`, never).
-
-**Fixed** in `f3b6f71` (v0.16.0), in all of these places. The new `ds41::prim::last_arrival_gpu` counts with `acq_rel`. The relaxed
-counters that are left only hand out work, reset themselves, or have a fence on both sides.
-
-## 9. Lanes write to a send buffer after a vote
-
-`include/ds41_gpu_direct_ring.hpp:2588`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:349` and `include/ds41_mhc_sharded.cuh:289`. Lane 0 waits until the card
-has sent the buffer. The other lanes learn that from `__ballot_sync` and `__shfl_sync`, which order no memory, and then
-write zeros to it. The model allows the card to read those zeros while it still sends the old data. For that the GPU
-would have to finish a store before the vote that decides on it, which is unlikely.
-
-In the third place they write sums of a decode pass, and not zeros. The port had that one too until 25 December 2026, when its
-tests began to follow which bytes the card is done with. They find all three.
-
-A fix: `__syncwarp()` before `ds41_ring_wait_send_credit_warp_device` returns, and before the one for several blocks does
-(`ds41_ring_wait_send_credit_multi_cta_warp_device`). The other callers have a barrier, or
-only lane 0 writes. Tests: `08-send-credit-vote-only` and `08-send-credit`.
-
-**Fixed** in `f3b6f71` (v0.16.0), with a barrier in both. The ways out without one only return "no", and then nobody writes.
-
-## 10. A wave flag comes from a relaxed counter
-
-`include/ds41_z2b_mxfp8_cuda.cuh:724` and `include/ds41_wormhole_roce.cuh:223`. As in 8, and here the last block also
-sets a flag for another kernel that is already running. Its `st.release.gpu` only covers what that block has seen, which
-needn't be what the others wrote. The engine passes no flag there (`src/runtime/26_moe.cuh:2215`).
-
-Test: `02-last-sets-flag-relaxed`.
-
-**Fixed** in `f3b6f71` (v0.16.0), as 8.
-
-## 11. The shutdown can overtake earlier commands
-
-`src/engine/06_cluster_mesh.cuh:4389`. Commands go over RDMA or TCP. One over TCP starts with a mark that says how many
-RDMA commands come before it, unless all of them are acknowledged (`:2052`), so that a worker does those first. `shutdown_and_close` sends
-`CMD_SHUTDOWN` without that mark, and without a deadline. Just before, `nvme_kv_close` may have sent the last
-conversations to put on disk. A worker that reads the shutdown first would skip those.
-
-Rank 0 waits until the card has sent the RDMA commands, and workers look at RDMA first, so this hardly happens. The
-restore votes, so a record that only some ranks have costs time and gives no wrong output.
-
-A fix: send it as all other commands are sent, with `force_tcp`.
-
-**Fixed** in `f3b6f71` (v0.16.0), with `force_tcp` and a limit of 5 seconds. If that fails, it sends the command as before.
-
-## 12. A long prompt stops later than it could
-
-`include/ds41_prefill_slice.hpp:578`, `plan_cut`. It looks for the last layer that the chunk can run before the other
-requests need their next tokens. No chunk may stop before layer 14, because a read from disk belongs to that one. If the
-search ends there, the loop moves the stop on to 15, and so past the time that it has just computed. The chunk could stop
-before 13, which is in time.
-
-`tests/cut_diff.cpp` compares it with `cut`, which takes the latest stop that is in time. Of 847,000 stops with random
-costs and times, the C++ made 8,570 too late in this way, by up to 248 ms. With the costs that it starts with, a layer of
-16,384 rows takes 55 ms, so there it is about one or two of these.
-
-A fix: move on only the stop that the chunk makes by itself, and take the deadline's stop back to 13 if that is still
-ahead.
-
-**Fixed** in `f3b6f71` (v0.16.0), in this way.
-
-## 13. A long command doesn't fit in sparknet's ring
-
-`include/ds41_ctrl_fastpath.hpp:593`, `plan_ctrl_send`. Since v0.12.0, commands of up to 327,664 bytes go over RDMA. That
-is what fits in a place of the engine's own ring. sparknet's has places of 4,080 bytes, and refuses a longer command. A
-prefill of 113 to 9,101 rows has one, and then rank 0 gives up.
-
-A user reported it ([issue 54](https://github.com/knapcio/ds41-fast/issues/54)), and `c3394cd` fixed it, which is in v0.16.0. The port had the
-same limit and didn't notice: the contract of `is_short` repeated the number, and didn't ask whose ring it is. Now it
-does.
 
 ## 14. Two kernels overwrite a sum that others may still read
 
@@ -517,7 +360,6 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_nvme_kv_store.hpp:570` | **Fixed** in `d103d5d` (v0.18.0). `flush_usage` notes that the times are written before it writes them. If the write fails, they are lost until the next use of any entry |
 | `include/ds41_dspark_b3_adapter.hpp:82` | **Gone** since `2be0d31` (v0.20.0), which removed the file. `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
 | `include/ds41_dspark_svd_head.cuh:706` | **Fixed** in `d103d5d` (v0.18.0). Some threads of a warp may leave before a shuffle that names all 32 (`:712`). It needs a rank whose part of the vocabulary isn't a multiple of 4, as with three ranks |
-| `include/ds41_dspark_diet_cuda.cuh:1153` | **Fixed** in `f3b6f71` (v0.16.0), as 8. The last block to arrive reads what the others wrote, but its `atomicAdd` is relaxed and has no fence after it. The memory model of PTX doesn't promise that it sees their writes |
 | `include/ds41_dspark_diet_cuda.cuh:1418` | **Fixed** in `d103d5d` (v0.18.0). Publishes a draft without clearing its two alternatives, unlike `publish_single`. The disk may prefetch for old ones. Only with `DS41_DSPARK_MK_SHORTLIST_1AG` |
 | `front/src/main.rs:8057` | **Fixed** in `ea2d99a` (v0.19.0). Without `--tokenizer`, the server also starts with real weights, on a built-in vocabulary, and says so in one line. No byte has the number there that it has in DeepSeek's file, and `</think>` is 128799, which is `<｜System｜>` in the file. The model gets a prompt without sense |
 | `include/ds41_kv_database.hpp:1505` | **Gone** since `2be0d31` (v0.20.0). `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
@@ -564,7 +406,7 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_cert_head_tc.hpp:485-501`, `include/ds41_cert_head_tc_cuda.cuh` | **Fixed** in `01cf011` (v0.20.0). Where nothing is known of a token's score, its lower bound is -3.4e38. But the lowest `float` is -3.4028e38, so a score can be below that, and then the bound is wrong. It takes a temperature near 3e-39. The port had taken the number over |
 | `include/ds41_edit_copy.hpp:427-433` | New in v0.20.0. A copied draft that changes the values of a table looks for the next one in its column. All other searches there stop after 16,000 bytes, this one only at the end of the line. So with a text of several MB in one line, each draft may read all of it, while the GPUs wait. Nobody has measured it |
 | `include/ds41_edit_copy.hpp:193`, `:956` | New in v0.20.0. Tokens without text are kept as a byte 0xFF and their number. A token whose own text begins with that byte is taken for one of them, and then the place of the next token is wrong. At worst a draft is worse, and no answer is wrong |
-| `src/engine/07_engram_store.cuh:291`, `:259` | A table of the Engram without a header doesn't say whose it is. If two ranks have each other's file, both start and look up wrong rows, without an error. Since `a8b1b53` (v0.16.0) the launcher compares the files with `engram_manifest.json`, if the pack has one, and since `4edf18e` (v0.19.0) the engine at least refuses one of another size. With a header, each rank sees only its own share of the heads, so in files that weren't made together a row could have two owners or none. That is **fixed** in `fe6b357` (v0.16.0): there is only one way to share them out |
+| `src/engine/07_engram_store.cuh:291`, `:259` | A table of the Engram without a header doesn't say whose it is. If two ranks have each other's file, both start and look up wrong rows, without an error. Since `a8b1b53` (v0.16.0) the launcher compares the files with `engram_manifest.json`, if the pack has one, and since `4edf18e` (v0.19.0) the engine at least refuses one of another size. |
 | `src/engine/04_net_helpers.cuh:67` | `DS41_VERBS` can name an address index for each of the two cards (`a:3,b:5`). The second one is read and dropped, and both cards take the first. If only one card is named, it is used for both rails, and nothing says so |
 | `src/engine/06_cluster_mesh.cuh:2639`, `:2702`, `:2763` | Rank 0 sends any number of rows in `CMD_EVAL_DSPARK_PROBS` and `CMD_TRACE_GATHER_TOP32`, but a worker gives up if there are more than 64 (`:3668`) or 256 (`:3691`). No caller has more today. `CMD_BLOCK_VERIFY` sends its structs as they lie in memory, with four bytes in each that nobody has set |
 | `front/src/main.rs:3257` | If a request's numbers turn out to be damaged, tokens that came in the same batch before that never reach the client. How many come at once depends on the drafts, so the same answer can end sooner or later before its error |
@@ -646,7 +488,7 @@ weights of zero, and note it. So the pass ends, and then it fails with the ring'
 ## 40. Lanes write what others may still be reading
 
 The lanes of a warp read a number in shared memory, compare theirs with it, and find the best by shuffles. Then the first lane writes
-it back. A shuffle or a vote makes lanes wait, but orders no memory, as in [9](#9-lanes-write-to-a-send-buffer-after-a-vote). So
+it back. A shuffle or a vote makes lanes wait, but orders no memory, as in 9 of [the full list](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md#9-lanes-write-to-a-send-buffer-after-a-vote). So
 NVIDIA's memory model allows that a lane reads the new number where it should have the old one. The order check of `tests/ptx` reports it
 for these, at `6ada186`:
 
@@ -669,7 +511,7 @@ for these, at `6ada186`:
   `rt_tp2_combine_tx_begin_kernel` does it too (`include/ds41_tp2_split_moe.cuh:3436` and `:3444` in v0.20.2).
 
 It likely can't go wrong on today's GPUs: a warp starts its reads and writes of shared memory in their order, and mostly the number
-that a lane gives to the shuffle depends on what it has read. So this is a promise that is missing, as in 8.
+that a lane gives to the shuffle depends on what it has read. So this is a promise that is missing, as in 8 there.
 
 In a few more places several blocks write the same word without an atomic: 1 for a fault, or the same sequence number
 (`include/ds41_cdfp16_ring_cuda.cuh:726` and `:812`, `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048` and `:1067`,

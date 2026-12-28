@@ -220,7 +220,8 @@ Not in it yet:
   the other way round, and two blocks would write the same row if it named one twice.
 - **`cut`, whole microseconds.** The C++ counts in fractions of milliseconds. The costs differ by less than 0.01 ms.
 - **`cut`, a stop that has to be in time.** It takes the latest layer that is. The C++ can take a later one:
-  [bug 12](ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could).
+  [bug 12](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md#12-a-long-prompt-stops-later-than-it-could),
+  which v0.16.0 fixed.
 - **`accept` and `serve`, tokens before a row whose numbers aren't any.** The request gets them, and then its error. The C++
   drops all tokens of that step, except with a grammar. The tokens are the model's either way.
 - **`serve`, the pages of branches.** They stay free while the branches use them, so nothing has to be given back. The C++
@@ -906,4 +907,5 @@ back or repaired for that:
    A contract also says how many blocks the kernel needs (`rows <= 2 * grid.x`), or a launch with too few leaves rows as
    they were. That happened, see [the mover's README](../mover/README.md#what-each-check-cant-see).
 6. A bug in the original goes into [ds41-fast-bugs.md](ds41-fast-bugs.md), with its place, its effect, and how you know.
+   When a release of the original fixes some, one commit takes them out.
 7. When something can't be written or proved, extend Rattle, its ARM64 backend or cuda-oxide, in our forks.
