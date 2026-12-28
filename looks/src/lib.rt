@@ -1,36 +1,41 @@
 //! The pictures of the requests, on their way from the files that the clients send to the numbers that the image model
 //! reads.
 //!
-//! The first bytes of a file say how large its image is. `images` plans the patches from that, and the request is
-//! refused at once if it can't have them. Then the program `pictures` reads the pixels, one file after the other, the
-//! request that came first before all others. This package has the bytes for its pipe and makes sense of those that
-//! come back. `door` moves them.
+//! The first bytes of a file say how large its image is. `plan` plans the patches from that, and the request is refused
+//! at once if it can't have them. The engine doesn't need the pixels of every picture: some it has already, and others
+//! are in the part of the prompt that it needn't run again. `place` says where the pictures are, and the engine says
+//! which it lacks. `room` says whether there is room for their patches. Then the program `pictures` reads the pixels,
+//! one file after the other, the request that came first before all others. This package has the bytes for its pipe and
+//! makes sense of those that come back. `door` moves them.
 //!
-//! The patches of a picture always stay with the key of the same file: `Asking` makes it from the bytes that it gives
-//! to the program, and `Hearing` takes one answer with it. And each request gets the pictures of its own files, all of
-//! them, in the order in which it shows them: `specs.queue` says what each still has to get, and no step changes that but
-//! `done`, which gives it to the first request. So nobody ever sees the picture of another client.
+//! The patches of a picture always stay with the key of the same file: `File` has the key of its bytes, and `Hearing`
+//! takes one answer with it. And each request gets the pictures of its own files, all of them and in their order:
+//! `specs.queue` says what each still has to get, and no step changes that but `done`, which gives it to the first
+//! request. So nobody ever sees the picture of another client.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
 ghost { from Rattle.looks.specs use waits };
 ghost { from Rattle.looks.types use Work };
+ghost { from Rattle.looks.specs.Room use judged, needs_all, needs_in };
 ghost { from Rattle.looks.specs.Turns use Answers, Begins, Sends, next_in };
-ghost { from Rattle.looks.specs.Queue use Gets, Kept, asked, entries, hash_of, picked, queue, wanted, without };
+ghost { from Rattle.looks.specs.Queue use Gets, Kept, asked, entries, queue, wanted, without };
 ghost { from RattleGenerated.Prelude use Err, None, Ok, Some, ⊤ };
 ghost { from native.List use length };
-ghost { from std.Bool use cond };
-ghost { from std.List use [], map, ◌++◌, ◌∷◌ };
+ghost { from std.Bool use cond, true };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
 ghost { from std.Logic use ◌⊎◌ };
 
 pub mod ask;
 pub mod place;
 pub mod plan;
+pub mod room;
 
 use ask::{Asking, Heard, Hearing, Shot};
-use images::limits::patch_bytes;
-use plan::{files, reason, File, Wrong};
+use plan::{reason, text, File, Wrong};
+use room::{judged, needs_of, Beside};
 use std::mem;
 use std::vec::Vec;
 
@@ -42,8 +47,8 @@ struct Group {
     left: Vec<File>,
     /// What came of those before.
     shots: Vec<Shot>,
-    /// The places of its pictures in the order in which its prompt shows them.
-    order: Vec<usize>,
+    /// The place in the request of the last file that the program got.
+    at: usize,
     wrong: Option<Wrong>,
     /// The bytes of all patches, also of those that aren't there yet.
     needs: u64,
@@ -68,7 +73,7 @@ pub struct Looks {
     is_wanted: bool,
 }
 
-/// A request whose pictures are there, in the order in which its prompt shows them, or can't come.
+/// A request whose pictures are there, in the order of its files, or can't come.
 #[derive(Drop)]
 pub struct Done {
     pub number: u64,
@@ -99,37 +104,48 @@ impl Looks {
         Looks { groups: Vec::new(), work: Work::Rests, is_wanted: false }
     }
 
-    /// A request with this number waits for the pictures of these files now. All others that aren't here any more have
-    /// `held` bytes of patches.
+    /// The bytes of the patches of all pictures that requests wait for here.
     #[total]
-    pub fn enter(&mut self, number: u64, those: &[Vec<u8>], order: &[usize], held: u64) -> Result<(), Wrong>
+    pub fn needs(&self) -> u64
+        ensures { result ≡ needs_all self.now.groups }
+    {
+        let mut all: u64 = 0;
+        for group in self.groups.as_slice() {
+            all = all.saturating_add(group.needs);
+        }
+        all
+    }
+
+    /// A request with this number waits for the pictures of these files now, if there is room for them (`room`).
+    /// `beside` says what else there is.
+    #[total]
+    pub fn enter(&mut self, number: u64, files: Vec<File>, beside: &Beside) -> Result<(), Wrong>
         ensures {
             elim result [
-              | Ok _ ↦ queue self.new ≡ queue self.old ++ asked number those.now order.now ∷ []
-              | Err _ ↦ queue self.new ≡ queue self.old
+              | Ok _ ↦ queue self.new ≡ queue self.old ++ asked number files ∷ []
+              | Err _ ↦ self.new ≡ self.old
             ]
         }
+        ensures judged {
+            (wrong : _) → judged beside.now (needs_all self.old.groups) (needs_in files) ≡ Some wrong
+                → result ≡ Err wrong
+        }
+        // All patches together never need more memory than they may.
+        ensures room { result ≡ Ok tt → beside.now.patches + needs_all self.new.groups ≤ 268435456 }
         ensures turn { Begins self.old.work self.new.work }
     {
-        if let Work::Gone = &self.work {
-            return Err(gone(0));
+        let needs = needs_of(files.as_slice());
+        if let Some(wrong) = judged(beside, self.needs(), needs) {
+            return Err(wrong);
         }
-        let mut held = held;
-        for group in self.groups.as_slice() {
-            held = held.saturating_add(group.needs);
+        if self.is_gone() {
+            return Err(gone());
         }
-        let left = files(those, held)?;
-        let mut needs: u64 = 0;
-        for file in left.as_slice() {
-            needs = needs.saturating_add(patch_bytes(file.grid.rows, file.grid.columns));
-        }
-        let mut all = Vec::new();
-        all.extend_from_copies(order);
         if self.groups.is_empty() {
             // The file at work is of nobody who is still here.
             self.is_wanted = false;
         }
-        self.groups.push(Group { number, left, shots: Vec::new(), order: all, wrong: None, needs });
+        self.groups.push(Group { number, left: files, shots: Vec::new(), at: 0, wrong: None, needs });
         self.begins();
         Ok(())
     }
@@ -158,6 +174,7 @@ impl Looks {
     #[total]
     fn begins(&mut self)
         ensures { queue self.new ≡ queue self.old }
+        ensures needs { needs_all self.new.groups ≡ needs_all self.old.groups }
         ensures turn { Begins self.old.work self.new.work }
     {
         let Work::Rests = &self.work else {
@@ -166,8 +183,9 @@ impl Looks {
         if self.groups.is_empty() || self.groups[0].wrong.is_some() || self.groups[0].left.is_empty() {
             return;
         }
-        let File { bytes, size, grid } = self.groups[0].left.remove(0);
-        self.work = Work::Asks(Asking::new(bytes, size, grid));
+        let file = self.groups[0].left.remove(0);
+        self.groups[0].at = file.at;
+        self.work = Work::Asks(Asking::new(file));
         self.is_wanted = true;
     }
 
@@ -241,7 +259,7 @@ impl Looks {
             match came {
                 Ok(shot) => self.groups[0].shots.push(shot),
                 Err(why) => {
-                    let at = self.groups[0].shots.len();
+                    let at = Some(self.groups[0].at);
                     self.groups[0].wrong = Some(Wrong { at, is_full: false, why });
                 }
             }
@@ -265,7 +283,7 @@ impl Looks {
     }
 
     #[total]
-    pub fn is_gone(&self) -> bool {
+    fn is_gone(&self) -> bool {
         match &self.work {
             Work::Gone => true,
             _ => false,
@@ -281,13 +299,13 @@ impl Looks {
         if self.groups.is_empty() || !is_done(&self.groups[0], self.is_wanted) {
             return None;
         }
-        let Group { number, shots, order, wrong, .. } = self.groups.remove(0);
+        let Group { number, shots, wrong, .. } = self.groups.remove(0);
         self.is_wanted = false;
         self.begins();
         if let Some(wrong) = wrong {
             return Some(Done { number, shots: Err(wrong) });
         }
-        Some(Done { number, shots: Ok(sorted(shots, order.as_slice())) })
+        Some(Done { number, shots: Ok(shots) })
     }
 }
 
@@ -295,40 +313,18 @@ impl Looks {
 #[total]
 fn given_up(group: Group, works: bool) -> Group
     ensures {
-        (busy : _) → (result.number ≡ group.number) × (result.order ≡ group.order)
+        (busy : _) → (result.number ≡ group.number)
             × (wanted [] result ≡ wanted (cond works busy []) group ⊎ wanted [] result ≡ None)
     }
 {
     if is_done(&group, works) {
         return group;
     }
-    let wrong = Some(gone(group.shots.len()));
+    let wrong = Some(gone());
     Group { wrong, ..group }
 }
 
 #[total]
-fn gone(at: usize) -> Wrong {
-    let mut why = Vec::new();
-    why.extend_from_copies(b"the program that reads images has ended");
-    Wrong { at, is_full: true, why }
-}
-
-/// The pictures in the order in which they are shown. Each is shown once at most.
-#[total]
-fn sorted(shots: Vec<Shot>, order: &[usize]) -> Vec<Shot>
-    ensures { map hash_of result ≡ picked (map hash_of shots) order.now }
-{
-    let mut left = Vec::new();
-    for shot in shots {
-        left.push(Some(shot));
-    }
-    let mut all = Vec::new();
-    for &at in order {
-        if at < left.len() {
-            if let Some(shot) = left[at].take() {
-                all.push(shot);
-            }
-        }
-    }
-    all
+fn gone() -> Wrong {
+    Wrong { at: None, is_full: true, why: text(b"the program that reads images has ended") }
 }

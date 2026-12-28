@@ -6,7 +6,6 @@ rattle_binary(
     name = "gallery_run",
     deps = [
         "//gallery",
-        "//images",
         "//resume",
         "@rattle//library/std",
     ],

@@ -1,0 +1,123 @@
+//! The requests whose pictures the engine may still lack: `submit_resolving` in `front/src/vision.rs`.
+//!
+//! A request goes to the engine without the pixels of its pictures, and their files stay here. If the engine lacks
+//! some, it gives the request back, and that waits here until the program `pictures` has read them. Then it goes again.
+//! Whatever happens meanwhile, no file is read twice, so this ends.
+
+ghost { from Rattle.door.specs.Cases use all_at, bytes_from, filled, out_of, patches_from };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from std.List use map };
+
+use drive::pictures::Picture;
+use drive::request::Request;
+use errands::Sight;
+use intake::Voice;
+use looks::ask::Shot;
+use looks::plan::File;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct Case {
+    /// The connection of the client.
+    pub key: u64,
+    /// How the client hears what is wrong with its pictures.
+    pub voice: Voice,
+    /// Their files, in the order of the prompt. `looks` takes those that it reads.
+    pub files: Vec<Option<File>>,
+    /// The bytes that all files had.
+    pub bytes: u64,
+    /// The bytes of the patches that the request has got.
+    pub patches: u64,
+    /// The request while `looks` reads some of its files, and which ones these are.
+    pub waits: Option<(Request, Vec<usize>)>,
+}
+
+impl Case {
+    #[total]
+    pub fn new(key: u64, sight: Sight) -> Case
+        ensures { (result.key ≡ key) × (result.voice ≡ sight.voice) × (result.files ≡ map Some sight.files) }
+    {
+        let Sight { files: those, voice } = sight;
+        let (mut files, mut bytes): (Vec<Option<File>>, u64) = (Vec::new(), 0);
+        for file in those {
+            bytes = bytes.saturating_add(file.bytes.len() as u64);
+            files.push(Some(file));
+        }
+        Case { key, voice, files, bytes, patches: 0, waits: None }
+    }
+}
+
+/// The case of this client, if there is one. After that it isn't here any more.
+#[total]
+pub fn out(cases: &mut Vec<Case>, key: u64) -> Option<Case>
+    ensures { (result, cases.new) ≡ out_of key cases.old }
+{
+    let mut at = 0;
+    while at < cases.len() {
+        if cases[at].key == key {
+            return Some(cases.remove(at));
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The bytes of all their files.
+#[total]
+pub fn bytes_in(cases: &[Case]) -> u64
+    ensures { result ≡ bytes_from 0 cases.now }
+{
+    let mut all: u64 = 0;
+    for case in cases {
+        all = all.saturating_add(case.bytes);
+    }
+    all
+}
+
+/// The bytes of all patches that their requests have got.
+#[total]
+pub fn patches_in(cases: &[Case]) -> u64
+    ensures { result ≡ patches_from 0 cases.now }
+{
+    let mut all: u64 = 0;
+    for case in cases {
+        all = all.saturating_add(case.patches);
+    }
+    all
+}
+
+/// The files at these places, all of them or none. They are gone from here afterwards.
+#[total]
+pub fn taken(files: &mut Vec<Option<File>>, which: &[usize]) -> Option<Vec<File>>
+    ensures { result ≡ all_at files.old which.now }
+{
+    let mut all = Vec::new();
+    for &at in which {
+        if at >= files.len() {
+            return None;
+        }
+        let file = files[at].take()?;
+        all.push(file);
+    }
+    Some(all)
+}
+
+/// The pictures of a request with the patches that have come for those at the places `which`. Each goes to the picture
+/// that it was made from, or to none.
+#[total]
+pub fn given(pictures: Vec<Picture>, which: &[usize], shots: Vec<Shot>) -> Vec<Picture>
+    ensures { result ≡ filled pictures which.now shots }
+{
+    let (mut pictures, mut which) = (pictures, which);
+    for shot in shots {
+        let [at, rest @ ..] = which else {
+            return pictures;
+        };
+        let Shot { key, patches, .. } = shot;
+        if *at < pictures.len() && pictures[*at].mark.key.is(&key) {
+            pictures[*at].patches = patches;
+        }
+        which = rest;
+    }
+    pictures
+}

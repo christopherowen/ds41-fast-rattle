@@ -1,5 +1,5 @@
-//! What takes long in a request: its JSON, and the tokens of its prompt. A thread of its own does that, as in the
-//! original, so that the engine gets on with all others meanwhile.
+//! What takes long in a request: its JSON, the keys of its pictures, and the tokens of its prompt. A thread of its own
+//! does that, as in the original, so that the engine gets on with all others meanwhile.
 //!
 //! `Errands` has three lines: for short ones, for long ones, and for huge ones. So a client with 32 MB only holds up others
 //! with as much. Some bodies need a hundred times their size while they are read, so there is only one huge one at a time.
@@ -21,11 +21,13 @@ ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
 ghost { from native.Bool use eqb };
 ghost { from std.Bool use ◌&&◌ };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
-ghost { from Rattle.errands.specs use Does, IsDone, has_room, line_for, next_of, without };
+ghost { from Rattle.errands.specs use Does, IsDone, Settles, has_room, line_for, next_of, without };
 ghost { from Rattle.errands.types use Errand };
 
 use http::Request;
-use intake::{read, Draft, Task};
+use intake::{read, Draft, Task, Voice};
+use looks::plan::{files, shown, File, Wrong};
+use std::mem;
 use std::sync::{Arc, Mutex};
 use std::thread::Builder;
 use std::vec::Vec;
@@ -53,10 +55,19 @@ pub struct Errand {
 
 #[derive(Drop)]
 pub enum What {
-    /// To read a request, up to its prompt if it has no pictures.
+    /// To read a request, and to make its prompt.
     Read(Request),
-    /// To make the prompt of a conversation. Its pictures need so many tokens.
-    Settle(Draft, Vec<u32>),
+    /// To make the prompt of a conversation.
+    Settle(Draft),
+}
+
+/// The pictures of a prompt.
+#[derive(Drop)]
+pub struct Sight {
+    /// Their files, in the order in which the prompt shows them.
+    pub files: Vec<File>,
+    /// How the client hears what is wrong with them.
+    pub voice: Voice,
 }
 
 /// What is the same for all of them.
@@ -78,48 +89,66 @@ pub struct Done {
     /// The number of the connection.
     pub number: u64,
     task: Task,
+    /// The pictures, if `task` is a request for the engine with some.
+    sight: Option<Sight>,
     vocabulary: Arc<Vocabulary>,
     rules: Rules,
-    ghost right: { (errand : Errand) × (errand.number ≡ number) × Does vocabulary rules errand task },
+    ghost right: { (errand : Errand) × (errand.number ≡ number) × Does vocabulary rules errand (task, sight) },
 }
 
-/// A conversation without pictures needn't wait for them.
+/// How many tokens each picture needs.
 #[total]
-fn without_pictures(task: Task, vocabulary: &Vocabulary, room: u32) -> Task
-    ensures { result ≡ specs.without_pictures vocabulary.now room task }
+fn sizes_of(files: &[File]) -> Vec<u32>
+    ensures { result ≡ specs.sizes_of files.now }
 {
-    match task {
-        Task::Look(draft) => if draft.shown.is_empty() {
-            draft.settle(vocabulary, &[], room)
-        } else {
-            Task::Look(draft)
-        },
-        task => task,
+    let mut sizes = Vec::new();
+    for file in files {
+        sizes.push(file.grid.tokens);
     }
+    sizes
+}
+
+/// Makes the prompt of a conversation, if it may have its pictures.
+#[total]
+fn settle(draft: Draft, vocabulary: &Vocabulary, room: u32) -> (Task, Option<Sight>)
+    ensures { Settles vocabulary.now room draft result }
+{
+    let mut draft = draft;
+    let voice = draft.voice();
+    let files = match files(mem::replace(&mut draft.pictures, Vec::new())) {
+        Ok(files) => files,
+        Err(Wrong { at, is_full, why }) => return (Task::Say(voice.refuse(at, &why, is_full)), None),
+    };
+    let files = shown(files, &draft.shown);
+    let task = draft.settle(vocabulary, &sizes_of(&files), room);
+    if files.is_empty() {
+        return (task, None);
+    }
+    (task, Some(Sight { files, voice }))
 }
 
 impl Done {
     /// What came of it.
     #[total]
-    pub fn task(self) -> Task
+    pub fn all(self) -> (Task, Option<Sight>)
         ensures { (errand : Errand) × (errand.number ≡ self.number) × Does self.vocabulary self.rules errand result }
     {
-        let Done { task, .. } = self;
-        task
+        let Done { task, sight, .. } = self;
+        (task, sight)
     }
 }
 
 /// Does one errand. This is what takes long.
 #[total]
-pub fn does(errand: Errand, vocabulary: &Vocabulary, rules: Rules) -> Task
+pub fn does(errand: Errand, vocabulary: &Vocabulary, rules: Rules) -> (Task, Option<Sight>)
     ensures { Does vocabulary.now rules errand result }
 {
     match errand.what {
-        What::Read(request) => {
-            let task = read(&request, vocabulary, rules.room, rules.sees, rules.keeps, rules.remote);
-            without_pictures(task, vocabulary, rules.room)
-        }
-        What::Settle(draft, sizes) => draft.settle(vocabulary, &sizes, rules.room),
+        What::Read(request) => match read(&request, vocabulary, rules.room, rules.sees, rules.keeps, rules.remote) {
+            Task::Look(draft) => settle(draft, vocabulary, rules.room),
+            task => (task, None),
+        },
+        What::Settle(draft) => settle(draft, vocabulary, rules.room),
     }
 }
 
@@ -128,8 +157,8 @@ fn done(errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) -> Done
     ensures { IsDone errand vocabulary rules result }
 {
     let number = errand.number;
-    let task = does(errand, &vocabulary, rules);
-    Done { number, task, vocabulary, rules }
+    let (task, sight) = does(errand, &vocabulary, rules);
+    Done { number, task, sight, vocabulary, rules }
 }
 
 /// How many bytes an errand is about, more or less.
@@ -137,10 +166,13 @@ fn done(errand: Errand, vocabulary: Arc<Vocabulary>, rules: Rules) -> Done
 fn size_of(errand: &Errand) -> usize {
     match &errand.what {
         What::Read(request) => request.body.len(),
-        What::Settle(draft, _) => {
+        What::Settle(draft) => {
             let mut all: usize = 0;
             for part in &draft.parts {
                 all = all.saturating_add(part.text.len());
+            }
+            for picture in &draft.pictures {
+                all = all.saturating_add(picture.len());
             }
             all
         }
@@ -319,11 +351,11 @@ impl Errands {
     #[partial]
     #[never_panics]
     pub fn hears(&mut self, now: u64) -> Vec<Done> {
-        let mut all = std::mem::replace(&mut self.here, Vec::new());
+        let mut all = mem::replace(&mut self.here, Vec::new());
         if self.is_idle() {
             return all;
         }
-        let through = std::mem::replace(&mut *self.through.lock(), Vec::new());
+        let through = mem::replace(&mut *self.through.lock(), Vec::new());
         for one in through {
             match one.line {
                 Line::Short => self.short = self.short.saturating_sub(1),

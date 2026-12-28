@@ -495,3 +495,12 @@ depth: 0, token: first_of(fork)
 (engine, answer, won)
 =>
 (engine, answer, None)
+----
+        self.memory.first(choices.as_slice(), prompt.len() as u32 + most)
+=>
+        self.memory.first(choices.as_slice(), prompt.len() as u32)
+----
+        let choices = self.sensible(choices, prompt);
+        self.memory.first(choices.as_slice(),
+=>
+        self.memory.first(choices,

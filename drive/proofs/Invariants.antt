@@ -13,10 +13,12 @@ from Rattle.drive.specs.Cuts use all_cuts, all_wrote
 from Rattle.drive.specs.Branches use Rows_of, alike, rows_all, said_of
 from Rattle.drive.specs.Limits use heads_all, limited_from
 from Rattle.drive.specs.Pictures use
-    all_moved, all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_at, marks_in, names, needed, number_of, prompt_fits,
-    those_elsewhere, those_running, unnamed
+    Goes, all_moved, all_there, are_pictures, are_whole, counts_on, has_row, held_from, is_held, is_named, is_there, marks_at, marks_in,
+    names, needed, number_of, owing_counts_on, prompt_fits, those_elsewhere, those_running, unnamed, waiting_counts_on
 from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Sent use Shaped
+from Rattle.drive.specs.Sight use
+    comes_before, lacking, lacking_from, owed_from, placed_from, rows_due, rows_from, waiting_from
 from Rattle.drive.specs.Turns use Begun, In_turn, Light_row, are_quiet
 from Rattle.drive.crate.proofs.Owed use SoFar
 from Rattle.guesses.specs use Each_short, Right, all_of
@@ -27,7 +29,7 @@ from Rattle.drive.specs.Matches use Only_slabs, Says, Says_agreed, Says_counted
 from Rattle.drive.specs.Memory use Same_slabs, Then_waits, mapped_in
 from Rattle.orders.specs use asked_fits, each_fits
 from Rattle.serve.specs use job_of
-from Rattle.shown.specs use has_picture, has_place, no_places
+from Rattle.shown.specs use has_picture, no_places
 from Rattle.slabs.specs use Each_turns, Rising, turned
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.drive.specs.Follows use Follows
@@ -298,12 +300,59 @@ pictures-impl-Album-holds = record {
 }
 
 abbrev pub pictures-impl-Album-bytes {𝓁} : given.pictures-impl-Album-bytes-given {𝓁, _}
-pictures-impl-Album-bytes = record { loop-one = λ now. ⊤; }
+pictures-impl-Album-bytes = record {
+  loop-one = λ now. held_from now.all now.one-iterator ≡ held_from 0 now.self.now.held;
+}
+
+abbrev pub pictures-counts_on {𝓁} : given.pictures-counts_on-given {𝓁, _}
+pictures-counts_on = record { loop-one = λ now. counts_on now.key.now now.one-iterator ≡ counts_on now.key.now now.pictures.now; }
+
+abbrev pub pictures-is_awaited {𝓁} : given.pictures-is_awaited-given {𝓁, _}
+pictures-is_awaited = record {
+  loop-one = λ now. waiting_counts_on now.key.now now.one-iterator ≡ waiting_counts_on now.key.now now.waiting.now;
+}
+
+abbrev pub pictures-impl-Album-has {𝓁} : given.pictures-impl-Album-has-given {𝓁, _}
+pictures-impl-Album-has = record { loop-one = λ now. is_held now.key.now now.one-iterator ≡ is_held now.key.now now.self.now.held; }
+
+abbrev pub pictures-impl-Album-is_owed {𝓁} : given.pictures-impl-Album-is_owed-given {𝓁, _}
+pictures-impl-Album-is_owed = record {
+  loop-one = λ now. owing_counts_on now.key.now now.one-iterator ≡ owing_counts_on now.key.now now.self.now.owing;
+}
+
+abbrev pub sight-comes_before {𝓁} : given.sight-comes_before-given {𝓁, _}
+sight-comes_before = record {
+  loop-one = λ now. comes_before now.kept now.key.now now.one-iterator ≡ comes_before now.kept now.key.now now.before.now;
+}
+
+abbrev pub sight-rows_from {𝓁} : given.sight-rows_from-given {𝓁, _}
+sight-rows_from = record {
+  loop-one = λ now. rows_from now.all now.kept now.one-iterator ≡ rows_from now.args.all now.kept now.pictures.now;
+}
+
+abbrev pub sight-impl-Books-rows_due {𝓁} : given.sight-impl-Books-rows_due-given {𝓁, _}
+sight-impl-Books-rows_due = record {
+  loop-one = λ now. placed_from now.all now.shown.now.places now.one-iterator
+      ≡ placed_from 0 now.shown.now.places now.self.now.album.held;
+  loop-one-2 = λ now. owed_from now.all now.one-iterator
+      ≡ owed_from (placed_from 0 now.shown.now.places now.self.now.album.held) now.self.now.album.owing;
+  loop-one-3 = λ now. waiting_from now.all now.one-iterator ≡ rows_due now.self.now now.shown.now;
+}
+
+abbrev pub sight-impl-Books-sight {𝓁} : given.sight-impl-Books-sight-given {𝓁, _}
+sight-impl-Books-sight = record {
+  loop-at = λ now. (now.at ≤ length now.pictures.now)
+      × (now.which ++ lacking_from now.kept now.self.now.album.held now.pictures.now now.at (length now.pictures.now - now.at)
+        ≡ lacking now.kept now.self.now.album.held now.pictures.now);
+  loop-at-measure = λ now. length now.pictures - now.at;
+}
 
 abbrev pub pictures-impl-Album-oldest {𝓁} : given.pictures-impl-Album-oldest-given {𝓁, _}
 pictures-impl-Album-oldest = record {
-  loop-one = λ now. (one : Held) → now.found ≡ Some one
-      → (has_picture one.number now.shown.now.pictures ≡ true) × (has_place one.number now.shown.now.places ≡ false);
+  loop-one = λ now.
+      ((at : ℕ) (one : Held) → get_elem? now.one-iterator at ≡ Some one → (it : ℕ) × (get_elem? now.self.now.held it ≡ Some one))
+      × ((one : Held) → now.found ≡ Some one
+        → (has_picture one.number now.shown.now.pictures ≡ true) × Goes now.self.now now.waiting.now now.shown.now one.number);
 }
 
 abbrev pub pictures-impl-Album-drop {𝓁} : given.pictures-impl-Album-drop-given {𝓁, _}

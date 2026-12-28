@@ -1,17 +1,16 @@
 //! What the program `pictures` gets for one file, and what it answers. `pictures/README.md` has both.
 
 ghost { from Prim.Native.Nat use ◌*◌, ◌-◌, ◌<◌, ◌≤◌ };
-ghost { from Rattle.digest.specs use sha256 };
-ghost { from Rattle.gallery.specs use Makes, message };
 ghost { from Rattle.looks.specs use all_of, has_come, head, missing, next_of };
+ghost { from Rattle.looks.specs.Files use hash_of_file };
 ghost { from Rattle.looks.types use ask-Heard as Said };
 ghost { from Rattle.wire.specs use bytes };
 ghost { from native.List use length, take };
 ghost { from std.List use [], ◌++◌, ◌∷◌ };
 
-use gallery::key::{Key, Making};
+use crate::plan::File;
+use gallery::key::Key;
 use images::grid::Grid;
-use images::size::Size;
 use std::vec::Vec;
 use wire::words::to_bytes;
 
@@ -37,19 +36,19 @@ pub struct Shot {
     ghost all: { length patches ≡ grid.rows * grid.columns * 588 },
 }
 
-/// A file that goes into the pipe, one part after the other. Its key is made at the same time.
+/// A file that goes into the pipe, one part after the other.
 #[derive(Drop)]
 pub struct Asking {
     head: Vec<u8>,
     file: Vec<u8>,
     /// So many bytes are in the pipe.
     gone: usize,
-    key: Making,
+    key: Key,
     grid: Grid,
     ghost few: { length file ≤ 18874368 },
     ghost begins: { length head ≡ 28 },
     ghost some: { gone ≤ 28 + length file + missing (length file) },
-    ghost same: { Makes key [] (take (gone - 28) file) },
+    ghost own: { key.hash ≡ hash_of_file file },
     ghost small: { grid.rows * grid.columns ≤ 9189 },
 }
 
@@ -93,15 +92,16 @@ fn front(bytes: &[u8], count: usize) -> &[u8]
 
 impl Asking {
     #[total]
-    pub fn new(file: Vec<u8>, size: Size, grid: Grid) -> Asking
-        requires few { length file ≤ 18874368 }
-        requires small { grid.rows * grid.columns ≤ 9189 }
-        ensures head { result.head ≡ head size grid (length file) }
-        ensures file { (result.file ≡ file) × (result.grid ≡ grid) × (result.gone ≡ 0) }
+    pub fn new(file: File) -> Asking
+        ensures head { result.head ≡ head file.size file.grid (length file.bytes) }
+        ensures file {
+            (result.file ≡ file.bytes) × (result.key ≡ file.key) × (result.grid ≡ file.grid) × (result.gone ≡ 0)
+        }
     {
-        let count = file.len() as u32;
+        let File { key, bytes, size, grid, .. } = file;
+        let count = bytes.len() as u32;
         let words = [PREPARE, 5 + (count + 3) / 4, size.width, size.height, grid.rows, grid.columns, count];
-        Asking { head: to_bytes(&words), file, gone: 0, key: Making::new(&[]), grid }
+        Asking { head: to_bytes(&words), file: bytes, gone: 0, key, grid }
     }
 
     /// What goes into the pipe next: the first bytes of all that is left (`next-right` in `proofs/Ask.antt`). There is
@@ -127,23 +127,17 @@ impl Asking {
     pub fn went(&mut self, count: usize)
         requires { count ≤ length (next_of self.old) }
         ensures { self.new.gone ≡ self.old.gone + count }
-        ensures same { (self.new.head ≡ self.old.head) × (self.new.file ≡ self.old.file) × (self.new.grid ≡ self.old.grid) }
+        ensures same { self.new ≡ record self.old { gone = self.new.gone } }
     {
-        if self.gone >= HEAD && self.gone - HEAD < self.file.len() {
-            let left = self.file.as_slice().split_at(self.gone - HEAD).1;
-            self.key.more(left.split_at(count).0);
-        }
         self.gone += count;
     }
 
     /// All of it is in the pipe, and the answer comes next.
     #[total]
     pub fn sent(self) -> Hearing
-        requires { self.gone ≡ length (all_of self) }
-        ensures key { result.key.hash ≡ sha256 (message [] self.file) }
-        ensures new { (has_come result ≡ []) × (result.grid ≡ self.grid) }
+        ensures { (has_come result ≡ []) × (result.key ≡ self.key) × (result.grid ≡ self.grid) }
     {
-        Hearing { key: self.key.finish(), grid: self.grid, words: Vec::new(), rest: Vec::new() }
+        Hearing { key: self.key, grid: self.grid, words: Vec::new(), rest: Vec::new() }
     }
 }
 

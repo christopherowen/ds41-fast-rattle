@@ -107,7 +107,18 @@ pub enum Goal {
     Response(Reply),
 }
 
-/// A conversation whose pictures aren't read yet.
+/// How a client hears what is wrong with its pictures.
+#[derive(Drop)]
+pub enum Voice {
+    /// As `/v1/chat/completions` says it.
+    Open,
+    /// As `/v1/messages` does.
+    Other,
+    /// As `/v1/responses` does. It names a picture by its path in the request, and these are their paths.
+    Response(Vec<Vec<u8>>),
+}
+
+/// A conversation without its prompt: nobody knows yet how many tokens its pictures need.
 #[derive(Drop)]
 pub struct Draft {
     pub goal: Goal,
@@ -148,7 +159,7 @@ pub struct Asking {
 pub enum Task {
     /// The client gets this.
     Say(Vec<u8>),
-    /// The pictures have to be read. If there are none, `Draft::settle` comes at once.
+    /// The prompt has to be made: `Draft::settle`, with the sizes of the pictures.
     Look(Draft),
     /// The engine has to make an answer.
     Go(Asking),

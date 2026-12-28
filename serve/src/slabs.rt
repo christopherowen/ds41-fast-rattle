@@ -73,6 +73,18 @@ impl Engine {
         self.memory.take_slab(slab)
     }
 
+    /// The first of these choices that is possible now: `submit` would take it. It counts those that `submit` looks at.
+    #[total]
+    pub fn first(&self, prompt: &[u32], most: u32, choices: &[Start]) -> usize
+        requires fits { length prompt.now + most < 2 ^ 32 }
+        ensures {
+            IsFirst (sensible self.now.texts prompt.now choices.now) (length prompt.now + most) self.now.memory result
+        }
+    {
+        let choices = self.sensible(choices, prompt);
+        self.memory.first(choices.as_slice(), prompt.len() as u32 + most)
+    }
+
     /// How many pages more need memory, so that `submit` can take the first of these choices that is possible, without
     /// evicting a slot for want of pages.
     #[total]

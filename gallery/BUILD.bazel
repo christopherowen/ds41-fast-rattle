@@ -4,7 +4,6 @@ rattle_library(
     name = "gallery",
     deps = [
         "//digest",
-        "//images",
         "//resume",
         "@rattle//library/std",
     ],

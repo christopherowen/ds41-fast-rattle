@@ -363,3 +363,34 @@ reply_for(is_same(&request.head.method, b"head"), said)
 push_answer(&mut out, Status::NotFound, Kind::JsonText, &body);
 =>
 push_answer(&mut out, Status::NotFound, Kind::Bare, &body);
+----
+            Goal::Response(reply) => Voice::Response(copied(reply.places.as_slice())),
+=>
+            Goal::Response(_) => Voice::Response(Vec::new()),
+----
+            Goal::Answer(Kind::Message, _) => Voice::Other,
+            Goal::Answer(..) => Voice::Open,
+=>
+            Goal::Answer(..) => Voice::Open,
+----
+            Goal::Count => Voice::Other,
+=>
+            Goal::Count => Voice::Open,
+----
+                    said(Status::Unavailable, b"server_error", None, Some(b"server_is_overloaded"), message)
+=>
+                    said(Status::Unavailable, b"server_error", None, None, message)
+----
+                    said(Status::BadRequest, b"invalid_request_error", None, None, message)
+=>
+                    said(Status::Unavailable, b"invalid_request_error", None, None, message)
+----
+                    let path = path_at(places.as_slice(), at);
+                    if is_full {
+=>
+                    let path = path_at(places.as_slice(), at);
+                    if !is_full {
+----
+                failed(Status::Overloaded, &other_failure(b"overloaded_error", message))
+=>
+                failed(Status::Unavailable, &other_failure(b"overloaded_error", message))

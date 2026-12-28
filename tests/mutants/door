@@ -27,13 +27,6 @@
         }
 
 ----
-                    self.shots_for(number);
-                    self.leave(number);
-=>
-                    self.shots_for(number);
-                    self.leave(number);
-                    self.desk.closed(number, now);
-----
             Went::Nothing => {}
             Went::Gone => self.desk.closed(line.number, now),
         }
@@ -52,7 +45,7 @@
 =>
             Went::Some(count) => {
                 self.desk.took(line.number, count, now);
-                self.desk.prepare(now, 0, 0);
+                self.desk.close();
             }
 ----
         while at < self.lines.len() {
@@ -108,12 +101,90 @@ events: if waits { WRITABLE } else { READABLE }
 =>
             all.push(Interest { file: listener, events: READABLE | WRITABLE });
 ----
-if self.shots[at].0 == key {
+                    out(&mut self.cases, number);
+                    self.leave(number);
+
 =>
-if self.shots[at].0 != key {
+                    out(&mut self.cases, number);
+                    self.leave(number);
+                    self.desk.closed(number, now);
+
 ----
-        let Some(shots) = self.shots_for(key) else {
-            return request;
+if sights[at].0 == key {
 =>
-        let Some(shots) = self.shots_for(key) else {
-            return Request { pictures: Vec::new(), ..request };
+if sights[at].0 != key {
+----
+let (_, sight) = sights.remove(at);
+=>
+let (_, sight) = sights.remove(0);
+----
+    let pictures = placed(request.prompt.as_slice(), sight.files.as_slice());
+
+=>
+    let pictures = Vec::new();
+
+----
+        if cases[at].key == key {
+            return Some(cases.remove(at));
+=>
+        if cases[at].key >= key {
+            return Some(cases.remove(at));
+----
+            bytes = bytes.saturating_add(file.bytes.len() as u64);
+
+=>
+            if files.len() > 0 { continue; }
+
+----
+all = all.saturating_add(case.bytes);
+=>
+all = case.bytes;
+----
+all = all.saturating_add(case.patches);
+=>
+all = all.saturating_add(case.bytes);
+----
+        all.push(file);
+    }
+    Some(all)
+=>
+        if all.is_empty() {
+            all.push(file);
+        }
+    }
+    Some(all)
+----
+if *at < pictures.len() && pictures[*at].mark.key.is(&key) {
+=>
+if *at < pictures.len() && pictures[*at].mark.key.is(&pictures[*at].mark.key) {
+----
+            pictures[*at].patches = patches;
+=>
+            pictures[0].patches = patches;
+----
+        which = rest;
+    }
+    pictures
+=>
+    }
+    pictures
+----
+case.voice.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full)
+=>
+case.voice.refuse(None, wrong.why.as_slice(), wrong.is_full)
+----
+case.voice.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full)
+=>
+case.voice.refuse(wrong.at, wrong.why.as_slice(), false)
+----
+                    let pictures = given(pictures, which.as_slice(), shots);
+=>
+                    let pictures = given(pictures, which.as_slice(), Vec::new());
+----
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures, ..request } });
+=>
+                    self.asked.push(Asked::Request { key: now, request: Request { pictures, ..request } });
+----
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures, ..request } });
+=>
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures: Vec::new(), ..request } });

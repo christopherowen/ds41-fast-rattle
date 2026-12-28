@@ -6,12 +6,15 @@
 //! at each one, since the mover can't tell that a picture is missing.
 //!
 //! The mover keeps the rows of a picture until others need the memory, and then the one goes that nobody has asked for
-//! the longest. ds41-fast keeps them in the memory of rank 0's host (`DS41_VISION_CACHE_MIB`), and sends them again.
+//! the longest. A request may come without the patches of a picture that the mover has (`sight`), so such a picture
+//! stays. ds41-fast keeps the rows in the memory of rank 0's host (`DS41_VISION_CACHE_MIB`), and sends them again.
 
 ghost {
     from Rattle.drive.specs.Pictures use
-        All_look, Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, has_row, is_named, is_placed, is_there, is_whole, left_by, marks_at,
-        marks_in, names, needed, number_of, owes_new, part_as_shown, prompt_fits, put_marks, those_elsewhere, those_running, unnamed
+        All_look, Goes, Remembers, all_moved, all_there, are_pictures, are_whole, as_shown, counts_on, has_row,
+        held_from, is_held, is_named, is_placed, is_there, is_whole, left_by, marks_at, marks_in, may_look, names,
+        needed, number_of, owes_new, owing_counts_on, part_as_shown, prompt_fits, put_marks, those_elsewhere,
+        those_running, unnamed, waiting_counts_on
 };
 ghost { from Rattle.drive.specs.Pictured use Blank, Lengths_right, One_of, Pictured, Shows_then, Waits_right };
 ghost { from Rattle.begin.specs.Shown use Limited };
@@ -19,7 +22,8 @@ ghost { from Rattle.drive.types use pictures-Step as Then };
 ghost { from Rattle.step.types use Stepper };
 ghost { from Rattle.drive.specs.Taken use Shows };
 ghost { from Rattle.begin.specs.Settled use Taken };
-ghost { from Rattle.orders.specs use Made };
+ghost { from Rattle.orders.specs use Made, picture_rows };
+ghost { from Rattle.orders.types use Order };
 ghost { from Rattle.gallery.specs use Ordered };
 ghost { from Rattle.shown.specs use has_picture, has_place };
 ghost { from native.List use get_elem?, get_or, length };
@@ -30,6 +34,7 @@ use gallery::key::Key;
 use gallery::prefix_image::{overlaps, runs_with_images, Mark};
 use images::limits::{feature_bytes, MOST_HELD};
 use orders::{picture_fits, picture_rows, Order, VOCABULARY};
+use crate::request::Waiting;
 use serve::{Engine, Part};
 use shown::{Place, Shown, IMAGE};
 use stage::Stage;
@@ -43,7 +48,7 @@ const LONG: usize = 1024;
 #[derive(Drop)]
 pub struct Picture {
     pub mark: Mark,
-    /// The bits of an `f32` each, 588 for a patch.
+    /// The bits of an `f32` each, 588 for a patch. It has none if the mover has its rows, or needs none of them.
     pub patches: Vec<u32>,
 }
 
@@ -131,6 +136,27 @@ fn has_row(row: u64, pictures: &[Picture]) -> bool
     false
 }
 
+/// Whether the mover takes the patches of this picture, if it has some.
+#[total]
+fn may_look(one: &Picture) -> bool
+    ensures { result ≡ may_look one.now }
+{
+    one.patches.is_empty() || picture_fits(one.mark.rows, one.mark.columns, one.patches.as_slice())
+}
+
+/// Whether one of these has no patches and is the picture with this key.
+#[total]
+fn counts_on(key: &Key, pictures: &[Picture]) -> bool
+    ensures { result ≡ counts_on key.now pictures.now }
+{
+    for one in pictures {
+        if one.patches.is_empty() && one.mark.key.is(key) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether the mover takes these pictures, and each has as many rows as its mark says.
 #[total]
 pub fn are_pictures(pictures: &[Picture]) -> bool
@@ -138,7 +164,7 @@ pub fn are_pictures(pictures: &[Picture]) -> bool
 {
     for one in pictures {
         let Mark { rows, columns, count, .. } = one.mark;
-        if !picture_fits(rows, columns, one.patches.as_slice()) || picture_rows(rows, columns) != count as u64 {
+        if !may_look(one) || picture_rows(rows, columns) != count as u64 {
             return false;
         }
     }
@@ -321,6 +347,19 @@ impl Album {
         None
     }
 
+    /// Whether the mover has this picture.
+    #[total]
+    pub fn has(&self, key: &Key) -> bool
+        ensures { result ≡ is_held key.now self.now.held }
+    {
+        for one in self.held.as_slice() {
+            if one.key.is(key) {
+                return true;
+            }
+        }
+        false
+    }
+
     #[total]
     fn holds(&self, number: u32) -> bool
         ensures { result ≡ is_named number (names self.now.held) }
@@ -335,7 +374,9 @@ impl Album {
 
     /// The memory of all pictures that the mover has.
     #[total]
-    fn bytes(&self) -> u64 {
+    fn bytes(&self) -> u64
+        ensures { result ≡ held_from 0 self.now.held }
+    {
         let mut all: u64 = 0;
         for one in self.held.as_slice() {
             all = all.saturating_add(feature_bytes(one.rows));
@@ -343,13 +384,27 @@ impl Album {
         all
     }
 
-    /// Of those that are in no text now, the one that nobody has asked for the longest.
+    /// Whether a request counts on what the mover has of this picture, since it has no patches of its own.
     #[total]
-    fn oldest(&self, shown: &Shown) -> Option<u32>
+    fn is_owed(&self, key: &Key) -> bool
+        ensures { result ≡ owing_counts_on key.now self.now.owing }
+    {
+        for one in self.owing.as_slice() {
+            if counts_on(key, one.left.as_slice()) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Of those that are in no text now and that no request counts on, the one that nobody has asked for the longest.
+    #[total]
+    fn oldest(&self, shown: &Shown, waiting: &[Waiting]) -> Option<u32>
         ensures {
             (number : _) → result ≡ Some number
             → (has_picture number shown.now.pictures ≡ true) × (has_place number shown.now.places ≡ false)
         }
+        ensures goes { (number : _) → result ≡ Some number → Goes self.now waiting.now shown.now number }
     {
         let mut found: Option<Held> = None;
         for &one in self.held.as_slice() {
@@ -357,7 +412,9 @@ impl Album {
                 Some(other) => one.used < other.used,
                 None => true,
             };
-            if is_older && shown.has(one.number) && !shown.is_placed(one.number) {
+            if is_older && shown.has(one.number) && !shown.is_placed(one.number) && !self.is_owed(&one.key)
+                && !is_awaited(&one.key, waiting)
+            {
                 found = Some(one);
             }
         }
@@ -418,9 +475,10 @@ impl Album {
     }
 
     /// What the mover gets before the next pass, so that the requests in the slots have their pictures. It is only given
-    /// what `stage` and `shown` allow. A request for which they don't ends, and the others go on.
+    /// what `stage` and `shown` allow. A request for which they don't ends, and the others go on. `waiting` has no slot
+    /// yet.
     #[total]
-    pub fn next(&mut self, engine: &Engine, stage: &Stage, shown: &Shown) -> Step
+    pub fn next(&mut self, engine: &Engine, stage: &Stage, shown: &Shown, waiting: &[Waiting]) -> Step
         ensures fewer { length self.new.owing ≤ length self.old.owing }
         ensures refuses {
             (slot : ℕ) → result ≡ Then.Refuse slot
@@ -442,6 +500,16 @@ impl Album {
         ensures own { (order : _) → result ≡ Then.Order order → Remembers self.old self.new order }
         ensures takes { (order : _) → result ≡ Then.Order order → Taken order stage.now × Shows order stage.now shown.now }
         ensures made { (order : _) → result ≡ Then.Order order → Made order }
+        // What the mover has never takes more than 256 MiB.
+        ensures room {
+            (number high wide : ℕ) (patches : _) → result ≡ Then.Order (Order.Look number high wide patches)
+            → held_from 0 self.new.held + picture_rows high wide * 10240 ≤ 268435456
+        }
+        ensures spares {
+            (numbers : _) → result ≡ Then.Order (Order.Discard numbers)
+            → (number : _) × (before : _) × (numbers ≡ number ∷ []) × (before.held ≡ self.old.held)
+                × (before.owing ≡ self.new.owing) × Goes before waiting.now shown.now number
+        }
     {
         self.tidy(engine);
         let Some(at) = self.first() else {
@@ -458,9 +526,13 @@ impl Album {
             self.owing[at].left.remove(0);
             return Step::Order(Order::Place { slot, from: mark.start, number });
         }
+        if self.owing[at].left[0].patches.is_empty() {
+            // It was to be here, or the request was to need none of its rows.
+            return Step::Refuse(slot);
+        }
         if self.is_full || self.bytes().saturating_add(feature_bytes(mark.count)) > MOST_HELD {
             self.is_full = false;
-            let Some(number) = self.oldest(shown) else {
+            let Some(number) = self.oldest(shown, waiting) else {
                 return Step::Refuse(slot);
             };
             self.drop(number);
@@ -598,6 +670,19 @@ impl Album {
         }
         all
     }
+}
+
+/// Whether one of these requests counts on what the mover has of this picture.
+#[total]
+fn is_awaited(key: &Key, waiting: &[Waiting]) -> bool
+    ensures { result ≡ waiting_counts_on key.now waiting.now }
+{
+    for one in waiting {
+        if counts_on(key, one.request.pictures.as_slice()) {
+            return true;
+        }
+    }
+    false
 }
 
 #[total]

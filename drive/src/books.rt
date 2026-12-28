@@ -29,6 +29,7 @@ ghost { from Rattle.drive.specs.Split use Keeps_right, cut_by, joins };
 ghost { from Rattle.drive.specs.Turns use Given };
 ghost { from Rattle.drive.specs.Pictured use Blank, Goes_over, Lengths_right, Known_there, May_pass, One_of, Pictured, Prepared, Shows_then, Still_shows, Waits_right };
 ghost { from Rattle.drive.specs.Shown use Lands_shown };
+ghost { from Rattle.drive.specs.Sight use joined };
 ghost { from Rattle.drive.specs.Pictures use are_whole, as_shown, marks_at, marks_in, those_elsewhere };
 ghost { from Rattle.drive.types use pictures-Step as Then, request-News as News };
 ghost { from Rattle.forms.specs use session_of };
@@ -267,8 +268,10 @@ impl Books {
     }
 
     /// A number for the request, unless it could never run, or all numbers are used up.
+    ///
+    /// `rows` is what `sight` said of its pictures.
     #[total]
-    pub fn enter(&mut self, request: Request) -> Option<u64>
+    pub fn enter(&mut self, request: Request, rows: u64) -> Option<u64>
         ensures same { self.new.settings ≡ self.old.settings }
         ensures runs { (id : ℕ) → result ≡ Some id → CanRun self.old.settings request }
         ensures refused { result ≡ None → (self.old.next_id ≡ 18446744073709551615) ⊎ (CanRun self.old.settings request → ⊥) }
@@ -277,6 +280,9 @@ impl Books {
         ensures mapping { self.new.mapping ≡ self.old.mapping }
         ensures album { self.new.album ≡ self.old.album }
         ensures lines { self.new.lines ≡ self.old.lines }
+        ensures waits {
+            elim result [ Some id ↦ self.new.waiting ≡ joined self.old.waiting request rows id | None ↦ self.new ≡ self.old ]
+        }
         ensures forms {
             (id : ℕ) → id < self.old.next_id → session_of id self.new.forms.all ≡ session_of id self.old.forms.all
         }
@@ -290,7 +296,7 @@ impl Books {
         if let Some(Held { grammar, until }) = mem::replace(&mut request.held, None) {
             self.forms.begins(id, grammar, until);
         }
-        self.waiting.push(Waiting { id, request, first: None });
+        self.waiting.push(Waiting { id, request, rows, first: None });
         Some(id)
     }
 
@@ -338,7 +344,7 @@ impl Books {
                 }
                 Step::Order(order) => return Some(order),
                 Step::Refuse(slot) => {
-                    self.end_in(stepper, stage, shown, slot, End::Refused);
+                    self.end_in(stepper, stage, shown, slot, End::Memory);
                     if self.orders.len() == 0 {
                         // Whoever waited for this one begins again before the next pass, which would forget the wait.
                         self.go_on(stepper);
@@ -396,7 +402,7 @@ impl Books {
             → Waits_right self.new.album self.new.pasts stepper
         }
     {
-        self.album.next(engine, stage, shown)
+        self.album.next(engine, stage, shown, self.waiting.as_slice())
     }
 
     /// These slabs are to get memory. `mapped` or `refused` says what came of it.
@@ -876,7 +882,7 @@ impl Books {
                 }
             }
             let one = self.waiting.remove(0);
-            let Waiting { id, request, first } = one;
+            let Waiting { id, request, first, .. } = one;
             let Request { prompt: text, most, stop, sample, salt, pictures, held: _ } = request;
             let mut text = text;
             if let Some(token) = first {
@@ -1527,7 +1533,7 @@ pub fn later(time: u64, us: u32) -> u64 {
 
 /// How many tokens of its prompt a request doesn't have to run if it got this choice.
 #[total]
-fn cached(ways: &[Way], choice: usize) -> u32
+pub fn cached(ways: &[Way], choice: usize) -> u32
     ensures { result ≡ cached_by (way_at ways.now choice) }
 {
     if choice >= ways.len() {

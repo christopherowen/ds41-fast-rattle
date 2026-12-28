@@ -194,6 +194,7 @@ struct Placed { u32 start, shot; };
 struct Request {
     List prompt, given, wanted;
     std::vector<Placed> pictures;
+    std::vector<bool> has_patches;  // which of them came with patches
     std::vector<u64> sums;   // what all ranks say about each of the tokens that it should get
     std::vector<u64> texts;  // the hash of each front of the prompt and what comes after it
     std::optional<Held> held;       // what its answer has to follow
@@ -300,6 +301,9 @@ struct Counts {
     // Prompts with pictures, those that are wrong in some way, and those that end since there is no memory for one. Then
     // how many pictures the movers got, how many places, how many had to go, and how many times there was no memory.
     u64 pictured = 0, unlike = 0, no_album = 0, looks = 0, places = 0, drops = 0, no_look = 0;
+    // Pictures whose patches the engine asked for, and those that never had any. Then requests whose pictures had no
+    // room beside those of others, and those that lost a picture while they waited.
+    u64 lacks = 0, saved = 0, crowded = 0, lost = 0;
     // Chunks with a picture, and those that ran as if they had one.
     u64 shows = 0, like_shows = 0;
     // How often memory took too long, how often nobody got any after that, and how long refused tries took together.
@@ -728,7 +732,12 @@ private:
     // Whether some picture of this request can have no memory, even if all others go that no text has.
     bool no_album(const Request &one) const {
         const Mover &first = ring_.ranks[0];
-        if (one.pictures.empty() || first.idle_pictures(claimed_) > 0) return false;
+        // Other requests count on some of these.
+        std::set<u64> counted;
+        for (const Request &other : all_) if (!other.done) for (u32 at = 0; at < other.pictures.size(); ++at) {
+            if (!other.has_patches[at]) counted.insert(shots_[other.pictures[at].shot].hash);
+        }
+        if (one.pictures.empty() || first.idle_pictures(claimed_, counted) > 0) return false;
         for (const Placed &each : one.pictures) {
             if (no_look_ || (first.rows_shown() + shots_[each.shot].rows) * kRowBytes > kMostHeld) return true;
         }
@@ -831,32 +840,70 @@ private:
         bool possible = !one.prompt.empty() && one.most > 0 && one.prompt.size() + one.most <= room;
         for (u32 at = 0; at < one.prompt.size(); ++at) possible &= one.prompt[at] < kVocabulary
             && (one.prompt[at] == kImage) == has_picture(one, at);
-        List event{0, one.most, one.has_stop, one.has_stop ? one.stop : 0};
-        event.insert(event.end(), one.sample.begin(), one.sample.end());
-        event.push_back((u32)one.salt);
-        event.push_back(one.salt >> 32);
-        put(event, one.prompt);
-        event.push_back(one.pictures.size());
-        // Now and then one of them is wrong.
+        // Now and then one of them is wrong. Many come without patches first, as `door` sends them.
         const u32 wrong = !one.pictures.empty() && rng_.once_in(30) ? rng_.below(one.pictures.size()) : ~0u;
         possible &= wrong == ~0u;
-        for (u32 at = 0; at < one.pictures.size(); ++at) {
-            const Shot &shot = shots_[one.pictures[at].shot];
-            const u32 how = at == wrong ? rng_.within(1, 6) : 0;
-            List patches = shot.patches;
-            if (how == 1) patches[rng_.below(patches.size())] = 0x7f800000 | rng_.below(2);
-            if (how == 2) patches.pop_back();
-            event.insert(event.end(), {how == 3 ? (u32)one.prompt.size() : one.pictures[at].start,
-                how == 4 ? shot.rows - 1 : shot.rows, how == 5 ? 0 : shot.high, how == 6 ? kSide + 1 : shot.wide, shot.key});
-            put(event, patches);
+        const u32 how = wrong == ~0u ? 0 : rng_.within(1, 6);
+        one.has_patches.assign(one.pictures.size(), wrong != ~0u || rng_.once_in(3));
+        const auto ask = [&] {
+            List event{0, one.most, one.has_stop, one.has_stop ? one.stop : 0};
+            event.insert(event.end(), one.sample.begin(), one.sample.end());
+            event.push_back((u32)one.salt);
+            event.push_back(one.salt >> 32);
+            put(event, one.prompt);
+            event.push_back(one.pictures.size());
+            for (u32 at = 0; at < one.pictures.size(); ++at) {
+                const Shot &shot = shots_[one.pictures[at].shot];
+                const u32 is = at == wrong ? how : 0;
+                List patches = one.has_patches[at] ? shot.patches : List{};
+                if (is == 1) patches[rng_.below(patches.size())] = 0x7f800000 | rng_.below(2);
+                if (is == 2) patches.pop_back();
+                event.insert(event.end(), {is == 3 ? (u32)one.prompt.size() : one.pictures[at].start,
+                    is == 4 ? shot.rows - 1 : shot.rows, is == 5 ? 0 : shot.high, is == 6 ? kSide + 1 : shot.wide,
+                    shot.key});
+                put(event, patches);
+            }
+            event.push_back(one.held.has_value());
+            if (one.held) {
+                event.insert(event.end(), {one.held->until.has_value(), one.held->until.value_or(0)});
+                put(event, bytes_of(one.held->form.schema()));
+            }
+            engine_.send(event);
+            return engine_.receive();
+        };
+        List heard = ask();
+        if (heard.at(0) == 8) {
+            const List lacks(heard.begin() + 2, heard.begin() + 2 + heard.at(1));
+            fail_unless(!lacks.empty(), "it lacks patches of no picture");
+            std::set<u32> keys;
+            for (u32 at = 0; at < one.pictures.size(); ++at) {
+                if (std::find(lacks.begin(), lacks.end(), at) == lacks.end()) continue;
+                fail_unless(!one.has_patches[at], text("it lacks patches of picture %u, and has them", at));
+                fail_unless(keys.insert(one.pictures[at].shot).second,
+                    text("it needs the patches of picture %u twice", at));
+                one.has_patches[at] = true;
+            }
+            fail_unless(keys.size() == lacks.size() && std::is_sorted(lacks.begin(), lacks.end()),
+                "it lacks patches of a picture that the request hasn't");
+            counts_.lacks += lacks.size();
+            news(heard, 2 + lacks.size());
+            heard = ask();
+            fail_unless(heard.at(0) != 8, "it lacks patches a second time, and nothing happened meanwhile");
         }
-        event.push_back(one.held.has_value());
-        if (one.held) {
-            event.insert(event.end(), {one.held->until.has_value(), one.held->until.value_or(0)});
-            put(event, bytes_of(one.held->form.schema()));
+        if (heard.at(0) == 7) {
+            // `tests/drive_run` says what the other rows are that count.
+            u64 rows = 0, others = 0;
+            for (const Placed &each : one.pictures) rows += shots_[each.shot].rows;
+            for (const Request &other : all_) {
+                if (!other.done) for (const Placed &each : other.pictures) others += shots_[each.shot].rows;
+            }
+            fail_unless(rows + others > kPlacedRows, text("a request with %" PRIu64 " rows of pictures has no room, "
+                "and others have %" PRIu64, rows, others));
+            ++counts_.crowded;
+            news(heard, 1);
+            return;
         }
-        engine_.send(event);
-        const List heard = engine_.receive();
+        for (const bool has : one.has_patches) counts_.saved += !has;
         const bool taken = heard.at(0) == 1;
         fail_unless(heard.at(0) != 9, "the schema isn't one: " + (one.held ? one.held->form.schema() : ""));
         if (loud && one.held) printf("its answer follows %s%s\n", one.held->form.schema().c_str(),
@@ -948,7 +995,20 @@ private:
         }
     }
 
-    // A rank's memory is enough for all slabs, or always for some of them, or it comes and goes.
+    // A rank's memory is enough for all slabs, or always for some of them, or it comes and goes. Whether a picture of
+    // this request came without patches since others had it, and the movers don't have it any more.
+    bool has_lost(const Request &one) const {
+        for (u32 at = 0; at < one.pictures.size(); ++at) {
+            const Shot &shot = shots_[one.pictures[at].shot];
+            bool is_there = ring_.ranks[0].holds(shot.hash);
+            for (u32 other = 0; other < one.pictures.size(); ++other) {
+                is_there |= one.has_patches[other] && one.pictures[other].shot == one.pictures[at].shot;
+            }
+            if (!is_there) return true;
+        }
+        return false;
+    }
+
     void change_memory(int rank) {
         const u64 all = (set_.all + set_.slab - 1) / set_.slab, spare = set_.floor + rng_.below(3000);
         ring_.memory.have[rank] = set_.weather == 0 ? 2048 + spare + all * set_.cost
@@ -1276,12 +1336,13 @@ private:
             else if (end == 3) fail_unless(one.cancelled, text("request %u ends as if nobody wanted it", which));
             else if (end == 5) fail_unless(one.bad, text("request %u ends with an error, and all its rows had numbers",
                 which));
-            else if (end == 4 && no_album(one)) ++counts_.no_album;
+            else if (end == 7 && has_lost(one)) ++counts_.lost;
+            else if (end == 7 && no_album(one)) ++counts_.no_album;
             else if (end == 7) { check_refused(one, which); ++counts_.no_memory; }
             else throw Failure{text("request %u ends with %u", which, end)};
             counts_.held_whole += one.held && end == 1;
-            fail_unless((3 <= end && end <= 5) || end == 7 || !one.bad, text("request %u goes on after a row without numbers",
-                which));
+            fail_unless(end == 3 || end == 5 || end == 7 || !one.bad,
+                text("request %u goes on after a row without numbers", which));
             one.done = true;
             one.over = orders_;
             one.end = end;
@@ -1299,7 +1360,12 @@ private:
         // The patches of pictures that the movers don't have yet. Those of a request that has ended go before the next
         // pass.
         u64 most = 0;
-        for (const Request &one : all_) if (!one.done || one.over >= ran_last_) for (const Placed &each : one.pictures) most += 4 * shots_[each.shot].patches.size();
+        for (const Request &one : all_) {
+            if (one.done && one.over < ran_last_) continue;
+            for (u32 at = 0; at < one.pictures.size(); ++at) {
+                if (one.has_patches[at]) most += 4 * shots_[one.pictures[at].shot].patches.size();
+            }
+        }
         fail_unless(waiting <= most, text("the engine has %" PRIu64 " bytes of patches, and its requests have %" PRIu64,
             waiting, most));
         fail_unless(begins == is_first, text("the news have %s first token, and the engine says otherwise", is_first ? "a" : "no"));
@@ -1666,6 +1732,9 @@ int main(int count, char **words) {
         "%" PRIu64 " places, %" PRIu64 " went, %" PRIu64 " times there was no memory, and %" PRIu64 " requests were refused for "
         "it; %" PRIu64 " chunks had one, and %" PRIu64 " ran like these\n", counts.pictured, counts.unlike, counts.looks,
         counts.places, counts.drops, counts.no_look, counts.no_album, counts.shows, counts.like_shows);
+    printf("the engine asked for the patches of %" PRIu64 " pictures, and never for those of %" PRIu64 "; %" PRIu64
+        " requests found no room for theirs, and %" PRIu64 " lost one while they waited\n", counts.lacks, counts.saved,
+        counts.crowded, counts.lost);
     printf("%" PRIu64 " answers have to follow a schema, %" PRIu64 " are whole and %" PRIu64 " end where no token fits; "
         "%" PRIu64 " of their tokens came, with %" PRIu64 " masks, %" PRIu64 " of them after right drafts\n", counts.held,
         counts.held_whole, counts.ends[6], counts.held_tokens, counts.masks, counts.held_right);

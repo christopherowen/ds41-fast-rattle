@@ -47,7 +47,7 @@ impl-Looks-went-returns-clause-turn it = λ few.
                 let none = is-nothing way.next-in-Asks.result.now (grind (way.is_empty.ensures.value, done.if-is_empty.is)) in
                 let over : next.gone ≡ length (all_of next) = way.next-in-Asks.ensures.over none in
                 let empty : drop next.gone (all_of next) ≡ [] = drop_of_length-le (all_of next) (omega only (over)) in
-                sends-as work (now ∙ way.self-work-is ∙ done.value-is) (sym empty ∙ rest, (done.sent.ensures.new).0)
+                sends-as work (now ∙ way.self-work-is ∙ done.value-is) (sym empty ∙ rest, done.sent.ensures.value.0)
             | inr more ↦ sends-as work (now ∙ way.self-work-is ∙ more.value-is) rest
           ]
       | inr way ↦

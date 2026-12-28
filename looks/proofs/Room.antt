@@ -1,0 +1,80 @@
+-- What a client hears for which there is no room.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Room {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.looks.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.json.specs use ascii
+from Rattle.looks.specs.Room use mib
+from native.Bool use ltb
+from std.Bool use cond, false, true
+from std.List use List, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+joined : (a b c d e : List ℕ) → (((a ++ b) ++ c) ++ d) ++ e ≡ a ++ (b ++ (c ++ (d ++ e)))
+joined a b c d e =
+    append_assoc ((a ++ b) ++ c) d e ∙ append_assoc (a ++ b) c (d ++ e) ∙ append_assoc a b (c ++ (d ++ e))
+
+pub room-patches_full-returns : goal.room-patches_full-returns-goal
+room-patches_full-returns it =
+    let active = ascii "vision host memory budget exceeded (active=" in
+    let need = ascii " + need=" in
+    let cap = ascii " > cap=268435456 bytes)" in
+    let held = of_natural it.args.held in
+    let needs = of_natural it.args.needs in
+    let one : it.borrow-push_number.new ≡ active ++ held =
+          it.push_number.ensures.value ∙ ap (λ out. out ++ held) it.text-out.ensures.value in
+    let two : it.borrow-extend_from_copies.new ≡ (active ++ held) ++ need =
+          it.extend_from_copies.ensures.value ∙ ap (λ out. out ++ need) one in
+    let three : it.borrow-push_number-2.new ≡ ((active ++ held) ++ need) ++ needs =
+          it.push_number-2.ensures.value ∙ ap (λ out. out ++ needs) two in
+    it.extend_from_copies-2.ensures.value ∙ ap (λ out. out ++ cap) three ∙ joined active held need needs cap
+
+pub room-files_full-returns : goal.room-files_full-returns-goal
+room-files_full-returns it =
+    let hold = ascii "vision host memory budget exceeded: waiting requests hold " in
+    let need = ascii " MiB of images and long inputs, this one needs " in
+    let most = ascii " MiB, the limit is " in
+    let now = ascii " MiB now; " in
+    let end = cond (ltb it.args.limit it.args.needs) (ascii "the input is too large, send less") (ascii "try again later or send less") in
+    let held = of_natural (mib it.args.held) in
+    let needs = of_natural (mib it.args.needs) in
+    let limit = of_natural (mib it.args.limit) in
+    let last : it.if-needs-limit.value.now ≡ end = elim it.if-needs-limit.branch [
+          | inl way ↦
+              let more : ltb it.args.limit it.args.needs ≡ true = grind only (way.if-needs-limit.is) in
+              ap (λ (words : _). words.now) way.value-is
+                ∙ ap (λ test. cond test (ascii "the input is too large, send less") (ascii "try again later or send less")) (sym more)
+          | inr way ↦
+              let more : ltb it.args.limit it.args.needs ≡ false = grind only (way.if-needs-limit.is) in
+              ap (λ (words : _). words.now) way.value-is
+                ∙ ap (λ test. cond test (ascii "the input is too large, send less") (ascii "try again later or send less")) (sym more)
+        ] in
+    let one : it.borrow-push_number.new ≡ hold ++ held =
+          it.push_number.ensures.value ∙ ap (λ out. out ++ of_natural it.mib.result) it.text-out.ensures.value
+            ∙ ap (λ count. hold ++ of_natural count) it.mib.ensures.value in
+    let two : it.borrow-extend_from_copies.new ≡ (hold ++ held) ++ need =
+          it.extend_from_copies.ensures.value ∙ ap (λ out. out ++ need) one in
+    let three : it.borrow-push_number-2.new ≡ ((hold ++ held) ++ need) ++ needs =
+          it.push_number-2.ensures.value ∙ ap (λ out. out ++ of_natural it.mib-2.result) two
+            ∙ ap (λ count. ((hold ++ held) ++ need) ++ of_natural count) it.mib-2.ensures.value in
+    let four : it.borrow-extend_from_copies-2.new ≡ (((hold ++ held) ++ need) ++ needs) ++ most =
+          it.extend_from_copies-2.ensures.value ∙ ap (λ out. out ++ most) three in
+    let half : it.borrow-extend_from_copies-2.new ≡ hold ++ (held ++ (need ++ (needs ++ most))) = four ∙ joined hold held need needs most in
+    let front = hold ++ (held ++ (need ++ (needs ++ most))) in
+    let five : it.borrow-push_number-3.new ≡ front ++ limit =
+          it.push_number-3.ensures.value ∙ ap (λ out. out ++ of_natural it.mib-3.result) half
+            ∙ ap (λ count. front ++ of_natural count) it.mib-3.ensures.value in
+    let six : it.borrow-extend_from_copies-3.new ≡ (front ++ limit) ++ now =
+          it.extend_from_copies-3.ensures.value ∙ ap (λ out. out ++ now) five in
+    let seven : it.borrow-extend_from_copies-4.new ≡ ((front ++ limit) ++ now) ++ end =
+          it.extend_from_copies-4.ensures.value ∙ ap (λ out. out ++ it.if-needs-limit.value.now) six
+            ∙ ap (λ end. ((front ++ limit) ++ now) ++ end) last in
+    let rest = limit ++ (now ++ end) in
+    seven ∙ append_assoc (front ++ limit) now end ∙ append_assoc front limit (now ++ end)
+      ∙ append_assoc hold (held ++ (need ++ (needs ++ most))) rest
+      ∙ ap (λ all. hold ++ all) (append_assoc held (need ++ (needs ++ most)) rest
+        ∙ ap (λ all. held ++ all) (append_assoc need (needs ++ most) rest
+          ∙ ap (λ all. need ++ all) (append_assoc needs most rest)))

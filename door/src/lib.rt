@@ -8,7 +8,8 @@
 //! prompt, is for the threads of `errands`.
 //!
 //! The pixels of pictures come from the program `pictures`, through two pipes that never make this program wait. They
-//! move at most 64 KiB in a step. `looks` knows what the bytes mean.
+//! move at most 64 KiB in a step. `looks` knows what the bytes mean. Only those are read that the engine lacks: it gets
+//! each request without them first, and `cases` has the files meanwhile.
 //!
 //! What isn't proved here: that the bytes for a client are all that is written into its socket. `desk` says which they
 //! are.
@@ -21,26 +22,34 @@ ghost { from native.List use length };
 ghost { from Rattle.clerk.specs use are_plain };
 ghost { from Rattle.clerk.specs.Kept use IsKept };
 ghost { from Rattle.desk.specs.State use view_desk };
-ghost { from Rattle.door.specs use interests, shots_of };
+ghost { from Rattle.door.specs use interests, sight_of };
+ghost { from Rattle.door.specs.Cases use Goes_again, all_at, refused_for, told };
 ghost { from Rattle.http.specs use endless };
-ghost { from Rattle.looks.specs.Queue use seen, seen_in };
+ghost { from Rattle.looks.specs.Places use pictures_from };
+ghost { from Rattle.looks.specs.Queue use asked, queue };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Bool use true };
-ghost { from std.List use map };
+ghost { from std.List use [], map, ◌++◌, ◌∷◌ };
+ghost { from std.Logic use ◌⊎◌ };
 
+mod cases;
+
+use cases::{bytes_in, given, out, patches_in, taken, Case};
 use clerk::{carries, Chance, Name};
 use desk::{Act, Desk, Hall};
+use drive::pictures::patch_memory;
 use drive::request::{News, Request};
-use errands::{Errand, Errands, Rules, What};
+use errands::{Errand, Errands, Rules, Sight, What};
 use gauges::Front;
 use http::bytes::may_be_head;
 use links::wait::{Interest, READABLE, WRITABLE};
-use looks::ask::Shot;
 use looks::place::placed;
 use looks::plan::Wrong;
+use looks::room::{later, Beside};
 use looks::{Done, Looks, Waits};
 use pace::rule::Rule;
 use seat::said::crowded;
+use std::mem;
 use std::os::linux;
 use std::sync::Arc;
 use std::vec::Vec;
@@ -62,14 +71,25 @@ const SWEEP: u64 = 10_000_000;
 /// What the engine has to do.
 #[derive(Drop)]
 pub enum Asked {
-    /// A request. `entered` then says what became of it, with this key.
+    /// A request. `entered` then says what became of it, with this key, or `look` if the engine lacks pixels of its
+    /// pictures, or `full` if their rows have no room.
     Request { key: u64, request: Request },
     /// Nobody waits for the request with this number of the engine any more.
     Cancel { id: u64 },
     /// The text of `/metrics` is wanted. `page` gives it, with this key.
     Page { key: u64 },
-    /// The pictures of a client have to be read. `look` begins with that, with this key.
-    Look { key: u64 },
+}
+
+/// What the engine knows when pixels have to be read.
+#[derive(Clone, Copy)]
+pub struct Room {
+    /// The bytes of the patches that the engine's requests have.
+    pub patches: u64,
+    /// The request has to wait for others in any case.
+    pub is_busy: bool,
+    /// The least memory that any computer has, and what has to stay free, in MiB.
+    pub free: u64,
+    pub floor: u64,
 }
 
 /// The pipes of the program `pictures`. Neither makes anybody wait.
@@ -103,8 +123,10 @@ pub struct Door {
     /// Without them the model sees nothing.
     eyes: Option<Eyes>,
     looks: Looks,
-    /// The pictures of clients whose prompts are being made, by their connections.
-    shots: Vec<(u64, Vec<Shot>)>,
+    /// The pictures of prompts that have just been made, by their connections. `acts` takes them.
+    sights: Vec<(u64, Sight)>,
+    /// The requests whose pictures the engine may still lack.
+    cases: Vec<Case>,
     errands: Errands,
     ghost few: { length lines ≤ 8192 },
     // No conversation is kept for a connection that is gone.
@@ -241,6 +263,31 @@ fn is_there(there: &[bool], at: usize) -> bool {
     at < there.len() && there[at]
 }
 
+/// The pictures of this client's prompt, if it has some. After that they aren't here any more.
+#[total]
+fn sight_for(sights: &mut Vec<(u64, Sight)>, key: u64) -> Option<Sight>
+    ensures { result ≡ sight_of key sights.old }
+{
+    let mut at = 0;
+    while at < sights.len() {
+        if sights[at].0 == key {
+            let (_, sight) = sights.remove(at);
+            return Some(sight);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// The request with its pictures. Nobody has read their pixels yet.
+#[total]
+fn shows(request: Request, sight: &Sight) -> Request
+    ensures { result ≡ record request { pictures = pictures_from 0 request.prompt sight.now.files } }
+{
+    let pictures = placed(request.prompt.as_slice(), sight.files.as_slice());
+    Request { pictures, ..request }
+}
+
 impl Door {
     /// `listener` is what `listen` gave. `floor` is how many MiB Linux has to have left, or fewer responses are kept.
     #[total]
@@ -267,7 +314,8 @@ impl Door {
             asked: Vec::new(),
             eyes,
             looks: Looks::new(),
-            shots: Vec::new(),
+            sights: Vec::new(),
+            cases: Vec::new(),
             errands,
         }
     }
@@ -323,6 +371,8 @@ impl Door {
         ensures done { (view_desk self.new.desk).acts ≡ [] }
         always io { ⊤ }
     {
+        // `desk` takes a prompt at once, or never.
+        let mut sights = mem::replace(&mut self.sights, Vec::new());
         if !self.desk.has_acts() {
             return;
         }
@@ -331,58 +381,29 @@ impl Door {
                 Act::Close(number) => {
                     self.looks.forget(number);
                     self.errands.forget(number);
-                    self.shots_for(number);
+                    out(&mut self.cases, number);
                     self.leave(number);
                 }
                 Act::Enter(key, request) => {
-                    let request = self.shows(key, request);
+                    let request = match sight_for(&mut sights, key) {
+                        Some(sight) => {
+                            let request = shows(request, &sight);
+                            self.cases.push(Case::new(key, sight));
+                            request
+                        }
+                        None => request,
+                    };
                     self.asked.push(Asked::Request { key, request });
                 }
                 Act::Cancel(id) => self.asked.push(Asked::Cancel { id }),
                 Act::Page(key) => self.asked.push(Asked::Page { key }),
-                Act::Look(key) => self.asked.push(Asked::Look { key }),
                 Act::Settle(number, draft) => {
-                    self.errands.give(Errand { number, what: What::Settle(draft, Vec::new()) }, now);
+                    self.errands.give(Errand { number, what: What::Settle(draft) }, now);
                 }
                 // `carries` has done these.
                 Act::Talk(..) | Act::Order(..) | Act::Keep(..) => {}
             }
         }
-    }
-
-    /// The pictures that this client's prompt has, if it has some. After that they aren't here any more.
-    #[total]
-    fn shots_for(&mut self, key: u64) -> Option<Vec<Shot>>
-        ensures { result ≡ shots_of key self.old.shots }
-        ensures same { self.new.desk ≡ self.old.desk }
-    {
-        let mut at = 0;
-        while at < self.shots.len() {
-            if self.shots[at].0 == key {
-                let (_, shots) = self.shots.remove(at);
-                return Some(shots);
-            }
-            at += 1;
-        }
-        None
-    }
-
-    /// The request of this client with its pictures, if it has some.
-    #[total]
-    fn shows(&mut self, key: u64, request: Request) -> Request
-        ensures same { self.new.desk ≡ self.old.desk }
-        ensures own {
-            elim (shots_of key self.old.shots) [
-              | Some shots ↦ map seen_in result.pictures ≡ map seen shots
-              | None ↦ result ≡ request
-            ]
-        }
-    {
-        let Some(shots) = self.shots_for(key) else {
-            return request;
-        };
-        let pictures = placed(request.prompt.as_slice(), shots);
-        Request { pictures, ..request }
     }
 
     /// Closes the socket of a connection.
@@ -467,10 +488,50 @@ impl Door {
 
     /// This client can't have its pictures.
     #[total]
-    fn refuses(&mut self, key: u64, wrong: Wrong, now: u64) {
-        if let Some(draft) = self.desk.pictures(key) {
-            let answer = draft.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full);
-            self.desk.say(key, answer, now);
+    fn refuses(&mut self, case: Case, wrong: Wrong, now: u64)
+        ensures { view_desk self.new.desk ≡ told case.key case.voice wrong now (view_desk self.old.desk) }
+        ensures same { (self.new.looks ≡ self.old.looks) × (self.new.asked ≡ self.old.asked) }
+    {
+        let answer = case.voice.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full);
+        self.desk.say(case.key, answer, now);
+    }
+
+    /// Gives the program `pictures` the files of these pictures of the request. It goes to the engine again when they
+    /// are read.
+    #[total]
+    fn has_read(&mut self, case: Case, request: Request, which: Vec<usize>, room: Room, now: u64)
+        // Whom it refuses, and with which words. All others wait for their pictures now, unless the program is gone.
+        ensures refuses {
+            (wrong : _) → refused_for case which room self.old.cases self.old.looks.groups ≡ Some wrong
+            → view_desk self.new.desk ≡ told case.key case.voice wrong now (view_desk self.old.desk)
+        }
+        ensures waits {
+            refused_for case which room self.old.cases self.old.looks.groups ≡ None
+            → ((files : _) × (all_at case.files which ≡ Some files) × (self.new.desk ≡ self.old.desk)
+                × (queue self.new.looks ≡ queue self.old.looks ++ asked case.key files ∷ []))
+              ⊎ (self.new.looks ≡ self.old.looks)
+        }
+    {
+        let mut case = case;
+        let beside = Beside {
+            patches: room.patches.saturating_add(patches_in(self.cases.as_slice())).saturating_add(case.patches),
+            files: bytes_in(self.cases.as_slice()),
+            keeps: case.bytes,
+            is_busy: room.is_busy,
+            free: room.free,
+            floor: room.floor,
+        };
+        let Some(files) = taken(&mut case.files, which.as_slice()) else {
+            // It was read already, and what the engine had of others is gone meanwhile.
+            self.refuses(case, later(), now);
+            return;
+        };
+        match self.looks.enter(case.key, files, &beside) {
+            Ok(()) => {
+                case.waits = Some((request, which));
+                self.cases.push(case);
+            }
+            Err(wrong) => self.refuses(case, wrong, now),
         }
     }
 
@@ -506,28 +567,33 @@ impl Door {
         }
     }
 
-    /// Goes on with a client whose pictures are there, or can't come. False if there is none.
-    #[partial]
-    #[never_panics]
+    /// Goes on with a client whose pictures are read, or can't be. False if there is none.
+    #[total]
     fn seen(&mut self, now: u64) -> bool
-        always io { ⊤ }
+        ensures again {
+            (self.new.asked ≡ self.old.asked)
+            ⊎ ((one : _) × (self.new.asked ≡ self.old.asked ++ one ∷ [])
+                × Goes_again self.old.looks self.new.looks self.old.cases one)
+        }
     {
         let Some(Done { number, shots }) = self.looks.done() else {
             return false;
         };
+        let Some(case) = out(&mut self.cases, number) else {
+            return true;
+        };
         match shots {
             Ok(shots) => {
-                let Some(draft) = self.desk.unsettled(number) else {
-                    return true;
-                };
-                let mut sizes = Vec::new();
-                for shot in shots.as_slice() {
-                    sizes.push(shot.grid.tokens);
+                let mut case = case;
+                if let Some((request, which)) = case.waits.take() {
+                    let Request { pictures, .. } = request;
+                    let pictures = given(pictures, which.as_slice(), shots);
+                    case.patches = patch_memory(pictures.as_slice());
+                    self.cases.push(case);
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures, ..request } });
                 }
-                self.shots.push((number, shots));
-                self.errands.give(Errand { number, what: What::Settle(draft, sizes) }, now);
             }
-            Err(wrong) => self.refuses(number, wrong, now),
+            Err(wrong) => self.refuses(case, wrong, now),
         }
         true
     }
@@ -556,7 +622,12 @@ impl Door {
             self.errands.give(Errand { number, what: What::Read(request) }, now);
         }
         for done in self.errands.hears(now) {
-            self.desk.go_on(done.number, done.task(), now, today(), random());
+            let number = done.number;
+            let (task, sight) = done.all();
+            if let Some(sight) = sight {
+                self.sights.push((number, sight));
+            }
+            self.desk.go_on(number, task, now, today(), random());
         }
     }
 
@@ -599,25 +670,27 @@ impl Door {
         std::mem::replace(&mut self.asked, Vec::new())
     }
 
-    /// Has the pictures of this client read. All that the engine has already hold `held` bytes of patches. Those that wait
-    /// here for their prompts come on top.
+    /// The engine lacks the pixels of these pictures of the request, by their places in it. If its client is gone,
+    /// nobody needs them any more.
     #[partial]
     #[never_panics]
-    pub fn look(&mut self, key: u64, held: u64, now: u64)
+    pub fn look(&mut self, key: u64, request: Request, which: Vec<usize>, room: Room, now: u64)
         always io { ⊤ }
     {
-        let mut held = held;
-        for (_, shots) in self.shots.as_slice() {
-            for shot in shots {
-                held = held.saturating_add((shot.patches.len() as u64).saturating_mul(4));
-            }
+        if let Some(case) = out(&mut self.cases, key) {
+            self.has_read(case, request, which, room, now / 1_000);
+            self.writes_all(now / 1_000);
         }
-        let went = match self.desk.pictures(key) {
-            Some(draft) => self.looks.enter(key, draft.pictures.as_slice(), draft.shown.as_slice(), held),
-            None => return,
-        };
-        if let Err(wrong) = went {
-            self.refuses(key, wrong, now / 1_000);
+    }
+
+    /// The rows of the pictures of a request have no room beside those of others now.
+    #[partial]
+    #[never_panics]
+    pub fn full(&mut self, key: u64, now: u64)
+        always io { ⊤ }
+    {
+        if let Some(case) = out(&mut self.cases, key) {
+            self.refuses(case, later(), now / 1_000);
             self.writes_all(now / 1_000);
         }
     }
@@ -628,6 +701,7 @@ impl Door {
     pub fn entered(&mut self, key: u64, id: Option<u64>, now: u64)
         always io { ⊤ }
     {
+        out(&mut self.cases, key);
         self.desk.entered(key, id, now / 1_000);
         self.writes_all(now / 1_000);
     }

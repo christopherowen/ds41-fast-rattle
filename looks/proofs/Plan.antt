@@ -2,12 +2,17 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Plan {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 use Rattle.looks.crate.needs {𝓁} as goal
-from Rattle.images.specs use by_magic
+from Rattle.images.specs use IsPlan, by_magic, size_of
 from Rattle.images.types use size-Refusal as Refusal, size-Size as Size
-from RattleGenerated.Prelude use Err, Ok, Result
-from native.List use length
+from Rattle.looks.specs.Files use
+    Reads, Reads_grid, Reads_size, hash_of_file, picked, picked_from, said, taken, too_many, unplanned, with_file, wrong_at
+from Rattle.looks.types use plan-File as File, plan-Wrong as Wrong
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
+from native.Bool use ltb
+from native.List use get_elem?, length, length-append, set
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -16,18 +21,240 @@ is-short : (file : List ℕ) (png jpeg : Result Size Refusal) (size : Size) → 
     → length file ≤ 18874368
 is-short file png jpeg size is = grind (is)
 
-pub plan-planned-returns : goal.plan-planned-returns-goal
-plan-planned-returns it =
-    let short = is-short it.args.file.now _ _ it.in-Ok.field-0 (sym it.size.ensures.value ∙ it.in-Ok.is) in
-    grind (short)
+-- ## The order in which a prompt shows them
 
-map-append : {A B : Type 0} (f : A → B) (front : List A) (last : A) → map f (front ++ [ last ]) ≡ map f front ++ [ f last ]
-map-append f [] last = grind
-map-append f (one ∷ front) last = grind (map-append f front last)
+one-taken : (left : List (Option File)) (at : ℕ) → taken at left ≡ set left at None
+one-taken [] at = grind
+one-taken (first ∷ later) zero = refl
+one-taken (first ∷ later) (suc at) = ap (λ it. first ∷ it) (one-taken later at)
 
-pub plan-files-loop-one-preserved : goal.plan-files-loop-one-preserved-goal
-plan-files-loop-one-preserved it =
-    (it.if-rows.is, grind (map-append, append_assoc))
+no-more : (left : List (Option File)) (at : ℕ) → get_elem? left at ≡ Some None → set left at None ≡ left
+no-more [] at is = grind (is)
+no-more (first ∷ later) zero is = grind (is)
+no-more (first ∷ later) (suc at) is = ap (λ it. first ∷ it) (no-more later at is)
 
-pub plan-files-returns-clause-same : goal.plan-files-returns-clause-same-goal
-plan-files-returns-clause-same it = grind (append-nil)
+none-there : (left : List (Option File)) (at : ℕ) → length left ≤ at → get_elem? left at ≡ None
+none-there [] at over = grind
+none-there (first ∷ later) zero over = grind (over)
+none-there (first ∷ later) (suc at) over = none-there later at (omega only (over))
+
+-- One more place of the order, by what is there.
+some-next : (left : List (Option File)) (at : ℕ) (rest : List ℕ) (file : File) → get_elem? left at ≡ Some (Some file)
+    → picked_from left (at ∷ rest) ≡ file ∷ picked_from (set left at None) rest
+some-next left at rest file is =
+    ap (λ one. elim one [ | Some (Some file) ↦ file ∷ picked_from (taken at left) rest | _ ↦ picked_from left rest ]) is
+      ∙ ap (λ left. file ∷ picked_from left rest) (one-taken left at)
+
+gone-next : (left : List (Option File)) (at : ℕ) (rest : List ℕ) → get_elem? left at ≡ Some None
+    → picked_from left (at ∷ rest) ≡ picked_from left rest
+gone-next left at rest is =
+    ap (λ one. elim one [ | Some (Some file) ↦ file ∷ picked_from (taken at left) rest | _ ↦ picked_from left rest ]) is
+
+none-next : (left : List (Option File)) (at : ℕ) (rest : List ℕ) → get_elem? left at ≡ None
+    → picked_from left (at ∷ rest) ≡ picked_from left rest
+none-next left at rest is =
+    ap (λ one. elim one [ | Some (Some file) ↦ file ∷ picked_from (taken at left) rest | _ ↦ picked_from left rest ]) is
+
+pub plan-shown-loop-file-preserved : goal.plan-shown-loop-file-preserved-goal
+plan-shown-loop-file-preserved it =
+    let left = it.loop-file.left in
+    let rest = it.borrow-next.new in
+    let step : it.loop-file.file-iterator ≡ it.in-Some.field-0 ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    ap (λ all. all ++ map Some rest) it.push.ensures.value ∙ append_assoc left [ Some it.in-Some.field-0 ] (map Some rest)
+      ∙ ap (λ all. left ++ map Some all) (sym step) ∙ it.loop-file.invariant
+
+pub plan-shown-loop-at-init : goal.plan-shown-loop-at-init-goal
+plan-shown-loop-at-init it =
+    let left = it.loop-file.left in
+    let done : it.loop-file.file-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let all : left ≡ map Some it.args.files =
+          sym (append-nil left) ∙ ap (λ rest. left ++ map Some rest) (sym done) ∙ it.loop-file.invariant in
+    let order : it.into_iter-2.result ≡ it.args.order.now = grind only (it.into_iter-2.ensures.value) in
+    ap (λ front. front ++ picked_from left it.into_iter-2.result) it.new-all.ensures.value
+      ∙ ap (λ left. picked_from left it.into_iter-2.result) all ∙ ap (picked_from (map Some it.args.files)) order
+
+pub plan-shown-loop-at-preserved : goal.plan-shown-loop-at-preserved-goal
+plan-shown-loop-at-preserved it =
+    let left = it.loop-at.left in
+    let all = it.loop-at.all in
+    let rest = it.borrow-next-2.new in
+    let at = it.in-Some-next.field-0.now in
+    let step : it.loop-at.at-iterator ≡ at ∷ rest = grind only (it.next-2.ensures.value, it.in-Some-next.is) in
+    let had : all ++ picked_from left (at ∷ rest) ≡ picked it.args.files it.args.order.now =
+          ap (λ order. all ++ picked_from left order) (sym step) ∙ it.loop-at.invariant in
+    elim it.if-at-len.branch [
+      | inl way ↦
+          let new : it.if-at-len.left ≡ set left at None =
+                grind only (way.left-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value,
+                  way.take.ensures.unnamed-2) in
+          let here : get_elem? left at ≡ Some way.take.result =
+                grind only (way.deref_mut.ensures.before, way.element-value.is, way.take.ensures.value) in
+          elim way.after-match-take.branch [
+            | inl there ↦
+                let file = there.in-Some-take.field-0 in
+                let more : it.if-at-len.all ≡ all ++ [ file ] = way.all-is ∙ there.all-is ∙ there.push-in-Some.ensures.value in
+                ap (λ all. all ++ picked_from it.if-at-len.left rest) more
+                  ∙ append_assoc all [ file ] (picked_from it.if-at-len.left rest)
+                  ∙ ap (λ left. all ++ file ∷ picked_from left rest) new
+                  ∙ ap (λ files. all ++ files) (sym (some-next left at rest file (here ∙ ap (λ one. Some one) there.in-Some-take.is))) ∙ had
+            | inr gone ↦
+                let none = here ∙ ap (λ one. Some one) gone.in-None-take.is in
+                ap (λ all. all ++ picked_from it.if-at-len.left rest) (way.all-is ∙ gone.all-is)
+                  ∙ ap (λ left. all ++ picked_from left rest) (new ∙ no-more left at none)
+                  ∙ ap (λ files. all ++ files) (sym (gone-next left at rest none)) ∙ had
+          ]
+      | inr way ↦
+          let over : length left ≤ at = subst (λ count. count ≤ at) it.len.ensures.value way.if-at-len.is in
+          ap (λ all. all ++ picked_from it.if-at-len.left rest) way.all-is
+            ∙ ap (λ left. all ++ picked_from left rest) way.left-is
+            ∙ ap (λ files. all ++ files) (sym (none-next left at rest (none-there left at over))) ∙ had
+    ]
+
+pub plan-shown-returns : goal.plan-shown-returns-goal
+plan-shown-returns it =
+    let all = it.loop-at.all in
+    let done : it.loop-at.at-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
+    sym (append-nil all) ∙ ap (λ order. all ++ picked_from it.loop-at.left order) (sym done) ∙ it.loop-at.invariant
+
+-- ## The files, one after the other
+
+abbrev Read : Type 0
+Read = Result (List File) Wrong
+
+when-true : {A B : Type 0} (test : Bool) → test ≡ true → A → cond test A B
+when-true true is here = here
+when-true false is here = absurd (grind (is))
+
+when-false : {A B : Type 0} (test : Bool) → test ≡ false → B → cond test A B
+when-false true is here = absurd (grind (is))
+when-false false is here = here
+
+-- What comes of the rest of a request.
+abbrev Later : (at : ℕ) → (rest : List (List ℕ)) → (rows : ℕ) → Read → Type 0
+Later at rest rows later = Reads (at + 1) rows rest later
+
+-- What the loop knows, for a file that is wrong.
+stops : (those : List (List ℕ)) (all : List File) (rows : ℕ) (left rest : List (List ℕ)) (bytes : List ℕ) (wrong : Wrong)
+    → left ≡ bytes ∷ rest
+    → ((came : Read) → Reads (length all) rows left came
+      → Reads 0 0 those (elim came [ Ok files ↦ Ok (all ++ files) | Err wrong ↦ Err wrong ]))
+    → Reads_size (length all) rows bytes (Later (length all) rest) (size_of bytes) (Err wrong) → Reads 0 0 those (Err wrong)
+stops those all rows left rest bytes wrong step had first =
+    had (Err wrong) (subst (λ left. Reads (length all) rows left (Err wrong)) (sym step) first)
+
+pub plan-files-returns-in-Err : goal.plan-files-returns-in-Err-goal
+plan-files-returns-in-Err it =
+    let bytes = it.in-Some.field-0 in
+    let rest = it.borrow-next.new in
+    let all = it.loop-bytes.all in
+    let step : it.loop-bytes.bytes-iterator ≡ bytes ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let sized : size_of bytes ≡ Err it.in-Err.field-0 =
+          ap size_of (sym it.as_slice.ensures.value) ∙ sym it.size.ensures.value ∙ it.in-Err.is in
+    let why : it.text.result ≡ said it.in-Err.field-0 = it.text.ensures.value ∙ it.refusal.ensures.value in
+    let is : it.wrong.result ≡ wrong_at (length all) (said it.in-Err.field-0) =
+          it.wrong.ensures.value ∙ ap (λ at. wrong_at at it.text.result) it.len-at.ensures.value ∙ ap (wrong_at (length all)) why in
+    stops it.args.those all it.loop-bytes.rows it.loop-bytes.bytes-iterator rest bytes it.wrong.result step it.loop-bytes.invariant.1
+      (subst (λ size. Reads_size (length all) it.loop-bytes.rows bytes (Later (length all) rest) size (Err it.wrong.result)) (sym sized)
+        (ap (λ wrong. Err wrong) is))
+
+pub plan-files-returns-in-Err-2 : goal.plan-files-returns-in-Err-2-goal
+plan-files-returns-in-Err-2 it =
+    let bytes = it.in-Some.field-0 in
+    let rest = it.borrow-next.new in
+    let all = it.loop-bytes.all in
+    let rows = it.loop-bytes.rows in
+    let size = it.in-Ok.field-0 in
+    let step : it.loop-bytes.bytes-iterator ≡ bytes ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let sized : size_of bytes ≡ Ok size = ap size_of (sym it.as_slice.ensures.value) ∙ sym it.size.ensures.value ∙ it.in-Ok.is in
+    let why : it.text-in-Err.result ≡ unplanned it.in-Err-plan.field-0 = it.text-in-Err.ensures.value ∙ it.unplanned.ensures.value in
+    let is : it.wrong-in-Err.result ≡ wrong_at (length all) (unplanned it.in-Err-plan.field-0) =
+          it.wrong-in-Err.ensures.value ∙ ap (λ at. wrong_at at it.text-in-Err.result) it.len-at.ensures.value
+            ∙ ap (wrong_at (length all)) why in
+    let wrong = it.wrong-in-Err.result in
+    stops it.args.those all rows it.loop-bytes.bytes-iterator rest bytes wrong step it.loop-bytes.invariant.1
+      (subst (λ size. Reads_size (length all) rows bytes (Later (length all) rest) size (Err wrong)) (sym sized)
+        (it.plan.result, it.plan.ensures.value,
+          subst (λ planned. Reads_grid (length all) rows bytes size (Later (length all) rest) planned (Err wrong)) (sym it.in-Err-plan.is)
+            (ap (λ wrong. Err wrong) is)))
+
+pub plan-files-overflow_add-rows : goal.plan-files-overflow_add-rows-goal
+plan-files-overflow_add-rows it = omega only (it.loop-bytes.invariant.0, it.ranges-grid.grid-tokens)
+
+pub plan-files-returns-then-rows : goal.plan-files-returns-then-rows-goal
+plan-files-returns-then-rows it =
+    let bytes = it.in-Some.field-0 in
+    let rest = it.borrow-next.new in
+    let all = it.loop-bytes.all in
+    let rows = it.loop-bytes.rows in
+    let size = it.in-Ok.field-0 in
+    let grid = it.in-Ok-plan.field-0 in
+    let step : it.loop-bytes.bytes-iterator ≡ bytes ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let sized : size_of bytes ≡ Ok size = ap size_of (sym it.as_slice.ensures.value) ∙ sym it.size.ensures.value ∙ it.in-Ok.is in
+    let why : it.too_many.result ≡ too_many (rows + grid.tokens) = it.too_many.ensures.value ∙ ap too_many it.rows.is in
+    let is : it.wrong-then-rows.result ≡ wrong_at (length all) (too_many (rows + grid.tokens)) =
+          it.wrong-then-rows.ensures.value ∙ ap (λ at. wrong_at at it.too_many.result) it.len-at.ensures.value
+            ∙ ap (wrong_at (length all)) why in
+    let wrong = it.wrong-then-rows.result in
+    let over : ltb 26214 (rows + grid.tokens) ≡ true = grind only (it.rows.is, it.if-rows.is) in
+    stops it.args.those all rows it.loop-bytes.bytes-iterator rest bytes wrong step it.loop-bytes.invariant.1
+      (subst (λ size. Reads_size (length all) rows bytes (Later (length all) rest) size (Err wrong)) (sym sized)
+        (it.plan.result, it.plan.ensures.value,
+          subst (λ planned. Reads_grid (length all) rows bytes size (Later (length all) rest) planned (Err wrong)) (sym it.in-Ok-plan.is)
+            (when-true (ltb 26214 (rows + grid.tokens)) over (ap (λ wrong. Err wrong) is))))
+
+pub plan-files-invariant_of : goal.plan-files-invariant_of-goal
+plan-files-invariant_of it =
+    let bytes = it.in-Some.field-0 in
+    let sized : size_of bytes ≡ Ok it.in-Ok.field-0 =
+          ap size_of (sym it.as_slice.ensures.value) ∙ sym it.size.ensures.value ∙ it.in-Ok.is in
+    let plan : IsPlan it.in-Ok.field-0.width it.in-Ok.field-0.height (Ok it.in-Ok-plan.field-0) =
+          subst (IsPlan it.in-Ok.field-0.width it.in-Ok.field-0.height) it.in-Ok-plan.is it.plan.ensures.value in
+    let (_, _, _, _, _, _, _, _, small, _, _, _, _, _) = plan in
+    record {
+      own = it.of-key.ensures.value ∙ ap hash_of_file it.as_slice-2.ensures.value;
+      few = is-short bytes _ _ it.in-Ok.field-0 sized;
+      small = small;
+    }
+
+together : (all more : List File) (file : File) → more ≡ all ++ [ file ] → (came : Read)
+    → elim (with_file file came) [ Ok files ↦ Ok (all ++ files) | Err wrong ↦ Err wrong ]
+      ≡ elim came [ Ok files ↦ Ok (more ++ files) | Err wrong ↦ Err wrong ]
+together all more file is (Ok files) = ap (λ all. Ok all) (sym (append_assoc all [ file ] files) ∙ ap (λ all. all ++ files) (sym is))
+together all more file is (Err wrong) = refl
+
+pub plan-files-loop-bytes-preserved : goal.plan-files-loop-bytes-preserved-goal
+plan-files-loop-bytes-preserved it =
+    let bytes = it.in-Some.field-0 in
+    let rest = it.borrow-next.new in
+    let all = it.loop-bytes.all in
+    let rows = it.loop-bytes.rows in
+    let size = it.in-Ok.field-0 in
+    let grid = it.in-Ok-plan.field-0 in
+    let file : File = record { at = it.len-at.result; key = it.of-key.result; bytes = bytes; size = size; grid = grid; } in
+    let step : it.loop-bytes.bytes-iterator ≡ bytes ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
+    let sized : size_of bytes ≡ Ok size = ap size_of (sym it.as_slice.ensures.value) ∙ sym it.size.ensures.value ∙ it.in-Ok.is in
+    let room : ltb 26214 (rows + grid.tokens) ≡ false = grind only (it.rows.is, it.if-rows.is) in
+    let own : file.key.hash ≡ hash_of_file bytes = it.of-key.ensures.value ∙ ap hash_of_file it.as_slice-2.ensures.value in
+    let count : length it.borrow-push.new ≡ length all + 1 = ap length it.push.ensures.value ∙ length-append all [ file ] in
+    (it.if-rows.is, λ came later.
+      let more : Reads (length all + 1) (rows + grid.tokens) rest came =
+            subst (λ rows. Reads (length all + 1) rows rest came) it.rows.is
+              (subst (λ at. Reads at it.rows.result rest came) count later) in
+      let first : Reads (length all) rows (bytes ∷ rest) (with_file file came) =
+            subst (λ size. Reads_size (length all) rows bytes (Later (length all) rest) size (with_file file came)) (sym sized)
+              (it.plan.result, it.plan.ensures.value,
+                subst (λ planned. Reads_grid (length all) rows bytes size (Later (length all) rest) planned (with_file file came))
+                  (sym it.in-Ok-plan.is)
+                  (when-false (ltb 26214 (rows + grid.tokens)) room
+                    (file, came, (it.len-at.ensures.value, refl, refl, refl, own), more, refl))) in
+      subst (Reads 0 0 it.args.those) (together all it.borrow-push.new file it.push.ensures.value came)
+        (it.loop-bytes.invariant.1 (with_file file came)
+          (subst (λ left. Reads (length all) rows left (with_file file came)) (sym step) first)))
+
+pub plan-files-returns : goal.plan-files-returns-goal
+plan-files-returns it =
+    let all = it.loop-bytes.all in
+    let done : it.loop-bytes.bytes-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
+    let last : Reads (length all) it.loop-bytes.rows it.loop-bytes.bytes-iterator (Ok []) =
+          subst (λ left. Reads (length all) it.loop-bytes.rows left (Ok [])) (sym done) refl in
+    subst (λ all. Reads 0 0 it.args.those (Ok all)) (append-nil all) (it.loop-bytes.invariant.1 (Ok []) last)

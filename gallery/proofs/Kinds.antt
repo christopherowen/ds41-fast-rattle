@@ -12,7 +12,7 @@ from Rattle.resume.types use Engine
 from RattleGenerated.Prelude use None, Some, leb, ◌&&◌, ◌||◌
 from native.Bool use eqb, ltb
 from native.List use drop, drop_of_length-le, get_elem?, length
-from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add, mul-le-mul_right
+from native.Nat use div-eq_of_lt-le, div-mul-le_self, lt-div-mul-add
 from std.Bool use cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -61,18 +61,6 @@ matched-less (one ∷ donor) (other ∷ prompt) common = grind (matched-less don
 
 pub floor-is : {chunk : ℕ} (times value : ℕ) → times * chunk ≤ value → value < times * chunk + chunk → value / chunk ≡ times
 floor-is {chunk} times value low high = div-eq_of_lt-le chunk low (omega only (high))
-
-pub div-up : (chunk low high : ℕ) → 0 < chunk → low ≤ high → low / chunk ≤ high / chunk
-div-up chunk low high some up =
-    elim (compare (high / chunk) (low / chunk)) [
-      | inl less ↦
-          let more : (high / chunk + 1) * chunk ≤ low / chunk * chunk = mul-le-mul_right chunk (omega only (less)) in
-          absurd (omega only (more, up, div-mul-le_self low chunk, lt-div-mul-add {a = high} some))
-      | inr fine ↦ fine
-    ]
-  where
-    compare : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
-    compare a b = omega
 
 pub wider : (low high low' high' : ℕ) (marks : List Mark) → low' ≤ low → high ≤ high' → overlapped low high marks ≡ true
     → overlapped low' high' marks ≡ true

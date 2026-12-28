@@ -112,12 +112,6 @@ over: false }
 =>
                 first = seat.due();
 ----
-            } else {
-                self.acts.push(Act::Look(number));
-
-=>
-            } else {
-----
                 self.acts.push(Act::Enter(number, request));
                 self.tell(number, Event::Ask(work), now);
 =>
@@ -303,10 +297,6 @@ Some(Done::Fails(Fault::Numbers))
 =>
 
 ----
-Plan::Look(draft) => if draft.shown.is_empty() {
-=>
-Plan::Look(draft) => if !draft.shown.is_empty() {
-----
                 Some(seat) => seat.is_open(),
 =>
                 Some(seat) => seat.is_reading(),
@@ -348,18 +338,6 @@ pictures: Vec::new(), held: held_for(None, until) })
                     End::Stuck => Done::Fails(Fault::Form),
 =>
                     End::Stuck => Done::Fails(Fault::Numbers),
-----
-self.acts.push(Act::Settle(number, draft));
-=>
-self.acts.push(Act::Settle(0, draft));
-----
-if seat.is_open() || seat.looks().is_some() {
-=>
-if seat.looks().is_some() {
-----
-if seat.is_open() || seat.looks().is_some() {
-=>
-if seat.is_open() {
 ----
         Some(told_fault(Fault::Gone))
 =>

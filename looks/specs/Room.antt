@@ -1,0 +1,72 @@
+-- Whether there is room for the pictures of one more request. Sums end at the largest number of 64 bits.
+
+from native.Bool use ltb
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.json.specs use ascii
+from Rattle.looks.types use Group, plan-File as File, plan-Wrong as Wrong, room-Beside as Beside
+from RattleGenerated.Prelude use None, Option, Some, min
+from std.Bool use cond, false, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub sum : ℕ → ℕ → ℕ
+sum one other = min (one + other) 18446744073709551615
+
+abbrev pub patches_in : File → ℕ
+patches_in file = file.grid.rows * file.grid.columns * 2352
+
+abbrev pub needs_from : (all : ℕ) → List File → ℕ
+needs_from all [] = all
+needs_from all (file ∷ rest) = needs_from (sum all (patches_in file)) rest
+
+abbrev pub needs_in : List File → ℕ
+needs_in files = needs_from 0 files
+
+abbrev pub needs_then : (all : ℕ) → List Group → ℕ
+needs_then all [] = all
+needs_then all (group ∷ rest) = needs_then (sum all group.needs) rest
+
+abbrev pub needs_all : List Group → ℕ
+needs_all groups = needs_then 0 groups
+
+abbrev pub mib : ℕ → ℕ
+mib bytes = sum bytes 1048575 / 1048576
+
+abbrev pub bytes_of : (mib : ℕ) → ℕ
+bytes_of mib = min (mib * 1048576) 18446744073709551615
+
+-- What there would be above the floor without these files: at least 256 MiB count, and at most 1 GiB.
+abbrev pub files_limit : (all free floor : ℕ) → ℕ
+files_limit all free floor =
+    let above = sum all (bytes_of free) - bytes_of floor in
+    cond (ltb above 268435456) 268435456 (cond (ltb above 1073741824) above 1073741824)
+
+abbrev pub never : (needs : ℕ) → List ℕ
+never needs = ascii "the pixels of the images in this request need "
+    ++ (of_natural (mib needs) ++ ascii " MiB, the server takes 256 MiB at a time: send fewer or smaller ones")
+
+abbrev pub patches_full : (held needs : ℕ) → List ℕ
+patches_full held needs = ascii "vision host memory budget exceeded (active=" ++ (of_natural held
+    ++ (ascii " + need=" ++ (of_natural needs ++ ascii " > cap=268435456 bytes)")))
+
+abbrev pub files_full : (held needs limit : ℕ) → List ℕ
+files_full held needs limit = ascii "vision host memory budget exceeded: waiting requests hold " ++ (of_natural (mib held)
+    ++ (ascii " MiB of images and long inputs, this one needs " ++ (of_natural (mib needs)
+    ++ (ascii " MiB, the limit is " ++ (of_natural (mib limit) ++ (ascii " MiB now; "
+    ++ cond (ltb limit needs) (ascii "the input is too large, send less") (ascii "try again later or send less")))))))
+
+abbrev pub later : List ℕ → Wrong
+later why = record { at = None; is_full = true; why = why; }
+
+-- A request whose pictures alone need more than 256 MiB can never have them, unless it only seems so because no slot is
+-- free. Then there has to be room for the files that wait, and for the patches of all.
+abbrev pub judged : Beside → (waiting needs : ℕ) → Option Wrong
+judged beside waiting needs =
+    let files = sum beside.files beside.keeps in
+    let limit = files_limit files beside.free beside.floor in
+    let held = sum beside.patches waiting in
+    cond (ltb 268435456 needs)
+      (Some (cond beside.is_busy (later (ascii "not enough free memory for this request right now, try again in a minute"))
+        (record { at = None; is_full = false; why = never needs; })))
+      (cond (ltb limit files) (Some (later (files_full beside.files beside.keeps limit)))
+        (cond (ltb 268435456 held || ltb (268435456 - held) needs) (Some (later (patches_full held needs))) None))

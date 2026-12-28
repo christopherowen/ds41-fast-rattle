@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.desk.specs.Apart use IsNew, moved-fewer, fewer-fine, told-fine
-from Rattle.desk.specs.State use IsApart, IsSound, Spot, State, all_seated, has_seat, rising, view_places
+from Rattle.desk.specs.State use IsApart, IsSound, State, all_seated, has_seat, rising, view_places
 from Rattle.desk.specs.Step use
     asked, asks_in, asks_of, cancel_after, find, first_whole, is_there, moved, place_of, told, whole_one,
     whole_seat, without
@@ -12,10 +12,10 @@ from Rattle.desk.specs.Views use
     told-put, whole-at, whole-none, whole-there, without-absent, without-there
 from Rattle.desk.types use Act, Place
 from Rattle.http.types use Request
-from Rattle.intake.types use Draft, Task
-from Rattle.seat.specs use Moment, Place as Seated, drafted, has_same, is_whole, looks, number_in, requested, step, view
+from Rattle.intake.types use Task
+from Rattle.seat.specs use Moment, Place as Seated, has_same, is_whole, number_in, requested, step, view
 from Rattle.seat.specs.Meaning use eqb-same, true_or_not
-from Rattle.seat.types use Asks, Ends, Limits, Looks, Open, Reads, Runs, Seat, Stage, Whole
+from Rattle.seat.types use Asks, Ends, Limits, Open, Reads, Runs, Seat, Stage, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use None, Option, Some, cond, ⊤
 from native.Bool use eqb
@@ -239,28 +239,6 @@ pub record Moves (number : ℕ) (to : Seated → Seated) (places after : List Pl
   pub is : moved number to (view_places places) ≡ view_places after
   pub seated : all_seated places ≡ true → all_seated after ≡ true
 
-pub moves-one : (number : ℕ) (to : Seated → Seated) (places after : List Place) (one : Place) (at : ℕ)
-    → (seat next : Seat) → place_of number places ≡ Some at → get_elem? places at ≡ Some one → one.seat ≡ Some seat
-    → after ≡ put at one.number next places → view next ≡ to (view seat) → Moves number to places after
-moves-one number to places after one at seat next found there has after-is is =
-    let split = split-of number places one at found there in
-    subst (λ after. Moves number to places after) (sym after-is)
-      (subst (λ n. Moves n to places (put at one.number next places)) (number-is number places one at found there)
-        (record {
-          is = moved-there at places one seat next to split has is;
-          seated = seated-put one.number at places one next split;
-        }))
-
--- One that isn't moved.
-pub stays-there : (number : ℕ) (spots : List Spot) → moved number (λ place. place) spots ≡ spots
-stays-there _ [] = refl
-stays-there number (spot ∷ rest) = by (true_or_not (eqb spot.number number)) (stays-there number rest)
-  where
-    by : (eqb spot.number number ≡ true) ⊎ (eqb spot.number number ≡ false)
-        → moved number (λ place. place) rest ≡ rest → moved number (λ place. place) (spot ∷ rest) ≡ spot ∷ rest
-    by (inl here) _ = grind only here
-    by (inr other) more = grind only (other, more)
-
 pub moves-sound : (number : ℕ) (to : Seated → Seated) (places after : List Place) (next : ℕ)
     → ((place : Seated) → has_same (number_in (to place).stage) (number_in place.stage) ≡ true)
     → Moves number to places after → IsSound next places → IsSound next after
@@ -284,49 +262,9 @@ requested-same place = by place.stage
     by (Whole _) = refl
     by (Reads reader told) = same-number (Reads reader told)
     by Open = refl
-    by (Looks draft) = same-number (Looks draft)
     by (Asks work) = same-number (Asks work)
     by (Runs id work) = same-number (Runs id work)
     by Ends = refl
-
-pub drafted-same : (place : Seated) → has_same (number_in (drafted place).0.stage) (number_in place.stage) ≡ true
-drafted-same place = by place.stage
-  where
-    by : (stage : Stage)
-        → has_same (number_in (drafted (record place { stage = stage; })).0.stage) (number_in stage) ≡ true
-    by (Whole request) = same-number (Whole request)
-    by (Reads reader told) = same-number (Reads reader told)
-    by Open = refl
-    by (Looks _) = refl
-    by (Asks work) = same-number (Asks work)
-    by (Runs id work) = same-number (Runs id work)
-    by Ends = refl
-
--- A conversation is there if and only if somebody can take it.
-pub drafted-is : (place : Seated) → (drafted place).1 ≡ looks place.stage
-drafted-is place = by place.stage
-  where
-    by : (stage : Stage) → (drafted (record place { stage = stage; })).1 ≡ looks stage
-    by (Whole _) = refl
-    by (Reads _ _) = refl
-    by Open = refl
-    by (Looks _) = refl
-    by (Asks _) = refl
-    by (Runs _ _) = refl
-    by Ends = refl
-
-pub drafted-none : (place : Seated) → (drafted place).1 ≡ None → (drafted place).0 ≡ place
-drafted-none place = by place.stage
-  where
-    by : (stage : Stage) → (drafted (record place { stage = stage; })).1 ≡ None
-        → (drafted (record place { stage = stage; })).0 ≡ record place { stage = stage; }
-    by (Whole _) _ = refl
-    by (Reads _ _) _ = refl
-    by Open _ = refl
-    by (Looks _) none = absurd (grind only none)
-    by (Asks _) _ = refl
-    by (Runs _ _) _ = refl
-    by Ends _ = refl
 
 pub requested-some : (place : Seated) → is_whole place.stage ≡ true → (requested place).1 ≡ None → {A : Type 0} → A
 requested-some place = by place.stage
@@ -336,7 +274,6 @@ requested-some place = by place.stage
     by (Whole _) _ none = absurd (grind only none)
     by (Reads _ _) never _ = absurd (grind only never)
     by Open never _ = absurd (grind only never)
-    by (Looks _) never _ = absurd (grind only never)
     by (Asks _) never _ = absurd (grind only never)
     by (Runs _ _) never _ = absurd (grind only never)
     by Ends never _ = absurd (grind only never)

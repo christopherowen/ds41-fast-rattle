@@ -1,0 +1,145 @@
+//! Whether there is room for the pictures of one more request.
+//!
+//! The patches of all requests may take 256 MiB together: `MAX_OUTSTANDING_VISION_HOST_BYTES`. A request whose pictures
+//! alone need more is told so (`pixels_can_fit`), and has to send fewer. Another one may try again later.
+//!
+//! A file stays until its pixels are read, or the engine has the request. Such files may take 256 MiB too, and up to 1
+//! GiB while no computer is short of memory: `reserve_kept` with `kept_file_limit`.
+
+ghost { from Prim.Native.Nat use ◌≤◌ };
+ghost { from Rattle.json.specs use ascii };
+ghost { from Rattle.looks.specs.Room use files_full, files_limit, judged, later, mib, needs_in, never, patches_full };
+ghost { from native.List use length };
+
+use crate::plan::{text, File, Wrong};
+use decimal::fixed::push_number;
+use images::limits::{patch_bytes, MOST_HELD};
+use std::vec::Vec;
+
+/// `MIN_KEPT_FILE_BYTES` and `MAX_KEPT_FILE_BYTES`
+const FEWEST_KEPT: u64 = 268_435_456;
+const MOST_KEPT: u64 = 1_073_741_824;
+
+/// What else there is when a request wants pictures read. All are bytes but the last two.
+#[derive(Clone, Copy)]
+pub struct Beside {
+    /// The patches that are there, of all requests. Those that requests wait for in `Looks` come on top.
+    pub patches: u64,
+    /// The files that other requests keep.
+    pub files: u64,
+    /// Its own ones.
+    pub keeps: u64,
+    /// It has to wait for a slot in any case. When it gets one, it may need fewer of its pictures.
+    pub is_busy: bool,
+    /// The least memory that any computer has, and what has to stay free, in MiB.
+    pub free: u64,
+    pub floor: u64,
+}
+
+/// The bytes that the patches of these files need.
+#[total]
+pub fn needs_of(files: &[File]) -> u64
+    ensures { result ≡ needs_in files.now }
+{
+    let mut all: u64 = 0;
+    for file in files {
+        all = all.saturating_add(patch_bytes(file.grid.rows, file.grid.columns));
+    }
+    all
+}
+
+/// Rounded up.
+#[total]
+fn mib(bytes: u64) -> u64
+    ensures { result ≡ mib bytes }
+{
+    bytes.saturating_add(1_048_575) / 1_048_576
+}
+
+/// How many bytes all files together may have, if they have `all`. They are in memory already.
+#[total]
+fn files_limit(all: u64, free: u64, floor: u64) -> u64
+    ensures { result ≡ files_limit all free floor }
+{
+    let there = all.saturating_add(free.saturating_mul(1_048_576));
+    let above = there.saturating_sub(floor.saturating_mul(1_048_576));
+    if above < FEWEST_KEPT {
+        return FEWEST_KEPT;
+    }
+    if above < MOST_KEPT { above } else { MOST_KEPT }
+}
+
+/// `never_fit_text`
+#[total]
+fn never(needs: u64) -> Vec<u8>
+    ensures { result ≡ never needs }
+{
+    let mut out = text(b"the pixels of the images in this request need ");
+    push_number(&mut out, mib(needs));
+    out.extend_from_copies(b" MiB, the server takes 256 MiB at a time: send fewer or smaller ones");
+    out
+}
+
+/// What `try_reserve` says of patches.
+#[total]
+fn patches_full(held: u64, needs: u64) -> Vec<u8>
+    ensures { result ≡ patches_full held needs }
+{
+    let mut out = text(b"vision host memory budget exceeded (active=");
+    push_number(&mut out, held);
+    out.extend_from_copies(b" + need=");
+    push_number(&mut out, needs);
+    out.extend_from_copies(b" > cap=268435456 bytes)");
+    out
+}
+
+/// What `reserve_waiting` says of files.
+#[total]
+fn files_full(held: u64, needs: u64, limit: u64) -> Vec<u8>
+    ensures { result ≡ files_full held needs limit }
+{
+    let mut out = text(b"vision host memory budget exceeded: waiting requests hold ");
+    push_number(&mut out, mib(held));
+    out.extend_from_copies(b" MiB of images and long inputs, this one needs ");
+    push_number(&mut out, mib(needs));
+    out.extend_from_copies(b" MiB, the limit is ");
+    push_number(&mut out, mib(limit));
+    out.extend_from_copies(b" MiB now; ");
+    out.extend_from_copies(if needs > limit {
+        b"the input is too large, send less"
+    } else {
+        b"try again later or send less"
+    });
+    out
+}
+
+/// What `refused_text` says when there is no memory.
+#[total]
+pub fn later() -> Wrong
+    ensures { result ≡ later (ascii "not enough free memory for this request right now, try again in a minute") }
+{
+    Wrong {
+        at: None, is_full: true, why: text(b"not enough free memory for this request right now, try again in a minute"),
+    }
+}
+
+/// Why a request can't have pictures read whose patches need so many bytes, or nothing if it can. Requests that came
+/// before wait for `waiting` bytes of them.
+#[total]
+pub fn judged(beside: &Beside, waiting: u64, needs: u64) -> Option<Wrong>
+    ensures { result ≡ judged beside.now waiting needs }
+{
+    if needs > MOST_HELD {
+        return Some(if beside.is_busy { later() } else { Wrong { at: None, is_full: false, why: never(needs) } });
+    }
+    let files = beside.files.saturating_add(beside.keeps);
+    let limit = files_limit(files, beside.free, beside.floor);
+    if files > limit {
+        return Some(Wrong { at: None, is_full: true, why: files_full(beside.files, beside.keeps, limit) });
+    }
+    let held = beside.patches.saturating_add(waiting);
+    if held > MOST_HELD || needs > MOST_HELD - held {
+        return Some(Wrong { at: None, is_full: true, why: patches_full(held, needs) });
+    }
+    None
+}

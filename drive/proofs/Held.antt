@@ -1,0 +1,92 @@
+-- What the mover has of pictures: which one goes, that there is room for the next one, and that it takes what it gets.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Held {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.drive.crate.needs {𝓁} as goal
+from Rattle.drive.specs.Pictures use All_look, Can_look, Goes
+from Rattle.drive.types use pictures-Held as Held, pictures-Picture as Picture
+from Rattle.orders.specs use Made, picture_fits, picture_rows
+from Rattle.orders.types use Order
+from Rattle.shown.specs use has_picture
+from RattleGenerated.Prelude use Some
+from native.List use get_elem?, length
+from native.Nat use mul-le-mul
+from std.Bool use true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Which one goes
+
+pub pictures-impl-Album-oldest-loop-one-preserved : goal.pictures-impl-Album-oldest-loop-one-preserved-goal
+pictures-impl-Album-oldest-loop-one-preserved it =
+    let step : it.loop-one.one-iterator ≡ it.in-Some.field-0.now ∷ it.borrow-next.new =
+          grind only (it.next.ensures.value, it.in-Some.is) in
+    let one = it.in-Some.field-0.now in
+    let (each, had) = it.loop-one.invariant in
+    let among = each zero one (ap (λ all. get_elem? all zero) step) in
+    let more : (at : ℕ) (other : Held) → get_elem? it.borrow-next.new at ≡ Some other
+            → (there : ℕ) × (get_elem? it.args.self.now.held there ≡ Some other) =
+          λ at other is. each (suc at) other (ap (λ all. get_elem? all (suc at)) step ∙ is) in
+    elim it.after-if-is_older.branch [
+      | inl way ↦
+          (more, λ other is.
+            let same : one ≡ other = grind only (way.found-is, is) in
+            subst (λ other. (has_picture other.number it.args.shown.now.pictures ≡ true)
+                × Goes it.args.self.now it.args.waiting.now it.args.shown.now other.number) same
+              (sym way.has.ensures.value ∙ way.if-has.is, record {
+                one = one;
+                among = among;
+                is = refl;
+                unplaced = sym way.is_placed.ensures.value ∙ way.if-not-is_placed.is;
+                unowed = sym way.is_owed.ensures.value ∙ way.if-not-is_owed.is;
+                unawaited = sym way.is_awaited.ensures.value ∙ way.if-not-is_awaited.is;
+              }))
+      | inr way ↦ (more, λ other is. had other (sym way.found-is ∙ is))
+    ]
+
+-- ## The mover takes the patches
+
+-- A picture with 1024 rows has 9198 patches at most.
+short-patches : (high wide : ℕ) → picture_rows high wide ≤ 1024 → high * wide * 588 < 4294967296
+short-patches high wide few =
+    let a = (high + 2) / 3 in
+    let b = (wide + 2) / 3 in
+    let tall : high ≤ 3 * a = omega in
+    let broad : wide ≤ 3 * b = omega in
+    let product : high * wide ≤ 3 * a * (3 * b) = mul-le-mul {n₁ = high} {m₁ = wide} {n₂ = 3 * a} {m₂ = 3 * b} tall broad in
+    grind only (few, product)
+
+look-made : (number high wide : ℕ) (patches : List ℕ) → picture_fits high wide patches ≡ true → Made (Order.Look number high wide patches)
+look-made number high wide patches fits =
+    let few : picture_rows high wide ≤ 1024 = grind only (fits) in
+    let count : length patches ≡ high * wide * 588 = grind only (fits) in
+    let short : length patches < 4294967296 = subst (λ count. count < 4294967296) (sym count) (short-patches high wide few) in
+    grind only (fits, short)
+
+first-looks : (left : List Picture) (one : Picture) → All_look left → get_elem? left 0 ≡ Some one → Can_look one
+first-looks [] one look is = grind only (is)
+first-looks (first ∷ rest) one look is = let same : first ≡ one = grind only (is) in subst Can_look same look.0
+
+pub pictures-impl-Album-next-returns-clause-made : goal.pictures-impl-Album-next-returns-clause-made-goal
+pictures-impl-Album-next-returns-clause-made it order is =
+    let owing = it.element-value-2.value in
+    let one = it.element-value-3.value in
+    let look : Can_look one = first-looks owing.left one it.invariant_of-value-2.look (grind only (it.deref-3.ensures.value, it.element-value-3.is)) in
+    let same : it.element-value-4.value ≡ owing =
+          grind only (it.deref-2.ensures.value, it.element-value-2.is, it.deref-4.ensures.value, it.element-value-4.is) in
+    let still : it.element-value-5.value ≡ one =
+          grind only (same, it.deref-3.ensures.value, it.element-value-3.is, it.deref-5.ensures.value, it.element-value-5.is) in
+    let same-2 : it.element-value-6.value ≡ owing =
+          grind only (it.deref-2.ensures.value, it.element-value-2.is, it.deref-6.ensures.value, it.element-value-6.is) in
+    let still-2 : it.element-value-7.value ≡ one =
+          grind only (same-2, it.deref-3.ensures.value, it.element-value-3.is, it.deref-7.ensures.value, it.element-value-7.is) in
+    let patches : it.borrow-extend_from_copies.new ≡ one.patches =
+          grind only (still-2, it.new-patches.ensures.value, it.as_slice.ensures.value, it.extend_from_copies.ensures.value) in
+    let fits : picture_fits one.mark.rows one.mark.columns one.patches ≡ true =
+          grind only (look.0, still, it.is_empty.ensures.value, it.if-is_empty.is) in
+    let gives : Order.Look it.loop-shown.number one.mark.rows one.mark.columns it.borrow-extend_from_copies.new ≡ order = grind only (is) in
+    subst Made gives
+      (look-made it.loop-shown.number one.mark.rows one.mark.columns it.borrow-extend_from_copies.new
+        (subst (λ patches. picture_fits one.mark.rows one.mark.columns patches ≡ true) (sym patches) fits))

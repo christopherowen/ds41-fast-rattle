@@ -687,12 +687,6 @@ if is_older && shown.has(one.number) && !shown
 =>
 if is_older && !shown
 ----
-let Some(number) = self.oldest(shown) else {
-                return Step::Refuse(slot);
-=>
-let Some(number) = self.oldest(shown) else {
-                return Step::Refuse(0);
-----
 branches.as_slice())
         && !shown.has_places(part.slot) && shown
 =>
@@ -1070,3 +1064,146 @@ if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Drafts) }
 text, prompt: job.prompt })
 =>
 text, prompt: 0 })
+----
+let Some(number) = self.oldest(shown, waiting) else {
+                return Step::Refuse(slot);
+=>
+let Some(number) = self.oldest(shown, waiting) else {
+                return Step::Nothing;
+----
+let Some(number) = self.oldest(shown, waiting) else {
+=>
+let Some(number) = self.oldest(shown, &[]) else {
+----
+    ensures { result ≡ is_after kept one.now }
+{
+    one.mark.start as u64 + one.mark.count as u64 > kept as u64
+=>
+    ensures { result ≡ is_after kept one.now }
+{
+    one.mark.start as u64 > kept as u64
+----
+    ensures { result ≡ is_after kept one.now }
+{
+    one.mark.start as u64 + one.mark.count as u64 > kept as u64
+=>
+    ensures { result ≡ is_after kept one.now }
+{
+    one.mark.start as u64 + one.mark.count as u64 >= kept as u64
+----
+        if is_after(kept, one) && one.mark.key.is(key) {
+            return true;
+=>
+        if one.mark.key.is(key) {
+            return true;
+----
+        if is_after(kept, one) && one.mark.key.is(key) {
+            return true;
+=>
+        if is_after(kept, one) {
+            return true;
+----
+        if is_after(kept, one) {
+            all = all.saturating_add(one.mark.count as u64);
+        }
+=>
+        all = all.saturating_add(one.mark.count as u64);
+----
+            if shown.is_placed(one.number) {
+                all = all.saturating_add(one.rows as u64);
+            }
+=>
+            all = all.saturating_add(one.rows as u64);
+----
+            all = rows_from(all, 0, one.left.as_slice());
+=>
+            all = rows_from(0, 0, one.left.as_slice());
+----
+            all = all.saturating_add(one.rows);
+
+=>
+            all = one.rows;
+
+----
+one.patches.is_empty() && !self.album.has(&one.mark.key)
+            && !comes_before
+=>
+one.patches.is_empty()
+            && !comes_before
+----
+&& !self.album.has(&one.mark.key)
+            && !comes_before(kept, &one.mark.key, pictures.split_at(at).0)
+=>
+&& !self.album.has(&one.mark.key)
+----
+is_after(kept, one) && one.patches.is_empty() && !self
+=>
+one.patches.is_empty() && !self
+----
+        let kept = if is_busy || pictures.is_empty() { 0 } else { self.reuses(engine, request) };
+=>
+        let kept = if pictures.is_empty() { 0 } else { self.reuses(engine, request) };
+----
+            return Sight::Lacks { which, is_busy };
+=>
+            return Sight::Lacks { which, is_busy: false };
+----
+if rows.saturating_add(self.rows_due(shown)) > MOST_ROWS as u64 {
+=>
+if rows > MOST_ROWS as u64 {
+----
+if rows.saturating_add(self.rows_due(shown)) > MOST_ROWS as u64 {
+=>
+if rows.saturating_add(self.rows_due(shown)) >= MOST_ROWS as u64 {
+----
+        let rows = rows_from(0, kept, pictures);
+=>
+        let rows = rows_from(0, 0, pictures);
+----
+self.waiting.push(Waiting { id, request, rows, first: None });
+=>
+self.waiting.push(Waiting { id, request, rows: 0, first: None });
+----
+        if one.patches.is_empty() && one.mark.key.is(key) {
+            return true;
+=>
+        if one.mark.key.is(key) {
+            return true;
+----
+            if one.key.is(key) {
+                return true;
+            }
+        }
+        false
+=>
+            if one.key.is(key) {
+                return false;
+            }
+        }
+        true
+----
+one.patches.is_empty() || picture_fits(
+=>
+picture_fits(
+----
+        if self.owing[at].left[0].patches.is_empty() {
+            // It was to be here, or the request was to need none of its rows.
+            return Step::Refuse(slot);
+        }
+
+=>
+        if !self.owing[at].left[0].patches.is_empty() {
+            // It was to be here, or the request was to need none of its rows.
+            return Step::Refuse(slot);
+        }
+
+----
+&& !self.is_owed(&one.key)
+                && !is_awaited(&one.key, waiting)
+=>
+&& !is_awaited(&one.key, waiting)
+----
+&& !self.is_owed(&one.key)
+                && !is_awaited(&one.key, waiting)
+=>
+&& !self.is_owed(&one.key)

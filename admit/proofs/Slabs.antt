@@ -104,8 +104,8 @@ starts : {choices : List Start} {at : ℕ} {start : Start} → get_elem? choices
     → start ≡ start_at choices at
 starts found below = read {𝓁} Start.Cold below refl found
 
-pub memory-slabs-impl-Memory-lacks-loop-at-preserved : goal.memory-slabs-impl-Memory-lacks-loop-at-preserved-goal
-memory-slabs-impl-Memory-lacks-loop-at-preserved it =
+pub memory-slabs-impl-Memory-first-loop-at-preserved : goal.memory-slabs-impl-Memory-first-loop-at-preserved-goal
+memory-slabs-impl-Memory-first-loop-at-preserved it =
     let choices = it.args.choices.now in
     let here : it.element-choices.value ≡ start_at choices it.loop-at.at =
       starts {choices = choices} {at = it.loop-at.at} it.element-choices.is (omega only (it.if-at-len.is, it.len.ensures.value)) in
@@ -117,15 +117,10 @@ memory-slabs-impl-Memory-lacks-loop-at-preserved it =
               (ap (start_at choices) {x = other} {y = it.loop-at.at} (omega only (more, before, it.at.is)) ∙ sym here) can)
       ])
 
-pub memory-slabs-impl-Memory-lacks-returns : goal.memory-slabs-impl-Memory-lacks-returns-goal
-memory-slabs-impl-Memory-lacks-returns it =
+pub memory-slabs-impl-Memory-first-returns : goal.memory-slabs-impl-Memory-first-returns-goal
+memory-slabs-impl-Memory-first-returns it =
     let choices = it.args.choices.now in
     let now = it.args.self.now in
-    let start-is : it.if-at-len-2.start ≡ start_at choices it.loop-at.at =
-      elim it.if-at-len-2.branch [
-        | inl way ↦ way.start-is ∙ starts {choices = choices} {at = it.loop-at.at} way.element-choices.is (omega only (way.if-at-len-2.is, it.len-2.ensures.value))
-        | inr way ↦ way.start-is ∙ sym (get_or-eq_default choices Start.Cold (omega only (way.if-at-len-2.is, it.len-2.ensures.value)))
-      ] in
     let can : Usable (start_at choices it.loop-at.at) it.args.end now =
       elim it.not-then-at-len.branch [
         | inl way ↦ subst (λ start. Usable start it.args.end now)
@@ -133,6 +128,27 @@ memory-slabs-impl-Memory-lacks-returns it =
         | inr way ↦ subst (λ start. Usable start it.args.end now)
             (starts {choices = choices} {at = it.loop-at.at} way.element-choices.is (omega only (way.if-at-len.is, it.len.ensures.value)))
             (way.usable.ensures.yes way.if-not-usable.is)
+      ] in
+    record { usable = can; before = it.loop-at.invariant.1 }
+
+pub memory-slabs-impl-Memory-lacks-takes-requires-clause-can : goal.memory-slabs-impl-Memory-lacks-takes-requires-clause-can-goal
+memory-slabs-impl-Memory-lacks-takes-requires-clause-can it =
+    let choices = it.args.choices.now in
+    let start-is : it.if-at-len.start ≡ start_at choices it.first-at.result =
+      elim it.if-at-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = choices} {at = it.first-at.result} way.element-choices.is (omega only (way.if-at-len.is, it.len.ensures.value))
+        | inr way ↦ way.start-is ∙ sym (get_or-eq_default choices Start.Cold (omega only (way.if-at-len.is, it.len.ensures.value)))
+      ] in
+    subst (λ start. Usable start it.args.end it.args.self.now) (sym start-is) it.first-at.ensures.value.usable
+
+pub memory-slabs-impl-Memory-lacks-returns : goal.memory-slabs-impl-Memory-lacks-returns-goal
+memory-slabs-impl-Memory-lacks-returns it =
+    let choices = it.args.choices.now in
+    let now = it.args.self.now in
+    let start-is : it.if-at-len.start ≡ start_at choices it.first-at.result =
+      elim it.if-at-len.branch [
+        | inl way ↦ way.start-is ∙ starts {choices = choices} {at = it.first-at.result} way.element-choices.is (omega only (way.if-at-len.is, it.len.ensures.value))
+        | inr way ↦ way.start-is ∙ sym (get_or-eq_default choices Start.Cold (omega only (way.if-at-len.is, it.len.ensures.value)))
       ] in
     let more : it.if-takes-free.more ≡ it.takes.result - it.free_pages.result =
       elim it.if-takes-free.branch [
@@ -145,7 +161,7 @@ memory-slabs-impl-Memory-lacks-returns it =
         | inr way ↦ omega only (way.enough-is, way.enough.is)
       ] in
     let takes-is = it.takes.ensures.value ∙ ap (λ start. Rattle.admit.specs.Memory.takes start it.args.end now) start-is in
-    (it.loop-at.at, record { usable = can; before = it.loop-at.invariant.1 },
+    (it.first-at.result, it.first-at.ensures.value,
       elim it.if-more-enough.branch [
         | inl way ↦ omega only (way.value-is, way.if-more-enough.is, more, enough, takes-is, it.free_pages.ensures.counts, it.wanted.ensures.value,
             it.fork_pages.ensures.value, it.pages.ensures.value)

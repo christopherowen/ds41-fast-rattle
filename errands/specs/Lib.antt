@@ -1,11 +1,13 @@
 -- What an errand has to give.
 
 from Prim.Native.Nat use ℕ
-from Rattle.errands.types use Done, Errand, Line, Rules, Waiting, What
-from Rattle.intake.specs use IsTask, settled
-from Rattle.intake.types use Draft, Task
+from Rattle.errands.types use Done, Errand, Line, Rules, Sight, Waiting, What
+from Rattle.intake.specs use IsTask, picture_wrong, settled, voice_of
+from Rattle.intake.types use Draft, Say, Task, Voice
+from Rattle.looks.specs.Files use Reads, picked
+from Rattle.looks.types use plan-File as File, plan-Wrong as Wrong
 from Rattle.tokens.specs.Words use Vocabulary
-from RattleGenerated.Prelude use None, Option, Some, cond
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use eqb, ltb
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
@@ -15,24 +17,42 @@ abbrev pub is_none : {A : Type 0} → List A → Bool
 is_none [] = true
 is_none (_ ∷ _) = false
 
--- A conversation without pictures needn't wait for them.
-abbrev pub without_pictures : Vocabulary → (room : ℕ) → Task → Task
-without_pictures vocabulary room (Task.Look draft) =
-    cond (is_none draft.shown) (settled vocabulary draft [] room) (Task.Look draft)
-without_pictures _ _ task = task
+-- How many tokens each picture needs.
+abbrev pub sizes_of : List File → List ℕ
+sizes_of [] = []
+sizes_of (file ∷ rest) = file.grid.tokens ∷ sizes_of rest
 
-abbrev pub Gives : Vocabulary → Rules → What → Task → Type 0
-Gives vocabulary rules (What.Read request) task =
-    (it : Task) × IsTask vocabulary rules.room rules.sees rules.keeps rules.remote request it
-      × (task ≡ without_pictures vocabulary rules.room it)
-Gives vocabulary rules (What.Settle draft sizes) task = task ≡ settled vocabulary draft sizes rules.room
+-- The pictures of a prompt go on with it, in the order in which it shows them.
+abbrev pub sight_of : List File → Voice → Option Sight
+sight_of [] _ = None
+sight_of (file ∷ rest) voice = Some (record { files = file ∷ rest; voice = voice; })
 
-abbrev pub Does : Vocabulary → Rules → Errand → Task → Type 0
-Does vocabulary rules errand task = Gives vocabulary rules errand.what task
+-- The prompt of a conversation, with room for the pictures of its files. If it can't have one of them, the client hears
+-- why.
+abbrev pub Settles : Vocabulary → (room : ℕ) → Draft → Task × Option Sight → Type 0
+Settles vocabulary room draft came = (read : Result (List File) Wrong) × Reads 0 0 draft.pictures read × elim read [
+  | Err wrong ↦ came ≡ (Say (picture_wrong (voice_of draft.goal) wrong.at wrong.why wrong.is_full), None)
+  | Ok files ↦
+      let shown = picked files draft.shown in
+      came ≡ (settled vocabulary draft (sizes_of shown) room, sight_of shown (voice_of draft.goal))
+]
+
+-- What was read of a request is a conversation whose prompt has to be made, or it is all.
+abbrev pub Goes_on : Vocabulary → (room : ℕ) → Task → Task × Option Sight → Type 0
+Goes_on vocabulary room (Task.Look draft) came = Settles vocabulary room draft came
+Goes_on _ _ task came = came ≡ (task, None)
+
+abbrev pub Gives : Vocabulary → Rules → What → Task × Option Sight → Type 0
+Gives vocabulary rules (What.Read request) came =
+    (it : Task) × IsTask vocabulary rules.room rules.sees rules.keeps rules.remote request it × Goes_on vocabulary rules.room it came
+Gives vocabulary rules (What.Settle draft) came = Settles vocabulary rules.room draft came
+
+abbrev pub Does : Vocabulary → Rules → Errand → Task × Option Sight → Type 0
+Does vocabulary rules errand came = Gives vocabulary rules errand.what came
 
 -- What was done is this errand, for its connection.
 abbrev pub IsDone : Errand → Vocabulary → Rules → Done → Type 0
-IsDone errand vocabulary rules it = (it.number ≡ errand.number) × Does vocabulary rules errand it.task
+IsDone errand vocabulary rules it = (it.number ≡ errand.number) × Does vocabulary rules errand (it.task, it.sight)
 
 -- ## The three lines
 

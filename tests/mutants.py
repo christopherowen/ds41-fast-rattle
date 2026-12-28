@@ -15,7 +15,7 @@ import sys
 root = pathlib.Path(__file__).resolve().parent.parent
 package, options = sys.argv[1], sys.argv[2:]
 startup = [f"--output_user_root={os.environ['BAZEL_ROOT']}"] if "BAZEL_ROOT" in os.environ else []
-sources = sorted((root / package / "src").glob("*.rt"))
+sources = sorted((root / package / "src").rglob("*.rt"))
 bugs = [bug.split("\n=>\n") for bug in (root / "tests/mutants" / package).read_text().rstrip("\n").split("\n----\n")]
 some = os.environ.get("BUGS", ":")
 if ":" in some:

@@ -103,10 +103,7 @@ pub enum Act {
     Enter(u64, Request),
     /// Nobody waits for this request of the engine any more.
     Cancel(u64),
-    /// This connection waits for its pictures (`pictures`, and then `unsettled` or `say`).
-    Look(u64),
-    /// This connection has a conversation without pictures, and somebody has to make its prompt (`Draft::settle`, and then
-    /// `go_on`).
+    /// This connection has a conversation, and somebody has to make its prompt (`Draft::settle`, and then `go_on`).
     Settle(u64, Draft),
     /// This connection wants the text of `/metrics` (`say`).
     Page(u64),
@@ -409,8 +406,8 @@ fn broken(vocabulary: &Vocabulary, limits: &Limits, ready: bool, seat: Seat, now
     ensures { view_after result ≡ specs.break_one vocabulary.now limits.now ready now (view seat) }
     ensures stored { result.stored ≡ None }
 {
-    let refusal = if seat.is_open() || seat.looks().is_some() {
-        // Its request is being read, or its pictures. Nobody waits for that any more.
+    let refusal = if seat.is_open() {
+        // Its request is being read. Nobody waits for that any more.
         Some(told_fault(Fault::Gone))
     } else {
         match seat.asks() {
@@ -743,7 +740,7 @@ impl Desk {
 
     /// The engine is gone. Who waits for it gets the tokens that `pace` has held, and then an error.
     ///
-    /// `quiet`: after that nobody waits for the engine, or for somebody who reads a request or its pictures.
+    /// `quiet`: after that nobody waits for the engine, or for somebody who reads a request.
     #[total]
     pub fn breaks(&mut self, now: u64)
         requires { now ≤ 2 ^ 62 }
@@ -818,12 +815,7 @@ impl Desk {
         let facts = Facts { number, created, seed, ready: self.ready };
         match plan(task, &mut self.salts, &facts) {
             Plan::Say(said) => self.tell(number, Event::Say(said), now),
-            Plan::Look(draft) => if draft.shown.is_empty() {
-                self.acts.push(Act::Settle(number, draft));
-            } else {
-                self.acts.push(Act::Look(number));
-                self.tell(number, Event::Look(draft), now);
-            },
+            Plan::Look(draft) => self.acts.push(Act::Settle(number, draft)),
             Plan::Ask(work, request) => {
                 self.acts.push(Act::Enter(number, request));
                 self.tell(number, Event::Ask(work), now);
@@ -861,39 +853,8 @@ impl Desk {
         }
     }
 
-    /// The conversation of a connection that waits for its pictures.
-    #[total]
-    pub fn pictures(&self, number: u64) -> Option<&Draft>
-        ensures {
-            elim result [ Some draft ↦ Some draft.now | None ↦ None ]
-              ≡ specs.pictures number (view_desk self.now).spots
-        }
-    {
-        let at = place_of(self.places.as_slice(), number)?;
-        match &self.places[at].seat {
-            Some(seat) => seat.looks(),
-            None => None,
-        }
-    }
-
-    /// The conversation of a connection whose pictures are there now. Somebody has to make its prompt (`Draft::settle`), and
-    /// gives `go_on` what came of it. Nothing if the connection doesn't wait for pictures.
-    #[total]
-    pub fn unsettled(&mut self, number: u64) -> Option<Draft>
-        ensures { (view_desk self.new, result) ≡ specs.unsettled number (view_desk self.old) }
-    {
-        let Some(at) = place_of(self.places.as_slice(), number) else {
-            return None;
-        };
-        let Some(seat) = self.places[at].seat.take() else {
-            return None;
-        };
-        let (seat, draft) = seat.draft();
-        self.places[at].seat = Some(seat);
-        draft
-    }
-
-    /// The answer to a connection that waits for its pictures or for a page. It is a whole answer with its head.
+    /// The answer to a connection that waits for a page, or for the engine, which hasn't taken its request. It is a
+    /// whole answer with its head.
     #[total]
     pub fn say(&mut self, number: u64, answer: Vec<u8>, now: u64)
         ensures { view_desk self.new ≡ specs.tell number (specs.Said answer now) now (view_desk self.old) }

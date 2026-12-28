@@ -1,0 +1,36 @@
+-- Where the pictures of a request are in its prompt.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.drive.types use pictures-Picture as Picture
+from Rattle.looks.types use plan-File as File
+from RattleGenerated.Prelude use min
+from native.Bool use eqb
+from native.List use drop
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+-- How many tokens of text come before the next row of an image.
+abbrev pub text_before : List ℕ → ℕ
+text_before [] = 0
+text_before (token ∷ rest) = cond (eqb token 129264) 0 (text_before rest + 1)
+
+-- The place of the first row of an image at or after `at`, or the end of the prompt.
+abbrev pub next_row : (at : ℕ) → List ℕ → ℕ
+next_row at prompt = at + text_before (drop at prompt)
+
+-- The picture of a file. Nobody has read its pixels yet.
+abbrev pub unread : (start : ℕ) → File → Picture
+unread start file = record {
+  mark = record {
+    start = start; count = file.grid.tokens; rows = file.grid.rows; columns = file.grid.columns; key = file.key;
+  };
+  patches = [];
+}
+
+-- Each picture begins at the first row of an image after the picture before. The places end at the largest number of
+-- their kind, and no prompt is so long.
+abbrev pub pictures_from : (at : ℕ) → List ℕ → List File → List Picture
+pictures_from _ _ [] = []
+pictures_from at prompt (file ∷ rest) =
+    let start = next_row at prompt in
+    unread (min start 4294967295) file ∷ pictures_from (min (start + file.grid.tokens) 18446744073709551615) prompt rest

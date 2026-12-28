@@ -15,11 +15,11 @@ from Rattle.http.specs use finished, run
 from Rattle.http.types use Request as Asked, Why
 from Rattle.pace.types use stream-Sent as Sent
 from Rattle.seat.specs use
-    Ask, Came, Enter, Look, Moment, News as Heard, Pictures, Place as Seated, Request, Say, Tick, Took, drafted,
+    Ask, Came, Enter, Moment, News as Heard, Place as Seated, Request, Say, Tick, Took,
     requested, step, works
 from Rattle.seat.specs.Line use Flow
 from Rattle.seat.specs.Meaning use true_or_not
-from Rattle.seat.types use Answer, Asks, Ends, Fresh, Limits, Looks, Open, Probe, Reads, Response, Runs, Stage, Whole
+from Rattle.seat.types use Answer, Asks, Ends, Fresh, Limits, Open, Probe, Reads, Response, Runs, Stage, Whole
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
 from native.Bool use eqb
@@ -120,7 +120,6 @@ works-kept _ _ (Runs _ _) _ _ _ _ = refl
 works-kept _ _ (Reads _ _) _ _ (Ask _) _ = refl
 works-kept _ _ (Whole _) _ _ (Ask _) _ = refl
 works-kept _ _ Open _ _ (Ask _) _ = refl
-works-kept _ _ (Looks _) _ _ (Ask _) _ = refl
 works-kept _ _ Ends _ _ (Ask _) _ = refl
 works-kept vocabulary limits (Reads reader told) line until (Came bytes now) is =
     by (finished (run reader bytes)) refl
@@ -130,47 +129,30 @@ works-kept vocabulary limits (Reads reader told) line until (Came bytes now) is 
     by (Err why) all = absurd (grind only (all, is))
 works-kept vocabulary limits (Whole request) line until (Came bytes now) is = grind (is)
 works-kept vocabulary limits Open line until (Came bytes now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Came bytes now) is = grind (is)
 works-kept vocabulary limits Ends line until (Came bytes now) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until (Took count now) is = grind (is)
 works-kept vocabulary limits (Whole request) line until (Took count now) is = grind (is)
 works-kept vocabulary limits Open line until (Took count now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Took count now) is = grind (is)
 works-kept vocabulary limits Ends line until (Took count now) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until (Tick now) is = grind (is)
 works-kept vocabulary limits (Whole request) line until (Tick now) is = grind (is)
 works-kept vocabulary limits Open line until (Tick now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Tick now) is = grind (is)
 works-kept vocabulary limits Ends line until (Tick now) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until Request is = grind (is)
 works-kept vocabulary limits (Whole request) line until Request is = grind (is)
 works-kept vocabulary limits Open line until Request is = grind (is)
-works-kept vocabulary limits (Looks before) line until Request is = grind (is)
 works-kept vocabulary limits Ends line until Request is = grind (is)
-works-kept vocabulary limits (Reads reader told) line until Pictures is = grind (is)
-works-kept vocabulary limits (Whole request) line until Pictures is = grind (is)
-works-kept vocabulary limits Open line until Pictures is = grind (is)
-works-kept vocabulary limits (Looks before) line until Pictures is = grind (is)
-works-kept vocabulary limits Ends line until Pictures is = grind (is)
-works-kept vocabulary limits (Reads reader told) line until (Look draft) is = grind (is)
-works-kept vocabulary limits (Whole request) line until (Look draft) is = grind (is)
-works-kept vocabulary limits Open line until (Look draft) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Look draft) is = grind (is)
-works-kept vocabulary limits Ends line until (Look draft) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until (Say answer now) is = grind (is)
 works-kept vocabulary limits (Whole request) line until (Say answer now) is = grind (is)
 works-kept vocabulary limits Open line until (Say answer now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Say answer now) is = grind (is)
 works-kept vocabulary limits Ends line until (Say answer now) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until (Enter id now) is = grind (is)
 works-kept vocabulary limits (Whole request) line until (Enter id now) is = grind (is)
 works-kept vocabulary limits Open line until (Enter id now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Enter id now) is = grind (is)
 works-kept vocabulary limits Ends line until (Enter id now) is = grind (is)
 works-kept vocabulary limits (Reads reader told) line until (Heard tokens _ cached now) is = grind (is)
 works-kept vocabulary limits (Whole request) line until (Heard tokens _ cached now) is = grind (is)
 works-kept vocabulary limits Open line until (Heard tokens _ cached now) is = grind (is)
-works-kept vocabulary limits (Looks before) line until (Heard tokens _ cached now) is = grind (is)
 works-kept vocabulary limits Ends line until (Heard tokens _ cached now) is = grind (is)
 
 abbrev after_in : (to : Seated → Option Seated × Option ℕ) → Option Seated → Bool
@@ -318,7 +300,6 @@ share-kept : (vocabulary : Vocabulary) (limits : Limits) (now : ℕ) (sent : Lis
 share-kept _ _ _ _ _ (Reads _ _) _ _ is = is
 share-kept _ _ _ _ _ (Whole _) _ _ is = is
 share-kept _ _ _ _ _ Open _ _ is = is
-share-kept _ _ _ _ _ (Looks _) _ _ is = is
 share-kept _ _ _ _ _ (Asks _) _ _ _ = refl
 share-kept _ _ _ _ _ (Runs _ _) _ _ _ = refl
 share-kept _ _ _ _ _ Ends _ _ is = is
@@ -372,7 +353,6 @@ break-kept : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (now : �
 break-kept _ _ _ _ (Reads _ _) _ _ is = is
 break-kept _ _ _ _ (Whole _) _ _ is = is
 break-kept _ _ _ _ Open _ _ is = absurd (grind only is)
-break-kept _ _ _ _ (Looks _) _ _ is = absurd (grind only is)
 break-kept _ _ _ _ (Asks _) _ _ _ = refl
 break-kept _ _ _ _ (Runs _ _) _ _ _ = refl
 break-kept _ _ _ _ Ends _ _ is = is
@@ -396,7 +376,6 @@ break-quiet-one : (vocabulary : Vocabulary) (limits : Limits) (ready : Bool) (no
 break-quiet-one _ _ _ _ (Reads _ _) _ _ = refl
 break-quiet-one _ _ _ _ (Whole _) _ _ = refl
 break-quiet-one _ _ _ _ Open _ _ = grind
-break-quiet-one _ _ _ _ (Looks _) _ _ = grind
 break-quiet-one _ _ _ _ (Asks _) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Fresh _)) _ _ = grind
 break-quiet-one _ _ _ _ (Runs _ (Answer _)) _ _ = grind
@@ -469,7 +448,6 @@ waits-reading one from next (spot ∷ rest) is =
     by (Reads _ _) stage (inr other) more = grind (stage, other, more)
     by (Whole _) stage _ more = grind (stage, more)
     by Open stage _ more = grind (stage, more)
-    by (Looks _) stage _ more = grind (stage, more)
     by (Asks _) stage _ more = grind (stage, more)
     by (Runs _ _) stage _ more = grind (stage, more)
     by Ends stage _ more = grind (stage, more)
@@ -505,19 +483,6 @@ requested-works place = by place.stage
     by (Whole _) = refl
     by (Reads _ _) = refl
     by Open = refl
-    by (Looks _) = refl
-    by (Asks _) = refl
-    by (Runs _ _) = refl
-    by Ends = refl
-
-pub drafted-works : (place : Seated) → works (drafted place).0.stage ≡ works place.stage
-drafted-works place = by place.stage
-  where
-    by : (stage : Stage) → works (drafted (record place { stage = stage; })).0.stage ≡ works stage
-    by (Whole _) = refl
-    by (Reads _ _) = refl
-    by Open = refl
-    by (Looks _) = refl
     by (Asks _) = refl
     by (Runs _ _) = refl
     by Ends = refl

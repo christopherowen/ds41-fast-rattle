@@ -1,11 +1,14 @@
-from RattleGenerated.Prelude use ThisTarget, ⊤
+from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.looks.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.looks.specs.Queue use Kept, entries, entry, hash_of, kept_hash, picked, picked_from, seen, seen_in
+from Rattle.looks.specs.Files use Reads, picked, picked_from
+from Rattle.looks.specs.Places use next_row, pictures_from, text_before
+from Rattle.looks.specs.Queue use Kept, entries, entry
+from Rattle.looks.specs.Room use needs_all, needs_from, needs_in, needs_then
 from Rattle.wire.specs use bytes
-from native.List use get_elem?, length
-from RattleGenerated.Prelude use Some
+from native.List use drop, get_elem?, length
+from RattleGenerated.Prelude use Err, Ok, Some
 from std.Bool use cond
 from std.List use [], map, ◌++◌
 from std.Path use ◌≡◌
@@ -19,12 +22,13 @@ ask-impl-Hearing-hears = record {
 
 abbrev pub plan-files {𝓁} : given.plan-files-given {𝓁, _}
 plan-files = record {
-  loop-one = λ now. (now.rows ≤ 16384) × (map (λ it. it.bytes) now.all ++ now.one-iterator ≡ now.args.those.now);
+  loop-bytes = λ now. (now.rows ≤ 26214) × ((came : _) → Reads (length now.all) now.rows now.bytes-iterator came
+    → Reads 0 0 now.args.those (elim came [ Ok files ↦ Ok (now.all ++ files) | Err wrong ↦ Err wrong ]));
 }
 
 abbrev pub place-next_row {𝓁} : given.place-next_row-given {𝓁, _}
 place-next_row = record {
-  loop-at = λ _. ⊤;
+  loop-at = λ now. now.at + text_before (drop now.at now.args.prompt.now) ≡ next_row now.args.at now.args.prompt.now;
   loop-at-measure = λ now. length now.prompt - now.at;
 }
 
@@ -43,15 +47,19 @@ impl-Looks-ends = record {
     → Kept (entries (cond now.args.self.old.is_wanted busy []) now.args.self.old.groups) (map (entry []) now.self.old.groups ++ rest);
 }
 
-abbrev pub place-placed {𝓁} : given.place-placed-given {𝓁, _}
-place-placed = record {
-  loop-shot = λ now. map seen_in now.all ++ map seen now.shot-iterator ≡ map seen now.args.shots;
+abbrev pub plan-shown {𝓁} : given.plan-shown-given {𝓁, _}
+plan-shown = record {
+  loop-file = λ now. now.left ++ map Some now.file-iterator ≡ map Some now.args.files;
+  loop-at = λ now. now.all ++ picked_from now.left now.at-iterator ≡ picked now.args.files now.args.order.now;
 }
 
-abbrev pub sorted {𝓁} : given.sorted-given {𝓁, _}
-sorted = record {
-  loop-shot = λ now. map kept_hash now.left ++ map (λ shot. Some (hash_of shot)) now.shot-iterator
-    ≡ map (λ shot. Some (hash_of shot)) now.args.shots;
-  loop-at = λ now. map hash_of now.all ++ picked_from (map kept_hash now.left) now.at-iterator
-    ≡ picked (map hash_of now.args.shots) now.args.order.now;
+abbrev pub place-placed {𝓁} : given.place-placed-given {𝓁, _}
+place-placed = record {
+  loop-file = λ now. now.all ++ pictures_from now.at now.args.prompt.now now.file-iterator ≡ pictures_from 0 now.args.prompt.now now.args.files.now;
 }
+
+abbrev pub room-needs_of {𝓁} : given.room-needs_of-given {𝓁, _}
+room-needs_of = record { loop-file = λ now. needs_from now.all now.file-iterator ≡ needs_in now.args.files.now; }
+
+abbrev pub impl-Looks-needs {𝓁} : given.impl-Looks-needs-given {𝓁, _}
+impl-Looks-needs = record { loop-group = λ now. needs_then now.all now.group-iterator ≡ needs_all now.args.self.now.groups; }
