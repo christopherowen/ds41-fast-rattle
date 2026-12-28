@@ -400,7 +400,7 @@ Not in it yet:
 - **`links`, who comes first.** Rank 0 lets the workers in in the order of their ranks. The C++ takes them as they come.
 - **`links`, the list of ranks.** It has to be as it would be printed: no blanks, no comma at the end, and nothing after
   a port. The C++ accepts these.
-- **`tokens`, which vocabularies it takes.** It refuses one with an ID of 2^20 or more, with two tokens for one ID,
+- **`tokens`, which vocabularies it takes.** It refuses one with an ID from 129,280 on, as v0.20 does, with two tokens for one ID,
   without a token for each byte, or with a merge whose parts or result aren't plain tokens. The server takes them all.
   It then drops bytes, or which token it means depends on the order in a hash map.
 - **`tokens`, a text that is listed twice.** The first one counts. The server takes the last.
@@ -415,7 +415,7 @@ Not in it yet:
 - **`lists`, which files it takes.** `added_tokens`, `model`, `model.vocab` and `model.merges` have to be there and of
   their kind, an ID is a whole number from 0 to 2^32 - 1, and a merge has two texts. The original goes on without
   `added_tokens` or merges, and with a file that ends too soon or has something behind its end. It reads IDs up to
-  2^31 - 1 only. The message says which part is wrong. It has a place in a list where the original has one in the file.
+  129,279 only. The message says which part is wrong. It has a place in a list where the original has one in the file.
 - **`lists`, a name that comes twice in `vocab`.** Its last ID counts, as in the original.
 - **`tokens`, the built-in vocabulary.** The tests use it, and the engine never does: without a `tokenizer.json` it doesn't
   start. The original goes on with it, but its numbers aren't those of DeepSeek's file.
@@ -424,10 +424,8 @@ Not in it yet:
 - **`chat`, what is wrong with a message.** The error has the place of the message. The server has a text without it.
 - **`chat`, an image where the prompt has no place for one.** `encode` refuses it: only messages of users have places,
   and those of tools, which become part of them. The server refuses an image of a system message, a developer or the
-  model when it reads the request. One in a `latest_reminder` gets through there, and the prompt leaves it out. The
-  request then fails after the image was read, since there are fewer places than images. Here a prompt always has
-  exactly as many places as the messages have images. The refusal is on purpose, and it is right: neither server
-  answers such a request, and the original's `encode` leaves the image out without a word.
+  model when it reads the request, and since v0.18.0 also one in a `latest_reminder`. Here a prompt always has exactly
+  as many places as the messages have images.
 - **`json`, a name that comes twice in an object.** The value has it once, where it first stood and with its last value. The
   original keeps both, and skips the first one when it looks a name up or writes the value. So the text is the same.
 - **`json`, bytes that aren't UTF-8.** A string that has them is refused. The original only gets text.
