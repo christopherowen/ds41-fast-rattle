@@ -4,7 +4,6 @@ from native.Bool use ltb
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.core.specs.Numbers.Decimal use of_natural
 from Rattle.digest.specs use sha256
-from Rattle.drive.types use pictures-Picture as Picture
 from Rattle.gallery.specs use message
 from Rattle.images.specs use IsPlan, size_of
 from Rattle.images.types use grid-Grid as Grid, grid-NoPlan as NoPlan, size-Refusal as Refusal, size-Size as Size, Empty, Header,
@@ -96,10 +95,3 @@ picked_from left (at ∷ order) = elim (get_elem? left at) [
 -- The files at these places. Each is there once at most.
 abbrev pub picked : List File → (order : List ℕ) → List File
 picked all order = picked_from (map Some all) order
-
--- What there is to know of a picture beside its place in the prompt: the engine's name for it, and its size.
-abbrev pub seen : File → Hash × (ℕ × (ℕ × ℕ))
-seen file = (file.key.hash, (file.grid.rows, (file.grid.columns, file.grid.tokens)))
-
-abbrev pub mark_seen : Picture → Hash × (ℕ × (ℕ × ℕ))
-mark_seen one = (one.mark.key.hash, (one.mark.rows, (one.mark.columns, one.mark.count)))

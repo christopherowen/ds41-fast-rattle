@@ -7,12 +7,13 @@ use images::grid::Grid;
 use images::spans::PLACEHOLDER;
 use std::vec::Vec;
 
-ghost { from Rattle.looks.specs.Files use mark_seen, seen };
-ghost { from std.List use map };
+ghost { from Rattle.looks.specs.Places use next_row as row_after, pictures_from };
 
 /// The place of the next token at or after `at` that stands for a row of an image, or the end of the prompt.
 #[total]
-fn next_row(prompt: &[u32], at: usize) -> usize {
+fn next_row(prompt: &[u32], at: usize) -> usize
+    ensures { result ≡ row_after at prompt.now }
+{
     let mut at = at;
     while at < prompt.len() && prompt[at] != PLACEHOLDER {
         at += 1;
@@ -25,7 +26,7 @@ fn next_row(prompt: &[u32], at: usize) -> usize {
 /// refuses the request if the prompt has more or fewer of these tokens than its pictures have rows.
 #[total]
 pub fn placed(prompt: &[u32], files: &[File]) -> Vec<Picture>
-    ensures { map mark_seen result ≡ map seen files.now }
+    ensures { result ≡ pictures_from 0 prompt.now files.now }
 {
     let (mut all, mut at) = (Vec::new(), 0);
     for file in files {

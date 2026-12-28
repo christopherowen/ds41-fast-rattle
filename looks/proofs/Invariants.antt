@@ -1,12 +1,13 @@
-from RattleGenerated.Prelude use ThisTarget, ⊤
+from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.looks.crate.given as given
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.looks.specs.Files use Reads, mark_seen, picked, picked_from, seen
+from Rattle.looks.specs.Files use Reads, picked, picked_from
+from Rattle.looks.specs.Places use next_row, pictures_from, text_before
 from Rattle.looks.specs.Queue use Kept, entries, entry
 from Rattle.looks.specs.Room use needs_all, needs_from, needs_in, needs_then
 from Rattle.wire.specs use bytes
-from native.List use get_elem?, length
+from native.List use drop, get_elem?, length
 from RattleGenerated.Prelude use Err, Ok, Some
 from std.Bool use cond
 from std.List use [], map, ◌++◌
@@ -27,7 +28,7 @@ plan-files = record {
 
 abbrev pub place-next_row {𝓁} : given.place-next_row-given {𝓁, _}
 place-next_row = record {
-  loop-at = λ _. ⊤;
+  loop-at = λ now. now.at + text_before (drop now.at now.args.prompt.now) ≡ next_row now.args.at now.args.prompt.now;
   loop-at-measure = λ now. length now.prompt - now.at;
 }
 
@@ -54,7 +55,7 @@ plan-shown = record {
 
 abbrev pub place-placed {𝓁} : given.place-placed-given {𝓁, _}
 place-placed = record {
-  loop-file = λ now. map mark_seen now.all ++ map seen now.file-iterator ≡ map seen now.args.files.now;
+  loop-file = λ now. now.all ++ pictures_from now.at now.args.prompt.now now.file-iterator ≡ pictures_from 0 now.args.prompt.now now.args.files.now;
 }
 
 abbrev pub room-needs_of {𝓁} : given.room-needs_of-given {𝓁, _}

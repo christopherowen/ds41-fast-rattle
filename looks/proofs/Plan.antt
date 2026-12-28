@@ -4,12 +4,10 @@ from RattleGenerated.Prelude use ThisTarget
 mod Plan {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 use Rattle.looks.crate.needs {𝓁} as goal
-from Rattle.drive.types use pictures-Picture as Picture
 from Rattle.images.specs use IsPlan, by_magic, size_of
 from Rattle.images.types use size-Refusal as Refusal, size-Size as Size
 from Rattle.looks.specs.Files use
-    Reads, Reads_grid, Reads_size, hash_of_file, mark_seen, picked, picked_from, said, seen, taken, too_many, unplanned,
-    with_file, wrong_at
+    Reads, Reads_grid, Reads_size, hash_of_file, picked, picked_from, said, taken, too_many, unplanned, with_file, wrong_at
 from Rattle.looks.types use plan-File as File, plan-Wrong as Wrong
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some
 from native.Bool use ltb
@@ -22,10 +20,6 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 is-short : (file : List ℕ) (png jpeg : Result Size Refusal) (size : Size) → by_magic file png jpeg ≡ Ok size
     → length file ≤ 18874368
 is-short file png jpeg size is = grind (is)
-
-map-append : {A B : Type 0} (f : A → B) (front : List A) (last : A) → map f (front ++ [ last ]) ≡ map f front ++ [ f last ]
-map-append f [] last = refl
-map-append f (one ∷ front) last = ap (λ it. f one ∷ it) (map-append f front last)
 
 -- ## The order in which a prompt shows them
 
@@ -121,31 +115,6 @@ plan-shown-returns it =
     let all = it.loop-at.all in
     let done : it.loop-at.at-iterator ≡ [] = grind only (it.next-2.ensures.value, it.in-None-next.is) in
     sym (append-nil all) ∙ ap (λ order. all ++ picked_from it.loop-at.left order) (sym done) ∙ it.loop-at.invariant
-
--- ## Where the pictures are
-
-pub place-placed-loop-file-preserved : goal.place-placed-loop-file-preserved-goal
-place-placed-loop-file-preserved it =
-    let all = it.loop-file.all in
-    let rest = it.borrow-next.new in
-    let file = it.in-Some.field-0.now in
-    let step : it.loop-file.file-iterator ≡ file ∷ rest = grind only (it.next.ensures.value, it.in-Some.is) in
-    let last : Picture = record {
-        mark = record {
-          start = it.if-at.start; count = file.grid.tokens; rows = file.grid.rows; columns = file.grid.columns; key = file.key;
-        };
-        patches = it.new-2.result;
-      } in
-    let new : map mark_seen it.borrow-push.new ≡ map mark_seen all ++ [ seen file ] =
-          ap (map mark_seen) it.push.ensures.value ∙ map-append mark_seen all last in
-    ap (λ all. all ++ map seen rest) new ∙ append_assoc (map mark_seen all) [ seen file ] (map seen rest)
-      ∙ ap (λ files. map mark_seen all ++ map seen files) (sym step) ∙ it.loop-file.invariant
-
-pub place-placed-returns : goal.place-placed-returns-goal
-place-placed-returns it =
-    let all = map mark_seen it.loop-file.all in
-    let done : it.loop-file.file-iterator ≡ [] = grind only (it.next.ensures.value, it.in-None.is) in
-    sym (append-nil all) ∙ ap (λ files. all ++ map seen files) (sym done) ∙ it.loop-file.invariant
 
 -- ## The files, one after the other
 

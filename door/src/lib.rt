@@ -25,7 +25,7 @@ ghost { from Rattle.desk.specs.State use view_desk };
 ghost { from Rattle.door.specs use interests, sight_of };
 ghost { from Rattle.door.specs.Cases use Goes_again, all_at, refused_for, told };
 ghost { from Rattle.http.specs use endless };
-ghost { from Rattle.looks.specs.Files use mark_seen, seen };
+ghost { from Rattle.looks.specs.Places use pictures_from };
 ghost { from Rattle.looks.specs.Queue use asked, queue };
 ghost { from RattleGenerated.Prelude use None, Some };
 ghost { from std.Bool use true };
@@ -263,8 +263,7 @@ fn sight_for(sights: &mut Vec<(u64, Sight)>, key: u64) -> Option<Sight>
 /// The request with its pictures. Nobody has read their pixels yet.
 #[total]
 fn shows(request: Request, sight: &Sight) -> Request
-    ensures { map mark_seen result.pictures ≡ map seen sight.now.files }
-    ensures same { result ≡ record request { pictures = result.pictures } }
+    ensures { result ≡ record request { pictures = pictures_from 0 request.prompt sight.now.files } }
 {
     let pictures = placed(request.prompt.as_slice(), sight.files.as_slice());
     Request { pictures, ..request }
