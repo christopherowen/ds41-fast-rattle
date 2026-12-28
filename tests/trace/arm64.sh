@@ -14,10 +14,12 @@
 # runs, so it shows no mistake about these. The last has the right pages, but no ARM processor's order of memory either.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); at=$(realpath "$1") kind=$2; shift 2
-root="-L $at/sysroot/usr/aarch64-linux-gnu"; qemu="qemu-aarch64 $root -E LD_LIBRARY_PATH=$at/lib"
+root="-L $at/sysroot/usr/aarch64-linux-gnu"; qemu="qemu-aarch64 $root -E LD_PRELOAD=\$p -E LD_LIBRARY_PATH=$at/lib"
 script() { # NAME PROGRAM
   mkdir -p "$at/qemu"
-  printf '#!/bin/sh\nunset LD_LIBRARY_PATH\nexec %s %s "$@"\n' "$qemu" "$2" > "$at/qemu/$1"; chmod +x "$at/qemu/$1"
+  # The shell and QEMU can't use the library that `run.sh` preloads, but the program has to.
+  printf '#!/bin/sh\np=$LD_PRELOAD; unset LD_PRELOAD LD_LIBRARY_PATH\nexec %s %s "$@"\n' "$qemu" "$2" > "$at/qemu/$1"
+  chmod +x "$at/qemu/$1"
 }
 four() { # FOLDER: what `four.sh` would fill, but for the packs, the programs and `cards_run`
   mkdir -p "$1"; cp -r "$at/live"/{libcuda.so.1,libcublasLt.so.13,libmemory.so,verbs} "$1/"

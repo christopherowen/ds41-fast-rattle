@@ -68,21 +68,26 @@ def copied(page, to):
     """What the copy of a page has to be: its entries and its keys."""
     return [rf'^copy-async d2d range\d+\+{to * size} <- range\d+\+{page * size} {size} '
             for size in (64 * 288, 64 * 68)]
+# Shows how long it takes to read the pack, before others run beside each other. See `run_once`.
+give(load() + stop)
+loaded = calls_of(out)
+# So often the start asks for memory: first for that which it sorts for the weights, and last for the ring's.
+made = loaded['cuMemCreate']
 # What it is given, which call fails, the status, the kinds of the answers, and maybe lines that its trace has in this
 # order, and what it says last.
 cases = [
     ('all orders', load() + b''.join(work) + stop, '', 0, [DONE] * 9),
     ('stop before anything', stop, '', 0, [DONE]),
     # The slabs of an order that is answered with `Full` are not there, so slab 0 can be asked for again.
-    # The first memory that is asked for is the ring's.
-    ('no memory for the ring', load() + stop, 'cuMemCreate:1', 1, [FAILED]),
-    ('no memory at all', load() + work[0] + stop, 'cuMemCreate:2', 0, [DONE, FULL, DONE]),
-    ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), 'cuMemCreate:30', 0,
+    ('no memory to sort', load() + b''.join(work) + stop, 'cuMemCreate:1', 0, [DONE] * 9),
+    ('no memory for the ring', load() + stop, f'cuMemCreate:{made}', 1, [FAILED]),
+    ('no memory at all', load() + work[0] + stop, f'cuMemCreate:{made + 1}', 0, [DONE, FULL, DONE]),
+    ('no memory for the second slab', b''.join([load(), work[0], message(MAP, 1, 0), stop]), f'cuMemCreate:{made + 29}', 0,
      [DONE, FULL, DONE, DONE]),
     ('slots split and go back', splits + message(JOIN, 3, NONE, 0) + message(CUT, 1, 3, 100, 0)
      + branch(3, 100, (5, 7, 1)) + message(JOIN, 3, NONE, 0) + message(RESET, 1, 3) + message(REPLAY, 3, 256, 384)
      + stop, '', 0, [DONE] * 11),
-    ('no memory later', load() + b''.join(work) + stop, 'cuMemCreate:67', 0, [DONE] * 7 + [FULL, DONE]),
+    ('no memory later', load() + b''.join(work) + stop, f'cuMemCreate:{made + 66}', 0, [DONE] * 7 + [FULL, DONE]),
 ]
 for what, data, answers in [
         ('the engine goes away', b'', 0),
@@ -169,9 +174,6 @@ def check(case):
         + (f', and nothing like {left[0]!r}' if left else '') + (f', and not {why!r}' if why not in said else ''))
 
 wrong = 0
-# Shows how long it takes to read the pack, before others run beside each other. See `run_once`.
-give(load() + stop)
-loaded = calls_of(out)
 with ThreadPoolExecutor(4) as pool:
     for fine, line in pool.map(check, cases):
         wrong += not fine

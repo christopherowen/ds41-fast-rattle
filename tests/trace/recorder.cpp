@@ -48,6 +48,9 @@ struct State {
     long fail_at = 0;
     std::string fail_next;  // the next one of these calls fails too
     int streams = 0, events = 0, graphs = 0, numbers = 0;
+    double time = 0;                          // the GPU's, in ms
+    std::string again;                        // what the last line says, if it can say it once more
+    size_t times = 0, lines_then = 0;
     Stream base;
     std::set<Graph*> captured_now;
     std::set<Stream*> in_graphs;
@@ -68,8 +71,6 @@ State& state() {
     }();
     return *it;
 }
-
-using Guard = std::lock_guard<std::recursive_mutex>;
 
 const std::pair<const uint64_t, Buffer>* find(uint64_t address) {
     auto& all = state().buffers;
@@ -134,6 +135,8 @@ std::string resolved(const std::string& line) {
 
 }  // namespace
 
+std::recursive_mutex& whole_lock() { return state().lock; }
+
 std::string at(uint64_t address) {
     // Whether it is in a buffer is known now, but not later, when the program has given its own memory back.
     Guard guard(state().lock);
@@ -155,18 +158,32 @@ void step(Stream* s, const std::string& line, std::function<void()> effect) {
     if (effect) effect();
 }
 
-uint64_t reserve(size_t bytes) {
+void step_again(const std::string& line) {
+    Guard guard(state().lock);
+    auto& all = state();
+    if (all.times == 0 || all.lines.size() != all.lines_then || all.again != line) {
+        step(nullptr, line);
+        all.again = line;
+        all.times = 1;
+    } else {
+        all.lines.back() = line + " times " + std::to_string(++all.times);
+    }
+    all.lines_then = all.lines.size();
+}
+
+uint64_t reserve(size_t bytes, size_t multiple) {
     // A page that nobody may touch follows each buffer, so that a copy past the end stops the program.
-    const size_t whole = (bytes + kPage - 1) / kPage * kPage + kPage;
-    void* start = mmap(nullptr, whole, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (start == MAP_FAILED) return 0;
-    if (mprotect(start, whole - kPage, PROT_READ | PROT_WRITE) != 0) return 0;
-    return reinterpret_cast<uint64_t>(start);
+    const size_t whole = (bytes + kPage - 1) / kPage * kPage;
+    void* first = mmap(nullptr, whole + kPage + multiple, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (first == MAP_FAILED) return 0;
+    const uint64_t start = (reinterpret_cast<uint64_t>(first) + multiple - 1) / multiple * multiple;
+    if (mprotect(reinterpret_cast<void*>(start), whole, PROT_READ | PROT_WRITE) != 0) return 0;
+    return start;
 }
 
 void* allocate(const char* kind, size_t bytes, unsigned flags) {
     Guard guard(state().lock);
-    const uint64_t address = reserve(bytes ? bytes : 1);
+    const uint64_t address = reserve(bytes ? bytes : 1, std::strcmp(kind, "range") ? 1 : 2u << 20);
     if (!address) return nullptr;
     state().buffers[address] = {bytes ? bytes : 1, kind, ++state().numbers, true};
     step(nullptr, std::string("allocate ") + kind + " " + at(address) + " " + std::to_string(bytes)
@@ -226,7 +243,11 @@ void record(Stream* s, Event* e) {
     Guard guard(state().lock);
     step(s, "record " + at(e));
     e->in = s->capture;
+    e->when = state().time;
 }
+
+void pass_time(double ms) { state().time += ms; }
+float between(const Event* from, const Event* to) { return static_cast<float>(to->when - from->when); }
 
 void wait(Stream* s, Event* e) {
     Guard guard(state().lock);
@@ -375,6 +396,11 @@ void copy(Stream* s, const char* how, void* to, const void* from, size_t bytes, 
         std::fprintf(stderr, "trace: a copy of %zu bytes passes the end of a buffer\n", bytes);
         std::abort();
     }
+    if (*how == 'h' && bytes > (8u << 20)) weights_come();
+    if (!has_memory(reinterpret_cast<uint64_t>(to), bytes) || !has_memory(reinterpret_cast<uint64_t>(from), bytes)) {
+        std::fprintf(stderr, "trace: a copy of %zu bytes uses addresses that have no memory\n", bytes);
+        std::abort();
+    }
     step(s, std::string(waits ? "copy " : "copy-async ") + how + " " + at(to) + " <- " + at(from) + " "
          + std::to_string(bytes) + (*how == 'h' && bytes <= kReallyCopied ? digest(to, from, bytes) : ""),
          [=, now = std::move(now)] {
@@ -396,6 +422,10 @@ void fill(Stream* s, void* to, int value, size_t bytes, size_t unit, bool waits)
     size_t left = 0;
     if (known(to, &left) && left < bytes) {
         std::fprintf(stderr, "trace: a fill of %zu bytes passes the end of a buffer\n", bytes);
+        std::abort();
+    }
+    if (!has_memory(reinterpret_cast<uint64_t>(to), bytes)) {
+        std::fprintf(stderr, "trace: a fill of %zu bytes uses addresses that have no memory\n", bytes);
         std::abort();
     }
     step(s, std::string(waits ? "fill " : "fill-async ") + at(to) + " " + std::to_string(value) + " "

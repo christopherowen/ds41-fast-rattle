@@ -115,7 +115,7 @@ class Rank:
     def __init__(self, rank, place, program, how, settings):
         libraries = f'{folder}:{folder}/verbs'
         env = {'PATH': os.environ['PATH'], 'LD_LIBRARY_PATH': libraries, 'TRACE_MEMINFO': f'{folder}/meminfo',
-               'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
+               'TRACE_ROOM': '86016', 'RING_SEA': f'{place}/sea', 'RING_RANK': str(rank), 'RING_SEED': '1',
                'EXAM': os.environ.get('EXAM', ''), **settings}
         # With TRACE_OUT=FOLDER/{rank}.txt each rank leaves what it asked CUDA for, as `slots.py` reads it.
         if 'TRACE_OUT' in os.environ: env['TRACE_OUT'] = os.environ['TRACE_OUT'].replace('{rank}', str(rank))
@@ -125,8 +125,9 @@ class Rank:
             # A container has no io_uring, and without that the store refuses to start. The stand-in only reads files
             # that are below DISK_ROOT.
             env = {'DISK_ROOT': f'{folder}/tables/', 'DISK_SEED': str(rank), **env}
-            env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', f'{folder}/tables/libdisk.so',
-                                          *filter(None, [env.get('LD_PRELOAD')])])
+            env['LD_PRELOAD'] = ':'.join([f'{folder}/tables/libdisk.so', *filter(None, [env.get('LD_PRELOAD')])])
+        # The mover takes nearly all free memory to sort it, and that has to be the stand-in's.
+        env['LD_PRELOAD'] = ':'.join([f'{folder}/libmemory.so', *filter(None, [env.get('LD_PRELOAD')])])
         if cables:
             env = {'RING_CABLES': '1', 'SPARKNET_REAL': f'{folder}/verbs/sparknet_real.so', **env}
             if 'CALLS' in os.environ: env['SPARKNET_LOG'] = f'{os.environ["CALLS"]}/calls{rank}'

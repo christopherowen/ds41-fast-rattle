@@ -2,7 +2,10 @@
 
 ROW, HEAD = 5120, 32320
 
-same.only('cpp', r'^finish device$', "the device is waited for by waiting for its streams, and only one is in use")
+WAITS = "the device is waited for by waiting for its streams, and only one is in use"
+same.only('cpp', r'^finish device$', WAITS, '(?!load$).*')
+# Before that, both wait for it when the memory has been measured.
+same.only('cpp', r'^finish device$', WAITS, 'load', since='^copy h2d ')
 same.only('rust', r'^finish default$', "the mover waits for its own stream before others may read the weights")
 
 @same.launch('rt_engram_weight_product_kernel')

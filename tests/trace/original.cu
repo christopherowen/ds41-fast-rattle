@@ -39,6 +39,7 @@
 #include "ds41_glp.hpp"
 #include "ds41_gumbel_top8_switch.hpp"
 #include "ds41_lmhead_g16_rt.hpp"
+#include "ds41_page_kinds.hpp"
 #include "ds41_tp4_runtime.hpp"
 #include "ds41_vmm_loader.hpp"
 #include "ds41_z2b_runtime_bridge.cuh"
@@ -435,7 +436,13 @@ int main(int argc, char** argv) {
     const int rank = std::atoi(std::getenv("DS41_RANK") ? std::getenv("DS41_RANK") : "0");
 
     trace_phase("load");
-    need(loader.load_file(argv[1], true), "load_file");
+    // As `ds41_engine_create` does it.
+    const auto sorted = page_kinds::switch_from_env(4);
+    pack::PackLoadOptions how;
+    if (sorted.weights()) how.slab_memory = {&page_kinds::alloc, &page_kinds::release, 3072, sorted.experts()};
+    need(loader.load_file(argv[1], how), "load_file");
+    need(!sorted.speeds() || page_kinds::log_speed(loader.slab_data(), loader.payload_bytes(), rank, "weights"),
+         "log_speed");
     static Ds41ModelWeights weights;
     for (const auto& entry : loader.entries_) trace_name(loader.tensor_data(&entry), entry.name);
     need(weights.bind_from_pack(loader, rank, 4, true, &error), "bind_from_pack");
