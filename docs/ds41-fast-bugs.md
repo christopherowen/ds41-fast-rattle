@@ -6,7 +6,7 @@ those that were open there with v0.19.0 (`471610f`), on 2026-12-26,
 and those that were still open with v0.20.2 (`329734c`), on 2026-12-27.
 v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
 all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, in nine commits that name this list. v0.20.0 fixes 38
-and two more of 35. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
+and three more of 35. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
 - **Confirmed**: a test shows the wrong behaviour in the original code.
@@ -554,6 +554,7 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_decode_fused.cuh:4120`, `:4159` | The kernel reads `kv_cur` with `__ldg` and at its end writes to the same place. `__ldg` is only for memory that nobody writes while the kernel runs. It can't do harm here, since what is written depends on all that was read. The check for `.nc` in `tests/ptx` found it |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048`, `:1067` | Only with `DS41_W2_DIRECT_MR_CDFP16=1`. If the head of a coded band is wrong, the kernel notes that in `fault_cached` alone, and nothing on the CPU reads that. The rank sends nothing more and says nothing, and the others stop after their time limit. So the log blames the wrong ranks |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:1018` | Each thread looks for a fault for itself, while another block of the same launch may be noting one (`:1047`). If the first thread leaves and others go on, they read a head that nobody has put into shared memory, and take an address from it. It needs a message with a wrong head. Only with `DS41_W2_DIRECT_MR_CDFP16` |
+| `include/ds41_cert_head_tc.hpp:485-501`, `include/ds41_cert_head_tc_cuda.cuh` | **Fixed** in `01cf011` (v0.20.0). Where nothing is known of a token's score, its lower bound is -3.4e38. But the lowest `float` is -3.4028e38, so a score can be below that, and then the bound is wrong. It takes a temperature near 3e-39. The port had taken the number over |
 | `include/ds41_edit_copy.hpp:427-433` | New in v0.20.0. A copied draft that changes the values of a table looks for the next one in its column. All other searches there stop after 16,000 bytes, this one only at the end of the line. So with a text of several MB in one line, each draft may read all of it, while the GPUs wait. Nobody has measured it |
 
 ## 36. A silent connection blocks the start
