@@ -1,0 +1,180 @@
+//! What a turn gave to the requests that don't take each token: those with a grammar, and those with a filter.
+//!
+//! A pass draws among all tokens. Before anybody gets what a turn gave, `redraw` looks at the tokens of these requests, and the
+//! mover says more about the rows whose tokens may not stay. For all other requests nothing is looked at, and no order goes out.
+//!
+//! In ds41-fast these are `add_checked_path` and `checks_tokens` in `src/engine/`.
+
+ghost {
+    from Rattle.drive.specs.Again use
+        Adds, Found, Found_all, Has_room, Rows_there, Runs_well, Stands_for, given_after, held_in, is_held, path_at
+};
+ghost { from Rattle.drive.specs.Few use Rows_fit };
+ghost { from Rattle.drive.specs.Limits use heads_all, heads_in };
+ghost { from Rattle.drive.specs.Lines use Has_lines };
+ghost { from Rattle.redraw.specs use row_fits };
+ghost { from Rattle.vocabulary.specs use Tells };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.List use List, ◌++◌ };
+ghost { from std.Logic use ◌≢◌ };
+ghost { from RattleGenerated.Prelude use None, Some };
+
+use crate::flying::line_of;
+use crate::request::Line;
+use forms::Forms;
+use forwards::flight::Flight;
+use forwards::{Forward, DECODE};
+use redraw::Path;
+use serve::{Engine, Part};
+use std::vec::Vec;
+
+/// Whether the tokens of this request are looked at.
+#[total]
+pub fn is_held(forms: &Forms, lines: &[Line], id: u64) -> bool
+    ensures { result ≡ is_held forms.now.all lines.now id }
+{
+    if forms.has(id) {
+        return true;
+    }
+    match line_of(lines, id) {
+        Some(line) => line.filter.is_some(),
+        None => false,
+    }
+}
+
+/// How many rows of the part may give a token.
+#[total]
+fn heads_in(writes: bool, part: &Part) -> u32
+    requires few { heads_in writes part.now ≤ 2048 }
+    ensures { result ≡ heads_in writes part.now }
+{
+    if writes { (part.tokens.len() + part.drafts.len()) as u32 } else { 1 }
+}
+
+/// What one part gave. Nothing if nobody looks at it, if it has no token for some row, or if its prompt goes on after it.
+#[total]
+fn path(
+    forms: &Forms, lines: &[Line], engine: &Engine, part: &Part, row: Option<u32>, given: &[Option<u32>],
+) -> Option<Path>
+    requires slots { engine.now.memory.count ≤ 64 }
+    requires lined { Has_lines lines.now engine.now }
+    requires room { Has_room engine.now part.now }
+    requires few { row_fits row (length part.now.drafts) ≡ true }
+    requires words { Tells given.now }
+    ensures none { result ≡ None → held_in forms.now.all lines.now engine.now part.now given.now ≡ None }
+    ensures some {
+        (it : _) → result ≡ Some it
+        → (held_in forms.now.all lines.now engine.now part.now given.now ≢ None) × Stands_for lines.now engine.now part.now it
+          × (it.row ≡ row) × (it.tokens ≡ given.now) × (it.done ≡ 0)
+    }
+{
+    if given.len() != part.drafts.len() + 1 {
+        return None;
+    }
+    let job = engine.job(part.slot)?;
+    if part.from as usize + part.tokens.len() < job.prompt as usize || !is_held(forms, lines, job.id) {
+        return None;
+    }
+    let line = line_of(lines, job.id).unwrap();
+    let (mut drafts, mut tokens) = (Vec::new(), Vec::new());
+    drafts.extend_from_copies(part.drafts.as_slice());
+    tokens.extend_from_copies(given);
+    let position = part.from + (part.tokens.len() - 1) as u32;
+    let (sample, filter) = (line.sample, line.filter);
+    Some(Path { id: job.id, slot: part.slot, row, position, sample, filter, drafts, tokens, done: 0 })
+}
+
+/// Adds those of the parts of one pass, the first of which begins at `row`.
+#[total]
+fn add(
+    forms: &Forms, lines: &[Line], engine: &Engine, flight: &Flight, writes: bool, which: &[usize], row: u32,
+    into: &mut Vec<Path>,
+)
+    requires slots { engine.now.memory.count ≤ 64 }
+    requires lined { Has_lines lines.now engine.now }
+    requires room { Rows_there engine.now flight.now.parts which.now }
+    requires fits { Rows_fit writes flight.now.parts which.now }
+    requires few { row + heads_all writes flight.now.parts which.now ≤ 2048 }
+    ensures {
+        Adds into.old into.new (Found forms.now.all lines.now engine.now writes flight.now.parts flight.now.given which.now row)
+    }
+{
+    let [at, rest @ ..] = which else { return };
+    let part = &flight.parts[*at];
+    let first = if writes { Some(row + (part.tokens.len() - 1) as u32) } else { None };
+    if let Some(path) = path(forms, lines, engine, part, first, flight.given[*at].as_slice()) {
+        into.push(path);
+    }
+    add(forms, lines, engine, flight, writes, rest, row + heads_in(writes, part), into);
+}
+
+/// Adds those of these passes.
+#[total]
+fn add_all(forms: &Forms, lines: &[Line], engine: &Engine, flight: &Flight, forwards: &[Forward], into: &mut Vec<Path>)
+    requires slots { engine.now.memory.count ≤ 64 }
+    requires lined { Has_lines lines.now engine.now }
+    requires runs { Runs_well engine.now flight.now.parts forwards.now }
+    ensures {
+        Adds into.old into.new (Found_all forms.now.all lines.now engine.now flight.now.parts flight.now.given forwards.now)
+    }
+{
+    let [forward, rest @ ..] = forwards else { return };
+    add(forms, lines, engine, flight, forward.kind == DECODE, forward.parts.as_slice(), 0, into);
+    add_all(forms, lines, engine, flight, rest, into);
+}
+
+/// What a turn gave to each request whose tokens are looked at.
+#[total]
+pub fn paths(forms: &Forms, lines: &[Line], engine: &Engine, flight: &Flight) -> Vec<Path>
+    requires slots { engine.now.memory.count ≤ 64 }
+    requires lined { Has_lines lines.now engine.now }
+    requires runs { Runs_well engine.now flight.now.parts flight.now.forwards }
+    ensures {
+        Found_all forms.now.all lines.now engine.now flight.now.parts flight.now.given flight.now.forwards result
+    }
+{
+    let mut all = Vec::new();
+    add_all(forms, lines, engine, flight, flight.forwards.as_slice(), &mut all);
+    all
+}
+
+/// The request that has this slot.
+#[total]
+fn path_at(slot: u32, paths: &[Path]) -> Option<&Path>
+    ensures { path_at slot paths.now ≡ elim result [ None ↦ None | Some path ↦ Some path.now ] }
+{
+    for path in paths {
+        if path.slot == slot {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Puts the tokens of these requests in the place of what the passes gave them.
+#[total]
+fn put_back(paths: &[Path], parts: &[Part], given: &[Vec<Option<u32>>], into: &mut Vec<Vec<Option<u32>>>)
+    ensures { into.new ≡ into.old ++ given_after paths.now parts.now given.now }
+{
+    let ([part, parts @ ..], [own, rest @ ..]) = (parts, given) else { return };
+    let mut tokens = Vec::new();
+    match path_at(part.slot, paths) {
+        None => tokens.extend_from_copies(own.as_slice()),
+        Some(path) => tokens.extend_from_copies(path.tokens.as_slice()),
+    }
+    into.push(tokens);
+    put_back(paths, parts, rest, into);
+}
+
+/// The flight once these requests have their tokens.
+#[total]
+pub fn redrawn(flight: Flight, paths: &[Path]) -> Flight
+    ensures same { (result.parts ≡ flight.parts) × (result.forwards ≡ flight.forwards) × (result.at ≡ flight.at) }
+    ensures given_is { result.given ≡ given_after paths.now flight.parts flight.given }
+{
+    let Flight { parts, forwards, at, given } = flight;
+    let mut after = Vec::new();
+    put_back(paths, parts.as_slice(), given.as_slice(), &mut after);
+    Flight { parts, forwards, at, given: after }
+}

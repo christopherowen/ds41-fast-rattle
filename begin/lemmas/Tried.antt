@@ -8,12 +8,14 @@ from Rattle.begin.specs.Lemmas.Agrees use Others, agrees-put, resets-agree, used
 from Rattle.begin.specs.Lemmas.Lists use beyond, both, conj, either, long-set, set-beside, set-here, which
 from Rattle.begin.specs.Lemmas.Orders use at-other, at-same, closes-more
 from Rattle.begin.specs.Lemmas.Runs use
-    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, last-grows, may-run, no-rows, nothing-more, one-agrees, plain, taken, told-three
+    May_run, Taken, as-many, begins, begins-agree, counts-rows, first-step, have-run, if-given, if-some, last-grows,
+    may-run, no-rows, nothing-more, one-agrees, plain, taken, told-three
 from Rattle.begin.specs.Lemmas.Turns use cut-agrees, in-rows, long-take, or-false, or-true, runs-beside, runs-here, turn-passes
 from Rattle.begin.specs.Agrees use Agrees, Distinct, Has_some, Recent, Same_place, Same_point
 from Rattle.begin.specs.Mover use All_slots, Is_taken, Passes, Place, Was, World, at, closes, does, fills, needs_none, resets
 from Rattle.begin.specs.Runs use
-    All_idle, All_sent, Follows, Just_ran, Sent, Settles, Shortens, Stays, Tries, Wins, With_masks, ends_prompt, is_among, one_ran, piece_of, prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
+    All_idle, All_sent, Follows, Just_ran, Sent, Settles, Shortens, Stays, Tries, Wins, ends_prompt, is_among, one_ran,
+    piece_of, prompt_in, rows-held, runs_with, slots_in, taken_over, texts_of, turned
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.resume.types use Piece
@@ -21,7 +23,10 @@ from Rattle.serve.specs use Passed, Planned, on_branch, held_by, job_of, nothing
 from Rattle.serve.types use Answer, Engine, Part
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes, fresh, give, goes_well, has_all, have_run, in_fork, is_branch, is_half, is_in, is_some, is_whole, join_known, known_of, leaves_out, length_of, lesser, may_run, once, part_known, part_one, part_takes, point_of, prompt_of, put, reset, routed_by, rows_at, rows_in, rows_of, run, split, split_one, unless, used, win
+    again_by, begin_fork, branches_ran, branches_run, chosen, count_fits, each, end_fork, end_one, fork, fork_takes,
+    fresh, give, goes_well, has_all, have_run, in_fork, is_branch, is_half, is_in, is_some, is_whole, join_known,
+    known_of, leaves_out, length_of, lesser, may_run, once, part_known, part_one, part_takes, point_of, prompt_of, put,
+    reset, routed_by, rows_at, rows_in, rows_of, run, split, split_one, unless, used, win
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -43,16 +48,15 @@ record Keeps (gone : ℕ → Bool) (before after : Stage) : Type 0 where
   pub size : length after.slots ≡ length before.slots
   pub half : after.half ≡ before.half
   pub points : after.points ≡ before.points
-  pub masked : after.masked ≡ before.masked
   pub known : (slot : ℕ) → gone slot ≡ false → known_of after slot ≡ known_of before slot
 
 keeps-all : {gone : ℕ → Bool} {stage : Stage} → Keeps gone stage stage
-keeps-all = record { size = refl; half = refl; points = refl; masked = refl; known = λ _ _. refl; }
+keeps-all = record { size = refl; half = refl; points = refl; known = λ _ _. refl; }
 
 keeps-both : {gone : ℕ → Bool} {one two three : Stage} → Keeps gone one two → Keeps gone two three → Keeps gone one three
 keeps-both first second = record {
   size = second.size ∙ first.size; half = second.half ∙ first.half; points = second.points ∙ first.points;
-  masked = second.masked ∙ first.masked; known = λ slot is. second.known slot is ∙ first.known slot is;
+  known = λ slot is. second.known slot is ∙ first.known slot is;
 }
 
 keeps-put : {gone : ℕ → Bool} (slot : ℕ) (known : Known) (stage : Stage) → is_half stage.half slot ≡ false → gone slot ≡ true
@@ -60,7 +64,7 @@ keeps-put : {gone : ℕ → Bool} (slot : ℕ) (known : Known) (stage : Stage) �
 keeps-put {gone} slot known stage isnt is_gone = record {
   size = long-set stage.slots slot known;
   half = ap (λ test. cond test none stage.half) isnt;
-  points = refl; masked = refl;
+  points = refl;
   known = λ other stays.
     let differs : other ≢ slot = λ same. grind only (sym (ap gone same) ∙ stays, is_gone) in
     set-beside stage.slots slot other known fresh differs;
@@ -69,7 +73,7 @@ keeps-put {gone} slot known stage isnt is_gone = record {
 agrees-alike : {world : World} {stage other : Stage} → Agrees world stage → Keeps (λ _. false) stage other
     → other.forked ≡ none → Agrees world other
 agrees-alike {world} {stage} {other} agrees keeps unforked = record {
-  size = keeps.size ∙ agrees.size; forked = unforked; clear = keeps.masked ∙ agrees.clear;
+  size = keeps.size ∙ agrees.size; forked = unforked;
   distinct = subst Distinct (sym keeps.points) agrees.distinct;
   points = λ number. subst (λ points. Same_point (world.checks number) (point_of number points)) (sym keeps.points)
     (agrees.points number);
@@ -381,7 +385,6 @@ record Has_run (stage last : Stage) (own : Rows) (rows : List Rows) (branches : 
   pub size : length last.slots ≡ length stage.slots
   pub half : last.half ≡ stage.half
   pub points : last.points ≡ stage.points
-  pub masked : last.masked ≡ []
   pub forked : (forked : Forked) × (last.forked ≡ some forked) × (forked.branches ≡ branches) × (forked.slot ≡ own.slot) × (forked.ran ≡ true)
   pub own_is : known_of last own.slot ≡ part_known 2 0 false own (plain (known_of stage own.slot))
   pub beside : (slot : ℕ) → slot ≢ own.slot → among (slots_in branches) slot ≡ false
@@ -400,22 +403,9 @@ begun-fork : (forked : Forked) (given : Maybe Stage) {last : Stage} → begin_fo
 begun-fork _ none never = absurd (grind only never)
 begun-fork _ (some stage) is = (stage, refl, grind only is)
 
-record Same_but_masks (one other : Stage) : Type 0 where
-  pub slots : other.slots ≡ one.slots
-  pub half : other.half ≡ one.half
-  pub points : other.points ≡ one.points
-  pub forked : other.forked ≡ one.forked
-
-but-masks : {one other : Stage} → With_masks one other → Same_but_masks one other
-but-masks {one} {other} masks = elim masks [
-      | inl same ↦ subst (Same_but_masks one) (sym same) (record { slots = refl; half = refl; points = refl; forked = refl; })
-      | inr (rows, same) ↦
-          subst (Same_but_masks one) (sym same) (record { slots = refl; half = refl; points = refl; forked = refl; })
-    ]
-
-mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {asked : List Asked} {work : Work} {own : Rows}
+mod _ {stage forked last : Stage} {base : ℕ} {branches : List Branch} {asked : List Asked} {work : Work} {own : Rows}
     {rows : List Rows} (unforked : stage.forked ≡ none) (forks : give (Order.Fork own.slot base branches) stage ≡ some forked)
-    (masks : With_masks forked ready) (runs : run asked work ready ≡ some last) (parts_are : work.parts ≡ own ∷ rows)
+    (runs : run asked work forked ≡ some last) (parts_are : work.parts ≡ own ∷ rows)
     (writes : work.kind ≡ 2) (within : (slot : ℕ) → is_in slot rows ≡ true → among (slots_in branches) slot ≡ true) where
   abbrev its : Forked
   its = record { slot = own.slot; base = base; branches = branches; ran = false; }
@@ -463,19 +453,16 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
       let (_, whole) = both {a = known.window} {b = leb known.whole known.length} has in
       (grind only small, grind only is_sure, grind only unhalved, grind only whole)
 
-  near : Same_but_masks forked ready
-  near = but-masks masks
-
-  ready_keeps : (slot : ℕ) → gone slot ≡ false → known_of ready slot ≡ known_of stage slot
-  ready_keeps slot isnt =
-      ap (λ slots. get_or slots slot fresh) (near.slots ∙ ap (λ (stage : Stage). stage.slots) (sym was_split.2))
+  forked_keeps : (slot : ℕ) → gone slot ≡ false → known_of forked slot ≡ known_of stage slot
+  forked_keeps slot isnt =
+      ap (λ slots. get_or slots slot fresh) (ap (λ (stage : Stage). stage.slots) (sym was_split.2))
         ∙ its_split.0.known slot isnt
 
-  ready_half : ready.half ≡ stage.half
-  ready_half = near.half ∙ ap (λ (stage : Stage). stage.half) (sym was_split.2) ∙ its_split.0.half
+  forked_half : forked.half ≡ stage.half
+  forked_half = ap (λ (stage : Stage). stage.half) (sym was_split.2) ∙ its_split.0.half
 
-  ready_forked : ready.forked ≡ some its
-  ready_forked = near.forked ∙ ap (λ (stage : Stage). stage.forked) (sym was_split.2)
+  forked_forked : forked.forked ≡ some its
+  forked_forked = ap (λ (stage : Stage). stage.forked) (sym was_split.2)
 
   -- The `Run`.
   abbrev whole_out : ℕ
@@ -485,13 +472,13 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
   step = part_one work.kind work.from work.to (prompt_of asked) whole_out
 
   abbrev first_stage : Stage
-  first_stage = begins (routed_by work) ready
+  first_stage = begins (again_by work) (routed_by work) forked
 
-  may : (may_run ready asked work ≡ true) × (branches_ran (each step work.parts (some first_stage)) ≡ some last)
-  may = if-given (may_run ready asked work) runs
+  may : (may_run forked asked work ≡ true) × (branches_ran (each step work.parts (some first_stage)) ≡ some last)
+  may = if-given (may_run forked asked work) runs
 
-  its_may : May_run ready asked work
-  its_may = may-run ready asked work may.0
+  its_may : May_run forked asked work
+  its_may = may-run forked asked work may.0
 
   has_ran : (ran : Stage) × (each step work.parts (some first_stage) ≡ some ran)
       × (record ran { forked = have_run ran.forked } ≡ last)
@@ -525,12 +512,12 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
   own_free = free-not own.slot (slots_in branches) (used stage) its_split.2
 
   first_known : (slot : ℕ) → gone slot ≡ false → known_of first_stage slot ≡ plain (known_of stage slot)
-  first_known slot isnt = no-rows ready.slots slot ∙ ap plain (ready_keeps slot isnt)
+  first_known slot isnt = no-rows forked.slots slot ∙ ap plain (forked_keeps slot isnt)
 
   next_half : next.half ≡ stage.half
   next_half =
       ap (λ (stage : Stage). stage.half) (sym own_made.1)
-        ∙ ap (λ half. cond (is_half half own.slot) none half) ready_half
+        ∙ ap (λ half. cond (is_half half own.slot) none half) forked_half
         ∙ ap (λ test. cond test none stage.half) own_whole.2
 
   rest_ran : Rows_ran work.kind work.from work.to (prompt_of asked) whole_out last_layer (λ slot. is_in slot rows) rows next ran
@@ -541,18 +528,18 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
       (λ _ is. is)
 
   not_branch : is_branch first_stage.forked own.slot ≡ false
-  not_branch = ap (λ forked. is_branch forked own.slot) ready_forked ∙ among-length branches own.slot ∙ own_free
+  not_branch = ap (λ forked. is_branch forked own.slot) forked_forked ∙ among-length branches own.slot ∙ own_free
 
   none_out : whole_out ≡ 0
   none_out = ap (λ kind. leaves_out kind asked work.parts) writes
 
   -- The last step of the `Run` changes only what is said of its branches.
-  last_is : {A : Type 0} (what : List Known → Maybe Half → List Point → List ℕ → A)
-      → what last.slots last.half last.points last.masked ≡ what ran.slots ran.half ran.points ran.masked
-  last_is what = ap (λ (stage : Stage). what stage.slots stage.half stage.points stage.masked) (sym has_ran.2)
+  last_is : {A : Type 0} (what : List Known → Maybe Half → List Point → A)
+      → what last.slots last.half last.points ≡ what ran.slots ran.half ran.points
+  last_is what = ap (λ (stage : Stage). what stage.slots stage.half stage.points) (sym has_ran.2)
 
   known_last : (slot : ℕ) → known_of last slot ≡ known_of ran slot
-  known_last slot = last_is (λ slots _ _ _. get_or slots slot fresh)
+  known_last slot = last_is (λ slots _ _. get_or slots slot fresh)
 
   abbrev own_now : Known
   own_now = part_known work.kind whole_out (is_branch first_stage.forked own.slot) own (known_of first_stage own.slot)
@@ -573,7 +560,7 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
   branches_ran_so : branches_run (rows_at own.slot work.parts) work.parts branches ≡ true
   branches_ran_so =
       let all : Bool = branches_run (rows_at own.slot work.parts) work.parts branches in
-      (both {a = eqb work.kind 2} {b = all} (sym (ap (λ forked. fork_takes forked work) ready_forked) ∙ its_may.forks)).1
+      (both {a = eqb work.kind 2} {b = all} (sym (ap (λ forked. fork_takes forked work) forked_forked) ∙ its_may.forks)).1
 
   counted : (place : ℕ) (row : Rows) → get_elem? rows place ≡ Some row → row.from + rows_of row ≤ 1048576
       → (count : ℕ) → length_of row.slot branches ≡ some count → count ≡ rows_of row
@@ -585,17 +572,16 @@ mod _ {stage forked ready last : Stage} {base : ℕ} {branches : List Branch} {a
 
   tried-ran : Has_run stage last own rows branches
   tried-ran = record {
-    size = last_is (λ slots _ _ _. length slots) ∙ rest_ran.keeps.size
+    size = last_is (λ slots _ _. length slots) ∙ rest_ran.keeps.size
       ∙ ap (λ (stage : Stage). length stage.slots) (sym own_made.1) ∙ long-set first_stage.slots own.slot own_now
-      ∙ as-many ready.slots ∙ ap length (near.slots ∙ ap (λ (stage : Stage). stage.slots) (sym was_split.2))
+      ∙ as-many forked.slots ∙ ap length (ap (λ (stage : Stage). stage.slots) (sym was_split.2))
       ∙ its_split.0.size;
-    half = last_is (λ _ half _ _. half) ∙ rest_ran.keeps.half ∙ next_half;
-    points = last_is (λ _ _ points _. points) ∙ rest_ran.keeps.points ∙ ap (λ (stage : Stage). stage.points) (sym own_made.1)
-      ∙ near.points ∙ ap (λ (stage : Stage). stage.points) (sym was_split.2) ∙ its_split.0.points;
-    masked = last_is (λ _ _ _ masked. masked) ∙ rest_ran.keeps.masked ∙ ap (λ (stage : Stage). stage.masked) (sym own_made.1);
+    half = last_is (λ _ half _. half) ∙ rest_ran.keeps.half ∙ next_half;
+    points = last_is (λ _ _ points. points) ∙ rest_ran.keeps.points ∙ ap (λ (stage : Stage). stage.points) (sym own_made.1)
+      ∙ ap (λ (stage : Stage). stage.points) (sym was_split.2) ∙ its_split.0.points;
     forked = (record its { ran = true },
       ap (λ (stage : Stage). stage.forked) (sym has_ran.2)
-        ∙ ap have_run (rest_ran.forked ∙ ap (λ (stage : Stage). stage.forked) (sym own_made.1) ∙ ready_forked),
+        ∙ ap have_run (rest_ran.forked ∙ ap (λ (stage : Stage). stage.forked) (sym own_made.1) ∙ forked_forked),
       refl, refl, refl);
     own_is = known_last own.slot ∙ rest_ran.keeps.known own.slot apart.0
       ∙ ap (λ stage. known_of stage own.slot) (sym own_made.1)
@@ -646,10 +632,10 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
       (small-slots own.slot (slots_in branches) stage agrees.size has.free) (used-agrees agrees)
 
   abbrev empty : Stage
-  empty = begins 0 reset_so.0
+  empty = begins 0 0 reset_so.0
 
   empty_agrees : Agrees emptied empty
-  empty_agrees = begins-agree 0 {world = emptied} {stage = reset_so.0} reset_so.2
+  empty_agrees = begins-agree 0 0 {world = emptied} {stage = reset_so.0} reset_so.2
 
   empty_is : reset_so.0 ≡ clears (slots_in branches) (used stage)
   empty_is = resets-clear (slots_in branches) (used stage) reset_so.1
@@ -679,7 +665,6 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
     pub size : length middle.slots ≡ length last.slots
     pub half : middle.half ≡ last.half
     pub points : middle.points ≡ last.points
-    pub masked : middle.masked ≡ []
     pub forked : middle.forked ≡ none
     pub own_is : known_of middle own.slot ≡ now
     pub beside : (slot : ℕ) → slot ≢ own.slot → known_of middle slot ≡ known_of last slot
@@ -701,7 +686,6 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
             ∙ sym (ap (λ half. cond (is_half half own.slot) none half) empty_half
               ∙ ap (λ test. cond test none stage.half) has.own_half);
           points = joined_so.points ∙ forgot.points ∙ has.points ∙ sym empty_keeps.points;
-          masked = joined_so.masked ∙ forgot.masked;
           known = λ slot _. elim (same_or_not slot own.slot) [
             | inl same ↦
                 subst (λ slot. known_of joined slot ≡ known_of (put own.slot now empty) slot) (sym same)
@@ -754,7 +738,7 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
       let now : Known = part_known 2 0 false own (known_of empty own.slot) in
       let itself : known_of empty own.slot ≡ plain was = empty_beside own.slot own_free_now in
       let forgot : Forgot now (unforked_now last) = record {
-          size = refl; half = refl; points = refl; masked = refl; forked = refl;
+          size = refl; half = refl; points = refl; forked = refl;
           own_is = has.own_is ∙ ap (part_known 2 0 false own) (sym itself); beside = λ _ _. refl;
         } in
       let takes : Taken empty true own = record {
@@ -879,7 +863,7 @@ mod _ {world : World} {stage last : Stage} {own : Rows} {rows : List Rows} {bran
           size = long-set last.slots own.slot now;
           half = ap (λ half. cond (is_half half own.slot) none half) has.half ∙ ap (λ test. cond test none stage.half) has.own_half
             ∙ sym has.half;
-          points = refl; masked = refl; forked = refl;
+          points = refl; forked = refl;
           own_is = set-here last.slots own.slot now fresh (omega only (has.takes.small, size_same));
           beside = λ slot differs. set-beside last.slots own.slot slot now fresh differs;
         } in
@@ -988,7 +972,7 @@ only-part _ (suc _) _ never = absurd (grind only never)
 
 runs-too : {world : World} {stage : Stage} (runs : ℕ → List Piece) → Agrees world stage → Agrees (record world { runs = runs }) stage
 runs-too _ agrees = record {
-  size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
+  size = agrees.size; forked = agrees.forked; distinct = agrees.distinct; points = agrees.points;
   slots = λ slot below. let its = agrees.slots slot below in record {
     closed = its.closed; place = its.place; ready = its.ready; opened = its.opened; drafts = its.drafts;
     stopped = its.stopped; needs = its.needs; kept = its.kept; upper = its.upper; sure = its.sure; recent = its.recent;
@@ -1104,9 +1088,9 @@ mod _ {before after : Engine} {part : Part} {alone : List Bool} {world : World} 
     (tries : Tries stage last own rows branches asked)
     (idle : All_idle before branches) (its_slot : own.slot ≡ part.slot) (its_from : own.from ≤ part.from) where
   has_run : Has_run stage last own rows branches
-  has_run = tried-ran {stage = stage} {forked = tries.forked} {ready = tries.ready} {last = last} {base = tries.base}
+  has_run = tried-ran {stage = stage} {forked = tries.forked} {last = last} {base = tries.base}
       {branches = branches} {asked = asked} {work = tries.work} {own = own} {rows = rows}
-      agrees.forked tries.forks tries.masks tries.runs tries.parts tries.writes tries.within
+      agrees.forked tries.forks tries.runs tries.parts tries.writes tries.within
 
   abbrev without_them : World
   without_them = does (Order.Reset (slots_in branches)) world

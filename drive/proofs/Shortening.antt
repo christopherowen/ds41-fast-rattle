@@ -79,21 +79,21 @@ mod _ (engine : Engine) (rows : List Part) where
       on [] _ _ _ never = absurd (grind only never)
       on (_ ∷ _) [] never _ _ = absurd never
       on (_ ∷ _) (_ ∷ _ ∷ _) (_, never) _ _ = absurd never
-      on (part ∷ rest) ((asked, work) ∷ []) ((_, _, _, _, is), _) (ready, _, _, runs, same) there =
+      on (part ∷ rest) ((asked, work) ∷ []) ((_, _, _, _, is), _) (_, runs, same) there =
           let inside : has at (part ∷ rest) ≡ true = ap (has at) (sym (append-nil (part ∷ rest))) ∙ there in
           let (place, found) = row-there (part ∷ rest) at inside in
-          (inside, run-leaves asked work {ready = ready} {last = last} (runs ∙ ap some (sym same)) (ap (λ work. work.kind) is) unforked place
+          (inside, run-leaves asked work {ready = start} {last = last} (runs ∙ ap some (sym same)) (ap (λ work. work.kind) is) unforked place
             (rows_of engine (row_at at)) (ap (λ work. get_elem? work.parts place) is ∙ found))
   ran-last _ (_ ∷ _) [] _ never _ _ _ _ _ = absurd never
-  ran-last shapes (one ∷ rest) ((asked, work) ∷ more) {last = last} reading ((_, _, _, _, is), others) (ready, next, _, runs, later) unforked at
-      there tells = elim (has-either at one.parts (all_places (rest ++ writing (those true 0 shapes))) there) [
+  ran-last shapes (one ∷ rest) ((asked, work) ∷ more) {start = start} {last = last} reading ((_, _, _, _, is), others) (next, runs, later) unforked at there
+      tells = elim (has-either at one.parts (all_places (rest ++ writing (those true 0 shapes))) there) [
         | inl here ↦
             let (kind, reads) = reads-only shapes (one ∷ rest) reading 0 one refl in
             absurd (elim tells [
               | inl writes ↦ let never : true ≡ false = sym writes ∙ reads at here in grind only never
               | inr drafts ↦
                   let (place, found) = row-there one.parts at here in
-                  let bare = run-bare asked work {ready = ready} {last = next} runs (λ never. kind (ap (λ work. work.kind) (sym is) ∙ never)) place
+                  let bare = run-bare asked work {ready = start} {last = next} runs (λ never. kind (ap (λ work. work.kind) (sym is) ∙ never)) place
                     (rows_of engine (row_at at)) (ap (λ work. get_elem? work.parts place) is ∙ found) in
                   omega only (drafts, bare)
             ])

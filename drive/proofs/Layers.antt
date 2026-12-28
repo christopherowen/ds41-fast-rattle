@@ -29,7 +29,7 @@ from native.Bool use eqb
 from native.List use get_elem?
 from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
-from std.Logic use inl, ◌≢◌
+from std.Logic use ◌≢◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -59,8 +59,8 @@ pub slice-keeps : {pasts : Pasts} {inner : Loop} {world : World} {stage last : S
 slice-keeps {pasts} {inner} {world} {stage} {last} {part} row asked work chunk_is slot parts early runs matches agrees =
     let (job, has) = chunk-job inner.begun chunk_is in
     let its : job_of row.slot inner.engine ≡ Some job = ap (λ slot. job_of slot inner.engine) slot ∙ has in
-    let (fits, now) = piece-agrees {pasts = pasts} {engine = inner.engine} asked work {world = world} {stage = stage} {ready = stage}
-        {last = last} early (inl refl) runs
+    let (fits, now) = piece-agrees {pasts = pasts} {engine = inner.engine} asked work {world = world} {stage = stage}
+        {last = last} early runs
         (subst (λ parts. (place : ℕ) (one : Rows) → get_elem? parts place ≡ Some one
             → (job : Job) × (job_of one.slot inner.engine ≡ Some job)) (sym parts) (only-its job its)) matches.fits agrees in
     settled-from (all_stopped work.parts world, now, all_stopped work.parts world, Told.nothing_more, record {

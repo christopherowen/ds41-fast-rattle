@@ -128,7 +128,7 @@ run-goes how asked tables work stage well most below light copies fits =
     let words : length (work_words tables work) ≤ 5 + 2 * 1048596 + 16384 + 65548 * 64 =
       omega only (length-append (copies_words work.copies) (parts_words tables work.parts), copies-long work.copies, copies,
         parts-long tables work.parts light, all, rows, most, few) in
-    let asks : length (each_words asked_words asked) ≡ 6 * length asked = each_long asked_words 6 (λ _. refl) asked in
+    let asks : length (each_words asked_words asked) ≡ 4 * length asked = each_long asked_words 4 (λ _. refl) asked in
     record {
       fits = grind only (same, few, words, fits);
       short = omega only (length-append (each_words asked_words asked) (length (work_words tables work) ∷ work_words tables work),

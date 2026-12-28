@@ -1,0 +1,491 @@
+-- What is looked at after a turn: the tokens of each request with a grammar or a filter, once each. And the mover still has the
+-- rows that they come from. Start at `covers-all` and `all-open`.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget, cond, leb
+mod Found {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Agrees use Agrees
+from Rattle.begin.specs.Lemmas.Agrees use may-choose
+from Rattle.begin.specs.Lemmas.Lists use is-item, is-there, not-none
+from Rattle.begin.specs.Lemmas.Turns use long-take, ran-here, runs-agree
+from Rattle.begin.specs.Mover use All_ready, World
+from Rattle.begin.specs.Runs use Run_of, Takes_runs, all_asked, all_parts, all_ran, ends_prompt, texts_of
+from Rattle.begin.types use Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Accepted use rows-total, total-all
+from Rattle.drive.crate.proofs.Counting use in-either
+from Rattle.drive.crate.proofs.Mapped use run-again
+from Rattle.drive.crate.proofs.Midway use reads-again
+from Rattle.drive.crate.proofs.Passing use in-turn
+from Rattle.drive.crate.proofs.Rows use fits-in, short-kind, single-kind
+from Rattle.drive.crate.proofs.Sent use either, for-part, slots-differ, turn-sent
+from Rattle.drive.specs.Again use
+    Covers, Found, Found_all, Gave, Has_path, Has_room, None_held, Open_path, Rows_there, Runs_well, Stands_for,
+    held_in, held_job, is_held, path_at, row_for
+from Rattle.drive.specs.Few use Fits_in, Row_fits, Rows_fit
+from Rattle.drive.specs.Limits use heads_all, heads_in
+from Rattle.drive.specs.Sent use Flies, Runs_of, Sends
+from Rattle.drive.specs.Split use Small
+from Rattle.drive.specs.Steps use Begins_turn, Ran_to, engine_in, parts_in
+from Rattle.drive.types use request-Line as Line
+from Rattle.forms.types use Form
+from Rattle.forwards.specs use all_parts as all_places, all_reading, is_reading, is_short, is_single, writing
+from Rattle.forwards.specs.Turn use has
+from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
+from Rattle.lead.specs use all_rows, nobody, picked
+from Rattle.orders.types use Sampling
+from Rattle.redraw.specs use Each, row_after
+from Rattle.redraw.types use Path
+from Rattle.serve.specs use Planned, job_of, text_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.share.types use Rows, Work
+from Rattle.stage.specs use ends_at, rows_in, run
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, length-append, take
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Paths and slots
+
+there-front : (slot : ℕ) (one : List Path) {later : List Path} → path_at slot one ≢ None → path_at slot (one ++ later) ≢ None
+there-front _ [] some_ = absurd (some_ refl)
+there-front slot (path ∷ rest) {later} some_ = on (eqb path.slot slot) some_ (there-front slot rest {later = later})
+  where
+    on : (test : Bool) → cond test (Some path) (path_at slot rest) ≢ None → (path_at slot rest ≢ None → path_at slot (rest ++ later) ≢ None)
+        → cond test (Some path) (path_at slot (rest ++ later)) ≢ None
+    on true _ _ = λ never. absurd (grind only never)
+    on false some_ next = next some_
+
+there-back : (slot : ℕ) (one : List Path) {later : List Path} → path_at slot later ≢ None → path_at slot (one ++ later) ≢ None
+there-back _ [] some_ = some_
+there-back slot (path ∷ rest) {later} some_ = on (eqb path.slot slot) (there-back slot rest {later = later} some_)
+  where
+    on : (test : Bool) → path_at slot (rest ++ later) ≢ None → cond test (Some path) (path_at slot (rest ++ later)) ≢ None
+    on true _ = λ never. absurd (grind only never)
+    on false next = next
+
+path-there : (slot : ℕ) (paths : List Path) {path : Path} → path_at slot paths ≡ Some path
+    → (at : ℕ) × (get_elem? paths at ≡ Some path) × (path.slot ≡ slot)
+path-there _ [] never = absurd (grind only never)
+path-there slot (first ∷ rest) {path} is = elim (same_or_not first.slot slot) [
+    | inl same ↦
+        let its : first ≡ path = grind only (same, is) in
+        (0, ap Some its, ap (λ (path : Path). path.slot) (sym its) ∙ same)
+    | inr differs ↦
+        let (at, there, slot_is) = path-there slot rest {path = path} (grind only (differs, is)) in
+        (suc at, there, slot_is)
+  ]
+
+-- ## What one pass gave
+
+abbrev Row_in : (writes : Bool) → (most : ℕ) → Path → Type 0
+Row_in true most path = (first : ℕ) × (path.row ≡ Some first) × (first + length path.drafts < most)
+Row_in false _ path = path.row ≡ None
+
+mod _ {forms : List Form} {lines : List Line} {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))} where
+  abbrev held_at : ℕ → Option ℕ
+  held_at at = held_in forms lines engine (get_or parts at nobody) (get_or given at [])
+
+  record Comes_of (writes : Bool) (which : List ℕ) (most : ℕ) (path : Path) : Type 0 where
+    at : ℕ
+    among : has at which ≡ true
+    stands : Stands_for lines engine (get_or parts at nobody) path
+    held : held_at at ≢ None
+    fresh : path.done ≡ 0
+    row : Row_in writes most path
+
+  comes-later : {writes : Bool} {one : ℕ} {which : List ℕ} {most : ℕ} {path : Path} → Comes_of writes which most path
+      → Comes_of writes (one ∷ which) most path
+  comes-later {one = one} comes = record {
+    at = comes.at; among = or-back (eqb one comes.at) comes.among; stands = comes.stands; held = comes.held; fresh = comes.fresh;
+    row = comes.row;
+  }
+    where
+      or-back : (test : Bool) {other : Bool} → other ≡ true → test || other ≡ true
+      or-back true _ = refl
+      or-back false is = is
+
+  -- What the rest of the pass says: of the paths found there, and of one slot.
+  abbrev Rest_comes : (writes : Bool) (one : ℕ) (rest : List ℕ) (row most : ℕ) → Type 0
+  Rest_comes writes one rest row most = (later : List Path) → Found forms lines engine writes parts given rest row later
+      → Each (Comes_of writes (one ∷ rest) most) later
+
+  abbrev Rest_has : (writes : Bool) (one : ℕ) (rest : List ℕ) (row at : ℕ) → Type 0
+  Rest_has writes one rest row at = (paths : List Path) → one ≢ at → Found forms lines engine writes parts given rest row paths
+      → path_at (get_or parts at nobody).slot paths ≢ None
+
+  found-from : (writes : Bool) (which : List ℕ) (row most : ℕ) {paths : List Path} → Rows_fit writes parts which
+      → row + heads_all writes parts which ≤ most → Found forms lines engine writes parts given which row paths
+      → Each (Comes_of writes which most) paths
+  found-from _ [] _ _ _ _ none_ = λ at path there. absurd (grind only (none_, there))
+  found-from writes (one ∷ rest) row most {paths} (fits, others) few found =
+      on (λ later found at path there. comes-later {writes = writes} {one = one} {which = rest} {path = path}
+          (found-from writes rest (row + heads_in writes part) most {paths = later} others (omega only few) found at path there))
+        (held_at one) refl found
+    where
+      part : Part
+      part = get_or parts one nobody
+
+      on : Rest_comes writes one rest (row + heads_in writes part) most → (held : Option ℕ) → held_at one ≡ held → Has_path held (Gave lines engine part (get_or given one []) (row_for writes row part))
+            (Found forms lines engine writes parts given rest (row + heads_in writes part)) paths → Each (Comes_of writes (one ∷ rest) most) paths
+      on later-ones None _ found = later-ones paths found
+      on later-ones (Some id) is (path, later, those, (stands, row_is, _, fresh), found) =
+          subst (Each (Comes_of writes (one ∷ rest) most)) (sym those) all
+        where
+          row_so : (writes : Bool) → Row_fits writes part → path.row ≡ row_for writes row part
+              → row + (heads_in writes part) ≤ most → Row_in writes most path
+          row_so true (one, _) is few =
+              (row + (length part.tokens - 1), is, omega only (one, few, ap length stands.drafts))
+          row_so false _ is _ = is
+
+          first : Comes_of writes (one ∷ rest) most path
+          first = record {
+            at = one; among = grind; stands = stands; held = λ none_. absurd (grind only (is, none_)); fresh = fresh;
+            row = row_so writes fits row_is (omega only few);
+          }
+
+          all : Each (Comes_of writes (one ∷ rest) most) (path ∷ later)
+          all zero other there = subst (Comes_of writes (one ∷ rest) most) (grind only there) first
+          all (suc at) other there = later-ones later found at other there
+
+  found-has : (writes : Bool) (which : List ℕ) (row : ℕ) {paths : List Path} → Found forms lines engine writes parts given which row paths
+      → (at : ℕ) → has at which ≡ true → held_at at ≢ None → path_at (get_or parts at nobody).slot paths ≢ None
+  found-has _ [] _ _ _ never _ = absurd (grind only never)
+  found-has writes (one ∷ rest) row {paths} found at among held =
+      on (λ paths differs found.
+          found-has writes rest (row + heads_in writes part) {paths = paths} found at (grind only (among, differs)) held)
+        (held_at one) refl found
+    where
+      part : Part
+      part = get_or parts one nobody
+      slot : ℕ
+      slot = (get_or parts at nobody).slot
+
+      on : Rest_has writes one rest (row + heads_in writes part) at → (is : Option ℕ) → held_at one ≡ is → Has_path is (Gave lines engine part (get_or given one []) (row_for writes row part))
+            (Found forms lines engine writes parts given rest (row + heads_in writes part)) paths → path_at slot paths ≢ None
+      on later-has None is found = elim (same_or_not one at) [
+          | inl same ↦ absurd (held (ap held_at (sym same) ∙ is))
+          | inr differs ↦ later-has paths differs found
+        ]
+      on later-has (Some id) is (path, later, those, (stands, _, _, _), found) = subst (λ paths. path_at slot paths ≢ None) (sym those)
+          (elim (same_or_not one at) [
+            | inl same ↦
+                let here : path.slot ≡ slot = stands.slot ∙ ap (λ at. (get_or parts at nobody).slot) same in
+                λ never. absurd (grind only (here, never))
+            | inr differs ↦ there-back slot [ path ] {later = later} (later-has later differs found)
+          ])
+
+  -- ## All passes
+
+  record Of_turn (forwards : List Forward) (path : Path) : Type 0 where
+    place : ℕ
+    forward : Forward
+    is_there : get_elem? forwards place ≡ Some forward
+    comes : Comes_of (eqb forward.kind 2) forward.parts (heads_all (eqb forward.kind 2) parts forward.parts) path
+
+  all-from : (forwards : List Forward) {paths : List Path}
+      → ((place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward → Rows_fit (eqb forward.kind 2) parts forward.parts)
+      → Found_all forms lines engine parts given forwards paths → Each (Of_turn forwards) paths
+  all-from [] _ none_ = λ at path there. absurd (grind only (none_, there))
+  all-from (first ∷ rest) {paths} fits (one, later, those, found, others) = λ at path there.
+      elim (in-either one at (subst (λ paths. get_elem? paths at ≡ Some path) those there)) [
+        | inl early ↦ record {
+            place = 0; forward = first; is_there = refl;
+            comes = found-from (eqb first.kind 2) first.parts 0 (heads_all (eqb first.kind 2) parts first.parts) {paths = one}
+              (fits 0 first refl) omega found at path early;
+          }
+        | inr (at, late) ↦
+            let its = all-from rest {paths = later} (λ place. fits (suc place)) others at path late in
+            record { place = suc its.place; forward = its.forward; is_there = its.is_there; comes = its.comes; }
+      ]
+
+  all-has : (forwards : List Forward) {paths : List Path} → Found_all forms lines engine parts given forwards paths
+      → (at : ℕ) → has at (all_places forwards) ≡ true → held_at at ≢ None → path_at (get_or parts at nobody).slot paths ≢ None
+  all-has [] _ _ never _ = absurd (grind only never)
+  all-has (first ∷ rest) {paths} (one, later, those, found, others) at among held =
+      let slot = (get_or parts at nobody).slot in
+      subst (λ paths. path_at slot paths ≢ None) (sym those) (elim (either {𝓁} (has at first.parts)) [
+        | inl here ↦ there-front slot one {later = later} (found-has (eqb first.kind 2) first.parts 0 {paths = one} found at here held)
+        | inr isnt ↦ there-back slot one {later = later}
+            (all-has rest {paths = later} others at (not-front first.parts (all_places rest) at among isnt) held)
+      ])
+    where
+      not-front : (one rest : List ℕ) (at : ℕ) → has at (one ++ rest) ≡ true → has at one ≡ false → has at rest ≡ true
+      not-front [] _ _ there _ = there
+      not-front (first ∷ one) rest at there isnt = not-front one rest at (grind only (there, isnt)) (grind only isnt)
+
+-- Whoever is looked at has a request that is held.
+whose-held : {forms : List Form} {lines : List Line} (full : Bool) (reach : ℕ) (job : Option Job) → held_job forms lines full reach job ≢ None
+    → (one : Job) × (job ≡ Some one) × (is_held forms lines one.id ≡ true) × (one.prompt ≤ reach)
+whose-held _ _ None some_ = absurd (some_ refl)
+whose-held {forms} {lines} full reach (Some job) some_ =
+    let (is, far) = on (is_held forms lines job.id) full (leb job.prompt reach) refl refl some_ in
+    (job, refl, is, far)
+  where
+    on : (held full reaches : Bool) → is_held forms lines job.id ≡ held → leb job.prompt reach ≡ reaches
+        → cond (held && (full && reaches)) (Some job.id) None ≢ None → (is_held forms lines job.id ≡ true) × (job.prompt ≤ reach)
+    on true true true is far _ = (is, grind only far)
+    on true true false _ _ some_ = absurd (some_ refl)
+    on true false _ _ _ some_ = absurd (some_ refl)
+    on false _ _ _ _ some_ = absurd (some_ refl)
+
+mod _ {engine : Engine} {parts : List Part} {flight : Flight} {shapes : List Shape} (planned : Planned engine parts)
+    (size : length engine.jobs ≡ engine.memory.count)
+    (small : Small engine parts)
+    (flies : Flies engine parts flight shapes) {forms : List Form} {lines : List Line} {paths : List Path}
+    (found : Found_all forms lines engine flight.parts flight.given flight.forwards paths) where
+  from-turn : Each (Of_turn {forms = forms} {lines = lines} {engine = engine} {parts = flight.parts} {given = flight.given} flight.forwards) paths
+  from-turn = all-from {forms = forms} {lines = lines} {engine = engine} {parts = flight.parts} {given = flight.given} flight.forwards
+      {paths = paths} (λ place forward is. (fits-in {𝓁} planned size flies place {forward = forward} is).each) found
+
+  below : (path : Path) (its : Of_turn {forms = forms} {lines = lines} {engine = engine} {parts = flight.parts} {given = flight.given} flight.forwards path)
+      → its.comes.at < length flight.parts
+  below path its = omega only
+      (flies.all.no_other its.comes.at
+        (in-turn flight.forwards its.place {forward = its.forward} its.is_there its.comes.at its.comes.among), flies.count)
+
+  -- If nobody has a grammar or a filter, there is nothing to look at.
+  pub none-found : {run : Running} → engine_in run ≡ engine → parts_in run ≡ parts → None_held forms lines run → paths ≡ []
+  none-found {run} engine_is parts_is free = on paths refl
+    where
+      on : (all : List Path) → paths ≡ all → paths ≡ []
+      on [] is = is
+      on (path ∷ _) is =
+          let its = from-turn 0 path (ap (λ paths. get_elem? paths 0) is) in
+          let comes = its.comes in
+          let part = get_or flight.parts comes.at nobody in
+          let own = get_or flight.given comes.at [] in
+          let (job, is_job, held, _) = whose-held {forms = forms} {lines = lines} (eqb (length own) (length part.drafts + 1))
+              (part.from + length part.tokens) (job_of part.slot engine) comes.held in
+          let (planned_part, there, widens) = for-part {𝓁} planned small flies comes.at (below path its) in
+          let never : is_held forms lines job.id ≡ false =
+            free comes.at planned_part job (ap (λ parts. get_elem? parts comes.at) parts_is ∙ there)
+              (ap (λ engine. job_of planned_part.slot engine) engine_is ∙ ap (λ slot. job_of slot engine) (sym widens.slot) ∙ is_job) in
+          absurd (grind only (held, never))
+
+  -- No row is settled yet.
+  pub all-fresh : Each (λ path. path.done ≡ 0) paths
+  all-fresh at path there = (from-turn at path there).comes.fresh
+
+  pub covers-all : Covers forms lines engine flight.parts flight.given paths
+  covers-all = record {
+    each = λ at part own id there gave is.
+      let (inside, part_is) = is-item {all = flight.parts} {at = at} nobody there in
+      let own_is = (is-item {all = flight.given} {at = at} [] gave).1 in
+      subst (λ (part : Part). path_at part.slot paths ≢ None) part_is
+        (all-has {forms = forms} {lines = lines} {engine = engine} {parts = flight.parts} {given = flight.given} flight.forwards
+          {paths = paths} found at (flies.all.all_there at (omega only (inside, flies.count)))
+          (λ none_. absurd (not-none
+            (sym (ap (λ (part, own). held_in forms lines engine part own) (both part_is own_is) ∙ is) ∙ none_))));
+    stands = λ at part path there is.
+      let (place, among, slot) = path-there part.slot paths {path = path} is in
+      let its = from-turn place path among in
+      let (inside, part_is) = is-item {all = flight.parts} {at = at} nobody there in
+      elim (same_or_not its.comes.at at) [
+        | inl same ↦ subst (λ part. Stands_for lines engine part path) (ap (λ at. get_or flight.parts at nobody) same ∙ part_is) its.comes.stands
+        | inr differs ↦ absurd (slots-differ {𝓁} planned small flies its.comes.at at (below path its) inside differs
+            (sym its.comes.stands.slot ∙ slot ∙ ap (λ (part : Part). part.slot) (sym part_is)))
+      ];
+    only = λ at path there.
+      let its = from-turn at path there in
+      let part = get_or flight.parts its.comes.at nobody in
+      let own = get_or flight.given its.comes.at [] in
+      let (job, is, held, _) = whose-held {forms = forms} {lines = lines} (eqb (length own) (length part.drafts + 1))
+          (part.from + length part.tokens) (job_of part.slot engine) its.comes.held in
+      let same : its.comes.stands.job ≡ job = grind only (its.comes.stands.is_job, is) in
+      (job, ap (λ slot. job_of slot engine) its.comes.stands.slot ∙ is, its.comes.stands.id ∙ ap (λ (job : Job). job.id) same, held);
+  }
+    where
+      both : {A B : Type 0} {a a' : A} {b b' : B} → a ≡ a' → b ≡ b' → ◌≡◌ {A = A × B} (a, b) (a', b')
+      both a b = ap (λ a. (a, _)) a ∙ ap (λ b. (_, b)) b
+
+-- ## What the passes need for it
+
+rows-there : (engine : Engine) (parts : List Part) (which : List ℕ)
+    → ((at : ℕ) → has at which ≡ true → (part : Part) × (get_elem? parts at ≡ Some part) × Has_room engine part) → Rows_there engine parts which
+rows-there _ _ [] _ = tt
+rows-there engine parts (one ∷ rest) each =
+    (each one grind, rows-there engine parts rest (λ at there. each at (or-back (eqb one at) there)))
+  where
+    or-back : (test : Bool) {other : Bool} → other ≡ true → test || other ≡ true
+    or-back true _ = refl
+    or-back false is = is
+
+runs-each : (engine : Engine) (parts : List Part) (forwards : List Forward)
+    → ((place : ℕ) (forward : Forward) → get_elem? forwards place ≡ Some forward
+      → Rows_there engine parts forward.parts × Fits_in forward.kind parts forward.parts)
+    → Runs_well engine parts forwards
+runs-each _ _ [] _ = tt
+runs-each engine parts (forward ∷ rest) each =
+    (each 0 forward refl, runs-each engine parts rest (λ place forward is. each (suc place) forward is))
+
+-- All passes of a turn have rows for the parts that they say.
+pub runs-well : {pasts : Pasts} {run : Running} {world : World} {flight : Flight} {shapes : List Shape} → Begins_turn pasts run world
+    → length (engine_in run).jobs ≡ (engine_in run).memory.count → Flies (engine_in run) (parts_in run) flight shapes
+    → Runs_well (engine_in run) flight.parts flight.forwards
+runs-well {pasts} {run} {world} {flight} {shapes} begins size flies =
+    runs-each engine flight.parts flight.forwards (λ place forward is.
+      (rows-there engine flight.parts forward.parts (λ at among.
+          let below : at < length flight.parts =
+            omega only (flies.all.no_other at (in-turn flight.forwards place {forward = forward} is at among), flies.count) in
+          let (part, found, widens) = for-part {𝓁} begins.planned begins.inside flies at below in
+          let plan = begins.planned.each at part found in
+          let row = get_or flight.parts at nobody in
+          (row, is-there flight.parts at nobody below, (plan.one, ap (λ slot. job_of slot engine) widens.slot ∙ plan.is_job,
+            omega only (widens.ends, widens.from_, plan.some),
+            omega only (widens.ends, ap length widens.drafts, plan.room, (begins.right.short part.slot plan.one plan.is_job).1)))),
+        fits-in {𝓁} begins.planned size flies place {forward = forward} is))
+  where
+    engine : Engine
+    engine = engine_in run
+
+-- ## The rows are still there
+
+-- Those that write run in the last pass.
+writes-last : (shapes : List Shape) (forwards : List Forward) (those : List ℕ)
+    → ((first : List Forward) × (forwards ≡ first ++ writing those) × (all_reading shapes first ≡ true)) → (place : ℕ) {forward : Forward}
+    → get_elem? forwards place ≡ Some forward → eqb forward.kind 2 ≡ true
+    → (first : List Forward) × (forwards ≡ first ++ [ forward ])
+writes-last shapes forwards those (first, are, reading) place {forward} found kind =
+    elim (in-either first place (subst (λ forwards. get_elem? forwards place ≡ Some forward) are found)) [
+      | inl early ↦ absurd (reads first place reading early)
+      | inr (at, late) ↦ (first, are ∙ ap (first ++◌) (only those at late))
+    ]
+  where
+    reads : (first : List Forward) (place : ℕ) → all_reading shapes first ≡ true → get_elem? first place ≡ Some forward → ⊥
+    reads [] _ _ never = grind only never
+    reads (one ∷ rest) zero all is =
+        let fine : is_reading shapes forward ≡ true = grind only (all, is) in
+        elim (either {𝓁} (is_single shapes forward)) [
+          | inl single ↦ grind only (kind, single-kind {𝓁} shapes forward single)
+          | inr differs ↦
+              let short : is_short shapes forward ≡ true = grind only (fine, differs) in grind only (kind, short-kind {𝓁} shapes forward short)
+        ]
+    reads (one ∷ rest) (suc place) all is = reads rest place (grind only all) is
+
+    only : (those : List ℕ) (at : ℕ) → get_elem? (writing those) at ≡ Some forward → writing those ≡ [ forward ]
+    only [] _ never = absurd (grind only never)
+    only (_ ∷ _) zero is = grind only is
+    only (_ ∷ _) (suc _) never = absurd (grind only never)
+
+-- `stage` has seen the last pass at last.
+last-run : (engine : Engine) (rows : List Part) (first : List Forward) (forward : Forward) (runs : List Run_of) {start stage : Stage}
+    → Runs_of engine rows (first ++ [ forward ]) runs → Takes_runs runs start stage
+    → (one : Run_of) × (before : Stage) × Sends engine rows forward one × (run one.0 one.1 before ≡ some stage)
+last-run _ _ [] _ [] never _ = absurd never
+last-run _ _ [] _ (_ ∷ _ ∷ _) (_, never) _ = absurd never
+last-run _ _ [] _ (one ∷ []) {start} (sends, _) (next, ran, same) = (one, start, sends, ran ∙ ap some (sym same))
+last-run _ _ (_ ∷ _) _ [] never _ = absurd never
+last-run engine rows (_ ∷ first) forward (_ ∷ runs) (_, sent) (next, _, taken) =
+    last-run engine rows first forward runs {start = next} sent taken
+
+mod _ {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage} (ran : Ran_to pasts run flight flight.forwards stage)
+    (size : length (engine_in run).jobs ≡ (engine_in run).memory.count) (few : (engine_in run).memory.count ≤ 64) where
+  abbrev engine : Engine
+  engine = engine_in run
+  abbrev flies : Flies engine (parts_in run) flight ran.flies.0
+  flies = ran.flies.1
+
+  -- So many rows of the last pass may draw again.
+  rows-left : (place : ℕ) {forward : Forward} → get_elem? flight.forwards place ≡ Some forward → eqb forward.kind 2 ≡ true
+      → stage.again ≡ heads_all true flight.parts forward.parts
+  rows-left place {forward} found kind =
+      let (first, are) = writes-last ran.flies.0 flight.forwards _ flies.last place {forward = forward} found kind in
+      let ((asked, work), before, (_, copies, from_, _, work_is), last) = last-run engine flight.parts first forward ran.runs
+          {start = ran.start} {stage = stage}
+          (subst (λ forwards. Runs_of engine flight.parts forwards ran.runs) are ran.flown) ran.taken in
+      let all : List Rows = all_rows engine (picked flight.parts forward.parts) in
+      let fits = (fits-in {𝓁} ran.begins.planned size flies place {forward = forward} found).few in
+      let few_rows : heads_all true flight.parts forward.parts ≤ 192 =
+        subst (λ test. heads_all test flight.parts forward.parts ≤ cond test 192 2048) kind fits in
+      let sum = total-all {𝓁} engine flight.parts forward.parts in
+      let count : rows_in 0 all ≡ heads_all true flight.parts forward.parts =
+        omega only (rows-total {𝓁} all 0 (omega only (few_rows, sum)), sum) in
+      let small : leb (rows_in 0 all) 192 ≡ true = grind only (count, few_rows) in
+      run-again asked work before stage last
+        ∙ ap (λ (work : Work). cond (eqb work.kind 2 && leb (rows_in 0 work.parts) 192) (rows_in 0 work.parts) 0) work_is
+        ∙ ap (λ test. cond test (rows_in 0 all) 0) (ap (◌&& leb (rows_in 0 all) 192) kind ∙ small) ∙ count
+
+  -- A prompt whose end has run has the state after its last token.
+  ends-there : (at : ℕ) → at < length flight.parts → length (get_or flight.parts at nobody).drafts ≡ 0
+      → (job : Job) → job_of (get_or flight.parts at nobody).slot engine ≡ Some job
+      → job.prompt ≤ (get_or flight.parts at nobody).from + length (get_or flight.parts at nobody).tokens
+      → ends_at stage (get_or flight.parts at nobody).slot
+          ((get_or flight.parts at nobody).from + length (get_or flight.parts at nobody).tokens - 1) ≡ true
+  ends-there at below plain job is_job reaches =
+      let part = get_or flight.parts at nobody in
+      let texts = texts_of engine in
+      let (planned, found, widens) = for-part {𝓁} ran.begins.planned ran.begins.inside flies at below in
+      let plan = ran.begins.planned.each at planned found in
+      let (sent, well) = turn-sent {𝓁} ran.begins.planned ran.begins.inside flies ran.first.places (reads-again {𝓁} ran.begins) ran.runs ran.flown in
+      let agrees = runs-agree {texts = texts} ran.runs {world = ran.first} {stage = ran.start} {last = stage} ran.taken sent.apart well ran.agrees in
+      let world : World = all_ran texts (all_asked ran.runs) (all_parts ran.runs) ran.first in
+      let (place, one, row, is_one, is_row, its) = sent.each_part at planned found in
+      let here = ran-here texts (all_asked ran.runs) (all_parts ran.runs) ran.first place one row sent.apart is_one is_row in
+      let none_drafted : length row.drafts ≡ 0 = ap length its.drafts ∙ sym (ap length widens.drafts) ∙ plain in
+      let its_job : job_of planned.slot engine ≡ Some job = ap (λ slot. job_of slot engine) (sym widens.slot) ∙ is_job in
+      let slot : row.slot ≡ part.slot = its.slot ∙ sym widens.slot in
+      let from_ : row.from ≤ length (texts row.slot) =
+        subst (λ slot. row.from ≤ length (text_of slot engine)) (sym its.slot) (omega only (its.from_, plan.fits)) in
+      let long : length (take row.from (texts row.slot) ++ (row.tokens ++ row.drafts)) ≡ row.from + length row.tokens =
+        omega only (length-append (take row.from (texts row.slot)) (row.tokens ++ row.drafts), length-append row.tokens row.drafts,
+          long-take row.from (texts row.slot) from_, none_drafted) in
+      let ready : ends_prompt one row ≡ true =
+        let far : one.prompt ≤ row.from + length row.tokens = omega only (its.prompt job its_job, reaches, its.ends, widens.ends) in
+        grind only (none_drafted, far) in
+      let some_ : 0 < length part.tokens = omega only (widens.ends, widens.from_, plan.some) in
+      let asked : Sampling = record { slot = row.slot; position = part.from + length part.tokens - 1; sample = record { seed = 0; temperature = 0; }; } in
+      let all : All_ready [ asked ] world =
+        (((omega only (its.slot, (ran.begins.inside at planned found).0, few), here.opens_is ∙ ap (ltb 0) none_drafted), _, here.place_is,
+          omega only (long, its.ends, widens.ends, some_), here.ready_is ∙ ready), tt) in
+      let may = may-choose [ asked ] {world = world} {stage = stage} all agrees in
+      let first : ends_at stage row.slot (part.from + length part.tokens - 1) ≡ true = grind only may in
+      subst (λ slot. ends_at stage slot (part.from + length part.tokens - 1) ≡ true) slot first
+
+  pub all-open : {forms : List Form} {lines : List Line} {paths : List Path}
+      → Found_all forms lines engine flight.parts flight.given flight.forwards paths → Each (Open_path stage) paths
+  all-open {forms} {lines} {paths} found at path there =
+      let its = from-turn {engine = engine} {parts = parts_in run} {flight = flight} {shapes = ran.flies.0} ran.begins.planned size ran.begins.inside
+          flies {forms = forms} {lines = lines} {paths = paths} found at path there in
+      on (eqb its.forward.kind 2) its refl
+        ((fits-in {𝓁} ran.begins.planned size flies its.place {forward = its.forward} its.is_there).each) its.comes.row
+    where
+      fits-at : (writes : Bool) (which : List ℕ) → Rows_fit writes flight.parts which → (at : ℕ) → has at which ≡ true
+          → Row_fits writes (get_or flight.parts at nobody)
+      fits-at _ [] _ _ never = absurd (grind only never)
+      fits-at writes (one ∷ rest) (first, others) at there = elim (same_or_not one at) [
+        | inl same ↦ subst (λ at. Row_fits writes (get_or flight.parts at nobody)) same first
+        | inr differs ↦ fits-at writes rest others at (grind only (there, differs))
+      ]
+
+      on : (writes : Bool) → (its : Of_turn {forms = forms} {lines = lines} {engine = engine} {parts = flight.parts} {given = flight.given} flight.forwards path)
+          → eqb its.forward.kind 2 ≡ writes → Rows_fit writes flight.parts its.forward.parts
+          → Row_in writes (heads_all writes flight.parts its.forward.parts) path → Open_path stage path
+      on true its kind _ (first, row_is, last) row inside =
+          let less : first + row < stage.again =
+            omega only (inside, last, rows-left its.place {forward = its.forward} its.is_there kind) in
+          subst (λ place. elim (row_after place row) [
+              | none ↦ ends_at stage path.slot (path.position + row) | some row ↦ ltb row stage.again ] ≡ true) (sym row_is)
+            (grind only less)
+      on false its _ fits row_is row inside =
+          let comes = its.comes in
+          let below : comes.at < length flight.parts =
+            omega only (flies.all.no_other comes.at
+              (in-turn flight.forwards its.place {forward = its.forward} its.is_there comes.at comes.among), flies.count) in
+          let part = get_or flight.parts comes.at nobody in
+          let own = get_or flight.given comes.at [] in
+          let plain : length part.drafts ≡ 0 = fits-at false its.forward.parts fits comes.at comes.among in
+          let (job, is_job, _, reaches) = whose-held {forms = forms} {lines = lines} (eqb (length own) (length part.drafts + 1))
+              (part.from + length part.tokens) (job_of part.slot engine) comes.held in
+          let end = ends-there comes.at below plain job is_job reaches in
+          let none_more : row ≡ 0 = omega only (inside, ap length comes.stands.drafts, plain) in
+          let place : path.position + row ≡ part.from + length part.tokens - 1 = omega only (comes.stands.position, none_more) in
+          subst (λ place. elim (row_after place row) [
+              | none ↦ ends_at stage path.slot (path.position + row) | some row ↦ ltb row stage.again ] ≡ true) (sym row_is)
+            (subst (λ slot. ends_at stage slot (path.position + row) ≡ true) (sym comes.stands.slot)
+              (subst (λ place. ends_at stage part.slot place ≡ true) (sym place) end))

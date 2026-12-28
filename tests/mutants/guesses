@@ -38,9 +38,9 @@ request.at() as usize + 1 <= writer.text.len()
 =>
         if writer.slot > SLOTS || 
 ----
-(sample.top_p == 0x3f80_0000 && sample.top_k == 0)
+        let asked = Asked { who, sources, held, temperature, free };
 =>
-(sample.top_p == 0x3f80_0000 || sample.top_k == 0)
+        let asked = Asked { who, sources, held, temperature, free: true };
 ----
 less(lesser(ROWS, limits.rows), 1)
 =>
@@ -252,18 +252,6 @@ limbs::drawn(last, guesses, count,
 =>
     if !drawn(temperature) {
         by_chance(
-----
-(sample.top_k == 0 && 0x3f80_0000 <= sample.top_p
-=>
-(sample.top_k != 0 && 0x3f80_0000 <= sample.top_p
-----
-0x3f80_0000 <= sample.top_p && sample.top_p < 0x7f80_0000)
-=>
-0x3f80_0000 < sample.top_p && sample.top_p < 0x7f80_0000)
-----
-free: free && sided }
-=>
-free: free || sided }
 ----
 { 1 + at_most(side.after.len(), DRAFTS) }
 =>

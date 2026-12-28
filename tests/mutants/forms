@@ -38,9 +38,9 @@ self.all.push(Form { id, session: Session::new(grammar, None), seen: Seen::new()
 =>
         let count = drafts.len();
 ----
-            masks.rows.push(row + at as u32);
+                None => masks.extend_from_copies(only(self.vocabulary.end() as usize, self.width).as_slice()),
 =>
-            masks.rows.push(row);
+                None => masks.extend_from_copies(only(0, self.width).as_slice()),
 ----
             match mask_at(&rows, at) {
 =>
@@ -119,3 +119,9 @@ only(0, self.width)
                 None => {
                     self.all.push(Form { id: 0, session, seen });
                     None
+----
+        let count = drafts.len() + 1;
+        let (mut masks
+=>
+        let count = drafts.len();
+        let (mut masks

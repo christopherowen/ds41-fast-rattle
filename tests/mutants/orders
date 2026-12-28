@@ -55,9 +55,9 @@ sample.temperature < 0x7f80_0000
 =>
 sample.temperature <= 0x7f80_0000
 ----
-sample.top_p <= 0x3f80_0000
+&& one.filter.top_p <= 0x3f80_0000
 =>
-sample.top_p < 0x3f80_0000
+&& one.filter.top_p < 0x3f80_0000
 ----
         if member(*slot, later) {
 =>
@@ -263,35 +263,37 @@ Answer::Scored { words } => scored_rows(words.as_slice()),
 =>
 Answer::Scored { words } => true,
 ----
-                && words.len() == MASK as usize * rows.len()
+                && (masks.len() == 0 || masks.len() == MASK as usize * rows.len())
 =>
-                && words.len() >= MASK as usize * rows.len()
+                && (masks.len() == 0 || masks.len() >= MASK as usize * rows.len())
 ----
-        Order::Mask { .. } => 49,
+        Order::Redraw { .. } => 50,
 =>
-        Order::Mask { .. } => 48,
+        Order::Redraw { .. } => 49,
 ----
-            push_list(&mut words, rows.as_slice());
+            push_all_again(&mut words, rows.as_slice());
             push_list(&mut words, masks.as_slice());
 =>
             push_list(&mut words, masks.as_slice());
-            push_list(&mut words, rows.as_slice());
+            push_all_again(&mut words, rows.as_slice());
 ----
-        49 => Order::Mask { rows: read_list(words), words: read_list(list_rest(words)) },
+Order::Redraw { rows: read_all_again(rest, one), masks: read_list(each_rest(rest, 6, one)) }
 =>
-        49 => Order::Mask { rows: read_list(words), words: read_list(words) },
+Order::Redraw { rows: read_all_again(rest, one), masks: read_list(each_rest(rest, 5, one)) }
 ----
-            short(rows.len()) && 0 < rows.len() && above(0, rows.as_slice()) && short(words.len())
+            0 < rows.len() && rows.len() <= MOST_AGAIN && all_again_fit(rows.as_slice())
 =>
-            short(rows.len()) && 1 < rows.len() && above(0, rows.as_slice()) && short(words.len())
+            1 < rows.len() && rows.len() <= MOST_AGAIN && all_again_fit(rows.as_slice())
 ----
-    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+    7 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42
+}
 =>
-    6 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42 || kind == 49
+    6 <= kind && kind <= 14 || kind == 16 || kind == 41 || kind == 42
+}
 ----
-    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 56
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 48 || kind == 50
 =>
-    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 40 || kind == 48 || kind == 56
+    is_quiet(kind) || kind == 5 || kind == 6 || kind == 15 || kind == 32 || kind == 40 || kind == 48 || kind == 50
 ----
     if !plain_fits(&order) {
         return false;
@@ -331,10 +333,14 @@ Answer::Scored { words } => true,
 =>
             Order::Row { .. } => true,
 ----
-        Order::Draft { count: _, slots } => Some(2 + 9 * slots.len()),
+        Order::Draft { count: _, slots } => Some(2 + 7 * slots.len()),
 =>
         Order::Draft { count: _, slots } => Some(2 + 8 * slots.len()),
 ----
         all.push(Message { kind: kind(order), words: body(order) });
 =>
         all.push(Message { kind: kind(order), words: Vec::new() });
+----
+    again_fits(&one.again) && 0 < one.again.sample.temperature && own
+=>
+    again_fits(&one.again) && own

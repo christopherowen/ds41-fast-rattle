@@ -3,12 +3,14 @@
 ghost { from Rattle.drive.specs.Pictured use All_cover };
 ghost { from Rattle.drive.specs.Pictures use All_look, marks_in };
 ghost { from Rattle.orders.specs use sample_fits };
+ghost { from Rattle.redraw.specs use filter_fits };
 ghost { from Rattle.vocabulary.specs use Maybe_word, Words };
 ghost { from native.List use length };
 
 use grammar::node::Grammar;
 use orders::Sample;
 use crate::pictures::Picture;
+use sieve::Filter;
 use std::vec::Vec;
 
 /// What a client asks for.
@@ -20,6 +22,8 @@ pub struct Request {
     /// The token that ends the text, unless the request ignores it.
     pub stop: Option<u32>,
     pub sample: Sample,
+    /// Which tokens may come, unless it is all that its grammar lets through.
+    pub filter: Option<Filter>,
     /// Only requests with the same one may use what another one has computed.
     pub salt: u64,
     /// The pictures in the prompt, in the order of their rows.
@@ -52,6 +56,7 @@ pub struct Waiting {
     ghost shows: { All_cover (marks_in request.pictures) (length request.prompt) request.prompt },
     ghost look: { All_look request.pictures },
     ghost drawn: { sample_fits request.sample ≡ true },
+    ghost kept: { filter_fits request.filter request.sample.temperature ≡ true },
 }
 
 /// What there is to know of a request that has a slot, beside its text. It goes by the request's number and not by its
@@ -60,10 +65,12 @@ pub struct Waiting {
 pub struct Line {
     pub id: u64,
     pub sample: Sample,
+    pub filter: Option<Filter>,
     pub salt: u64,
     /// How many tokens of its prompt didn't have to run.
     pub cached: u32,
     ghost drawn: { sample_fits sample ≡ true },
+    ghost kept: { filter_fits filter sample.temperature ≡ true },
 }
 
 /// Why a request has all that it gets.

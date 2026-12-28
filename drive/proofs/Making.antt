@@ -3,33 +3,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Making {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Between use evict-empties, lets-then
 from Rattle.drive.crate.proofs.Halted use alike-both, evict-alike
 from Rattle.drive.crate.proofs.Known use Keeps, still-knows
 from Rattle.drive.crate.proofs.Rising use map-goes, rising-few, rising-last, unmap-goes
-from Rattle.drive.crate.proofs.Wide use limited-rise, limits-long, masked-long
 from Rattle.drive.specs use has_drafts
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Cuts use Slots_rise, all_cuts, cut_for, cuts_after
-from Rattle.drive.specs.Few use Fits_in, Rows_fit
 from Rattle.drive.specs.Fitting use Empties
 from Rattle.drive.specs.Follows use Follows, Of_size
 from Rattle.drive.specs.Halves use Goes_on_alike
-from Rattle.drive.specs.Limits use Masked, heads_all, limited_from, limited_in, limited_rows, sessions_in, with_heads
 from Rattle.drive.specs.Memory use mapped_in
 from Rattle.drive.specs.Pictured use All_cover
 from Rattle.drive.specs.Pictures use All_look, are_pictures, marks_in, needed
 from Rattle.drive.specs.Sizes use all_slabs
 from Rattle.drive.specs.Taken use Held_made
 from Rattle.drive.types use books-Settings as Settings, pictures-Picture as Picture
-from Rattle.forms.specs use Limits, all_masks, session_of
-from Rattle.forms.types use Form, Forms
-from Rattle.lead.types use Others, Span
-from Rattle.masks.types use session-Session as Session
-from Rattle.orders.specs use All_made, Made, above, branch_slot, cut_slot, distinct, each_of, member, picture_rows
+from Rattle.lead.types use Others
+from Rattle.orders.specs use All_made, Made, branch_slot, cut_slot, distinct, each_of, member, picture_rows
 from Rattle.orders.specs.Lemmas.Sendable use made-both
 from Rattle.orders.specs.Lemmas.Waiting use wait-in-both
 from Rattle.orders.specs.Lemmas.Words use words-fit
@@ -42,7 +36,7 @@ from Rattle.stage.specs.Lemmas.Goes use made-goes
 from Rattle.vocabulary.specs use Words
 from Rattle.vocabulary.specs.Lemmas.Words use push-word
 from RattleGenerated.Prelude use None, Option, Some, cond, inl, inr, ⊤
-from native.Bool use eqb, ltb
+from native.Bool use ltb
 from native.List use get_elem?, get_or, length
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
@@ -135,51 +129,6 @@ pictures-needed-returns-clause-look it look =
     subst All_look
       (sym (sym (append-nil it.loop-one.left) ∙ ap (λ rest. it.loop-one.left ++ needed it.args.kept rest) (sym done) ∙ it.loop-one.invariant))
       (needed-looks it.args.kept it.args.pictures look)
-
--- ## Masks
-
-pub limited-in-rise : (forms : List Form) (engine : Engine) (span : Span) (parts : List Part) (which : List ℕ) → Fits_in span.kind parts which
-    → (above 0 (limited_rows (limited_in forms engine span parts which) parts) ≡ true)
-      × (length (limited_rows (limited_in forms engine span parts which) parts) ≤ 2048)
-limited-in-rise forms engine span parts which fits = on (eqb span.kind 2) (with_heads span) fits.each fits.few
-  where
-    on : (writes heads : Bool) → Rows_fit writes parts which → heads_all writes parts which ≤ cond writes 192 2048
-        → let all = cond writes (limited_from forms engine true parts which 0) (cond heads (limited_from forms engine false parts which 0) []) in
-          (above 0 (limited_rows all parts) ≡ true) × (length (limited_rows all parts) ≤ 2048)
-    on true _ each few = let (rises, short) = limited-rise forms engine true parts which 0 0 each omega in (rises, omega only (short, few))
-    on false true each few = let (rises, short) = limited-rise forms engine false parts which 0 0 each omega in (rises, omega only (short, few))
-    on false false _ _ = (refl, omega)
-
-some-there : (rows : List ℕ) → rows ≢ [] → 0 < length rows
-some-there [] some_ = absurd (some_ refl)
-some-there (_ ∷ _) _ = omega
-
-mask-made : (rows words : List ℕ) → 0 < length rows → above 0 rows ≡ true → length rows ≤ 2048 → length words ≡ 4040 * length rows
-    → Made (Order.Mask rows words)
-mask-made rows words any rises few wide =
-    let short : length words < 4294967296 = omega only (few, wide) in
-    (grind only (any, rises, few, wide, short), few)
-
-pub books-impl-Books-masks-returns-clause-made : goal.books-impl-Books-masks-returns-clause-made-goal
-books-impl-Books-masks-returns-clause-made it any =
-    let forms = it.args.self.old.forms in
-    let parts = it.args.parts.now in
-    let limited = it.as_slice.result.now in
-    let (words, rows_is, words_is, masked) = it.add_masks.ensures.value in
-    let rows : it.borrow-add_masks-2.new.rows ≡ limited_rows limited parts =
-      rows_is ∙ ap (◌++ limited_rows limited parts) it.new.ensures.value in
-    let all : it.borrow-add_masks-2.new.words ≡ words = words_is ∙ ap (◌++ words) it.new-2.ensures.value in
-    let some_limited : limited ≢ [] = λ none_. any (rows ∙ ap (λ limited. limited_rows limited parts) none_) in
-    let those = it.as_slice.ensures.value ∙ it.limited-those.ensures.value in
-    let (rises, few) = subst
-        (λ limited. (above 0 (limited_rows limited parts) ≡ true) × (length (limited_rows limited parts) ≤ 2048)) (sym those)
-        (limited-in-rise forms.all it.args.engine.now it.args.span.now parts it.args.which.now it.requires.fits) in
-    let long = masked-long limited parts words
-        (subst (λ width. Masked forms.vocabulary.words forms.vocabulary.end width (sessions_in forms.all) limited parts words)
-          (it.add_masks.ensures.wide some_limited) masked) in
-    mask-made it.borrow-add_masks-2.new.rows it.borrow-add_masks-2.new.words (some-there it.borrow-add_masks-2.new.rows any)
-      (subst (λ rows. above 0 rows ≡ true) (sym rows) rises) (subst (λ rows. length rows ≤ 2048) (sym rows) few)
-      (ap length all ∙ long ∙ sym (ap (λ rows. 4040 * length rows) rows))
 
 pub flying-shortened-returns-clause-apart : goal.flying-shortened-returns-clause-apart-goal
 flying-shortened-returns-clause-apart it =
@@ -329,37 +278,10 @@ books-impl-Books-admit-invariant_of-self-in-Some it =
         (omega, refl, grind only it.ranges-one-2.one-invariant.drawn) in
     let before : All_made it.borrow-append-in-Some.new = subst All_made (sym it.append.ensures.elements)
         (made-both it.loop-self.self-orders first made (it.whole.ensures.made it.in-Some-whole.field-0 it.in-Some-whole.is)) in
-    let masked : All_made it.if-len-gt0-in-Some.self-orders = elim it.if-len-gt0-in-Some.branch [
-        | inl way ↦ subst All_made (sym (way.self-orders-is ∙ way.push-then-len-gt0.ensures.value))
-            (made-both it.borrow-append-in-Some.new [ Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words ] before
-              (mask (omega only (way.if-len-gt0-in-Some.is, it.len-in-Some.ensures.value)), tt))
-        | inr way ↦ subst All_made (sym way.self-orders-is) before
-      ] in
     record {
       sizes = sizes; limited = limited; bounded = bounded; some = it.ranges.self-invariant.some; whole = few; takes = takes;
       right = it.ranges.self-invariant.right; known = known; owed = owed; numbered = (it.loop-self.invariant.7, it.loop-self.invariant.8);
       waits = grind (wait, wait-in-both);
       made = subst All_made (sym it.push-in-Some-2.ensures.value)
-        (made-both it.if-len-gt0-in-Some.self-orders [ Order.Choose slots ] masked (choose, tt));
+        (made-both it.borrow-append-in-Some.new [ Order.Choose slots ] before (choose, tt));
     }
-  where
-    forms : Forms
-    forms = it.loop-self.self-forms
-
-    mask : 0 < length it.borrow-mask.new.rows → Made (Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words)
-    mask some_rows = on (session_of it.element-value-2.value.id forms.all) it.mask.ensures.value
-      where
-        on : (form : Option Session) → elim form [
-              | None ↦ it.borrow-mask.new ≡ record { rows = it.new-in-Some.result; words = it.new-in-Some-2.result; }
-              | Some session ↦ (mine : List (List ℕ)) × Limits forms.vocabulary.words forms.vocabulary.end forms.width session [] mine
-                  × (it.borrow-mask.new.rows ≡ it.new-in-Some.result ++ [ 0 ])
-                  × (it.borrow-mask.new.words ≡ it.new-in-Some-2.result ++ all_masks mine)
-            ] → Made (Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words)
-        on None same = absurd (omega only (some_rows, ap (λ masks. length masks.rows) same, ap length it.new-in-Some.ensures.value))
-        on (Some session) (mine, limits, rows_is, words_is) =
-            let rows = rows_is ∙ ap (◌++ [ 0 ]) it.new-in-Some.ensures.value in
-            let words = words_is ∙ ap (◌++ all_masks mine) it.new-in-Some-2.ensures.value in
-            let long = limits-long {width = 4040} session [] mine
-                (subst (λ width. Limits forms.vocabulary.words forms.vocabulary.end width session [] mine) it.mask.ensures.wide limits) in
-            mask-made it.borrow-mask.new.rows it.borrow-mask.new.words some_rows (subst (λ rows. above 0 rows ≡ true) (sym rows) refl)
-              (subst (λ rows. length rows ≤ 2048) (sym rows) omega) (ap length words ∙ long ∙ sym (ap (λ rows. 4040 * length rows) rows))

@@ -16,7 +16,9 @@ from Rattle.drive.crate.proofs.Fitting use
 from Rattle.drive.crate.proofs.Gets use restarted-free
 from Rattle.drive.crate.proofs.Goals use books-impl-Books-shrink-returns-clause-loses
 from Rattle.drive.crate.proofs.Halted use
-    alike-both, alike-halves, alike-none, begins-halves, closes-half, closing-keeps, closing-plain, evict-alike, forget-keeps, forget-plain, half-stays, lands-half, looked-halves, not-half, runs-both, same-halves, slabs-half, unmaps-keeps, unmaps-plain, untouched-runs
+    alike-both, alike-halves, alike-none, begins-halves, closes-half, closing-keeps, closing-plain, evict-alike,
+    forget-keeps, forget-plain, half-stays, lands-half, looked-halves, not-half, runs-both, same-halves, slabs-half,
+    unmaps-keeps, unmaps-plain, untouched-runs
 from Rattle.drive.crate.proofs.Halves use leaves-both, leaves-same
 from Rattle.drive.specs use unmaps
 from Rattle.drive.specs.Halves use Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at
@@ -178,18 +180,9 @@ books-impl-Books-admit-returns-in-Some-clause-halves it =
     slots : List Sampling
     slots = it.borrow-push-in-Some.new
 
-    last : (tail : List Order) × (it.if-len-gt0-in-Some.self-orders ++ [ Order.Choose slots ] ≡ (was.orders ++ whole.orders) ++ tail)
+    last : (tail : List Order) × (it.borrow-append-in-Some.new ++ [ Order.Choose slots ] ≡ (was.orders ++ whole.orders) ++ tail)
         × No_branches tail × ((half : Maybe Half) → half_after tail half ≡ half)
-    last = elim it.if-len-gt0-in-Some.branch [
-      | inl way ↦
-          let mask = Order.Mask it.borrow-mask.new.rows it.borrow-mask.new.words in
-          ([ mask, Order.Choose slots ],
-            ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ way.push-then-len-gt0.ensures.value
-                ∙ ap (◌++ [ mask ]) it.append.ensures.elements)
-              ∙ append_assoc (was.orders ++ whole.orders) [ mask ] [ Order.Choose slots ], _, λ _. refl)
-      | inr way ↦
-          ([ Order.Choose slots ], ap (◌++ [ Order.Choose slots ]) (way.self-orders-is ∙ it.append.ensures.elements), _, λ _. refl)
-    ]
+    last = ([ Order.Choose slots ], ap (◌++ [ Order.Choose slots ]) it.append.ensures.elements, _, λ _. refl)
 
     tail : List Order
     tail = last.0

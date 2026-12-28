@@ -141,16 +141,13 @@ this.drafted = if slots.len() == 1 { *count } else { 0 };
 =>
 this.drafted = *count;
 ----
-        // All others use what the drafter has left, and the masks.
-        this.drafted = 0;
+        this.again = 0;
 
 =>
-        // All others use what the drafter has left, and the masks.
-
 ----
-one.position < known.length && known.length - one.position == 1
+position < known.length && known.length - position == 1
 =>
-one.position < known.length
+position < known.length
 ----
 || !fork_takes(&self.forked, work)
 =>
@@ -345,34 +342,29 @@ self.is_whole(slot) && self.known(slot).length <= from && from <= LONGEST && cou
 =>
 self.is_whole(slot) && self.known(slot).length <= from + count as u32 && from <= LONGEST && count <= (LONGEST - from) as usize
 ----
-this.may_choose(slots.as_slice()) && all_below(slots.len() as u64, masked.as_slice());
+            Some(row) => row < self.again,
 =>
-this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
+            Some(row) => row <= self.again,
 ----
-                this.masked.extend_from_copies(rows.as_slice());
+            None => self.ends_at(one.slot, one.position),
 =>
-                this.masked.extend_from_copies(rows.as_slice());
-                this.masked.push(0);
+            None => self.is_whole(one.slot),
 ----
-    } else if work.kind == PROMPT_END && work.to == LAYERS {
-        work.parts.len() as u64
+if work.kind == DECODE && rows <= FEW { rows as u32 } else { 0 }
 =>
-    } else if work.kind == PROMPT_END || work.to == LAYERS {
-        work.parts.len() as u64
+if rows <= FEW { rows as u32 } else { 0 }
 ----
-        rows_in(work.parts.as_slice())
-    } else if work.kind == PROMPT_END
+if work.kind == DECODE && rows <= FEW { rows as u32 } else { 0 }
 =>
-        work.parts.len() as u64
-    } else if work.kind == PROMPT_END
+if work.kind == DECODE && rows <= FEW { work.parts.len() as u32 } else { 0 }
 ----
-        if row as u64 >= most {
+return if this.all_open(rows.as_slice()) { Some(this) } else { None };
 =>
-        if row as u64 > most {
+return Some(this);
 ----
-|| !all_below(heads_of(work), self.masked.as_slice())
+return if this.all_weighed(rows.as_slice()) { Some(this) } else { None };
 =>
-|| !all_below(heads_of(work) + 1, self.masked.as_slice())
+return Some(this);
 ----
                 return false;
             }

@@ -14,7 +14,8 @@ from Rattle.drive.crate.proofs.Chunk use end-part, stops-asked
 from Rattle.drive.crate.proofs.Halves use
     after-none, all-half, each-both, gives-half, nothing-waits, one-stage, then-given, then-more, then-now
 from Rattle.drive.specs.Halves use
-    Halves_so, Lands_half, No_branch, No_branches, Then_half, gone_by, half_after, half_before, half_beside, half_by, half_first, half_in, layer_by, stopped_at
+    Halves_so, Lands_half, No_branch, No_branches, Then_half, gone_by, half_after, half_before, half_beside, half_by,
+    half_first, half_in, layer_by, stopped_at
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Queue use waiting
 from Rattle.drive.specs.Sizes use Ends_alone, Ends_read
@@ -54,7 +55,8 @@ gone-quiet Sent.Run never _ = absurd never
 gone-quiet Sent.Nothing _ _ = refl
 gone-quiet Sent.Plain _ _ = refl
 gone-quiet Sent.Map _ _ = refl
-gone-quiet Sent.First _ _ = refl
+gone-quiet (Sent.First _) _ _ = refl
+gone-quiet (Sent.Again _ _) _ _ = refl
 gone-quiet Sent.Drafts _ _ = refl
 gone-quiet Sent.Follow _ _ = refl
 gone-quiet Sent.Experts _ _ = refl
@@ -65,7 +67,8 @@ layer-quiet Sent.Run never _ _ = absurd never
 layer-quiet Sent.Nothing _ _ _ = refl
 layer-quiet Sent.Plain _ _ _ = refl
 layer-quiet Sent.Map _ _ _ = refl
-layer-quiet Sent.First _ _ _ = refl
+layer-quiet (Sent.First _) _ _ _ = refl
+layer-quiet (Sent.Again _ _) _ _ _ = refl
 layer-quiet Sent.Drafts _ _ _ = refl
 layer-quiet Sent.Follow _ _ _ = refl
 layer-quiet Sent.Experts _ _ _ = refl
@@ -96,7 +99,8 @@ awaited-quiet (Order.Follow _ _ _) = tt
 awaited-quiet (Order.Look _ _ _ _) = tt
 awaited-quiet (Order.Place _ _ _) = tt
 awaited-quiet (Order.Discard _) = tt
-awaited-quiet (Order.Mask _ _) = tt
+awaited-quiet (Order.Redraw _ _) = tt
+awaited-quiet (Order.Weigh _ _) = tt
 awaited-quiet (Order.Row _) = tt
 
 pub halves-quiet : (doing : Doing) {sent sent' : Sent} {stage : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
@@ -204,7 +208,8 @@ may-plain (Order.Follow _ _ _) _ = tt
 may-plain (Order.Look _ _ _ _) _ = tt
 may-plain (Order.Place _ _ _) _ = tt
 may-plain (Order.Discard _) _ = tt
-may-plain (Order.Mask _ _) _ = tt
+may-plain (Order.Redraw _ _) _ = tt
+may-plain (Order.Weigh _ _) _ = tt
 may-plain (Order.Row _) _ = tt
 
 neutral-plain : (order : Order) → Neutral order → No_branch order
@@ -231,14 +236,14 @@ neutral-plain (Order.Follow _ _ _) _ = tt
 neutral-plain (Order.Look _ _ _ _) _ = tt
 neutral-plain (Order.Place _ _ _) _ = tt
 neutral-plain (Order.Discard _) _ = tt
-neutral-plain (Order.Mask _ _) _ = tt
+neutral-plain (Order.Redraw _ _) _ = tt
+neutral-plain (Order.Weigh _ _) _ = tt
 neutral-plain (Order.Row _) _ = tt
 
 told-plain : {orders : List Order} {before after : World} → Told orders before after → No_branches orders
 told-plain Told.nothing_more = tt
 told-plain (Told.neutral order same later) = (neutral-plain order same, told-plain later)
 told-plain (Told.obeyed order may later) = (may-plain order may, told-plain later)
-told-plain (Told.masked _ _ _ _ _ later) = (tt, (tt, told-plain later))
 told-plain (Told.shortened _ _ later) = (tt, told-plain later)
 told-plain (Told.gets _ _ _ told) = told-plain told
 

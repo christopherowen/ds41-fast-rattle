@@ -36,9 +36,8 @@ Leads Good orders now = (last : World) × Told orders now last × Good last
 abbrev pub Plain : (World → Type 0) → Stage → List Order → Type 0
 Plain Good stage orders = (now : World) × Agrees now stage × (last : World) × Told orders now last × Good last
 
--- `stage` may be about to agree, and not agree yet: a mask has gone out and the choice hasn't, or a turn has run and nobody
--- has said what stays of it. So `first` has the orders that have to go out before it does. It takes them all, and then
--- it agrees.
+-- `stage` may be about to agree, and not agree yet: a turn has run and nobody has said what stays of it. So `first` has the
+-- orders that have to go out before it does. It takes them all, and then it agrees.
 pub record Settled (Good : World → Type 0) (stage : Stage) (orders : List Order) : Type 0 where
   pub first : List Order
   pub rest : List Order

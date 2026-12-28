@@ -1,0 +1,125 @@
+        Some(filter) => 0 < temperature && filter.top_p
+=>
+        Some(filter) => filter.top_p
+----
+    if token == draft { reach(rest, later) + 1 } else { 1 }
+=>
+    reach(rest, later) + 1
+----
+    let [draft, rest @ ..] = drafts else { return 1 };
+=>
+    let [draft, rest @ ..] = drafts else { return 0 };
+----
+    masks.split_at(at * WORDS).1
+=>
+    masks.split_at(at).1
+----
+    allows(masks_from(masks, at).split_at(WORDS).0, token as usize)
+=>
+    allows(masks_from(masks, 0).split_at(WORDS).0, token as usize)
+----
+self.drafts.as_slice().split_at(reach - 1).0);
+=>
+&[]);
+----
+return Wants { first, count: if is_weighed { reach - first } else { 0 }, masks: Vec::new() };
+=>
+return Wants { first, count: 0, masks: Vec::new() };
+----
+            own.extend_from_copies(masks_from(masks.as_slice(), first));
+=>
+            own.extend_from_copies(masks.as_slice());
+----
+            return Wants { first, count: reach - first, masks: own };
+=>
+            return Wants { first, count: 1, masks: own };
+----
+!lets(masks.as_slice(), row, token) {
+=>
+lets(masks.as_slice(), row, token) {
+----
+                return Wants { first: row, count: 1, masks: own };
+=>
+                return Wants { first, count: 1, masks: own };
+----
+            Some(first) => Some(first + row as u32),
+=>
+            Some(first) => Some(first),
+----
+position: self.position + row as u32, sample
+=>
+position: self.position, sample
+----
+        Weighing { again, own: self.tokens[row], filter }
+=>
+        Weighing { again, own: None, filter }
+----
+            self.places(at, first + 1, count - 1, into);
+=>
+            self.places(at, first, count - 1, into);
+----
+        if row == self.done && row < self.reach() {
+=>
+        if row < self.reach() {
+----
+        if row == self.done && row < self.reach() {
+=>
+        if row == self.done && row < self.tokens.len() {
+----
+            self.done = row + 1;
+
+=>
+----
+(self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 0))
+=>
+(self.weighs == weighs)
+----
+(self.weighs == weighs && (self.masks.len() > 0) == (wants.masks.len() > 0))
+=>
+((self.masks.len() > 0) == (wants.masks.len() > 0))
+----
+wants.count == 0 || held >= MOST_AGAIN || !alike
+=>
+wants.count == 0 || !alike
+----
+        path.done = wants.first;
+
+=>
+----
+wants.count < MOST_AGAIN - held { wants.count } else { MOST_AGAIN - held }
+=>
+wants.count < MOST_AGAIN { wants.count } else { MOST_AGAIN }
+----
+            Answer::Tokens { tokens } => !self.weighs && tokens
+=>
+            Answer::Tokens { tokens } => tokens
+----
+            Answer::Weighed { rows } => self.weighs && rows.len() == self.places.len(),
+=>
+            Answer::Weighed { rows } => self.weighs && rows.len() >= self.places.len(),
+----
+                pick(asked.filter.top_p, asked.own, rows[at])
+=>
+                pick(1_065_353_216, asked.own, rows[at])
+----
+        if let Some(it) = token && lets(self.masks.as_slice(), at, it) { Some(it) } else { None }
+=>
+        token
+----
+        asks.add(&mut paths, at, forms);
+        at += 1;
+=>
+        if at == 0 {
+            asks.add(&mut paths, at, forms);
+        }
+        at += 1;
+----
+        if self.asks.weighs {
+            let mut rows
+=>
+        if !self.asks.weighs {
+            let mut rows
+----
+            path.settle(place.row, token);
+=>
+            path.settle(at, token);

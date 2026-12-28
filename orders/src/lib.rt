@@ -12,14 +12,17 @@ ghost { from Rattle.orders.types use Order, Taken };
 ghost { from Rattle.wire.specs use bytes };
 ghost {
     from Rattle.orders.specs use
-        Sized, above, again_fits, again_words, all_told, announced, answer_fits, answer_message, answer_words, asked_fits, asked_words, body, branch_fits,
-        branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct, drafting_fits, drafting_slot,
-        drafting_words, drafts_are, each_fits, each_of, each_rest, each_words, expert_fits, expert_of, goes_on, half, how_word,
-        in_vocabulary, is_finite, is_quiet, kind, last_of, may_end, likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
-        order_fits, others_of, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch, read_cut, read_drafting, read_drafts,
-        read_again, read_each, read_how, read_likely, read_list, read_order, read_pairs, read_row, read_sample, read_sampling, read_text, read_weighed, read_weighing, row_size, sample_fits,
-        sample_words, sampling_fits, plain_fits, row_fits, sampling_slot, sampling_words, short, short_twice, sizes, slot_fits, suits, text_words,
-        token_fits, tokens_fit, told, told_fits, told_words, weighed_fits, weighed_words, weighing_fits, weighing_words
+        Sized, above, again_fits, again_words, all_told, announced, answer_fits, answer_message, answer_words,
+        asked_fits, asked_words, body, branch_fits, branch_slot, branch_words, cut_fits, cut_slot, cut_words, distinct,
+        drafting_fits, drafting_slot, drafting_words, drafts_are, each_fits, each_of, each_rest, each_words,
+        expert_fits, expert_of, goes_on, half, how_word, in_vocabulary, is_finite, is_quiet, kind, last_of, may_end,
+        likely_fits, likely_words, list_rest, list_words, lists_short, member, message_fits, message_words, once,
+        order_fits, others_of, paired, path_fits, picture_fits, picture_rows, read_answer, read_asked, read_branch,
+        read_cut, read_drafting, read_drafts, read_again, read_each, read_how, read_likely, read_list, read_order,
+        read_pairs, read_row, read_sample, read_sampling, read_text, read_weighed, read_weighing, row_size, sample_fits,
+        sample_words, sampling_fits, plain_fits, row_fits, sampling_slot, sampling_words, short, short_twice, sizes,
+        slot_fits, suits, text_words, token_fits, tokens_fit, told, told_fits, told_words, weighed_fits, weighed_words,
+        weighing_fits, weighing_words
 };
 
 use masks::reduced::consistent;
@@ -108,7 +111,7 @@ pub struct Branch {
 }
 
 /// A token from the state after a slot's last row.
-#[derive(Drop)]
+#[derive(Clone, Copy, Drop)]
 pub struct Sampling {
     pub slot: u32,
     pub position: u32,

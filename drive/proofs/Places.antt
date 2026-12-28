@@ -8,11 +8,10 @@ from Rattle.begin.specs.Agrees use Agrees, Recent, Same_place
 from Rattle.begin.specs.Lemmas.Lists use is-there
 from Rattle.begin.specs.Lemmas.Widened use row-takes, widens
 from Rattle.begin.specs.Mover use Goes_with, Place, World
-from Rattle.begin.specs.Runs use With_masks
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Layers use widened-slot
-from Rattle.drive.crate.proofs.Midway use masks-slots, midway, reads-again, reads-one, untouched
+from Rattle.drive.crate.proofs.Midway use midway, reads-again, reads-one, untouched
 from Rattle.drive.crate.proofs.Sent use for-part, is-row
 from Rattle.drive.specs.Goes use Goes_there
 from Rattle.drive.specs.Matches use Matches
@@ -24,8 +23,8 @@ from Rattle.lead.specs use nobody
 from Rattle.serve.specs use IsPart, Sane, held_by, job_of, text_of
 from Rattle.serve.specs.Lemmas.Parts use good-part
 from Rattle.serve.types use Engine, Job, Part
-from Rattle.stage.specs use fresh, known_of, lesser
-from Rattle.stage.types use Known, Stage
+from Rattle.stage.specs use known_of, lesser
+from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use begun_part, chunk, part_from
 from Rattle.weave.types use Begun, Loop
@@ -105,11 +104,11 @@ chunk-begins {pasts} {inner} {world} {stage} part sane matches agrees is row row
     only-first (suc _) never = absurd (grind only never)
 
 -- Before a pass of a turn, for each of its rows.
-pub row-begins : {pasts : Pasts} {run : Running} {flight : Flight} {ran_out stage : Stage}
-    (ran : Ran_to pasts run flight (take flight.at flight.forwards) ran_out) → With_masks ran_out stage → {forward : Forward}
+pub row-begins : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage}
+    (ran : Ran_to pasts run flight (take flight.at flight.forwards) stage) → {forward : Forward}
     → get_elem? flight.forwards flight.at ≡ Some forward → (at : ℕ) → has at forward.parts ≡ true
     → Goes_there (engine_in run) stage (get_or flight.parts at nobody)
-row-begins {pasts} {run} {flight} {ran_out} {stage} ran masks {forward} found at there =
+row-begins {pasts} {run} {flight} {stage} ran {forward} found at there =
     let engine = engine_in run in
     let begins = ran.begins in
     let below = is-row {𝓁} begins.planned begins.inside ran.flies.1 flight.at {forward = forward} at found there in
@@ -128,14 +127,10 @@ row-begins {pasts} {run} {flight} {ran_out} {stage} ran masks {forward} found at
     let takes = row-takes pasts engine (parts_in run) ran.first fits begins.planned.each (λ at part found. (begins.inside at part found).0)
       at row (ap (λ rows. get_elem? rows at) (sym ran.rows) ∙ its_row) in
     let place = ran.first.places row.slot in
-    let same : known_of stage row.slot ≡ known_of ran_out row.slot =
-      ap (λ (slots : List Known). get_or slots row.slot fresh) (masks-slots {𝓁} masks) in
     goes-there engine stage row part (text_of row.slot engine) place plan.one
-      (omega only (small, agrees.size, ap (λ (slots : List Known). length slots) (masks-slots {𝓁} masks)))
-      (ap (λ (known : Known). known.unsure) same ∙ its.sure (sure ∙ begins.right.sure row.slot))
-      (ap (λ (known : Known). known.window) same ∙ its.upper (upper ∙ full))
-      (subst (Same_place place) (sym same) (subst (λ place. Same_place place (known_of ran_out row.slot)) here.place_is its.place))
-      (subst (Recent place) (sym same) (subst (λ place. Recent place (known_of ran_out row.slot)) here.place_is its.recent)) takes.place
+      (omega only (small, agrees.size)) (its.sure (sure ∙ begins.right.sure row.slot)) (its.upper (upper ∙ full))
+      (subst (λ place. Same_place place (known_of stage row.slot)) here.place_is its.place)
+      (subst (λ place. Recent place (known_of stage row.slot)) here.place_is its.recent) takes.place
       (subst (λ slot. Reads_place engine (ran.first.places slot) part) (sym widens.slot) (reads-again {𝓁} begins at part found_it))
       (omega only (widens.ends, widens.from_, plan.some)) (ap (λ slot. job_of slot engine) widens.slot ∙ plan.is_job)
       (omega only (widens.ends, ap length widens.drafts, plan.room)) (begins.right.short part.slot plan.one plan.is_job).1

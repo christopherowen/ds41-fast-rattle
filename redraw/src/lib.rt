@@ -19,9 +19,9 @@
 
 ghost {
     from Rattle.redraw.specs use
-        All_fine, Asks_well, Goes_on, Good_check, Moved, Same_forms, So_many, Step_fine, Suits, Wants_well,
-        all_again, all_rows, allowed, filter_fits, final, given_by, lets, order_of, path_fits, paths_in, places_of, reach, reach_of, row_of,
-        settled, token_at
+        All_fine, Asks_well, Goes_on, Good_check, Moved, Same_forms, So_many, Step_fine, Suits, Wants_well, all_again,
+        all_rows, allowed, filter_fits, final, given_by, lets, order_of, path_fits, paths_in, places_of, reach,
+        reach_of, row_of, settled, token_at
 };
 ghost { from Rattle.orders.specs use in_vocabulary };
 ghost { from Rattle.vocabulary.specs use Tells };
@@ -370,7 +370,7 @@ impl Check {
         requires words { in_vocabulary answer.now ≡ true }
         ensures takes { Suits self.asks answer.now → result ≢ None }
         ensures same { Same_forms forms.old forms.new }
-        ensures { (step : _) → result ≡ Some step → Goes_on (allowed forms.old) self answer.now step }
+        ensures goes { (step : _) → result ≡ Some step → Goes_on (allowed forms.old) self answer.now step }
     {
         let Check { paths, asks } = self;
         if !asks.suits(answer) {

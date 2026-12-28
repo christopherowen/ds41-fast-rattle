@@ -11,7 +11,7 @@ from Rattle.resume.types use Piece
 from Rattle.serve.specs use Took, held_by, job_of, text_of
 from Rattle.serve.types use Answer, Engine, Job, Part
 from Rattle.share.types use Rows, Work
-from Rattle.stage.specs use give, is_in, larger, once, rows_of, run, used
+from Rattle.stage.specs use give, is_in, larger, once, rows_of, run
 from Rattle.stage.types use Known, Stage
 from RattleGenerated.Prelude use None, Option, Some, cond, leb, ⊤
 from native.Bool use eqb, ltb
@@ -219,15 +219,11 @@ turned before parts asked rows cuts world =
 abbrev pub Run_of : Type 0
 Run_of = List Asked × Work
 
--- The masks for a `Run` go out before it, if it needs any.
-abbrev pub With_masks : (before ready : Stage) → Type 0
-With_masks before ready = (ready ≡ before) ⊎ ((rows : List ℕ) × (ready ≡ record (used before) { masked = rows }))
-
 -- `stage` takes these `Run`s one after the other.
 abbrev pub Takes_runs : List Run_of → (before after : Stage) → Type 0
 Takes_runs [] before after = after ≡ before
 Takes_runs ((asked, work) ∷ rest) before after =
-    (ready : Stage) × (next : Stage) × With_masks before ready × (run asked work ready ≡ some next) × Takes_runs rest next after
+    (next : Stage) × (run asked work before ≡ some next) × Takes_runs rest next after
 
 abbrev pub all_asked : List Run_of → List Asked
 all_asked [] = []
@@ -269,16 +265,13 @@ abbrev pub All_idle : Engine → List Branch → Type 0
 All_idle engine branches = (slot : ℕ) → is_among slot (slots_in branches) ≡ true
     → (job_of slot engine ≡ None) × (is_parked slot engine.memory.parked ≡ false)
 
--- `stage` takes the `Fork`, the masks if there are some, and the `Run`. The slot's own rows are the first ones, and the others
--- are its branches'.
+-- `stage` takes the `Fork` and the `Run`. The slot's own rows are the first ones, and the others are its branches'.
 pub record Tries (stage last : Stage) (own : Rows) (rows : List Rows) (branches : List Branch) (asked : List Asked) : Type 0 where
   pub base : ℕ
   pub work : Work
   pub forked : Stage
-  pub ready : Stage
   pub forks : give (Order.Fork own.slot base branches) stage ≡ some forked
-  pub masks : With_masks forked ready
-  pub runs : run asked work ready ≡ some last
+  pub runs : run asked work forked ≡ some last
   pub parts : work.parts ≡ own ∷ rows
   pub writes : work.kind ≡ 2
   pub within : (slot : ℕ) → is_in slot rows ≡ true → is_among slot (slots_in branches) ≡ true

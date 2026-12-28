@@ -11,20 +11,19 @@ from Rattle.begin.types use Pasts
 from Rattle.cut.types use Config
 from Rattle.drive.crate.proofs.Blame use inside-of
 from Rattle.drive.crate.proofs.Carried use flies-on, lands-shown, none-any, same-view, shown-more, shows-at, shows-orders, shows-sent, view-shows
+from Rattle.drive.crate.proofs.Checking use checks-answered, checks-at, map-checks, none-held-quiet
 from Rattle.drive.crate.proofs.Halfway use
-    asks-then, at-rest, halves-as, halves-at, halves-heard, halves-quiet, halves-refused, halves-slots, then-lands
+    asks-then, at-rest, halves-as, halves-at, halves-heard, halves-refused, then-lands
 from Rattle.drive.crate.proofs.Halves use leaves-held, then-more
 from Rattle.drive.crate.proofs.Landing use joins-keep, lands-lined, lands-settled
 from Rattle.drive.crate.proofs.Lined use lined-with
 from Rattle.drive.crate.proofs.Mapped use sizes-stay
-from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
-from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-answered, steps-too, steps-unmap, tried-on
-from Rattle.drive.crate.proofs.Taking use maps-between, none-held, taken-with
-from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, same-slabs, slabs-with, waits-same
+from Rattle.drive.crate.proofs.Stepping use ran-all, ran-on, steps-unmap, tried-on
+from Rattle.drive.crate.proofs.Taking use none-held, taken-with
+from Rattle.drive.crate.proofs.Waits use maps-back, maps-done, slabs-with, waits-same
 from Rattle.drive.specs use engine_of, least_of
 from Rattle.drive.specs.Halves use Lands_half, Then_half, half_before, half_beside, half_in
 from Rattle.drive.specs.Lines use Has_lines
-from Rattle.drive.specs.Masks use Between_so, wanted
 from Rattle.drive.specs.Matches use Matches
 from Rattle.drive.specs.Memory use Waits_so, mapped_in
 from Rattle.drive.specs.Queue use waiting
@@ -72,10 +71,11 @@ impl-Drive-heard-invariant_of-result-in-Rests it =
           (subst (λ orders. Plain (Matches old.books.pasts inner) old.stage (waiting old.held orders)) (sym orders) plain));
       memory = subst (λ orders. Waits_so new.mapping (mapped_in inner.engine) old.stage.mapped (waiting old.held orders)) (sym orders)
           (maps-done (slabs-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.memory) it.mapped.ensures.slabs);
-      taken = (none-held (taken-with old it.in-Rests.is it.in-Map.is it.ranges.self-invariant.taken).0, tt);
+      taken = none-held (taken-with old it.in-Map.is it.ranges.self-invariant.taken);
       shows = shown-more old.stage old.shown old.held it.mapped.ensures.shows
           (shows-at old it.in-Rests.is it.in-Map.is refl it.ranges.self-invariant.shows);
-      masked = _;
+      checks = (tt, (checks-answered {old = old.books} {new = new} old.checking (Doing.Rests it.in-Rests.field-0) Sent.Map {stage = old.stage}
+          {next = old.stage} tt tt (checks-at old it.in-Rests.is it.in-Map.is refl it.ranges.self-invariant.checks)).1);
       sized = sized-still {stage = old.stage} it.mapped.ensures.same it.ranges.self-invariant.sized;
       lined = it.mapped.ensures.lines (lined-with old it.in-Rests.is it.ranges.self-invariant.lined);
     }
@@ -109,82 +109,59 @@ impl-Drive-heard-invariant_of-result-in-Full it =
         subst (λ orders. No_memory (waiting old.held orders)) (sym orders) maps.0, ap (λ (stage : Stage). stage.mapped) (sym same) ∙ back);
       shows = shows-orders old.doing orders
           (view-shows (same-view it.refused.ensures.album (ap (λ (pasts : Pasts). pasts.slots) pasts)) old.doing old.held
-            (none-any (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0 refl)
+            (none-any (taken-with old it.in-Map.is it.ranges.self-invariant.taken) refl)
             (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Map.is refl it.ranges.self-invariant.shows)));
-      taken = (none-held (taken-with old refl it.in-Map.is it.ranges.self-invariant.taken).0,
-        maps-between old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps));
+      taken = none-held (taken-with old it.in-Map.is it.ranges.self-invariant.taken);
       sized = sized-as {stage = old.stage} {next = next} it.refused.ensures.same (sizes-stay (Order.Unmap it.refused.result) old.stage next
         (sym it.give.ensures.value ∙ it.unwrap-stage.ensures.value)) it.ranges.self-invariant.sized;
-      masked = masks-elsewhere old.doing Sent.Map Sent.Nothing tt (masks-at old refl it.in-Map.is refl it.ranges.self-invariant.masked);
+      checks = checks-answered {old = old.books} {new = new} old.checking old.doing Sent.Map {stage = old.stage} {next = next} tt
+          (map-checks old.doing (goes-with old refl it.in-Map.is it.ranges.self-invariant.steps))
+          (checks-at old refl it.in-Map.is refl it.ranges.self-invariant.checks);
       lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.refused.ensures.lines) it.ranges.self-invariant.lined;
-    }
-
-pub impl-Drive-heard-invariant_of-result-in-Tokens : goal.impl-Drive-heard-invariant_of-result-in-Tokens-goal
-impl-Drive-heard-invariant_of-result-in-Tokens it =
-    let old = it.args.self in
-    let new = it.borrow-first.new in
-    record {
-      halves = halves-as old.doing it.first.ensures.orders refl (halves-slots old.doing it.first.ensures.past.1
-          (halves-quiet old.doing {sent = Sent.First} tt tt (halves-at old refl it.in-First.is refl it.ranges.self-invariant.halves)));
-      size = grind_qf; knows = grind_qf; tried = grind_qf; more = it.ranges.self-invariant.more; paced = it.ranges.self-invariant.paced;
-      made = it.ranges.self-invariant.made;
-      steps = subst (λ orders. Steps old.doing Sent.Nothing old.stage old.held orders new.pasts) (sym it.first.ensures.orders)
-          (steps-too old.doing (it.first.ensures.right, it.first.ensures.clean, it.first.ensures.past.0, it.first.ensures.past.1)
-            (steps-answered old.doing Sent.First _ (goes-with old refl it.in-First.is it.ranges.self-invariant.steps)));
-      memory = waits-same old.books new old.held (same-slabs old.books new it.first.ensures.orders it.first.ensures.mapping refl)
-          (slabs-with old refl it.in-First.is it.ranges.self-invariant.memory);
-      taken = taken-with old refl it.in-First.is it.ranges.self-invariant.taken;
-      shows = shows-orders old.doing it.first.ensures.orders
-          (view-shows (same-view it.first.ensures.album it.first.ensures.past.1) old.doing old.held (λ _ so. so)
-            (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-First.is refl it.ranges.self-invariant.shows)));
-      sized = sized-still {stage = old.stage} it.first.ensures.same it.ranges.self-invariant.sized;
-      masked = masks-elsewhere old.doing Sent.First Sent.Nothing tt (masks-at old refl it.in-First.is refl it.ranges.self-invariant.masked);
-      lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.first.ensures.lines) it.ranges.self-invariant.lined;
     }
 
 pub impl-Drive-heard-invariant_of-result-in-Asks : goal.impl-Drive-heard-invariant_of-result-in-Asks-goal
 impl-Drive-heard-invariant_of-result-in-Asks it =
     let old = it.args.self in
-    let (none_wait, (held, ran)) = goes-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.steps in
-    let asked = taken-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.taken in
-    let stepper = it.in-Some.field-0 in
+    let (none_wait, (held, ran)) = goes-with old it.in-Asks-doing.is it.in-Experts.is it.ranges.self-invariant.steps in
+    let stepper = it.in-Some-land.field-0 in
     let new = it.borrow-land.new in
     let settled : Settled (Matches new.pasts stepper.inner) old.stage new.orders =
-      lands-settled {𝓁} {old = old.books} {new = new} it.as_slice.ensures.value
-        (it.land-stepper.ensures.lands stepper it.in-Some.is) (it.land-stepper.ensures.begun stepper it.in-Some.is)
-        (it.land-stepper.ensures.waits stepper it.in-Some.is) none_wait ran in
+      lands-settled {𝓁} {old = old.books} {new = new} it.as_slice-in-Asks-2.ensures.value
+        (it.land-stepper.ensures.lands stepper it.in-Some-land.is) (it.land-stepper.ensures.begun stepper it.in-Some-land.is)
+        (it.land-stepper.ensures.waits stepper it.in-Some-land.is) none_wait ran in
     record {
       made = it.ranges.self-invariant.made;
-      paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some.is))
-          (subst (λ doing. 640 ≤ least_of doing) it.in-Asks.is it.ranges.self-invariant.paced);
-      size = it.land-stepper.ensures.size stepper it.in-Some.is; knows = it.land-stepper.ensures.knows stepper it.in-Some.is; tried = _; more = _;
+      paced = subst (λ (config : Config). 640 ≤ config.min_rows) (sym (it.land-stepper.ensures.paced stepper it.in-Some-land.is))
+          (subst (λ doing. 640 ≤ least_of doing) it.in-Asks-doing.is it.ranges.self-invariant.paced);
+      size = it.land-stepper.ensures.size stepper it.in-Some-land.is; knows = it.land-stepper.ensures.knows stepper it.in-Some-land.is; tried = _; more = _;
       steps = rests-then {Good = Matches new.pasts stepper.inner} held settled;
-      memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some.is)
-          (slabs-with old it.in-Asks.is it.in-Experts.is it.ranges.self-invariant.memory);
-      halves = asks-then {new = new.orders} {half = half_beside old.books.pasts it.in-Asks.field-0} {half' = half_in new.pasts stepper} held none_wait
-          (then-lands none_wait (joins-keep {𝓁} {pasts = old.books.pasts} {flight = it.in-Asks.field-1} ran)
-            (subst (λ forks. Lands_half old.books.orders new.orders forks (parts_in it.in-Asks.field-0)
-                (half_beside old.books.pasts it.in-Asks.field-0) (half_in new.pasts stepper)) it.as_slice.ensures.value
-              (it.land-stepper.ensures.halves stepper it.in-Some.is)))
-          (halves-at old it.in-Asks.is it.in-Experts.is refl it.ranges.self-invariant.halves);
-      taken = (asked.0, tt);
-      masked = _;
+      memory = waits-same old.books new old.held (it.land-stepper.ensures.slabs stepper it.in-Some-land.is)
+          (slabs-with old it.in-Asks-doing.is it.in-Experts.is it.ranges.self-invariant.memory);
+      halves = asks-then {new = new.orders} {half = half_beside old.books.pasts it.in-Asks-doing.field-0} {half' = half_in new.pasts stepper} held none_wait
+          (then-lands none_wait (joins-keep {𝓁} {pasts = old.books.pasts} {flight = it.in-Asks-doing.field-1} ran)
+            (subst (λ forks. Lands_half old.books.orders new.orders forks (parts_in it.in-Asks-doing.field-0)
+                (half_beside old.books.pasts it.in-Asks-doing.field-0) (half_in new.pasts stepper)) it.as_slice-in-Asks-2.ensures.value
+              (it.land-stepper.ensures.halves stepper it.in-Some-land.is)))
+          (halves-at old it.in-Asks-doing.is it.in-Experts.is refl it.ranges.self-invariant.halves);
+      taken = none-held held;
+      checks = (tt, none-held-quiet (Doing.Rests stepper) held);
       shows = shown-more old.stage old.shown old.held
-          (lands-shown {old = old.books} {new = new} none_wait ran (it.land-stepper.ensures.shows stepper it.in-Some.is))
-          (shows-at old it.in-Asks.is it.in-Experts.is refl it.ranges.self-invariant.shows);
+          (lands-shown {old = old.books} {new = new} none_wait ran (it.land-stepper.ensures.shows stepper it.in-Some-land.is))
+          (shows-at old it.in-Asks-doing.is it.in-Experts.is refl it.ranges.self-invariant.shows);
       sized = sized-still {stage = old.stage} it.land-stepper.ensures.same it.ranges.self-invariant.sized;
-      lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks.field-0} (it.land-stepper.ensures.lands stepper it.in-Some.is)
-          (it.land-stepper.ensures.begun stepper it.in-Some.is) (it.land-stepper.ensures.waits stepper it.in-Some.is)
-          (it.land-stepper.ensures.lines stepper it.in-Some.is)
-          (lined-with old it.in-Asks.is it.ranges.self-invariant.lined);
+      lined = lands-lined {𝓁} {old = old.books} {new = new} {run = it.in-Asks-doing.field-0} (it.land-stepper.ensures.lands stepper it.in-Some-land.is)
+          (it.land-stepper.ensures.begun stepper it.in-Some-land.is) (it.land-stepper.ensures.waits stepper it.in-Some-land.is)
+          (it.land-stepper.ensures.lines stepper it.in-Some-land.is)
+          (lined-with old it.in-Asks-doing.is it.ranges.self-invariant.lined);
     }
 
 pub impl-Drive-heard-end-requires-clause-steps : goal.impl-Drive-heard-end-requires-clause-steps-goal
 impl-Drive-heard-end-requires-clause-steps it =
     let (none_wait, (none_held, ran)) = goes-with it.args.self it.in-Turn.is it.in-Run.is it.ranges.self-invariant.steps in
     let run = it.in-Turn.field-0 in
-    let flight = it.in-Some-heard.field-0 in
-    let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard.is in
+    let flight = it.in-Some-heard-2.field-0 in
+    let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard-2.is in
     let all = it.forward.ensures.none it.in-None-forward.is in
     (none_held, none_wait, inl (it.new.ensures.value,
       ran-all {run = run} {flight = flight} all (ran-on {run = run} (at, parts, forwards) ran)))
@@ -193,32 +170,31 @@ pub impl-Drive-heard-end-in-Tries-requires-clause-steps : goal.impl-Drive-heard-
 impl-Drive-heard-end-in-Tries-requires-clause-steps it =
     let (none_wait, (none_held, some_tried, ran)) = goes-with it.args.self it.in-Tries.is it.in-Run.is it.ranges.self-invariant.steps in
     let run = it.in-Tries.field-0 in
-    let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some it.in-Some-heard-2.field-0 it.in-Some-heard-2.is in
-    (none_held, none_wait, inr (some_tried, tried-on {run = run} (at, parts, forwards) ran))
+    let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some it.in-Some-heard-3.field-0 it.in-Some-heard-3.is in
+    (none_held, none_wait, inr (some_tried, tried-on {run = run} parts forwards ran))
 
 pub impl-Drive-heard-invariant_of-result-in-Some : goal.impl-Drive-heard-invariant_of-result-in-Some-goal
 impl-Drive-heard-invariant_of-result-in-Some it =
     let old = it.args.self in
     let (none_wait, (none_held, ran)) = goes-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.steps in
     let run = it.in-Turn.field-0 in
-    let flight = it.in-Some-heard.field-0 in
-    let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard.is in
+    let flight = it.in-Some-heard-2.field-0 in
+    let (_, _, _, at, parts, forwards) = it.heard-flight.ensures.some flight it.in-Some-heard-2.is in
     record {
       size = grind_qf; knows = grind_qf; tried = grind_qf; paced = grind_qf; made = it.ranges.self-invariant.made;
-      steps = (none_wait, (old.stage, ran-on {run = run} (at, parts, forwards) ran, (inl refl, inl none_held)));
+      steps = (none_wait, (ran-on {run = run} (at, parts, forwards) ran, inl none_held));
       more = inside-of {𝓁} flight.forwards flight.at it.in-Some-forward.field-0.now
           (it.forward.ensures.some it.in-Some-forward.field-0 it.in-Some-forward.is);
       memory = slabs-with old it.in-Turn.is it.in-Run.is it.ranges.self-invariant.memory;
       halves = subst (λ at. Then_half old.stage (waiting old.held old.books.orders) (half_before old.books.pasts run at)) (sym at)
           (halves-heard {stage = old.stage} {orders = waiting old.held old.books.orders} {pasts = old.books.pasts} run it.in-Turn.field-1.at
             (halves-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.halves));
-      taken = (none-held none_held, tt);
+      taken = none-held none_held;
       shows = shown-more old.stage old.shown old.held
           (λ _. flies-on {flight = it.in-Turn.field-1} {flight' = flight} {count = suc it.in-Turn.field-1.at} {count' = flight.at} parts forwards
             (ap (λ count. take count it.in-Turn.field-1.forwards) {x = flight.at} {y = suc it.in-Turn.field-1.at} (omega only at)))
           (shows-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.shows);
       sized = it.ranges.self-invariant.sized;
-      masked = subst (λ held. Between_so (wanted old.books.forms.all run.step.pass.engine flight) old.stage.masked held) (sym none_held)
-          (inl (masks-at old it.in-Turn.is it.in-Run.is refl it.ranges.self-invariant.masked));
+      checks = (tt, none-held-quiet (Doing.Turn run flight it.more-us.result) none_held);
       lined = lined-with old it.in-Turn.is it.ranges.self-invariant.lined;
     }

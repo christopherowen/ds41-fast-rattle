@@ -8,7 +8,7 @@ from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Lemmas.Lists use long-drop
 from Rattle.begin.specs.Lemmas.Turns use Here, long-take, needs-beside, ran-beside, runs-agree, unsure-beside, upper-beside
 from Rattle.begin.specs.Mover use Place, World
-from Rattle.begin.specs.Runs use With_masks, all_asked, all_parts, all_ran, prompt_in, texts_of
+from Rattle.begin.specs.Runs use all_asked, all_parts, all_ran, prompt_in, texts_of
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Sent use not-yet, some-apart, some-well
 from Rattle.drive.specs.Few use prompt_at
@@ -25,7 +25,6 @@ from native.Bool use ltb
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use true, ◌||◌
 from std.List use List
-from std.Logic use inl, inr
 from std.Option use none
 from std.Path use ap, ◌∙◌, ◌≡◌
 
@@ -94,18 +93,8 @@ untouched {run = run} {flight = flight} ran {forward} found at there =
       unsure-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt,
       upper-beside texts (all_asked ran.runs) (all_parts ran.runs) ran.first slot isnt)
 
--- The masks change nothing else.
-pub masks-fork : {before ready : Stage} → With_masks before ready → ready.forked ≡ before.forked
-masks-fork (inl same) = ap (λ (stage : Stage). stage.forked) same
-masks-fork (inr (_, same)) = ap (λ (stage : Stage). stage.forked) same
-
-pub masks-slots : {before ready : Stage} → With_masks before ready → ready.slots ≡ before.slots
-masks-slots (inl same) = ap (λ (stage : Stage). stage.slots) same
-masks-slots (inr (_, same)) = ap (λ (stage : Stage). stage.slots) same
-
 -- So there are no branches before a pass of a turn without any.
-pub alone : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {ran_out stage : Stage}
-    → Ran_to pasts run flight (take count flight.forwards) ran_out → With_masks ran_out stage → stage.forked ≡ none
-alone {pasts} {run} {flight} count {ran_out} {stage} ran masks =
-    masks-fork {before = ran_out} {ready = stage} masks
-      ∙ (midway {pasts = pasts} {run = run} {flight = flight} count {stage = ran_out} ran).1.forked
+pub alone : {pasts : Pasts} {run : Running} {flight : Flight} (count : ℕ) {stage : Stage}
+    → Ran_to pasts run flight (take count flight.forwards) stage → stage.forked ≡ none
+alone {pasts} {run} {flight} count {stage} ran =
+    (midway {pasts = pasts} {run = run} {flight = flight} count {stage = stage} ran).1.forked

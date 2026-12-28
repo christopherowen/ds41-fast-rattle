@@ -9,11 +9,12 @@ from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Answering use goes-with
 from Rattle.drive.crate.proofs.Carried use
-    Leaves, Shown_ready, flies-on, leaves-ahead, leaves-draft, leaves-fork, looked-view, more-view, none-any, ready-as, ready-same, shows-at, shows-sent, stays-clear, stays-shown, then-midst, then-slice, view-shows
+    Leaves, Shown_ready, flies-on, leaves-ahead, leaves-draft, leaves-fork, looked-view, more-view, none-any, ready-as,
+    ready-same, shows-at, shows-sent, stays-clear, stays-shown, then-midst, then-slice, view-shows
+from Rattle.drive.crate.proofs.Checking use checks-answered, checks-at, same-checks
 from Rattle.drive.crate.proofs.Choosing use goes-at
 from Rattle.drive.crate.proofs.Halfway use halves-at, halves-quiet
 from Rattle.drive.crate.proofs.Lined use lined-with
-from Rattle.drive.crate.proofs.Masking use masks-at, masks-elsewhere
 from Rattle.drive.crate.proofs.Moving use Next_waits, next-waits
 from Rattle.drive.crate.proofs.Queue use empty, first
 from Rattle.drive.crate.proofs.Reaching use shown-alone
@@ -227,9 +228,9 @@ pub impl-Drive-heard-end-in-Tries-requires-clause-shows : goal.impl-Drive-heard-
 impl-Drive-heard-end-in-Tries-requires-clause-shows it =
     let old = it.args.self in
     let (_, (none_held, _, _)) = goes-with {𝓁} old it.in-Tries.is it.in-Run.is it.ranges.self-invariant.steps in
-    let flight = it.in-Some-heard-2.field-0 in
+    let flight = it.in-Some-heard-3.field-0 in
     let before = it.in-Tries.field-1 in
-    let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some flight it.in-Some-heard-2.is in
+    let (_, _, _, at, parts, forwards) = it.heard-flight-in-Tries.ensures.some flight it.in-Some-heard-3.is in
     let all : flight.at ≡ length flight.forwards = it.forward-in-Tries.ensures.none it.in-None-forward-2.is in
     flies-on {flight = before} {flight' = flight} {count = suc before.at} {count' = length flight.forwards} parts forwards
       (ap (λ count. take count before.forwards) {x = length flight.forwards} {y = suc before.at} (omega only (all, at)))
@@ -239,7 +240,7 @@ pub impl-Drive-heard-invariant_of-result-in-Done : goal.impl-Drive-heard-invaria
 impl-Drive-heard-invariant_of-result-in-Done it =
     let old = it.args.self in
     let was = it.ranges.self-invariant in
-    let taken = taken-with old refl it.in-Look.is was.taken in
+    let taken = taken-with old it.in-Look.is was.taken in
     record {
       halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
       size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced; made = was.made;
@@ -247,9 +248,10 @@ impl-Drive-heard-invariant_of-result-in-Done it =
       memory = slabs-with old refl it.in-Look.is was.memory;
       shows = view-shows (looked-view old.books.album.asked refl it.looked.ensures.held it.looked.ensures.same) old.doing old.held (λ _ so. so)
           (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Look.is refl was.shows));
-      taken = (none-held taken.0, taken.1);
+      taken = none-held taken;
       sized = was.sized;
-      masked = masks-elsewhere old.doing (Sent.Look it.in-Look.number) Sent.Nothing tt (masks-at old refl it.in-Look.is refl was.masked);
+      checks = checks-answered {old = old.books} {new = record old.books { album = it.borrow-looked.new }} old.checking old.doing (Sent.Look it.in-Look.number) {stage = old.stage} tt
+          (same-checks old.doing {old = old.books} {stage = old.stage} refl refl refl) (checks-at old refl it.in-Look.is refl was.checks);
       lined = was.lined;
     }
 
@@ -257,7 +259,7 @@ pub impl-Drive-heard-invariant_of-result-in-Full-2 : goal.impl-Drive-heard-invar
 impl-Drive-heard-invariant_of-result-in-Full-2 it =
     let old = it.args.self in
     let was = it.ranges.self-invariant in
-    let taken = taken-with old refl it.in-Look.is was.taken in
+    let taken = taken-with old it.in-Look.is was.taken in
     record {
       halves = halves-quiet old.doing {sent = Sent.Look it.in-Look.number} tt tt (halves-at old refl it.in-Look.is refl was.halves);
       size = was.size; knows = was.knows; tried = was.tried; more = was.more; paced = was.paced; made = was.made;
@@ -267,10 +269,11 @@ impl-Drive-heard-invariant_of-result-in-Full-2 it =
             more-view {was = old.books.album} [] (ap (λ (album : Album). album.marks) it.refused-in-Full.ensures.value)
               (ap (λ (album : Album). album.owing) it.refused-in-Full.ensures.value)
               (ap (λ (album : Album). album.held) it.refused-in-Full.ensures.value ∙ sym (append-nil old.books.album.held))) old.doing old.held
-            (none-any {shown = old.shown} {shown' = it.take_back.result} taken.0 (ap (λ (shown : Shown). shown.places) it.take_back.ensures.value))
+            (none-any {shown = old.shown} {shown' = it.take_back-shown.result} taken (ap (λ (shown : Shown). shown.places) it.take_back-shown.ensures.value))
           (shows-sent old.doing (λ _. refl) (shows-at old refl it.in-Look.is refl was.shows));
-      taken = (none-held taken.0, taken.1);
+      taken = none-held taken;
       sized = was.sized;
-      masked = masks-elsewhere old.doing (Sent.Look it.in-Look.number) Sent.Nothing tt (masks-at old refl it.in-Look.is refl was.masked);
+      checks = checks-answered {old = old.books} {new = record old.books { album = it.borrow-refused-in-Full.new }} old.checking old.doing (Sent.Look it.in-Look.number) {stage = old.stage} tt
+          (same-checks old.doing {old = old.books} {stage = old.stage} refl refl refl) (checks-at old refl it.in-Look.is refl was.checks);
       lined = was.lined;
     }

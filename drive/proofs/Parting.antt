@@ -144,15 +144,15 @@ mod _ {stage : Stage} {pasts : Pasts} {run : Running} {flight : Flight} {forks :
             ∙ row-writes {engine = engine_in run} {part = tries.part} {row = get_or flight.parts 0 nobody} its-plan one-row.1.slot tries.plain.0 tries.written in
         writes-last shapes flight.forwards flies.last flight.at forward found 0 (ap (has 0) which-first) written
 
-    pub splits-there : (places : List Place) → no_shares (only (λ one. one.slot) (said_of forks)) places ≡ true → stage.masked ≡ []
+    pub splits-there : (places : List Place) → no_shares (only (λ one. one.slot) (said_of forks)) places ≡ true
         → 192 ≤ stage.most → Splits_there (engine_in run) stage places forward.kind flight.parts forward.parts forks
-    splits-there places clear bare enough =
+    splits-there places clear enough =
         let may = splits-of.may in
         let half : stage.half ≡ tries.start.half = ap (λ (stage : Stage). stage.half) splits-of.same in
         record {
           writes = is-last; first = which-first; part = tries.part; fit = its;
           slot = one-row.1.slot; from_ = tries.plain.0; drafts = ap length one-row.1.drafts;
-          forked = ap (λ (stage : Stage). stage.forked) splits-of.same; clear = bare; enough = enough;
+          forked = ap (λ (stage : Stage). stage.forked) splits-of.same; enough = enough;
           whole = subst (λ (known : Known). known.whole ≤ known.length) (sym own-known) (grind only may);
           all_layers = ap (λ half. is_half half tries.part.slot) half ∙ grind only may;
           each = λ at fork there.

@@ -10,7 +10,10 @@ from Rattle.orders.types use Asked, Branch, Cut, Order
 from Rattle.share.types use Rows, Work
 from Rattle.slabs.specs use Each_turns, turned
 from Rattle.stage.specs use
-    ahead, begin_fork, branches_ran, chosen, cut, each, end_fork, end_one, forget, fork, give, is_branch, join, keep, known_of, leaves_out, length_of, lesser, map_one, may_run, part_known, part_one, part_takes, point_of, prompt_of, put, replay, reset, restore, restore_point, routed_by, run, split, split_one, unless, unmap_one, used, win, without_rows
+    again_by, ahead, begin_fork, branches_ran, chosen, cut, each, end_fork, end_one, forget, fork, give, is_branch,
+    join, keep, known_of, leaves_out, length_of, lesser, map_one, may_run, part_known, part_one, part_takes, point_of,
+    prompt_of, put, replay, reset, restore, restore_point, routed_by, run, split, split_one, unless, unmap_one, used,
+    win, without_rows
 from Rattle.stage.specs.Lemmas.Within use give-within, run-within
 from Rattle.stage.types use Forked, Half, Known, Point, Stage
 from RattleGenerated.Prelude use cond
@@ -40,12 +43,12 @@ unmaps (slab ∷ rest) stage (inside, is, later) =
     let step : unmap_one slab stage ≡ some next = grind only (inside, is) in
     ap (each unmap_one rest) step ∙ unmaps rest next later
 
--- Which slabs have memory, the rows with a mask, and how much the mover takes and has: rows, pages, and pages in a slab.
+-- Which slabs have memory, how many rows may draw again, and how much the mover takes and has: rows, pages, and pages in a slab.
 abbrev Seen : Type 0
-Seen = List Bool × List ℕ × ℕ × ℕ × ℕ
+Seen = List Bool × ℕ × ℕ × ℕ × ℕ
 
 abbrev seen : Stage → Seen
-seen stage = (stage.mapped, stage.masked, stage.most, stage.pages, stage.slab)
+seen stage = (stage.mapped, stage.again, stage.most, stage.pages, stage.slab)
 
 abbrev Keeps : {A : Type 0} → (A → Stage → Option Stage) → Type 0
 Keeps {A} step = (one : A) (stage next : Stage) → step one stage ≡ some next → seen next ≡ seen stage
@@ -148,9 +151,6 @@ restore-keeps slot count stage next (some point) is = grind
 slabs-too : (next stage : Stage) → seen next ≡ seen stage → next.mapped ≡ stage.mapped
 slabs-too _ _ same = ap (λ (all : Seen). all.0) same
 
-masks-too : (next stage : Stage) → seen next ≡ seen stage → next.masked ≡ stage.masked
-masks-too _ _ same = ap (λ (all : Seen). all.1) same
-
 -- It never changes how much the mover takes, nor how many pages there are.
 abbrev As_large : (next stage : Stage) → Type 0
 As_large next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages) × (next.slab ≡ stage.slab)
@@ -158,7 +158,7 @@ As_large next stage = (next.most ≡ stage.most) × (next.pages ≡ stage.pages)
 sizes-too : (next stage : Stage) → seen next ≡ seen stage → As_large next stage
 sizes-too _ _ same = (ap (λ (all : Seen). all.2) same, ap (λ (all : Seen). all.3) same, ap (λ (all : Seen). all.4) same)
 
--- An order only changes the state of some slots, what is known of checkpoints, the masks and the like.
+-- An order only changes the state of some slots, what is known of checkpoints and the like.
 abbrev sizes : Stage → ℕ × ℕ × ℕ
 sizes stage = (stage.most, stage.pages, stage.slab)
 
@@ -197,7 +197,8 @@ others-keep (Order.Follow before token wanted) stage next _ is = grind
 others-keep (Order.Look _ _ _ _) _ _ _ is = grind only is
 others-keep (Order.Place slot from_ number) stage next _ is = grind
 others-keep (Order.Discard _) _ _ _ is = grind only is
-others-keep (Order.Mask _ _) _ _ _ is = grind only is
+others-keep (Order.Redraw _ _) _ _ _ is = grind only is
+others-keep (Order.Weigh _ _) _ _ _ is = grind only is
 others-keep (Order.Row _) _ _ _ is = absurd (grind only is)
 
 as-large : (order : Order) (stage next : Stage) → give order stage ≡ some next → As_large next stage
@@ -225,7 +226,8 @@ as-large (Order.Follow before token wanted) stage next is = grind
 as-large (Order.Look _ _ _ _) _ _ is = grind only is
 as-large (Order.Place slot from_ number) stage next is = grind
 as-large (Order.Discard _) _ _ is = grind only is
-as-large (Order.Mask _ _) stage next is = grind
+as-large (Order.Redraw _ _) stage next is = grind
+as-large (Order.Weigh _ _) stage next is = grind
 as-large (Order.Row _) _ _ is = absurd (grind only is)
 
 pub sizes-stay : (order : Order) (stage next : Stage) → give order stage ≡ some next → Same_sizes next stage
@@ -252,32 +254,24 @@ ran-keeps (some stage) _ next keeps is =
     let same : seen next ≡ seen stage = grind only is in
     same ∙ keeps stage refl
 
--- A pass uses up all masks.
-run-leaves : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → seen next ≡ (stage.mapped, [], stage.most, stage.pages, stage.slab)
+-- A pass says which of its rows may draw again.
+run-leaves : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next
+    → seen next ≡ (stage.mapped, again_by work, stage.most, stage.pages, stage.slab)
 run-leaves asked work stage next is =
     let step = part_one work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts) in
-    let first = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed_by work; } in
+    let first = record stage { slots = without_rows stage.slots; drafted = 0; again = again_by work; routed = routed_by work; } in
     let middle = each step work.parts (some first) in
     ran-keeps middle (seen first) next
       (each-keeps step (parts-keep work.kind work.from work.to (prompt_of asked) (leaves_out work.kind asked work.parts)) work.parts first)
       (if-then (may_run stage asked work) (branches_ran middle) is)
 
 pub run-keeps : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → next.mapped ≡ stage.mapped
-run-keeps asked work stage next is = slabs-too next (record stage { masked = [] }) (run-leaves asked work stage next is)
+run-keeps asked work stage next is = slabs-too next (record stage { again = again_by work }) (run-leaves asked work stage next is)
 
-pub run-clears : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → next.masked ≡ []
-run-clears asked work stage next is = masks-too next (record stage { masked = [] }) (run-leaves asked work stage next is)
+pub run-again : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → next.again ≡ again_by work
+run-again asked work stage next is = ap (λ (all : Seen). all.1) (run-leaves asked work stage next is)
 
 pub run-sizes : (asked : List Asked) (work : Work) (stage next : Stage) → run asked work stage ≡ some next → Same_sizes next stage
 run-sizes asked work stage next is =
-    let (most, pages, slab) = sizes-too next (record stage { masked = [] }) (run-leaves asked work stage next is) in
+    let (most, pages, slab) = sizes-too next (record stage { again = again_by work }) (run-leaves asked work stage next is) in
     (most, pages, slab, run-within asked work stage next is)
-
--- The orders between two passes, but for the one with the masks, leave none.
-pub fork-clears : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → give (Order.Fork slot base branches) stage ≡ some next
-    → next.masked ≡ []
-fork-clears slot base branches stage next is = masks-too next (used stage) (fork-keeps slot base branches _ next is)
-
-pub ahead-clears : (slot from_ : ℕ) (tokens : List ℕ) (stage next : Stage) → give (Order.Ahead slot from_ tokens) stage ≡ some next
-    → next.masked ≡ []
-ahead-clears slot from_ tokens stage next is = grind

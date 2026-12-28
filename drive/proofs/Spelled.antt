@@ -64,10 +64,11 @@ books-impl-Books-enter-invariant_of it =
       short = can.4;
       more = λ _ never. absurd (grind only never);
       words = (prompt-words 0 it.args.request.pictures it.args.request.prompt can.5, λ _ never. absurd (grind only never));
-      shows = all-covered 0 it.args.request.prompt it.args.request.pictures (grind only can.7);
+      shows = all-covered 0 it.args.request.prompt it.args.request.pictures (grind only can.8);
       drawn = can.6;
-      look = looks-all {𝓁} it.args.request.pictures (length it.args.request.prompt) it.args.request.prompt (grind only can.7)
-        (all-covered 0 it.args.request.prompt it.args.request.pictures (grind only can.7)) (omega only can.4);
+      look = looks-all {𝓁} it.args.request.pictures (length it.args.request.prompt) it.args.request.prompt (grind only can.8)
+        (all-covered 0 it.args.request.prompt it.args.request.pictures (grind only can.8)) (omega only can.4);
+      kept = can.7;
     }
 
 one-more : (one : Option ℕ) {prompt text : List ℕ} → Maybe_word one → Words prompt

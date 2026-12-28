@@ -1,0 +1,174 @@
+-- The question about some rows' tokens goes out. The mover takes it, since it still has what these rows gave, and it changes
+-- nothing there. Start at `only-asks`.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget, cond
+mod Asked ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs.Lemmas.Settled use settled-before
+from Rattle.begin.specs.Settled use No_ask
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Carried use Leaves, stays-shown
+from Rattle.drive.crate.proofs.Checking use checks-at
+from Rattle.drive.crate.proofs.Halfway use then-before
+from Rattle.drive.crate.proofs.Waits use waits-before
+from Rattle.drive.specs.Again use Asking, Begins, Checks_so, Covers, Open_path, Whose
+from Rattle.drive.specs.Halves use Halves_so
+from Rattle.drive.specs.Memory use Slabs_so
+from Rattle.drive.specs.Shown use Shows_so
+from Rattle.drive.specs.Steps use Asks_only, Steps, engine_in
+from Rattle.drive.specs.Taken use Shows
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, pictures-Album as Album
+from Rattle.forms.types use Forms
+from Rattle.orders.specs use Made, Not_memory
+from Rattle.orders.types use Again, Order, Weighing
+from Rattle.redraw.specs use Each, Good_check, May, all_again, all_rows, allowed, order_of, reach
+from Rattle.redraw.specs.Lemmas.Outcome use check-made
+from Rattle.redraw.types use Check, Path, Place
+from Rattle.shown.types use Shown
+from Rattle.stage.specs use all_open, all_weighed, give, is_open
+from Rattle.stage.types use Stage
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The mover takes it
+
+-- No more rows count than there are.
+rows-few : (drafts : List ℕ) (tokens : List (Option ℕ)) → reach drafts tokens ≤ length drafts + 1
+rows-few _ [] = omega
+rows-few _ (None ∷ _) = omega
+rows-few [] (Some _ ∷ _) = omega
+rows-few (draft ∷ drafts) (Some token ∷ rest) = on (eqb token draft) (rows-few drafts rest)
+  where
+    on : (test : Bool) → reach drafts rest ≤ length drafts + 1 → cond test (suc (reach drafts rest)) 1 ≤ suc (length drafts) + 1
+    on true few = omega only few
+    on false _ = omega
+
+Open_all : Stage → List Place → Type 0
+Open_all stage places = (at : ℕ) (place : Place) → get_elem? places at ≡ Some place → is_open stage place.what.again ≡ true
+
+again-open : (stage : Stage) (places : List Place) → Open_all stage places → all_open stage (all_again places) ≡ true
+unfolding Open_all
+again-open _ [] _ = refl
+again-open stage (place ∷ rest) opens =
+    let first = opens 0 place refl in
+    let later = again-open stage rest (λ at place there. opens (suc at) place there) in
+    grind only (first, later)
+
+rows-open : (stage : Stage) (places : List Place) → Open_all stage places → all_weighed stage (all_rows places) ≡ true
+unfolding Open_all
+rows-open _ [] _ = refl
+rows-open stage (place ∷ rest) opens =
+    let first = opens 0 place refl in
+    let later = rows-open stage rest (λ at place there. opens (suc at) place there) in
+    grind only (first, later)
+
+places-open : {may : May} {stage : Stage} (check : Check) → Good_check may check → Each (Open_path stage) check.paths
+    → Open_all stage check.asks.places
+unfolding Open_all
+places-open {stage = stage} check good still at place there =
+    let well = (good.asks.places at place there).1 in
+    let few = rows-few well.path.drafts well.path.tokens in
+    ap (λ (what : Weighing). is_open stage what.again) well.what
+      ∙ still place.path well.path well.found place.row (omega only (well.counts, few))
+
+-- ## What the order is to all that goes on
+
+pub record Only_asks (order : Order) (stage : Stage) (shown : Shown) : Type 0 where
+  pub made : Made order
+  pub given : give order stage ≡ some stage
+  pub no_map : No_ask [ order ]
+  pub plain : Not_memory order
+  pub asks : Asks_only (some order)
+  pub leaves : Leaves order
+  pub shows : Shows order stage shown
+
+same-after : {old next : Shown} → some old ≡ some next → next.places ≡ old.places
+same-after {old} {next} is = ap (λ (shown : Shown). shown.places) {x = next} {y = old} (grind only is)
+
+abbrev either_way : (weighs : Bool) → List Place → (masks : List ℕ) → Order
+either_way weighs places masks = cond weighs (Order.Weigh (all_rows places) masks) (Order.Redraw (all_again places) masks)
+
+pub only-asks : {may : May} {stage : Stage} {shown : Shown} (check : Check) → Good_check may check → Each (Open_path stage) check.paths
+    → Only_asks (order_of check) stage shown
+only-asks {stage = stage} {shown = shown} check good still =
+    on check.asks.weighs (check-made check good) (rows-open stage places opens) (again-open stage places opens)
+  where
+    places : List Place
+    places = check.asks.places
+    opens : Open_all stage places
+    opens = places-open check good still
+    on : (weighs : Bool) → Made (either_way weighs places check.asks.masks) → all_weighed stage (all_rows places) ≡ true → all_open stage (all_again places) ≡ true
+        → Only_asks (either_way weighs places check.asks.masks) stage shown
+    on true made weighed _ = record {
+      made = made; given = ap (λ test. cond test (some stage) none) weighed; no_map = tt; plain = tt; asks = tt;
+      leaves = λ _ _ _ is. same-after is; shows = (_, refl);
+    }
+    on false made _ opened = record {
+      made = made; given = ap (λ test. cond test (some stage) none) opened; no_map = tt; plain = tt; asks = tt;
+      leaves = λ _ _ _ is. same-after is; shows = (_, refl);
+    }
+
+mod _ {order : Order} {stage : Stage} {shown : Shown} (only : Only_asks order stage shown) where
+  still-there : (next : Stage) → give order stage ≡ some next → next ≡ stage
+  still-there next is = grind only (only.given, is)
+
+  pub asked-steps : (books : Books) (doing : Doing) {paths : List Path} {orders : List Order} {pasts : Pasts} → Whose books doing paths
+      → Steps doing Sent.Nothing stage none orders pasts → Steps doing Sent.Nothing stage (some order) orders pasts
+  asked-steps _ (Doing.Rests _) _ steps = settled-before order only.no_map (stage, only.given) still-there steps
+  asked-steps _ (Doing.Asks _ _ _ _ _) _ (empty, (_, ran)) = (empty, (only.asks, ran))
+  asked-steps _ (Doing.Layers _ _) never _ = absurd never
+  asked-steps _ (Doing.Turn _ _ _) never _ = absurd never
+  asked-steps _ (Doing.Tries _ _ _) never _ = absurd never
+
+  pub asked-slabs : (doing : Doing) {books : Books} → Slabs_so doing Sent.Nothing stage none books
+      → Slabs_so doing Sent.Nothing stage (some order) books
+  asked-slabs _ {books} slabs = waits-before order books.orders only.plain slabs
+
+  pub asked-halves : (books : Books) (doing : Doing) {paths : List Path} {orders : List Order} {pasts : Pasts} → Whose books doing paths
+      → Halves_so doing Sent.Nothing stage none orders pasts → Halves_so doing Sent.Nothing stage (some order) orders pasts
+  asked-halves _ (Doing.Rests _) {orders = orders} _ so = then-before order {orders = orders} still-there so
+  asked-halves _ (Doing.Asks _ _ _ _ _) {orders = orders} _ so = then-before order {orders = orders} still-there so
+  asked-halves _ (Doing.Layers _ _) never _ = absurd never
+  asked-halves _ (Doing.Turn _ _ _) never _ = absurd never
+  asked-halves _ (Doing.Tries _ _ _) never _ = absurd never
+
+  pub asked-shows : (books : Books) (doing : Doing) {paths : List Path} {album : Album} {pasts : Pasts} {orders : List Order}
+      → Whose books doing paths → Shows_so doing Sent.Nothing stage shown none album pasts orders
+      → Shows_so doing Sent.Nothing stage shown (some order) album pasts orders
+  asked-shows _ (Doing.Rests _) _ so = stays-shown {stage = stage} {shown = shown} order only.leaves so
+  asked-shows _ (Doing.Asks _ _ _ _ _) _ so = stays-shown {stage = stage} {shown = shown} order only.leaves so
+  asked-shows _ (Doing.Layers _ _) never _ = absurd never
+  asked-shows _ (Doing.Turn _ _ _) never _ = absurd never
+  asked-shows _ (Doing.Tries _ _ _) never _ = absurd never
+
+-- The clock is all that has changed.
+whose-now : {old new : Books} (doing : Doing) {paths : List Path} → new.forms ≡ old.forms → new.lines ≡ old.lines
+    → new.waiting ≡ old.waiting → Whose old doing paths → Whose new doing paths
+whose-now (Doing.Rests _) {paths} _ _ same whose = subst (λ waiting. Begins waiting paths) (sym same) whose
+whose-now {old = old} {new = new} (Doing.Asks run flight _ _ _) {paths} forms lines _ whose =
+    subst (λ (forms : Forms). Covers forms.all new.lines (engine_in run) flight.parts flight.given paths) (sym forms)
+      (subst (λ lines. Covers old.forms.all lines (engine_in run) flight.parts flight.given paths) (sym lines) whose)
+whose-now (Doing.Layers _ _) _ _ _ never = absurd never
+whose-now (Doing.Turn _ _ _) _ _ _ never = absurd never
+whose-now (Doing.Tries _ _ _) _ _ _ never = absurd never
+
+-- What the driver asks when nothing has gone out: just what it still has to ask.
+pub asking-at : (drive : Drive) {check : Check} → drive.checking ≡ some check → drive.sent ≡ Sent.Nothing → drive.held ≡ none
+    → Checks_so drive.books drive.checking drive.doing drive.sent drive.stage drive.held
+    → Asking drive.books check drive.doing Sent.Nothing drive.stage none
+asking-at drive is out holds so =
+    subst (λ checking. Checks_so drive.books checking drive.doing Sent.Nothing drive.stage none) is (checks-at drive refl out holds so)
+
+pub asked-checks : {old new : Books} {check : Check} (doing : Doing) {stage : Stage} → new.forms ≡ old.forms → new.lines ≡ old.lines
+    → new.waiting ≡ old.waiting → new.next_id ≡ old.next_id → Asking old check doing Sent.Nothing stage none
+    → Asking new check doing Sent.Nothing stage (some (order_of check))
+asked-checks {old = old} {new = new} {check = check} doing forms lines waiting next asking = record {
+  good = subst (λ (forms : Forms). Good_check (allowed forms) check) (sym forms) asking.good; still = asking.still;
+  below = subst (λ next. Each (λ path. path.id < next) check.paths) (sym next) asking.below; out = inr refl;
+  whose = whose-now {old = old} {new = new} doing forms lines waiting asking.whose;
+}

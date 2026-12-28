@@ -8,7 +8,8 @@ from Rattle.begin.specs.Runs use Just_ran, cut_once, is_cut
 from Rattle.orders.types use Asked, Cut
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    count_fits, cut, cut_known, each, fresh, have_run, in_fork, is_branch, is_half, is_in, known_of, leaves_out, may_cut, may_run, once, part_known, part_one, part_takes, prompt_of, put, routed_by, rows_of, run
+    again_by, count_fits, cut, cut_known, each, fresh, have_run, in_fork, is_branch, is_half, is_in, known_of,
+    leaves_out, may_cut, may_run, once, part_known, part_one, part_takes, prompt_of, put, routed_by, rows_of, run
 from Rattle.stage.types use Forked, Known, Stage
 from RattleGenerated.Prelude use Some, cond, leb
 from native.Bool use eqb, ltb
@@ -83,7 +84,7 @@ pub run-leaves : (asked : List Asked) (work : Work) {ready last : Stage} → run
     → last.forked ≡ none → (place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → Just_ran (known_of last row.slot) row
 run-leaves asked work {ready} {last} runs writes unforked place row found =
     let whole : ℕ = leaves_out work.kind asked work.parts in
-    let first : Stage = begins (routed_by work) ready in
+    let first : Stage = begins (again_by work) (routed_by work) ready in
     let (may, given) = if-given (may_run ready asked work) runs in
     let its_may = may-run ready asked work may in
     let (ran, steps, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts (some first)) given in
@@ -121,7 +122,7 @@ pub run-bare : (asked : List Asked) (work : Work) {ready last : Stage} → run a
     → (place : ℕ) (row : Rows) → get_elem? work.parts place ≡ Some row → length row.drafts ≡ 0
 run-bare asked work {ready} runs reads place row found =
     let whole : ℕ = leaves_out work.kind asked work.parts in
-    let first : Stage = begins (routed_by work) ready in
+    let first : Stage = begins (again_by work) (routed_by work) ready in
     let (_, given) = if-given (may_run ready asked work) runs in
     let (ran, steps, _) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts (some first)) given in
     let fits = each-fits work.kind work.from work.to (prompt_of asked) whole work.parts first {last = ran} steps place row found in

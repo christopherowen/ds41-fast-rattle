@@ -5,7 +5,8 @@ from RattleGenerated.Prelude use ThisTarget, leb
 mod Halted ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
 from Rattle.begin.specs use
-    Begins, Goes_by, all_bare, all_orders_after, first_orders, forget, has_job, least_of, left_over, new_slot, nobody, orders_after, past_after, past_at, slots_after, widened
+    Begins, Goes_by, all_bare, all_orders_after, first_orders, forget, has_job, least_of, left_over, new_slot, nobody,
+    orders_after, past_after, past_at, slots_after, widened
 from Rattle.begin.specs.Lemmas.Lists use not-none, set-beside
 from Rattle.begin.specs.Lemmas.Runs use begins, first-step, have-run, if-given, if-some
 from Rattle.begin.specs.Lemmas.Turns use bare-slot
@@ -21,7 +22,8 @@ from Rattle.drive.specs.Cuts use all_cuts, all_wrote, cut_for, word
 from Rattle.drive.specs.Few use prompt_at
 from Rattle.drive.specs.Fitting use Lands
 from Rattle.drive.specs.Halves use
-    Calm, Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_cuts, without_parts
+    Calm, Chunk_same, Goes_on_alike, Leaves_half, No_branches, half_after, half_in, stopped_at, without, without_cuts,
+    without_parts
 from Rattle.drive.specs.Matches use Only_slabs
 from Rattle.drive.specs.Sizes use Waits_out
 from Rattle.drive.specs.Split use cut_by, joins
@@ -33,7 +35,8 @@ from Rattle.serve.types use Engine, Fork, Job, Part, Won
 from Rattle.share.specs use four_of
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    each, is_branch, is_half, known_of, leaves_out, may_run, part_known, part_one, part_takes, prompt_of, put, routed_by, run
+    again_by, each, is_branch, is_half, known_of, leaves_out, may_run, part_known, part_one, part_takes, prompt_of, put,
+    routed_by, run
 from Rattle.stage.types use Half, Stage
 from Rattle.step.types use Stepper
 from Rattle.weave.specs use begun_part, chunk, is_begun, part_from
@@ -86,9 +89,9 @@ run-past asked work {stage} {last} far is =
     let whole = leaves_out work.kind asked work.parts in
     let (_, all) = if-given (may_run stage asked work) is in
     let (next, stepped, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts
-          (some (begins (routed_by work) stage))) all in
+          (some (begins (again_by work) (routed_by work) stage))) all in
     ap (λ (stage : Stage). stage.half) (sym ends)
-      ∙ parts-half work.kind work.from work.to (prompt_of asked) whole far work.parts (begins (routed_by work) stage) stepped
+      ∙ parts-half work.kind work.from work.to (prompt_of asked) whole far work.parts (begins (again_by work) (routed_by work) stage) stepped
 
 -- It stops before a layer.
 pub run-stops : (asked : List Asked) (work : Work) {part : Rows} {stage last : Stage} → ltb work.to 40 ≡ true → work.parts ≡ [ part ]
@@ -98,11 +101,11 @@ run-stops asked work {part} {stage} {last} near alone is =
     let whole = leaves_out work.kind asked work.parts in
     let (_, all) = if-given (may_run stage asked work) is in
     let (next, stepped, ends) = have-run (each (part_one work.kind work.from work.to (prompt_of asked) whole) work.parts
-          (some (begins (routed_by work) stage))) all in
+          (some (begins (again_by work) (routed_by work) stage))) all in
     let one = subst (λ parts. each (part_one work.kind work.from work.to (prompt_of asked) whole) parts
-          (some (begins (routed_by work) stage)) ≡ some next) alone stepped in
+          (some (begins (again_by work) (routed_by work) stage)) ≡ some next) alone stepped in
     ap (λ (stage : Stage). stage.half) (sym ends)
-      ∙ part-half work.kind work.from work.to (prompt_of asked) whole near part (begins (routed_by work) stage) one
+      ∙ part-half work.kind work.from work.to (prompt_of asked) whole near part (begins (again_by work) (routed_by work) stage) one
 
 -- ## The same chunk
 

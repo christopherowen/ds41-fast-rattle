@@ -23,7 +23,7 @@ from Rattle.drive.specs.Pictured use One_of, Pictured, first_row
 from Rattle.drive.specs.Pictures use are_whole, as_shown
 from Rattle.drive.specs.Shown use Flies_shown, Slice_shown, rows_run
 from Rattle.drive.specs.Steps use engine_in
-from Rattle.drive.types use books-Books as Books, pictures-Album as Album
+from Rattle.drive.types use pictures-Album as Album
 from Rattle.forwards.specs.Turn use has
 from Rattle.forwards.types use Forward, flight-Flight as Flight
 from Rattle.lead.specs use all_rows, fork_rows, nobody, picked, rows_of
@@ -129,18 +129,14 @@ finds-so chunk {album} {album'} {engine} {engine'} kind {rows} {rows'} {which} {
 
 pub fly-pass-books-requires-clause-pictured : goal.fly-pass-books-requires-clause-pictured-goal
 fly-pass-books-requires-clause-pictured it =
-    let (_, (_, ran, _)) = it.requires.steps in
+    let (_, (ran, _)) = it.requires.steps in
     let (shapes, flies) = ran.flies in
     let (midst, alone) = it.requires.shows in
     let forward = it.unwrap-forward.result.now in
     let found = it.forward.ensures.some it.unwrap-forward.result it.unwrap-forward.ensures.value in
-    let album : it.if-len-eq0.books.album ≡ it.args.books.album = elim it.if-len-eq0.branch [
-      | inl first ↦ grind only (first.books-is, first.masks-masks.ensures.same)
-      | inr later ↦ ap (λ (books : Books). books.album) later.books-is
-    ] in
-    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine-2.ensures.value it.engine-2.range-invariant.sane.size.1 in
-    let chunk = it.if-len-eq0.books.pasts.rules.chunk in
-    finds-so chunk forward.kind it.args.shown.places album it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value it.engine.range-invariant.sane.size.1 in
+    let chunk = it.args.books.pasts.rules.chunk in
+    finds-so chunk {album = it.args.books.album} forward.kind it.args.shown.places refl it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
       (pass-finds {𝓁} {books = it.args.books} {run = it.args.run} {flight = it.args.flight} ran.begins.planned ran.begins.inside size flies ran.rows
         it.args.flight.at midst alone {forward = forward} found chunk)
 

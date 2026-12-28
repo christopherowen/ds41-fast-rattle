@@ -1,0 +1,194 @@
+-- All passes of a turn have run. Either all of its tokens may stay, or the mover has to say more about some first.
+
+from RattleGenerated.Prelude use Some, ThisTarget
+mod Checked {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.begin.specs.Mover use World
+from Rattle.begin.types use Pasts
+from Rattle.drive.crate.proofs.Checking use came-same, checked-with, checks-with
+from Rattle.drive.crate.proofs.Found {𝓁} use all-fresh, all-open, covers-all, none-found, runs-well
+from Rattle.drive.crate.proofs.Numbers use line-below
+from Rattle.drive.crate.proofs.Redrawn use below-moved, checked-all, covers-moved, fresh-fine, nobody-asks, open-moved
+from Rattle.drive.crate.proofs.Stepping use ran-given
+from Rattle.drive.crate.proofs.Taking use none-held
+from Rattle.drive.specs.Again use All_checked, Asking, Covers, Found_all, None_held, Open_path, Runs_well, given_after
+from Rattle.drive.specs.Sent use Flies
+from Rattle.drive.specs.Shown use Flies_shown, Then_shown
+from Rattle.drive.specs.Steps use All_ran, Asks_only, Begins_turn, engine_in, parts_in
+from Rattle.drive.specs.Taken use Held_made
+from Rattle.drive.types use Doing, Sent, books-Books as Books, request-Line as Line
+from Rattle.forms.types use Form, Forms
+from Rattle.forwards.types use Shape, flight-Flight as Flight
+from Rattle.orders.types use Order
+from Rattle.redraw.specs use Each, Finished, Good_check, Same_paths, Step_fine, allowed, paths_in
+from Rattle.redraw.types use Check, Path
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Fork, Job, Part
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from native.List use length
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What is found in a turn that has run
+
+mod _ {pasts : Pasts} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} (ran : All_ran pasts run flight forks stage) where
+  begins-flies : (world : World) × (shapes : List Shape) × Begins_turn pasts run world × Flies (engine_in run) (parts_in run) flight shapes
+  begins-flies = elim ran [
+      | inl (_, ran) ↦ (ran.first, ran.flies.0, ran.begins, ran.flies.1)
+      | inr (_, ran) ↦ (ran.first, ran.flies.0, ran.begins, ran.flies.1)
+    ]
+
+  mod _ (size : length (engine_in run).jobs ≡ (engine_in run).memory.count) where
+    all-run : Runs_well (engine_in run) flight.parts flight.forwards
+    all-run = let (_, _, begins, flies) = begins-flies in runs-well begins size flies
+
+    mod _ {forms : List Form} {lines : List Line} {paths : List Path}
+        (found : Found_all forms lines (engine_in run) flight.parts flight.given flight.forwards paths) where
+      each-fresh : Each (λ path. path.done ≡ 0) paths
+      each-fresh = let (_, _, begins, flies) = begins-flies in all-fresh begins.planned size begins.inside flies found
+
+      all-covered : Covers forms lines (engine_in run) flight.parts flight.given paths
+      all-covered = let (_, _, begins, flies) = begins-flies in covers-all begins.planned size begins.inside flies found
+
+      nobody : None_held forms lines run → paths ≡ []
+      nobody free =
+          let (_, _, begins, flies) = begins-flies in none-found begins.planned size begins.inside flies found {run = run} refl refl free
+
+      -- After a turn with branches nobody is looked at.
+      still-open : (forks ≢ [] → None_held forms lines run) → Each (Open_path stage) paths
+      still-open beside = elim ran [
+          | inl (_, ran) ↦ all-open ran size (ran.begins.right.fits.size.1) found
+          | inr (some_, _) ↦ subst (Each (Open_path stage)) (sym (nobody (beside some_))) (λ _ _ never. absurd (grind only never))
+        ]
+
+-- Whoever is looked at has a slot, and its number was given out.
+covers-below : {forms : List Form} {lines : List Line} {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))}
+    {paths : List Path} {next : ℕ} → ((slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → job.id < next)
+    → Covers forms lines engine parts given paths → Each (λ path. path.id < next) paths
+covers-below {next = next} early covers at path there =
+    let (job, is_job, id, _) = covers.only at path there in subst (λ id. id < next) (sym id) (early path.slot job is_job)
+
+-- What there is to know before anything is asked: `paths` are all those whose tokens are looked at.
+mod _ {books : Books} {run : Running} {flight : Flight} {forks : List Fork} {stage : Stage} {held : Option Order}
+    (steps : (held ≡ none) × (books.orders ≡ []) × All_ran books.pasts run flight forks stage)
+    (size : length (engine_in run).jobs ≡ (engine_in run).memory.count)
+    (beside : forks ≢ [] → None_held books.forms.all books.lines run)
+    (early : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.id < books.next_id) {paths : List Path}
+    (found : Found_all books.forms.all books.lines (engine_in run) flight.parts flight.given flight.forwards paths) where
+  asks-first : (check : Check) (forked : List (List (Option ℕ))) (us : ℕ) → Same_paths paths check.paths
+      → Good_check (allowed books.forms) check → Asking books check (Doing.Asks run flight forks forked us) Sent.Nothing stage held
+  asks-first check forked us same good =
+      let (none_held, _, ran) = steps in
+      let covers = all-covered ran size found in
+      record {
+        good = good; still = open-moved {stage = stage} same (still-open ran size found beside);
+        below = below-moved same (covers-below early covers); out = inl none_held; whose = covers-moved same covers;
+      }
+
+  all-checked : {after : List Path} → Same_paths paths after → Each (Finished (allowed books.forms)) after
+      → All_checked books.forms books.lines (engine_in run) flight.parts (given_after after flight.parts flight.given)
+  all-checked same done = let (_, _, ran) = steps in checked-all {forms = books.forms} (covers-moved same (all-covered ran size found)) done
+
+-- ## The goals
+
+pub end-paths-paths-requires-clause-runs : goal.end-paths-paths-requires-clause-runs-goal
+end-paths-paths-requires-clause-runs it =
+    let (_, _, ran) = it.requires.steps in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value
+        it.engine.range-invariant.sane.size.1 in
+    subst (λ engine. Runs_well engine it.args.flight.parts it.args.flight.forwards) (sym it.engine.ensures.value) (all-run ran size)
+
+-- A flight whose tokens have been put back.
+pub given-as : {forms : Forms} {lines : List Line} {engine : Engine} {flight now : Flight} {paths paths' : List Path}
+    → now.parts ≡ flight.parts → now.given ≡ given_after paths' flight.parts flight.given → paths' ≡ paths
+    → All_checked forms lines engine flight.parts (given_after paths flight.parts flight.given)
+    → All_checked forms lines engine now.parts now.given
+given-as {forms} {lines} {engine} {flight} {now} {paths} {paths'} parts given same checked =
+    subst (λ parts. All_checked forms lines engine parts now.given) (sym parts)
+      (subst (All_checked forms lines engine flight.parts)
+        (sym (given ∙ ap (λ paths. given_after paths flight.parts flight.given) same)) checked)
+
+-- `paths` as the lemmas have them.
+found-as : {forms : List Form} {lines lines' : List Line} {engine engine' : Engine} {flight : Flight} {paths : List Path} → lines' ≡ lines
+    → engine' ≡ engine → Found_all forms lines' engine' flight.parts flight.given flight.forwards paths
+    → Found_all forms lines engine flight.parts flight.given flight.forwards paths
+found-as {forms} {lines} {lines'} {engine} {engine'} {flight} {paths} one other found =
+    subst (λ engine. Found_all forms lines engine flight.parts flight.given flight.forwards paths) other
+      (subst (λ lines. Found_all forms lines engine' flight.parts flight.given flight.forwards paths) one found)
+
+pub end-check-requires-clause-fine : goal.end-check-requires-clause-fine-goal
+end-check-requires-clause-fine it =
+    let (_, _, ran) = it.requires.steps in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value
+        it.engine.range-invariant.sane.size.1 in
+    fresh-fine {may = allowed it.args.books.forms} (each-fresh ran size (found-as {flight = it.args.flight} it.as_slice.ensures.value it.engine.ensures.value
+      it.paths-paths.ensures.value))
+
+pub end-invariant_of-result : goal.end-invariant_of-result-goal
+end-invariant_of-result it =
+    let books = it.args.books in
+    let (none_held, none_wait, ran) = it.requires.steps in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value
+        it.engine.range-invariant.sane.size.1 in
+    let found = found-as {flight = it.args.flight} it.as_slice.ensures.value it.engine.ensures.value it.paths-paths.ensures.value in
+    let early : (slot : ℕ) (job : Job) → job_of slot (engine_in it.args.run) ≡ Some job → job.id < books.next_id =
+      λ slot job is. line-below books.lines job.id it.ranges.books-invariant.numbered.0 (it.requires.lined slot job is) in
+    let check = it.in-Open.field-0 in
+    let same : Same_paths it.paths-paths.result check.paths =
+      subst (λ step. Same_paths it.paths-paths.result (paths_in step)) it.in-Open.is it.check.ensures.moved.same in
+    let good : Good_check (allowed books.forms) check = subst (Step_fine (allowed books.forms)) it.in-Open.is it.check.ensures.value in
+    record {
+      size = it.requires.size; knows = it.requires.knows; lined = it.requires.lined; more = tt;
+      tried = (it.requires.fit, it.requires.all, it.requires.words);
+      steps = (none_wait, (subst Asks_only (sym none_held) tt, ran)); memory = it.requires.memory; halves = it.requires.halves;
+      taken = none-held none_held; made = subst Held_made (sym none_held) tt; sized = it.requires.sized; paced = it.requires.paced;
+      shows = subst (λ held. Then_shown it.args.stage it.args.shown held (Flies_shown books.album books.pasts it.args.run it.args.flight
+          (length it.args.flight.forwards))) (sym none_held) it.requires.shows;
+      checks = checks-with {old = books} (came-same books it.check.ensures.same) (some check)
+          (Doing.Asks it.args.run it.args.flight it.args.forks it.args.forked it.args.us) Sent.Nothing {stage = it.args.stage} early
+          (asks-first {books = books} it.requires.steps size it.requires.beside early found check it.args.forked it.args.us same good);
+    }
+
+pub end-finish-requires-clause-checked : goal.end-finish-requires-clause-checked-goal
+end-finish-requires-clause-checked it =
+    let books = it.args.books in
+    let flight = it.args.flight in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value
+        it.engine.range-invariant.sane.size.1 in
+    let found = found-as {flight = flight} it.as_slice.ensures.value it.engine.ensures.value it.paths-paths.ensures.value in
+    let early : (slot : ℕ) (job : Job) → job_of slot (engine_in it.args.run) ≡ Some job → job.id < books.next_id =
+      λ slot job is. line-below books.lines job.id it.ranges.books-invariant.numbered.0 (it.requires.lined slot job is) in
+    let after = it.in-Settled.field-0 in
+    let same : Same_paths it.paths-paths.result after =
+      subst (λ step. Same_paths it.paths-paths.result (paths_in step)) it.in-Settled.is it.check.ensures.moved.same in
+    let done : Each (Finished (allowed books.forms)) after = subst (Step_fine (allowed books.forms)) it.in-Settled.is it.check.ensures.value in
+    given-as {forms = it.borrow-check.new} {lines = books.lines} {engine = engine_in it.args.run} {flight = flight} {now = it.redrawn.result} it.redrawn.ensures.same.0 it.redrawn.ensures.given_is it.as_slice-in-Settled.ensures.value
+      (checked-with (came-same books it.check.ensures.same) early
+        (all-checked {books = books} it.requires.steps size it.requires.beside early found same done))
+
+pub end-finish-requires-clause-steps : goal.end-finish-requires-clause-steps-goal
+end-finish-requires-clause-steps it =
+    let (none_held, none_wait, ran) = it.requires.steps in
+    (none_held, none_wait, ran-given it.redrawn.ensures.same.0 it.redrawn.ensures.same.1 ran)
+
+pub end-returns-clause-plain : goal.end-returns-clause-plain-goal
+end-returns-clause-plain it free after is =
+    elim it.match-check.branch [
+      | inl way ↦
+          let (_, _, ran) = it.requires.steps in
+          let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) it.engine.ensures.value
+              it.engine.range-invariant.sane.size.1 in
+          let found = found-as {flight = it.args.flight} it.as_slice.ensures.value it.engine.ensures.value it.paths-paths.ensures.value in
+          let check = way.in-Open.field-0 in
+          let same : Same_paths it.paths-paths.result check.paths =
+            subst (λ step. Same_paths it.paths-paths.result (paths_in step)) way.in-Open.is it.check.ensures.moved.same in
+          let good : Good_check (allowed it.args.books.forms) check =
+            subst (Step_fine (allowed it.args.books.forms)) way.in-Open.is it.check.ensures.value in
+          let none_left : length check.paths ≡ 0 = same.size ∙ ap length (nobody ran size found free) in
+          absurd (nobody-asks check good (grind only none_left))
+      | inr way ↦ (way.finish.ensures.value after (sym way.value-is ∙ is)).1
+    ]

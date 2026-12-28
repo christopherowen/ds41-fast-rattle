@@ -6,15 +6,17 @@ pub mod Albums
 pub mod Anew
 pub mod Answering
 pub mod Answers
+pub mod Asked
 pub mod Asking
 pub mod Backed
 pub mod Beginning
-pub mod Below
 pub mod Between
 pub mod Blame
 pub mod Branching
 pub mod Carried
 pub mod Carrying
+pub mod Checked
+pub mod Checking
 pub mod Choosing
 pub mod Chunk
 pub mod Coming
@@ -23,6 +25,7 @@ pub mod Covered
 pub mod Cuts
 pub mod Departing
 pub mod Drafting
+pub mod Drawn
 pub mod Ending
 pub mod Enough
 pub mod Expecting
@@ -33,6 +36,7 @@ pub mod Flying
 pub mod ForkPages
 pub mod Forking
 pub mod Formed
+pub mod Found
 pub mod Gets
 pub mod Goals
 pub mod Going
@@ -44,12 +48,11 @@ pub mod Known
 pub mod Landed
 pub mod Landing
 pub mod Layers
-pub mod Limits
 pub mod Lined
 pub mod Lining
+pub mod Looking
 pub mod Making
 pub mod Mapped
-pub mod Masking
 pub mod Midway
 pub mod More
 pub mod Named
@@ -70,6 +73,7 @@ pub mod Reaching
 pub mod Rising
 pub mod Restarting
 pub mod Resumes
+pub mod Redrawn
 pub mod Rowing
 pub mod Rows
 pub mod Saying
@@ -94,7 +98,6 @@ pub mod Turning
 pub mod Waits
 pub mod Wants
 pub mod Weighing
-pub mod Wide
 pub mod Writing
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.orders.specs.Lemmas.Sendable use made-both

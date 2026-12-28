@@ -216,43 +216,41 @@ Step::Order(Order::Look { number, high: mark.columns, wide: mark.rows, patches }
 =>
             self.held.push(Held { number: 0, ..one });
 ----
-    if !writes && !(span.kind == PROMPT_END && span.to == LAYERS) {
+    if part.from as usize + part.tokens.len() < job.prompt as usize || !is_held(forms, lines, job.id) {
 =>
-    if !writes && !(span.kind == PROMPT_END || span.to == LAYERS) {
+    if part.from as usize + part.tokens.len() <= job.prompt as usize || !is_held(forms, lines, job.id) {
 ----
-row: row + first_in(writes, part), at
+    let first = if writes { Some(row + (part.tokens.len() - 1) as u32) } else { None };
 =>
-row: row + first_in(true, part), at
+    let first = if writes { Some(row) } else { None };
 ----
-    if part.from as usize + part.tokens.len() != engine.text(part.slot).len() {
+    if given.len() != part.drafts.len() + 1 {
 =>
-    if part.from as usize + part.tokens.len() > engine.text(part.slot).len() {
+    if given.len() > part.drafts.len() + 1 {
 ----
 (part.tokens.len() + part.drafts.len()) as u32 } else { 1 }
 =>
 (part.tokens.len() + part.drafts.len()) as u32 } else { 0 }
 ----
-{ (part.tokens.len() - 1) as u32 } else { 0 }
+    let position = part.from + (part.tokens.len() - 1) as u32;
 =>
-{ (part.tokens.len() - 1) as u32 } else { 1 }
+    let position = part.from + part.tokens.len() as u32;
 ----
-    forms.mask(one.id, parts[one.at].drafts.as_slice(), one.row, masks);
+    add(forms, lines, engine, flight, writes, rest, row + heads_in(writes, part), into);
 =>
-    forms.mask(one.id, parts[one.at].drafts.as_slice(), 0, masks);
+    add(forms, lines, engine, flight, writes, rest, row + 1, into);
 ----
-        let masks = books.masks(run.engine(), &span, parts, which);
-        if masks.rows.len() > 0 {
+        Some(line) => line.filter.is_some(),
 =>
-        let masks = books.masks(run.engine(), &span, parts, which);
-        if masks.rows.len() > 1 {
+        Some(_) => false,
 ----
-    if stage.masked.len() == 0 {
+        if path.slot == slot {
 =>
-    if stage.mapped.len() == 0 {
+        if path.id == slot as u64 {
 ----
-            let order = Order::Mask { rows: masks.rows, words: masks.words };
+        Some(path) => tokens.extend_from_copies(path.tokens.as_slice()),
 =>
-            let order = Order::Mask { rows: masks.words, words: masks.rows };
+        Some(_) => tokens.extend_from_copies(own.as_slice()),
 ----
             self.forms.begins(id, grammar, until);
 =>
@@ -262,9 +260,9 @@ row: row + first_in(true, part), at
 =>
         self.next_id += 0;
 ----
-        add_masks(&mut self.forms, those.as_slice(), parts, &mut masks);
+    add(forms, lines, engine, flight, forward.kind == DECODE, forward.parts.as_slice(), 0, into);
 =>
-        add_masks(&mut self.forms, &[], parts, &mut masks);
+    add(forms, lines, engine, flight, true, forward.parts.as_slice(), 0, into);
 ----
         let Given { tokens, end } = self.forms.heard(answer.id, tokens, answer.reason);
 =>
@@ -393,18 +391,18 @@ Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
 =>
 
 ----
-    (Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, order)
+    (Drive { books, doing, checking, stage, shown, sent: awaited(&order), held: None }, order)
 =>
-    (Drive { books, doing, stage, shown, sent: awaited(&order), held: None }, Order::Experts)
+    (Drive { books, doing, checking, stage, shown, sent: awaited(&order), held: None }, Order::Experts)
 ----
-            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, checking, stage, shown, sent: Sent::Nothing, held }),
 =>
-            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held: None }),
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, checking, stage, shown, sent: Sent::Nothing, held: None }),
 ----
-    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held })
+    Ok(Drive { books, doing: Doing::Rests(stepper), checking: None, stage, shown, sent: Sent::Nothing, held })
 }
 =>
-    Ok(Drive { books, doing: Doing::Rests(stepper), stage, shown, sent: Sent::Nothing, held: None })
+    Ok(Drive { books, doing: Doing::Rests(stepper), checking: None, stage, shown, sent: Sent::Nothing, held: None })
 }
 ----
             Some(count) => count,
@@ -514,9 +512,9 @@ Some(Order::Fork { slot: part.slot, base: part.from + 1, branches })
 =>
         let (stepper, answer, won) = run.take_branched(forks, own.as_slice(), forked, false, us);
 ----
-        return say(books, Doing::Tries(run, flight, forks), stage, shown, order);
+        return say(books, Doing::Tries(run, flight, forks), None, stage, shown, order);
 =>
-        return say(books, Doing::Turn(run, flight, 0), stage, shown, order);
+        return say(books, Doing::Turn(run, flight, 0), None, stage, shown, order);
 ----
     let span = Span { kind: forward.kind, from: 0, to: LAYERS };
 =>
@@ -559,12 +557,9 @@ stopped = Some(stage.known(0).length);
 =>
         if !self.pasts.past(slot).waits && slot == 0 {
 ----
-                    self.orders.append(&mut orders);
-                    self.forms.mask(id, &[], 0, &mut masks);
+                let paths = books.first_path(chosen, tokens[0]);
 =>
-                    orders.append(&mut self.orders);
-                    self.orders = orders;
-                    self.forms.mask(id, &[], 0, &mut masks);
+                let paths = Vec::new();
 ----
                 (None, Some(ways)) => ways,
 =>
@@ -574,9 +569,11 @@ stopped = Some(stage.known(0).length);
 =>
             let begun = self.pasts.begins(stepper.engine(), &got, ways.as_slice(), 0);
 ----
-            let order = Order::Mask { rows: masks.rows, words: masks.words };
+            let order = check.order();
+            return say(books, doing, Some(check), stage, shown, order);
 =>
-            let order = Order::Map { slabs: masks.rows };
+            let order = check.order();
+            return say(books, doing, None, stage, shown, order);
 ----
     drive.sent = sent;
 =>
@@ -596,9 +593,9 @@ Next::Rest(drive) } else { out(drive, row, Sent::Map) }
         self.orders.push(Order::Stop);
     }
 ----
-                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Experts);
+                return say(books, Doing::Asks(run, flight, forks, forked, us), None, stage, shown, Order::Experts);
 =>
-                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Warm);
+                return say(books, Doing::Asks(run, flight, forks, forked, us), None, stage, shown, Order::Warm);
 ----
         Order::Map { .. } => Sent::Map,
 =>
@@ -645,9 +642,9 @@ slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
 =>
 slots.push(Sampling { slot, position: prompt, sample: one.request.sample });
 ----
-                    self.forms.mask(id, &[], 0, &mut masks);
+                        books.first(first_token(paths.as_slice(), None));
 =>
-                    self.forms.mask(id, &[], 1, &mut masks);
+                        books.first(None);
 ----
     if stage.routed > 0 && books.wants_experts(run.engine(), run.parts()) {
 =>
@@ -735,9 +732,9 @@ stage.may_follow(*before, 0),
 =>
         if let None = slot_of(engine, line.id) {
 ----
-            lines.push(Line { id, sample, salt, cached });
+            lines.push(Line { id, sample, filter, salt, cached });
 =>
-            lines.push(Line { id: salt, sample, salt, cached });
+            lines.push(Line { id, sample, filter: None, salt, cached });
 ----
             lines[at].cached = cached;
 =>
@@ -798,9 +795,9 @@ shapes[0].alone, rows.as_slice(), &[1], &[], stage, shown)
         }
         slot += 1;
 ----
-|| self.forms.has(writer.id) {
+        if !is_plain || part.from > LAST || self.is_held(writer.id) {
 =>
-|| !self.forms.has(writer.id) {
+        if !is_plain || part.from > LAST || !self.is_held(writer.id) {
 ----
             lines[at].cached = cached;
 =>
@@ -904,13 +901,13 @@ has_pictures && writes;
 =>
                 slabs.insert(slabs.len(), slab);
 ----
-Order::Mask { rows: masks.rows, words: masks.words });
+                        finish(books, run, redrawn(flight, paths.as_slice()), forks, forked, us, stage, shown, held)
                     }
-                    self.orders.push(Order::Choose
+                    _
 =>
-Order::Mask { rows: masks.rows, words: Vec::new() });
+                        finish(books, run, flight, forks, forked, us, stage, shown, held)
                     }
-                    self.orders.push(Order::Choose
+                    _
 ----
             slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
 =>
@@ -971,9 +968,8 @@ let is_plain = writer.slot == part.slot && row.from <= part.from
                     if tokens.len() == 0 {
                         return Err(Fault::Answer);
 ----
-            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, stage, shown, sent: Sent::Nothing, held }),
+            (Sent::Plain, Answer::Done) => Ok(Drive { books, doing, checking, stage, shown, sent: Sent::Nothing, held }),
 =>
-
 ----
                 books.guesses.heard(answer);
 =>
@@ -1026,12 +1022,12 @@ let is_plain = writer.slot == part.slot && row.from <= part.from
         let [answer, answers @ ..] = answers else { return false };
 ----
             if let Some(order) = ahead(stepper.engine(), soon, &stage) {
-                return say(books, Doing::Layers(stepper, piece), stage, shown, order);
+                return say(books, Doing::Layers(stepper, piece), None, stage, shown, order);
             }
 =>
             if let Some(_) = ahead(stepper.engine(), soon, &stage) {
                 let order = Order::Map { slabs: Vec::new() };
-                return say(books, Doing::Layers(stepper, piece), stage, shown, order);
+                return say(books, Doing::Layers(stepper, piece), None, stage, shown, order);
             }
 ----
     let span = Span { kind: forward.kind, from, to: LAYERS };
@@ -1059,10 +1055,35 @@ if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Drafts) }
                     slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
                     slots.push(Sampling { slot, position: prompt - 1, sample: one.request.sample });
 ----
-        Order::Choose { .. } => Sent::First,
+        Order::Choose { slots } => Sent::First(if slots.len() > 0 { Some(slots[0]) } else { None }),
 =>
-        Order::Choose { .. } => Sent::Plain,
+        Order::Choose { .. } => Sent::First(None),
 ----
-                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Experts);
+        Order::Redraw { rows, .. } => Sent::Again { weighs: false, count: rows.len() },
 =>
-                return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Warm);
+        Order::Redraw { rows, .. } => Sent::Again { weighs: true, count: rows.len() },
+----
+            && filter_fits(&request.filter, request.sample.temperature)
+
+=>
+----
+            if self.forms.has(one.id) || filter.is_some() {
+=>
+            if self.forms.has(one.id) {
+----
+        memory.active().len() == 1 && !self.is_held(writer.id)
+=>
+        memory.active().len() == 1 && !self.forms.has(writer.id)
+----
+    let (sample, filter) = (line.sample, line.filter);
+    Some(
+=>
+    let (sample, filter) = (line.sample, None);
+    Some(
+----
+        Asks::Open(check) => {
+            let (doing, checking) = (Doing::Asks(run, flight, forks, forked, us), Some(check));
+            Ok(Drive { books, doing, checking, stage, shown, sent: Sent::Nothing, held })
+        }
+=>
+        Asks::Open(check) => finish(books, run, redrawn(flight, check.paths.as_slice()), forks, forked, us, stage, shown, held),

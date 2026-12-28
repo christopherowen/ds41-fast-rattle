@@ -57,7 +57,8 @@ one-shut (Order.Follow _ _ _) _ _ shut = shut
 one-shut (Order.Look _ _ _ _) _ _ shut = shut
 one-shut (Order.Place _ _ _) _ _ shut = shut
 one-shut (Order.Discard _) _ _ shut = shut
-one-shut (Order.Mask _ _) _ _ shut = shut
+one-shut (Order.Redraw _ _) _ _ shut = shut
+one-shut (Order.Weigh _ _) _ _ shut = shut
 one-shut (Order.Row _) _ _ shut = shut
 
 pub still-shut : (orders : List Order) (world : World) (slot : ℕ) → world.opens slot ≡ false
@@ -91,7 +92,8 @@ one-sure (Order.Follow _ _ _) _ sure slot = sure slot
 one-sure (Order.Look _ _ _ _) _ sure slot = sure slot
 one-sure (Order.Place _ _ _) _ sure slot = sure slot
 one-sure (Order.Discard _) _ sure slot = sure slot
-one-sure (Order.Mask _ _) _ sure slot = sure slot
+one-sure (Order.Redraw _ _) _ sure slot = sure slot
+one-sure (Order.Weigh _ _) _ sure slot = sure slot
 one-sure (Order.Row _) _ sure slot = sure slot
 
 pub still-sure : (orders : List Order) (world : World) → ((slot : ℕ) → world.unsure slot ≡ false) → (slot : ℕ)

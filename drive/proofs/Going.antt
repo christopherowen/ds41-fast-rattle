@@ -26,7 +26,6 @@ from native.Bool use eqb
 from native.List use get_or, length
 from std.Bool use true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev All_go : Stage → Engine → List Part → (which : List ℕ) → Type 0
@@ -40,11 +39,11 @@ go-as stage {engine} {engine'} {rows} {rows'} {which} {which'} one two three go 
 
 pub fly-pass-books-requires-clause-goes : goal.fly-pass-books-requires-clause-goes-goal
 fly-pass-books-requires-clause-goes it =
-    let (_, (_, ran, (masks, _))) = it.requires.steps in
+    let (_, (ran, _)) = it.requires.steps in
     let forward = it.unwrap-forward.result in
     let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
-    go-as it.args.stage it.engine-2.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
-      (row-begins {𝓁} ran masks {forward = forward.now} place)
+    go-as it.args.stage it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
+      (row-begins {𝓁} ran {forward = forward.now} place)
 
 -- What it needs is only how many slots there are, and what is known of its own.
 goes-with : {engine : Engine} {start stage : Stage} {row : Part} → length stage.slots ≡ length start.slots
@@ -69,7 +68,7 @@ try_out-pass-books-requires-clause-goes it =
     let ran = begins-ran tries.at_start tries.begins.planned tries.begins.inside tries.begins.waits tries.begins.right tries.agrees tries.rows
       tries.flies.1 in
     go-as it.args.stage it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value (λ at there.
-      let goes = row-begins {𝓁} ran (inl refl) {forward = forward.now} place at there in
+      let goes = row-begins {𝓁} ran {forward = forward.now} place at there in
       let at_first : has at [ 0 ] ≡ true = ap (has at) (sym (which-first {𝓁} tries it.requires.fit {forward = forward.now} place)) ∙ there in
       let first : at ≡ 0 = grind only at_first in
       let own : (get_or flight.parts at nobody).slot ≡ tries.part.slot =

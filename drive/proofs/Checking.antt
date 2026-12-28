@@ -1,0 +1,409 @@
+-- What is so of the tokens that are looked at while the engine goes on: when an order goes out, when the mover has answered one,
+-- and when a new request comes in. Start at `checks-told`, `checks-answered` and `checks-with`.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget, cond, leb, ⊤
+mod Checking ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌
+from Rattle.begin.types use Pasts
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.crate.proofs.Stepping use asks-same
+from Rattle.drive.specs use engine_of, line_of
+from Rattle.drive.specs.Again use
+    All_checked, Asking, Begins, Came_in, Checks_so, Chosen_so, Covers, Is_out, None_asked, None_chosen, None_held,
+    Not_first, Open_path, Quiet_held, Quiet_so, Stands_for, Whose, filters, held_in, held_job, is_held
+from Rattle.drive.specs.Answers use Is_again
+from Rattle.drive.specs.Limits use has_one
+from Rattle.drive.specs.Steps use Steps, awaited_by, engine_in, first_of
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, request-Waiting as Waiting
+from Rattle.forms.specs use form_of, session_in, session_of, without
+from Rattle.forms.types use Form, Forms
+from Rattle.masks.types use session-Session as Session
+from Rattle.orders.specs use Can_wait, Made
+from Rattle.orders.types use Answer, Order, Sampling
+from Rattle.redraw.specs use Each, Finished, Same_forms, Suits, all_again, all_rows, allowed, allowed_in, order_of
+from Rattle.redraw.specs.Lemmas.Outcome use check-with, finished-with
+from Rattle.redraw.types use Asks, Check, Path, Place
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.stage.specs use all_open, all_weighed, ends_at, give, may_choose
+from Rattle.stage.types use Stage
+from Rattle.step.types use Stepper
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The driver's own facts
+
+pub checks-at : (drive : Drive) {doing : Doing} {sent : Sent} {held : Option Order} → drive.doing ≡ doing → drive.sent ≡ sent → drive.held ≡ held
+    → Checks_so drive.books drive.checking drive.doing drive.sent drive.stage drive.held
+    → Checks_so drive.books drive.checking doing sent drive.stage held
+checks-at drive {doing} {sent} {held} does out holds so =
+    subst (λ doing. Checks_so drive.books drive.checking doing sent drive.stage held) does
+      (subst (λ sent. Checks_so drive.books drive.checking drive.doing sent drive.stage held) out
+        (subst (λ held. Checks_so drive.books drive.checking drive.doing drive.sent drive.stage held) holds so))
+
+-- ## An order goes out
+
+none-quiet : (doing : Doing) → Quiet_held doing none
+none-quiet (Doing.Rests _) = tt
+none-quiet (Doing.Layers _ _) = (tt, tt)
+none-quiet (Doing.Turn _ _ _) = (tt, tt)
+none-quiet (Doing.Tries _ _ _) = (tt, tt)
+none-quiet (Doing.Asks _ _ _ _ _) = (tt, tt)
+
+if-so : {A : Type 0} (test : Bool) {it next : A} → cond test (some it) none ≡ some next → (test ≡ true) × (it ≡ next)
+if-so true is = (refl, grind only is)
+if-so false never = absurd (grind only never)
+
+-- `Choose` has one row. What it drew from stays.
+chosen-out : (slots : List Sampling) {stage next : Stage} → Made (Order.Choose slots) → give (Order.Choose slots) stage ≡ some next
+    → Chosen_so (Sent.First (first_of slots)) next
+chosen-out [] (never, _, _) _ = absurd (omega only never)
+chosen-out (one ∷ rest) {stage} {next} (_, _, right) given =
+    let (all, same) = if-so (may_choose stage (one ∷ rest)) given in
+    let here : ends_at stage one.slot one.position ≡ true = grind only all in
+    (subst (λ (stage : Stage). ends_at stage one.slot one.position ≡ true) same here, grind only right)
+
+chosen-told : (order : Order) {stage next : Stage} → Made order → None_asked (some order) → give order stage ≡ some next
+    → Chosen_so (awaited_by order) next
+chosen-told (Order.Choose slots) {stage = stage} {next = next} made _ given = chosen-out slots {stage = stage} {next = next} made given
+chosen-told (Order.Redraw _ _) _ never _ = absurd never
+chosen-told (Order.Weigh _ _) _ never _ = absurd never
+chosen-told _ _ _ _ = tt
+
+first-told : (order : Order) → None_asked (some order) → None_chosen (some order) → Not_first (awaited_by order)
+first-told (Order.Choose _) _ never = absurd never
+first-told (Order.Redraw _ _) never _ = absurd never
+first-told (Order.Weigh _ _) never _ = absurd never
+first-told _ _ _ = tt
+
+quiet-told : (books : Books) (doing : Doing) (order : Order) {stage next : Stage} {orders : List Order} {pasts : Pasts} → Made order
+    → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next → Quiet_so books doing Sent.Nothing stage
+    → Quiet_held doing (some order) → Quiet_so books doing (awaited_by order) next
+quiet-told _ (Doing.Rests _) order made _ given _ held = chosen-told order made held given
+quiet-told _ (Doing.Layers _ _) order _ _ _ _ (asked, chosen) = first-told order asked chosen
+quiet-told _ (Doing.Turn _ _ _) order _ _ _ _ (asked, chosen) = first-told order asked chosen
+quiet-told _ (Doing.Tries _ _ _) order _ _ _ (_, free) (asked, chosen) = (first-told order asked chosen, free)
+quiet-told _ (Doing.Asks _ _ _ _ _) order _ (_, (asks, _)) given (_, routed, all) (asked, chosen) =
+    (first-told order asked chosen, subst (λ (stage : Stage). 0 < stage.routed) (asks-same order asks given) routed, all)
+
+again-long : (places : List Place) → length (all_again places) ≡ length places
+again-long [] = refl
+again-long (_ ∷ rest) = ap suc (again-long rest)
+
+rows-long : (places : List Place) → length (all_rows places) ≡ length places
+rows-long [] = refl
+rows-long (_ ∷ rest) = ap suc (rows-long rest)
+
+-- To ask changes nothing of what the mover has.
+asked-out : (check : Check) (weighs : Bool) → weighs ≡ check.asks.weighs → {stage next : Stage}
+    → let order = cond weighs (Order.Weigh (all_rows check.asks.places) check.asks.masks) (Order.Redraw (all_again check.asks.places) check.asks.masks) in
+      give order stage ≡ some next → (stage ≡ next) × Is_out check (awaited_by order) none
+asked-out check true is {stage} given =
+    ((if-so (all_weighed stage (all_rows check.asks.places)) given).1, (refl, is, rows-long check.asks.places))
+asked-out check false is {stage} given =
+    ((if-so (all_open stage (all_again check.asks.places)) given).1, (refl, is, again-long check.asks.places))
+
+asking-told : (books : Books) (check : Check) (doing : Doing) (order : Order) {stage next : Stage} → give order stage ≡ some next
+    → Asking books check doing Sent.Nothing stage (some order) → Asking books check doing (awaited_by order) next none
+asking-told books check doing order {stage} {next} given asking =
+    let is : order ≡ order_of check = elim asking.out [
+        | inl never ↦ absurd (grind only never)
+        | inr is ↦ grind only is
+      ] in
+    let (same, out) = asked-out check check.asks.weighs refl (ap (λ order. give order stage) (sym is) ∙ given) in
+    record {
+      good = asking.good; still = subst (λ stage. Each (Open_path stage) check.paths) same asking.still; below = asking.below;
+      out = subst (λ order. Is_out check (awaited_by order) none) (sym is) out; whose = asking.whose;
+    }
+
+pub checks-told : (books : Books) (checking : Option Check) (doing : Doing) (order : Order) {stage next : Stage} {orders : List Order}
+    {pasts : Pasts} → Made order → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
+    → Checks_so books checking doing Sent.Nothing stage (some order) → Checks_so books checking doing (awaited_by order) next none
+checks-told books none doing order made steps given (quiet, held) =
+    (quiet-told books doing order made steps given quiet held, none-quiet doing)
+checks-told books (some check) doing order _ _ given asking = asking-told books check doing order given asking
+
+-- None of the orders that wait asks for anything.
+pub waits-unasked : (order : Order) → Can_wait order → None_asked (some order)
+waits-unasked (Order.Redraw _ _) never = absurd never
+waits-unasked (Order.Weigh _ _) never = absurd never
+waits-unasked _ _ = tt
+
+-- `Choose` only goes out while the engine rests.
+pub first-rests : {books : Books} (checking : Option Check) (doing : Doing) {chosen : Option Sampling} {stage : Stage} {held : Option Order}
+    → Checks_so books checking doing (Sent.First chosen) stage held
+    → (stepper : Stepper) × (doing ≡ Doing.Rests stepper) × Chosen_so (Sent.First chosen) stage
+first-rests (some _) _ asking = absurd asking.out
+first-rests none (Doing.Rests stepper) (chosen, _) = (stepper, refl, chosen)
+first-rests none (Doing.Layers _ _) (never, _) = absurd never
+first-rests none (Doing.Turn _ _ _) (never, _) = absurd never
+first-rests none (Doing.Tries _ _ _) ((never, _), _) = absurd never
+first-rests none (Doing.Asks _ _ _ _ _) ((never, _, _), _) = absurd never
+
+-- ## An answer that says nothing
+
+quiet-plain : (books : Books) (doing : Doing) {stage : Stage} → Quiet_so books doing Sent.Plain stage → Quiet_so books doing Sent.Nothing stage
+quiet-plain _ (Doing.Rests _) so = so
+quiet-plain _ (Doing.Layers _ _) so = so
+quiet-plain _ (Doing.Turn _ _ _) so = so
+quiet-plain _ (Doing.Tries _ _ _) so = so
+quiet-plain _ (Doing.Asks _ _ _ _ _) so = so
+
+plain-quiet : (books : Books) (doing : Doing) {stage : Stage} → Quiet_so books doing Sent.Nothing stage → Quiet_so books doing Sent.Plain stage
+plain-quiet _ (Doing.Rests _) so = so
+plain-quiet _ (Doing.Layers _ _) so = so
+plain-quiet _ (Doing.Turn _ _ _) so = so
+plain-quiet _ (Doing.Tries _ _ _) so = so
+plain-quiet _ (Doing.Asks _ _ _ _ _) so = so
+
+pub checks-plain : (books : Books) (checking : Option Check) (doing : Doing) {stage : Stage} {held : Option Order}
+    → Checks_so books checking doing Sent.Plain stage held → Checks_so books checking doing Sent.Nothing stage held
+checks-plain books none doing (quiet, held) = (quiet-plain books doing quiet, held)
+checks-plain books (some check) doing asking = record {
+  good = asking.good; still = asking.still; below = asking.below; out = asking.out; whose = asking.whose;
+}
+
+pub plain-checks : (books : Books) (checking : Option Check) (doing : Doing) {stage : Stage} {held : Option Order}
+    → Checks_so books checking doing Sent.Nothing stage held → Checks_so books checking doing Sent.Plain stage held
+plain-checks books none doing (quiet, held) = (plain-quiet books doing quiet, held)
+plain-checks books (some check) doing asking = record {
+  good = asking.good; still = asking.still; below = asking.below; out = asking.out; whose = asking.whose;
+}
+
+-- ## Any other answer
+
+-- With one of these on its way nothing is asked about tokens.
+abbrev pub Other : Sent → Type 0
+Other Sent.Nothing = ⊥
+Other Sent.Plain = ⊥
+Other (Sent.First _) = ⊥
+Other (Sent.Again _ _) = ⊥
+Other _ = ⊤
+
+none-checked : {books : Books} (checking : Option Check) (doing : Doing) (sent : Sent) {stage : Stage} {held : Option Order} → Other sent
+    → Checks_so books checking doing sent stage held → Checks_so books none doing sent stage held
+none-checked none _ _ _ so = so
+none-checked (some _) _ Sent.Nothing never _ = absurd never
+none-checked (some _) _ Sent.Plain never _ = absurd never
+none-checked (some _) _ (Sent.First _) never _ = absurd never
+none-checked (some _) _ (Sent.Again _ _) never _ = absurd never
+none-checked (some _) _ Sent.Map _ asking = absurd asking.out
+none-checked (some _) _ Sent.Run _ asking = absurd asking.out
+none-checked (some _) _ Sent.Drafts _ asking = absurd asking.out
+none-checked (some _) _ Sent.Follow _ asking = absurd asking.out
+none-checked (some _) _ Sent.Experts _ asking = absurd asking.out
+none-checked (some _) _ (Sent.Look _) _ asking = absurd asking.out
+
+-- What the answer changed has nothing to do with it. Only when the engine rests may the mover have changed too.
+abbrev pub Same_checks : (doing : Doing) → (old new : Books) → (stage next : Stage) → Type 0
+Same_checks (Doing.Rests _) _ _ _ _ = ⊤
+Same_checks _ old new stage next = (new.forms ≡ old.forms) × (new.lines ≡ old.lines) × (next ≡ stage)
+
+pub same-checks : (doing : Doing) {old new : Books} {stage next : Stage} → new.forms ≡ old.forms → new.lines ≡ old.lines → next ≡ stage
+    → Same_checks doing old new stage next
+same-checks (Doing.Rests _) _ _ _ = tt
+same-checks (Doing.Layers _ _) forms lines same = (forms, lines, same)
+same-checks (Doing.Turn _ _ _) forms lines same = (forms, lines, same)
+same-checks (Doing.Tries _ _ _) forms lines same = (forms, lines, same)
+same-checks (Doing.Asks _ _ _ _ _) forms lines same = (forms, lines, same)
+
+-- Slabs only get memory between two turns.
+pub map-checks : (doing : Doing) {old new : Books} {stage next : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
+    → Steps doing Sent.Map stage held orders pasts → Same_checks doing old new stage next
+map-checks (Doing.Rests _) _ = tt
+map-checks (Doing.Layers _ _) (_, never) = absurd never
+map-checks (Doing.Turn _ _ _) (_, never) = absurd never
+map-checks (Doing.Tries _ _ _) (_, never) = absurd never
+map-checks (Doing.Asks _ _ _ _ _) (_, never) = absurd never
+
+quiet-other : {old new : Books} (doing : Doing) (sent : Sent) {stage next : Stage} → Other sent → Same_checks doing old new stage next
+    → Quiet_so old doing sent stage → Quiet_so new doing Sent.Nothing next
+quiet-other (Doing.Rests _) _ _ _ _ = tt
+quiet-other (Doing.Layers _ _) _ _ _ _ = tt
+quiet-other (Doing.Turn _ _ _) _ _ _ _ = tt
+quiet-other {old = old} {new = new} (Doing.Tries run _ _) _ _ (forms, lines, _) (_, free) =
+    (tt, subst (λ (forms : Forms). None_held forms.all new.lines run) (sym forms)
+      (subst (λ lines. None_held old.forms.all lines run) (sym lines) free))
+quiet-other {old = old} {new = new} (Doing.Asks run flight _ _ _) _ _ (forms, lines, same) (_, routed, all) =
+    (tt, subst (λ (stage : Stage). 0 < stage.routed) (sym same) routed,
+      subst (λ forms. All_checked forms new.lines (engine_in run) flight.parts flight.given) (sym forms)
+        (subst (λ lines. All_checked old.forms lines (engine_in run) flight.parts flight.given) (sym lines) all))
+
+pub checks-answered : {old new : Books} (checking : Option Check) (doing : Doing) (sent : Sent) {stage next : Stage} {held : Option Order}
+    → Other sent → Same_checks doing old new stage next → Checks_so old checking doing sent stage held
+    → Checks_so new none doing Sent.Nothing next held
+checks-answered {old} {new} checking doing sent {stage} other same so =
+    let (quiet, held) = none-checked {books = old} checking doing sent other so in
+    (quiet-other {old = old} {new = new} doing sent {stage = stage} other same quiet, held)
+
+-- Nothing is held, and the engine rests, or runs a pass. So there is nothing to say.
+pub none-held-quiet : (doing : Doing) {held : Option Order} → held ≡ none → Quiet_held doing held
+none-held-quiet doing none_held = subst (Quiet_held doing) (sym none_held) (none-quiet doing)
+
+-- While the engine rests, only `Choose` and what it asks for say something.
+pub held-quiet : {books : Books} (checking : Option Check) {doing : Doing} (sent : Sent) {stage : Stage} {held : Option Order} → Other sent
+    → Checks_so books checking doing sent stage held → Quiet_held doing held
+held-quiet {books} checking {doing} sent {stage} other so = (none-checked {books = books} checking doing sent {stage = stage} other so).1
+
+-- Who waits for the answer to rows that draw again has asked for it, and knows what is right.
+pub again-asked : {books : Books} (checking : Option Check) (doing : Doing) {weighs : Bool} {count : ℕ} {stage : Stage} {held : Option Order}
+    → Checks_so books checking doing (Sent.Again weighs count) stage held
+    → (check : Check) × (checking ≡ some check) × Asking books check doing (Sent.Again weighs count) stage held
+again-asked (some check) _ so = (check, refl, so)
+again-asked none (Doing.Rests _) (never, _) = absurd never
+again-asked none (Doing.Layers _ _) (never, _) = absurd never
+again-asked none (Doing.Turn _ _ _) (never, _) = absurd never
+again-asked none (Doing.Tries _ _ _) ((never, _), _) = absurd never
+again-asked none (Doing.Asks _ _ _ _ _) ((never, _, _), _) = absurd never
+
+pub again-suits : (asks : Asks) {weighs : Bool} {count : ℕ} (answer : Answer) → weighs ≡ asks.weighs → count ≡ length asks.places
+    → Is_again weighs count answer → Suits asks answer
+again-suits asks {weighs} {count} answer kind many right =
+    on asks.weighs refl answer (subst (λ count. Is_again asks.weighs count answer) many
+      (subst (λ weighs. Is_again weighs count answer) kind right))
+  where
+    on : (weighs : Bool) → asks.weighs ≡ weighs → (answer : Answer) → Is_again weighs (length asks.places) answer → Suits asks answer
+    on false is (Answer.Tokens _) right = (is, right)
+    on true is (Answer.Weighed _) right = (is, right)
+    on false _ Answer.Done never = absurd never
+    on false _ Answer.Full never = absurd never
+    on false _ (Answer.Scored _) never = absurd never
+    on false _ (Answer.Drafts _ _ _ _ _) never = absurd never
+    on false _ (Answer.Failed _) never = absurd never
+    on false _ (Answer.Experts _) never = absurd never
+    on false _ (Answer.Weighed _) never = absurd never
+    on true _ Answer.Done never = absurd never
+    on true _ Answer.Full never = absurd never
+    on true _ (Answer.Tokens _) never = absurd never
+    on true _ (Answer.Scored _) never = absurd never
+    on true _ (Answer.Drafts _ _ _ _ _) never = absurd never
+    on true _ (Answer.Failed _) never = absurd never
+    on true _ (Answer.Experts _) never = absurd never
+
+-- ## A new request
+
+form-others : (id other : ℕ) → other ≢ id → (all : List Form) → form_of id (without other all) ≡ form_of id all
+form-others _ _ _ [] = refl
+form-others id other differs (form ∷ rest) = elim (same_or_not form.id other) [
+    | inl same ↦
+        let gone : without other (form ∷ rest) ≡ without other rest = grind only same in
+        let not_it : form_of id (form ∷ rest) ≡ form_of id rest = grind only (same, differs) in
+        ap (form_of id) gone ∙ form-others id other differs rest ∙ sym not_it
+    | inr stays ↦
+        let kept : without other (form ∷ rest) ≡ form ∷ without other rest = grind only stays in
+        ap (form_of id) kept ∙ ap (cond (eqb form.id id) (Some form)) (form-others id other differs rest)
+  ]
+
+form-last : (id : ℕ) (all : List Form) (one : Form) → one.id ≢ id → form_of id (all ++ [ one ]) ≡ form_of id all
+form-last id [] one differs = grind only differs
+form-last id (form ∷ rest) one differs = ap (cond (eqb form.id id) (Some form)) (form-last id rest one differs)
+
+pub form-begun : (id : ℕ) (all : List Form) (one : Form) → one.id ≢ id → session_of id (without one.id all ++ [ one ]) ≡ session_of id all
+form-begun id all one differs = ap session_in (form-last id (without one.id all) one differs ∙ form-others id one.id differs all)
+
+-- What `redraw` does with the grammars leaves each request the one that it had.
+pub came-same : (books : Books) {forms : Forms} → Same_forms books.forms forms → Came_in books (record books { forms = forms; })
+came-same _ (vocabulary, width, sessions) = record {
+  vocabulary = vocabulary; width = width; sessions = λ id _. sessions id; lines = refl; next = omega; waits = λ _ rest is. (rest, is);
+}
+
+mod _ {old new : Books} (came : Came_in old new) where
+  allowed-with : (id : ℕ) → id < old.next_id → allowed new.forms id ≡ allowed old.forms id
+  allowed-with id early =
+      ap (λ session. allowed_in new.forms session) (came.sessions id early) ∙ on (session_of id old.forms.all)
+    where
+      on : (session : Option Session) → allowed_in new.forms session ≡ allowed_in old.forms session
+      on none = refl
+      on (some session) =
+          ap (λ vocabulary. allowed_in (record new.forms { vocabulary = vocabulary }) (some session)) came.vocabulary
+            ∙ ap (λ width. allowed_in (record old.forms { width = width }) (some session)) came.width
+
+  held-with : (id : ℕ) → id < old.next_id → is_held new.forms.all new.lines id ≡ is_held old.forms.all old.lines id
+  held-with id early =
+      ap (λ session. has_one session || filters (line_of id new.lines)) (came.sessions id early)
+        ∙ ap (λ lines. has_one (session_of id old.forms.all) || filters (line_of id lines)) came.lines
+
+  -- Whoever has a slot came in before.
+  abbrev Early : Engine → Type 0
+  Early engine = (slot : ℕ) (job : Job) → job_of slot engine ≡ Some job → job.id < old.next_id
+
+  held_in-with : (engine : Engine) → Early engine → (part : Part) (own : List (Option ℕ))
+      → held_in new.forms.all new.lines engine part own ≡ held_in old.forms.all old.lines engine part own
+  held_in-with engine early part own = on (job_of part.slot engine) refl
+    where
+      full : Bool
+      full = eqb (length own) (length part.drafts + 1)
+      reach : ℕ
+      reach = part.from + length part.tokens
+      on : (job : Option Job) → job_of part.slot engine ≡ job
+          → held_job new.forms.all new.lines full reach job ≡ held_job old.forms.all old.lines full reach job
+      on none _ = refl
+      on (some job) is =
+          ap (λ held. cond (held && (full && leb job.prompt reach)) (Some job.id) None) (held-with job.id (early part.slot job is))
+
+  stands-with : {engine : Engine} {part : Part} {path : Path} → Stands_for old.lines engine part path → Stands_for new.lines engine part path
+  stands-with stands = record {
+    job = stands.job; line = stands.line; is_job = stands.is_job; is_line = ap (line_of stands.job.id) came.lines ∙ stands.is_line;
+    id = stands.id; slot = stands.slot; position = stands.position; sample = stands.sample; filter = stands.filter; drafts = stands.drafts;
+  }
+
+  pub checked-with : {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))} → Early engine
+      → All_checked old.forms old.lines engine parts given → All_checked new.forms new.lines engine parts given
+  checked-with {engine} early checked at part own id there gave is =
+      let (path, stands, tokens, done) = checked at part own id there gave (sym (held_in-with engine early part own) ∙ is) in
+      let before : path.id < old.next_id =
+        subst (λ id. id < old.next_id) (sym stands.id) (early part.slot stands.job stands.is_job) in
+      (path, stands-with {part = part} {path = path} stands, tokens,
+        finished-with {old = allowed old.forms} {new = allowed new.forms} path (allowed-with path.id before) done)
+
+  -- What is settled stays so.
+  pub finished-all : {paths : List Path} → Each (λ path. path.id < old.next_id) paths → Each (Finished (allowed old.forms)) paths
+      → Each (Finished (allowed new.forms)) paths
+  finished-all below done at path there =
+      finished-with {old = allowed old.forms} {new = allowed new.forms} path (allowed-with path.id (below at path there)) (done at path there)
+
+  covers-with : {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))} {paths : List Path} → Early engine
+      → Covers old.forms.all old.lines engine parts given paths → Covers new.forms.all new.lines engine parts given paths
+  covers-with {engine} early covers = record {
+    each = λ at part own id there gave is. covers.each at part own id there gave (sym (held_in-with engine early part own) ∙ is);
+    stands = λ at part path there is. stands-with {part = part} {path = path} (covers.stands at part path there is);
+    only = λ at path there.
+      let (job, is_job, id, held) = covers.only at path there in (job, is_job, id, held-with job.id (early path.slot job is_job) ∙ held);
+  }
+
+  begins-with : (waiting : List Waiting) → old.waiting ≡ waiting → {paths : List Path} → Begins waiting paths → Begins new.waiting paths
+  begins-with [] _ never = absurd never
+  begins-with (one ∷ rest) is {paths} begins =
+      subst (λ waiting. Begins waiting paths) (sym (came.waits one rest is).1) begins
+
+  whose-with : (doing : Doing) {paths : List Path} → Early (engine_of doing) → Whose old doing paths → Whose new doing paths
+  whose-with (Doing.Rests _) _ whose = begins-with old.waiting refl whose
+  whose-with (Doing.Asks run _ _ _ _) early whose = covers-with {engine = engine_in run} early whose
+  whose-with (Doing.Layers _ _) _ never = absurd never
+  whose-with (Doing.Turn _ _ _) _ never = absurd never
+  whose-with (Doing.Tries _ _ _) _ never = absurd never
+
+  quiet-with : (doing : Doing) (sent : Sent) {stage : Stage} → Early (engine_of doing) → Quiet_so old doing sent stage → Quiet_so new doing sent stage
+  quiet-with (Doing.Rests _) _ _ so = so
+  quiet-with (Doing.Layers _ _) _ _ so = so
+  quiet-with (Doing.Turn _ _ _) _ _ so = so
+  quiet-with (Doing.Tries run _ _) _ early (first, free) =
+      (first, λ at part job there is. held-with job.id (early part.slot job is) ∙ free at part job there is)
+  quiet-with (Doing.Asks run _ _ _ _) _ early (first, routed, all) = (first, routed, checked-with {engine = engine_in run} early all)
+
+  pub checks-with : (checking : Option Check) (doing : Doing) (sent : Sent) {stage : Stage} {held : Option Order} → Early (engine_of doing)
+      → Checks_so old checking doing sent stage held → Checks_so new checking doing sent stage held
+  checks-with none doing sent early (quiet, held) = (quiet-with doing sent early quiet, held)
+  checks-with (some check) doing sent early asking = record {
+    good = check-with {old = allowed old.forms} {new = allowed new.forms} check
+        (λ at path there. allowed-with path.id (asking.below at path there)) asking.good;
+    still = asking.still;
+    below = λ at path there. omega only (asking.below at path there, came.next);
+    out = asking.out;
+    whose = whose-with doing early asking.whose;
+  }

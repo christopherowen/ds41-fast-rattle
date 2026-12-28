@@ -1,0 +1,73 @@
+    if temperature == 0 || temperature >= MINUS || filter.top_k == 1 {
+=>
+    if temperature == 0 || temperature >= MINUS {
+----
+    if temperature == 0 || temperature >= MINUS || filter.top_k == 1 {
+=>
+    if temperature == 0 || filter.top_k == 1 {
+----
+    let heat = if temperature < COLDEST { COLDEST } else { temperature };
+=>
+    let heat = temperature;
+----
+if filter.top_p < ONE || filter.top_k > 0 || filter.min_p > 0 {
+=>
+if filter.top_p < ONE || filter.top_k > 0 {
+----
+if filter.top_p < ONE || filter.top_k > 0 || filter.min_p > 0 {
+=>
+if filter.top_p <= ONE || filter.top_k > 0 || filter.min_p > 0 {
+----
+    if top_p >= ONE {
+=>
+    if top_p > ONE {
+----
+if top_p < LEAST { (top_p, 149) }
+=>
+if top_p < LEAST { (top_p, 150) }
+----
+(LEAST + top_p % LEAST, 150 - top_p / LEAST)
+=>
+(top_p % LEAST, 150 - top_p / LEAST)
+----
+    if parts > 100 {
+=>
+    if parts > 20 {
+----
+return if digits == 0 || total == 0 { 0 } else { 1 };
+=>
+return if digits == 0 { 0 } else { 1 };
+----
+digits as u128 * total as u128 + (whole - 1)
+=>
+digits as u128 * total as u128
+----
+    if it.ahead < border && border <= it.next {
+=>
+    if it.ahead <= border && border <= it.next {
+----
+    if it.ahead < border && border <= it.next {
+=>
+    if it.ahead < border && border < it.next {
+----
+    if it.ahead < border && border <= it.next {
+=>
+    if it.ahead < border {
+----
+    if said.faulty {
+        return None;
+    }
+
+=>
+----
+        Some(ahead) if ahead < border => own,
+=>
+        Some(ahead) if ahead <= border => own,
+----
+        Some(ahead) if ahead < border => own,
+=>
+        Some(_) => own,
+----
+        _ => best_in(border, said.best),
+=>
+        _ => own,

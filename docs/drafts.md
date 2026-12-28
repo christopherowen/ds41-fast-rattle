@@ -22,8 +22,8 @@ original with no `DS41_*` set.
 | 8 to 16 | any | 3, 5 or 7, the same for all slots | the same |
 | 17 to 64 | any | 4, 3 or 2 rows for each slot | the same |
 
-A grammar changes little: its slot has no branches and no wrong-path reuse, and the drafts get masks. That is
-in the lines 4925 to 4955, and here in `forms`.
+A grammar changes little: its slot has no branches and no wrong-path reuse, and drafts that it forbids aren't sent. A filter
+changes only the first two of these. `redraw` looks at the tokens afterwards.
 
 ## Before the drafter runs
 
@@ -39,7 +39,7 @@ in the lines 4925 to 4955, and here in `forms`.
 | Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | `drafts` |
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
-| A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `alone`: `copies` finds it |
+| A copy from the text for one stream | 2433–2475, `select_pld_draft` | on | text, match, drafts | `alone`: `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess`: `guesses` asks it, and `drafts` takes four tokens or more |
 | The end of a request, its positions and the pages | 2369–2700 | on | `max_tokens`, length of the model | `drafts`, but for the pages |
@@ -115,8 +115,7 @@ What happens inside, with several slots:
 
 With one request in the engine:
 
-1. `alone` says how deep the drafter goes. A copy from the text comes first, by the rule of `alone` if the request is
-   greedy or has neither `top_p` nor `top_k`, and otherwise by the usual one.
+1. `alone` says how deep the drafter goes. A copy from the text comes first, by the rule of `alone`.
 2. `misses` changes how likely the drafter's tokens are, and `alone::keep` leaves out the unlikely ones. Both need a
    sampled request, and both also work for a slot that writes alone while others wait.
 3. `tree::greedy` says for a greedy request how many of the drafter's tokens are worth their time, and whether another
@@ -181,7 +180,7 @@ so "the same drafts" in the README is meant without them:
 |---|---|---|---|
 | 4473 | `SkeletonSamIndex::extend_chain` | A greedy slot alone, or two slots | More tokens after the drafter's, if the text has no such place |
 | 4490 | `query_post_dspark_chain` | The same | The same |
-| 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | The masks, and only the drafts that the grammar allows (`Forms::fitting`) |
+| 4907–4933 | Masks of a grammar for each draft | A slot with a grammar | Only the drafts that the grammar allows (`Forms::fitting`). v0.20 has no masks there |
 
 The first two stay out because they don't help. Both were run over seven texts, source code and documents with 145,000 places,
 with the original's own headers, and what they added was compared with how the text goes on:
@@ -202,7 +201,7 @@ hardly ever answers.
 ## A pass with a branch
 
 A branch tries another token in place of a draft, and maybe some after it. Only a slot that writes alone has one, without
-a copy or a grammar, and at most one at a time. `guesses` chooses it, `Running::branch` finds a slot and pages for it, and
+a copy, a grammar or a filter, and at most one at a time. `guesses` chooses it, `Running::branch` finds a slot and pages for it, and
 `drive` runs the pass:
 
 1. `Draft`, and `heard`. If `follow` has an order, it goes to the mover right after that, before any other pass: `stage`

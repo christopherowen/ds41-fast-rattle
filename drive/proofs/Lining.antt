@@ -8,14 +8,15 @@ from Rattle.begin.specs.Lemmas.Lists use not-none
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use cancel-lets, did-cancel
 from Rattle.drive.crate.proofs.Carried use same-view, shows-orders, view-shows
+from Rattle.drive.crate.proofs.Checking use checks-with, form-begun
 from Rattle.drive.crate.proofs.Halfway use halves-as
 from Rattle.drive.crate.proofs.Lined use
     alike-no-more, jobs-no-more, lets-no-more, line-again, line-next, line-set, lines-same, no-more-then
 from Rattle.drive.crate.proofs.Known use begun-again
-from Rattle.drive.crate.proofs.Masking use form-begun, masks-with
 from Rattle.drive.crate.proofs.Numbers use
     line-below, lines-more, lines-push, lines-set, waiting-more, waiting-push, waiting-without
 from Rattle.drive.specs use engine_of
+from Rattle.drive.specs.Again use Came_in
 from Rattle.drive.specs.Lines use Has_line, Has_lines, Keeps_lines, Lines_below, No_more, Waiting_below
 from Rattle.drive.specs.Sizes use sized-still
 from Rattle.drive.specs.Steps use Steps
@@ -168,14 +169,34 @@ books-impl-Books-end_one-invariant_of-self it =
         (waiting-without it.args.self.old.waiting it.loop-at.at was.numbered.1));
     }
 
--- A new request changes nobody else's grammar.
-pub books-impl-Books-enter-returns-clause-forms : goal.books-impl-Books-enter-returns-clause-forms-goal
-books-impl-Books-enter-returns-clause-forms it id before =
-    ap (λ (books : Books). session_of id books.forms.all) it.end-self ∙ elim it.after-match-replace.branch [
-      | inl way ↦ ap (λ (forms : Forms). session_of id forms.all) way.self-forms-is ∙ ap (session_of id) way.begins.ensures.value
-          ∙ form-begun id it.args.self.old.forms.all _ (λ same. omega only (same, before))
-      | inr way ↦ ap (λ (forms : Forms). session_of id forms.all) way.self-forms-is
-    ]
+pushed : {A : Type 0} {old new : List A} (last : A) → new ≡ old ++ [ last ] → (one : A) (rest : List A) → old ≡ one ∷ rest
+    → (more : List A) × (new ≡ one ∷ more)
+pushed last is one rest waits = (rest ++ [ last ], is ∙ ap (◌++ [ last ]) waits)
+
+-- A new request changes nobody else's grammar, and it waits behind the others.
+pub books-impl-Books-enter-returns-clause-came : goal.books-impl-Books-enter-returns-clause-came-goal
+books-impl-Books-enter-returns-clause-came it =
+    subst (Came_in old) (sym it.end-self) (record {
+      vocabulary = elim it.after-match-replace.branch [
+        | inl way ↦ ap (λ (forms : Forms). forms.vocabulary) way.self-forms-is ∙ way.begins.ensures.same.0
+        | inr way ↦ ap (λ (forms : Forms). forms.vocabulary) way.self-forms-is
+      ];
+      width = elim it.after-match-replace.branch [
+        | inl way ↦ ap (λ (forms : Forms). forms.width) way.self-forms-is ∙ way.begins.ensures.same.1
+        | inr way ↦ ap (λ (forms : Forms). forms.width) way.self-forms-is
+      ];
+      sessions = λ id before. elim it.after-match-replace.branch [
+        | inl way ↦ ap (λ (forms : Forms). session_of id forms.all) way.self-forms-is ∙ ap (session_of id) way.begins.ensures.value
+            ∙ form-begun id old.forms.all _ (λ same. omega only (same, before))
+        | inr way ↦ ap (λ (forms : Forms). session_of id forms.all) way.self-forms-is
+      ];
+      lines = refl;
+      next = omega;
+      waits = pushed _ it.push.ensures.value;
+    })
+  where
+    old : Books
+    old = it.args.self.old
 
 pub impl-Drive-enter-invariant_of-self : goal.impl-Drive-enter-invariant_of-self-goal
 impl-Drive-enter-invariant_of-self it =
@@ -186,14 +207,13 @@ impl-Drive-enter-invariant_of-self it =
       halves = halves-as old.doing orders pasts was.halves;
       size = grind_qf; knows = grind_qf; tried = was.tried; more = was.more; paced = was.paced; made = was.made;
       sized = sized-still {stage = old.stage} it.enter.ensures.same was.sized;
-      lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.enter.ensures.lines) was.lined;
+      lined = subst (λ lines. Has_lines lines (engine_of old.doing)) (sym it.enter.ensures.came.lines) was.lined;
       steps = subst (λ orders. Steps old.doing old.sent old.stage old.held orders it.borrow-enter.new.pasts) (sym orders)
           (subst (Steps old.doing old.sent old.stage old.held old.books.orders) (sym pasts) was.steps);
       memory = grind_qf;
       taken = was.taken;
       shows = shows-orders old.doing orders
           (view-shows (same-view it.enter.ensures.album (ap (λ (pasts : Pasts). pasts.slots) pasts)) old.doing old.held (λ _ so. so) was.shows);
-      masked = masks-with old.doing old.sent old.stage old.held {old = old.books.forms.all} {new = it.borrow-enter.new.forms.all}
-          (λ slot job is. it.enter.ensures.forms job.id
-            (line-below old.books.lines job.id it.ranges.self-books-invariant.numbered.0 (was.lined slot job is))) was.masked;
+      checks = checks-with {old = old.books} it.enter.ensures.came old.checking old.doing old.sent {stage = old.stage}
+          (λ slot job is. line-below old.books.lines job.id it.ranges.self-books-invariant.numbered.0 (was.lined slot job is)) was.checks;
     }

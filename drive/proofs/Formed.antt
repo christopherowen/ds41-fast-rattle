@@ -8,7 +8,6 @@ from Rattle.begin.specs use all_widened, has_job, is_kept, is_used, past_at, wid
 from Rattle.begin.specs.Lemmas.Lists use same-some
 from Rattle.begin.specs.Lemmas.Settled use settled-now
 from Rattle.drive.crate.proofs.Accepted use Takes, all-writing, asks-right, no-end, piece-takes
-from Rattle.drive.crate.proofs.Below use masks-below
 from Rattle.drive.crate.proofs.Between use job-below
 from Rattle.drive.crate.proofs.Covered use copies-fit, covers, has-too
 from Rattle.drive.crate.proofs.Enough use all-go-on, enough, turn-goes-on
@@ -22,7 +21,6 @@ from Rattle.drive.crate.proofs.Sent use asked-prompt, either, shape-at
 from Rattle.drive.crate.proofs.Stays use says-prompt
 from Rattle.drive.specs use Asks, asked_at
 from Rattle.drive.specs.Halves use stopped_at
-from Rattle.drive.specs.Limits use limited_in, limited_rows
 from Rattle.drive.specs.Memory use Covers
 from Rattle.drive.specs.Sent use Shaped, ends
 from Rattle.drive.specs.Sizes use Takes_all, widest
@@ -37,7 +35,7 @@ from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use backing_of, held_by, job_of, part_for, text_of
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.share.types use Work
-from Rattle.stage.specs use all_below, copies_there, goes_well, half_takes, heads_of, prompts_go_on
+from Rattle.stage.specs use copies_there, goes_well, half_takes, prompts_go_on
 from Rattle.stage.types use Stage
 from Rattle.weave.specs use chunk, part_from
 from Rattle.weave.types use Begun
@@ -73,16 +71,16 @@ takes-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {whic
 
 pub fly-pass-books-requires-clause-well : goal.fly-pass-books-requires-clause-well-goal
 fly-pass-books-requires-clause-well it _ asked asks =
-    let (_, (_, ran, _)) = it.requires.steps in
+    let (_, (ran, _)) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
     let stage = it.args.stage in
-    let books = it.if-len-eq0.books in
+    let books = it.args.books in
     let forward = it.unwrap-forward.result in
     let from_ = it.match-kind.from in
     let (enough, wide) = widest-few it.args.books.settings it.args.books.pasts.rules it.ranges.books-invariant.takes it.requires.sized.0 in
-    let engine_is = it.engine-2.ensures.value in
-    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let engine_is = it.engine.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine.range-invariant.sane.size.1 in
     let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
     let each : (at : ℕ) → at < length flight.parts
         → length (get_or flight.parts at nobody).tokens + length (get_or flight.parts at nobody).drafts ≤ stage.most =
@@ -200,15 +198,15 @@ finds-as lines kind stage {engine} {engine'} {rows} {rows'} {which} {which'} one
 
 pub fly-pass-books-requires-clause-enough : goal.fly-pass-books-requires-clause-enough-goal
 fly-pass-books-requires-clause-enough it _ asked asks =
-    let (_, (_, ran, (masks, _))) = it.requires.steps in
+    let (_, (ran, _)) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
     let stage = it.args.stage in
-    let books = it.if-len-eq0.books in
+    let books = it.args.books in
     let forward = it.unwrap-forward.result in
     let (enough, wide) = widest-few it.args.books.settings it.args.books.pasts.rules it.ranges.books-invariant.takes it.requires.sized.0 in
-    let engine_is = it.engine-2.ensures.value in
-    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let engine_is = it.engine.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine.range-invariant.sane.size.1 in
     let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
     let each : (at : ℕ) → at < length flight.parts
         → length (get_or flight.parts at nobody).tokens + length (get_or flight.parts at nobody).drafts ≤ stage.most =
@@ -216,7 +214,7 @@ fly-pass-books-requires-clause-enough it _ asked asks =
     let word : stage.most < 4294967296 = omega only it.ranges.stage-most in
     let writing = all-writing {𝓁} ran.begins.planned ran.begins.inside size ran.flies.1 stage.most enough word each flight.at place in
     finds-as books.lines forward.now.kind stage engine_is it.as_slice.ensures.value it.as_slice-2.ensures.value
-      (λ asked asks. turn-goes-on {𝓁} ran masks {forward = forward.now} place size writing books.lines asked asks) asked asks
+      (λ asked asks. turn-goes-on {𝓁} ran {forward = forward.now} place size writing books.lines asked asks) asked asks
 
 pub try_out-pass-books-requires-clause-enough : goal.try_out-pass-books-requires-clause-enough-goal
 try_out-pass-books-requires-clause-enough it none_there =
@@ -283,14 +281,14 @@ half-as lines copies span stage {engine} {engine'} {rows} {rows'} {which} {which
 
 pub fly-pass-books-requires-clause-half : goal.fly-pass-books-requires-clause-half-goal
 fly-pass-books-requires-clause-half it _ asked asks =
-    let (empty, (_, ran, _)) = it.requires.steps in
+    let (empty, (ran, _)) = it.requires.steps in
     let run = it.args.run in
     let flight = it.args.flight in
     let stage = it.args.stage in
-    let books = it.if-len-eq0.books in
+    let books = it.args.books in
     let forward = it.unwrap-forward.result in
-    let engine_is = it.engine-2.ensures.value in
-    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine-2.range-invariant.sane.size.1 in
+    let engine_is = it.engine.ensures.value in
+    let size = subst (λ (engine : Engine). length engine.jobs ≡ engine.memory.count) engine_is it.engine.range-invariant.sane.size.1 in
     let place = it.forward.ensures.some forward it.unwrap-forward.ensures.value in
     let span : Span = record { kind = forward.now.kind; from = it.match-kind.from; to = 40 } in
     let from_ : it.match-kind.from ≡ from_for {𝓁} run.kind = elim it.match-kind.branch [
@@ -358,9 +356,9 @@ slice-pass-books-requires-clause-half it _ asked asks =
 
 pub fly-pass-books-requires-clause-alone : goal.fly-pass-books-requires-clause-alone-goal
 fly-pass-books-requires-clause-alone it _ =
-    let (_, (ran_out, ran, (masks, _))) = it.requires.steps in
-    alone {𝓁} {pasts = it.args.books.pasts} {run = it.args.run} {flight = it.args.flight} it.args.flight.at {ran_out = ran_out}
-      {stage = it.args.stage} ran masks
+    let (_, (ran, _)) = it.requires.steps in
+    alone {𝓁} {pasts = it.args.books.pasts} {run = it.args.run} {flight = it.args.flight} it.args.flight.at
+      {stage = it.args.stage} ran
 
 pub try_out-pass-books-requires-clause-alone : goal.try_out-pass-books-requires-clause-alone-goal
 try_out-pass-books-requires-clause-alone it none_there =
@@ -372,26 +370,6 @@ slice-pass-books-requires-clause-alone it _ =
     let (_, (_, settled)) = it.requires.steps in
     let (_, agrees, _) = settled-now settled in
     agrees.forked
-
--- ## Masks
-
-pub only-one : (test : Bool) {got : Option Work} {one other : Work} → got ≡ cond test (Some one) None → got ≡ Some other → one ≡ other
-only-one true is found = same-some (sym is ∙ found)
-only-one false is found = absurd (grind only (sym is ∙ found))
-
-pub books-impl-Books-pass-run_held-requires-clause-masks : goal.books-impl-Books-pass-run_held-requires-clause-masks-goal
-books-impl-Books-pass-run_held-requires-clause-masks it =
-    let copies = it.args.self.others.copies in
-    let engine = it.args.engine.now in
-    let span = it.args.span.now in
-    let rows = it.args.parts.now in
-    let which = it.args.which.now in
-    let sent : Work = work_of copies engine span (picked rows which) in
-    let same : sent ≡ it.work-work.result = sym it.work-work.ensures.is in
-    subst (λ (masked : List ℕ). all_below (heads_of it.work-work.result) masked ≡ true) (sym it.requires.masked)
-      (subst (λ (work : Work). all_below (heads_of work) (limited_rows (limited_in it.args.self.forms.all engine span rows which) rows) ≡ true)
-        same
-        (masks-below {𝓁} it.args.self.forms.all engine span rows which copies it.requires.fits))
 
 -- ## Copies
 
@@ -405,7 +383,7 @@ books-impl-Books-pass-run_held-requires-clause-copies it =
 
 pub fly-pass-books-requires-clause-covered : goal.fly-pass-books-requires-clause-covered-goal
 fly-pass-books-requires-clause-covered it =
-    subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine-2.ensures.value)
+    subst (λ (engine : Engine). Covers (backing_of engine) it.args.stage) (sym it.engine.ensures.value)
       (covers {settings = it.args.books.settings} {backing = backing_of it.args.run.step.pass.engine} {stage = it.args.stage} it.requires.knows.2
         it.requires.sized (has-too it.requires.memory))
 

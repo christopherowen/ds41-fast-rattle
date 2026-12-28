@@ -10,7 +10,9 @@ from Rattle.drive.specs.Halves use
 from Rattle.drive.specs.Queue use waiting
 from Rattle.orders.types use Cut, Order
 from Rattle.stage.specs use
-    ahead, all_below, cut, each, forget, give, has_all, has_point, in_fork, is_half, is_shared, is_whole, known_of, map_one, may_choose, may_cut, may_draft, may_follow, point_of, put, ran_of, replay, reset, restore_point, unmap_one, used
+    ahead, all_open, all_weighed, cut, each, forget, give, has_all, has_point, in_fork, is_half, is_shared, is_whole,
+    known_of, map_one, may_choose, may_cut, may_draft, may_follow, point_of, put, ran_of, replay, reset, restore_point,
+    unmap_one, used
 from Rattle.stage.types use Half, Known, Point, Stage
 from RattleGenerated.Prelude use cond
 from native.Bool use eqb, ltb
@@ -57,7 +59,8 @@ by-none (Order.Follow _ _ _) = refl
 by-none (Order.Look _ _ _ _) = refl
 by-none (Order.Place _ _ _) = refl
 by-none (Order.Discard _) = refl
-by-none (Order.Mask _ _) = refl
+by-none (Order.Redraw _ _) = refl
+by-none (Order.Weigh _ _) = refl
 by-none (Order.Row _) = refl
 
 pub after-none : (orders : List Order) → half_after orders none ≡ none
@@ -168,7 +171,7 @@ gives-half (Order.Forget numbers) stage {next} _ is =
 gives-half (Order.Reset slots) stage _ is = resets-half slots (used stage) is
 gives-half (Order.Replay slot from_ kept) stage {next} _ is = replays-half slot from_ kept (used stage) next is
 gives-half (Order.Choose slots) stage {next} _ is =
-    if-half (may_choose stage slots && all_below (length slots) stage.masked) {stage = stage} refl next is
+    if-half (may_choose stage slots) {stage = stage} refl next is
 gives-half (Order.Ahead slot from_ tokens) stage {next} _ is = aheads-half slot from_ (length tokens) (used stage) next is
 gives-half Order.Stop _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
 gives-half Order.Experts stage {next} _ is = if-half (ltb 0 stage.routed) {stage = stage} refl next is
@@ -176,7 +179,8 @@ gives-half (Order.Follow before _ wanted) stage {next} _ is = if-half (may_follo
 gives-half (Order.Look _ _ _ _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
 gives-half (Order.Place slot _ _) stage {next} _ is = if-half (is_whole stage slot) {stage = stage} refl next is
 gives-half (Order.Discard _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
-gives-half (Order.Mask _ _) _ _ is = ap (λ (stage : Stage). stage.half) (sym (one-stage is))
+gives-half (Order.Redraw rows _) stage {next} _ is = if-half (all_open stage rows) {stage = stage} refl next is
+gives-half (Order.Weigh rows _) stage {next} _ is = if-half (all_weighed stage rows) {stage = stage} refl next is
 gives-half (Order.Row _) _ _ never = absurd (grind only never)
 
 pub all-half : (orders : List Order) (stage : Stage) {last : Stage} → No_branches orders → each give orders (some stage) ≡ some last

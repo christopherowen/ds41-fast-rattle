@@ -17,7 +17,7 @@ from Rattle.drive.crate.proofs.Stepping use begins-ran, no-map-ahead
 from Rattle.drive.specs.Branches use said_of
 from Rattle.drive.specs.Few use Few
 from Rattle.drive.specs.Halves use Then_half, half_before
-from Rattle.drive.specs.Masks use Between_so, Only_fork, wanted
+from Rattle.drive.specs.Again use None_asked, None_chosen
 from Rattle.drive.specs.Sizes use Each_fits, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use Forks_so, engine_in, parts_in
@@ -107,11 +107,11 @@ depart-say-in-Some-requires-clause-steps it =
         (subst (Waits_out it.args.run.step.begun) it.parts.ensures.is it.parts.ensures.waits) right agrees
         (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
     let order = it.in-Some-ahead.field-0 in
-    (empty, (it.args.stage, ran, (inl refl,
+    (empty, (ran,
       inr (order, refl, no-map-ahead order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3), λ next given.
         let uses = it.ahead.ensures.value order it.in-Some-ahead.is in
         let same : next ≡ used it.args.stage = grind only (uses, given) in
-        inr (start, same)))))
+        (start, same))))
 
 pub depart-fly-requires-clause-steps : goal.depart-fly-requires-clause-steps-goal
 depart-fly-requires-clause-steps it =
@@ -129,7 +129,7 @@ depart-fly-requires-clause-steps it =
         (inside-as {engine = engine_in it.args.run} it.parts.ensures.is it.parts.ensures.inside)
         (subst (Waits_out it.args.run.step.begun) it.parts.ensures.is it.parts.ensures.waits) right agrees
         (rows-are {pasts = it.args.books.pasts} it.parts.ensures.is it.engine.ensures.value it.rows-rows.ensures.is it.new-flight.ensures.start.0) flies in
-    (empty, (it.args.stage, ran, (inl refl, inl refl)))
+    (empty, (ran, inl refl))
 
 pub depart-say-requires-clause-more : goal.depart-say-requires-clause-more-goal
 depart-say-requires-clause-more it =
@@ -173,29 +173,23 @@ depart-fly-requires-clause-more it =
     subst (◌< length it.new-flight.result.forwards) (sym start)
       (has-pass {𝓁} {flight = it.new-flight.result} flies it.requires.some)
 
--- ## The masks
+-- ## Nothing is asked yet
 
--- The last pass used up those before it.
-pub depart-say-requires-clause-masked : goal.depart-say-requires-clause-masked-goal
-depart-say-requires-clause-masked it =
+pub depart-say-requires-clause-checks : goal.depart-say-requires-clause-checks-goal
+depart-say-requires-clause-checks it =
     let some_there : it.branches-forks.result ≢ [] = λ none. absurd (omega only (it.len.ensures.value, it.if-len-gt0.is, ap length none)) in
-    (it.branches-forks.ensures.free some_there,
-      subst (λ order. Only_fork it.args.stage.masked (some order)) (sym (it.branch_off.ensures.is it.in-Some.field-0 it.in-Some.is)) tt)
+    ((tt, it.branches-forks.ensures.free some_there),
+      subst (λ order. None_asked (some order) × None_chosen (some order)) (sym (it.branch_off.ensures.is it.in-Some.field-0 it.in-Some.is)) (tt, tt))
 
-pub depart-say-in-Some-requires-clause-masked : goal.depart-say-in-Some-requires-clause-masked-goal
-depart-say-in-Some-requires-clause-masked it =
-    let (_, agrees, _, _) = it.requires.steps in
-    let rows = wanted it.args.books.forms.all (engine_in it.args.run) it.new-flight.result in
-    subst (λ order. Between_so rows it.args.stage.masked (some order)) (sym (it.ahead.ensures.is it.in-Some-ahead.field-0 it.in-Some-ahead.is).3)
-      agrees.clear
-
-pub depart-fly-requires-clause-masked : goal.depart-fly-requires-clause-masked-goal
-depart-fly-requires-clause-masked it = let (_, agrees, _, _) = it.requires.steps in inl agrees.clear
+pub depart-say-in-Some-requires-clause-checks : goal.depart-say-in-Some-requires-clause-checks-goal
+depart-say-in-Some-requires-clause-checks it =
+    (tt, subst (λ order. None_asked (some order) × None_chosen (some order))
+      (sym (it.ahead.ensures.is it.in-Some-ahead.field-0 it.in-Some-ahead.is).3) (tt, tt))
 
 pub depart-say-in-Some-requires-clause-taken : goal.depart-say-in-Some-requires-clause-taken-goal
 depart-say-in-Some-requires-clause-taken it =
     let order = it.in-Some-ahead.field-0 in
-    (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3)), tt)
+    ((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3))
 
 -- ## A chunk that has stopped
 

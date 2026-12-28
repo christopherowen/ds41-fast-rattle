@@ -5,7 +5,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
 from Rattle.begin.specs use Fits, all_widened
 from Rattle.begin.specs.Agrees use Agrees
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Runs use All_idle, Not_in, Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
+from Rattle.begin.specs.Runs use All_idle, Not_in, Run_of, Sent as Goes_out, Takes_runs, Tries
 from Rattle.begin.specs.Settled use No_ask, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.specs.Answers use Answers_to, Right_pass
@@ -19,7 +19,7 @@ from Rattle.drive.specs.Split use Small
 from Rattle.drive.types use Comes, Doing, Drive, Sent
 from Rattle.forwards.types use Forward, Shape, flight-Flight as Flight
 from Rattle.lead.specs use fork_rows, nobody, rows_of
-from Rattle.orders.types use Answer, Asked, Order
+from Rattle.orders.types use Answer, Asked, Order, Sampling
 from Rattle.serve.specs use Planned, job_of
 from Rattle.serve.types use Engine, Fork, Job, Part
 from Rattle.stage.specs use give, used
@@ -27,7 +27,7 @@ from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.specs use is_begun
 from Rattle.weave.types use Loop
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use Some, ⊤
 from native.List use get_or, length, take
 from std.Bool use false, true
 from std.List use List, [], ◌∷◌
@@ -91,13 +91,12 @@ pub record Tried_out (pasts : Pasts) (run : Running) (flight : Flight) (forks : 
   pub idle : All_idle (engine_in run) (said_of forks)
   pub tries : Tries start stage (rows_of (engine_in run) (get_or flight.parts 0 nobody)) (fork_rows forks) (said_of forks) asked
 
--- What may go out between two passes of a turn: the masks for the next one, and before the first what the Engram is to read.
-abbrev pub Waits_in : (ran_out stage : Stage) → (held : Option Order) → (at : ℕ) → Type 0
-Waits_in ran_out stage held at =
-    With_masks ran_out stage
-    × ((held ≡ none)
-      ⊎ ((order : Order) × (held ≡ some order) × No_ask [ order ]
-        × ((next : Stage) → give order stage ≡ some next → With_masks ran_out next ⊎ ((at ≡ 0) × (next ≡ used ran_out)))))
+-- What may go out between two passes of a turn: before the first one what the Engram is to read.
+abbrev pub Waits_in : Stage → (held : Option Order) → (at : ℕ) → Type 0
+Waits_in stage held at =
+    (held ≡ none)
+    ⊎ ((order : Order) × (held ≡ some order) × No_ask [ order ]
+      × ((next : Stage) → give order stage ≡ some next → (at ≡ 0) × (next ≡ used stage)))
 
 abbrev pub Rests_so : Sent → Stage → List Order → Pasts → Loop → Type 0
 Rests_so Sent.Map stage orders pasts inner = Plain (Matches pasts inner) stage orders
@@ -113,7 +112,7 @@ Turns_so Sent.Run stage held pasts run flight =
     (held ≡ none) × Ran_to pasts run flight (take (flight.at + 1) flight.forwards) stage
 Turns_so Sent.Map _ _ _ _ _ = ⊥
 Turns_so _ stage held pasts run flight =
-    (ran_out : Stage) × Ran_to pasts run flight (take flight.at flight.forwards) ran_out × Waits_in ran_out stage held flight.at
+    Ran_to pasts run flight (take flight.at flight.forwards) stage × Waits_in stage held flight.at
 
 -- The `Fork` waits, or has gone out.
 pub record Forks_so (stage : Stage) (held : Option Order) (pasts : Pasts) (run : Running) (flight : Flight) (forks : List Fork)
@@ -145,11 +144,18 @@ abbrev pub All_ran : Pasts → Running → Flight → List Fork → Stage → Ty
 All_ran pasts run flight forks stage =
     ((forks ≡ []) × Ran_to pasts run flight flight.forwards stage) ⊎ ((forks ≢ []) × Tried_out pasts run flight forks stage)
 
+-- What the mover may be asked then: what rows give if they draw again, and at last which experts they got.
+abbrev pub Asks_only : (held : Option Order) → Type 0
+Asks_only none = ⊤
+Asks_only (some Order.Experts) = ⊤
+Asks_only (some (Order.Redraw _ _)) = ⊤
+Asks_only (some (Order.Weigh _ _)) = ⊤
+Asks_only _ = ⊥
+
 abbrev pub Asks_so : Sent → Stage → (held : Option Order) → Pasts → Running → Flight → List Fork → Type 0
 Asks_so Sent.Map _ _ _ _ _ _ = ⊥
 Asks_so Sent.Experts stage held pasts run flight forks = (held ≡ none) × All_ran pasts run flight forks stage
-Asks_so _ stage held pasts run flight forks =
-    ((held ≡ none) ⊎ (held ≡ some Order.Experts)) × All_ran pasts run flight forks stage
+Asks_so _ stage held pasts run flight forks = Asks_only held × All_ran pasts run flight forks stage
 
 -- `held` is the order that comes next, and `orders` are those that wait behind it. A turn only begins when none waits.
 abbrev pub Steps : Doing → Sent → Stage → (held : Option Order) → (orders : List Order) → Pasts → Type 0
@@ -172,9 +178,15 @@ Comes_sent (Comes.Pass after order) =
     (after.sent ≡ Sent.Run) × ((answer : Answer) → Answers_to order answer → Right_pass after.doing answer)
 Comes_sent (Comes.Rest after) = after.sent ≡ Sent.Nothing
 
+abbrev pub first_of : List Sampling → Option Sampling
+first_of [] = none
+first_of (one ∷ _) = some one
+
 -- Which answer an order gets that isn't a pass.
 abbrev pub awaited_by : Order → Sent
-awaited_by (Order.Choose _) = Sent.First
+awaited_by (Order.Choose slots) = Sent.First (first_of slots)
+awaited_by (Order.Redraw rows _) = Sent.Again false (length rows)
+awaited_by (Order.Weigh rows _) = Sent.Again true (length rows)
 awaited_by (Order.Map _) = Sent.Map
 awaited_by (Order.Draft _ _) = Sent.Drafts
 awaited_by (Order.Follow _ _ _) = Sent.Follow

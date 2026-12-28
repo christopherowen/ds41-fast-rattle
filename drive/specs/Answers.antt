@@ -12,6 +12,7 @@ from Rattle.share.types use Rows, Work
 from RattleGenerated.Prelude use Some, cond, ⊤
 from native.Bool use eqb, ltb
 from native.List use get_elem?, length
+from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
@@ -28,6 +29,15 @@ Is_drafts _ = ⊥
 abbrev pub Is_scored : Answer → Type 0
 Is_scored (Answer.Scored _) = ⊤
 Is_scored _ = ⊥
+
+abbrev pub Is_weighed : (count : ℕ) → Answer → Type 0
+Is_weighed count (Answer.Weighed rows) = length rows ≡ count
+Is_weighed _ _ = ⊥
+
+-- The answer to rows that draw again, or that are weighed.
+abbrev pub Is_again : (weighs : Bool) → (count : ℕ) → Answer → Type 0
+Is_again false = Is_tokens
+Is_again true = Is_weighed
 
 abbrev pub Is_experts : Answer → Type 0
 Is_experts (Answer.Experts _) = ⊤
@@ -56,7 +66,8 @@ Right_answer Sent.Nothing _ _ = ⊥
 Right_answer Sent.Plain _ answer = answer ≡ Answer.Done
 Right_answer Sent.Map _ answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
 Right_answer Sent.Run doing answer = Right_pass doing answer
-Right_answer Sent.First _ answer = Is_tokens 1 answer
+Right_answer (Sent.First _) _ answer = Is_tokens 1 answer
+Right_answer (Sent.Again weighs count) _ answer = Is_again weighs count answer
 Right_answer Sent.Drafts _ answer = Is_drafts answer
 Right_answer Sent.Follow _ answer = Is_drafts answer
 Right_answer Sent.Experts doing answer = Right_experts doing answer
@@ -83,6 +94,8 @@ Answers_to (Order.RunScored _ _ _) answer = Is_scored answer
 Answers_to (Order.Map _) answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
 Answers_to (Order.Look _ _ _ _) answer = (answer ≡ Answer.Done) ⊎ (answer ≡ Answer.Full)
 Answers_to (Order.Choose slots) answer = Is_tokens (length slots) answer
+Answers_to (Order.Redraw rows _) answer = Is_tokens (length rows) answer
+Answers_to (Order.Weigh rows _) answer = Is_weighed (length rows) answer
 Answers_to (Order.Draft _ _) answer = Is_drafts answer
 Answers_to (Order.Follow _ _ _) answer = Is_drafts answer
 Answers_to Order.Experts answer = Is_experts answer

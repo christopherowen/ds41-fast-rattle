@@ -16,7 +16,6 @@ from Rattle.begin.specs.Lemmas.Settled use settled-from, settled-now
 from Rattle.begin.specs.Lemmas.Told use told-neutral
 from Rattle.begin.specs.Mover use Place, World
 from Rattle.begin.specs.Settled use Settled
-from Rattle.begin.types use Pasts
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Backed use backed-added, backed-begun, sized-added
@@ -25,7 +24,7 @@ from Rattle.drive.crate.proofs.Formed use no-drafts, widest-few
 from Rattle.drive.crate.proofs.Going {𝓁} use none-of
 from Rattle.drive.crate.proofs.Halfway use not-begun, then-starts
 from Rattle.drive.crate.proofs.Known use begun-again, known-begun, still-knows, unmoved
-from Rattle.drive.crate.proofs.Mapped use run-clears, run-keeps, run-sizes
+from Rattle.drive.crate.proofs.Mapped use run-keeps, run-sizes
 from Rattle.drive.crate.proofs.Narrow use larger-is, widened-drafts, widened-most
 from Rattle.drive.crate.proofs.Saying use can-say, pass-light
 from Rattle.drive.crate.proofs.Slabs use alike-then, unmoved-alike
@@ -258,9 +257,9 @@ impl-Drive-new-invariant_of-result it =
             (sym (more ∙ ap (◌++ orders) it.new-books.ensures.nothing.0)) settled);
       memory = it.open.ensures.slabs it.new-stage.result.mapped
           (it.new-books.ensures.unmapped, subst No_memory (sym it.new-books.ensures.nothing.0) tt, begins_bare);
-      taken = (tt, tt); made = _; paced = grind only (it.requires.paced, it.bare-stepper.ensures.start.4);
+      taken = tt; made = _; paced = grind only (it.requires.paced, it.bare-stepper.ensures.start.4);
       lined = λ slot job runs. absurd (no_job slot job runs);
-      masked = _;
+      checks = _;
       sized =
         let same : it.borrow-open.new.settings ≡ settings = it.open.ensures.same ∙ it.new-books.ensures.same in
         (ap (λ (stage : Stage). stage.most) it.new-stage.ensures.value ∙ sym (ap (λ (settings : Settings). settings.most) same),
@@ -317,14 +316,6 @@ books-impl-Books-pass-returns-clause-sized it =
     elim it.if-len-eq0.branch [
       | inl way ↦ run-sizes it.asked_for-asked.result it.work-work.result it.args.stage it.if-len-eq0.value-field-0 grind_qf
       | inr way ↦ run-sizes way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage it.if-len-eq0.value-field-0 grind_qf
-    ]
-
--- It uses up the masks.
-pub books-impl-Books-pass-returns-clause-masked : goal.books-impl-Books-pass-returns-clause-masked-goal
-books-impl-Books-pass-returns-clause-masked it =
-    elim it.if-len-eq0.branch [
-      | inl way ↦ run-clears it.asked_for-asked.result it.work-work.result it.args.stage it.if-len-eq0.value-field-0 grind_qf
-      | inr way ↦ run-clears way.borrow-ask_alike.new way.borrow-add_branches.new it.args.stage it.if-len-eq0.value-field-0 grind_qf
     ]
 
 -- ## Its message goes out
@@ -443,8 +434,8 @@ only-row _ _ (suc _) never = absurd (omega only never)
 -- Its requests end where the mover has no more places.
 pub fly-pass-books-requires-clause-ends : goal.fly-pass-books-requires-clause-ends-goal
 fly-pass-books-requires-clause-ends it =
-    let (_, (_, ran, _)) = it.requires.steps in
-    subst Short_jobs (sym it.engine-2.ensures.value) ran.begins.right.short
+    let (_, (ran, _)) = it.requires.steps in
+    subst Short_jobs (sym it.engine.ensures.value) ran.begins.right.short
 
 pub try_out-pass-books-requires-clause-ends : goal.try_out-pass-books-requires-clause-ends-goal
 try_out-pass-books-requires-clause-ends it =
@@ -459,13 +450,8 @@ slice-pass-books-requires-clause-ends it =
 
 pub fly-pass-books-requires-clause-small : goal.fly-pass-books-requires-clause-small-goal
 fly-pass-books-requires-clause-small it =
-    let (_, (_, ran, _)) = it.requires.steps in
-    let same : it.if-len-eq0.books.pasts ≡ it.args.books.pasts = elim it.if-len-eq0.branch [
-      | inl way ↦ ap (λ (books : Books). books.pasts) (way.books-is ∙ way.masks-masks.ensures.same)
-      | inr way ↦ ap (λ (books : Books). books.pasts) way.books-is
-    ] in
-    subst (λ (pasts : Pasts). Each_fits (widest pasts.rules) it.as_slice.result.now) (sym same)
-      (subst (Each_fits (widest it.args.books.pasts.rules)) (sym it.as_slice.ensures.value) ran.small)
+    let (_, (ran, _)) = it.requires.steps in
+    subst (Each_fits (widest it.args.books.pasts.rules)) (sym it.as_slice.ensures.value) ran.small
 
 pub try_out-pass-books-requires-clause-small : goal.try_out-pass-books-requires-clause-small-goal
 try_out-pass-books-requires-clause-small it =

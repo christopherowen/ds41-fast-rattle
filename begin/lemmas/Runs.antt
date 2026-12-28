@@ -7,13 +7,14 @@ from Rattle.begin.specs.Lemmas.Orders use at-other, at-same
 from Rattle.begin.specs.Agrees use Agrees, Has_some, Recent, Same_place, Same_slot
 from Rattle.begin.specs.Mover use Place, World, at
 from Rattle.begin.specs.Runs use
-    Asks_well, Closes, Cut_well, Cuts_rows, Follows, all_ran, all_stopped, ends_prompt, long, needs_after, one_cut, one_ran, place_after, place_cut, ran, ready_cut, shorter, upper_cut
+    Asks_well, Closes, Cut_well, Cuts_rows, Follows, all_ran, all_stopped, ends_prompt, long, needs_after, one_cut,
+    one_ran, place_after, place_cut, ran, ready_cut, shorter, upper_cut
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.orders.types use Asked, Cut
 from Rattle.share.types use Rows, Work
 from Rattle.stage.specs use
-    all_below, asked_well, branches_ran, copies_there, count_fits, cover, cut, cut_known, each, end_of, fork_takes,
-    fresh, goes_on, goes_well, half_takes, has_all, have_run, heads_of, in_fork, is_branch, is_half, is_in, is_long,
+    again_by, asked_well, branches_ran, copies_there, count_fits, cover, cut, cut_known, each, end_of, fork_takes,
+    fresh, goes_on, goes_well, half_takes, has_all, have_run, in_fork, is_branch, is_half, is_in, is_long,
     known_of, larger, leaves_out, lesser, may_cut, may_run, once, part_goes, part_known, part_one, part_takes,
     prompt_of, prompts_go_on, prompts_well, put, reach_of, routed_by, rows_in, rows_of, run, same_part, same_tables,
     same_words, stops_well, tables_there, tokens_fit, without_rows
@@ -50,16 +51,16 @@ recent-plain : (place : Place) (known : Known) → Recent place known → Recent
 recent-plain (Place.Has _) _ recent = recent
 recent-plain (Place.Again _ _ _) _ recent = recent
 
-abbrev pub begins : (routed : ℕ) → Stage → Stage
-begins routed stage = record stage { slots = without_rows stage.slots; drafted = 0; masked = []; routed = routed; }
+abbrev pub begins : (again routed : ℕ) → Stage → Stage
+begins again routed stage = record stage { slots = without_rows stage.slots; drafted = 0; again = again; routed = routed; }
 
-pub begins-agree : (routed : ℕ) {world : World} {stage : Stage} → Agrees world stage → Agrees world (begins routed stage)
-begins-agree routed {world} {stage} agrees = record {
+pub begins-agree : (again routed : ℕ) {world : World} {stage : Stage} → Agrees world stage → Agrees world (begins again routed stage)
+begins-agree again routed {world} {stage} agrees = record {
   size = as-many stage.slots ∙ agrees.size;
-  forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = refl;
+  forked = agrees.forked; distinct = agrees.distinct; points = agrees.points;
   slots = λ slot below.
     let its = agrees.slots slot below in
-    let is : known_of (begins routed stage) slot ≡ plain (known_of stage slot) = no-rows stage.slots slot in
+    let is : known_of (begins again routed stage) slot ≡ plain (known_of stage slot) = no-rows stage.slots slot in
     record {
       closed = λ shut. let (sure, whole) = its.closed shut in (ap (λ known. known.unsure) is ∙ sure, whole);
       place = subst (Same_place (world.places slot)) (sym is) (same-plain (world.places slot) (known_of stage slot) its.place);
@@ -526,7 +527,7 @@ mod _ (kind to prompt : ℕ) (part : Rows) {world : World} {stage : Stage} (agre
   one-stops : Agrees open_world half_stage
   one-stops = record {
     size = long-set stage.slots part.slot left ∙ agrees.size;
-    forked = agrees.forked; distinct = agrees.distinct; points = agrees.points; clear = agrees.clear;
+    forked = agrees.forked; distinct = agrees.distinct; points = agrees.points;
     slots = λ slot below. elim (same_or_not slot part.slot) [
       | inl same ↦ subst (λ one. Same_slot one open_world half_stage) (sym same) its_half
       | inr differs ↦ beside_half slot below differs
@@ -592,11 +593,9 @@ may-run stage asked work may =
     let goes_on : Bool = prompts_go_on stage (eqb work.kind 2) asked work.parts in
     let halves : Bool = half_takes stage.half asked work && goes_on in
     let copies : Bool = copies_there stage work.copies && halves in
-    let masks : Bool = all_below (heads_of work) stage.masked && copies in
-    let forks : Bool = fork_takes stage.forked work && masks in
+    let forks : Bool = fork_takes stage.forked work && copies in
     let (asks, more) = both {a = asked_well stage asked work} {b = forks} may in
-    let (its_forks, more) = both {a = fork_takes stage.forked work} {b = masks} more in
-    let (_, more) = both {a = all_below (heads_of work) stage.masked} {b = copies} more in
+    let (its_forks, more) = both {a = fork_takes stage.forked work} {b = copies} more in
     let (_, more) = both {a = copies_there stage work.copies} {b = halves} more in
     let (half, goes) = both {a = half_takes stage.half asked work} {b = goes_on} more in
     let (_, more) = both {a = leb work.kind 2} {b = begins} asks in
@@ -661,17 +660,17 @@ no-other (some half) asked work part is prompt takes slot its =
           grind only (its, slots)
     ]
 
-goes-first : (routed : ℕ) (stage : Stage) (decodes : Bool) (asked : List Asked) (parts : List Rows)
-    → prompts_go_on stage decodes asked parts ≡ true → prompts_go_on (begins routed stage) decodes asked parts ≡ true
-goes-first _ _ _ _ [] _ = refl
-goes-first _ _ _ [] (_ ∷ _) never = absurd (grind only never)
-goes-first routed stage decodes (asked ∷ more) (part ∷ rest) goes =
+goes-first : (again routed : ℕ) (stage : Stage) (decodes : Bool) (asked : List Asked) (parts : List Rows)
+    → prompts_go_on stage decodes asked parts ≡ true → prompts_go_on (begins again routed stage) decodes asked parts ≡ true
+goes-first _ _ _ _ _ [] _ = refl
+goes-first _ _ _ _ [] (_ ∷ _) never = absurd (grind only never)
+goes-first again routed stage decodes (asked ∷ more) (part ∷ rest) goes =
     let (first, later) = both {a = goes_well stage decodes asked part} {b = prompts_go_on stage decodes more rest} goes in
-    let is : known_of (begins routed stage) part.slot ≡ plain (known_of stage part.slot) = no-rows stage.slots part.slot in
+    let is : known_of (begins again routed stage) part.slot ≡ plain (known_of stage part.slot) = no-rows stage.slots part.slot in
     conj
-      (goes-same stage (begins routed stage) decodes asked part (ap (λ known. known.whole) is) (ap (λ known. known.length) is)
+      (goes-same stage (begins again routed stage) decodes asked part (ap (λ known. known.whole) is) (ap (λ known. known.length) is)
         ∙ first)
-      (goes-first routed stage decodes more rest later)
+      (goes-first again routed stage decodes more rest later)
 
 only-one : (parts : List Rows) → length parts ≡ 1 → (part : Rows) × (parts ≡ [ part ])
 only-one [] never = absurd (omega only never)
@@ -690,8 +689,8 @@ pub run-agrees : {texts : ℕ → List ℕ} (asked : List Asked) (work : Work) {
     → Agrees world stage → Agrees (ran texts asked work world) last
 run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
     let whole = leaves_out work.kind asked work.parts in
-    let first : Stage = begins (routed_by work) stage in
-    let before : Agrees world first = begins-agree (routed_by work) {world = world} {stage = stage} agrees in
+    let first : Stage = begins (again_by work) (routed_by work) stage in
+    let before : Agrees world first = begins-agree (again_by work) (routed_by work) {world = world} {stage = stage} agrees in
     let (takes, all) = if-given (may_run stage asked work) is in
     let may = may-run stage asked work takes in
     let (next, stepped, ends) =
@@ -722,7 +721,7 @@ run-agrees {texts} asked work {world} {stage} {last} is asks agrees =
               (sym (ap (λ test. cond test (all_stopped work.parts world) (all_ran texts asked work.parts world)) all_layers))
               (all-run {texts = texts} work.kind work.from work.to (prompt_of asked) whole all_layers asked work.parts
                 {world = world} first next may.count stepped may.apart
-                (goes-first (routed_by work) stage (eqb work.kind 2) asked work.parts may.goes) (asks all_layers)
+                (goes-first (again_by work) (routed_by work) stage (eqb work.kind 2) asked work.parts may.goes) (asks all_layers)
                 (leaves-out work.kind asked work.parts may.count) before)
       ] in
     let unforked : have_run next.forked ≡ next.forked = ap have_run after.forked ∙ sym after.forked in

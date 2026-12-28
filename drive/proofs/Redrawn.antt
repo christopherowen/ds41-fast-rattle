@@ -1,0 +1,212 @@
+-- The tokens of a turn, and first tokens, are looked at before anybody gets them. `check` and each answer change what is known of
+-- them, and in the end each has been looked at. Start at `asking-moved`, `checked-all` and `first-checked`.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget
+mod Redrawn ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
+from Rattle.drive.specs.Again use
+    All_checked, Asking, Begins, Covers, First_checked, First_free, Is_first, Open_path, Stands_for, Whose, given_after,
+    held_in, or_own, path_at, token_in
+from Rattle.drive.types use Doing, Sent, books-Books as Books, request-Line as Line, request-Waiting as Waiting
+from Rattle.forms.types use Form, Forms
+from Rattle.orders.types use Order
+from Rattle.redraw.specs use All_fine, Each, Finished, Good_check, May, Same_path, Same_paths, allowed, row_of
+from Rattle.redraw.types use Check, Path, Place
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Part
+from Rattle.stage.specs use is_open
+from Rattle.stage.types use Stage
+from Rattle.vocabulary.specs use Maybe_word, Tells
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## The same requests, with other tokens
+
+next-same : {one two : Path} {old new : List Path} → Same_paths (one ∷ old) (two ∷ new) → Same_paths old new
+next-same same = record { size = omega only same.size; each = λ at. same.each (suc at); }
+
+-- Each slot has the same request.
+at-moved : (slot : ℕ) (old new : List Path) → Same_paths old new → (path : Path) → path_at slot new ≡ Some path
+    → (before : Path) × (path_at slot old ≡ Some before) × Same_path before path
+at-moved _ _ [] _ _ never = absurd (grind only never)
+at-moved _ [] (_ ∷ _) same _ _ = absurd (omega only same.size)
+at-moved slot (one ∷ old) (two ∷ new) same path is =
+    let (before, found, alike) = same.each 0 two refl in
+    let first : one ≡ before = grind only found in
+    let slot_is : two.slot ≡ one.slot = ap (λ (path : Path). path.slot) alike.0 ∙ ap (λ (path : Path). path.slot) (sym first) in
+    elim (same_or_not two.slot slot) [
+      | inl here ↦
+          let its : two ≡ path = grind only (here, is) in
+          (one, grind only (here, slot_is), subst (Same_path one) its (subst (λ before. Same_path before two) (sym first) alike))
+      | inr differs ↦
+          let (before, found, alike) = at-moved slot old new (next-same same) path (grind only (differs, is)) in
+          (before, grind only (differs, slot_is, found), alike)
+    ]
+
+still-there : (slot : ℕ) (old new : List Path) → Same_paths old new → path_at slot old ≢ None → path_at slot new ≢ None
+still-there _ [] _ _ some_ = absurd (some_ refl)
+still-there _ (_ ∷ _) [] same _ = absurd (omega only same.size)
+still-there slot (one ∷ old) (two ∷ new) same some_ =
+    let (before, found, alike) = same.each 0 two refl in
+    let first : one ≡ before = grind only found in
+    let slot_is : two.slot ≡ one.slot = ap (λ (path : Path). path.slot) alike.0 ∙ ap (λ (path : Path). path.slot) (sym first) in
+    elim (same_or_not two.slot slot) [
+      | inl here ↦ λ never. absurd (grind only (here, never))
+      | inr differs ↦ λ never.
+          still-there slot old new (next-same same) (λ none_. some_ (grind only (differs, slot_is, none_))) (grind only (differs, never))
+    ]
+
+mod _ {before path : Path} (same : Same_path before path) where
+  stands-same : {lines : List Line} {engine : Engine} {part : Part} → Stands_for lines engine part before → Stands_for lines engine part path
+  stands-same stands = record {
+    job = stands.job; line = stands.line; is_job = stands.is_job; is_line = stands.is_line;
+    id = ap (λ (path : Path). path.id) same.0 ∙ stands.id; slot = ap (λ (path : Path). path.slot) same.0 ∙ stands.slot;
+    position = ap (λ (path : Path). path.position) same.0 ∙ stands.position;
+    sample = ap (λ (path : Path). path.sample) same.0 ∙ stands.sample;
+    filter = ap (λ (path : Path). path.filter) same.0 ∙ stands.filter;
+    drafts = ap (λ (path : Path). path.drafts) same.0 ∙ stands.drafts;
+  }
+
+  open-same : {stage : Stage} → Open_path stage before → Open_path stage path
+  open-same {stage} still row inside =
+      ap (λ (path : Path). is_open stage (row_of path row).again) same.0
+        ∙ still row (omega only (inside, ap (λ (path : Path). length path.drafts) same.0))
+
+  first-same : {one : Waiting} → Is_first one before → Is_first one path
+  first-same (id, drafts, filter) =
+      (ap (λ (path : Path). path.id) same.0 ∙ id, ap (λ (path : Path). path.drafts) same.0 ∙ drafts,
+        ap (λ (path : Path). path.filter) same.0 ∙ filter)
+
+pub covers-moved : {forms : List Form} {lines : List Line} {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))}
+    {old new : List Path} → Same_paths old new → Covers forms lines engine parts given old → Covers forms lines engine parts given new
+covers-moved {engine = engine} {old = old} {new = new} same covers = record {
+  each = λ at part own id there gave is. still-there part.slot old new same (covers.each at part own id there gave is);
+  stands = λ at part path there is.
+    let (before, was, alike) = at-moved part.slot old new same path is in
+    stands-same {before = before} {path = path} alike {part = part} (covers.stands at part before there was);
+  only = λ at path there.
+    let (before, found, alike) = same.each at path there in
+    let (job, is_job, id, held) = covers.only at before found in
+    (job, ap (λ (path : Path). job_of path.slot engine) alike.0 ∙ is_job, ap (λ (path : Path). path.id) alike.0 ∙ id, held);
+}
+
+only-one : (all : List Path) → length all ≡ 1 → (path : Path) × (all ≡ [ path ])
+only-one [] never = absurd (omega only never)
+only-one (path ∷ []) _ = (path, refl)
+only-one (_ ∷ _ ∷ _) never = absurd (omega only never)
+
+pub begins-moved : (waiting : List Waiting) {old new : List Path} → Same_paths old new → Begins waiting old → Begins waiting new
+begins-moved [] _ never = absurd never
+begins-moved (one ∷ _) {old} {new} same (path, is, first) =
+    let (now, one_now) = only-one new (same.size ∙ ap length is) in
+    let (before, found, alike) = same.each 0 now (ap (λ paths. get_elem? paths 0) one_now) in
+    let its : path ≡ before = grind only (sym (ap (λ paths. get_elem? paths 0) is) ∙ found) in
+    (now, one_now, first-same {before = before} {path = now} alike {one = one} (subst (Is_first one) its first))
+
+pub whose-moved : {books : Books} (doing : Doing) {old new : List Path} → Same_paths old new → Whose books doing old → Whose books doing new
+whose-moved {books} (Doing.Rests _) same whose = begins-moved books.waiting same whose
+whose-moved (Doing.Asks _ _ _ _ _) same whose = covers-moved same whose
+whose-moved (Doing.Layers _ _) _ never = absurd never
+whose-moved (Doing.Turn _ _ _) _ never = absurd never
+whose-moved (Doing.Tries _ _ _) _ never = absurd never
+
+pub open-moved : {stage : Stage} {old new : List Path} → Same_paths old new → Each (Open_path stage) old → Each (Open_path stage) new
+open-moved {stage = stage} same still at path there =
+    let (before, found, alike) = same.each at path there in open-same {before = before} {path = path} alike {stage = stage} (still at before found)
+
+pub below-moved : {next : ℕ} {old new : List Path} → Same_paths old new → Each (λ path. path.id < next) old → Each (λ path. path.id < next) new
+below-moved {next} same below at path there =
+    let (before, found, alike) = same.each at path there in
+    subst (λ id. id < next) (sym (ap (λ (path : Path). path.id) alike.0)) (below at before found)
+
+-- Nothing is settled at first.
+pub fresh-fine : {may : May} {paths : List Path} → Each (λ path. path.done ≡ 0) paths → All_fine may paths
+fresh-fine fresh at path there row under = absurd (omega only (fresh at path there, under))
+
+-- An answer has come, and more is to be asked.
+pub asking-moved : {books : Books} {check after : Check} (doing : Doing) {weighs : Bool} {count : ℕ} {stage : Stage} {held : Option Order}
+    → Asking books check doing (Sent.Again weighs count) stage held → Good_check (allowed books.forms) after
+    → Same_paths check.paths after.paths → Asking books after doing Sent.Nothing stage held
+asking-moved {books = books} {check = check} {after = after} doing {stage = stage} asking good same = record {
+  good = good; still = open-moved {stage = stage} same asking.still; below = below-moved same asking.below; out = inl asking.out.0;
+  whose = whose-moved {books = books} doing same asking.whose;
+}
+
+-- Who has something to ask has a request to ask it for.
+pub nobody-asks : {may : May} (check : Check) → Good_check may check → check.paths ≡ [] → ⊥
+nobody-asks check good none_ = on check.asks.places refl
+  where
+    on : (places : List Place) → check.asks.places ≡ places → ⊥
+    on [] is = good.some_rows is
+    on (place ∷ _) is =
+        let (below, _) = good.asks.places 0 place (ap (λ places. get_elem? places 0) is) in omega only (below, ap length none_)
+
+-- ## All has been looked at
+
+-- The tokens of each part, once they are put back.
+given-at : (paths : List Path) (parts : List Part) (given : List (List (Option ℕ))) (at : ℕ) {part : Part} {own : List (Option ℕ)}
+    → get_elem? parts at ≡ Some part → get_elem? (given_after paths parts given) at ≡ Some own
+    → (was : List (Option ℕ)) × (get_elem? given at ≡ Some was) × (own ≡ or_own (path_at part.slot paths) was)
+given-at _ [] _ _ never _ = absurd (grind only never)
+given-at _ (_ ∷ _) [] _ _ never = absurd (grind only never)
+given-at paths (one ∷ _) (own ∷ _) zero {part = part} there gave =
+    let its : one ≡ part = grind only there in
+    (own, refl, sym (grind only gave) ∙ ap (λ (part : Part). or_own (path_at part.slot paths) own) its)
+given-at paths (_ ∷ parts) (_ ∷ rest) (suc at) there gave = given-at paths parts rest at there gave
+
+there-at : (slot : ℕ) (paths : List Path) {path : Path} → path_at slot paths ≡ Some path → (at : ℕ) × (get_elem? paths at ≡ Some path)
+there-at _ [] never = absurd (grind only never)
+there-at slot (first ∷ rest) {path} is = elim (same_or_not first.slot slot) [
+    | inl same ↦ (0, grind only (same, is))
+    | inr differs ↦ let (at, there) = there-at slot rest {path = path} (grind only (differs, is)) in (suc at, there)
+  ]
+
+pub checked-all : {forms : Forms} {lines : List Line} {engine : Engine} {parts : List Part} {given : List (List (Option ℕ))}
+    {paths : List Path} → Covers forms.all lines engine parts given paths → Each (Finished (allowed forms)) paths
+    → All_checked forms lines engine parts (given_after paths parts given)
+checked-all {forms} {lines} {engine} {parts} {given} {paths} covers done at part own id there gave held =
+    let (was, before, is) = given-at paths parts given at {part = part} {own = own} there gave in on (path_at part.slot paths) refl was before is
+  where
+    on : (path : Option Path) → path_at part.slot paths ≡ path → (was : List (Option ℕ)) → get_elem? given at ≡ Some was
+        → own ≡ or_own (path_at part.slot paths) was
+        → (path : Path) × Stands_for lines engine part path × (path.tokens ≡ own) × Finished (allowed forms) path
+    on none none_ was before is =
+        let same : own ≡ was = is ∙ ap (λ path. or_own path was) none_ in
+        absurd (covers.each at part was id there before (ap (held_in forms.all lines engine part) (sym same) ∙ held) none_)
+    on (some path) some_ was _ is =
+        let (place, among) = there-at part.slot paths {path = path} some_ in
+        (path, covers.stands at part path there some_, sym (is ∙ ap (λ path. or_own path was) some_), done place path among)
+
+-- ## The first token of a request
+
+one-token : (tokens : List (Option ℕ)) (token : Option ℕ) → length tokens ≡ 1 → tokens ≡ [ get_or tokens 0 token ]
+one-token [] _ never = absurd (omega only never)
+one-token (_ ∷ []) _ _ = refl
+one-token (_ ∷ _ ∷ _) _ never = absurd (omega only never)
+
+pub begins-checked : {forms : Forms} (waiting : List Waiting) (paths : List Path) (token : Option ℕ) → Begins waiting paths
+    → ((at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → length path.tokens ≡ length path.drafts + 1)
+    → Each (Finished (allowed forms)) paths → First_checked forms waiting (token_in paths token)
+begins-checked [] _ _ never _ _ = absurd never
+begins-checked {forms} (one ∷ _) paths token (path, is, first) long done = λ _.
+    let there : get_elem? paths 0 ≡ Some path = ap (λ paths. get_elem? paths 0) is in
+    let one_row : length path.tokens ≡ 1 = long 0 path there ∙ ap (λ (drafts : List ℕ). length drafts + 1) first.1 in
+    (path, one-token path.tokens token one_row ∙ ap (λ paths. [ token_in paths token ]) (sym is), first, done 0 path there)
+
+pub free-checked : {forms : Forms} (waiting : List Waiting) (token : Option ℕ) → First_free forms.all waiting → First_checked forms waiting token
+free-checked [] _ _ = tt
+free-checked (_ ∷ _) _ free = λ held. absurd (grind only (free, held))
+
+pub token-word : (paths : List Path) (token : Option ℕ) → ((at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → Tells path.tokens)
+    → Maybe_word token → ((path : Path) → get_elem? paths 0 ≡ Some path → 0 < length path.tokens) → Maybe_word (token_in paths token)
+token-word [] _ _ right _ = right
+token-word (path ∷ _) token tells _ some_ = on path.tokens (tells 0 path refl) (some_ path refl)
+  where
+    on : (tokens : List (Option ℕ)) → Tells tokens → 0 < length tokens → Maybe_word (get_or tokens 0 token)
+    on [] _ never = absurd (omega only never)
+    on (_ ∷ _) all _ = λ word is. all 0 word is

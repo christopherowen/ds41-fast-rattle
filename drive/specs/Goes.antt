@@ -11,10 +11,10 @@ from Rattle.shown.types use Place
 from Rattle.stage.specs use is_half, known_of, lesser
 from Rattle.stage.specs.Lemmas.Branched use branch_known
 from Rattle.stage.types use Stage
-from RattleGenerated.Prelude use Some
+from RattleGenerated.Prelude use Some, []
 from native.List use get_elem?, get_or, length
 from std.Bool use false, true
-from std.List use List, [], ◌∷◌
+from std.List use List, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -58,7 +58,6 @@ pub record Splits_there (engine : Engine) (stage : Stage) (places : List Place) 
   pub from_ : (get_or rows 0 nobody).from ≡ part.from
   pub drafts : length (get_or rows 0 nobody).drafts ≡ length part.drafts
   pub forked : stage.forked ≡ some (record { slot = part.slot; base = part.from; branches = said_of forks; ran = false; })
-  pub clear : stage.masked ≡ []
   pub enough : 192 ≤ stage.most
   -- The slot has nothing left to do.
   pub whole : (known_of stage part.slot).whole ≤ (known_of stage part.slot).length

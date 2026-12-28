@@ -11,10 +11,10 @@ from Rattle.drive.specs use
     Asks, Blamed, TellsBelow, Whole, has_drafts, line_of, spans_in
 from Rattle.drive.specs.Cuts use all_cuts, all_wrote
 from Rattle.drive.specs.Branches use Rows_of, alike, rows_all, said_of
-from Rattle.drive.specs.Limits use heads_all, limited_from
+from Rattle.drive.specs.Again use path_at
 from Rattle.drive.specs.Pictures use
-    all_moved, all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_at, marks_in, names, needed, number_of, prompt_fits,
-    those_elsewhere, those_running, unnamed
+    all_moved, all_there, are_pictures, are_whole, has_row, is_named, is_there, marks_at, marks_in, names, needed,
+    number_of, prompt_fits, those_elsewhere, those_running, unnamed
 from Rattle.drive.specs.Queue use Among, waiting
 from Rattle.drive.specs.Sent use Shaped
 from Rattle.drive.specs.Turns use Begun, In_turn, Light_row, are_quiet
@@ -444,16 +444,19 @@ books-impl-Books-land = record {
 abbrev pub books-impl-Books-tell-size {𝓁} : given.books-impl-Books-tell-size-type {𝓁}
 books-impl-Books-tell-size self stepper parts answers told = length answers.now
 
-abbrev pub limits-add_masks-size {𝓁} : given.limits-add_masks-size-type {𝓁}
-limits-add_masks-size forms limited parts masks = length limited.now
+-- ## What draws again
 
-abbrev pub limits-limited {𝓁} : given.limits-limited-given {𝓁, _}
-limits-limited = record {
-  loop-at = λ now. All_run now.engine.now now.parts.now now.at-iterator
-      × (now.row + heads_all now.writes now.parts.now now.at-iterator ≤ 2048)
-      × (now.all ++ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.at-iterator now.row
-        ≡ limited_from now.forms.now.all now.engine.now now.writes now.parts.now now.which.now 0);
-}
+abbrev pub again-path_at {𝓁} : given.again-path_at-given {𝓁, _}
+again-path_at = record { loop-path = λ now. path_at now.slot now.paths.now ≡ path_at now.slot now.path-iterator; }
+
+abbrev pub again-add-size {𝓁} : given.again-add-size-type {𝓁}
+again-add-size forms lines engine flight writes which row into = length which.now
+
+abbrev pub again-add_all-size {𝓁} : given.again-add_all-size-type {𝓁}
+again-add_all-size forms lines engine flight forwards into = length forwards.now
+
+abbrev pub again-put_back-size {𝓁} : given.again-put_back-size-type {𝓁}
+again-put_back-size paths parts given into = length parts.now
 
 abbrev pub books-kept {𝓁} : given.books-kept-given {𝓁, _}
 books-kept = record {

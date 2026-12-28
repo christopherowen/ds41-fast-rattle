@@ -6,12 +6,10 @@ from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Lemmas.Settled use settled-out
 from Rattle.begin.specs.Mover use World
 from Rattle.begin.specs.Settled use Settled, Taken
-from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Waits use taken-memory
 from Rattle.drive.specs.Memory use Waits_so
-from Rattle.drive.specs.Steps use Steps
-from Rattle.drive.specs.Taken use Can_ask, Held_taken, If_held, Shows, Taken_so
-from Rattle.drive.types use Doing, Drive, Sent
+from Rattle.drive.specs.Taken use If_held, Shows, Taken_so
+from Rattle.drive.types use Drive, Sent
 from Rattle.orders.specs use Can_wait
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
@@ -22,16 +20,15 @@ from std.List use List, ◌∷◌
 from std.Option use Option, none
 from std.Path use refl, subst, sym, ◌≡◌
 
-pub taken-with : (drive : Drive) {doing : Doing} {sent : Sent} → drive.doing ≡ doing → drive.sent ≡ sent
-    → Taken_so drive.doing drive.sent drive.stage drive.shown drive.held → Taken_so doing sent drive.stage drive.shown drive.held
-taken-with drive {doing} {sent} does out taken =
-    subst (λ doing. Taken_so doing sent drive.stage drive.shown drive.held) does
-      (subst (λ sent. Taken_so drive.doing sent drive.stage drive.shown drive.held) out taken)
+pub taken-with : (drive : Drive) {sent : Sent} → drive.sent ≡ sent → Taken_so drive.sent drive.stage drive.shown drive.held
+    → Taken_so sent drive.stage drive.shown drive.held
+taken-with drive out taken = subst (λ sent. Taken_so sent drive.stage drive.shown drive.held) out taken
 
 -- No order is held.
-pub none-taken : (sent : Sent) {stage : Stage} {shown : Shown} → Held_taken sent stage shown none
+pub none-taken : (sent : Sent) {stage : Stage} {shown : Shown} → Taken_so sent stage shown none
 none-taken Sent.Map = refl
 none-taken (Sent.Look _) = refl
+none-taken (Sent.First _) = refl
 none-taken _ = tt
 
 pub none-held : {stage : Stage} {shown : Shown} {held : Option Order} → held ≡ none → If_held stage shown held
@@ -52,7 +49,6 @@ waits-shows (Order.Replay _ _ _) _ = (_, refl)
 waits-shows (Order.Ahead _ _ _) _ = (_, refl)
 waits-shows (Order.Choose _) _ = (_, refl)
 waits-shows Order.Stop _ = (_, refl)
-waits-shows (Order.Mask _ _) _ = (_, refl)
 waits-shows (Order.Load _ _ _ _ _ _) never = absurd never
 waits-shows (Order.Run _ _ _) never = absurd never
 waits-shows (Order.RunScored _ _ _) never = absurd never
@@ -64,15 +60,8 @@ waits-shows Order.Experts never = absurd never
 waits-shows (Order.Look _ _ _ _) never = absurd never
 waits-shows (Order.Place _ _ _) never = absurd never
 waits-shows (Order.Discard _) never = absurd never
-
--- A `Map` only goes out between two turns.
-pub maps-between : (doing : Doing) {stage next : Stage} {held : Option Order} {orders : List Order} {pasts : Pasts}
-    → Steps doing Sent.Map stage held orders pasts → Can_ask doing next
-maps-between (Doing.Asks _ _ _ _ _) (_, never) = absurd never
-maps-between (Doing.Rests _) _ = tt
-maps-between (Doing.Layers _ _) (_, never) = absurd never
-maps-between (Doing.Turn _ _ _) _ = tt
-maps-between (Doing.Tries _ _ _) _ = tt
+waits-shows (Order.Redraw _ _) never = absurd never
+waits-shows (Order.Weigh _ _) never = absurd never
 
 -- The first of those that wait.
 pub first-taken : {Good : World → Type 0} {stage : Stage} {mapping : List ℕ} {has : List Bool} (order : Order) (rest : List Order)
@@ -97,7 +86,8 @@ first-taken {Good} (Order.Follow a b c) rest _ settled = settled-out {Good = Goo
 first-taken {Good} (Order.Look a b c d) rest _ settled = settled-out {Good = Good} (Order.Look a b c d) rest settled tt
 first-taken {Good} (Order.Place a b c) rest _ settled = settled-out {Good = Good} (Order.Place a b c) rest settled tt
 first-taken {Good} (Order.Discard a) rest _ settled = settled-out {Good = Good} (Order.Discard a) rest settled tt
-first-taken {Good} (Order.Mask a b) rest _ settled = settled-out {Good = Good} (Order.Mask a b) rest settled tt
+first-taken {Good} (Order.Redraw a b) rest _ settled = settled-out {Good = Good} (Order.Redraw a b) rest settled tt
+first-taken {Good} (Order.Weigh a b) rest _ settled = settled-out {Good = Good} (Order.Weigh a b) rest settled tt
 first-taken {Good} (Order.Row a) rest _ settled = settled-out {Good = Good} (Order.Row a) rest settled tt
 first-taken {Good} Order.Warm rest _ settled = settled-out {Good = Good} Order.Warm rest settled tt
 first-taken {Good} Order.Stop rest _ settled = settled-out {Good = Good} Order.Stop rest settled tt

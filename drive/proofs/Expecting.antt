@@ -116,7 +116,7 @@ experts-asked : (doing : Doing) {stage : Stage} {orders : List Order} {pasts : P
     → Steps doing Sent.Nothing stage (some Order.Experts) orders pasts → (answer : Answer) → Is_experts answer → Right_experts doing answer
 experts-asked (Doing.Rests _) steps _ _ = absurd (settled-no-experts steps)
 experts-asked (Doing.Layers _ _) (_, (never, _)) _ _ = absurd never
-experts-asked (Doing.Turn _ _ _) (_, (_, _, (_, waits))) _ _ = elim waits [
+experts-asked (Doing.Turn _ _ _) (_, (_, waits)) _ _ = elim waits [
   | inl never ↦ absurd (grind only never)
   | inr (one, are, no_ask, _) ↦
       let is : one ≡ Order.Experts = grind only are in
@@ -154,7 +154,8 @@ awaits _ (Order.Follow _ _ _) _ _ _ _ is = is
 awaits _ (Order.Look _ _ _ _) _ _ _ _ is = is
 awaits _ (Order.Place _ _ _) _ _ _ _ is = is
 awaits _ (Order.Discard _) _ _ _ _ is = is
-awaits _ (Order.Mask _ _) _ _ _ _ is = is
+awaits _ (Order.Redraw _ _) _ _ _ _ is = is
+awaits _ (Order.Weigh _ _) _ _ _ _ is = is
 awaits _ (Order.Row _) _ never _ _ _ = absurd (grind only never)
 
 -- Nobody waits for the answers to these, since they say nothing.
@@ -167,6 +168,8 @@ quiet-done (Order.Choose _) never _ _ = absurd (grind only never)
 quiet-done (Order.Draft _ _) never _ _ = absurd (grind only never)
 quiet-done (Order.Follow _ _ _) never _ _ = absurd (grind only never)
 quiet-done Order.Experts never _ _ = absurd (grind only never)
+quiet-done (Order.Redraw _ _) never _ _ = absurd (grind only never)
+quiet-done (Order.Weigh _ _) never _ _ = absurd (grind only never)
 quiet-done _ _ _ is = is
 
 -- ## Orders in a row

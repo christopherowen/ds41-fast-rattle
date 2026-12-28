@@ -10,7 +10,7 @@ from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.specs.Lemmas.Settled use settled-as, settled-from, settled-map, settled-tells
 from Rattle.begin.specs.Lemmas.Told use neutral-agrees
 from Rattle.begin.specs.Mover use World
-from Rattle.begin.specs.Runs use Run_of, Sent as Goes_out, Takes_runs, Tries, With_masks
+from Rattle.begin.specs.Runs use Run_of, Sent as Goes_out, Takes_runs, Tries
 from Rattle.begin.specs.Settled use No_ask, Plain, Settled
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Between use chunk-still
@@ -22,7 +22,8 @@ from Rattle.drive.specs.Sent use Flies, Runs_of, Sends, Sends_next, Shaped
 from Rattle.drive.specs.Sizes use Chunk_fits, Each_fits, Narrow, Waits_out, widest
 from Rattle.drive.specs.Split use Small
 from Rattle.drive.specs.Steps use
-    All_ran, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so, Waits_in, engine_in, parts_in
+    All_ran, Asks_only, Asks_so, Begins_turn, Forks_so, Ran_to, Steps, Tried_out, Tries_so, Turn_fits, Turns_so,
+    Waits_in, engine_in, parts_in
 from Rattle.drive.types use Doing, Sent
 from Rattle.forwards.specs use all_fine, all_parts as all_places
 from Rattle.forwards.specs.Turn use Goes_on, Once, Writers_last
@@ -33,7 +34,7 @@ from Rattle.orders.types use Order
 from Rattle.resume.types use Engine as Rules
 from Rattle.serve.specs use Planned, text_of
 from Rattle.serve.types use Engine, Fork, Part
-from Rattle.stage.specs use give, run, used
+from Rattle.stage.specs use all_open, all_weighed, give, run, used
 from Rattle.stage.types use Stage
 from Rattle.step.types use Running
 from Rattle.weave.types use Begun, Loop
@@ -72,18 +73,20 @@ ran-uses {run = run} {flight = flight} {stage = stage} empty ran =
 turns-tell : {stage next : Stage} {order : Order} {pasts : Pasts} {run : Running} {flight : Flight}
     → Turns_so Sent.Nothing stage (some order) pasts run flight → give order stage ≡ some next
     → Turns_so Sent.Nothing next none pasts run flight
-turns-tell (_, _, (_, inl never)) _ = absurd (grind only never)
-turns-tell {stage} {next} {order} {pasts} {run} {flight} (ran_out, ran, (_, inr (one, are, _, then))) given =
+turns-tell (_, inl never) _ = absurd (grind only never)
+turns-tell {stage} {next} {order} {pasts} {run} {flight} (ran, inr (one, are, _, then)) given =
     let is : order ≡ one = grind only are in
-    elim (then next (ap (λ order. give order stage) (sym is) ∙ given)) [
-      | inl masks ↦ (ran_out, ran, (masks, inl refl))
-      | inr (at_first, uses) ↦
-          (next,
-            subst (Ran_to pasts run flight (take flight.at flight.forwards)) (sym uses)
-              (ran-uses {pasts = pasts} {run = run} {flight = flight}
-                (ap (λ at. take at flight.forwards) at_first ∙ take-none flight.forwards) ran),
-            (inl refl, inl refl))
-    ]
+    let (at_first, uses) = then next (ap (λ order. give order stage) (sym is) ∙ given) in
+    (subst (Ran_to pasts run flight (take flight.at flight.forwards)) (sym uses)
+      (ran-uses {pasts = pasts} {run = run} {flight = flight}
+        (ap (λ at. take at flight.forwards) at_first ∙ take-none flight.forwards) ran), inl refl)
+
+-- What the mover says to these changes nothing of what it has.
+pub asks-same : (order : Order) {stage next : Stage} → Asks_only (some order) → give order stage ≡ some next → stage ≡ next
+asks-same Order.Experts {stage} _ given = (if-some (ltb 0 stage.routed) given).1
+asks-same (Order.Redraw rows _) {stage} _ given = (if-some (all_open stage rows) given).1
+asks-same (Order.Weigh rows _) {stage} _ given = (if-some (all_weighed stage rows) given).1
+asks-same _ never _ = absurd never
 
 pub steps-tell : (doing : Doing) {stage next : Stage} {order : Order} {orders : List Order} {pasts : Pasts}
     → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
@@ -103,13 +106,8 @@ steps-tell (Doing.Tries run flight forks) {stage} {next} {order} (empty, tries) 
       }
   | inr (never, _) ↦ absurd (grind only never)
 ])
-steps-tell (Doing.Asks run flight forks _ _) {stage} {next} {order} {pasts = pasts} (empty, (are, ran)) given = (empty, elim are [
-  | inl never ↦ absurd (grind only never)
-  | inr are ↦
-      let is : order ≡ Order.Experts = grind only are in
-      let same : stage ≡ next = (if-some (ltb 0 stage.routed) (ap (λ order. give order stage) (sym is) ∙ given)).1 in
-      (inl refl, subst (All_ran pasts run flight forks) same ran)
-])
+steps-tell (Doing.Asks run flight forks _ _) {order = order} {pasts = pasts} (empty, (asks, ran)) given =
+    (empty, (tt, subst (All_ran pasts run flight forks) (asks-same order asks given) ran))
 
 -- Slabs only get memory between two turns.
 pub steps-map : (doing : Doing) {stage next : Stage} {slabs : List ℕ} {orders : List Order} {pasts : Pasts}
@@ -117,7 +115,7 @@ pub steps-map : (doing : Doing) {stage next : Stage} {slabs : List ℕ} {orders 
     → Steps doing Sent.Map next none orders pasts
 steps-map (Doing.Rests _) {slabs = slabs} {orders = orders} settled given = settled-map slabs orders settled given
 steps-map (Doing.Layers _ _) (_, (never, _)) _ = absurd never
-steps-map (Doing.Turn run flight _) {slabs = slabs} (empty, (_, _, (_, waits))) given = (empty, elim waits [
+steps-map (Doing.Turn run flight _) {slabs = slabs} (empty, (_, waits)) given = (empty, elim waits [
   | inl never ↦ absurd (grind only never)
   | inr (one, are, no_map, _) ↦
       let is : one ≡ Order.Map slabs = grind only are in
@@ -127,10 +125,7 @@ steps-map (Doing.Tries run flight forks) (empty, tries) given = (empty, elim tri
   | inl (never, _) ↦ absurd (grind only never)
   | inr (never, _) ↦ absurd (grind only never)
 ])
-steps-map (Doing.Asks run flight forks _ _) (empty, (are, _)) given = (empty, elim are [
-  | inl never ↦ absurd (grind only never)
-  | inr never ↦ absurd (grind only never)
-])
+steps-map (Doing.Asks _ _ _ _ _) (_, (never, _)) _ = absurd never
 
 -- The answer to any other order says nothing that this would have to know.
 abbrev pub Is_other : Sent → Type 0
@@ -181,12 +176,10 @@ runs-more (_ ∷ _) [] never _ = absurd never
 runs-more {engine} {rows} (_ ∷ done) (_ ∷ runs) (first, rest) sends =
     (first, runs-more {engine = engine} {rows = rows} done runs rest sends)
 
-takes-more : {start ran_out ready next : Stage} (runs : List Run_of) (one : Run_of) → Takes_runs runs start ran_out
-    → With_masks ran_out ready → run one.0 one.1 ready ≡ some next → Takes_runs (runs ++ [ one ]) start next
-takes-more {ready = ready} {next = next} [] one same masks ran =
-    (ready, next, subst (λ stage. With_masks stage ready) same masks, ran, refl)
-takes-more (_ ∷ rest) one (between, after, masked, first, more) masks ran =
-    (between, after, masked, first, takes-more rest one more masks ran)
+takes-more : {start ran_out next : Stage} (runs : List Run_of) (one : Run_of) → Takes_runs runs start ran_out
+    → run one.0 one.1 ran_out ≡ some next → Takes_runs (runs ++ [ one ]) start next
+takes-more {next = next} [] one same ran = (next, subst (λ stage. run one.0 one.1 stage ≡ some next) same ran, refl)
+takes-more (_ ∷ rest) one (after, first, more) ran = (after, first, takes-more rest one more ran)
 
 take-one-more : {A : Type 0} (all : List A) (at : ℕ) (one : A) → get_elem? all at ≡ Some one → take (suc at) all ≡ take at all ++ [ one ]
 take-one-more [] _ _ never = absurd (grind only never)
@@ -197,17 +190,17 @@ suc-one : (at : ℕ) → at + 1 ≡ suc at
 suc-one at = omega
 
 -- The pass that is next goes out.
-pub ran-more : {pasts : Pasts} {run : Running} {flight : Flight} {ran_out stage next : Stage} {order : Order}
-    → Ran_to pasts run flight (take flight.at flight.forwards) ran_out → With_masks ran_out stage
+pub ran-more : {pasts : Pasts} {run : Running} {flight : Flight} {stage next : Stage} {order : Order}
+    → Ran_to pasts run flight (take flight.at flight.forwards) stage
     → Sends_next (engine_in run) flight stage next order
     → Ran_to pasts run flight (take (flight.at + 1) flight.forwards) next
-ran-more {run = run} {flight = flight} ran masks (forward, one, _, _, is, _, sends, runs) = record {
+ran-more {run = run} {flight = flight} ran (forward, one, _, _, is, _, sends, runs) = record {
     first = ran.first; start = ran.start; runs = ran.runs ++ [ one ];
     agrees = ran.agrees; begins = ran.begins; flies = ran.flies; rows = ran.rows; small = ran.small;
     flown = subst (λ done. Runs_of (engine_in run) flight.parts done (ran.runs ++ [ one ]))
       (sym (ap (λ count. take count flight.forwards) (suc-one flight.at) ∙ take-one-more flight.forwards flight.at forward is))
       (runs-more {engine = engine_in run} {rows = flight.parts} (take flight.at flight.forwards) ran.runs ran.flown sends);
-    taken = takes-more ran.runs one ran.taken masks runs;
+    taken = takes-more ran.runs one ran.taken runs;
   }
 
 -- ## A turn begins
@@ -322,7 +315,7 @@ pub steps-too : (doing : Doing) {stage : Stage} {held : Option Order} {orders : 
     → Fit_too pasts pasts' → Steps doing Sent.Nothing stage held orders pasts → Steps doing Sent.Nothing stage held orders pasts'
 steps-too (Doing.Rests _) too settled = settled-as (matches-too too) settled
 steps-too (Doing.Layers _ _) too (empty, (no_map, settled)) = (empty, (no_map, settled-as (matches-too too) settled))
-steps-too (Doing.Turn _ _ _) too (empty, (ran_out, ran, waits)) = (empty, (ran_out, ran-too too ran, waits))
+steps-too (Doing.Turn _ _ _) too (empty, (ran, waits)) = (empty, (ran-too too ran, waits))
 steps-too (Doing.Tries _ _ _) too (empty, tries) = (empty, forks-too too tries)
 steps-too (Doing.Asks _ _ _ _ _) too (empty, (are, ran)) = (empty, (are, all-too too ran))
 
@@ -375,8 +368,9 @@ ran-on {pasts} {run} {flight} {flight'} (at, same, same_too) ran = record {
 }
 
 pub tried-on : {pasts : Pasts} {run : Running} {flight flight' : Flight} {forks : List Fork} {stage : Stage}
-    → Heard_one flight flight' → Tried_out pasts run flight forks stage → Tried_out pasts run flight' forks stage
-tried-on {pasts} {run} {flight} {flight'} {forks} {stage} (_, same, same_too) ran = record {
+    → flight'.parts ≡ flight.parts → flight'.forwards ≡ flight.forwards → Tried_out pasts run flight forks stage
+    → Tried_out pasts run flight' forks stage
+tried-on {pasts} {run} {flight} {flight'} {forks} {stage} same same_too ran = record {
   first = ran.first; start = ran.start; part = ran.part; one = ran.one; asked = ran.asked; agrees = ran.agrees;
   begins = ran.begins; only_part = ran.only_part; flies = (ran.flies.0, flies-on same same_too ran.flies.1); idle = ran.idle;
   small = subst (Each_fits (widest pasts.rules)) (sym same) ran.small;
@@ -385,6 +379,20 @@ tried-on {pasts} {run} {flight} {flight'} {forks} {stage} (_, same, same_too) ra
   tries = subst (λ rows. Tries ran.start stage (rows_of (engine_in run) (get_or rows 0 nobody)) (fork_rows forks) (said_of forks)
       ran.asked) (sym same) ran.tries;
 }
+
+-- Only the tokens that the passes gave are others now.
+pub ran-given : {pasts : Pasts} {run : Running} {flight flight' : Flight} {forks : List Fork} {stage : Stage}
+    → flight'.parts ≡ flight.parts → flight'.forwards ≡ flight.forwards → All_ran pasts run flight forks stage
+    → All_ran pasts run flight' forks stage
+ran-given {pasts} {run} {flight} {flight'} {stage = stage} same same_too (inl (plain, ran)) = inl (plain, record {
+  first = ran.first; start = ran.start; runs = ran.runs; agrees = ran.agrees; begins = ran.begins;
+  flies = (ran.flies.0, flies-on same same_too ran.flies.1); rows = same ∙ ran.rows;
+  small = subst (Each_fits (widest pasts.rules)) (sym same) ran.small;
+  flown = subst (λ rows. Runs_of (engine_in run) rows flight'.forwards ran.runs) (sym same)
+      (subst (λ done. Runs_of (engine_in run) flight.parts done ran.runs) (sym same_too) ran.flown);
+  taken = ran.taken;
+})
+ran-given {run = run} same same_too (inr (some_tried, ran)) = inr (some_tried, tried-on {run = run} same same_too ran)
 
 -- No pass is left.
 pub ran-all : {pasts : Pasts} {run : Running} {flight : Flight} {stage : Stage} → flight.at ≡ length flight.forwards

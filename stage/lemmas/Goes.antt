@@ -2,12 +2,15 @@
 
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.orders.specs use
-    Made, Sendable, branch_fits, branch_slot, cut_fits, cut_slot, distinct, drafting_slot, each_fits, each_of, is_number, length_fits, member, once, plain_fits, right_sample, sampling_fits, sampling_slot, slot_fits
+    Made, Sendable, branch_fits, branch_slot, cut_fits, cut_slot, distinct, drafting_slot, each_fits, each_of,
+    is_number, length_fits, member, once, plain_fits, right_sample, sampling_fits, sampling_slot, slot_fits
 from Rattle.orders.specs.Lemmas.Few use few-slots
 from Rattle.orders.specs.Lemmas.Sendable use look-goes, sized-goes
 from Rattle.orders.types use Branch, Cut, Order, Sampling
 from Rattle.stage.specs use
-    Within, all_open, all_weighed, begin_fork, chosen, cut, each, end_fork, end_one, fork, fresh, give, has_all, has_point, in_fork, is_shared, is_whole, join, known_of, length_of, lesser, may_begin, may_choose, may_cut, may_split, point_of, reset, restore, restore_point, split, split_one, unless, used, win
+    Within, all_open, all_weighed, begin_fork, chosen, cut, each, end_fork, end_one, fork, fresh, give, has_all,
+    has_point, in_fork, is_shared, is_whole, join, known_of, length_of, lesser, may_begin, may_choose, may_cut,
+    may_split, point_of, reset, restore, restore_point, split, split_one, unless, used, win
 from Rattle.stage.specs.Lemmas.Within use allowed, allowed-then, alone-within, chosen-within, cut-within, each-first, end-within, ended, none-some, point-within, reset-within, split-none, used-within
 from Rattle.stage.types use Forked, Known, Point, Stage
 from RattleGenerated.Prelude use cond
@@ -170,7 +173,7 @@ few-of : {A : Type 0} (of : A → ℕ) (all : List A) → once (each_of of all) 
 few-of of all fits = omega only (few-slots (each_of of all) fits, each-long of all)
 
 -- The drafter's next token comes from a slot that has one.
-chosen-fit : (slots : List Sampling) (stage : Stage) → may_choose stage slots ≡ true → Within stage → each_fits right_sample slots ≡ true
+pub chosen-fit : (slots : List Sampling) (stage : Stage) → may_choose stage slots ≡ true → Within stage → each_fits right_sample slots ≡ true
     → (each_fits slot_fits (each_of sampling_slot slots) ≡ true) × (each_fits sampling_fits slots ≡ true)
 chosen-fit [] _ _ _ _ = (refl, refl)
 chosen-fit (one ∷ rest) stage may within right =

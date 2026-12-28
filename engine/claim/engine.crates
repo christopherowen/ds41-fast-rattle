@@ -27,6 +27,7 @@ step ../../step
 weave ../../weave
 slabs ../../slabs
 shown ../../shown
+redraw ../../redraw
 lead ../../lead
 guesses ../../guesses
 limbs ../../limbs
@@ -61,6 +62,7 @@ stage ../../stage
 share ../../share
 serve ../../serve
 orders ../../orders
+sieve ../../sieve
 masks ../../masks
 wire ../../wire
 grammar ../../grammar

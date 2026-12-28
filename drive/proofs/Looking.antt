@@ -1,0 +1,175 @@
+-- What a turn gave is gathered for the requests whose tokens are looked at, and their tokens are put back in its place.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget, cond
+mod Looking {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.begin.specs.Lemmas.Lists use is-item, read
+from Rattle.drive.specs.Again use Adds, Found, Gave, Has_path, Rows_there, given_after, held_in, or_own, path_at, row_for
+from Rattle.drive.specs.Limits use heads_in
+from Rattle.drive.types use request-Line as Line
+from Rattle.forms.types use Form
+from Rattle.lead.specs use nobody
+from Rattle.orders.specs use sample_fits
+from Rattle.orders.types use Sample
+from Rattle.redraw.specs use filter_fits, path_fits
+from Rattle.redraw.types use Path
+from Rattle.serve.types use Engine, Part
+from Rattle.sieve.types use Filter
+from Rattle.vocabulary.specs use All_tell, Maybe_word, Tells
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## They are gathered
+
+mod _ {forms : List Form} {lines : List Line} {engine : Engine} {writes : Bool} {parts : List Part} {given : List (List (Option ℕ))}
+    {at : ℕ} {rest : List ℕ} {row : ℕ} (part : Part) (own : List (Option ℕ)) (part_is : part ≡ get_or parts at nobody)
+    (own_is : own ≡ get_or given at []) where
+  abbrev its : Part
+  its = get_or parts at nobody
+
+  held-is : held_in forms lines engine part own ≡ held_in forms lines engine its (get_or given at [])
+  held-is = ap (λ part. held_in forms lines engine part own) part_is ∙ ap (held_in forms lines engine its) own_is
+
+  none-here : {paths : List Path} → held_in forms lines engine part own ≡ None
+      → Found forms lines engine writes parts given rest (row + heads_in writes part) paths
+      → Found forms lines engine writes parts given (at ∷ rest) row paths
+  none-here {paths} none_ found =
+      subst (λ held. Has_path held (Gave lines engine its (get_or given at []) (row_for writes row its))
+          (Found forms lines engine writes parts given rest (row + heads_in writes its)) paths) (sym none_ ∙ held-is)
+        (subst (λ part. Found forms lines engine writes parts given rest (row + heads_in writes part) paths) part_is found)
+
+  one-here : (path : Path) {later : List Path} → held_in forms lines engine part own ≢ None
+      → Gave lines engine part own (row_for writes row part) path
+      → Found forms lines engine writes parts given rest (row + heads_in writes part) later
+      → Found forms lines engine writes parts given (at ∷ rest) row (path ∷ later)
+  one-here path {later} some_ gave found =
+      on (held_in forms lines engine its (get_or given at [])) (λ none_. some_ (held-is ∙ none_))
+        (subst (λ part. Gave lines engine part (get_or given at []) (row_for writes row part) path) part_is
+          (subst (λ own. Gave lines engine part own (row_for writes row part) path) own_is gave))
+        (subst (λ part. Found forms lines engine writes parts given rest (row + heads_in writes part) later) part_is found)
+    where
+      on : {One : Path → Type 0} {Others : List Path → Type 0} (held : Option ℕ) → held ≢ None → One path → Others later
+          → Has_path held One Others (path ∷ later)
+      on None some_ _ _ = absurd (some_ refl)
+      on (Some _) _ one others = (path, later, refl, one, others)
+
+pub again-add-in_bounds-value : goal.again-add-in_bounds-value-goal
+again-add-in_bounds-value it =
+    let ((_, found, _), _) = subst (Rows_there it.args.engine.now it.args.flight.now.parts) it.element-which.starts it.requires.room in
+    let below = (is-item {all = it.args.flight.now.parts} {at = it.element-which.value} nobody found).0 in
+    omega only (ap length it.deref-part.ensures.value, below)
+
+pub again-add-in_bounds-value-2 : goal.again-add-in_bounds-value-2-goal
+again-add-in_bounds-value-2 it =
+    let ((_, found, _), _) = subst (Rows_there it.args.engine.now it.args.flight.now.parts) it.element-which.starts it.requires.room in
+    let below = (is-item {all = it.args.flight.now.parts} {at = it.element-which.value} nobody found).0 in
+    omega only (ap length it.deref.ensures.value, it.ranges.flight-invariant.each, below)
+
+pub again-add-path-requires-clause-words : goal.again-add-path-requires-clause-words-goal
+again-add-path-requires-clause-words it =
+    let own = read [] it.deref.ensures.value refl it.element-value-2.is in
+    subst Tells (sym (it.as_slice.ensures.value ∙ own)) (it.ranges.flight-invariant.words it.element-which.value)
+
+pub again-add-returns : goal.again-add-returns-goal
+again-add-returns it =
+    let part = it.element-value.value in
+    let own = it.as_slice.result.now in
+    let part_is = read nobody it.deref-part.ensures.value refl it.element-value.is in
+    let own_is = it.as_slice.ensures.value ∙ read [] it.deref.ensures.value refl it.element-value-2.is in
+    let which : it.args.which.now ≡ it.element-which.value ∷ it.middle-rest.result.now =
+      it.element-which.starts ∙ ap (λ rest. it.element-which.value ∷ rest) it.middle-rest.ensures.rest in
+    let first : it.if-writes.first ≡ row_for it.args.writes it.args.row part = elim it.if-writes.branch [
+      | inl way ↦ way.first-is ∙ ap (λ count. Some (it.args.row + (count - 1))) way.len.ensures.value
+          ∙ ap (λ writes. row_for writes it.args.row part) (sym way.if-writes.is)
+      | inr way ↦ way.first-is ∙ ap (λ writes. row_for writes it.args.row part) (sym way.if-writes.is)
+    ] in
+    let (more, added, found) = it.add.ensures.value in
+    let later = subst (λ count. Found it.args.forms.now.all it.args.lines.now it.args.engine.now it.args.writes it.args.flight.now.parts
+        it.args.flight.now.given it.middle-rest.result.now (it.args.row + count) more) it.heads_in.ensures.value found in
+    subst (λ which. Adds it.args.into.old it.args.into.new (Found it.args.forms.now.all it.args.lines.now it.args.engine.now it.args.writes
+        it.args.flight.now.parts it.args.flight.now.given which it.args.row)) (sym which) (elim it.after-match-path.branch [
+      | inl way ↦
+          let path = way.in-Some.field-0 in
+          let (some_, stands, row, tokens, done) = it.path.ensures.some path way.in-Some.is in
+          (path ∷ more,
+            added ∙ ap (◌++ more) (way.into-is ∙ way.push.ensures.value) ∙ append_assoc it.args.into.old [ path ] more,
+            one-here part own part_is own_is path some_ (stands, row ∙ first, tokens, done) later)
+      | inr way ↦
+          (more, added ∙ ap (◌++ more) way.into-is, none-here part own part_is own_is (it.path.ensures.none way.in-None.is) later)
+    ])
+
+-- ## They are put back
+
+own-tells : (slot : ℕ) (paths : List Path) → ((at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → Tells path.tokens)
+    → (own : List (Option ℕ)) → Tells own → Tells (or_own (path_at slot paths) own)
+own-tells _ [] _ _ right = right
+own-tells slot (path ∷ rest) each own right =
+    on (eqb path.slot slot) (own-tells slot rest (λ at. each (suc at)) own right)
+  where
+    on : (test : Bool) → Tells (or_own (path_at slot rest) own) → Tells (or_own (cond test (Some path) (path_at slot rest)) own)
+    on true _ = each 0 path refl
+    on false next = next
+
+after-tells : (paths : List Path) → ((at : ℕ) (path : Path) → get_elem? paths at ≡ Some path → Tells path.tokens)
+    → (parts : List Part) (given : List (List (Option ℕ))) → All_tell given → All_tell (given_after paths parts given)
+after-tells _ _ [] _ _ = λ _ at token is. absurd (nothing at is)
+  where
+    nothing : (at : ℕ) {token : ℕ} → get_or [] at None ≡ Some token → ⊥
+    nothing at is = grind only is
+after-tells _ _ (_ ∷ _) [] _ = λ _ at token is. absurd (grind only is)
+after-tells paths each (part ∷ parts) (own ∷ rest) all = on (after-tells paths each parts rest (λ at. all (suc at)))
+  where
+    on : All_tell (given_after paths parts rest) → (at : ℕ) → Tells (get_or (given_after paths (part ∷ parts) (own ∷ rest)) at [])
+    on _ zero = own-tells part.slot paths each own (all 0)
+    on later (suc at) = later at
+
+after-long : (paths : List Path) (parts : List Part) (given : List (List (Option ℕ))) → length given ≡ length parts
+    → length (given_after paths parts given) ≡ length parts
+after-long _ [] _ _ = refl
+after-long _ (_ ∷ _) [] never = absurd (omega only never)
+after-long paths (_ ∷ parts) (_ ∷ rest) same = ap suc (after-long paths parts rest (omega only same))
+
+pub again-redrawn-invariant_of-result : goal.again-redrawn-invariant_of-result-goal
+again-redrawn-invariant_of-result it =
+    let flight = it.args.flight in
+    let new : it.borrow-put_back.new ≡ given_after it.args.paths.now flight.parts flight.given =
+      it.put_back.ensures.value ∙ ap (λ old. old ++ given_after it.args.paths.now it.as_slice.result.now it.as_slice-2.result.now)
+          it.new-after.ensures.value
+        ∙ ap (λ parts. given_after it.args.paths.now parts it.as_slice-2.result.now) it.as_slice.ensures.value
+        ∙ ap (given_after it.args.paths.now flight.parts) it.as_slice-2.ensures.value in
+    record {
+      inside = it.ranges.flight-invariant.inside;
+      each = ap length new ∙ after-long it.args.paths.now flight.parts flight.given it.ranges.flight-invariant.each;
+      words = subst All_tell (sym new) (after-tells it.args.paths.now
+        (λ at path there. (it.ranges.paths-items-invariant at path there).words) flight.parts flight.given it.ranges.flight-invariant.words);
+    }
+
+-- ## The first token of a request
+
+one-word : (token : Option ℕ) → Maybe_word token → Tells [ token ]
+one-word token right zero one is = right one is
+one-word _ _ (suc at) one is = absurd (grind only is)
+
+pub books-impl-Books-first_path-invariant_of : goal.books-impl-Books-first_path-invariant_of-goal
+books-impl-Books-first_path-invariant_of it =
+    let (small, near, _) = it.requires.fits it.in-Some.field-0 it.in-Some.is in
+    let none_yet : it.new.result ≡ [] = it.new.ensures.value in
+    let pushed : it.borrow-push.new ≡ [ it.args.token ] = it.push.ensures.value ∙ ap (◌++ [ it.args.token ]) it.new-tokens.ensures.value in
+    record {
+      all = ap length pushed ∙ sym (ap (λ (drafts : List ℕ). length drafts + 1) none_yet);
+      words = subst Tells (sym pushed) (one-word it.args.token it.requires.word);
+      fits = subst (λ (drafts : List ℕ). path_fits None it.in-Some.field-0.slot it.in-Some.field-0.position it.element-value.value.request.sample
+          it.element-value.value.request.filter (length drafts) ≡ true) (sym none_yet)
+        (first-fits it.in-Some.field-0.slot it.in-Some.field-0.position it.element-value.value.request.sample
+          it.element-value.value.request.filter small near it.ranges-one.one-invariant.drawn it.ranges-one.one-invariant.kept);
+    }
+  where
+    first-fits : (slot position : ℕ) (sample : Sample) (filter : Option Filter) → slot < 64 → position < 1048576
+        → sample_fits sample ≡ true → filter_fits filter sample.temperature ≡ true → path_fits None slot position sample filter 0 ≡ true
+    first-fits slot position sample filter small near drawn kept = grind only (small, near, drawn, kept)

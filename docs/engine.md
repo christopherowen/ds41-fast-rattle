@@ -58,7 +58,7 @@ that `crew` gives it. `pipes` has the calls for that.
 
 ### Several orders in one message
 
-Many orders are only ever answered with "done": what a pass cuts, which pages go, what is kept or restored, the masks. The
+Many orders are only ever answered with "done": what a pass cuts, which pages go, what is kept or restored. The
 engine needs nothing from such an answer. So it collects them, and they go out in one message with the next order whose
 answer it does need, such as `Run`, `Draft` or `Choose` (`Row` in `orders`). The mover carries them out in turn and answers
 once, with the answer of the last one. That saves the way to the mover and to all ranks and back for each of the others.
@@ -168,10 +168,11 @@ Between two orders it does these things, in this order:
    copies from the text, or what the drafter thinks. For that `Draft` goes out first. Its answer holds until the slot
    writes again, whatever comes between: requests that come and go, or some layers of a long prompt. For a slot that
    writes alone, `Follow` may ask the drafter once more.
-5. Then asks `step` what runs, with these drafts. If some answers have to follow a schema, `Mask` goes out first. Then
-   `Run`, with the message that `lead` writes, and after it `Shorten`, which says how many of the drafts stay. It goes out with
-   the next `Draft` or `Run`. `guesses` hears what became of the drafts. A slot that writes alone may also try [another token beside its drafts](drafts.md#a-pass-with-a-branch), with `Fork` before the
-   pass and `Join` after it, and `Experts` says where its rows went.
+5. Then asks `step` what runs, with these drafts. Then comes `Run`, with the message that `lead` writes. If a request with a
+   schema or a filter is among them, `Redraw` or `Weigh` may follow. After that comes `Shorten`, which says how many of the
+   drafts stay. It goes out with the next `Draft` or `Run`. `guesses` hears what became of the drafts. A slot that writes
+   alone may also try [another token beside its drafts](drafts.md#a-pass-with-a-branch), with `Fork` before the pass and
+   `Join` after it, and `Experts` says where its rows went.
 
 Before a chunk of a long prompt it says which one comes next, with `Ahead`: the same prompt's, or after its last one the
 first chunk of the prompt that `order` would choose then. So the ranks' disks have the time of a whole pass to find what
@@ -205,10 +206,10 @@ These orders depend on others before them:
 | `Shorten` that keeps rows | After a pass of slots that write, and before the next pass of any slot. That one writes over what the mover needs for it |
 | `Experts` | After a pass of slots that write, of up to 64 rows, and before the next pass. Others may come between |
 | `Follow` | After a `Draft` for one slot. Only `Map`, `Unmap`, `Experts` and another `Follow` may come between |
-| `Mask` | Right before the `Run` or `Choose` that it is for. Only `Map`, `Unmap`, `Experts` and `Follow` may come between. After any other order the mover has no masks |
+| `Redraw`, `Weigh` | For rows of the last pass, if its slots write. Only `Map`, `Unmap`, `Experts`, `Follow` and more of the same may come between. Or for the state after a slot's last row, whenever `Choose` could ask for that one |
 | The rest of a chunk that has stopped | It says the same of the chunk again. Meanwhile only passes of other slots that write run |
 
-The orders for images are below, under "Pictures", and more about masks is under "Answers that follow a schema".
+The orders for images are below, under "Pictures", and more about `Redraw` and `Weigh` is under "Which tokens may come".
 
 `serve` proves that the tokens of each request are those that the model gives one at a time, if the GPU does what a pass
 says. So `drive` has to show four things, and these are its contract:
@@ -243,7 +244,7 @@ The driver is proved to do both:
 - `depart` in `drive/src/lib.rt` begins a turn. If what is remembered of the slots is so (`Fits`), its passes together have
   each part of the plan once, with the slot's own tokens (`Flies` in `drive/specs/Sent.antt`), and `heard` keeps them so.
   `fly` sends the pass that is next, all of it. `turn-sent` in `drive/proofs/Sent.antt` concludes that the `Run`s of a turn
-  have `All_sent`, and that only a pass that gives tokens ends a prompt. Masks may go out between them.
+  have `All_sent`, and that only a pass that gives tokens ends a prompt.
 
 The piece of a chunk that stops between two layers leaves both in agreement too, and what is remembered of the slots stays so
 (`piece-agrees`).
@@ -281,9 +282,9 @@ remembered, and that `stage` agrees with it, whatever the driver is doing:
 | What it is doing | What holds |
 | :--- | :--- |
 | Nothing (`Rests`), or a chunk that may stop between two layers (`Layers`) | The orders that wait lead from what the mover has now to what is remembered (`Settled` in `begin/specs/Settled.antt`). While an order for memory has no answer yet, `stage` agrees already, so the slabs can be given back |
-| The passes of a turn (`Turn`) | What was remembered fitted when the turn began, and `stage` has seen the `Run`s of its first passes since, each once and in turn. Only the masks for the next pass come between them, and what the Engram is to read before the first one. The masks that wait are always just those that the next pass needs (`Masks_so` in `drive/specs/Masks.antt`) |
+| The passes of a turn (`Turn`) | What was remembered fitted when the turn began, and `stage` has seen the `Run`s of its first passes since, each once and in turn. Only what the Engram is to read comes before the first one, and nothing between them |
 | The pass of a turn with branches (`Tries`) | The `Fork` waits, or it has gone out, and the `Run` behind it has the same branches |
-| The question for the experts (`Asks`) | All passes of the turn have run, and nothing but this question comes before the turn ends |
+| The question for the experts, or which tokens stay (`Asks`) | All passes of the turn have run, and nothing but these questions comes before the turn ends. The rows that `redraw` asks about are rows of the last pass, or the last ones of their slots |
 
 While a slot has a request, something can always run. A planned turn has a part for somebody, a chunk that has stopped is still
 there, and a turn with passes left has a next one (`Has_more` in `drive/specs/More.antt`, `ghost more` in `Drive`). The driver
@@ -292,8 +293,8 @@ once had a message for the other case, that requests were left and nothing could
 `stage` takes every order that isn't a `Run`, and so does `shown`, which knows the pictures. So the driver needs no way out for
 the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` in `Drive`).
 
-- For memory, checkpoints, prompts that begin or go on, masks, the choice of a first token and the question for the experts, that
-  follows from what the driver remembers.
+- For memory, checkpoints, prompts that begin or go on, the choice of a first token, rows that draw again or are weighed, and the
+  question for the experts, that follows from what the driver remembers.
 - For drafts, branches and pictures the driver asks both first, and there is always a way on if one says no: the slot doesn't
   draft, the drafter's plan stays as it is, the pass has no branch, or the request with the picture ends.
 - `Join` and `Shorten` end a turn. `Join` names a branch only if its rows ran, and never more of them than ran. A `Shorten` may
@@ -301,8 +302,8 @@ the case that one of them doesn't (`tell` in `drive/src/lib.rt`, `ghost taken` i
   nobody else (`Writers_last` in `forwards/specs/Turn.antt`), and only these have drafts. So each slot of a `Shorten` ran just
   before it, with the rows that the driver counts from (`drive/proofs/Shortening.antt`).
 
-For a `Run`, `stage` asks six things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
-branches that were ordered, that each mask is for one of its rows, that the pages of its copies have memory, that its slots have all
+For a `Run`, `stage` asks five things: that the pass has the right form (`asked_well` in `stage/specs/Lib.antt`), that it has the
+branches that were ordered, that the pages of its copies have memory, that its slots have all
 rows that it needs (`prompts_go_on`), and that they are where it begins (`half_takes` for a chunk that has stopped, `part_takes`
 for all others). All of this is proved, so nobody looks at any of it while the
 engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.antt`, `drive/proofs/Spelled.antt`):
@@ -318,7 +319,6 @@ engine runs (`Stage::run_held`, `drive/proofs/Formed.antt`, `drive/proofs/Going.
   comes from the settings, and nothing changes it later (`ghost paced` in `Drive`).
 - **It has just the branches that were ordered.** For a turn without any, that holds before each pass, not only before the first
   (`drive/proofs/Midway.antt`). For one with branches, see below.
-- **Each mask is for a row of this pass** (`drive/proofs/Below.antt`).
 - **The pages of a copy exist, are two different ones and have memory.** They have had it since the copy was owed
   (`drive/specs/Follows.antt`), and a slab with memory for the pool has it for the mover too (`drive/proofs/Covered.antt`).
 - **No row is missing that a slot needs.** An earlier chunk of a prompt leaves rows out that only the prompt's end needs. Nobody but
@@ -370,8 +370,8 @@ is proved too, so nobody looks (`Shown::run_held`, `drive/proofs/Flown.antt`):
 there twice. It is proved that `message` writes every order that the driver makes (`Sendable` in `orders/specs`), in three steps:
 
 - **Each order is made right** (`Made` in `orders/specs`). The slabs that get or lose memory rise, and there are never more than
-  1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. The masks have 4,040 words for each row, and
-  their rows rise. The rows of each picture are as many as its size says. Each type that holds orders says it of its own
+  1,048,576. No slot is cut, begun, or chosen for twice, since the parts of a pass rise. At most eight rows
+  draw again or are weighed in one order, and the masks have 4,040 words for each. The rows of each picture are as many as its size says. Each type that holds orders says it of its own
   (`ghost made` in `Books` and `Drive`), so it is proved where the order is made (`drive/proofs/Making.antt`).
 - **What `stage` takes is short enough.** It never has more than 64 slots, and none is longer than 1,048,576 tokens (`Within` in
   `stage/specs`). So a list with something for each slot is short, and so are the tokens to replay (`stage/lemmas/Goes.antt`).
@@ -519,37 +519,57 @@ stopped runs as its first layers did, whatever this bit says then.
 ds41-fast keeps the rows of recent pictures in the memory of rank 0's host. The mover needs nothing for that: the engine
 sends `Discard` later, and gives the same number to `Place` again.
 
-## Answers that follow a schema
+## Which tokens may come
 
-`response_format` of a chat and `text.format` of a response can ask for an answer that is JSON, or that follows a JSON
-schema. In ds41-fast that needs `DS41_JSON_SCHEMA=1`. Here it is always so.
+Two things can keep a token from coming. `response_format` of a chat and `text.format` of a response can ask for an answer that
+is JSON, or that follows a JSON schema. In ds41-fast that needs `DS41_JSON_SCHEMA=1`. Here it is always so. And with a
+temperature, `top_p`, `top_k` and `min_p` let only the likeliest tokens come.
 
-1. `intake` reads the field with `schema`, which makes a grammar of it, or refuses the request. The prompt says at the end
+A pass knows nothing of either. Its rows draw among all tokens. The noise of a token depends on the seed, the position and the
+token alone, so a token that may come is also the one that the row would give if only such tokens could come. `redraw` looks
+at the tokens of these requests before anybody gets them, and the mover says more about those that may not stay:
+
+1. `intake` reads the schema with `schema`, which makes a grammar of it, or refuses the request. The prompt says at the end
    of its first message which schema it is (`ask::with_form`). Stop texts can't be combined with it, nor a tool that has
    to be called.
 2. If the prompt begins the thinking, the answer begins after `</think>`. Until then every token may come but the one
    that ends the text.
-3. `forms` keeps the grammar of each such request, and where its answer is. Before a pass in which it gets tokens, `drive`
-   sends `Mask`: for the row after its text, and for the row after each of its drafts, one bit for each token that may
-   come. A draft that may not come isn't sent at all, nor one that ends the text.
-4. The mover takes the best token among those, and with a temperature it draws among those.
-5. What comes back goes through the grammar again before the client gets it. The answer ends when nothing more may come,
+3. `forms` keeps the grammar of each such request, and where its answer is. A draft that may not come isn't sent at all, nor
+   one that ends the text.
+4. `sieve::take` says which filter a request has. Without a temperature it has none, and a `top_k` of 1 is the same as no
+   temperature.
+5. When all passes of a turn have run, `drive/src/again.rt` finds the rows of these requests. For all other requests nothing is
+   looked at, and no order goes out.
+6. If the grammar refuses a token, `Redraw` asks for the row's best one among those that may come. If the request has a filter,
+   `Weigh` asks how much stands ahead of the token, and of the best one that is kept, and `sieve::pick` chooses.
+7. A row after a draft only counts if the row before it gave that draft. So this goes in rounds, until each row that counts has
+   its token. Only then the turn ends.
+8. What comes back goes through the grammar again before the client gets it. The answer ends when nothing more may come,
    or with the token that ends the text where the text is whole.
-6. If no token can come any more, the request ends with the error `grammar_fault`. That takes a vocabulary without some
+9. If no token can come any more, the request ends with the error `grammar_fault`. That takes a vocabulary without some
    byte, since a grammar only goes where a right text goes on.
+
+The first token of a request whose whole prompt was in a checkpoint goes the same way after `Choose`.
 
 | Kind | Order | Words | Answer |
 | :--- | :--- | :--- | :--- |
-| 49 | `Mask` | row*, word* | `Done` |
+| 50 | `Redraw` | (row or none, slot, position, sample)*, word* | `Tokens` |
+| 51 | `Weigh` | (row or none, slot, position, sample, the token that it gave, `top_p`, `top_k`, `min_p`)*, word* | `Weighed` |
 
-There are 4,040 words for each row, and token `n` may come if bit `n % 32` of word `n / 32` is 1. The rows are those that
-get a token: all rows of the parts if the slots write, the end of each part at a prompt's end, and the slots of a `Choose`.
+There are up to eight rows, and 4,040 words for each, or none in a `Weigh` without masks. Token `n` may come if bit `n % 32` of
+word `n / 32` is 1. A row without a number is the last one of its slot.
 
-It is proved that the client gets the beginning of a right text whatever the GPUs give, and all of one if the answer ends
-as a whole one (`right` of `Forms::heard`). It is also proved that each row gets the mask of its own place in its own
-request's answer (`Masked` in `drive/specs/Limits.antt`), and that whenever a pass comes next, the mover has just the masks
-that it needs (`Masks_so` in `drive/specs/Masks.antt`). The driver once looked at them again before each pass. Now its type
-says that they are right. A new request can't change them, since its number is one that nobody here has. That the kernels choose only among those tokens is tested, not proved. If they didn't, the request would end.
+This is proved:
+
+- Each row that counts ends with the token that it should have (`right` in `redraw/specs`), if the mover's answers are true to
+  the row: a `Redraw` gives the best token of the mask, and `Weigh` says of the row what `Tells` in `sieve/specs/Lib.antt` says.
+  Then `pick` gives the token that the definition of the filters names (`picks` in `sieve/lemmas/Picks.antt`). The definition
+  speaks of the row's logits, but how likely a token is, the mover computes with floats. That is tested.
+- Whatever the mover says, no token that a grammar refuses gets through (`fine`), and each round settles a row, so there is an end
+  (`less`).
+- The client gets the beginning of a right text whatever the GPUs give, and all of one if the answer ends as a whole one (`right`
+  of `Forms::heard`).
+- A request without a schema and without a filter gets what the passes gave (`given_after` in `drive/specs/Again.antt`).
 
 ## The memory of the pages
 

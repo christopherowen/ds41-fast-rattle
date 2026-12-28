@@ -8,7 +8,8 @@ from Rattle.admit.specs.Memory use Sound
 from Rattle.admit.types use memory-Memory as Memory
 from Rattle.drive.crate.proofs.ForkPages use forks-copy
 from Rattle.drive.crate.proofs.Forking {𝓁} use
-    Beside, asks-beside, goes-beside, is-one, splits-enough, splits-go, splits-half, splits-shown, splits-takes, splits-well
+    Beside, asks-beside, goes-beside, is-one, splits-enough, splits-go, splits-half, splits-shown, splits-takes,
+    splits-well
 from Rattle.drive.crate.proofs.Spelled {𝓁} use all-fit, forks-spelled, part-spelled
 from Rattle.drive.crate.proofs.Pages use Pages_so
 from Rattle.drive.crate.proofs.Parting use splits-there
@@ -181,4 +182,4 @@ try_out-pass-books-requires-clause-splits it _ =
     let enough : 192 ≤ it.args.stage.most = omega only (it.requires.sized.0, it.ranges.books-invariant.takes.0) in
     splits-as it.args.stage it.args.shown.places forward.now.kind it.engine.ensures.value it.as_slice.ensures.value it.as_slice-2.ensures.value
       it.as_slice-3.ensures.value
-      (splits-there {𝓁} tries it.requires.fit {forward = forward.now} found it.args.shown.places it.requires.shows.1 it.requires.masked.1 enough)
+      (splits-there {𝓁} tries it.requires.fit {forward = forward.now} found it.args.shown.places it.requires.shows.1 enough)

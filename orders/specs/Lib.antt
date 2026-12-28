@@ -790,6 +790,8 @@ Can_wait Order.Experts = ⊥
 Can_wait (Order.Load _ _ _ _ _ _) = ⊥
 Can_wait (Order.Run _ _ _) = ⊥
 Can_wait (Order.RunScored _ _ _) = ⊥
+Can_wait (Order.Redraw _ _) = ⊥
+Can_wait (Order.Weigh _ _) = ⊥
 Can_wait (Order.Row _) = ⊥
 Can_wait _ = ⊤
 

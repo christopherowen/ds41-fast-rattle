@@ -9,8 +9,12 @@ from Rattle.begin.specs.Lemmas.Settled use settled-before, settled-drafts, settl
 from Rattle.begin.specs.Settled use Settled
 from Rattle.begin.specs.Told use Told
 from Rattle.cut.types use Config
+from Rattle.drive.crate.proofs.Asked use Only_asks, asked-halves, asked-shows, asked-slabs, asked-steps, asking-at, only-asks, asked-checks
+from Rattle.drive.crate.proofs.Carried use shows-at
+from Rattle.drive.crate.proofs.Checking use checks-at, waits-unasked
 from Rattle.drive.crate.proofs.Choosing use
-    ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says, turn-fits
+    ahead-shows, follows-first, follows-plain, goes-at, layers-match, pictures-only, settled-agreed, settled-says,
+    turn-fits
 from Rattle.drive.crate.proofs.Chunk use Next_narrow, ends-read, next-narrow, only-writers
 from Rattle.drive.crate.proofs.Counting use pass-few
 from Rattle.drive.crate.proofs.Halfway use halves-at, keeps-half, piece-from, then-alone, then-before, turn-from
@@ -18,21 +22,26 @@ from Rattle.drive.crate.proofs.Halves use then-more
 from Rattle.drive.crate.proofs.Narrow use larger-is, turn-narrow
 from Rattle.drive.crate.proofs.Queue use empty, first
 from Rattle.drive.crate.proofs.Stepping use no-map-ahead
-from Rattle.drive.crate.proofs.Taking use first-taken, taken-with, waits-shows
+from Rattle.drive.crate.proofs.Taking use first-taken, waits-shows
 from Rattle.drive.crate.proofs.Waits use Slabs_right, slabs-as, slabs-at, waits-before, waits-none, waits-same
+from Rattle.drive.specs.Again use Asking, Checks_so, None_asked, None_chosen
 from Rattle.drive.specs.Few use writing
-from Rattle.drive.specs.Halves use Then_half, half_in, stopped_at
+from Rattle.drive.specs.Halves use Halves_so, Then_half, half_in, stopped_at
 from Rattle.drive.specs.Lines use Has_lines
 from Rattle.drive.specs.Matches use Matches
-from Rattle.drive.specs.Memory use Waits_so, mapped_in
+from Rattle.drive.specs.Memory use Slabs_so, Waits_so, mapped_in
 from Rattle.drive.specs.Pictured use Shows_right
+from Rattle.drive.specs.Shown use Shows_so
 from Rattle.drive.specs.Sizes use Takes_all, sized-still, widest
-from Rattle.drive.specs.Steps use Turn_fits
-from Rattle.drive.types use Doing, books-Books as Books, books-Settings as Settings
+from Rattle.drive.specs.Steps use Steps, Turn_fits
+from Rattle.drive.specs.Taken use Both_take
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, books-Settings as Settings
 from Rattle.guesses.specs use all_of
 from Rattle.order.types use Order as Rule
-from Rattle.orders.specs use All_wait, kind
+from Rattle.orders.specs use All_wait, Made, kind
 from Rattle.orders.types use Order
+from Rattle.redraw.specs use order_of
+from Rattle.redraw.types use Check
 from Rattle.serve.specs use Sane
 from Rattle.serve.types use Engine, Want
 from Rattle.stage.specs use used
@@ -43,7 +52,7 @@ from Rattle.turn.types use Waits
 from Rattle.weave.specs use begun_part
 from std.List use List, [], ◌∷◌
 from std.Logic use inl, inr
-from std.Option use none
+from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev Right : Stage → Books → Stepper → Type 0
@@ -102,10 +111,32 @@ begin-say-requires-clause-taken it =
       | inl way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) way.ranges-returned-books.books-invariant.waits
       | inr way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) it.ranges.books-invariant.waits
     ] in
-    ((first-taken {Good = Matches now.pasts it.if-len-eq0.stepper.inner} order it.borrow-remove.new
-          (subst (Waits_so now.mapping (mapped_in it.if-len-eq0.stepper.inner.engine) it.args.stage.mapped) is slabs)
-          (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) is right),
-        waits-shows order (subst All_wait is waits).0), tt)
+    (first-taken {Good = Matches now.pasts it.if-len-eq0.stepper.inner} order it.borrow-remove.new
+        (subst (Waits_so now.mapping (mapped_in it.if-len-eq0.stepper.inner.engine) it.args.stage.mapped) is slabs)
+        (subst (Settled (Matches now.pasts it.if-len-eq0.stepper.inner) it.args.stage) is right),
+      waits-shows order (subst All_wait is waits).0)
+
+-- None of those that wait asks about tokens.
+pub begin-say-requires-clause-checks : goal.begin-say-requires-clause-checks-goal
+begin-say-requires-clause-checks it =
+    let now = it.if-len-eq0.books in
+    let is = first {𝓁} now.orders it.borrow-remove.new it.remove-order.result it.remove-order.ensures.value it.remove-order.ensures.rest in
+    let waits : All_wait now.orders = elim it.if-len-eq0.branch [
+      | inl way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) way.ranges-returned-books.books-invariant.waits
+      | inr way ↦ subst (λ (books : Books). All_wait books.orders) (sym way.books-is) it.ranges.books-invariant.waits
+    ] in
+    (tt, waits-unasked it.remove-order.result (subst All_wait is waits).0)
+
+-- Nor does what else goes out between two turns.
+pub begin-say-in-Some-requires-clause-checks : goal.begin-say-in-Some-requires-clause-checks-goal
+begin-say-in-Some-requires-clause-checks it =
+    let (_, _, is) = it.guess.ensures.drafts it.in-Some.field-0 it.in-Some.is in
+    (tt, subst (λ order. None_asked (some order)) (sym is) tt)
+
+pub begin-say-in-Some-2-requires-clause-checks : goal.begin-say-in-Some-2-requires-clause-checks-goal
+begin-say-in-Some-2-requires-clause-checks it =
+    (tt, subst (λ order. None_asked (some order) × None_chosen (some order))
+      (sym (it.ahead.ensures.is it.in-Some-ahead.field-0 it.in-Some-ahead.is).3) (tt, tt))
 
 pub begin-invariant_of-result : goal.begin-invariant_of-result-goal
 begin-invariant_of-result it =
@@ -132,7 +163,7 @@ begin-invariant_of-result it =
         | inl way ↦ halved-as way.books-is way.stepper-is (then-more {stage = it.args.stage} way.make_room.ensures.halves it.requires.halves)
         | inr way ↦ halved-as way.books-is way.stepper-is it.requires.halves
       ];
-      taken = (tt, tt); masked = _;
+      taken = tt; checks = _;
       shows = elim it.if-len-eq0.branch [
         | inl way ↦ subst (λ (stepper : Stepper). Shows_right it.if-len-eq0.books stepper it.args.shown.places) (sym way.stepper-is)
             (subst (λ (books : Books). Shows_right books way.borrow-make_room.new it.args.shown.places) (sym way.books-is)
@@ -326,12 +357,73 @@ impl-Drive-comes-say-in-Some-requires-clause-steps it =
     settled-before order no_map (it.follow.ensures.takes order it.in-Some-follow.is)
       same settled
 
--- The question for the experts.
+-- The question about tokens that may not stay.
+mod _ (old : Drive) {check : Check} (is : old.checking ≡ some check) (nothing : old.sent ≡ Sent.Nothing)
+    (none_held : old.held ≡ none) (right : Checks_so old.books old.checking old.doing old.sent old.stage old.held) where
+  asking : Asking old.books check old.doing Sent.Nothing old.stage none
+  asking = asking-at old is nothing none_held right
+  only-now : Only_asks (order_of check) old.stage old.shown
+  only-now = only-asks check asking.good asking.still
+
+pub impl-Drive-comes-say-requires-clause-steps : goal.impl-Drive-comes-say-requires-clause-steps-goal
+impl-Drive-comes-say-requires-clause-steps it =
+    let old = it.args.self in
+    let its = asking old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    let only = only-now old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst (λ order. Steps old.doing Sent.Nothing old.stage (some order) old.books.orders old.books.pasts) (sym it.order-order.ensures.value)
+      (asked-steps only old.books old.doing its.whose (goes-at old old.doing refl it.requires.nothing it.in-None.is it.ranges.self-invariant.steps))
+
+pub impl-Drive-comes-say-requires-clause-memory : goal.impl-Drive-comes-say-requires-clause-memory-goal
+impl-Drive-comes-say-requires-clause-memory it =
+    let old = it.args.self in
+    let only = only-now old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst (λ order. Slabs_so old.doing Sent.Nothing old.stage (some order) old.books) (sym it.order-order.ensures.value)
+      (asked-slabs only old.doing {books = old.books} (slabs-at old old.doing refl it.requires.nothing it.in-None.is it.ranges.self-invariant.memory))
+
+pub impl-Drive-comes-say-requires-clause-halves : goal.impl-Drive-comes-say-requires-clause-halves-goal
+impl-Drive-comes-say-requires-clause-halves it =
+    let old = it.args.self in
+    let its = asking old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    let only = only-now old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst (λ order. Halves_so old.doing Sent.Nothing old.stage (some order) old.books.orders old.books.pasts) (sym it.order-order.ensures.value)
+      (asked-halves only old.books old.doing its.whose (halves-at old refl it.requires.nothing it.in-None.is it.ranges.self-invariant.halves))
+
 pub impl-Drive-comes-say-requires-clause-taken : goal.impl-Drive-comes-say-requires-clause-taken-goal
 impl-Drive-comes-say-requires-clause-taken it =
     let old = it.args.self in
-    let asks = (taken-with old it.in-Asks.is it.requires.nothing it.ranges.self-invariant.taken).1 in
-    (((old.stage, grind only asks), (_, refl)), asks)
+    let only = only-now old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst (λ order. Both_take order old.stage old.shown) (sym it.order-order.ensures.value) ((old.stage, only.given), only.shows)
+
+pub impl-Drive-comes-say-requires-clause-shows : goal.impl-Drive-comes-say-requires-clause-shows-goal
+impl-Drive-comes-say-requires-clause-shows it =
+    let old = it.args.self in
+    let its = asking old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    let only = only-now old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst (λ order. Shows_so old.doing Sent.Nothing old.stage old.shown (some order) old.books.album old.books.pasts old.books.orders)
+      (sym it.order-order.ensures.value)
+      (asked-shows only old.books old.doing its.whose (shows-at old refl it.requires.nothing it.in-None.is it.ranges.self-invariant.shows))
+
+pub impl-Drive-comes-say-requires-clause-checks : goal.impl-Drive-comes-say-requires-clause-checks-goal
+impl-Drive-comes-say-requires-clause-checks it =
+    let old = it.args.self in
+    let its = asking old it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    let new : Books = record old.books { now = record { time = it.args.times.now.now; free = it.args.free; } } in
+    subst (λ order. Checks_so new (some it.in-Some-checking.field-0) old.doing Sent.Nothing old.stage (some order))
+      (sym it.order-order.ensures.value) (asked-checks {old = old.books} {new = new} old.doing refl refl refl refl its)
+
+pub impl-Drive-comes-say-requires-clause-made : goal.impl-Drive-comes-say-requires-clause-made-goal
+impl-Drive-comes-say-requires-clause-made it =
+    let only = only-now it.args.self it.in-Some-checking.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks in
+    subst Made (sym it.order-order.ensures.value) only.made
+
+-- The question for the experts.
+pub impl-Drive-comes-say-in-Asks-requires-clause-taken : goal.impl-Drive-comes-say-in-Asks-requires-clause-taken-goal
+impl-Drive-comes-say-in-Asks-requires-clause-taken it =
+    let old = it.args.self in
+    let so = subst (λ checking. Checks_so old.books checking (Doing.Asks it.in-Asks.field-0 it.in-Asks.field-1 it.in-Asks.field-2
+        it.in-Asks.field-3 it.in-Asks.field-4) Sent.Nothing old.stage none) it.in-None-checking.is
+      (checks-at old it.in-Asks.is it.requires.nothing it.in-None.is it.ranges.self-invariant.checks) in
+    ((old.stage, grind only so.0.1), (_, refl))
 
 pub impl-Drive-comes-say-in-Some-requires-clause-memory : goal.impl-Drive-comes-say-in-Some-requires-clause-memory-goal
 impl-Drive-comes-say-in-Some-requires-clause-memory it =
@@ -395,12 +487,12 @@ impl-Drive-comes-say-in-Some-2-requires-clause-memory it =
 pub impl-Drive-comes-say-in-Some-2-requires-clause-taken : goal.impl-Drive-comes-say-in-Some-2-requires-clause-taken-goal
 impl-Drive-comes-say-in-Some-2-requires-clause-taken it =
     let (_, _, taken, shows) = it.prepare.ensures.first it.in-Some-prepare.field-0 it.in-Some-prepare.is in
-    ((taken, shows), tt)
+    (taken, shows)
 
 pub begin-say-in-Some-2-requires-clause-taken : goal.begin-say-in-Some-2-requires-clause-taken-goal
 begin-say-in-Some-2-requires-clause-taken it =
     let order = it.in-Some-ahead.field-0 in
-    (((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3)), tt)
+    ((_, it.ahead.ensures.value order it.in-Some-ahead.is), ahead-shows order (ap kind (it.ahead.ensures.is order it.in-Some-ahead.is).3))
 
 -- ## The chunk that has stopped
 

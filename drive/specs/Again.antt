@@ -1,0 +1,265 @@
+-- Which rows of a turn draw again before anybody gets its tokens, and what is so meanwhile. A pass draws among all tokens. If a
+-- request has a grammar or a filter, its tokens are looked at first. Start at `Checks_so`, and for what comes of it at
+-- `All_checked`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.drive.specs use line_of
+from Rattle.drive.specs.Few use Fits_in
+from Rattle.drive.specs.Limits use first_in, has_one, heads_in
+from Rattle.drive.specs.Steps use engine_in, parts_in
+from Rattle.drive.types use Doing, Sent, books-Books as Books, request-Line as Line, request-Waiting as Waiting
+from Rattle.forms.specs use session_of
+from Rattle.forms.types use Form, Forms
+from Rattle.forwards.types use Forward
+from Rattle.lead.specs use nobody
+from Rattle.orders.specs use right_sample
+from Rattle.orders.types use Order
+from Rattle.redraw.specs use Each, Finished, Good_check, allowed, has_filter, order_of, row_of
+from Rattle.redraw.types use Check, Path
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job, Part
+from Rattle.stage.specs use ends_at, is_open
+from Rattle.stage.types use Stage
+from Rattle.step.types use Running
+from RattleGenerated.Prelude use None, Some, cond, leb, ⊤
+from native.Bool use eqb
+from native.List use get_elem?, get_or, length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ## Whose tokens are looked at
+
+abbrev pub filters : Option Line → Bool
+filters None = false
+filters (Some line) = has_filter line.filter
+
+-- Whether the request has a grammar, or a filter.
+abbrev pub is_held : List Form → List Line → (id : ℕ) → Bool
+is_held forms lines id = has_one (session_of id forms) || filters (line_of id lines)
+
+abbrev pub held_job : List Form → List Line → (full : Bool) → (reach : ℕ) → Option Job → Option ℕ
+held_job _ _ _ _ None = None
+held_job forms lines full reach (Some job) = cond (is_held forms lines job.id && (full && leb job.prompt reach)) (Some job.id) None
+
+-- The request of this part, if its tokens are looked at and it has one for each row: the token after its text, and those after
+-- its drafts. A part in the midst of a prompt has none, even if the mover gave it one.
+abbrev pub held_in : List Form → List Line → Engine → Part → (own : List (Option ℕ)) → Option ℕ
+held_in forms lines engine part own =
+    held_job forms lines (eqb (length own) (length part.drafts + 1)) (part.from + length part.tokens) (job_of part.slot engine)
+
+-- What this part gave, as `redraw` has it. Its rows draw with the same noise as in the pass: that depends on the request's seed and
+-- on where they stand.
+pub record Stands_for (lines : List Line) (engine : Engine) (part : Part) (path : Path) : Type 0 where
+  pub job : Job
+  pub line : Line
+  pub is_job : job_of part.slot engine ≡ Some job
+  pub is_line : line_of job.id lines ≡ Some line
+  pub id : path.id ≡ job.id
+  pub slot : path.slot ≡ part.slot
+  pub position : path.position ≡ part.from + length part.tokens - 1
+  pub sample : path.sample ≡ line.sample
+  pub filter : path.filter ≡ line.filter
+  pub drafts : path.drafts ≡ part.drafts
+
+-- ## What is found in a turn
+
+-- The part has a row, and the mover has places for all of its rows.
+abbrev pub Has_room : Engine → Part → Type 0
+Has_room engine part = (job : Job) × (job_of part.slot engine ≡ Some job)
+    × (0 < length part.tokens) × (part.from + length part.tokens + length part.drafts ≤ 1048576)
+
+abbrev pub Rows_there : Engine → List Part → (which : List ℕ) → Type 0
+Rows_there _ _ [] = ⊤
+Rows_there engine parts (at ∷ rest) =
+    ((part : Part) × (get_elem? parts at ≡ Some part) × Has_room engine part) × Rows_there engine parts rest
+
+abbrev pub Runs_well : Engine → List Part → List Forward → Type 0
+Runs_well _ _ [] = ⊤
+Runs_well engine parts (forward ∷ rest) =
+    (Rows_there engine parts forward.parts × Fits_in forward.kind parts forward.parts) × Runs_well engine parts rest
+
+-- Where the first row that gives a token is in the last pass. The end of a prompt is the last row of its slot instead.
+abbrev pub row_for : (writes : Bool) → (row : ℕ) → Part → Option ℕ
+row_for true row part = Some (row + first_in true part)
+row_for false _ _ = None
+
+-- The first of `paths` is one like `One`, if there is somebody to have it, and `Others` tells of the rest.
+abbrev pub Has_path : (held : Option ℕ) → (One : Path → Type 0) → (Others : List Path → Type 0) → List Path → Type 0
+Has_path None _ Others paths = Others paths
+Has_path (Some _) One Others paths = (path : Path) × (later : List Path) × (paths ≡ path ∷ later) × One path × Others later
+
+-- What the part gave, with no row settled.
+abbrev pub Gave : List Line → Engine → Part → (own : List (Option ℕ)) → (row : Option ℕ) → Path → Type 0
+Gave lines engine part own row path =
+    Stands_for lines engine part path × (path.row ≡ row) × (path.tokens ≡ own) × (path.done ≡ 0)
+
+-- `paths` are those of one pass whose tokens are looked at, in the same order. `row` is where its first part begins.
+abbrev pub Found : List Form → List Line → Engine → (writes : Bool) → List Part → (given : List (List (Option ℕ)))
+    → (which : List ℕ) → (row : ℕ) → List Path → Type 0
+Found _ _ _ _ _ _ [] _ paths = paths ≡ []
+Found forms lines engine writes parts given (at ∷ rest) row paths =
+    let part = get_or parts at nobody in
+    let own = get_or given at [] in
+    Has_path (held_in forms lines engine part own) (Gave lines engine part own (row_for writes row part))
+      (Found forms lines engine writes parts given rest (row + heads_in writes part)) paths
+
+-- Such paths come behind those that are there already.
+abbrev pub Adds : (old new : List Path) → (List Path → Type 0) → Type 0
+Adds old new Those = (more : List Path) × (new ≡ old ++ more) × Those more
+
+-- And those of all passes.
+abbrev pub Found_all : List Form → List Line → Engine → List Part → (given : List (List (Option ℕ))) → List Forward → List Path
+    → Type 0
+Found_all _ _ _ _ _ [] paths = paths ≡ []
+Found_all forms lines engine parts given (forward ∷ rest) paths =
+    (one : List Path) × (later : List Path) × (paths ≡ one ++ later)
+      × Found forms lines engine (eqb forward.kind 2) parts given forward.parts 0 one
+      × Found_all forms lines engine parts given rest later
+
+-- ## What comes of it
+
+abbrev pub path_at : (slot : ℕ) → List Path → Option Path
+path_at _ [] = None
+path_at slot (path ∷ rest) = cond (eqb path.slot slot) (Some path) (path_at slot rest)
+
+abbrev pub or_own : Option Path → (own : List (Option ℕ)) → List (Option ℕ)
+or_own None own = own
+or_own (Some path) _ = path.tokens
+
+-- The tokens of each part once these requests have theirs. All others keep what the pass gave.
+abbrev pub given_after : List Path → List Part → (given : List (List (Option ℕ))) → List (List (Option ℕ))
+given_after _ [] _ = []
+given_after _ (_ ∷ _) [] = []
+given_after paths (part ∷ parts) (own ∷ rest) = or_own (path_at part.slot paths) own ∷ given_after paths parts rest
+
+-- `paths` has each request of these parts whose tokens are looked at, and no other.
+pub record Covers (forms : List Form) (lines : List Line) (engine : Engine) (parts : List Part) (given : List (List (Option ℕ)))
+    (paths : List Path) : Type 0 where
+  pub each : (at : ℕ) (part : Part) (own : List (Option ℕ)) (id : ℕ) → get_elem? parts at ≡ Some part → get_elem? given at ≡ Some own
+      → held_in forms lines engine part own ≡ Some id → path_at part.slot paths ≢ None
+  pub stands : (at : ℕ) (part : Part) (path : Path) → get_elem? parts at ≡ Some part → path_at part.slot paths ≡ Some path
+      → Stands_for lines engine part path
+  pub only : (at : ℕ) (path : Path) → get_elem? paths at ≡ Some path
+      → (job : Job) × (job_of path.slot engine ≡ Some job) × (path.id ≡ job.id) × (is_held forms lines job.id ≡ true)
+
+-- The end of all: whoever has a grammar or a filter has only tokens that were looked at. Each row that counts has one that the
+-- grammar lets through, and with a filter it has been weighed.
+abbrev pub All_checked : Forms → List Line → Engine → List Part → (given : List (List (Option ℕ))) → Type 0
+All_checked forms lines engine parts given =
+    (at : ℕ) (part : Part) (own : List (Option ℕ)) (id : ℕ) → get_elem? parts at ≡ Some part → get_elem? given at ≡ Some own
+    → held_in forms.all lines engine part own ≡ Some id
+    → (path : Path) × Stands_for lines engine part path × (path.tokens ≡ own) × Finished (allowed forms) path
+
+-- ## The first token of a request that waits
+
+abbrev pub waits_held : List Form → Waiting → Bool
+waits_held forms one = has_one (session_of one.id forms) || has_filter one.request.filter
+
+abbrev pub First_free : List Form → List Waiting → Type 0
+First_free _ [] = ⊤
+First_free forms (one ∷ _) = waits_held forms one ≡ false
+
+-- This is what a request has of `Choose`.
+abbrev pub Is_first : Waiting → Path → Type 0
+Is_first one path = (path.id ≡ one.id) × (path.drafts ≡ []) × (path.filter ≡ one.request.filter)
+
+-- If the first request that waits has a grammar or a filter, its first token has been looked at, as all others are.
+abbrev pub First_checked : Forms → List Waiting → Option ℕ → Type 0
+First_checked _ [] _ = ⊤
+First_checked forms (one ∷ _) token =
+    waits_held forms.all one ≡ true
+    → (path : Path) × (path.tokens ≡ [ token ]) × Is_first one path × Finished (allowed forms) path
+
+-- ## Meanwhile
+
+-- The mover still has what each of its rows gave.
+abbrev pub Open_path : Stage → Path → Type 0
+Open_path stage path = (row : ℕ) → row ≤ length path.drafts → is_open stage (row_of path row).again ≡ true
+
+abbrev pub Begins : List Waiting → List Path → Type 0
+Begins [] _ = ⊥
+Begins (one ∷ _) paths = (path : Path) × (paths ≡ [ path ]) × Is_first one path
+
+abbrev pub Whose : Books → Doing → List Path → Type 0
+Whose books (Doing.Rests _) paths = Begins books.waiting paths
+Whose books (Doing.Asks run flight _ _ _) paths =
+    Covers books.forms.all books.lines (engine_in run) flight.parts flight.given paths
+Whose _ _ _ = ⊥
+
+-- Its order comes next, or has gone out.
+abbrev pub Is_out : Check → Sent → (held : Option Order) → Type 0
+Is_out check Sent.Nothing held = (held ≡ none) ⊎ (held ≡ some (order_of check))
+Is_out check Sent.Plain held = (held ≡ none) ⊎ (held ≡ some (order_of check))
+Is_out check (Sent.Again weighs count) held =
+    (held ≡ none) × (weighs ≡ check.asks.weighs) × (count ≡ length check.asks.places)
+Is_out _ _ _ = ⊥
+
+pub record Asking (books : Books) (check : Check) (doing : Doing) (sent : Sent) (stage : Stage) (held : Option Order) : Type 0 where
+  pub good : Good_check (allowed books.forms) check
+  pub still : Each (Open_path stage) check.paths
+  pub below : Each (λ path. path.id < books.next_id) check.paths
+  pub out : Is_out check sent held
+  pub whose : Whose books doing check.paths
+
+-- No request of this turn has a grammar or a filter. Only such a turn may have branches.
+abbrev pub None_held : List Form → List Line → Running → Type 0
+None_held forms lines run =
+    (at : ℕ) (part : Part) (job : Job) → get_elem? (parts_in run) at ≡ Some part → job_of part.slot (engine_in run) ≡ Some job
+    → is_held forms lines job.id ≡ false
+
+-- Nothing is asked, and nothing will be before the next pass or `Choose` has its answer.
+abbrev pub None_asked : (held : Option Order) → Type 0
+None_asked (some (Order.Redraw _ _)) = ⊥
+None_asked (some (Order.Weigh _ _)) = ⊥
+None_asked _ = ⊤
+
+abbrev pub None_chosen : (held : Option Order) → Type 0
+None_chosen (some (Order.Choose _)) = ⊥
+None_chosen _ = ⊤
+
+-- The state that `Choose` drew from is still there when its answer comes.
+abbrev pub Chosen_so : Sent → Stage → Type 0
+Chosen_so (Sent.First none) _ = ⊥
+Chosen_so (Sent.First (some one)) stage = (ends_at stage one.slot one.position ≡ true) × (right_sample one ≡ true)
+Chosen_so (Sent.Again _ _) _ = ⊥
+Chosen_so _ _ = ⊤
+
+abbrev pub Not_first : Sent → Type 0
+Not_first (Sent.First _) = ⊥
+Not_first (Sent.Again _ _) = ⊥
+Not_first _ = ⊤
+
+abbrev pub Quiet_so : Books → Doing → Sent → Stage → Type 0
+Quiet_so _ (Doing.Rests _) sent stage = Chosen_so sent stage
+Quiet_so books (Doing.Asks run flight _ _ _) sent stage =
+    Not_first sent × (0 < stage.routed) × All_checked books.forms books.lines (engine_in run) flight.parts flight.given
+Quiet_so books (Doing.Tries run _ _) sent _ = Not_first sent × None_held books.forms.all books.lines run
+Quiet_so _ _ sent _ = Not_first sent
+
+abbrev pub Quiet_held : Doing → (held : Option Order) → Type 0
+Quiet_held (Doing.Rests _) held = None_asked held
+Quiet_held _ held = None_asked held × None_chosen held
+
+-- What is so at every moment. A pass, and the end of a turn, only come when nothing is asked any more.
+abbrev pub Checks_so : Books → (checking : Option Check) → Doing → Sent → Stage → (held : Option Order) → Type 0
+Checks_so books none doing sent stage held = Quiet_so books doing sent stage × Quiet_held doing held
+Checks_so books (some check) doing sent stage held = Asking books check doing sent stage held
+
+-- The first token that came of it.
+abbrev pub token_in : List Path → Option ℕ → Option ℕ
+token_in [] token = token
+token_in (path ∷ _) token = get_or path.tokens 0 token
+
+-- ## A new request
+
+-- A request that came in before still has the grammar that it had, and it is still in its place.
+pub record Came_in (old new : Books) : Type 0 where
+  pub vocabulary : new.forms.vocabulary ≡ old.forms.vocabulary
+  pub width : new.forms.width ≡ old.forms.width
+  pub sessions : (id : ℕ) → id < old.next_id → session_of id new.forms.all ≡ session_of id old.forms.all
+  pub lines : new.lines ≡ old.lines
+  pub next : old.next_id ≤ new.next_id
+  pub waits : (one : Waiting) (rest : List Waiting) → old.waiting ≡ one ∷ rest → (more : List Waiting) × (new.waiting ≡ one ∷ more)

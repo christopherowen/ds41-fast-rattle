@@ -1,0 +1,487 @@
+-- The answers that say which tokens may stay, and those about drafts. They leave the rest of the driver as it was: see `Barely`.
+
+from RattleGenerated.Prelude use None, Some, ThisTarget, ltb, ⊤
+mod Drawn {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.drive.crate.needs {𝓁} as goal
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.begin.specs use Fits, Is_clean
+from Rattle.begin.specs.Mover use World
+from Rattle.drive.crate.proofs.Answering {𝓁} use goes-with
+from Rattle.drive.crate.proofs.Carried use same-view, shows-at, shows-orders, shows-sent, view-shows
+from Rattle.drive.crate.proofs.Checked {𝓁} use given-as
+from Rattle.drive.crate.proofs.Checking use
+    again-asked, came-same, checked-with, checks-answered, checks-at, checks-with, finished-all, first-rests,
+    none-held-quiet, same-checks
+from Rattle.drive.crate.proofs.Halfway use Quiet, gone-quiet, halves-as, halves-at, halves-quiet, halves-slots
+from Rattle.drive.crate.proofs.Lined use lined-with
+from Rattle.drive.crate.proofs.Numbers use line-below
+from Rattle.drive.crate.proofs.Redrawn use
+    asking-moved, begins-checked, begins-moved, below-moved, checked-all, covers-moved, free-checked, nobody-asks,
+    open-moved, token-word
+from Rattle.drive.crate.proofs.Stepping use Is_other, ran-given, steps-answered, steps-too
+from Rattle.drive.crate.proofs.Taking use none-held, taken-with
+from Rattle.drive.crate.proofs.Waits use same-slabs, slabs-with, waits-same
+from Rattle.drive.specs use engine_of, least_of, slots_of
+from Rattle.drive.specs.Again use
+    Asking, Begins, Checks_so, Chosen_so, First_checked, First_free, Open_path, Whose, token_in
+from Rattle.drive.specs.Follows use Follows
+from Rattle.drive.specs.Halves use Halves_so
+from Rattle.drive.specs.Lines use Has_lines, Waiting_below
+from Rattle.drive.specs.Memory use Memory_so, Slabs_so
+from Rattle.drive.specs.Queue use waiting
+from Rattle.drive.specs.Shown use Shows_so
+from Rattle.drive.specs.Sizes use sized-still
+from Rattle.drive.specs.Steps use Goes_so, Steps, engine_in
+from Rattle.drive.types use Doing, Drive, Sent, books-Books as Books, books-Settings as Settings, request-Waiting as Waiting
+from Rattle.forms.types use Forms
+from Rattle.orders.specs use each_fits, in_vocabulary, right_sample, token_fits
+from Rattle.orders.types use Order, Sampling
+from Rattle.redraw.specs use
+    Each, Finished, Good_check, Same_forms, Same_paths, Step_fine, allowed, paths_in, row_after, row_of
+from Rattle.redraw.types use Check, Path
+from Rattle.serve.specs use job_of
+from Rattle.serve.types use Engine, Job
+from Rattle.stage.specs use Within, ends_at, is_open, may_choose
+from Rattle.stage.specs.Lemmas.Goes use chosen-fit
+from Rattle.stage.types use Stage
+from Rattle.step.types use Stepper
+from Rattle.vocabulary.specs use Maybe_word
+from native.List use get_elem?, length
+from std.Bool use Bool, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## What stays as it was
+
+pub record Barely (old new : Books) : Type 0 where
+  pub settings : new.settings ≡ old.settings
+  pub orders : new.orders ≡ old.orders
+  pub mapping : new.mapping ≡ old.mapping
+  pub others : new.others ≡ old.others
+  pub album : new.album ≡ old.album
+  pub lines : new.lines ≡ old.lines
+  pub right : (engine : Engine) (world : World) → Fits old.pasts engine world → Fits new.pasts engine world
+  pub clean : (engine : Engine) → Is_clean old.pasts engine → Is_clean new.pasts engine
+  pub past : (new.pasts.rules ≡ old.pasts.rules) × (new.pasts.slots ≡ old.pasts.slots)
+
+abbrev pub About_tokens : Sent → Type 0
+About_tokens (Sent.First _) = ⊤
+About_tokens (Sent.Again _ _) = ⊤
+About_tokens Sent.Drafts = ⊤
+About_tokens Sent.Follow = ⊤
+About_tokens _ = ⊥
+
+quiet-about : (sent : Sent) → About_tokens sent → Is_other sent × Quiet sent
+quiet-about (Sent.First _) _ = (tt, tt)
+quiet-about (Sent.Again _ _) _ = (tt, tt)
+quiet-about Sent.Drafts _ = (tt, tt)
+quiet-about Sent.Follow _ = (tt, tt)
+quiet-about Sent.Nothing never = absurd never
+quiet-about Sent.Plain never = absurd never
+quiet-about Sent.Map never = absurd never
+quiet-about Sent.Run never = absurd never
+quiet-about Sent.Experts never = absurd never
+quiet-about (Sent.Look _) never = absurd never
+
+memory-about : (sent : Sent) → About_tokens sent → {mapping : List ℕ} {has mapped : List Bool} {orders : List Order}
+    → Memory_so sent mapping has mapped orders → Memory_so Sent.Nothing mapping has mapped orders
+memory-about (Sent.First _) _ so = so
+memory-about (Sent.Again _ _) _ so = so
+memory-about Sent.Drafts _ so = so
+memory-about Sent.Follow _ so = so
+memory-about Sent.Nothing never _ = absurd never
+memory-about Sent.Plain never _ = absurd never
+memory-about Sent.Map never _ = absurd never
+memory-about Sent.Run never _ = absurd never
+memory-about Sent.Experts never _ = absurd never
+memory-about (Sent.Look _) never _ = absurd never
+
+mod _ (old : Drive) {doing : Doing} {sent : Sent} {new : Books} (does : old.doing ≡ doing) (out : old.sent ≡ sent) (about : About_tokens sent)
+    (same : Barely old.books new) where
+  now-size : slots_of old.doing ≡ old.books.settings.slots → slots_of doing ≡ new.settings.slots
+  now-size is = ap slots_of (sym does) ∙ is ∙ ap (λ (settings : Settings). settings.slots) (sym same.settings)
+
+  now-knows : Follows old.books.settings old.books.others (engine_of old.doing) → Follows new.settings new.others (engine_of doing)
+  now-knows is =
+      subst (λ doing. Follows new.settings new.others (engine_of doing)) does
+        (subst (λ settings. Follows settings new.others (engine_of old.doing)) (sym same.settings)
+          (subst (λ others. Follows old.books.settings others (engine_of old.doing)) (sym same.others) is))
+
+  now-lined : Has_lines old.books.lines (engine_of old.doing) → Has_lines new.lines (engine_of doing)
+  now-lined is =
+      subst (λ doing. Has_lines new.lines (engine_of doing)) does
+        (subst (λ lines. Has_lines lines (engine_of old.doing)) (sym same.lines) is)
+
+  now-steps : Goes_so old → Steps doing Sent.Nothing old.stage old.held new.orders new.pasts
+  now-steps goes =
+      subst (λ orders. Steps doing Sent.Nothing old.stage old.held orders new.pasts) (sym same.orders)
+        (steps-too doing (same.right, same.clean, same.past.0, same.past.1)
+          (steps-answered doing sent (quiet-about sent about).0 (goes-with old does out goes)))
+
+  now-memory : Slabs_so old.doing old.sent old.stage old.held old.books → Slabs_so doing Sent.Nothing old.stage old.held new
+  now-memory slabs =
+      waits-same old.books new old.held (same-slabs old.books new same.orders same.mapping refl)
+        (memory-about sent about (slabs-with old does out slabs))
+
+  now-halves : Halves_so old.doing old.sent old.stage old.held old.books.orders old.books.pasts
+      → Halves_so doing Sent.Nothing old.stage old.held new.orders new.pasts
+  now-halves halves =
+      halves-as doing same.orders refl (halves-slots doing same.past.1
+        (halves-quiet doing {sent = sent} (quiet-about sent about).1 tt (halves-at old does out refl halves)))
+
+  now-shows : Shows_so old.doing old.sent old.stage old.shown old.held old.books.album old.books.pasts old.books.orders
+      → Shows_so doing Sent.Nothing old.stage old.shown old.held new.album new.pasts new.orders
+  now-shows shows =
+      shows-orders doing same.orders
+        (view-shows (same-view same.album same.past.1) doing old.held (λ _ so. so)
+          (shows-sent doing {sent = sent} (gone-quiet sent (quiet-about sent about).1) (shows-at old does out refl shows)))
+
+only-forms : (books : Books) (forms : Forms) → Barely books (record books { forms = forms; })
+only-forms _ _ = record {
+  settings = refl; orders = refl; mapping = refl; others = refl; album = refl; lines = refl; right = λ _ _ fits. fits; clean = λ _ clean. clean;
+  past = (refl, refl);
+}
+
+-- ## The first token of a request
+
+some-or-none : (paths : List Path) → (paths ≡ []) ⊎ (paths ≢ [])
+some-or-none [] = inl refl
+some-or-none (_ ∷ _) = inr grind
+
+no-more : (paths : List Path) → length paths ≡ 0 → paths ≡ []
+no-more [] _ = refl
+no-more (_ ∷ _) never = absurd (omega only never)
+
+chosen-fits : (one : Sampling) (stage : Stage) → Chosen_so (Sent.First (some one)) stage → Within stage
+    → (one.slot < 64) × (one.position < 1048576) × (right_sample one ≡ true)
+chosen-fits one stage (ends, right) within =
+    let may : may_choose stage [ one ] ≡ true = grind only ends in
+    let all : each_fits right_sample [ one ] ≡ true = grind only right in
+    let (there, those) = chosen-fit [ one ] stage may within all in
+    (grind only there, grind only those, right)
+
+pub impl-Drive-heard-first_path-paths-requires-clause-fits : goal.impl-Drive-heard-first_path-paths-requires-clause-fits-goal
+impl-Drive-heard-first_path-paths-requires-clause-fits it one is =
+    let old = it.args.self in
+    let (_, _, chosen) = first-rests {books = old.books} old.checking old.doing {chosen = it.in-First.field-0} {stage = old.stage}
+        {held = old.held} (checks-at old refl it.in-First.is refl it.ranges.self-invariant.checks) in
+    let (_, _, _, within) = it.ranges.self-invariant.sized in
+    chosen-fits one old.stage (subst (λ chosen. Chosen_so (Sent.First chosen) old.stage) is chosen) within
+
+-- What there is to look at once `Choose` has its answer.
+abbrev Looks : Books → (chosen : Option Sampling) → (token : Option ℕ) → List Path → Type 0
+Looks books chosen token paths =
+    (one : Sampling) × (path : Path) × (chosen ≡ Some one) × (paths ≡ [ path ]) × Begins books.waiting paths × (path.row ≡ None)
+      × (path.slot ≡ one.slot) × (path.position ≡ one.position) × (path.done ≡ 0) × (path.tokens ≡ [ token ])
+
+waiting-early : (waiting : List Waiting) {next : ℕ} {path : Path} {paths : List Path} → Waiting_below next waiting → Begins waiting paths
+    → get_elem? paths 0 ≡ Some path → path.id < next
+waiting-early [] _ never _ = absurd never
+waiting-early (one ∷ _) {next = next} {path = path} (early, _) (found, is, first) there =
+    let its : found ≡ path = grind only (ap (λ paths. get_elem? paths 0) is, there) in
+    subst (λ id. id < next) (sym (ap (λ (path : Path). path.id) (sym its) ∙ first.0)) early
+
+only-first : {path other : Path} (at : ℕ) → get_elem? [ path ] at ≡ Some other → (at ≡ 0) × (path ≡ other)
+only-first zero is = (refl, grind only is)
+only-first (suc _) never = absurd (grind only never)
+
+looks-open : {books : Books} {stage : Stage} {chosen : Option Sampling} {token : Option ℕ} {paths : List Path}
+    → Chosen_so (Sent.First chosen) stage → ((path : Path) → get_elem? paths 0 ≡ Some path → path.drafts ≡ []) → Looks books chosen token paths
+    → Each (Open_path stage) paths
+looks-open {stage = stage} {paths = paths} right plain (one, path, chose, is, _, row_is, slot, position, _, _) at other there row inside =
+    let (first, same) = only-first at (ap (λ paths. get_elem? paths at) (sym is) ∙ there) in
+    let none_more : row ≡ 0 =
+      omega only (inside, ap (λ (drafts : List ℕ). length drafts) (plain other (ap (get_elem? paths) (sym first) ∙ there))) in
+    let ends : ends_at stage one.slot one.position ≡ true =
+      (subst (λ chosen. Chosen_so (Sent.First chosen) stage) chose right).0 in
+    let place : path.position + row ≡ one.position = omega only (position, none_more) in
+    subst (λ (path : Path). is_open stage (row_of path row).again ≡ true) same
+      (subst (λ first. elim (row_after first row) [
+            | none ↦ ends_at stage path.slot (path.position + row) | some row ↦ ltb row stage.again ] ≡ true) (sym row_is)
+        (subst (λ slot. ends_at stage slot (path.position + row) ≡ true) (sym slot)
+          (subst (λ place. ends_at stage one.slot place ≡ true) (sym place) ends)))
+
+begins-plain : (waiting : List Waiting) {path : Path} {paths : List Path} → Begins waiting paths → get_elem? paths 0 ≡ Some path → path.drafts ≡ []
+begins-plain [] never _ = absurd never
+begins-plain (_ ∷ _) {path = path} (found, is, first) there =
+    let its : found ≡ path = grind only (ap (λ paths. get_elem? paths 0) is, there) in
+    ap (λ (path : Path). path.drafts) (sym its) ∙ first.1
+
+each-early : {next : ℕ} (waiting : List Waiting) {paths : List Path} → Waiting_below next waiting → Begins waiting paths
+    → Each (λ path. path.id < next) paths
+each-early [] _ never _ _ _ = absurd never
+each-early {next = next} (one ∷ rest) {paths = paths} early (found, is, its) at path there =
+    let first : at ≡ 0 = (only-first at (ap (λ paths. get_elem? paths at) (sym is) ∙ there)).0 in
+    waiting-early (one ∷ rest) early (found, is, its) (ap (get_elem? paths) (sym first) ∙ there)
+
+mod _ {books : Books} {stage : Stage} {chosen : Option Sampling} {token : Option ℕ} {paths : List Path}
+    (early : Waiting_below books.next_id books.waiting) (right : Chosen_so (Sent.First chosen) stage)
+    (free : chosen ≢ None → paths ≡ [] → First_free books.forms.all books.waiting) (looks : paths ≢ [] → Looks books chosen token paths) where
+  first-asks : {held : Option Order} (stepper : Stepper) (check : Check) → held ≡ none → Same_paths paths check.paths
+      → Good_check (allowed books.forms) check → Asking books check (Doing.Rests stepper) Sent.Nothing stage held
+  first-asks _ check none_held same good =
+      let some_ : paths ≢ [] = λ none_. nobody-asks check good (no-more check.paths (same.size ∙ ap length none_)) in
+      let its = looks some_ in
+      let (_, _, _, _, begins, _, _, _, _, _) = its in
+      record {
+        good = good;
+        still = open-moved {stage = stage} same
+            (looks-open {books = books} {stage = stage} {chosen = chosen} {token = token} right (λ _ there. begins-plain books.waiting begins there) its);
+        below = below-moved same (each-early books.waiting early begins); out = inl none_held; whose = begins-moved books.waiting same begins;
+      }
+
+never-none : {chosen : Option Sampling} {stage : Stage} → Chosen_so (Sent.First chosen) stage → chosen ≢ None
+never-none {chosen = none} never _ = absurd never
+never-none {chosen = some _} _ is = grind only is
+
+mod _ {books : Books} {forms : Forms} (same : Same_forms books.forms forms) (early : Waiting_below books.next_id books.waiting) where
+  free-too : First_free books.forms.all books.waiting → First_free forms.all books.waiting
+  free-too = on books.waiting early
+    where
+      on : (waiting : List Waiting) → Waiting_below books.next_id waiting → First_free books.forms.all waiting → First_free forms.all waiting
+      on [] _ _ = tt
+      on (one ∷ _) _ free = let (_, _, sessions) = same in grind only (sessions one.id, free)
+
+  begun-checked : {paths after : List Path} (now : Option ℕ) → Begins books.waiting paths → Same_paths paths after
+      → ((at : ℕ) (path : Path) → get_elem? after at ≡ Some path → length path.tokens ≡ length path.drafts + 1)
+      → Each (Finished (allowed books.forms)) after → First_checked forms books.waiting (token_in after now)
+  begun-checked {paths} {after} now begins alike long done =
+      begins-checked {forms = forms} books.waiting after now (begins-moved books.waiting alike begins) long
+        (finished-all (came-same books same) (below-moved alike (each-early books.waiting early begins)) done)
+
+path-tokens : (path : Path) → length path.tokens ≡ length path.drafts + 1 → 0 < length path.tokens
+path-tokens path all = omega only all
+
+-- The answer to `Choose` has tokens of the vocabulary.
+first-word : (tokens : List (Option ℕ)) {token : Option ℕ} → each_fits token_fits tokens ≡ true → get_elem? tokens 0 ≡ Some token → Maybe_word token
+first-word [] _ never _ _ = absurd (grind only never)
+first-word (one ∷ rest) {token = token} fits there word is =
+    let its : one ≡ Some word = grind only (there, is) in
+    let first : token_fits one ≡ true = grind only fits in
+    grind only (first, its)
+
+pub impl-Drive-heard-first_path-paths-requires-clause-word : goal.impl-Drive-heard-first_path-paths-requires-clause-word-goal
+impl-Drive-heard-first_path-paths-requires-clause-word it =
+    let fits : each_fits token_fits it.in-Tokens.tokens ≡ true = subst (λ answer. in_vocabulary answer ≡ true) it.in-Tokens.is it.requires.answer in
+    first-word it.in-Tokens.tokens fits (ap (λ tokens. get_elem? tokens 0) (sym it.deref.ensures.value) ∙ it.element-value.is)
+
+pub impl-Drive-heard-first-requires-clause-word : goal.impl-Drive-heard-first-requires-clause-word-goal
+impl-Drive-heard-first-requires-clause-word it =
+    let paths = it.as_slice.result.now in
+    let fits : each_fits token_fits it.in-Tokens.tokens ≡ true = subst (λ answer. in_vocabulary answer ≡ true) it.in-Tokens.is it.requires.answer in
+    subst Maybe_word (sym it.first_token.ensures.value)
+      (token-word paths it.element-value-2.value (λ at path there. (it.as_slice.range-items-invariant at path there).words)
+        (first-word it.in-Tokens.tokens fits
+          (ap (λ tokens. get_elem? tokens 0) (sym it.deref-in-Settled.ensures.value) ∙ it.element-value-2.is))
+        (λ path there. path-tokens path (it.as_slice.range-items-invariant 0 path there).all))
+
+pub impl-Drive-heard-first-requires-clause-checked : goal.impl-Drive-heard-first-requires-clause-checked-goal
+impl-Drive-heard-first-requires-clause-checked it =
+    let old = it.args.self in
+    let books = old.books in
+    let forms = it.borrow-check.new in
+    let below = it.ranges.self-books-invariant.numbered.1 in
+    let same = it.check.ensures.same in
+    let after = it.as_slice.result.now in
+    let alike : Same_paths it.first_path-paths.result after =
+      subst (Same_paths it.first_path-paths.result) (sym it.as_slice.ensures.value)
+        (subst (λ step. Same_paths it.first_path-paths.result (paths_in step)) it.in-Settled.is it.check.ensures.moved.same) in
+    let done : Each (Finished (allowed books.forms)) after =
+      subst (Each (Finished (allowed books.forms))) (sym it.as_slice.ensures.value)
+        (subst (Step_fine (allowed books.forms)) it.in-Settled.is it.check.ensures.value) in
+    subst (First_checked forms books.waiting) (sym it.first_token.ensures.value)
+      (elim (some-or-none it.first_path-paths.result) [
+        | inl none_ ↦
+            free-checked {forms = forms} books.waiting (token_in after it.element-value-2.value)
+              (free-too {books = books} {forms = forms} same below (it.first_path-paths.ensures.none (chosen-there it.in-First.field-0 it.in-First.is) none_))
+        | inr some_ ↦
+            let (_, _, _, _, begins, _, _, _, _, _) = it.first_path-paths.ensures.some some_ in
+            begun-checked {books = books} {forms = forms} same below it.element-value-2.value begins alike (λ at path there. (it.as_slice.range-items-invariant at path there).all) done
+      ])
+  where
+    chosen-there : (chosen : Option Sampling) → it.args.self.sent ≡ Sent.First chosen → chosen ≢ None
+    chosen-there chosen out =
+        let (_, _, right) = first-rests {books = it.args.self.books} it.args.self.checking it.args.self.doing {chosen = chosen}
+            {stage = it.args.self.stage} {held = it.args.self.held} (checks-at it.args.self refl out refl it.ranges.self-invariant.checks) in
+        never-none {chosen = chosen} {stage = it.args.self.stage} right
+
+pub impl-Drive-heard-invariant_of-result-in-Tokens : goal.impl-Drive-heard-invariant_of-result-in-Tokens-goal
+impl-Drive-heard-invariant_of-result-in-Tokens it =
+    let old = it.args.self in
+    let its = it.ranges.self-invariant in
+    let new = it.match-check.books in
+    let out = it.in-First.is in
+    let (stepper, does, right) = first-rests {books = old.books} old.checking old.doing {chosen = it.in-First.field-0} {stage = old.stage}
+        {held = old.held} (checks-at old refl out refl its.checks) in
+    let none_wait : old.held ≡ none = taken-with old out its.taken in
+    let forms : Books = record old.books { forms = it.borrow-check.new; } in
+    let same : Barely old.books new = elim it.match-check.branch [
+        | inl way ↦ subst (Barely old.books) (sym way.books-is) (only-forms old.books it.borrow-check.new)
+        | inr way ↦ subst (Barely old.books) (sym way.books-is) (record {
+            settings = way.first.ensures.same; orders = way.first.ensures.orders; mapping = way.first.ensures.mapping;
+            others = way.first.ensures.others; album = way.first.ensures.album; lines = way.first.ensures.lines;
+            right = way.first.ensures.right; clean = way.first.ensures.clean; past = way.first.ensures.past;
+          })
+      ] in
+    let checks : Checks_so new it.match-check.checking old.doing Sent.Nothing old.stage old.held = elim it.match-check.branch [
+        | inl way ↦
+            let check = way.in-Open.field-0 in
+            let alike : Same_paths it.first_path-paths.result check.paths =
+              subst (λ step. Same_paths it.first_path-paths.result (paths_in step)) way.in-Open.is it.check.ensures.moved.same in
+            let good : Good_check (allowed old.books.forms) check =
+              subst (Step_fine (allowed old.books.forms)) way.in-Open.is it.check.ensures.value in
+            let asking : Asking old.books check old.doing Sent.Nothing old.stage old.held =
+              subst (λ doing. Asking old.books check doing Sent.Nothing old.stage old.held) (sym does)
+                (first-asks {books = old.books} {stage = old.stage} {chosen = it.in-First.field-0}
+                  it.ranges.self-books-invariant.numbered.1 right it.first_path-paths.ensures.none it.first_path-paths.ensures.some
+                  stepper check none_wait alike good) in
+            subst (λ checking. Checks_so new checking old.doing Sent.Nothing old.stage old.held) (sym way.checking-is)
+              (subst (λ books. Checks_so books (some check) old.doing Sent.Nothing old.stage old.held) (sym way.books-is)
+                (checks-with {old = old.books} (came-same old.books it.check.ensures.same) (some check) old.doing Sent.Nothing {stage = old.stage}
+                  (λ slot job is. line-below old.books.lines job.id it.ranges.self-books-invariant.numbered.0 (its.lined slot job is)) asking))
+        | inr way ↦
+            subst (λ checking. Checks_so new checking old.doing Sent.Nothing old.stage old.held) (sym way.checking-is)
+              (subst (λ doing. Checks_so new none doing Sent.Nothing old.stage old.held) (sym does)
+                (tt, none-held-quiet (Doing.Rests stepper) none_wait))
+      ] in
+    record {
+      size = now-size old refl out tt same its.size; knows = now-knows old refl out tt same its.knows;
+      lined = now-lined old refl out tt same its.lined; tried = its.tried; more = its.more; paced = its.paced; made = its.made;
+      steps = now-steps old refl out tt same its.steps; memory = now-memory old refl out tt same its.memory;
+      halves = now-halves old refl out tt same its.halves; shows = now-shows old refl out tt same its.shows;
+      taken = none-held none_wait; sized = sized-still {stage = old.stage} same.settings its.sized; checks = checks;
+    }
+
+-- ## More about tokens
+
+-- What the mover said of some rows was heard.
+mod _ (old : Drive) {weighs : Bool} {count : ℕ} {check : Check} (out : old.sent ≡ Sent.Again weighs count) (is : old.checking ≡ some check)
+    (checks : Checks_so old.books old.checking old.doing old.sent old.stage old.held) where
+  heard-asking : Asking old.books check old.doing (Sent.Again weighs count) old.stage old.held
+  heard-asking =
+      let (other, some_, asking) = again-asked {books = old.books} old.checking old.doing (checks-at old refl out refl checks) in
+      let its : other ≡ check = grind only (some_, is) in
+      subst (λ check. Asking old.books check old.doing (Sent.Again weighs count) old.stage old.held) its asking
+
+pub impl-Drive-heard-invariant_of-result-in-Open : goal.impl-Drive-heard-invariant_of-result-in-Open-goal
+impl-Drive-heard-invariant_of-result-in-Open it =
+    let old = it.args.self in
+    let its = it.ranges.self-invariant in
+    let out = it.in-Again.is in
+    let after = it.in-Open-step.field-0 in
+    let new : Books = record old.books { forms = it.borrow-heard.new; } in
+    let same = only-forms old.books it.borrow-heard.new in
+    let asking = heard-asking old out it.in-Some.is its.checks in
+    let goes = it.heard-step.ensures.goes it.in-Some-heard.field-0 it.in-Some-heard.is in
+    let alike : Same_paths it.in-Some.field-0.paths after.paths =
+      subst (λ step. Same_paths it.in-Some.field-0.paths (paths_in step)) it.in-Open-step.is goes.same in
+    let good : Good_check (allowed old.books.forms) after = subst (Step_fine (allowed old.books.forms)) it.in-Open-step.is goes.fine in
+    record {
+      size = now-size old refl out tt same its.size; knows = now-knows old refl out tt same its.knows;
+      lined = now-lined old refl out tt same its.lined; tried = its.tried; more = its.more; paced = its.paced; made = its.made;
+      steps = now-steps old refl out tt same its.steps; memory = now-memory old refl out tt same its.memory;
+      halves = now-halves old refl out tt same its.halves; shows = now-shows old refl out tt same its.shows;
+      taken = none-held asking.out.0; sized = its.sized;
+      checks = checks-with {old = old.books} {new = new} (came-same old.books it.heard-step.ensures.same) (some after) old.doing Sent.Nothing
+          {stage = old.stage} (λ slot job is. line-below old.books.lines job.id it.ranges.self-books-invariant.numbered.0 (its.lined slot job is))
+          (asking-moved {books = old.books} old.doing asking good alike);
+    }
+
+pub impl-Drive-heard-first-in-Rests-requires-clause-word : goal.impl-Drive-heard-first-in-Rests-requires-clause-word-goal
+impl-Drive-heard-first-in-Rests-requires-clause-word it =
+    subst Maybe_word (sym it.first_token-in-Rests.ensures.value)
+      (token-word it.as_slice-in-Rests.result.now None (λ at path there. (it.as_slice-in-Rests.range-items-invariant at path there).words)
+        (λ _ never. absurd (grind only never))
+        (λ path there. path-tokens path (it.as_slice-in-Rests.range-items-invariant 0 path there).all))
+
+pub impl-Drive-heard-first-in-Rests-requires-clause-checked : goal.impl-Drive-heard-first-in-Rests-requires-clause-checked-goal
+impl-Drive-heard-first-in-Rests-requires-clause-checked it =
+    let old = it.args.self in
+    let books = old.books in
+    let asking = heard-asking old it.in-Again.is it.in-Some.is it.ranges.self-invariant.checks in
+    let begins : Begins books.waiting it.in-Some.field-0.paths =
+      subst (λ doing. Whose books doing it.in-Some.field-0.paths) it.in-Rests-doing.is asking.whose in
+    let goes = it.heard-step.ensures.goes it.in-Some-heard.field-0 it.in-Some-heard.is in
+    let after = it.as_slice-in-Rests.result.now in
+    let alike : Same_paths it.in-Some.field-0.paths after =
+      subst (Same_paths it.in-Some.field-0.paths) (sym it.as_slice-in-Rests.ensures.value)
+        (subst (λ step. Same_paths it.in-Some.field-0.paths (paths_in step)) it.in-Settled-step.is goes.same) in
+    let done : Each (Finished (allowed books.forms)) after =
+      subst (Each (Finished (allowed books.forms))) (sym it.as_slice-in-Rests.ensures.value)
+        (subst (Step_fine (allowed books.forms)) it.in-Settled-step.is goes.fine) in
+    subst (First_checked it.borrow-heard.new books.waiting) (sym it.first_token-in-Rests.ensures.value)
+      (begun-checked {books = books} {forms = it.borrow-heard.new} it.heard-step.ensures.same it.ranges.self-books-invariant.numbered.1 None begins alike
+        (λ at path there. (it.as_slice-in-Rests.range-items-invariant at path there).all) done)
+
+pub impl-Drive-heard-invariant_of-result-in-Rests-2 : goal.impl-Drive-heard-invariant_of-result-in-Rests-2-goal
+impl-Drive-heard-invariant_of-result-in-Rests-2 it =
+    let old = it.args.self in
+    let its = it.ranges.self-invariant in
+    let out = it.in-Again.is in
+    let does = it.in-Rests-doing.is in
+    let new = it.borrow-first-in-Rests.new in
+    let said = it.first-in-Rests.ensures in
+    let same : Barely old.books new = record {
+      settings = said.same; orders = said.orders; mapping = said.mapping; others = said.others; album = said.album; lines = said.lines;
+      right = said.right; clean = said.clean; past = said.past;
+    } in
+    let none_wait = (heard-asking old out it.in-Some.is its.checks).out.0 in
+    record {
+      size = now-size old does out tt same its.size; knows = now-knows old does out tt same its.knows;
+      lined = now-lined old does out tt same its.lined; tried = tt; more = tt; paced = subst (λ doing. 640 ≤ least_of doing) does its.paced;
+      made = its.made; steps = now-steps old does out tt same its.steps; memory = now-memory old does out tt same its.memory;
+      halves = now-halves old does out tt same its.halves; shows = now-shows old does out tt same its.shows;
+      taken = none-held none_wait; sized = sized-still {stage = old.stage} same.settings its.sized;
+      checks = (tt, none-held-quiet (Doing.Rests it.in-Rests-doing.field-0) none_wait);
+    }
+
+pub impl-Drive-heard-finish-requires-clause-checked : goal.impl-Drive-heard-finish-requires-clause-checked-goal
+impl-Drive-heard-finish-requires-clause-checked it =
+    let old = it.args.self in
+    let books = old.books in
+    let run = it.in-Asks.field-0 in
+    let flight = it.in-Asks.field-1 in
+    let asking = heard-asking old it.in-Again.is it.in-Some.is it.ranges.self-invariant.checks in
+    let covers = subst (λ doing. Whose books doing it.in-Some.field-0.paths) it.in-Asks.is asking.whose in
+    let goes = it.heard-step.ensures.goes it.in-Some-heard.field-0 it.in-Some-heard.is in
+    let after = it.in-Settled-step.field-0 in
+    let alike : Same_paths it.in-Some.field-0.paths after =
+      subst (λ step. Same_paths it.in-Some.field-0.paths (paths_in step)) it.in-Settled-step.is goes.same in
+    let done : Each (Finished (allowed books.forms)) after = subst (Step_fine (allowed books.forms)) it.in-Settled-step.is goes.fine in
+    let early : (slot : ℕ) (job : Job) → job_of slot (engine_in run) ≡ Some job → job.id < books.next_id =
+      λ slot job is. line-below books.lines job.id it.ranges.self-books-invariant.numbered.0 (lined-with old it.in-Asks.is it.ranges.self-invariant.lined slot job is) in
+    given-as {forms = it.borrow-heard.new} {lines = books.lines} {engine = engine_in run} {flight = flight} {now = it.redrawn.result} it.redrawn.ensures.same.0 it.redrawn.ensures.given_is it.as_slice-in-Asks.ensures.value
+      (checked-with (came-same books it.heard-step.ensures.same) early
+        (checked-all {forms = books.forms} (covers-moved alike covers) done))
+
+pub impl-Drive-heard-finish-requires-clause-steps : goal.impl-Drive-heard-finish-requires-clause-steps-goal
+impl-Drive-heard-finish-requires-clause-steps it =
+    let old = it.args.self in
+    let asking = heard-asking old it.in-Again.is it.in-Some.is it.ranges.self-invariant.checks in
+    let (none_wait, (_, ran)) = goes-with old it.in-Asks.is it.in-Again.is it.ranges.self-invariant.steps in
+    (asking.out.0, none_wait, ran-given it.redrawn.ensures.same.0 it.redrawn.ensures.same.1 ran)
+
+-- ## Drafts
+
+pub impl-Drive-heard-invariant_of-result-in-Drafts : goal.impl-Drive-heard-invariant_of-result-in-Drafts-goal
+impl-Drive-heard-invariant_of-result-in-Drafts it =
+    let old = it.args.self in
+    let its = it.ranges.self-invariant in
+    let out = it.in-Drafts.is in
+    let new : Books = record old.books { guesses = it.borrow-heard-in-Drafts.new; } in
+    let same : Barely old.books new = record {
+      settings = refl; orders = refl; mapping = refl; others = refl; album = refl; lines = refl; right = λ _ _ fits. fits;
+      clean = λ _ clean. clean; past = (refl, refl);
+    } in
+    record {
+      size = now-size old refl out tt same its.size; knows = now-knows old refl out tt same its.knows;
+      lined = now-lined old refl out tt same its.lined; tried = its.tried; more = its.more; paced = its.paced; made = its.made;
+      steps = now-steps old refl out tt same its.steps; memory = now-memory old refl out tt same its.memory;
+      halves = now-halves old refl out tt same its.halves; shows = now-shows old refl out tt same its.shows;
+      taken = taken-with old out its.taken; sized = its.sized;
+      checks = checks-answered {old = old.books} {new = new} old.checking old.doing Sent.Drafts {stage = old.stage} {next = old.stage} tt
+          (same-checks old.doing {old = old.books} {new = new} {stage = old.stage} {next = old.stage} refl refl refl)
+          (checks-at old refl out refl its.checks);
+    }

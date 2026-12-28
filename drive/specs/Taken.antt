@@ -1,8 +1,8 @@
 -- `stage` and `shown` take the order that goes out next, whatever it is. Start at `Taken_so`.
 
-from Prim.Native.Nat use ℕ, ◌<◌
+from Prim.Native.Nat use ℕ
 from Rattle.begin.specs.Settled use Taken
-from Rattle.drive.types use Doing, Sent
+from Rattle.drive.types use Sent
 from Rattle.orders.specs use Made
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
@@ -31,26 +31,19 @@ Shows order stage shown = (next : Shown) × (shown-specs.give order (length_for 
 abbrev pub Both_take : Order → Stage → Shown → Type 0
 Both_take order stage shown = Taken order stage × Shows order stage shown
 
--- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, and that to a
--- `Look` may change `shown`, but no order waits like this then.
+-- An order that is held stays so until the last one has its answer. The answer to a `Map` may change `stage`, that to a
+-- `Look` may change `shown`, and that to `Choose` may lead to another order. So no order waits like this then.
 abbrev pub If_held : Stage → Shown → (held : Option Order) → Type 0
 If_held _ _ none = ⊤
 If_held stage shown (some order) = Both_take order stage shown
 
-abbrev pub Held_taken : Sent → Stage → Shown → (held : Option Order) → Type 0
-Held_taken Sent.Map _ _ held = held ≡ none
-Held_taken (Sent.Look _) _ _ held = held ≡ none
-Held_taken _ stage shown held = If_held stage shown held
+abbrev pub Taken_so : Sent → Stage → Shown → (held : Option Order) → Type 0
+Taken_so Sent.Map _ _ held = held ≡ none
+Taken_so (Sent.Look _) _ _ held = held ≡ none
+Taken_so (Sent.First _) _ _ held = held ≡ none
+Taken_so _ stage shown held = If_held stage shown held
 
 -- It is made so that `message` writes it once the mover takes it.
 abbrev pub Held_made : (held : Option Order) → Type 0
 Held_made none = ⊤
 Held_made (some order) = Made order
-
--- The mover only knows which experts a turn had while that is the last thing it did.
-abbrev pub Can_ask : Doing → Stage → Type 0
-Can_ask (Doing.Asks _ _ _ _ _) stage = 0 < stage.routed
-Can_ask _ _ = ⊤
-
-abbrev pub Taken_so : Doing → Sent → Stage → Shown → (held : Option Order) → Type 0
-Taken_so doing sent stage shown held = Held_taken sent stage shown held × Can_ask doing stage

@@ -3,33 +3,31 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Telling {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.drive.crate.needs {𝓁} as goal
-from Prim.Native.Nat use ◌<◌
-from Rattle.begin.specs.Lemmas.Runs use if-some
 from Rattle.begin.types use Pasts
 from Rattle.drive.crate.proofs.Carried use shows-at, shows-told
+from Rattle.drive.crate.proofs.Checking use checks-at, checks-told
 from Rattle.drive.crate.proofs.Expecting {𝓁} use awaits
 from Rattle.drive.crate.proofs.Halfway use halves-at, halves-told
 from Rattle.drive.crate.proofs.Mapped use sizes-stay
-from Rattle.drive.crate.proofs.Masking use masks-at, masks-told
 from Rattle.drive.crate.proofs.Stepping use steps-asked, steps-map, steps-sent, steps-tell
 from Rattle.drive.crate.proofs.Taking use none-taken, taken-with
 from Rattle.drive.crate.proofs.Waits use waits-told
+from Rattle.drive.specs.Again use Checks_so
 from Rattle.drive.specs.Answers use Right_answer
 from Rattle.drive.specs.Halves use Halves_so
-from Rattle.drive.specs.Masks use Masks_so
 from Rattle.drive.specs.Memory use Slabs_so
 from Rattle.drive.specs.Shown use Shows_so
 from Rattle.drive.specs.Sizes use sized-as
-from Rattle.drive.specs.Steps use Steps, awaited_by
-from Rattle.drive.specs.Taken use Both_take, Can_ask, Held_made, Taken_so
+from Rattle.drive.specs.Steps use Steps, awaited_by, first_of
+from Rattle.drive.specs.Taken use Both_take, Held_made, Taken_so
 from Rattle.drive.types use Doing, Drive, Sent
 from Rattle.orders.types use Order
 use Rattle.shown.specs as shown-specs
 from Rattle.stage.specs use give
 from Rattle.stage.types use Stage
-from native.Bool use ltb
+from native.List use length
+from std.Bool use false, true
 from std.List use List
-from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -51,7 +49,11 @@ steps-out : (doing : Doing) (order : Order) {stage next : Stage} {orders : List 
     → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next
     → Steps doing (awaited_by order) next none orders pasts
 steps-out doing (Order.Map slabs) steps given = steps-map doing {slabs = slabs} steps given
-steps-out doing (Order.Choose asked) steps given = steps-sent doing Sent.First _ (steps-tell doing steps given)
+steps-out doing (Order.Choose asked) steps given = steps-sent doing (Sent.First (first_of asked)) _ (steps-tell doing steps given)
+steps-out doing (Order.Redraw rows masks) steps given =
+    steps-sent doing (Sent.Again false (length rows)) _ (steps-tell doing steps given)
+steps-out doing (Order.Weigh rows masks) steps given =
+    steps-sent doing (Sent.Again true (length rows)) _ (steps-tell doing steps given)
 steps-out doing (Order.Draft count slots) steps given = steps-sent doing Sent.Drafts _ (steps-tell doing steps given)
 steps-out doing (Order.Follow before token wanted) steps given = steps-sent doing Sent.Follow _ (steps-tell doing steps given)
 steps-out doing Order.Experts steps given = steps-asked doing (steps-tell doing steps given)
@@ -59,26 +61,11 @@ steps-out doing (Order.Look number high wide patches) steps given =
     steps-sent doing (Sent.Look number) _ (steps-tell doing steps given)
 steps-out doing order steps given = steps-sent doing Sent.Plain _ (steps-tell doing steps given)
 
--- Only the question for the experts goes out then, and it changes nothing.
-still-asks : (doing : Doing) {stage next : Stage} {order : Order} {orders : List Order} {pasts : Pasts}
-    → Steps doing Sent.Nothing stage (some order) orders pasts → give order stage ≡ some next → Can_ask doing stage → Can_ask doing next
-still-asks (Doing.Asks run flight forks _ _) {stage} {next} {order} (_, (are, _)) given asks = elim are [
-  | inl never ↦ absurd (grind only never)
-  | inr are ↦
-      let is : order ≡ Order.Experts = grind only are in
-      let same : stage ≡ next = (if-some (ltb 0 stage.routed) (ap (λ order. give order stage) (sym is) ∙ given)).1 in
-      subst (λ (stage : Stage). 0 < stage.routed) same asks
-]
-still-asks (Doing.Rests _) _ _ _ = tt
-still-asks (Doing.Layers _ _) _ _ _ = tt
-still-asks (Doing.Turn _ _ _) _ _ _ = tt
-still-asks (Doing.Tries _ _ _) _ _ _ = tt
-
 -- Both take it, as the driver's own invariant says.
 takes : (drive : Drive) {order : Order} → drive.sent ≡ Sent.Nothing → drive.held ≡ some order
-    → Taken_so drive.doing drive.sent drive.stage drive.shown drive.held → Both_take order drive.stage drive.shown
+    → Taken_so drive.sent drive.stage drive.shown drive.held → Both_take order drive.stage drive.shown
 takes drive nothing held taken =
-    (subst (λ held. Taken_so drive.doing Sent.Nothing drive.stage drive.shown held) held (taken-with drive refl nothing taken)).0
+    subst (λ held. Taken_so Sent.Nothing drive.stage drive.shown held) held (taken-with drive nothing taken)
 
 pub tell-unwrap-order-allowed : goal.tell-unwrap-order-allowed-goal
 tell-unwrap-order-allowed it never = let (_, held) = it.requires.holds in grind only (held, never)
@@ -110,9 +97,10 @@ tell-invariant_of-result it =
           (steps-out drive.doing order (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given);
       memory = subst (λ sent. Slabs_so drive.doing sent next none drive.books) (sym it.awaited.ensures.value)
           (waits-told order drive.books.orders drive.stage next (slabs-at-hand drive it.requires.nothing held it.ranges.drive-invariant.memory) given);
-      masked = subst (λ sent. Masks_so drive.books.forms.all drive.doing sent next none) (sym it.awaited.ensures.value)
-          (masks-told drive.books.forms.all drive.doing order drive.stage next
-            (masks-at drive refl it.requires.nothing held it.ranges.drive-invariant.masked) given);
+      checks = subst (λ sent. Checks_so drive.books drive.checking drive.doing sent next none) (sym it.awaited.ensures.value)
+          (checks-told drive.books drive.checking drive.doing order (subst Held_made held it.ranges.drive-invariant.made)
+            (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
+            (checks-at drive refl it.requires.nothing held it.ranges.drive-invariant.checks));
       halves = subst (λ sent. Halves_so drive.doing sent next none drive.books.orders drive.books.pasts) (sym it.awaited.ensures.value)
           (halves-told drive.doing order
             (halves-at drive refl it.requires.nothing held it.ranges.drive-invariant.halves) given);
@@ -122,9 +110,7 @@ tell-invariant_of-result it =
             (sym (it.give-2.ensures.value ∙ ap (λ length. shown-specs.give order length drive.shown) it.length_for-length.ensures.value)
               ∙ it.unwrap-2.ensures.value)
             (shows-at drive refl it.requires.nothing held it.ranges.drive-invariant.shows));
-      taken = (none-taken it.awaited.result,
-        still-asks drive.doing (at-hand drive it.requires.nothing held it.ranges.drive-invariant.steps) given
-          it.ranges.drive-invariant.taken.1);
+      taken = none-taken it.awaited.result;
     }
 
 -- The mover's answer to it is one that the driver takes.

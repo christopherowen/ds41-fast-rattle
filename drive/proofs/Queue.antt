@@ -24,22 +24,9 @@ first (one ∷ later) rest order there is = grind only (there, is)
 pub say-returns-clause-all : goal.say-returns-clause-all-goal
 say-returns-clause-all it = all_stay (it.args.order ∷ it.args.books.orders)
 
-pub fly-returns-then-len-gt0-clause-all : goal.fly-returns-then-len-gt0-clause-all-goal
-fly-returns-then-len-gt0-clause-all it =
-    let now = it.borrow-masks.new.orders in
-    let same : it.args.books.orders ≡ now = sym (ap (λ books. books.orders) it.masks-masks.ensures.same) in
-    subst (λ orders. Still_wait orders it.say.result) (sym same) (still_after it.say.result (also now _) it.say.ensures.all)
-
 -- After a pass the books have the same orders.
 pub fly-returns-clause-all : goal.fly-returns-clause-all-goal
-fly-returns-clause-all it =
-    let now = it.if-len-eq0.books.orders in
-    let same : now ≡ it.args.books.orders =
-      elim it.if-len-eq0.branch [
-        | inl way ↦ ap (λ books. books.orders) way.books-is ∙ ap (λ books. books.orders) way.masks-masks.ensures.same
-        | inr way ↦ ap (λ books. books.orders) way.books-is
-      ] in
-    same_ones (sym (it.pass-books.ensures.orders ∙ same))
+fly-returns-clause-all it = same_ones (sym it.pass-books.ensures.orders)
 
 pub try_out-returns-clause-all : goal.try_out-returns-clause-all-goal
 try_out-returns-clause-all it =
@@ -63,14 +50,15 @@ impl-Drive-comes-returns-clause-all it =
     let done : (comes : Comes) → result ≡ comes → Still_wait old.books.orders comes → Still_wait (waiting old.held old.books.orders) result =
       λ comes is wait. from_books old.held result it.in-None.is (subst (Still_wait old.books.orders) (sym is) wait) in
     elim it.after-match-held-2.branch [
-      | inl way ↦ done way.fly.result way.value-is way.fly.ensures.all
-      | inr (inl way) ↦ done way.slice.result way.value-is way.slice.ensures.all
-      | inr (inr (inl way)) ↦ done way.try_out.result way.value-is way.try_out.ensures.all
-      | inr (inr (inr (inl way))) ↦
-          done way.say.result way.value-is (still_after way.say.result (also old.books.orders _) way.say.ensures.all)
+      | inl way ↦ done way.say.result way.value-is (still_after way.say.result (also old.books.orders _) way.say.ensures.all)
+      | inr (inl way) ↦ done way.fly.result way.value-is way.fly.ensures.all
+      | inr (inr (inl way)) ↦ done way.slice.result way.value-is way.slice.ensures.all
+      | inr (inr (inr (inl way))) ↦ done way.try_out.result way.value-is way.try_out.ensures.all
       | inr (inr (inr (inr (inl way)))) ↦
+          done way.say-in-Asks.result way.value-is (still_after way.say-in-Asks.result (also old.books.orders _) way.say-in-Asks.ensures.all)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
           done way.say-in-Some.result way.value-is (still_after way.say-in-Some.result (also old.books.orders _) way.say-in-Some.ensures.all)
-      | inr (inr (inr (inr (inr way)))) ↦
+      | inr (inr (inr (inr (inr (inr way))))) ↦
           done way.say-in-Some-2.result way.value-is
             (subst (λ orders. Still_wait orders way.say-in-Some-2.result)
               (sym (empty old.books.orders (sym way.len.ensures.value ∙ way.if-len-eq0.is))) (none_wait way.say-in-Some-2.result))
@@ -113,8 +101,8 @@ begin-returns-then-len-gt0-clause-all it =
 pub begin-returns-then-not-runs_any-clause-all : goal.begin-returns-then-not-runs_any-clause-all-goal
 begin-returns-then-not-runs_any-clause-all it =
     let rest : Comes = Comes.Rest (record {
-        books = it.if-len-eq0.books; doing = Doing.Rests it.if-len-eq0.stepper; stage = it.args.stage; shown = it.args.shown;
-        sent = Sent.Nothing; held = none;
+        books = it.if-len-eq0.books; doing = Doing.Rests it.if-len-eq0.stepper; checking = none; stage = it.args.stage;
+        shown = it.args.shown; sent = Sent.Nothing; held = none;
       }) in
     kept_or_none {now = it.if-len-eq0.books.orders} rest
       (elim it.if-len-eq0.branch [
