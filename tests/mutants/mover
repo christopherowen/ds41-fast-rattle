@@ -181,26 +181,25 @@ None => stream.read(&slots.last, part(of.slot as usize * HIDDEN, HIDDEN, 1))?,
 =>
 None => stream.read(&slots.last, part(at * HIDDEN, HIDDEN, 1))?,
 ----
-            here[POSITIONS + 2 * at] = of.position;
+        here[POSITIONS + 2 * at] = of.position;
 =>
-            here[POSITIONS + 2 * at] = of.position + 1;
+        here[POSITIONS + 2 * at] = of.position + 1;
 ----
-            here[TEMPERATURES + at] = of.sample.temperature;
+        here[TEMPERATURES + at] = of.sample.temperature;
 =>
-            here[TEMPERATURES + at] = 0;
+        here[TEMPERATURES + at] = 0;
 ----
-            here[WEIGHED + 4 * at] = 1.0_f32.to_bits();
+        here[WEIGHED + 4 * at] = 1.0_f32.to_bits();
 =>
-            here[WEIGHED + at] = 1.0_f32.to_bits();
+        here[WEIGHED + at] = 1.0_f32.to_bits();
 ----
-            here[LIMITED + at / 4] |= 1 << (8 * (at % 4));
+        here[LIMITED + at / 4] |= 1 << (8 * (at % 4));
 =>
-            here[LIMITED + at / 4] |= 1 << (at % 4);
+        here[LIMITED + at / 4] |= 1 << (at % 4);
 ----
-        here[..MASKS].fill(0);
-
+        here[SEEDS + 2 * at + 1] = (of.sample.seed >> 32) as u32;
 =>
-
+        here[SEEDS + 2 * at + 1] = 0;
 ----
         stream.put(&mut self.words, 0, &self.here, ..words)?;
 =>

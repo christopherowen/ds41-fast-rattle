@@ -168,7 +168,7 @@ struct Run {
             }
             case 4: return list(RESET, {uint32_t(below(4)), uint32_t(4 + below(4))});
             case 5: return list(FORGET, {uint32_t(below(1000))});
-            case 6: return Words{CHOOSE, 8, 1, uint32_t(below(8)), uint32_t(below(1000)), 7, 0, 0, 0x3f800000, 0};
+            case 6: return Words{CHOOSE, 6, 1, uint32_t(below(8)), uint32_t(below(1000)), 7, 0, 0};
             default: return below(12) ? Words{WARM, 0} : Words{STOP, 0};
         }
     }

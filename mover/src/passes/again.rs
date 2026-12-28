@@ -61,6 +61,18 @@ fn part(from: usize, each: usize, count: usize) -> Range<usize> {
     from..from + each * count
 }
 
+/// What the rows draw with. The first of the four streams counts alone, and each row has a mask. `stored_rows_ready`.
+fn fill(here: &mut [u32], rows: &[orders::Again]) {
+    for (at, of) in rows.iter().enumerate() {
+        here[SEEDS + 2 * at] = of.sample.seed as u32;
+        here[SEEDS + 2 * at + 1] = (of.sample.seed >> 32) as u32;
+        here[POSITIONS + 2 * at] = of.position;
+        here[TEMPERATURES + at] = of.sample.temperature;
+        here[WEIGHED + 4 * at] = 1.0_f32.to_bits();
+        here[LIMITED + at / 4] |= 1 << (8 * (at % 4));
+    }
+}
+
 impl Again {
     pub fn new(device: &Device, rank: usize, world_size: usize) -> Result<Self> {
         let (most, _) = owned(0, world_size)?;
@@ -94,14 +106,7 @@ impl Again {
         let words = MASKS + masks.len();
         // What more rows have left behind these goes along, as in ds41-fast. Nobody reads it.
         let mut here = self.here.values_mut(..words)?;
-        for (at, of) in rows.iter().enumerate() {
-            here[SEEDS + 2 * at] = of.sample.seed as u32;
-            here[SEEDS + 2 * at + 1] = (of.sample.seed >> 32) as u32;
-            here[POSITIONS + 2 * at] = of.position;
-            here[TEMPERATURES + at] = of.sample.temperature;
-            here[WEIGHED + 4 * at] = 1.0_f32.to_bits();
-            here[LIMITED + at / 4] |= 1 << (8 * (at % 4));
-        }
+        fill(&mut here, rows);
         here[MASKS..].copy_from_slice(masks);
         drop(here);
         stream.put(&mut self.words, 0, &self.here, ..words)?;
@@ -245,4 +250,26 @@ pub fn weigh(all: &mut Loaded, rows: &[Weighing], masks: &[u32], world_size: usi
         said
     });
     Ok(Answer::Weighed(said.collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orders::Sample;
+
+    #[test]
+    fn each_row_draws_with_its_own() {
+        let row = |at: u32| {
+            let sample = Sample { seed: u64::from(at) << 32 | 7, temperature: 30 + at };
+            orders::Again { row: Some(at), slot: 40 + at, position: 1000 + at, sample }
+        };
+        let mut here = vec![0; MASKS];
+        fill(&mut here, &[1, 2, 3, 4, 5].map(row));
+        assert_eq!(here[SEEDS..SEEDS + 12], [7, 1, 7, 2, 7, 3, 7, 4, 7, 5, 0, 0]);
+        assert_eq!(here[POSITIONS..POSITIONS + 12], [1001, 0, 1002, 0, 1003, 0, 1004, 0, 1005, 0, 0, 0]);
+        assert_eq!(here[TEMPERATURES..WEIGHED], [31, 32, 33, 34, 35, 0, 0, 0]);
+        let first = [1.0_f32.to_bits(), 0, 0, 0];
+        assert_eq!(here[WEIGHED..WEIGHED + 24], [first, first, first, first, first, [0; 4]].concat());
+        assert_eq!(here[LIMITED..], [0x0101_0101, 1]);
+    }
 }
