@@ -49,6 +49,7 @@ class Struct:
 
 
 # Kernels that have got one more parameter in v0.19.0, and what stands for how they were: four nodes, or without what is new.
+# The one of all three layers got it in v0.20, and is launched with it: it only brings the next weights into the cache sooner.
 ADDED = {
     'ds41_ring_wait_peer_flags_1thread_kernel': '4', 'ds41_ring_stage_tx_alltoall_bytes_kernel': '4',
     'ds41_ring_unpack_alltoall_bytes_kernel': '4', 'rt_mhc_p21b_128t_kernel': '0',
@@ -56,6 +57,7 @@ ADDED = {
     'rt_prefill_moe_w1w3_pipe_kernel': 'false', 'dspark_markov_asym_p17f_part_kernel': 'false',
     'rt_prefill_moe_w2_p24a_kernel': 'false', 'rt_csa2_write_compressed_pool_kernel': 'false', 'g16d_select_kernel': '',
     'g16d_refine_gemv_kernel': 'ds41::p37d::HeadView', 'g16d_refine_tc_kernel': 'ds41::p37d::HeadView',
+    'rt_split_experts_kernel': 'true',
 }
 
 # These have got a last argument there. For the experts it is a mask of rows that need none, or the scales of a wave, and both
