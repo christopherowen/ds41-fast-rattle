@@ -257,7 +257,7 @@ let its = 0;
 ----
 layer_in(&name[7..name.len()])
 =>
-layer_in(name)
+layer_in(&name[6..name.len()])
 ----
 if layer == COLD { COLD } else { its + layer }
 =>
