@@ -787,6 +787,16 @@ makes 8 at most. `fields` finds the values of fields in a prompt. A long prompt 
 it at once. The better choice at temperatures above 0, longer greedy drafts and the end of drafts for experts on NVMe are for one
 to three Sparks, and aren't ported.
 
+**Pictures.** A request may have up to 128 pictures with 26,214 rows, in place of 32 with 16,384. Their pixels are only read if they are
+needed: not for a picture that the ranks still have, nor for one in the part of the prompt that needn't run again
+([engine.md](engine.md)). All ranks have a picture here, so nothing is sent again, where the original keeps the rows on rank 0
+and sends them.
+
+**Sorted memory.** Before the mover loads the weights, it finds out which of two kinds each free page of memory has, and gives each
+layer pages of one kind ([running.md](running.md#sorted-memory)). `kinds` proves that each page is given away once or is left over, and
+that the pieces are all of the weights. The mover can't call it, so it has the same functions in Rust (`mover-kinds`). The tests ask both the
+same as the original. A page with the wrong kind would only cost speed.
+
 **The server**, all of it in the engine:
 
 - **Blanks at both ends of an answer** stay. Only those beside a call of a tool go, and the line feeds before a chat's thought.
