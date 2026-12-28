@@ -745,6 +745,7 @@ static void strangers() {
 // What the ranks say if they don't meet. The words are those of `of_apart` in tests/links_run.
 enum Seen : u32 { Nobody, Unreached, Silent, Job, Transport, Ranks, Layers, OtherRank };
 
+// A worker always gets a socket, so for it a rank 0 that isn't there is `Unreached`. Only rank 0 says `Nobody`.
 static List missing(u32 rank, Seen seen, u32 number = 0) { return {2, 1, rank, seen, number}; }
 
 static void expect_one_of(Rank &rank, int number, const std::vector<List> &right) {
@@ -765,12 +766,15 @@ static const u32 kSoon = 1500;
 static void other_home() {
     doing = "a rank from elsewhere";
     Cluster c;
-    int victim = below(kRanks);
+    static u32 turn = 0;
+    const u32 kind = turn % 6;
+    // In the first round it is rank 0.
+    int victim = turn++ < 6 ? 0 : 1 + below(kRanks - 1);
     Home &home = c.homes[victim];
     // Rank 0 looks for rank 1 first. If rank 0 is the odd one, then what differs is rank 1's.
     int first = victim ? victim : 1;
     List right;
-    switch (below(6)) {
+    switch (kind) {
     case 0: home.low ^= 1u << below(32), right = missing(first, Job); break;
     case 1: home.high ^= 1u << below(32), right = missing(first, Job); break;
     case 2: home.layers += 1 + below(3), right = missing(first, Layers, c.homes[first].layers); break;
@@ -800,7 +804,7 @@ static void other_home() {
             no_port += said == List{2, 0, taken, 0};
             no_worker += said == missing(victim, Nobody);
         } else if (victim == 0) {
-            if (said != missing(0, Nobody)) fail("without a rank 0, a rank got " + show(said));
+            if (said != missing(0, Unreached)) fail("without a rank 0, a rank got " + show(said));
         } else if (said != List{4} && said != missing(0, Unreached) && said != missing(0, Silent)) {
             fail("rank " + std::to_string(c.homes[rank].rank) + " got " + show(said));
         }
@@ -813,15 +817,17 @@ static void other_home() {
 static void nobody_there() {
     Cluster c;
     const u32 port = c.homes[0].port + 100;
-    int victim = below(kRanks);
-    switch (below(5)) {
+    static u32 turn = 0;
+    const u32 kind = turn % 5;
+    int victim = turn++ < 5 ? 0 : 1 + below(kRanks - 1);
+    switch (kind) {
     case 0: {
         doing = "a rank isn't there";
         for (int rank : c.order())
             if (rank != victim) ask(c.ranks[rank], start_message(c.homes[rank], kSoon), kSoon);
         for (int rank = 0; rank < kRanks; ++rank) {
             if (rank == victim) continue;
-            if (victim == 0) expect_one_of(c.ranks[rank], rank, {missing(0, Nobody)});
+            if (victim == 0) expect_one_of(c.ranks[rank], rank, {missing(0, Unreached)});
             else if (rank == 0) expect_one_of(c.ranks[0], 0, {missing(victim, Nobody)});
             else expect_worker(c, rank, victim);
         }
@@ -838,7 +844,7 @@ static void nobody_there() {
         // If the computer is busy, the time may be over before that one has greeted.
         for (int rank = 1; rank < kRanks; ++rank) {
             if (rank == (int)worker) expect_one_of(c.ranks[rank], rank, {missing(0, Silent), missing(0, Unreached)});
-            else expect_one_of(c.ranks[rank], rank, {missing(0, Nobody)});
+            else expect_one_of(c.ranks[rank], rank, {missing(0, Unreached)});
         }
         close(listener);
         break;
@@ -878,15 +884,17 @@ static void nobody_there() {
     }
     default: {
         doing = "no such rank";
-        Home home = c.homes[victim];
-        switch (below(4)) {
-        case 0: home.rank = home.ranks + below(3); break;
-        case 1: home.ranks = 65 + below(3); break;
-        case 2: home.ranks = 1, home.rank = 0; break;
-        default: home.port = 65372 + below(100); break;
+        for (int rank = 0; rank < kRanks; ++rank) {
+            Home home = c.homes[rank];
+            switch ((victim + rank) % 4) {
+            case 0: home.rank = home.ranks + below(3); break;
+            case 1: home.ranks = 65 + below(3); break;
+            case 2: home.ranks = 1, home.rank = 0; break;
+            default: home.port = 65372 + below(100); break;
+            }
+            ask(c.ranks[rank], start_message(home, kSoon), kSoon);
+            expect_one_of(c.ranks[rank], rank, {{5}});
         }
-        ask(c.ranks[victim], start_message(home, kSoon), kSoon);
-        expect_one_of(c.ranks[victim], victim, {{5}});
     }
     }
 }
