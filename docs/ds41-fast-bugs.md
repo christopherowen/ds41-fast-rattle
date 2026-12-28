@@ -3,7 +3,8 @@
 What the port found in the original's code, and one bug that it missed. A place is a file and a line: of `6ada186` (v0.15.0) in
 entries 1 to 14, of `d29e908` from 15 on, and of `45a2f1b` (v0.18.0) in 41. All entries were compared with v0.18.0 (`45a2f1b`) by reading, on 2026-12-25,
 those that were open there with v0.19.0 (`471610f`), on 2026-12-26,
-and those that were still open with v0.20.2 (`329734c`), on 2026-12-27.
+and those that were still open with v0.20.2 (`329734c`), on 2026-12-27. On 2026-12-28 all kernels ran against v0.20.2's, with the order
+check, and what that found is in 14 and 40.
 v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`. v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35,
 all in `d103d5d`. v0.19.0 fixes 2, 34 and 36, and most of what was left of 35, in nine commits that name this list. v0.20.0 fixes 38
 and three more of 35. Add an entry when you find something, and say how you know. When upstream fixes one, name the commit here and keep the entry. Kernels that nothing launches have
@@ -225,7 +226,8 @@ lane can read the new one. Only lane 0 uses `w_norm`, and it reads before it wri
 
 A fix: only lane 0 reads the sum.
 
-**Fixed** in `d103d5d` (v0.18.0), in this way.
+**Fixed** in `d103d5d` (v0.18.0), in this way. The order check still reports both in v0.20.2: the compiler lets all lanes load the sum, and
+only lane 0 uses it. The source has no such read any more.
 
 ## 15. A dropped conversation is erased while it still counts
 
@@ -644,10 +646,15 @@ for these, at `6ada186`:
 - `include/ds41_router_l2_prefetch_cuda.cuh:660`: for one row with up to 32 experts to choose from, six lanes write the chosen ones and
   their weights to shared memory, in the order of their numbers. Then each lane reads one that another may have written, without any
   barrier. In v0.18.0 it's the same.
+- `include/ds41_router_l2_prefetch_cuda.cuh:436` and `:445` (`:440` and `:449` in v0.20.2), with five rows or more: twelve lanes read the words
+  of a row that say which experts may still be chosen, and copy them out. In the next turn the first lane writes the words of another row
+  to the same place, after votes only. If a lane read these, an expert could be missing in its row, and the row would get wrong ones without an
+  error. Only with `DS41_CERT_INT8_ROUTER=1`, as the place before.
 - `include/ds41_pb_cert_bv_cuda.cuh:488` and `:595`: each lane writes minus infinity for a row, and the first one later writes the bounds of
   all of them. If the two changed places, the row would seem to need no closer look. Only with `DS41_PB_CERT_BV`.
 - The kernels that wait for the ring read `fault_cached` in all lanes, and the first one writes it after a vote
-  (`include/ds41_gpu_direct_ring.hpp:4171`, `:4832` and `:5398`, and the same in `include/ds41_pdl_fused_epilogue.cuh`).
+  (`include/ds41_gpu_direct_ring.hpp:4171`, `:4832` and `:5398`, and the same in `include/ds41_pdl_fused_epilogue.cuh`). With two nodes
+  `rt_tp2_combine_tx_begin_kernel` does it too (`include/ds41_tp2_split_moe.cuh:3436` and `:3444` in v0.20.2).
 
 It likely can't go wrong on today's GPUs: a warp starts its reads and writes of shared memory in their order, and mostly the number
 that a lane gives to the shuffle depends on what it has read. So this is a promise that is missing, as in 8.
@@ -659,7 +666,8 @@ two rows are bad, chance decides which one the log names. And some read a word p
 (`src/runtime/16_lm_head.cuh:876`, `src/runtime/17_eagle3_kernels.cuh:732` and `:1489`, `include/ds41_pb_cert_bv_cuda.cuh:1216`). An old value there only means that less is skipped.
 
 A fix: `__syncwarp()` before the first lane writes, and before the next step. The port has that. In v0.16.0 the two places at `:2297` and
-`:2372` are as they were. The others weren't looked at there.
+`:2372` are as they were. The others weren't looked at there. In v0.20.2 the check still reports something at every point of this
+list but the one in `include/ds41_prefill_mhc_direct_ag.cuh`, where the code is the same as before (`:829` and `:843`).
 
 ## 41. Other names match everything
 
