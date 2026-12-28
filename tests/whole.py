@@ -170,16 +170,20 @@ def size_of(prompt):
 
 
 def talk(marks, messages, effort=None):
-    """The prompt for a conversation of a system message and turns of a user and the model."""
+    """The prompt for a conversation of a system message and turns of a user and the model. If the user says two things in
+    a row, they are one message, with an empty line between them."""
     out = [START]
     if effort is not None or messages[0][0] == 'system': out.append(marks['<｜System｜>'])
     if effort is not None:
         out += tokens_of(f'Reasoning Effort: {effort} (range 1-100, the higher the value, the more thorough the '
                          'reasoning)\n\n')
     for at, (role, text) in enumerate(messages):
-        if role == 'user': out += [marks['<｜User｜>'], *said_by(text), marks['<｜Assistant｜>']]
         last = at == len(messages) - 1
-        if role == 'user': out.append(marks['<think>' if effort is not None and last else '</think>'])
+        if role == 'user':
+            goes_on = at > 0 and messages[at - 1][0] == 'user'
+            out += [*(tokens_of('\n\n') if goes_on else [marks['<｜User｜>']]), *said_by(text)]
+            if last or messages[at + 1][0] != 'user':
+                out += [marks['<｜Assistant｜>'], marks['<think>' if effort is not None and last else '</think>']]
         if role == 'assistant': out += [*tokens_of(text), END]
         if role == 'system': out += tokens_of(text)
     return out
