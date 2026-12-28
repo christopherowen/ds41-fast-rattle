@@ -78,7 +78,7 @@ mod _ (text : List ℕ) where
 
   pub no-fields : (raw : List ℕ) → fields_of (length text) (drop 11 (behind is_visible raw)) ≡ none
     → behind_blank raw ≡ none
-  no-fields raw nothing = 
+  no-fields raw nothing =
       let same : versioned (behind is_visible raw) (with_fields (front is_visible raw)) ≡ cond true none none
             = go (starts (version true) (behind is_visible raw)) refl
               (starts (version false) (behind is_visible raw)) refl in

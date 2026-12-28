@@ -10,8 +10,10 @@
 // copy. From then on only the file counts, since this has no room for 80 GB, and nobody shall fill the computer with
 // rows of the Engram.
 //
-// TRACE_PAGES_OUT=FILE: at its end the program leaves there how many pieces of memory it still has, and a line for each
-// range of addresses with the pages that are there, one after the other.
+// TRACE_OTHERS=MIB: once the program has taken 300 pieces, others take so much at once.
+//
+// TRACE_PAGES_OUT=FILE: at its end the program leaves there how many pieces of memory it still has, how many MiB were
+// always free with TRACE_ROOM, and a line for each range of addresses with the pages that are there, one after the other.
 #pragma once
 #include "recorder.hpp"
 
@@ -42,6 +44,7 @@ struct Memory {
     uint32_t next_page = 0;
     bool is_before = true;                           // before the weights
     uint64_t taken = 0;                              // KiB, with what the driver needs for each piece
+    long long least = INT64_MAX;                     // KiB that were free when the least was
 };
 Memory& memory() { static auto* it = new Memory; return *it; }
 
@@ -77,7 +80,11 @@ void tell_free() {
     static const char* const room = std::getenv("TRACE_ROOM");
     auto& all = memory();
     if (!tell || !room) return;
-    if (!tell(all.is_before ? std::atoll(room) * 1024 - static_cast<long long>(all.taken) : 0)) {
+    static const char* const others = std::getenv("TRACE_OTHERS");
+    const long long gone = others && all.next_handle > 300 ? std::atoll(others) * 1024 : 0;
+    const long long left = std::atoll(room) * 1024 - static_cast<long long>(all.taken) - gone;
+    if (all.is_before && left < all.least) all.least = left;
+    if (!tell(all.is_before ? left : 0)) {
         std::fprintf(stderr, "trace: more memory is taken than there is, and Linux would end the process\n");
         std::_Exit(3);
     }
@@ -170,7 +177,7 @@ void write_pages() {
     auto& all = memory();
     FILE* file = std::fopen(std::getenv("TRACE_PAGES_OUT"), "w");
     if (!file) { std::perror("TRACE_PAGES_OUT"); return; }
-    std::fprintf(file, "%zu\n", all.pieces.size());
+    std::fprintf(file, "%zu %lld\n", all.pieces.size(), all.least >> 10);
     for (const auto& [start, bytes] : all.ranges) {
         for (auto it = all.places.lower_bound(start); it != all.places.end() && it->first < start + bytes; ++it) {
             for (const uint32_t page : all.pieces.at(it->second.handle).pages) std::fprintf(file, "%u ", page);

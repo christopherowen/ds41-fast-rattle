@@ -456,7 +456,7 @@ response_stream-impl-Output-push-returns-clause-tells it = elim it.match-delta.b
         (more_text way.in-Said.field-0 (with_said it.args.self.old)))
   | inr (inr (inl way)) ↦ grind (way, append_assoc, closed-sequence completed it.args.self.old,
       frames-numbered it.args.self.old.sequence (closing completed it.args.self.old)
-        
+
         (calling way.in-Called.field-1 (closed completed it.args.self.old)))
   | inr (inr (inr (inl way))) ↦ grind (way)
   | inr (inr (inr (inr way))) ↦ grind (way)

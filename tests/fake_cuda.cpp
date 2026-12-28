@@ -1,4 +1,5 @@
-// The few functions of the CUDA runtime that `Ds41KvPool` calls, on memory of the host. A kernel does nothing.
+// The few functions of the CUDA runtime that `Ds41KvPool` calls, on memory of the host. A kernel does nothing. And the one
+// that gives back what sorting still holds: nothing here, and that is given back.
 #include <cstdlib>
 #include <cstring>
 
@@ -27,3 +28,5 @@ void __cudaRegisterVar(void**, char*, char*, const char*, int, size_t, int, int)
 char __cudaInitModule(void**) { return 0; }
 int __cudaGetKernel(void** kernel, const void* entry) { *kernel = const_cast<void*>(entry); return 0; }
 }
+
+namespace ds41::page_kinds { bool give_back_rest() noexcept { return true; } }

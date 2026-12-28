@@ -1787,7 +1787,7 @@ class Whole(unittest.TestCase):
         self.no_picture(*[{'type': 'image_url', 'image_url': {'url': tiny}}] * 129, why=b'128')
         self.no_picture({'type': 'image_url', 'image_url': {'url': 'https://example.com/a.png'}})
         # There is memory for 600 rows, and this has 926.
-        self.no_picture(large, statuses=(503, 503), why=b'not enough free memory for this request right now')
+        self.no_picture(large, statuses=(503, 529), why=b'not enough free memory for this request right now')
         self.shows(dice, 'chat', True, fine, 'What is this?')
         self.works()
         self.stop()

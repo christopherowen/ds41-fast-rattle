@@ -41,7 +41,7 @@ from ring_map import ring_map
 
 ORDERS = {1: 'Load', 2: 'Map', 3: 'Unmap', 4: 'Warm', 5: 'Run', 6: 'Draft', 7: 'Cut', 8: 'Branch', 9: 'Join',
           10: 'Keep', 11: 'Restore', 12: 'Forget', 13: 'Reset', 14: 'Replay', 15: 'Sample', 16: 'Ahead', 17: 'Stop',
-          32: 'Experts', 49: 'Mask', 56: 'Follow', 57: 'Row'}
+          32: 'Experts', 50: 'Redraw', 51: 'Weigh', 56: 'Follow', 57: 'Row'}
 DONE, TOKENS, FAILED = 1, 3, 5
 # The same script on all ranks, since `start.sh` compares them. The name of a node ends with its rank.
 MOVER_HERE = '''#!/bin/bash
@@ -166,8 +166,9 @@ class Switch(whole.Whole):
             self.assertTrue(orders, f'rank {rank} has no orders')
             for _, order, _, answer in orders:
                 self.assertTrue(order and answer and answer[0] != FAILED, (rank, order, self.answer_of(answer)))
-            # `Load` and the orders about the network cards name the rank.
-            same = [(order, answer) for _, order, _, answer in orders if 1 < order[0] < 32 or order[0] == 57]
+            # `Load` and the orders about the network cards name the rank. Only the mover of rank 0 knows what a row weighs.
+            same = [(order, answer if self.last(order) != 'Weigh' else None) for _, order, _, answer in orders
+                    if 1 < order[0] < 32 or order[0] in (50, 51, 57)]
             if first is None: first = same
             for mine, other in zip(first, same): self.assertEqual(mine, other, f'rank {rank}')
             self.assertEqual(len(first), len(same), f'rank {rank}')
@@ -177,7 +178,7 @@ class Switch(whole.Whole):
         """Every order that all movers get went over the network cards too, if it fits into a message. On a computer that
         is so busy, it is luck which copy comes first."""
         due = [kind for _, (kind, rest), _, _ in self.said(0)
-               if (kind in (32, 49, 56, 57) or 3 < kind < 17) and 8 + 4 * len(rest) <= (4080 if self.cables else 327664)]
+               if (kind in (32, 50, 51, 56, 57) or 3 < kind < 17) and 8 + 4 * len(rest) <= (4080 if self.cables else 327664)]
         self.assertTrue(due)
         for rank in range(4):
             last = re.findall(r'mover: (\d+) orders went over the network cards too, and (\d+) of them came there first',
@@ -208,6 +209,10 @@ class Switch(whole.Whole):
             yield ORDERS.get(rest[at], str(rest[at]))
             at += 2 + rest[at + 1]
 
+    def last(self, order):
+        """The name of an order, or of the last one of a row."""
+        return [*self.names(order[1])][-1] if order[0] == 57 else ORDERS.get(order[0])
+
     def given(self):
         """The names of the orders that the engine gave."""
         return {name for name, _, _ in self.alone()}
@@ -235,7 +240,7 @@ class Switch(whole.Whole):
             if name in ('Run', 'Draft'): self.assertEqual(waits, set(), 'the drafter never got the last rows of these slots')
             if name != 'Run': continue
             # What each part wants, the kind of the pass, its layers, the copies and the parts.
-            at = 3 + 6 * rest[1]
+            at = 3 + 4 * rest[1]
             if rest[at] != 2: continue
             copies, parts = rest[at + 3], rest[at + 4]
             at += 5 + 2 * copies
@@ -364,6 +369,27 @@ class Switch(whole.Whole):
         self.went('Draft', 'Cut')
         self.assertGreater(self.taken_back(), 0)
         self.assertGreater(self.without_drafts(), 0)
+
+    def test_which_tokens_may_come(self):
+        """Every pass gives the token 0 here, and all logits of a row are 0. A filter lets that token stay. A schema refuses it.
+        With a filter too, rank 0 finds the first token that may come, so the answer is whole. Without one the row draws
+        again, which gives 0 once more, and that ends the request but not the engine."""
+        self.start()
+        some = {'temperature': 0.7, 'top_k': 3, 'seed': 5}
+        self.gets(Answer('/v1/completions', {**self.body('with a filter', 6), **some}, limit=1500), 6, 'a filter')
+        schema = {'type': 'object', 'properties': {'sure': {'type': 'boolean'}}, 'required': ['sure'], 'additionalProperties': False}
+        path, body = self.held('chat', 'Is it so?', schema, False, False, 40)
+        text, _, whole, used = self.got('chat', Answer(path, {**body, **some}, limit=1500).whole(), False)
+        print(f'a schema with a filter: {text!r}, {used} tokens', file=sys.stderr, flush=True)
+        self.assertTrue(whole)
+        self.assertIsInstance(json.loads(text)['sure'], bool)
+        answer = Answer(path, body, limit=1500).whole()
+        print(f'a schema alone: {answer.status}, {answer.bytes!r}', file=sys.stderr, flush=True)
+        self.assertGreaterEqual(answer.status, 500)
+        self.ask('one more', 2, 'one more')
+        self.stop()
+        self.fine()
+        self.went('Weigh', 'Redraw')
 
     def test_a_dead_mover(self):
         """The mover of rank 2 is killed while a request runs. The client gets an error, and all processes end. Who

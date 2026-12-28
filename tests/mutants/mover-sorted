@@ -1,0 +1,69 @@
+            at.mapped += 1;
+=>
+----
+            for frame in self.frames.iter().flatten().take(at.mapped) {
+=>
+            for frame in self.frames.iter().flatten() {
+----
+pool.close().and_then(|()| slab.close())
+=>
+pool.close()
+----
+.or_lost("no way back for a piece of memory")
+=>
+.or_unsorted("no way back for a piece of memory")
+----
+        unsafe { sys::cuCtxSynchronize() }.result().or_lost("the GPU does not answer")?;
+=>
+        unsafe { sys::cuCtxSynchronize() }.result().or_unsorted("the GPU does not answer")?;
+----
+        Ok((each > 0.0).then(|| (warm..all).map(took).collect()))
+=>
+        Ok((each > 0.0).then(|| (0..count).map(took).collect()))
+----
+            for page in shared.back[piece.at..piece.at + piece.len].iter().flatten() {
+                pool.give(*page)?.give_back()?;
+            }
+            self.room_for(piece.len, 0)?;
+            slab.frames[at] = Some(Frame::take(self.gpu, piece.len)?);
+=>
+            self.room_for(piece.len, 0)?;
+            slab.frames[at] = Some(Frame::take(self.gpu, piece.len)?);
+            for page in shared.back[piece.at..piece.at + piece.len].iter().flatten() {
+                pool.give(*page)?.give_back()?;
+            }
+----
+            slab.frames[at] = Some(pool.give(page)?);
+=>
+            slab.frames[at] = Some(pool.give(page ^ 1)?);
+----
+* 50 > count
+=>
+* 50 < count
+----
+                self.room_for(count - taken + later, count - taken)?;
+=>
+                self.room_for(taken.min(later), 0)?;
+----
+            if available_mib()? >= needed {
+=>
+            if available_mib()? >= needed / 8 {
+----
+const LOOKS: usize = 100;
+=>
+const LOOKS: usize = 10;
+----
+        self.is_lost |= done.is_err();
+=>
+----
+            let wanted = if shared.is_one(layer) { 1 } else { 2 };
+=>
+            let wanted = if shared.is_one(layer) { 2 } else { 1 };
+----
+(u32_at(bytes, 132), u32_at(bytes, 136) as usize)
+=>
+(u32_at(bytes, 136), u32_at(bytes, 136) as usize)
+----
+        for page in &shared.left {
+=>
+        for page in shared.left.iter().skip(1) {

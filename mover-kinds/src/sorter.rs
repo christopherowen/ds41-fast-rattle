@@ -283,7 +283,6 @@ fn fit_two_humps(x: &[f32]) -> Humps {
     }
     if h.mean[0] > h.mean[1] {
         h.mean.swap(0, 1);
-        h.share = 1.0 - h.share;
     }
     h
 }
