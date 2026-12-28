@@ -457,23 +457,28 @@ A request with images goes through these steps on rank 0, and all others go on m
 2. `looks` plans each image from the first bytes of its file: its size, its patches and its rows. If a file can't be an
    image, or if the rows are more than 26,214, the client hears it now. The prompt is finished with these sizes. All of
    this is the work of one errand (`errands`), on its own thread. Nobody has read any pixels.
-3. `door` shows the request to the engine (`Drive::sight`). It says which pictures lack their pixels. Those that the ranks
-   still have need none, and neither do those that are in the part of the prompt that needn't run again. In a long
-   conversation these are most of them. If all others are busy, nobody knows yet which part that is, and then every picture
-   that the ranks don't have needs its pixels.
-4. `looks` gives the files of these pictures to `pictures`, one at a time, in the order of the requests. The same file twice
-   in one request is read once. When all are read, the request goes to the engine again, and `Drive::enter` takes it. It
-   refuses a prompt whose rows for images aren't exactly those of its pictures.
-5. Before the first chunk that shows a picture, `drive` sends `Look`, unless the ranks still have that picture from another
-   request, and `Place`. If there is no room for the picture, or `stage` or `shown` wouldn't take the order, this request ends
-   and the others go on (`Album::next`). A picture that a waiting request counts on is never sent away for another one.
+3. `door` shows the request to the engine (`Drive::sight`). It says which pictures lack their pixels. Those that the
+   ranks still have need none, and neither do those that are in the part of the prompt that needn't run again. In a long
+   conversation these are most of them. If all others are busy, nobody knows yet which part that is, and then every
+   picture that the ranks don't have needs its pixels.
+4. `looks` gives the files of these pictures to `pictures`, one at a time, in the order of the requests. The same file
+   twice in one request is read once. When all are read, the request goes to the engine again, and `Drive::enter` takes
+   it. It refuses a prompt whose rows for images aren't exactly those of its pictures.
+5. Before the first chunk that shows a picture, `drive` sends `Look`, unless the ranks still have that picture from
+   another request, and `Place`. If there is no room for the picture, or `stage` or `shown` wouldn't take the order,
+   this request ends and the others go on (`Album::next`). A picture that a waiting request counts on is never sent away
+   for another one.
 
-It is proved for steps 2 and 4 that every request gets the pictures of its own files, all of them, in the order in which it
-shows them, whoever else comes, leaves or waits meanwhile (`looks/specs/Queue.antt`), and that patches only go to a picture
-with the same file (`door/specs/Cases.antt`). Every byte of a file goes to `pictures` once and in order, and an answer counts
-only for the file that was sent last (`looks/specs/Turns.antt`). A picture is told apart by the SHA-256 of its file there,
-and that is also how `drive` finds one that the ranks still have. For step 5, the number of a `Look` is free, and `drive`
-keeps it with the key of the very picture whose patches the order has (`Remembers` in `drive/specs/Pictures.antt`).
+It is proved for steps 2 and 4 that every request gets the pictures of its own files, all of them, in the order in which
+it shows them, whoever else comes, leaves or waits meanwhile (`looks/specs/Queue.antt`), and that patches only go to a
+picture with the same file (`door/specs/Cases.antt`). Each picture begins at the first row of an image after the picture
+before it (`looks/specs/Places.antt`). Every byte of a file goes to `pictures` once and in order, and an answer counts
+only for the file that was sent last (`looks/specs/Turns.antt`). A picture is told apart by the SHA-256 of its file
+there, and that is also how `drive` finds one that the ranks still have. For step 5, the number of a `Look` is free, and
+`drive` keeps it with the key of the very picture whose patches the order has (`Remembers` in
+`drive/specs/Pictures.antt`). The memory has a proof too: a request that `Looks::enter` takes leaves the patches of all
+within 256 MiB, and one that has room by `Drive::sight` leaves the rows of all within 26,214 when `Drive::enter` has
+taken it.
 
 A request can be refused because of its pictures. The contracts of `looks::plan`, `looks::room` and `drive::sight` say
 exactly when, and with which words:
@@ -490,9 +495,9 @@ exactly when, and with which words:
 | `pictures` has ended, and a file has to be read | 503 or 529 |
 | While it waited for its slot, a picture went that it counted on. Or the ranks have no memory for one | 503 |
 
-Rank 0 runs the image model in four parts, and tells the others after each of them that it is still there. The ranks wait
-only some seconds for each other. Then each rank gets a quarter of the rows from rank 0 (`Ring::swap`), and all quarters
-go to all (`Ring::gather_from`), so that no cable carries more than its share.
+Rank 0 runs the image model in four parts, and tells the others after each of them that it is still there. The ranks
+wait only some seconds for each other. Then each rank gets a quarter of the rows from rank 0 (`Ring::swap`), and all
+quarters go to all (`Ring::gather_from`), so that no cable carries more than its share.
 
 A place holds until all of its rows have run through all layers. Then the mover forgets it. A chunk that begins or ends
 within a picture takes the rows that it has, so a place needs no first row and no count. A pass that shows a picture has
