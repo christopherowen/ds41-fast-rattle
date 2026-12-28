@@ -21,7 +21,8 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use same_or_not
 from Rattle.cut.types use Pacer
 from Rattle.drive.crate.proofs.Albums use elsewhere-less, new-length
-from Rattle.drive.crate.proofs.Asks use asks-got, asks-left, asks-same, asks-then
+from Rattle.drive.crate.proofs.Asks use
+    asks-got, asks-left, asks-same, asks-then, begins-chooses-none, chooses_any, none-chooses, sampled
 from Rattle.drive.crate.proofs.Backed use backed-begun
 from Rattle.drive.crate.proofs.Between use job-below, nothing-said
 from Rattle.drive.crate.proofs.Coming use Gets_slot, Waits_so, gets-over, goes-then, longer-covered, one-restore, takes-in
@@ -35,6 +36,7 @@ from Rattle.drive.crate.proofs.Numbers use lines-push, waiting-without
 from Rattle.drive.crate.proofs.Others use both
 use Rattle.drive.crate.needs {𝓁} as goal
 from Rattle.drive.crate.proofs.Owed use few-owed, none-copied, still-there
+from Rattle.drive.crate.proofs.Seen use none-of, of-both, one-or-later
 from Rattle.drive.crate.proofs.Showing use comes-in, more-shows
 from Rattle.drive.specs use cached_by
 from Rattle.drive.specs.Follows use Of_size
@@ -70,11 +72,11 @@ books-impl-Books-admit-loop-self-preserved it =
     let old = it.args.self.old in
     let was : Books = record old { lines = it.loop-self.self-lines; waiting = it.loop-self.self-waiting; } in
     let now : Books = record old { lines = it.loop-self.self-lines; waiting = it.borrow-remove.new; } in
-    let (whole, size, knows, settings, says, slabs, lines, numbers, waiting, limit, halves, owes, over, asks) = it.loop-self.invariant in
+    let (whole, size, knows, settings, says, slabs, lines, numbers, waiting, limit, halves, owes, over, asks, draws) = it.loop-self.invariant in
     (whole, size, knows, settings, says, slabs, lines, numbers,
       subst (Waiting_below old.next_id) (sym it.remove-one.ensures.rest) (waiting-without it.loop-self.self-waiting 0 waiting),
       limit, halves, omega only (owes, it.remove-one.ensures.len), over,
-      asks-then old was now asks (asks-left was now 0 refl it.remove-one.ensures.rest))
+      asks-then old was now asks (asks-left was now 0 refl it.remove-one.ensures.rest), draws)
 
 pub books-impl-Books-admit-loop-self-preserved-2 : goal.books-impl-Books-admit-loop-self-preserved-2-goal
 books-impl-Books-admit-loop-self-preserved-2 it =
@@ -83,7 +85,7 @@ books-impl-Books-admit-loop-self-preserved-2 it =
     let after = it.borrow-submit_text.new.inner.engine in
     let did = it.submit_text-got.ensures.admitted got it.in-Some-submit_text.is in
     let begins = it.begins.ensures in
-    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes, over, asks) = it.loop-self.invariant in
+    let (whole, size, was, settings, says, slabs, lines, numbers, waiting_numbers, limit, halves, owes, over, asks, draws) = it.loop-self.invariant in
     let knows = known-begun {others = it.loop-self.self-others} {others' = it.borrow-begins.new} {slot = got.slot} begins.same.0 begins.marks
       {before = before} {after = after} (begun {before = before} {after = after} did it.submit_text-got.ensures.running) was.0 in
     let copies = begins.copies ∙ ap (it.loop-self.self-others.copies ++◌) it.as_slice-8.ensures.value in
@@ -140,7 +142,13 @@ books-impl-Books-admit-loop-self-preserved-2 it =
       asks-then old was_books now_books asks (asks-got was_books now_books it.kept-lines.result (drop 1 it.loop-self.self-waiting)
         waiting it.remove-one-2.ensures.rest
         (λ line there. subst (One_of line) it.as_slice-6.ensures.value (it.kept-lines.ensures.some line there))
-        it.push-2.ensures.value (refl, refl, refl, refl)))
+        it.push-2.ensures.value (refl, refl, refl, refl)),
+      λ slots there. elim (of-both was_books.orders it.begins-begun.result.orders
+          (subst (One_of (Order.Choose slots)) it.append-2.ensures.elements there)) [
+        | inl before ↦ draws slots before
+        | inr new ↦ absurd (none-chooses it.begins-begun.result.orders
+            (ap chooses_any begins_so.0.gives ∙ begins-chooses-none _ (way_at ways got.choice) got.slot job.prompt _) new)
+      ])
   where
     old : Books
     old = it.args.self.old
@@ -453,7 +461,7 @@ books-impl-Books-admit-loop-self-init it =
     let whole = it.ranges.self-invariant in
     ((whole.sizes, whole.bounded, whole.limited, whole.known, whole.waits, whole.takes, whole.whole, whole.made, whole.owed), it.requires.size, it.requires.knows, refl,
       nothing-said old old refl refl refl, same-slabs old old refl refl refl, λ has. has, whole.numbered.0, whole.numbered.1, refl, leaves-same refl refl, omega,
-      λ _ _ _ known. let (_, _, right) = known in (right, λ over. over), asks-same old old refl refl)
+      λ _ _ _ known. let (_, _, right) = known in (right, λ over. over), asks-same old old refl refl, λ _ there. there)
 
 pub books-impl-Books-admit-returns-then-len-gt0-clause-says : goal.books-impl-Books-admit-returns-then-len-gt0-clause-says-goal
 books-impl-Books-admit-returns-then-len-gt0-clause-says it =
@@ -544,6 +552,65 @@ books-impl-Books-admit-returns-in-Some-clause-slabs it =
       , none-in-both first [ choose ] plain (tt, tt)
       , ap (λ (books : Books). books.mapping) it.end-self
       , ap (λ (stepper : Stepper). mapped_in stepper.inner.engine) it.end-stepper ))
+
+pub books-impl-Books-admit-returns-then-len-gt0-clause-draws : goal.books-impl-Books-admit-returns-then-len-gt0-clause-draws-goal
+books-impl-Books-admit-returns-then-len-gt0-clause-draws it slots there =
+    let map : Order = Order.Map it.wants-slabs.result.slabs in
+    elim (of-both it.loop-self.self-orders [ map ] (subst (One_of (Order.Choose slots)) it.map.ensures.says.0 there)) [
+      | inl before ↦ inl (it.loop-self.invariant.14 slots before)
+      | inr never ↦ absurd (none-chooses [ map ] refl never)
+    ]
+
+-- The first token is that of the first one that waits, and it is drawn as this one asked.
+pub books-impl-Books-admit-returns-in-Some-clause-draws : goal.books-impl-Books-admit-returns-in-Some-clause-draws-goal
+books-impl-Books-admit-returns-in-Some-clause-draws it slots there =
+    elim (of-both (was ++ whole.orders) [ Order.Choose mine ] (subst (One_of (Order.Choose slots)) all there)) [
+      | inl before ↦ elim (of-both was whole.orders before) [
+          | inl old ↦ inl (it.loop-self.invariant.14 slots old)
+          | inr restored ↦ absurd (none-chooses whole.orders (ap chooses_any restores) restored)
+        ]
+      | inr last ↦ elim (one-or-later {rest = []} last) [
+          | inl same ↦ inr (one, drop 1 it.loop-self.self-waiting, waits, (asked, ap sampled same ∙ one-slot, refl, last-row))
+          | inr never ↦ absurd (none-of never)
+        ]
+    ]
+  where
+    was : List Order
+    was = it.loop-self.self-orders
+
+    whole : Whole
+    whole = it.in-Some-whole.field-0
+
+    mine : List Sampling
+    mine = it.borrow-push-in-Some.new
+
+    one : Waiting
+    one = it.element-value-2.value
+
+    all : it.args.self.new.orders ≡ (was ++ whole.orders) ++ [ Order.Choose mine ]
+    all = ap (λ (books : Books). books.orders) it.end-self ∙ it.push-in-Some-2.ensures.value
+        ∙ ap (◌++ [ Order.Choose mine ]) it.append.ensures.elements
+
+    restores : whole.orders ≡ [ Order.Restore whole.slot (length it.as_slice-text.result.now) whole.slot ]
+    restores = one-restore it.whole.ensures.best.0 (sym it.in-Some-whole.is ∙ it.whole.ensures.best.2)
+
+    waits : it.args.self.new.waiting ≡ one ∷ drop 1 it.loop-self.self-waiting
+    waits = ap (λ (books : Books). books.waiting) it.end-self
+        ∙ drop-found it.loop-self.self-waiting 0 (grind only (it.deref-one-2.ensures.value, it.element-value-2.is))
+
+    asked : Sampling
+    asked = record { slot = whole.slot; position = it.len-2.result - 1; sample = one.request.sample; }
+
+    one-slot : mine ≡ [ asked ]
+    one-slot = it.push-in-Some.ensures.value ∙ ap (◌++ [ asked ]) it.new-slots.ensures.value
+
+    last-row : it.len-2.result - 1 + 1 ≡ length one.request.prompt
+    last-row =
+        let text : it.as_slice-text.result.now ≡ one.request.prompt = it.as_slice-text.ensures.value in
+        let all : it.len-2.result ≡ length it.as_slice-text.result.now = grind (it.len-2.ensures.value, text) in
+        let some_rows : 0 < length it.as_slice-text.result.now =
+          subst (λ text. 0 < length text) (sym text) it.at-whole-requires-clause-fits.ranges-one-2.one-invariant.some.0 in
+        omega only (all, some_rows, ap length text)
 
 -- ## The pictures of those that have a slot, when nobody gets one
 

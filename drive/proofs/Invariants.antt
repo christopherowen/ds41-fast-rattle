@@ -36,7 +36,7 @@ from Rattle.slabs.specs use Each_turns, Rising, turned
 from Rattle.serve.types use Engine, Job, Part
 from Rattle.drive.specs.Follows use Follows
 from Rattle.forwards.types use Shape
-from Rattle.orders.types use Asked
+from Rattle.orders.types use Asked, Order, Sampling
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.vocabulary.specs use All_tell, All_words, Tells, Words
 from RattleGenerated.Prelude use cond, false, true, ⊤
@@ -242,7 +242,8 @@ books-impl-Books-admit = record {
       × (length now.self.old.waiting + length now.self.old.album.owing
         ≤ length now.args.self.old.waiting + length now.args.self.old.album.owing)
       × ((count : ℕ) → Goes_over now.args.self.old now.self.old now.args.stepper.old now.stepper.old count count)
-      × Same_asks now.args.self.old now.self.old;
+      × Same_asks now.args.self.old now.self.old
+      × ((slots : List Sampling) → One_of (Order.Choose slots) now.self.old.orders → One_of (Order.Choose slots) now.args.self.old.orders);
   loop-self-measure = λ now. length now.self.waiting;
 }
 
