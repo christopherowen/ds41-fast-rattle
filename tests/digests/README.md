@@ -4,7 +4,7 @@ If the mover and ds41-fast give different tokens for the same prompt, this says 
 digest of the rows after the embedding, after each layer, and of what goes into the head. `first.py` compares them.
 
 Four Sparks have run it, [with this result](../../README.md#on-four-sparks). Without a GPU both programs have too: see [below](#without-a-spark). The patch applies to
-ds41-fast at v0.19.0.
+ds41-fast at v0.20.2.
 
 - `mover/src/digests.rs` has the lines and what they mean. The program `digests` is the mover, and writes them. `mover` never
   does.
@@ -19,8 +19,8 @@ difference is the easiest to look at. After each prompt there is one pass with i
 `docs/running.md` has the commands for four Sparks, under "Which layer differs first". Both programs need all four, one after
 the other, and no other requests meanwhile.
 
-In ds41-fast `DS41_SPEC_K=0` means no drafts. The engine here makes none yet. If it does one day, they have to be off for
-this.
+In ds41-fast `DS41_SPEC_K=0` means no drafts. The engine here has no such setting and needs none for this: a draft never stands
+after the last token of an answer, and these answers have two tokens, of which the prompt's pass gives the first.
 
 ## What it compares, in this order
 
@@ -82,7 +82,7 @@ set -euo pipefail
 test "$(dpkg --print-architecture)" = arm64
 git clone https://github.com/knapcio/ds41-fast.git ~/ds41-fast-digests
 cd ~/ds41-fast-digests
-git checkout 471610fe77aff7ff2f3ef688c1e1d73629370e08
+git checkout 329734c7e8132c1db2000a86f826eac54fe3931b
 git apply ~/ds41-fast.patch
 
 # nvcc 13.5.79 in a folder of its own. /usr/local/cuda stays as it is.

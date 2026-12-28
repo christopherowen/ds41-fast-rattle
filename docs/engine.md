@@ -499,7 +499,7 @@ exactly when, and with which words:
 | The files that wait need more than what is free above the floor, at least 256 MiB and at most 1 GiB | 503 or 529 |
 | Its rows don't fit beside those of all other requests (26,214, which are 256 MiB on each rank) | 503 or 529 |
 | `pictures` has ended, and a file has to be read | 503 or 529 |
-| While it waited for its slot, a picture went that it counted on. Or the ranks have no memory for one | 503 |
+| While it waited for its slot, a picture went that it counted on. Or the ranks have no memory for one | 503 or 529. A stream has its header by then, so an event says it |
 
 Rank 0 runs the image model in four parts, and tells the others after each of them that it is still there. The ranks
 wait only some seconds for each other. Then each rank gets a quarter of the rows from rank 0 (`Ring::swap`), and all
@@ -589,7 +589,7 @@ without memory, and a refused `Map` leaves no request behind with pages that it 
 
 `slabs` says when. If a request that waits needs more pages than there are, a `Map` comes before it is admitted. When any
 rank refuses that, parked slots go, the oldest first. If that isn't enough, the request waits for those that run, and if
-nobody runs, it is refused. Its client is told that it may work in a minute, as in v0.19.0.
+nobody runs, it is refused. Its client is told that it may work in a minute, as in the original.
 
 A rank also refuses if its memory comes too slowly. That happens if Linux has enough, but in small pieces, and has to move
 these about to make pages of 2 MiB. One such `Map` could take a minute, and every request waits for it. So each mover gives up

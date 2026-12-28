@@ -121,7 +121,7 @@ What there is:
 | `mover-paging`, `mover-exec` | The mover's rules for experts that are read from the disk, and for passes on fewer than four Sparks, in Rust | Tested by themselves, and not compared with ds41-fast |
 | `kernels` | 1,314 kernels in Rust for NVIDIA's cuda-oxide, for all that ds41-fast can reach with this model ([its kernels](kernels/launched.txt)). The others [stay out](docs/ds41-fast-bugs.md#kernels-that-nothing-launches). A verifier checks of the simpler ones that they stay inside their buffers, that no two threads write to the same place, and that the threads of a block meet at each barrier. The others check each access while they run | The same bytes as the C++ kernels [on a CPU](tests/ptx) for the 1,255 that four Sparks need, and for 1,221 of them [on a GPU](#the-kernels-on-a-gpu) |
 | `images` | An image in a request: its size, how many patches and tokens it gets, and which rows of a part of the prompt are its. The plan is the one that the original computes with floats, for every size. Whatever is too large is refused before anyone reads its pixels | Proved |
-| `gallery` | Which rows of an earlier prompt with images can be used again, and which image is which. It also has a cache of images' features as the original has it, which the engine doesn't use: `drive` says what stays on the GPUs. Features only go to an image with the same bytes and weights, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
+| `gallery` | Which rows of an earlier prompt with images can be used again, and which image is which. Two images are the same only if their bytes and the weights are, unless two texts with the same SHA-256 are found. No row is used again if it depends on another image | Proved |
 | `pictures` | A program that reads the pixels of a PNG or JPEG and makes the numbers that the model reads. It is in Rust without `unsafe` and without other crates | Compared, and not proved |
 
 [docs/port.md](docs/port.md) has what comes next, and what is left of ds41-fast.
@@ -247,7 +247,7 @@ model's head, since their tests only run a few blocks, and one that does nothing
 | `guess` | `TageRasPredictor` without its rules for brackets and names, which [nothing turns on](docs/ds41-fast-bugs.md#35-small-ones) | 6,000 texts with 5,848,500 answers, 2,311,660 of them with drafts: the same 16,391,218 drafts. The port gets [the numbers of the next place from the last ones](docs/drafts.md#how-the-tables-are-asked) |
 | `earns` | `TreeRenewalState` | 300,000 requests with 3,745,805 answers: at most one part in 9 million apart |
 | `images` | `plan_image_grid_1214` for all 100,045,652 sizes, `ds41_img_info`, the magic bytes, and the way of images through a prompt | The same plan for each size. 300,000 files and 30,000 prompts, the same but for [what differs on purpose](docs/port.md) |
-| `gallery` | `FeatureCache` with its keys, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 1.07 million questions about the cache and 4.06 million about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
+| `gallery` | The keys of `FeatureCache`, `reuse_cap`, `chunk_vision_class` and `checkpoint_gate` | 800 keys and 4.06 million questions about prefixes. The same but for [what differs on purpose](docs/port.md): of 1.64 million checkpoints, 3,086 more go on, none fewer, and 11,963 with another first chunk |
 | `pictures` | `decode_png_or_jpeg_rgb` with `stb_image.h`, `resize_and_pad_rgb` and `pack_patches_f32` | 93,500 made-up images, half of them damaged, and 1.1 million files that end too early. Always the same pixels, or both refuse. The original ends its process for 25 of the 60,000 in the last run, and `pictures` refuses those |
 | `lists` | `from_hf_json`, on made-up files | 62,000 files. 39,966 have lists: 31,299 the same as the original's, and 8,667 where names of parts, brackets or IDs from 2^31 on make the original read something else. `lists` refuses 22,034, each for the right reason, and the original takes 9,166 of these. A made-up file of 2.7 MB with 128,800 tokens and 127,744 merges takes 0.3 s and 61 MB, loading them too. That and files of 2 MB with one deep or long part run on a stack of 256 KB. DeepSeek's own file has the same 128,000 tokens and 127,741 merges for both |
 | `json` | `parse_json`, `to_json_string` and the error texts | 200,000 texts, 74,600 of them JSON, all the same |
@@ -389,7 +389,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `stops` | 20 of 20 | |
 | `answers` | 48 of 48 | |
 | `desk` | 77 of 77 | |
-| `job` | 33 of 33 | |
+| `job` | 38 of 38 | |
 | `intake` | 67 of 67 | |
 | `errands` | 19 of 19 | |
 | `clerk` | 21 of 21 | |
@@ -404,7 +404,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `pace` | 30 of 30 | |
 | `replies` | 30 of 30 | |
 | `images` | 54 of 54 | |
-| `gallery` | 65 of 65 | |
+| `gallery` | 37 of 37 | |
 | `gauges` | 27 of 27 | |
 | `digest` | 24 of 24 | |
 | `tokens` | 65 of 65 | |

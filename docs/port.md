@@ -202,19 +202,18 @@ Not in it yet:
   one file can keep it busy for two minutes.
 - **`looks`, one file at a time.** The files of all requests are read one after another, in the order of the requests. The
   original reads two at once, whichever come first.
-- **`looks`, the same file again.** It is read again for each request, and only the image model doesn't run again if the
-  ranks still have its rows. Within one request a file that is there twice is read once.
+- **`looks`, the same file again.** Its pixels are read once more only if the ranks no longer have its rows. The original
+  may still have the rows in the memory of rank 0's host, and sends them again. Within one request a file that is there
+  twice is read and counted once.
+- **`looks`, a file that is broken behind its header.** `/v1/messages/count_tokens` counts it, since it only reads the
+  headers. The limit for files is looked at when the pixels are wanted, and errors of the prompt come first.
+- **`looks`, a request that no longer fits.** If a picture goes that a request counted on while it waited, or its pixels
+  don't fit any more, it gets 503, or 529 for `/v1/messages`, and can come again.
 - **`looks`, an image that is too large for the model.** The answer says so in words of its own.
 - **`looks`, when `pictures` has ended.** Requests with images get 503 until the engine starts again. In the original
   a fault in the decoder ends the server.
 - **`gallery`, the key of an image.** The original hashes a name of the weights with the file. An engine has one pack for as
   long as it runs, and its pictures end with it, so this name is empty here.
-- **`gallery`, features have numbers.** The mover has their bytes. The original holds a pointer for as long as a request
-  uses them. Here a number is good until a call says to forget it.
-- **`gallery`, when bytes go.** After every call that adds an image, no more are held than the memory allows, also if
-  that image has no features or they aren't kept. In the original that can take two seconds more.
-- **`gallery`, an image without a source.** There is none. The original has a key of 32 zeros for it, which equals
-  nothing.
 - **`gallery`, how rows after a checkpoint are cut.** As in `resume`, the second way is half of the rest and a whole
   chunk.
 - **`kernels`, an image's rows.** `place_image` gets for each row of the chunk its row of the image. The C++ has the list
@@ -462,6 +461,9 @@ Not in it yet:
 - **`desk`, what `pace` calls a long prompt.** The whole prompt counts, with the part that is there already.
 - **`desk`, when the engine is gone.** A request that the engine hasn't taken yet is told that the server is busy (503, or 529
   for `/v1/messages`). In the original it fails like those that run.
+- **`desk`, a stream that waits for a slot.** It has its header at once. If there is no memory for it when its turn comes, an
+  event says so. The original answers nothing until the request has a slot, so it can still say 503, or 529 for
+  `/v1/messages`. Whole answers do that here too.
 - **`desk`, cached tokens when the engine is gone.** If the engine told nothing about a request, a stream says 0 cached
   tokens. The original knows the number as soon as the engine takes the request.
 - **`desk`, times in `/metrics`.** They begin when a piece of the request is read, and not when a thread takes the connection.
