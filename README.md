@@ -64,6 +64,7 @@ What there is:
 | `mover`, `mover-common` | The process of each rank that calls CUDA, in Rust. It takes orders, launches the kernels in the right order, and decides nothing | [Traced](mover/README.md) as each of the four ranks against the original on a stand-in for CUDA, as far as it is ported. The passes for plain text have [run on four Sparks](#on-four-sparks) |
 | `mover-pack` | Says before a start whether the mover can take a pack of weights, and why not. It is the mover's own code for that, without a GPU | [Tested](mover-pack/README.md) with made-up packs, and run on the real ones of all four ranks |
 | `mover-ring`, `mover-disk` | The calls to the network cards and to the disk, in Rust. They decide nothing: `rounds`, `reads` and `store` do | [Tested](mover-ring/README.md) on [stand-ins](mover-disk/README.md) for libibverbs and the kernel, and [on four Sparks](#on-four-sparks) at a switch |
+| `mover-kinds` | Which of two kinds each page of memory has, found from how long the GPU takes to read sets of them, and the functions of `kinds` in Rust. A wrong answer only costs speed | [Compared](mover-kinds/README.md) with the original's. No GPU has run it yet |
 | `engram` | The rows that two layers look up in a table on the disks of the four ranks: which ones, who has them and where, what stays in memory, and what is sent to whom. Each rank gets exactly the rows that it asks for, each once. No byte is read outside of a file's rows, and the memory never gives one row for another | Proved. What moves the rows is in Rust, in `mover-engram` |
 | `copies` | Drafts that are copied from a slot's own text: `find` takes what comes after the longest of the last 16 places that end as the text does, within the last 65,536 tokens. The copy stands in the text, and up to 64 tokens before it are the same as at the end | Proved |
 | `fields` | Where the values of an answer's fields stand in its prompt: the next one in the same column, or behind the same key of the next record. It looks only near one place, so a long prompt takes no longer | Proved |
@@ -368,6 +369,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | Part | Refused | The others |
 | :--- | :--- | :--- |
 | `pool` | 56 of 56 | |
+| `kinds` | 60 of 60 | |
 | `admit` | 95 of 95 | |
 | `resume` | 59 of 59 | |
 | `begin` | 53 of 53 | |
@@ -427,6 +429,7 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
 | `alone` | 24 of 24 | |
 | `drafts` | 37 of 37 | |
+| `edits` | 56 of 56 | |
 | `misses` | 18 of 18 | |
 | `json` | 24 of 24 | |
 | `decimal` | 90 of 90 | |
@@ -438,7 +441,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `wire` | 60 of 60 | |
 | `schema` | 45 of 45 | |
 | `grammar` | 47 of 47 | |
+| `fields` | 47 of 47 | |
 | `masks` | 71 of 71 | |
+| `sieve` | 18 of 18 | |
+| `redraw` | 30 of 30 | |
 | `shown` | 30 of 30 | |
 | `looks` | 18 of 18 | |
 | `ranks` | 60 of 60 | |
@@ -462,6 +468,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   `mover-disk`, 74 of 75 in `mover-ring` and 83 of 85 in `mover`, where [the other
   three](mover/README.md#with-bugs-put-in) change nothing. Ten of those in `mover-ring` got through until there was a
   check for them. One of them gave a wrong result if a rank reads its slot late.
+- 60 more in `mover-kinds` and in what the mover does with it. All are found: 44 by the comparison with the original's
+  functions, and 16 by the unit tests or by a run on two kinds of memory in which calls fail
+  ([list](tests/mutants/mover-sorted)).
 - How lanes, blocks, kernels, the CPU and the network card hand data over, against NVIDIA's memory model:
   [tests/litmus](tests/litmus) has each pattern of ds41-fast and of our kernels as a small test, and two model checkers
   say if the reader can miss the data. Ours are sound. Three of the original's aren't, and are in the bug list.
@@ -614,12 +623,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
   | Rank 1 has the pack of rank 2 | refused, as it should be | refused, as it should be |
   | Eleven of the longest answers at once, which take memory and give it back, and more checkpoints than there is room for: `Map`, `Unmap`, `Forget` | passed | passed |
   | Drafts, also wrong ones that are copied from the prompt: `Draft` and `Cut` | passed | passed |
+  | A filter, a schema with a filter, and a schema whose token nobody can give: `Weigh` and `Redraw` | passed | passed |
 
-  - All ran with the engine `865e7a55` and the mover `d8dc9ab8`, the first digits of their SHA-256. No mover refused an
+  - All ran with the engine `9773a59e` and the mover `94d853ed`, the first digits of their SHA-256. No mover refused an
     order but the one with the wrong pack, and no answer was one that the engine didn't expect. Every rank got the
     orders of rank 0 and gave the same answers, or the test would have failed.
-  - All orders that [go over the network cards too](docs/engine.md#orders-over-the-network-cards) did so, 185 at the
-    switch and 196 in the ring, and each time both copies were the same. The three other movers got 200 of the 1,143
+  - All orders that [go over the network cards too](docs/engine.md#orders-over-the-network-cards) did so, 215 at the
+    switch and 198 in the ring, and each time both copies were the same. The three other movers got 340 of the 1,239
     copies over the cards first. On a computer that is so busy this is luck, and says nothing about a Spark.
   - The real mover hasn't had `Replay` and `Ahead` from the engine, see below, nor `Branch`, `Join`, `Follow` and `Experts`.
   - Real are both programs, `start.sh`, `stop.sh`, the pipes and sockets, all limits of the engine, and SparkNet's library
@@ -634,6 +644,8 @@ all ranks got the same orders, but for those of a `Map` without memory.
     `wait_for_two_waves_early_and_fetch` and `wait_for_two_waves_then_early_and_fetch`. So their waiting has been here, as
     far as a pass launched them, but not their fetching.
   - So nothing chooses a token, and each one is number 0. A wrong number in an order shows only if the mover refuses it.
+    With a filter the CPU of rank 0 looks at the logits itself. All are 0 here, so of the tokens that a schema allows the
+    first one comes, and the answer is whole.
   - The drafter's tokens are 0 too, and so are its chances. Alone, a greedy request has all its drafts checked, whatever
     their chances are, as in ds41-fast. Of two slots none is checked: two zeros count as a chance of 0.00004, and a row
     isn't worth its time below 0.05 at the least. That rule is the original's too. Copies from the prompt count as 0.99

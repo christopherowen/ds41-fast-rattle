@@ -548,9 +548,12 @@ elif kind == 'engram':
                       most=most)
         judge('prompts and slots that write', result[0][0] == 'stopped' and result[2] == [0] * 4, result)
         with open(f'{place}/script', 'w') as script: script.write('\n'.join(lines) + '\n')
-        subprocess.run([f'{folder}/tables/files', 'numbers', f'{folder}/tables', f'{place}/script'], check=True)
+        # `files` writes beside the tables, where another exam may do the same at this moment.
+        for table in os.listdir(f'{folder}/tables'):
+            if not table.startswith('expect'): os.symlink(f'{folder}/tables/{table}', f'{place}/{table}')
+        subprocess.run([f'{folder}/tables/files', 'numbers', place, f'{place}/script'], check=True)
         for rank in range(4):
-            wrong, tokens = other_rows(f'{place}/{rank}', f'{folder}/tables/expect{rank}', lines)
+            wrong, tokens = other_rows(f'{place}/{rank}', f'{place}/expect{rank}', lines)
             bad += bool(wrong)
             print(f'{"BAD " if wrong else "ok  "} rank {rank}: the rows of {tokens} tokens are as in ds41-fast',
                   *([f'before {wrong}'] if wrong else []), flush=True)
