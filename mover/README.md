@@ -409,6 +409,8 @@ stand-ins until one fails. A bug counts as caught only then.
 | `mover-disk` | 36 of 36 | 24 December 2026 |
 | `mover-ring` | 74 of 75, and the other one changes nothing | 26 December 2026 |
 | `mover` | 83 of 85, and the other two change nothing | 26 December 2026 |
+| `mover-kinds` | 44 of 44 | 28 December 2026 |
+| `mover-sorted`, which is `src/kinds.rs` of `mover` | 16 of 16 | 28 December 2026 |
 
 `mover-disk` ran with the code of 15077a07, and all of `mover-ring` again with the shorter routes in a ring of cables.
 In the earlier runs 28, 29, 32 and 39 got through. The checks `behind`, `after` and `lost` of `verbs/run.py` find the
@@ -467,6 +469,12 @@ These replace the earlier counts, 62 bugs in `mover-ring` and `mover-disk` that 
 ended every command after 10 minutes, also the compiler. If that happened to the tests, the bug counted as caught, and if
 it happened to the programs, the ones from before were tried. So on a busy machine the clock could decide. Four bugs also
 no longer fitted the source.
+
+Of the bugs in the sorted memory, eight got through at first, and the code was right there too. Now some of the invented
+tensors share a page in equal parts, some memories read just around the limits of the last check, or have only 20 to 140
+pages of one kind, and other programs may take memory in the middle of the sorting (`TRACE_OTHERS`). `sorted.py` also
+demands that at least 3 GiB stay free all the time. Two of the eight changed nothing, and others took their places. One of
+the two was in a line that nobody needs, in ds41-fast either, and it is gone.
 
 ### Sends that no run on a GPU has shown yet
 

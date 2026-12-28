@@ -31,6 +31,8 @@ struct Memory {
     std::vector<float> own; // some pages are a little slower than others
     double noise, gap, drift, tail, speed, disturbed, late = 0.0, now = 0.0;
     int fails_at = -1, launches = 0;
+    double of_sets = 0.0;   // the gap for sets of more than two pages
+    double equal = 0.0;     // so many of those are read as fast as if they had one kind
     bool odd = false;       // answers that no memory would give
     Words* in; Words* out;
 
@@ -52,7 +54,8 @@ struct Memory {
             double ones = 0.0, extra = 0.0;
             for (int k = 0; k < per_test; ++k) { const uint32_t page = pages[size_t(t) * per_test + k]; ones += kind.at(page); extra += own[page]; }
             const double q = std::fabs(2.0 * ones / per_test - 1.0);
-            slower[size_t(t) + 1] = one * gap * (1.0 - q * q * q);
+            const double most = per_test == 2 ? gap : equal > 0.0 && part() < equal ? 0.0 : of_sets;
+            slower[size_t(t) + 1] = one * most * (1.0 - q * q * q);
             const bool is_bad = part() < (t % 1500 < 128 ? disturbed : 0.001);
             us[t] = float(one + (per_test == 2 ? extra : 0.0) + noise * bell() * std::sqrt(per_test / 2.0) + (per_test == 2 && part() < tail ? 1.1 * part() : 0.0)
                           + drift * std::sin(now / 300.0) * per_test / 2.0 + (is_bad ? 30.0 * part() : 0.0));
@@ -73,16 +76,21 @@ size_t sorted = 0, one_kind = 0, refused = 0, launches = 0;
 void sort(Words& in, Words& out) {
     Memory memory;
     memory.in = &in; memory.out = &out;
-    const size_t n = below(20) == 0 ? below(1100) : below(3) ? 1024 + below(3000) : 1024 + below(20000);
+    const bool has_few = below(6) == 0; // of one kind: about as many as the last check needs
+    const size_t n = below(20) == 0 ? below(1100) : has_few || below(3) ? 1024 + below(3000) : 1024 + below(20000);
     memory.kind.resize(n); memory.own.resize(n);
-    const double share = below(4) ? 0.3 + 0.4 * part() : part(), keep = below(2) ? 0.0 : part(), offset = below(2) ? 0.05 : 0.15 * part();
-    const size_t stretch = below(4) == 0 ? 1 + below(n + 1) : 0; // memory that comes sorted already
+    const double share = has_few ? (20.0 + double(below(120))) / double(n + 1) : below(4) ? 0.3 + 0.4 * part() : part();
+    const double keep = has_few || below(2) ? 0.0 : part(), offset = below(2) ? 0.05 : 0.15 * part();
+    const size_t stretch = !has_few && below(4) == 0 ? 1 + below(n + 1) : 0; // memory that comes sorted already
     for (size_t i = 0; i < n; ++i) {
         memory.kind[i] = stretch ? (i / stretch) & 1 : i && part() < keep ? memory.kind[i - 1] : part() < share;
         memory.own[i] = float(offset * bell());
     }
     memory.noise = below(4) ? 0.16 : part();
     memory.gap = below(6) == 0 ? 0.0 : below(3) ? 0.086 : 0.12 * part();
+    memory.of_sets = memory.gap;
+    // Near the limits of the last check: 3 % in the median, and 10 of 12 rounds.
+    if (below(4) == 0) { memory.of_sets = 0.02 + 0.04 * part(); memory.equal = 0.3 * part(); }
     memory.drift = below(2) ? 0.3 : 2.0 * part();
     memory.tail = below(3) ? 0.08 : 0.5 * part();
     memory.speed = below(3) ? 1.0 : 0.9 + 0.2 * part();
