@@ -290,13 +290,14 @@ CUresult cuMemAddressReserve(CUdeviceptr* out, size_t bytes, size_t, CUdeviceptr
 CUresult cuMemAddressFree(CUdeviceptr address, size_t bytes) {
     MAY_FAIL(CUDA_ERROR_INVALID_VALUE);
     const Guard guard(whole_lock());
-    auto& [ranges, places, pieces, handle, back, page, is_before, taken] = memory();
-    const auto range = ranges.find(address);
-    const auto place = places.lower_bound(address);
-    if (range == ranges.end() || range->second != bytes || (place != places.end() && place->first < address + bytes)) {
+    auto& all = memory();
+    const auto range = all.ranges.find(address);
+    const auto place = all.places.lower_bound(address);
+    if (range == all.ranges.end() || range->second != bytes
+        || (place != all.places.end() && place->first < address + bytes)) {
         return CUDA_ERROR_INVALID_VALUE;
     }
-    ranges.erase(range);
+    all.ranges.erase(range);
     return release("range", host(address)) ? CUDA_SUCCESS : CUDA_ERROR_INVALID_VALUE;
 }
 CUresult cuMemCreate(CUmemGenericAllocationHandle* out, size_t bytes, const CUmemAllocationProp*, unsigned long long) {

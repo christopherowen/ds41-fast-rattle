@@ -5,11 +5,12 @@ sorted.py STANDINS PROGRAM [STEP]
 STANDINS is the folder that `build.sh` filled with ONLY_STAND_INS=1, and PROGRAM the mover's `sorted`, which compares
 every byte on the GPU with the file. A call that fails may leave the weights in memory that isn't sorted, and then the
 log has to say why. Or it ends the program with a message. But that may never say that all is well when a byte is wrong,
-and never crash. Nothing may be left behind either: after a failure all memory of the sorting has gone back.
+and never crash. Nothing may be left behind either: after a failure all memory of the sorting has gone back. And at
+least 3 GiB always stay free.
 
 Of each kind of call the first five fail, the last five, and every STEP-th in between (97), or with STEP 0 only the
 first and the last. Then it tries other sorts of memory, too little of it, and memory that is seen late when it goes
-back.
+back. With HASTE=1 the first failure that isn't handled ends all this.
 """
 import collections, hashlib, os, random, re, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -79,6 +80,7 @@ def laid(tensors, pages):
 def main():
     stand_ins, program = map(os.path.abspath, sys.argv[1:3])
     step = int(sys.argv[3]) if len(sys.argv) > 3 else 97
+    haste = 'HASTE' in os.environ
     folder = tempfile.mkdtemp(prefix='sorted-')
     weights = f'{folder}/rank0.ds41'
     tensors = pack(weights, 260_000_000)
@@ -103,8 +105,10 @@ def main():
         else:
             end = done.stdout[-600:], done.stderr[-600:]
             raise AssertionError(f'{settings}: status {done.returncode}: {end}')
-        with open(f'{out}.pages') as file: pieces, *ranges = file.read().splitlines()
+        with open(f'{out}.pages') as file: counts, *ranges = file.read().splitlines()
         os.remove(f'{out}.pages')
+        pieces, least = counts.split()
+        if int(least) < 3072: raise AssertionError(f'{settings}: only {least} MiB were free: {how}: {first}')
         if how == PLAIN and (pieces, ranges) != ('0', []):
             raise AssertionError(f'{settings}: {pieces} pieces of memory and {len(ranges)} ranges are left')
         if how == SORTED:
@@ -140,6 +144,7 @@ def main():
         return which, result, 'FAILED ' in trace
     with ThreadPoolExecutor(int(os.environ.get('JOBS', 3))) as pool:
         for (name, at, count), (how, said, log), has_failed in pool.map(one, tries):
+            if wrong and haste: break
             if how is None or not has_failed:
                 wrong += 1
                 print(f'BAD {name}:{at} of {count}: {said}')
@@ -148,12 +153,15 @@ def main():
                 wrong += 1
                 print(f'BAD {name}:{at} of {count}: {how}: {said}')
             hows[name][how, re.sub(r'\d+(\.\d+)?', 'N', said) if how != SORTED else ''] += 1
+        pool.shutdown(cancel_futures=True)
+    if wrong and haste: sys.exit(1)
     for name, all in sorted(hows.items()):
         for (how, said), count in all.items(): print(f'{name}, {count} of {calls[name]}: {how}{said and ": "}{said}')
     # Other memory. TRACE_LATE says how often one has to look until what went back is there. The big pack needs that.
     for settings, wanted, text in [
             ({'TRACE_PAGES': 'one'}, SORTED, ''), ({'TRACE_PAGES': 'none'}, PLAIN, ''),
             ({'TRACE_ROOM': '4500'}, PLAIN, 'too few pages'), ({'TRACE_ROOM': '3300'}, STOPPED, 'do not fit'),
+            ({'TRACE_OTHERS': '1500'}, PLAIN, 'not enough free memory'),
             ({'path': big, 'TRACE_ROOM': '3300'}, STOPPED, 'do not fit'), ({'path': big}, SORTED, ''),
             ({'path': big, 'TRACE_PAGES': 'none', 'TRACE_LATE': '40'}, PLAIN, ''),
             ({'path': big, 'TRACE_PAGES': 'none', 'TRACE_LATE': '400'}, STOPPED, 'do not fit')]:

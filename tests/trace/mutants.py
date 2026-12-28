@@ -1,29 +1,35 @@
 #!/usr/bin/env python3
-"""mutants.py CRATE OUT: puts one bug at a time into `mover-disk`, `mover-ring` or `mover`, and expects a check to fail.
+"""mutants.py CRATE OUT: puts one bug at a time into `mover-disk`, `mover-ring`, `mover-kinds` or `mover`, and expects a
+check to fail. `mover-sorted` has those of the mover's `kinds.rs`, for which `sorted.py` is the check.
 
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
-that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled. Run this in a copy of the tree, where `cargo --offline`
-works. MUTANTS=A,B,C takes only these bugs. For `mover`, REAL has the first three arguments of `real.sh`. With CABLES=1
-it compares the launches in a ring of cables, and then the traces in OUT have to be from there too.
-FIRST=CHECK runs that check first, the one that most likely finds these bugs.
+that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled, or `build.sh` for `mover-sorted`. For `mover-kinds` it has
+`kinds_diff` and `sort_diff`. Run this in a copy of the tree, where `cargo --offline` works. MUTANTS=A,B,C takes only
+these bugs. For `mover`, REAL has the first three arguments of `real.sh`. With CABLES=1 it compares the launches in a
+ring of cables, and then the traces in OUT have to be from there too. FIRST=CHECK runs that check first, the one that
+most likely finds these bugs.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
 bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
 import os, pathlib, re, shutil, signal, subprocess, sys, time
 
 root = pathlib.Path(__file__).resolve().parent.parent.parent
-crate, out = sys.argv[1], os.path.abspath(sys.argv[2])
+name, out = sys.argv[1], os.path.abspath(sys.argv[2])
+crate = "mover" if name == "mover-sorted" else name
 target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", root / crate / "target")) / "release"
 programs, script = {"mover-disk": (["disk_run"], "disk/run.py"), "mover-ring": (["ring_rank"], "verbs/run.py"),
-    "mover": (["mover", "ringed", "traced"], "four.py")}[crate]
+    "mover-kinds": (["kinds_table", "sort_table"], None),
+    "mover-sorted": (["sorted"], "sorted.py"), "mover": (["mover", "ringed", "traced"], "four.py")}[name]
 checks = {"mover-disk": ["same 12 1", "files", "broken 60 1"],
     "mover-ring": ["library cables", "ported 12 1", "same 2 1", "apart 6 1", "broken 30 1", "ported 12 1 cables",
         "same 2 1 cables", "maps.py 20000", "broken 27 1 cables", "late 32 0 cables", "late 8 0",
         "behind 8 1 cables", "behind 4 1", "after 4 0 cables", "after 4 0", "lost 12 1 cables", "silent 16 0 cables"],
-    "mover": ["start 2", "early", "wrong", "misfit", "exam", "exam cables"]}[crate]
+    "mover-kinds": ["kinds_diff 6000 1", "sort_diff 200 1"],
+    "mover-sorted": [f"{out}/sorted 0"], "mover": ["start 2", "early", "wrong", "misfit", "exam", "exam cables"]}[name]
 how = ["oxide", "build", "--arch", "sm_121a"] if crate == "mover" else ["build", "--offline", "--release"]
 tried = ["test", "--lib"] if crate == "mover" else ["test", "--offline", "--release"]
-bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / crate).read_text().rstrip("\n").split("\n----\n")]
+bugs = [bug.split("\n=>") for bug in (root / "tests/mutants" / name).read_text().rstrip("\n").split("\n----\n")]
+os.environ["HASTE"] = "1"  # `sorted.py` ends with the first failure
 first = os.environ.get("FIRST")  # the check that most likely finds these bugs
 some = os.environ.get("MUTANTS", ",".join(map(str, range(1, len(bugs) + 1)))).split(",")
 
@@ -63,12 +69,13 @@ def build():
 
 def check(only=None):
     """What fails first, or nothing. `only` is the one check that has to run."""
-    tests = run("cargo", *tried, "--no-run", patience=None, cwd=root / crate)
-    if tests.returncode != 0: sys.exit(tests.stderr)
+    if name != "mover-sorted":
+        tests = run("cargo", *tried, "--no-run", patience=None, cwd=root / crate)
+        if tests.returncode != 0: sys.exit(tests.stderr)
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
-    every = ["tests", *checks] + ["real.sh"] * (crate == "mover")
+    every = ["tests"] * (name != "mover-sorted") + checks + ["real.sh"] * (name == "mover")
     every.sort(key=lambda words: words != first)
     for words in every if only is None else [only]:
         if why := one(words): return f"{words}: {why}"
@@ -90,6 +97,9 @@ def one(words):
         put(target / "map_table", f"{out}/map_table")
         done = timed(words, "python3", root / "tests/trace/verbs/maps.py", f"{out}/maps", f"{out}/map_table",
             *words.split()[1:])
+    elif crate == "mover-kinds":
+        which, *how_many = words.split()
+        done = timed(words, f"{out}/{which}", *how_many, f"{out}/{which.replace('diff', 'table')}")
     else: done = timed(words, root / "tests/trace" / script, out, *words.split())
     if done.returncode != 0:
         lines = [line.strip()[:160] for line in done.stdout.splitlines() if line.strip() and not line.startswith("ok ")]
