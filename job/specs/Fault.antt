@@ -2,7 +2,7 @@
 
 from Prim.Native.Nat use ℕ
 from Rattle.http.specs use answer, event_text, failed, one, open_failure, other_failure
-from Rattle.http.types use Internal, JsonText, Status, Unavailable
+from Rattle.http.types use Internal, JsonText, Overloaded, Status, Unavailable
 from Rattle.job.types use
     Cancelled, Form, Gone, Late, Long, Memory, Numbers, Refused, fault-Fault as Fault, shape-Kind as Kind
 from Rattle.json.specs use ascii, written
@@ -46,13 +46,21 @@ abbrev pub fault_body : Kind → Fault → Json
 fault_body Kind.Chat Numbers = open_failure (ascii "server_error") (code_of Numbers) (message_of Numbers)
 fault_body Kind.Chat Form = open_failure (ascii "server_error") (code_of Form) (message_of Form)
 fault_body Kind.Chat fault = plain_failure (message_of fault)
+fault_body Kind.Message Refused = other_failure (ascii "overloaded_error") (message_of Refused)
+fault_body Kind.Message Memory = other_failure (ascii "overloaded_error") (message_of Memory)
 fault_body Kind.Message fault = other_failure (ascii "api_error") (message_of fault)
+fault_body Kind.Text Refused = plain_failure (message_of Refused)
+fault_body Kind.Text Memory = plain_failure (message_of Memory)
 fault_body Kind.Text fault = text_failure (code_of fault) (message_of fault)
 
-abbrev pub status_of : Fault → Status
-status_of Refused = Unavailable
-status_of Memory = Unavailable
-status_of _ = Internal
+abbrev pub no_room_for : Kind → Status
+no_room_for Kind.Message = Overloaded
+no_room_for _ = Unavailable
+
+abbrev pub status_of : Kind → Fault → Status
+status_of kind Refused = no_room_for kind
+status_of kind Memory = no_room_for kind
+status_of _ _ = Internal
 
 abbrev pub fault_event : Kind → Fault → Json
 fault_event Kind.Message fault = other_failure (ascii "api_error") (message_of fault)
@@ -60,4 +68,4 @@ fault_event _ fault = open_failure (ascii "server_error") (code_of fault) (messa
 
 abbrev pub fault_said : Kind → (streams : Bool) → Fault → List ℕ
 fault_said kind true fault = event_text (failed (fault_event kind fault))
-fault_said kind false fault = answer (status_of fault) JsonText (written false (fault_body kind fault))
+fault_said kind false fault = answer (status_of kind fault) JsonText (written false (fault_body kind fault))

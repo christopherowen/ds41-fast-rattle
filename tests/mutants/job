@@ -150,3 +150,19 @@
 Chat::new(head, usage)
 =>
 Chat::new(head, true)
+----
+        Kind::Message => Status::Overloaded,
+=>
+        Kind::Message => Status::Unavailable,
+----
+            Fault::Memory => other_failure(b"overloaded_error", message),
+=>
+            Fault::Memory => other_failure(b"api_error", message),
+----
+            Fault::Memory => plain_failure(message),
+=>
+            Fault::Memory => text_failure(code, message),
+----
+        Fault::Memory => no_room_for(kind),
+=>
+        Fault::Memory => Status::Internal,

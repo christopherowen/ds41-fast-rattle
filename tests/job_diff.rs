@@ -66,7 +66,7 @@ mod compares {
         if steps.is_empty() {
             steps.push(vec![1]);
         }
-        let late = (random.below(10) == 0).then(|| 1 + random.below(steps.len() as u64) as usize);
+        let mut late = (random.below(10) == 0).then(|| 1 + random.below(steps.len() as u64) as usize);
         let count = steps.len();
         let results = steps.iter().enumerate().map(|(at, step)| {
             let records = step.iter().enumerate().map(|(place, token)| {
@@ -86,7 +86,14 @@ mod compares {
         if last == 6 {
             results.push(Err(ffi::DS41_ERR_INTERNAL));
         }
-        let engine = Script::new(results, random.below(9) as u32);
+        let mut engine = Script::new(results, random.below(9) as u32);
+        // The engine takes the request and has no memory for it later. A stream of ours has begun then.
+        let refused = !streams && random.below(12) == 0;
+        if refused {
+            engine.refuses = Some(ffi::DS41_ERR_OOM_FLOOR);
+            (steps, late) = (vec![vec![]], None);
+        }
+        let count = steps.len();
 
         // The request.
         let listed: Vec<String> = stops.iter().map(|stop| format!("\"{}\"", json_escape(stop))).collect();
@@ -157,10 +164,12 @@ mod compares {
         stops.iter().for_each(|stop| put_text(input, stop));
         put_text(input, &echo_text);
         put_tokens(input, &echo_tokens);
-        put(input, count as u32 + (last == 6) as u32);
+        let is_gone = last == 6 && !refused;
+        put(input, count as u32 + is_gone as u32);
         for (at, step) in steps.iter().enumerate() {
             put_tokens(input, step);
             put(input, match (late.is_some_and(|late| late <= at), at + 1 == count, last) {
+                _ if refused => 261,
                 (true, _, _) => 256,
                 (_, true, 3) => 258,
                 (_, true, 4) => 257,
@@ -170,11 +179,11 @@ mod compares {
                 _ => 0,
             });
         }
-        if last == 6 {
+        if is_gone {
             put_tokens(input, &[]);
             put(input, if late.is_some() { 256 } else { 259 });
         }
-        Case { said: format!("{body}\nsteps {steps:?}, end {last}, late {late:?}"), expected }
+        Case { said: format!("{body}\nsteps {steps:?}, end {last}, late {late:?}, refused {refused}"), expected }
     }
 
     // `calls` tells the end of a broken call sooner. If an error comes before the original tells it, our stream has one
