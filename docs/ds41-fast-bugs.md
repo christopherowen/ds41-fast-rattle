@@ -554,6 +554,7 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_decode_fused.cuh:4120`, `:4159` | The kernel reads `kv_cur` with `__ldg` and at its end writes to the same place. `__ldg` is only for memory that nobody writes while the kernel runs. It can't do harm here, since what is written depends on all that was read. The check for `.nc` in `tests/ptx` found it |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048`, `:1067` | Only with `DS41_W2_DIRECT_MR_CDFP16=1`. If the head of a coded band is wrong, the kernel notes that in `fault_cached` alone, and nothing on the CPU reads that. The rank sends nothing more and says nothing, and the others stop after their time limit. So the log blames the wrong ranks |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:1018` | Each thread looks for a fault for itself, while another block of the same launch may be noting one (`:1047`). If the first thread leaves and others go on, they read a head that nobody has put into shared memory, and take an address from it. It needs a message with a wrong head. Only with `DS41_W2_DIRECT_MR_CDFP16` |
+| `include/ds41_edit_copy.hpp:427-433` | New in v0.20.0. A copied draft that changes the values of a table looks for the next one in its column. All other searches there stop after 16,000 bytes, this one only at the end of the line. So with a text of several MB in one line, each draft may read all of it, while the GPUs wait. Nobody has measured it |
 
 ## 36. A silent connection blocks the start
 
