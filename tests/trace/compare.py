@@ -78,8 +78,8 @@ class Rules:
     # stand-ins have.
     ring_bytes = 65536
 
-    def __init__(self, rank):
-        self.rank = rank
+    def __init__(self, rank, shift=0):
+        self.rank, self.shift = rank, shift
         self.launches, self.lines, self.renamed, self.hosts = {}, [], {}, []
         self.renamed_there = []
         self.mixed, self.tables, self.moved, self.said, self.needless = {}, {}, [], [], []
@@ -244,6 +244,14 @@ def phases(path):
         elif name: found[name].append(line)
     return found
 
+def shift(cpp):
+    """By how much the numbers of the buffers without a name are higher than without sorted memory, which takes some more
+    before the weights are there. The first one after these has number 10 without it."""
+    for line in cpp.get('load', ()):
+        first = re.fullmatch(r'allocate device device(\d+) 884736', line)
+        if first: return int(first[1]) - 10
+    return 0
+
 def is_pointer(argument):
     return re.match(r'[A-Za-z_]', argument) and argument not in ('null', 'nan', 'inf', 'true', 'false')
 
@@ -288,7 +296,7 @@ def main():
             options[option] = words[at + 1]
             del words[at:at + 2]
     cpp, rust = map(phases, words)
-    rules, names = Rules(rank), ported(HERE + '/../../kernels')
+    rules, names = Rules(rank, shift(cpp)), ported(HERE + '/../../kernels')
     load(rules, options['--more'])
 
     used, loose, left_open, unnamed, back = *(collections.Counter() for _ in range(3)), {}, {}

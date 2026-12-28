@@ -272,7 +272,7 @@ same.line(rf'^(copy h2d \S+\.{TABLE} <- host (\d+) = (\S+) ', table, "the kernel
 same.line(rf'^(allocate device \S+\.{TABLE} (\d+)$', lambda l: f'{l[1]}{l[2]}_{l[3]} {2 * int(l[4])}',
           "the kernels check the lengths")
 
-for layer in range(40): same.name(f'device{1512 - (same.rank != 0) + layer}', f'layers.{layer}.ffn.experts.w2.words')
+for layer in range(40): same.name(f'device{1512 + same.shift - (same.rank != 0) + layer}', f'layers.{layer}.ffn.experts.w2.words')
 
 @same.launch('build_w2_table')
 def table_of_scales(l):

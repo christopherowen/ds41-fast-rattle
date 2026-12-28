@@ -137,8 +137,8 @@ def commit_window_of_some(l):
 
 # ---------------------------------------------------------------- products.rs
 # The scales of the matrices in tiles have no names there. The recorder numbers what has none, so a new buffer shifts
-# these. Rank 0 alone has one for rows of logits before them.
-less = int(same.rank != 0)
+# these. Rank 0 alone has one for rows of logits before them, and sorted memory takes some too.
+less = int(same.rank != 0) - same.shift
 TILED = {1316: '2.attn.indexer.wq_b', 1347: '8.attn.indexer.wq_b', 1378: '14.attn.indexer.wq_b',
          1410: '20.attn.indexer.wq_b', 1431: '24.attn.indexer.wq_b', 1452: '28.attn.indexer.wq_b',
          1473: '32.attn.indexer.wq_b', 1494: '36.attn.indexer.wq_b', 1312: '1.engram.wkv', 1381: '14.engram.wkv'}
