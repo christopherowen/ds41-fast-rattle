@@ -722,8 +722,8 @@ unless it says otherwise.
 | A ring of cables: transfers that no neighbour's CPU has to pass on. They are the sums of a prompt in pairs (`DS41_RING4_PAIRED_RS`), gathers of bf16 from 64 KiB on (`DS41_RING4_BF16_AG_MIN_BYTES`), gathers of bytes from 128 KiB on around the ring, where the rows of the opposite rank are unpacked first (`DS41_RING4_AG_MIN_BYTES`, `DS41_RING4_AG_ARRIVAL_UNPACK`), and only those of the 128 last rows that a rank reads (`DS41_RING4_SPARSE_SWA`) | `ds41_ring4_opt.hpp`, `ds41_ring4_paired_rs.hpp`, `ds41_gpu_direct_ring.hpp` | Nothing any more. `rounds` has the routes with their proofs, `mover-ring` [takes them](../mover-ring/README.md#a-ring-of-cables), and three kernels add for the partner: `wait_for_partner`, `add_partner` and `add_pairs_to_rows` |
 
 Clusters of three nodes, and one engine that serves the model with and without steering, are new too. Both are off unless a setting
-asks for them, and nobody has planned them for the port. The bugs that v0.16.0 and v0.18.0 fix are in
-[the list](ds41-fast-bugs.md).
+asks for them, and nobody has planned them for the port. [The list of bugs](ds41-fast-bugs.md) says which
+ones each release fixed.
 
 Of the kernels that are ported, v0.15.0's PTX has 2,114 variants, launched or not. In v0.18.0 the text of 1,343 is the same, though
 some have got another parameter, such as the number of nodes. 716 have changed, some of them only by a fix for one of those bugs.

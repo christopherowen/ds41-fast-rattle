@@ -1,6 +1,6 @@
 # Bugs found in ds41-fast
 
-What the port found in the original's code. When a release fixes some of it, one commit takes that
+What the port found in the original's code, and is still so in v0.20.2 (`329734c`). When a release fixes some of it, one commit takes that
 out, and the rest keeps its numbers. [The full list](https://github.com/christopherowen/ds41-fast-rattle/blob/8587ab80df9f32db041a06359d403af69117fab4/docs/ds41-fast-bugs.md) of 28 December 2026 has all 41, with what
 was wrong and which commit fixed it. Taken out so far:
 
@@ -8,10 +8,11 @@ was wrong and which commit fixed it. Taken out so far:
 - v0.17.0 fixes none, but removes 43 of the kernels that nothing launches (`c8f22e2`).
 - v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35, all in `d103d5d`.
 - v0.19.0 fixes 2, 34 and 36, most of what was left of 21, and 19 more of 35, five of them by saying so in the log.
+- v0.20.0 fixes 38 and three more of 35, and removes four more kernels that nothing launches (`2be0d31`).
 
 A place is a file and a line, of `d29e908` if nothing else is said, and of `45a2f1b` (v0.18.0) in 41.
-What was still open in v0.19.0 was compared with v0.20.2 (`329734c`) on 27 and 28 December 2026. All kernels ran against v0.20.2's as well,
-with the order check, and what that found is in 40.
+What is left was compared with v0.20.2 on 27 and 28 December 2026. The code is there, though often on another line. All kernels ran against
+v0.20.2's as well, with the order check, and what that found is in 40.
 Add an entry when you find something, and say how you know. Kernels that nothing launches have
 [a list of their own](#kernels-that-nothing-launches), which is of `d29e908`.
 
@@ -24,9 +25,8 @@ Add an entry when you find something, and say how you know. Kernels that nothing
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Read. Confirmed for the CPU's part, which is fixed, on a stand-in for the network cards | Yes, after a failure in the ring | Mostly fixed in v0.18.0 and v0.19.0 |
 | 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error, or a layer of a long prompt gets wrong numbers | Read. The compilers 13.5.79 and 13.0.88 place them well | No, as long as the compiler places them so | Open. v0.18.0 fixes two kernels and a part of three more |
-| 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | 24 fixed, 5 are told in the log now, 1 is mostly fixed, and the others are open |
+| 35 | [Small ones](#35-small-ones) | Little | Read, but for two | Some, see there | Open |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open, but the comment says so since v0.19.0 |
-| 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Fixed in v0.20.0 |
 | 39 | [After a fault of the ring, a long prompt can wait for good](#39-after-a-fault-of-the-ring-a-long-prompt-can-wait-for-good) | The process has to be killed, and the log doesn't say why | Read | Only after a fault of the ring, with a prompt of 640 rows or more | Open |
 | 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
 | 41 | [Other names match everything](#41-other-names-match-everything) | The model checks drafts of which 5 in 100 are right. Slower, never wrong | Confirmed | Yes, for one or two greedy requests | Open |
@@ -96,8 +96,6 @@ Engram (`src/engine/07_engram_store.cuh:291`).
 
 | Where | What |
 |---|---|
-| `include/ds41_dspark_b3_adapter.hpp:82` | **Gone** since `2be0d31` (v0.20.0), which removed the file. `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
-| `include/ds41_kv_database.hpp:1505` | **Gone** since `2be0d31` (v0.20.0). `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
 | `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
 | `front/src/dsml_parser.rs:749` | After a broken call, the later calls of an answer have other numbers in a stream (`call_N_I`) than in a whole answer, because the stream has already sent the broken one |
 | `front/src/pace.rs:189` | `deadline_us` counts a pause before each token that waits, but the first token of an answer goes out at once. Until it has, the engine believes that it has up to 0.9 of the gap more time than it has, 225 ms by default. That lasts only until the thread that sends has woken up |
@@ -118,7 +116,6 @@ Engram (`src/engine/07_engram_store.cuh:291`).
 | `include/ds41_decode_fused.cuh:4120`, `:4159` | The kernel reads `kv_cur` with `__ldg` and at its end writes to the same place. `__ldg` is only for memory that nobody writes while the kernel runs. It can't do harm here, since what is written depends on all that was read. The check for `.nc` in `tests/ptx` found it |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:671`, `:1048`, `:1067` | Only with `DS41_W2_DIRECT_MR_CDFP16=1`. If the head of a coded band is wrong, the kernel notes that in `fault_cached` alone, and nothing on the CPU reads that. The rank sends nothing more and says nothing, and the others stop after their time limit. So the log blames the wrong ranks |
 | `include/ds41_prefill_w2_cdfp16_cuda.cuh:1018` | Each thread looks for a fault for itself, while another block of the same launch may be noting one (`:1047`). If the first thread leaves and others go on, they read a head that nobody has put into shared memory, and take an address from it. It needs a message with a wrong head. Only with `DS41_W2_DIRECT_MR_CDFP16` |
-| `include/ds41_cert_head_tc.hpp:485-501`, `include/ds41_cert_head_tc_cuda.cuh` | **Fixed** in `01cf011` (v0.20.0). Where nothing is known of a token's score, its lower bound is -3.4e38. But the lowest `float` is -3.4028e38, so a score can be below that, and then the bound is wrong. It takes a temperature near 3e-39. The port had taken the number over |
 | `include/ds41_edit_copy.hpp:427-433` | New in v0.20.0. A copied draft that changes the values of a table looks for the next one in its column. All other searches there stop after 16,000 bytes, this one only at the end of the line. So with a text of several MB in one line, each draft may read all of it, while the GPUs wait. Nobody has measured it |
 | `include/ds41_edit_copy.hpp:193`, `:956` | New in v0.20.0. Tokens without text are kept as a byte 0xFF and their number. A token whose own text begins with that byte is taken for one of them, and then the place of the next token is wrong. At worst a draft is worse, and no answer is wrong |
 | `src/engine/07_engram_store.cuh:291`, `:259` | A table of the Engram without a header doesn't say whose it is. If two ranks have each other's file, both start and look up wrong rows, without an error. Since `a8b1b53` (v0.16.0) the launcher compares the files with `engram_manifest.json`, if the pack has one, and since `4edf18e` (v0.19.0) the engine at least refuses one of another size. |
@@ -139,23 +136,6 @@ scale. For code `0x38` the CPU gives `0000` and the GPU `7fff`. The port's kerne
 **Reachable:** the test tables have such scales. Whether the released weights have any isn't known.
 
 Since `73ad5aa` (v0.19.0) the comment says where the two differ. The code is the same, also in v0.20.2.
-
-## 38. Special tokens in an answer take minutes
-
-**Fixed** in `6f998d0` (v0.20.0), as below: it goes through the text once.
-
-**Confirmed** by `tests/stall_diff.rs`. An earlier answer of the model may contain eight special tokens, such as `<｜box｜>`.
-`push_assistant_content` (`front/src/encoding1214.rs:54`) searches for all eight, takes the first one that it finds, and
-begins anew behind it. Those that don't occur are searched up to the end of the text each time. So the time grows with the
-square of the length.
-
-A request of 1 MB, with a text and thoughts of the model that consist of `<｜box｜><｜/box｜>` only, took 59.7 s on a busy
-host. The port took 0.16 s. With 256 KB it was 3.7 s. The names and values in the arguments of earlier calls take the same
-way (`:456`, `:458`). With one such value of 1 MB it was 244.5 s, and 0.42 s in the port. Up to 32 MB are accepted, and
-the length of the prompt is only checked after this. That would take about 1,000 times as long as 1 MB, but nobody has run
-it. Each request has a thread of its own, so the others go on, with one core less for each such request.
-
-A fix: go through the text once, and look at each place that begins with `<` if one of the eight stands there.
 
 ## 39. After a fault of the ring, a long prompt can wait for good
 
@@ -250,13 +230,13 @@ A fix: give it the tokens without a letter and the keywords, or leave this sourc
 
 ## Kernels that nothing launches
 
-This is dead code and no bug: it makes no output wrong. 74 of the kernels, with about 6,000 lines, are never launched
+This is dead code and no bug: it makes no output wrong. 70 of the kernels, with about 5,600 lines, are never launched
 by the engine or the runtime, with any setting. 63 of them are compiled into the library all the same, which costs build time and
 size. The port leaves them all out. The lines are those of `d29e908`.
 
-v0.17.0 removed 43 more, which are in the full list. `2be0d31` (v0.20.0) removed four of these, **S** below. The other 70 are
-still in v0.20.2. v0.19.0 has seven new ones, and two that nothing can reach. They have a [table of their own](#new-in-v0190), and are
-in v0.20.2 too. Each kernel that came with v0.20 has a launch.
+All are still in v0.20.2. v0.17.0 removed 43 others and v0.20.0 four, which are in the full list. v0.19.0 has seven new ones,
+and two that nothing can reach. Those have a [table of their own](#new-in-v0190), and are in v0.20.2 too. Each kernel that came with v0.20
+has a launch.
 
 How we know: in the object files there is no way from the library's functions to a launch of them (`tests/ptx/launched.py`). And in the source,
 either no launch of them exists, or only in functions that nobody calls. For `ds41_ring_wait_and_reduce4_f32_kernel`,
@@ -275,8 +255,7 @@ weren't split. With `DS41_MHC_ONTHEFLY_FP32=0` the start splits the weights of a
 Kernels that this model never reaches, and those that only a setting reaches, have tables of their own below.
 
 **T**: a test of ds41-fast launches it, so removing it means changing that test. **P**: `pack/build_svd_head.cu` does. **A**: the
-runtime sets its attributes at the start, and never launches it. **N**: it isn't in the library either. **S**: v0.20.0
-removed it.
+runtime sets its attributes at the start, and never launches it. **N**: it isn't in the library either.
 
 | File | Kernels, with their lines |
 | :--- | :--- |
@@ -285,7 +264,6 @@ removed it.
 | `include/ds41_csa2_longctx.cuh` | `lctx_pack_idx_k_pages_kernel` (297, **T**), `lctx_csa2_split_tree_merge_step_kernel` (1824, **T**), `lctx_csa2_indexer_prefill_tc_kernel` (1981, **A**), `lctx_csa2_indexer_decode_mxf4_splitk_kernel` (4624, **A**) |
 | `kernels/ds41_mxfp4_moe.cu` | `ds41_moe_union_up_swiglu_kernel` (55, **T**), `ds41_moe_combine_canonical_kernel` (188, **T**), `ds41_moe_down_mxfp4_0ulp_kernel` (211, **T**), `ds41_moe_cold_m1_smem_h_kernel` (303), `ds41_moe_tc_fused_w1w3_swiglu_kernel` (380) |
 | `include/ds41_prefill_attn_opt.cuh` | `rt_prefill_csa2_flash_attn_opt_kernel` (1141, **T**, **A**) |
-| `kernels/ds41_c1_megakernel.cu` | `ds41_c1_fused_mhc_rmsnorm_mxfp8_kernel` (49, **N**, **S**), `ds41_c1_fused_router_csr_kernel` (212, **N**, **S**) |
 | `kernels/ds41_mxfp4_blackwell_mma.cu` | `ds41_moe_lockfree_gather_reduce_kernel` (560), `ds41_moe_m1_bf16_w1w3_swiglu_kernel` (641), `ds41_moe_m1_w2_scatter_kernel` (722), `ds41_moe_cold_grouped_w1w3_swiglu_kernel` (791), `ds41_moe_cold_grouped_w2_scatter_kernel` (907) |
 | `kernels/ds41_layer_full.cu` | `ds41_mhc_pre_mix_kernel` (25), `ds41_mhc_post_residual_kernel` (47, **T**), `ds41_rope_qk_kernel` (81), `ds41_csa2_swa_flash_decode_kernel` (107, **T**), `ds41_mla_fp4kv_splitk_kernel` (184, **T**), `ds41_mla_splitk_reduce_kernel` (290, **T**), `ds41_swiglu_clamp_kernel` (318, **T**), `ds41_device_bucket_partition_kernel` (335, **T**), `ds41_device_pack_routed_pairs_kernel` (434, **T**) |
 | `src/runtime/14_moe_prefill.cuh` | `rt_moe_prefill_w2_c4_ticket_kernel` (379, **A**) |
@@ -304,7 +282,6 @@ removed it.
 | `include/ds41_sharded_reads.cuh` | `rt_pack_qkv_shard_bf16` (428, **T**) |
 | `include/ds41_prefill_w1w3_warp_tma.cuh` | `rt_moe_build_tiles_range_kernel` (436, **T**) |
 | `src/runtime/36_debug.cuh` | `p17c_l2_flush_kernel` (344, **T**) |
-| `include/ds41_dspark_b3_adapter.hpp` | `project` (281, **T**, **N**, **S**), `score_depth` (327, **T**, **N**, **S**). Only a test includes this file, so `DS41_DSPARK_B3_ADAPTER` does nothing, see [35](#35-small-ones). The kernel of the same name in `include/ds41_dspark_b2_adapter.hpp` (234) is launched |
 
 ### New in v0.19.0
 
