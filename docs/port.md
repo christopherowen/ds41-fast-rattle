@@ -839,6 +839,13 @@ old tokens takes three kernels: `ask` makes the queries and weights, `score_N_ea
 a slot can be taken back, for 15 drafts from a copy. A row whose input to the head is all zeros counts as a fault where the
 token is chosen, without a kernel of its own.
 
+v0.20 has four more kernels than v0.19.0, and all run with four nodes: the three of the search, and the one that times the
+pages (`read_sets`).
+
+**The movers** make the same calls as v0.20.2: 1,628,945 lines of all four ranks are the same with a stand-in for the ring. With
+the real ring it is 1,810,781 at a switch, and 1,988,321 in a ring of cables. The memory is sorted on both sides. Without a
+name, v0.20.2 has six more buffers then, and `tests/trace/compare.py` counts them.
+
 ## Fewer than four Sparks
 
 Most of this is the work of [christomitov](https://github.com/christomitov). The mover can cut the weights up for one to four Sparks,
