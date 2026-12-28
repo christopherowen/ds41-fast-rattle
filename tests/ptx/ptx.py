@@ -323,6 +323,12 @@ class Pair:
                 more = bits & ~soon[0].get(n, 0)
                 # Which tasks a block takes before it waits depends on the other blocks, so the C++ may read weights early that it didn't here.
                 if isinstance(buffers[n], Fixed): more &= 2
+                # The same goes for all else that a block may read once another one has said so: in one run it gets there, and in the next it stops before.
+                # So the C++ runs again, up to 60 times and with the blocks in both orders, until it has done the same. Looking for races slows the blocks down, and so more orders of them come up.
+                for turn in range(60 if more else 0):
+                    mine = linked({n: fresh(b) for n, b in buffers.items()}, links)
+                    for it in cpp: self.cuda.run(it.name, it.grid, it.block, it.args, mine, it.shared, reverse=turn % 2 == 0, races=True); more &= ~self.cuda.early.get(n, 0)
+                    if not more: break
                 if more: return f'it {"writes" if more & 2 else "reads"} {n} before it waits for the kernel before, and the C++ only after'
         if not flip: self.longest = max(getattr(self, 'longest', 0), rust_ran)
         for n, b in buffers.items():
