@@ -7,6 +7,7 @@ was wrong and which commit fixed it. Taken out so far:
 - v0.16.0 fixes 1 and 3 to 13, most of that in `f3b6f71`.
 - v0.17.0 fixes none, but removes 43 of the kernels that nothing launches (`c8f22e2`).
 - v0.18.0 fixes 14 to 20, 22 to 24 and 26 to 33, and a part of 21, 25 and 35, all in `d103d5d`.
+- v0.19.0 fixes 2, 34 and 36, most of what was left of 21, and 19 more of 35, five of them by saying so in the log.
 
 A place is a file and a line, of `d29e908` if nothing else is said, and of `45a2f1b` (v0.18.0) in 41.
 What was still open in v0.19.0 was compared with v0.20.2 (`329734c`) on 27 and 28 December 2026. All kernels ran against v0.20.2's as well,
@@ -21,45 +22,28 @@ Add an entry when you find something, and say how you know. Kernels that nothing
 
 | | What | Effect | How sure | Reachable | Upstream |
 | ---: | :--- | :--- | :--- | :--- | :--- |
-| 2 | [Each rank picks its chunk size alone](#2-each-rank-picks-its-chunk-size-alone) | The cluster doesn't start | Read | Yes, if free memory differs between the nodes | Fixed in v0.19.0 |
-| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Confirmed on the same stand-in | Yes, after a failure in the ring | Mostly fixed in v0.18.0 and v0.19.0 |
+| 21 | [Two faults of the ring make a third](#21-two-faults-of-the-ring-make-a-third) | The log names a fault that didn't happen | Read. Confirmed for the CPU's part, which is fixed, on a stand-in for the network cards | Yes, after a failure in the ring | Mostly fixed in v0.18.0 and v0.19.0 |
 | 25 | [Shared arrays may be misaligned](#25-shared-arrays-may-be-misaligned) | The GPU stops with an error, or a layer of a long prompt gets wrong numbers | Read. The compilers 13.5.79 and 13.0.88 place them well | No, as long as the compiler places them so | Open. v0.18.0 fixes two kernels and a part of three more |
-| 34 | [Tools in a developer message vanish](#34-tools-in-a-developer-message-vanish) | The model doesn't know the tools | Read | Yes, with `tools` inside of a message | Fixed in v0.19.0 |
 | 35 | [Small ones](#35-small-ones) | Little | Read, but for one | Some, see there | 24 fixed, 5 are told in the log now, 1 is mostly fixed, and the others are open |
-| 36 | [A silent connection blocks the start](#36-a-silent-connection-blocks-the-start) | The cluster doesn't start, and no rank says why | Read | Yes, if something else connects to a control port first, or a rank hangs while it starts | Fixed in v0.19.0 |
 | 37 | [The Engram's CPU and GPU disagree](#37-the-engrams-cpu-and-gpu-disagree) | The original's functions for the CPU give 0 where its kernel gives no number | Confirmed on a GB10 | Only in tables that have the scale 255. Whether the real ones do isn't known | Open, but the comment says so since v0.19.0 |
 | 38 | [Special tokens in an answer take minutes](#38-special-tokens-in-an-answer-take-minutes) | A core is busy for minutes or for hours | Confirmed | Yes, for anybody who may send a request | Fixed in v0.20.0 |
 | 39 | [After a fault of the ring, a long prompt can wait for good](#39-after-a-fault-of-the-ring-a-long-prompt-can-wait-for-good) | The process has to be killed, and the log doesn't say why | Read | Only after a fault of the ring, with a prompt of 640 rows or more | Open |
 | 40 | [Lanes write what others may still be reading](#40-lanes-write-what-others-may-still-be-reading) | None seen. The memory model would allow a wrong number | Confirmed: the order check reports it. Nobody has seen it on a GPU | Yes, in normal decoding | Open |
 | 41 | [Other names match everything](#41-other-names-match-everything) | The model checks drafts of which 5 in 100 are right. Slower, never wrong | Confirmed | Yes, for one or two greedy requests | Open |
 
-## 2. Each rank picks its chunk size alone
-
-`src/engine/14_c_api.cuh:484`. With more than 8192 rows in a chunk, which is the default, each rank reads its own
-`MemAvailable` and goes down to 8192 if it is short. `max_batch_tokens` is part of the digest that all ranks compare
-at startup (`:1003`), so if one node goes down and another doesn't, the cluster refuses to start. The refusal
-(`include/ds41_startup_agree.hpp:478`) names a digest, and not the chunk size.
-
-A fix: agree on the least chunk size of all ranks first, or name the setting in the refusal.
-
-**Fixed** in `e2e58e9` (v0.19.0): the ranks agree on the least one before they get their memory. Since `f3b6f71` (v0.16.0), the
-warning of the rank that goes down and the refusal both said that this may be the reason.
-
 ## 21. Two faults of the ring make a third
 
-`src/gpu_direct_ring.cpp:2106` puts a fault into the ring's word with `ring_host_or_release_u32`, which is a bitwise OR. But the
-codes are the numbers 1 to 5 (`include/ds41_gpu_direct_ring.hpp:398`) and not bits. A time limit (5) after wrong bounds (2) reads as 7,
-which is no code, and a failed transport (3) after a shutdown (4) does too.
+`include/ds41_cdfp16_ring_cuda.cuh:723` puts a fault into the ring's word with a bitwise OR. But the codes are the numbers 1 to 5
+(`kRingStatus…` in `include/ds41_gpu_direct_ring.hpp`) and not bits. A time limit (5) after wrong bounds (2) reads as 7, which is no code, and a
+failed transport (3) after a shutdown (4) does too. The places here are those of v0.20.2.
 
-It still isn't 0, so everybody stops as they should. Only the reason is wrong. A fix: keep the first code.
-
-**Mostly fixed** in `d103d5d` (v0.18.0), where the ring's own code keeps the first one, and in `fef7bbf` (v0.19.0), where all of the CPU's
-does. Six places in kernels still use the OR in v0.20.2: `include/ds41_cdfp16_ring_cuda.cuh:723` and `:809`,
+It still isn't 0, so everybody stops as they should. Only the reason is wrong. A fix: keep the first code. The ring's own code does that since
+`d103d5d` (v0.18.0), and all of the CPU's since `fef7bbf` (v0.19.0). Five more places in kernels don't: `:809`,
 `include/ds41_pdl_fused_epilogue.cuh:1550`, `include/ds41_ring4_paired_rs.hpp:197`, `include/ds41_tp3_qtail.cuh:111` and
-`include/ds41_wormhole_roce.cuh:817`. The kernels here keep the first one everywhere.
+`include/ds41_wormhole_roce.cuh:817`. The port's kernels keep the first one everywhere.
 
 The code for two nodes, which came with v0.19.0, does it again with a word of its own. Its codes are the numbers 1 to 5 too
-(`include/ds41_tp2_doorbell_abi.hpp:111` in v0.20.2), and both sides OR them (`src/runtime/26_moe.cuh:305` and `:322`,
+(`include/ds41_tp2_doorbell_abi.hpp:111`), and both sides OR them (`src/runtime/26_moe.cuh:305` and `:322`,
 `src/runtime/29_decode_forward.cuh:4604` and `:4614`, `include/ds41_tp2_split_moe.cuh:2226` and others). A time limit (1) and a failed read (2)
 make 3, which means invalid.
 
@@ -105,58 +89,29 @@ A fix: `alignas(16)` for the arrays, and `alignas(1024)` for the memory of the b
 **Partly fixed** in `d103d5d` (v0.18.0): two arrays of `csa2_build_page_certs_kernel` and six more of the causal refiner have `alignas(16)`
 now. v0.20.2 changed none of those in the table.
 
-## 34. Tools in a developer message vanish
-
-**Fixed** in `ea2d99a` (v0.19.0). A developer's message keeps its own tools and its form.
-
-`front/src/main.rs:1056`. A message can have `tools` of its own, as in DeepSeek's format. They only go into the prompt if the role is
-`system`. A `developer` message is a system message as well (`front/src/encoding1214.rs:185` renames it), but its tools are left out without
-an error. If it is the first message, the `tools` of the request are left out too: `has_tools` is set for any role (`:1072`), so it looks as if
-the message had brought its own (`:1086`). The same goes for a `response_format` in such a message (`:1061`), but without the second part.
-
-The port did the same as long as it was compared with v0.18.0, and does it right now.
-
 ## 35. Small ones
 
-Most of these were found by reading. The first could affect answers even with the default settings if one rank keeps an old pack. The others don't make an answer wrong with the default settings.
+Most of these were found by reading. With the default settings none makes an answer wrong, unless two ranks have each other's tables of the
+Engram (`src/engine/07_engram_store.cuh:291`).
 
 | Where | What |
 |---|---|
-| `pack/pack_model_1214.py:339-342`, `src/engine/14_c_api.cuh:840-844`, `include/ds41_startup_agree.hpp:470` | **Fixed** in `b001c00` and `579239f` (v0.19.0). **Confirmed for the startup comparison.** A stale rank pack passes if the checkpoints have the same index and tensor count. Only those two inputs enter the pack comparison. Packed `norm.weight` twice with the same index, once with ones and once with twos. Both passed the loader's checksums. With the other fields fixed, `verify_cluster_agreement` accepted replacing rank 1 with the second pack. A newline added to the index made it refuse. A full run on mixed weights wasn't tried. Comparing the local tensor table with the common manifest catches the substitution, as do the checksums after copying |
 | `include/ds41_dspark_b3_adapter.hpp:82` | **Gone** since `2be0d31` (v0.20.0), which removed the file. `DS41_DSPARK_B3_ADAPTER` has no effect. It names a file with an adapter for the drafter, and the comment says that a wrong one has to stop the start. But only a test includes the file that reads it. So whoever sets it gets the drafter without the adapter, and no message. The older `DS41_DSPARK_B2_ADAPTER` works (`src/runtime/22_init_lifecycle.cuh:2138`), but the two aren't refused together, as `:84` means to |
-| `front/src/main.rs:8057` | **Fixed** in `ea2d99a` (v0.19.0). Without `--tokenizer`, the server also starts with real weights, on a built-in vocabulary, and says so in one line. No byte has the number there that it has in DeepSeek's file, and `</think>` is 128799, which is `<｜System｜>` in the file. The model gets a prompt without sense |
 | `include/ds41_kv_database.hpp:1505` | **Gone** since `2be0d31` (v0.20.0). `ShadowRerenderScheduler` takes 128790 and 128791 for `<think>` and `</think>`. In DeepSeek's file they are 128821 and 128822, so it would strip no thoughts. Only its test uses it |
 | `front/src/dsml_parser.rs:1195` | If one stop sequence is the beginning of another, the name of the one that is reported depends on how the text arrived. The text is the same |
 | `front/src/dsml_parser.rs:749` | After a broken call, the later calls of an answer have other numbers in a stream (`call_N_I`) than in a whole answer, because the stream has already sent the broken one |
 | `front/src/pace.rs:189` | `deadline_us` counts a pause before each token that waits, but the first token of an answer goes out at once. Until it has, the engine believes that it has up to 0.9 of the gap more time than it has, 225 ms by default. That lasts only until the thread that sends has woken up |
-| `include/ds41_nvme_kv_store.hpp:319` | **Fixed** in `bb7d53f` (v0.19.0). `reserve` evicts one conversation after another until the new one fits. If conversations that are still being written hold the space, it evicts all and then says no. Only with `DS41_NVME_KV`, and a small file |
-| `include/ds41_nvme_kv_tier.hpp:727` | **Fixed** in `bb7d53f` (v0.19.0). The log says it now. One read that takes longer than `DS41_NVME_KV_DEADLINE_MS` (2.5 s) turns reading off until the next start, also if the disk answers later. The code means to do that, but nothing in the log says that it is for good |
 | `src/engine/06_cluster_mesh.cuh:1784` | `hypercube_allgather_compact_268b` checks how many rows came, and that each number is in range. If a row came twice in place of another, the other would keep old bytes. It takes a rank that sends nonsense |
 | `include/ds41_engram_uring.hpp:1218` | The test read at the start counts every answer as one of its own. It runs before any other read, so it can't meet a foreign one today |
 | `include/ds41_csa2_longctx.cuh:3549` | The comment says that this sum has the same bits as the one of `lctx_csa2_flash_split_merge_kernel`. The compiler fuses a product into it here and not there, so the last bit can differ. Only with `DS41_ATTN_SERIAL3_M16` |
 | `include/ds41_prefill_attn_opt.cuh:214`, `:587`, `src/runtime/15_moe_exact_shared.cuh:520` | If N isn't a multiple of 128, threads of the first one wait for each other for ever. If it isn't one of 64, the other two write scales past the end. The shapes of this model are multiples |
-| `include/ds41_prefill_opt.cuh:528`, `include/ds41_prefill_superbatch.cuh:1043` | **It says so** since `d0c7565` (v0.19.0). If cuBLASLt offers no plan without a split K, a prefill takes another way without a word. So a new cuBLASLt could make it slower, or change last bits, and the log wouldn't show it. The port refuses to start |
-| `front/src/main.rs:7639`, `:7651`, `:7487`, `:7563` | **Fixed** in `ea2d99a` (v0.19.0). **Confirmed** by a comparison. Whether a request passes depends on how the network cut it. The check of the size also counts bytes after the request's end, and the limits for the lines between chunks only apply while the end of the line is missing. So a request just below 32 MiB is sometimes refused with 413 |
 | `front/src/main.rs:7664` | Lines of the head may end without CR, a name may have a space before its colon, and lines without a colon are skipped. A proxy in front could read the same bytes in another way. The server closes the connection after each answer, so that has little effect |
-| `front/src/main.rs:931`, `:941` | **Fixed** in `ea2d99a` (v0.19.0). A `tool_choice` that is an object without a `type` counts as forced when it is checked against a `response_format`, and as no choice when the prompt is made. So with only a `name` in it, the model isn't told to use that tool |
-| `front/src/main.rs:7721`, `:7730` | **Fixed** in `ea2d99a` (v0.19.0). Sends `100 Continue` to clients of HTTP/1.0 too, which don't know it. They would have to ask for it first |
-| `src/engine/04_net_helpers.cuh:28` | **Fixed** in `25c7625` (v0.19.0). A comma at the end is still ignored. The port in the list of ranks is read with `atoi`, so `29610abc` counts as 29610. A comma at the end of the list is ignored too |
-| `src/engine/12_step_tp4.cuh:130`, `:138` | **Fixed** in `9f3dd97` (v0.19.0). When a request's numbers turn out to be damaged, the slot that it took entries from is dropped, so that a retry begins anew. But that slot may have taken the entries from another one itself, and others may have them from it. Those stay, so a retry can meet the same damaged entries, and it fails again. Each failure drops one more. The port marks all slots that may have them |
-| `src/engine/14_c_api.cuh:2047`, `front/src/main.rs:5312` | **Fixed** in `ea2d99a` (v0.19.0). Both are counted as `other`. `/metrics` counts for four reasons how often the longest checkpoint was refused. With images there are two more, `image_mismatch` and `vision_chunk_class`. Only the log has them, and the total that counts all isn't printed. The port writes the same lines |
 | `include/ds41_tage_ras.hpp:1609`, `:1619` | Nothing but tests gives the guesses of `DS41_TAGE_RAS`, which is on by default, the text of the tokens (`init_vocab`). So `initialized_` stays false (`:1065`, `:324`): it never guesses a closing bracket or tag, and its long patterns see each name and number as it is, not as any name or number. Drafts are worse than they could be, and answers stay right. v0.18.0 has the same. The port leaves these two parts out |
-| `front/src/main.rs:423` | **Fixed** in `ea2d99a` (v0.19.0). **Confirmed** by running it beside Python 3.12. `python_number` takes its digits from Rust's `{:e}`. If a float is as near to one shortest text as to the other, Rust takes the upper one, and Python the one with an even last digit. Of 20,003 such numbers, 10,054 differed, all of those where the lower text ends with an even digit. So `268932996858768.125` becomes `268932996858768.13`, and `json.dumps` writes `.12`. It takes a number with at least 16 digits. By reading, such a number gets into the prompt from the arguments of an earlier call (`:853`), the schema of a tool (`:926`) or a `response_format` (`:1062`). There the model reads another last digit than from DeepSeek's template, which uses `tojson`. The port does the same for now |
-| `front/src/encoding1214.rs:219` | **Fixed** in `ea2d99a` (v0.19.0). Putting the answers of tools in order compares each with all calls, several times. With thousands of both in one request that takes long. **Confirmed** by `tests/stall_diff.rs`: a request of 1 MB with 8,594 calls, and their answers in another order, took 7.5 s on a busy host. The time grows with the square of the number. The port did the same at first, and now takes 0.11 s |
 | `front/src/responses.rs:815`, `:1049` | If the model writes the argument `input` of a custom tool twice, the pieces of the stream are those of the first one, and `done` and the finished call have the last one. A client that puts the pieces together calls the tool with something else than one that waits |
 | `src/runtime/37_early_work.cuh:274` | If one rank can't record the graph for the rows after a decode pass, it launches these kernels one by one from then on. All four ranks work in step, so all become slower, but only that rank prints a line. The start doesn't compare it. The text stays the same |
-| `src/runtime/32_dspark_draft.cuh:1735` | **It says so** since `d0c7565` (v0.19.0). The same for the graph of a draft of one shape, until the graphs are made anew. Nothing is printed, only a counter of the profile goes up |
-| `src/runtime/32_dspark_draft.cuh:331` | **It says so** since `d0c7565` (v0.19.0). If there is no memory for the INT8 head of the drafter, the reason is dropped, and this rank takes the BF16 head. Each draft tries it again. The line at the start says `int8` all the same, since it only looks at the settings (`src/engine/14_c_api.cuh:1520`) |
-| `include/ds41_z2b_runtime_bridge.cuh:824`, `:789` | **It says so** since `d0c7565` (v0.19.0). If a computer has too little free memory for the drafter's packed matrices, its rank does without all of them. That slows down all four, and nothing is printed |
-| `include/ds41_z2b_runtime_bridge.cuh:419`, `:426` | **It says so** since `d0c7565` (v0.19.0). The same for the packed matrices of the layers, which count more. With too little free memory a rank packs only some of them, and nothing is printed, or none, and then only rank 0 prints a line. If it is another rank, all four are slower and no log says why |
 | `include/ds41_z2b_mxfp8_cuda.cuh:2757`, `:2931`, `src/runtime/25_attention.cuh:1679`, `src/runtime/26_moe.cuh:437`, `src/runtime/31_dspark_body.cuh:331` | **Confirmed** with the counts of the real weights. For up to 16 rows, the kernels for packed weights only take a matrix in which no eight rows need more than 640 words for their rarer exponents, or 320 in the `w2` of the shared experts. If one has more, its rank takes the kernel for plain weights, and nothing is printed. With the published weights that is so for the `wq_b` of the index in all eight layers, on all ranks, with 717 to 1273 words. So in decode passes the packed copy of these is only read from 17 rows on. It is also so for five to seven of the 40 shared `w2`, others on each rank, from 9 rows on, and for two or three of the drafter's three `wq_b`. The plain kernels read 8 to 12 % more. How much time that costs ds41-fast isn't measured. The mover's kernels were timed alone, on the Sparks with the real matrices of all four ranks: the plain way took about 31 us instead of 25 for a matrix of the index, 20 to 21 instead of 16 for a `w2` from 9 rows on, and 44 instead of 40 for a `wq_b` of the drafter. Reckoned from these, the eight matrices of the index would make about 50 us in a decode pass. Neither a pass nor ds41-fast's own kernels were timed for it. The numbers stay right: the results have the same bytes both ways, so it doesn't matter either that one rank takes a layer packed and another one plain |
 | `include/ds41_decode_moe_opt.cuh:654`, `:674`, `src/runtime/13_moe_decode.cuh:492`, `:509` | One thread fetches a block's next task, and the others read it after a barrier. If the task's expert has no rows, all go on to the next one without another barrier, so a slow thread could read that one instead. The experts in the list always have rows, so it can't happen today |
 | `src/runtime/21_kv_pool.cuh:1093`, `:904` | A slot that took entries from another one has a note not to write these again (`arm_resume_redirect`, `:1682`). `reset_slot` removes the note (`:727`), and `truncate_slot` doesn't. `prepare_fork_slots` resets a slot only if it has tokens. So one that was cut to nothing before that would become a branch and still have the note, and what the branch writes at those positions would be lost without a word. No request brings that about. The engine cuts a slot to where the rows began that it checks, plus those that stay (`src/engine/12_step_tp4.cuh:5850`), or to a checkpoint, and neither is ever 0. Random orders found the same gap in the port. It is closed there, and `stage` refuses such a cut too |
-| `include/ds41_sparknet_transport.cuh:197` | **Fixed** in `25c7625` (v0.19.0). Only with cables in a ring. `DS41_SPARKNET_SINGLE_LANE_MAX_BYTES` takes `24576x` for 24576, and a value above 1 MiB leaves the default in place without a word. If the ranks differ then, they do refuse to start |
-| `include/ds41_sparknet_transport.cuh:203`, `include/ds41_sparknet_config.hpp:78` | **Fixed** in `25c7625` (v0.19.0). **Confirmed** by a comparison of 100,000 maps. If a name or an address in the map has a byte 0 in it, what follows is cut off without a word |
 | `include/ds41_sparknet_config.hpp:296` | The reader stops at the end of `nodes`, and takes the first of two fields with the same name. So a map that is broken behind that, or has a second `nodes`, is accepted. JSON readers in general take the last one |
 | `include/ds41_sparknet_transport.cuh:772` | The ranks don't compare their maps, and what doesn't fit in one of them is only a warning in the log. If two maps differ, the start fails later, with `ibv_modify_qp(RTR,mesh): Connection timed out`, which names neither a rank nor a card. The port tries each cable then, and says which one |
 | `include/ds41_gpu_direct_ring.hpp:2527`, `:2593`, `:3335`, `include/ds41_wormhole_roce.cuh:1474` | A kernel that waits for the ring reads `fault_cached`, waits, and writes 0 there if all went well. It would take back what a kernel on another stream has noted meanwhile. **Can't happen** in what the engine launches with the default settings, up to chunks of 16,384 rows: in recordings of 744 passes no two launches on different streams write this word at the same time. The ring's own word, `fault`, would still have it too, and the engine reads that one before it uses a pass's results. The port writes the 0 only where it waits for a send buffer |
@@ -168,32 +123,11 @@ Most of these were found by reading. The first could affect answers even with th
 | `include/ds41_edit_copy.hpp:193`, `:956` | New in v0.20.0. Tokens without text are kept as a byte 0xFF and their number. A token whose own text begins with that byte is taken for one of them, and then the place of the next token is wrong. At worst a draft is worse, and no answer is wrong |
 | `src/engine/07_engram_store.cuh:291`, `:259` | A table of the Engram without a header doesn't say whose it is. If two ranks have each other's file, both start and look up wrong rows, without an error. Since `a8b1b53` (v0.16.0) the launcher compares the files with `engram_manifest.json`, if the pack has one, and since `4edf18e` (v0.19.0) the engine at least refuses one of another size. |
 | `front/src/tokenizer1214.rs:466`, `:552`, `:769` | What is left of 26. All of it needs an odd `tokenizer.json`. If two texts have the same ID, the order in a `HashMap` decides what it reads as. `from_hf_json` finds its parts by searching the text for `"vocab"` and the like, so a token with that text before them misleads it, and it ends an added token at the first `}`, even inside its text. A byte for which the vocabulary has no token is left out of the prompt without a word |
-| `src/engine/04_net_helpers.cuh:67` | `DS41_VERBS` can name an address index for each of the two cards (`a:3,b:5`). The second one is read and dropped, and both cards take the first. If only one card is named, it is used for both rails, and nothing says so |
+| `src/engine/04_net_helpers.cuh:67` | `DS41_VERBS` can name an address index for each of the two cards (`a:3,b:5`). The second one is read and dropped, and both cards take the first. If only one card is named, it is used for both rails, and nothing says so. A comma at the end of the list of ranks is ignored (`:28`) |
 | `src/engine/06_cluster_mesh.cuh:2639`, `:2702`, `:2763` | Rank 0 sends any number of rows in `CMD_EVAL_DSPARK_PROBS` and `CMD_TRACE_GATHER_TOP32`, but a worker gives up if there are more than 64 (`:3668`) or 256 (`:3691`). No caller has more today. `CMD_BLOCK_VERIFY` sends its structs as they lie in memory, with four bytes in each that nobody has set |
 | `front/src/main.rs:3257` | If a request's numbers turn out to be damaged, tokens that came in the same batch before that never reach the client. How many come at once depends on the drafts, so the same answer can end sooner or later before its error |
 | `include/ds41_nvme_kv_tier.hpp:641` | If a conversation is dropped or a write fails while it is being put on the disk, its blocks are free, but what they already have is erased only at the next clean-up. If nothing else asks for one, that is up to an hour later. Only with `DS41_NVME_KV` |
 | `include/ds41_decode_fused.cuh:1331` | **Confirmed** in the PTX of v0.20.2. `rt_mhc_post_update_phase1_96t_p15i_kernel` means to load its 24 factors before it waits for the kernel before it, and the comment says so. The compiler moves these loads behind the wait, so they save no time. The loads of the rows do stay before it |
-
-## 36. A silent connection blocks the start
-
-**Fixed** in `e2e58e9` (v0.19.0). A port stays open until the right rank has greeted, and every wait at the start has a limit.
-
-`src/engine/06_cluster_mesh.cuh`, `src/engine/04_net_helpers.cuh:95`
-
-Rank 0 waits up to 180 s for the others to connect. What it reads after that has no limit: `recv_all` waits until the
-bytes are there or the connection ends. The greetings (`:4638`, and on the other side `:4695`), the barrier before the
-network cards (`:4711`) and the agreement on the settings (`:924`, `:950`) all use it. So a rank that hangs there, or whose
-computer is gone, keeps the others waiting until somebody stops them, and nothing is written.
-
-Rank 0 also takes the first connection that comes to a rank's port and closes the port then (`:4608`). If that was somebody
-else, a port scanner for example, the real rank can't get in any more. If the stranger says nothing, rank 0 waits for ever.
-If it says something else, the start fails.
-
-Three smaller things are in the same lines. A worker's `connect` has no limit of its own either (`:4666`). Rank 0 doesn't look whether its answer to the agreement could be sent, and goes on
-(`:943`). And a worker takes the greeting from any rank, since it compares all fields but that one (`:4699`).
-
-In the port each of these waits has a deadline. Rank 0 keeps its port open until the right rank has greeted it, and both
-sides check who greets.
 
 ## 37. The Engram's CPU and GPU disagree
 
