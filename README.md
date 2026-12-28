@@ -299,23 +299,24 @@ or anything in between. Some drafts are missing, and how sure it says it is may 
 round, or be no number at all. Requests come, end and are cancelled between `Draft`, `Run` and `Shorten`, and there is
 too little memory.
 
-In 800 schedules with 47,588 requests, each request got the tokens of the model, whatever the drafter said. 9,609 were
-cancelled, and 8,099 were refused for want of memory. 547,722 drafts were checked, and 222,369 of them were right. The
-drafter was asked 250,358 times. 8,722 of its answers didn't fit: then the loop goes on without drafts. 28 of these were
-answers to something else, and then it ends. 38,245 passes had a branch, and 18,258 of the branches were taken. A slot
-got 1.69 tokens in each pass in which it wrote.
+In 800 schedules with 46,393 requests, each request got the tokens of the model, whatever the drafter said. 7,993 were
+cancelled, and 10,005 were refused for want of memory. 643,796 drafts were checked, and 253,839 of them were right. The
+drafter was asked 255,857 times. 9,771 of its answers didn't fit: then the loop goes on without drafts. 37 of these were
+answers to something else, and then it ends. 46,375 passes had a branch, and 19,593 of the branches were taken. A slot
+got 1.72 tokens in each pass in which it wrote. This was on 28 December 2026.
 
-10,912 of the requests have to follow a schema. The test has its own reader for such texts, written from the meaning of
-the schemas, and compares each mask with it, bit by bit. 2,642 of the answers were whole, 274 ended where the vocabulary
-had no token to go on with, and all others were the beginning of a right text.
+10,475 of the requests have to follow a schema. The test has its own reader for such texts, written from the meaning of
+the schemas, and compares each mask with it, bit by bit. 2,469 of the answers were whole, 214 ended where the vocabulary
+had no token to go on with, and all others were the beginning of a right text. 10,870 requests let only their likeliest
+tokens come (`top_p`, `top_k` or `min_p`). For both kinds 25,992 rows drew again, and 171,809 were weighed.
 
-This run found a fault in the engine loop before, in 1 of its schedules. If a request that others waited for was refused
+An earlier run found a fault in the engine loop, in 1 of its schedules. If a request that others waited for was refused
 because its picture had no memory, the others weren't begun again, and the engine stopped. So in every sixteenth schedule
 all prompts have pictures now, and few of these fit. Of 480 such schedules, the loop from before stopped in 2, and the one
 of today in none.
 
-Since then the loop sends orders that need no answer [in one message with the next one](docs/engine.md#several-orders-in-one-message).
-In 300 more schedules it sent 131,069 such messages, the longest with 52 orders, and each request got the right tokens.
+The loop sends orders that need no answer [in one message with the next one](docs/engine.md#several-orders-in-one-message). In the
+800 schedules above there were 291,071 such messages, the longest with 52 orders.
 
 The proof that every pass has its pictures found two more faults of this loop. No schedule had shown them:
 

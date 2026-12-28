@@ -419,7 +419,7 @@ draft_body best_token_8 93bd06527fc72554 f6877d45
 draft_body best_two 1443bfbbba6cf205 f6877d45
 draft_body bounds_to_sums 7d25b2d7dc0e07a3 f6877d45
 draft_body check_carry b7e51edd5ff4041c f6877d45
-draft_body choose_drafts b0a4174dff7caabb 4d52d463
+draft_body choose_drafts ac0a9babd8b1a177 a578697c
 draft_body combine c0a799b31e61b8f5 f6877d45
 draft_body combine_scales f47ee64720817e19 f6877d45
 draft_body confidence 8fc27b9c7a291e5c f6877d45
@@ -513,7 +513,7 @@ draft_head best_of_tile 55b54756cf8f280d f6877d45
 draft_head best_of_tiles 747117bef23adf6b f6877d45
 draft_head build_int4 b03ff8245e0f2598 f6877d45
 draft_head build_int4_split 27acde86023daff0 f6877d45
-draft_head choose_from_lists 10970e9e57c71191 4d52d463
+draft_head choose_from_lists d9a106bc9e6040d4 a578697c
 draft_head choose_listed 1f6363590df3956f f6877d45
 draft_head choose_scales e80ae58c316097e9 f6877d45
 draft_head context_of e313422276537820 f6877d45
