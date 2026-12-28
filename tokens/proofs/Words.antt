@@ -70,7 +70,7 @@ words-impl-Vocabulary-word-loop-at-preserved it =
     let step = drop_next it.args.word.now it.loop-at.at it.element-word.is in
     (omega,
       grown it.loop-at.some (map token (encode it.element-word.value))
-        (map token (encode_all (drop it.at.result it.args.word.now))) 
+        (map token (encode_all (drop it.at.result it.args.word.now)))
         (subst (λ starts. it.borrow-push_letter.new
               ≡ it.loop-at.some ++ map (token_of starts) (encode it.element-word.value)) it.deref.ensures.value
           it.push_letter.ensures.value)
@@ -146,7 +146,7 @@ words-impl-Vocabulary-push_known_text-loop-at-preserved it =
     let count : (it.loop-at.at + it.piece-len.result) - it.loop-at.at ≡ it.piece-len.result = omega in
     let one : it.borrow-push_known.new ≡ it.loop-at.tokens ++ word_tokens vocabulary word =
         it.push_known.ensures.value ∙ ap (λ word. it.loop-at.tokens ++ word_tokens vocabulary word)
-          (it.index-2.ensures.value ∙ 
+          (it.index-2.ensures.value ∙
               ap (λ list. between list it.loop-at.at (it.loop-at.at + it.piece-len.result)) it.deref-3.ensures.value
             ∙ drop-take it.loop-at.at (it.loop-at.at + it.piece-len.result) codes
             ∙ ap (λ count. take count (drop it.loop-at.at codes)) count) in

@@ -75,7 +75,7 @@ while todo:
     a = todo.popleft()
     for b in edges.get(a, ()):
         if b not in back and not CUT.search(plain(b)): back[b] = a; todo.append(b)
-print(f'{len(roots)} roots, {len(back)} reached, {len(edges)} refer to something', file=sys.stderr); 
+print(f'{len(roots)} roots, {len(back)} reached, {len(edges)} refer to something', file=sys.stderr);
 # A host function that launches a kernel has the kernel's name, with an L before the last part if it is static, or __device_stub_
 # before it and more after it. The compiler may have put either into the other.
 live, stubs = {}, []

@@ -592,7 +592,7 @@ struct Compiler {
             static const std::unordered_map<string_view, int> C = {{"eq", EQ}, {"ne", NE}, {"lt", LT}, {"le", LE}, {"gt", GT}, {"ge", GE}, {"lo", LT}, {"ls", LE}, {"hi", GT}, {"hs", GE}, {"equ", EQU}, {"neu", NEU}, {"ltu", LTU}, {"leu", LEU}, {"gtu", GTU}, {"geu", GEU}, {"num", NUM}, {"nan", NANS}};
             I.sub = C.at(w[1]); I.bop = has("and") ? 1 : has("or") ? 2 : has("xor") ? 3 : 0; I.t2 = k == "set" ? ts[0] : NONE; return simple(k == "set" ? O_SET : O_SETP);
         }
-        if (k == "selp") return simple(O_SELP); 
+        if (k == "selp") return simple(O_SELP);
         if (k == "cvta") { bool to = has("to"); return simple(to ? O_CVTA_TO : O_CVTA_FROM); }
         if (k == "ld" || k == "st") {
             int v = has("v2") ? 2 : has("v4") ? 4 : has("v8") ? 8 : 1; bool ld = k == "ld"; I.op = ld ? O_LD : O_ST; auto regs = group(o[ld ? 0 : 1]); auto addr = o[ld ? 1 : 0]; (void)v;
@@ -747,7 +747,7 @@ struct Outside { vector<u64> flags; vector<char> up; vector<Span> spans; };
 struct Copy { u64 to, from; u32 size, have; int group; const Ins* by; int lane; };
 struct Warp {
     vector<Copy> copies; int groups[32] = {}; u32 carry = 0; u32 waited = 0;  // `waited` has the lanes that waited for the kernel before
-    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0; 
+    vector<u64> r; vector<u8> local; u32 alive = 0; vector<Group> run, parked, barred; int id = 0; int turn = 0;
     vector<Knows> knows;
     struct Red { int slot, op; }; vector<std::pair<const Ins*, u32>> reds;
 };

@@ -44,7 +44,7 @@ read-read_literal-returns-then-len-len it =
     grind only (other)
 
 pub read-read_literal-returns : goal.read-read_literal-returns-goal
-read-read_literal-returns it = 
+read-read_literal-returns it =
     let end : it.loop-same.same ≡ length it.args.word.now
           = omega only (it.loop-same.invariant.0, it.loop-same-test.is, it.len-3.ensures.value) in
     let same : starts it.args.word.now (drop it.args.at it.args.text.now) ≡ true

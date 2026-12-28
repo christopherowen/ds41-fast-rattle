@@ -582,7 +582,7 @@ guide-impl-Guide-send-returns-else-pass_on it =
           ap (λ (me : Guide). me.links.ranks) it.end-self ∙ (passes_same _ it.pass_on.ensures.io).1),
           ap (λ (me : Guide). me.root) it.end-self);
       };
-      io = (left, λ yes. absurd (cc only (yes)), out, 
+      io = (left, λ yes. absurd (cc only (yes)), out,
         untold it.after.ensures.io it.pass_on.ensures.io it.end-self (elim it.in_default.is [
           | inl none_such ↦ λ yes. absurd (cc only (none_such.is, yes))
           | inr broken ↦ λ yes. absurd (cc only (broken.is, yes))
@@ -616,7 +616,7 @@ guide-impl-Guide-send-returns-then-own it =
       };
       io = (left, done, subst (λ those. Writes file those it.io.old it.give.io left) (sym those)
         (then_written {those = [ it.args.words.now ]} {now = it.give.io} {left = left} quiet
-          (one_written {words = it.args.words.now} writes)), 
+          (one_written {words = it.args.words.now} writes)),
         all_told it.after.ensures.io
           (subst (PassesOn it.after.result it.args.words.now it.args.self.old.links it.borrow-pass_on.new it.after.io it.pass_on.io)
             it.in-Yes.is it.pass_on.ensures.io)
@@ -639,7 +639,7 @@ guide-impl-Guide-send-returns it =
           ap (λ (me : Guide). me.root) it.end-self);
       };
       io = ([], λ _. refl, subst (λ those. Writes it.args.self.old.pipes.orders those it.io.old it.after-due.io []) (sym those)
-        (nothing_written (silent_then quiet (after_is_silent it.after-due.ensures.io))), 
+        (nothing_written (silent_then quiet (after_is_silent it.after-due.ensures.io))),
         all_told it.after.ensures.io
           (subst (PassesOn it.after.result it.args.words.now it.args.self.old.links it.borrow-pass_on.new it.after.io it.pass_on.io)
             it.in-Yes.is it.pass_on.ensures.io)
@@ -736,7 +736,7 @@ guide-impl-Guide-hears-returns-in_default it =
             io = (left, λ fine. done (sym (ap breaks way.now-is) ∙ fine),
               subst (λ (new : Guide). Leads old.pipes.orders old.root new.root it.io.old it.if-rank-eq0.io left) (sym now)
                 (subst (λ io. Leads old.pipes.orders old.root next.root it.io.old io left) (sym way.io-is)
-                  (heard_then old it.loop-rank.self next pipes so_far leads)), 
+                  (heard_then old it.loop-rank.self next pipes so_far leads)),
               tells {new = new} listens (is_there it.args.there.now it.loop-rank.rank it.element-there.is ∙ it.if-there.is) (one_mover way.if-rank-eq0.is one)
                 now way.io-is way.now-is (elim it.in_default.is [
                   | inl so ↦ ap is_wait so.is
@@ -759,7 +759,7 @@ guide-impl-Guide-hears-returns-in_default it =
             io = (left, λ fine. done (sym (ap breaks way.now-is) ∙ fine),
               subst (λ (new : Guide). Leads old.pipes.orders old.root new.root it.io.old it.if-rank-eq0.io left) (sym now)
                 (subst (λ io. Leads old.pipes.orders old.root next.root it.io.old io left) (sym way.io-is)
-                  (heard_then old it.loop-rank.self next pipes so_far leads)), 
+                  (heard_then old it.loop-rank.self next pipes so_far leads)),
               tells {new = new} listens (is_there it.args.there.now it.loop-rank.rank it.element-there.is ∙ it.if-there.is)
                 (one_rank (λ is. absurd (omega only (is, way.if-rank-eq0.is))) one) now way.io-is way.now-is (elim it.in_default.is [
                   | inl so ↦ ap is_wait so.is
@@ -898,7 +898,7 @@ guide-impl-Guide-goes_on-returns it =
             };
             io = finished {result = Now.Done way.in-Done.field-0} way.in-Done.is way.value-is way.io-is (λ _. refl) quiet (refl, now, refl);
           }
-      | inr (inr (inl way)) ↦ 
+      | inr (inr (inl way)) ↦
           let words = way.in-Undo.words in
           let own = way.in-Undo.own in
           let all = way.send.result in
@@ -923,7 +923,7 @@ guide-impl-Guide-goes_on-returns it =
               (subst (λ words. Writes old.pipes.orders (cond own [ words ] []) it.io.old way.send.io left) same_words writes)
               (all, sends_of same_words (ap (λ links. record old { links = links }) turned) now sends, refl);
           }
-      | inr (inr (inr (inl way))) ↦ 
+      | inr (inr (inr (inl way))) ↦
           let now : new ≡ record old { links = after_turn old.links } =
             it.end-self ∙ way.self-is ∙ ap (λ links. record old { links = links }) way.all_heard-in-Full.ensures.value in
           record {
@@ -933,7 +933,7 @@ guide-impl-Guide-goes_on-returns it =
             };
             io = finished {result = Now.Full} way.in-Full.is way.value-is way.io-is (λ _. refl) quiet (refl, now, refl);
           }
-      | inr (inr (inr (inr way))) ↦ 
+      | inr (inr (inr (inr way))) ↦
           let now : new ≡ old = it.end-self ∙ way.self-is in
           record {
             plain = record {

@@ -6,7 +6,7 @@ from Rattle.ask.specs.Images use Said, is_empty
 from Rattle.ask.specs.Order use ordered_messages, shown_in
 from Rattle.ask.specs.Params use field_of, given
 from Rattle.ask.specs.Python use python_text
-from Rattle.ask.specs.Tools use 
+from Rattle.ask.specs.Tools use
     Calls, Lines, Schema, calls_of, choice_of, declares, leaves_none, left_in, left_of, no_match, or_other, told_by
 from Rattle.ask.types use Block, Block-list-back, Call, Choice, Format, Message, Results, Talk, Text, Tools
 from Rattle.http.specs use is_same

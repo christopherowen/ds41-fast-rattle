@@ -1,7 +1,7 @@
 # The port
 
-ds41-fast is about 215,000 lines of C++ and CUDA in v0.15.0, compiled into two parts, the engine and the runtime. In v0.18.0 they
-have 670 kernels, of which it can launch 608, and 18 more for images ([launched.txt](../kernels/launched.txt)). This has most of each of the 8 steps below. What a step lacks stands with it.
+ds41-fast is about 215,000 lines of C++ and CUDA in v0.15.0, compiled into two parts, the engine and the runtime. In v0.20.2 they
+have 712 kernels, of which it can launch 643, and 18 more for images ([launched.txt](../kernels/launched.txt)). This has most of each of the 8 steps below. What a step lacks stands with it.
 
 ## What goes where
 
@@ -183,8 +183,8 @@ Not in it yet:
 - **The `mover`, a graph without memory.** The mover records the launches of a decode pass once for each number of rows, and the
   driver needs memory for that. If there is none, the mover ends, and the engine with it. In the C++ that rank launches the
   kernels one by one, says so, and goes on, more slowly
-  (`src/runtime/29_decode_forward.cuh:1473`). For the memory of a checkpoint there is no difference: if one rank gets
-  none, both end (`src/engine/10_step_common.cuh:990`).
+  (`src/runtime/29_decode_forward.cuh:1571` in v0.20.2). For the memory of a checkpoint there is no difference: if one rank gets
+  none, both end (`src/engine/10_step_common.cuh:1155`).
 - **`mover-ring` and `mover-disk`** have lists of their own: [the ring](../mover-ring/README.md) and
   [the disk](../mover-disk/README.md).
 - **`images`, exact numbers.** The original plans the patches with `f64`. `images` computes each step's `f64` with whole
@@ -359,8 +359,8 @@ Not in it yet:
   request wrong, and 500 for a fault that it doesn't know.
 - **`respond`, a failure before the engine's first news.** The response says 0 cached tokens. The original knows the
   number as soon as the engine takes the request.
-- **`desk`, how many responses are stored.** 512, with 256 MiB, and an hour after the last use, as in the original without
-  other settings. `DS41_RESPONSES_STORE_MAX`, `DS41_RESPONSES_STORE_MIB` and `DS41_RESPONSES_TTL_SECS` aren't read.
+- **`desk`, how many responses are stored.** 512, with 256 MiB, or a quarter of that while memory is short, and an hour after the
+  last use, as in the original without other settings. `DS41_RESPONSES_STORE_MAX`, `DS41_RESPONSES_STORE_MIB` and `DS41_RESPONSES_TTL_SECS` aren't read.
 - **`schema`, which reason.** A schema that isn't supported is refused, always with the same text. The C++'s server, which is
   Rust, has a text for each reason, some sixty. Both refuse the same ones, except for the next point.
 - **`schema`, many names and words.** The original puts all names and all words of an `enum` into tries, with at most
@@ -848,13 +848,13 @@ send and add up among two to four, read experts from the disk where they don't a
 What is missing, or not known:
 
 - **The engine can't start it.** `engine` and all that is proved about its orders are for four ranks.
-- **Nothing launches 14 of the kernels yet.** They are `all_last_layers_{8,16}_1152`, the same two with `_early` and with
-  `_to_ring`, `last_layers_16_1152`, `take_from_first_world`, `norm_projections_tp2`, `sent_8_wide`, `score_and_gate_1152`,
-  `up_tiles_16_masked`, `wait_and_add_residual_rmsnorm_tp2` and `wait_and_add_residual_rmsnorm_tp2_rows`. They have been compared
-  like all the others: the 59 kernels that are only for fewer Sparks, or only launched there, now have the bytes of ds41-fast's
-  too. It has none like the last two, so these were compared with four of its kernels in a row. They add the squares in another
-  order, so a row could differ in its last bit, but none did in the tests. And where an expert has to come from
-  the disk, the GPU asks our CPU side for it in another layout, so for the three kernels that do so, the test says what has to be there.
+- **Nothing launches 12 of the kernels yet.** They are `all_last_layers_{8,16}_1152`, the same two with `_early` and with
+  `_to_ring`, `last_layers_16_1152`, `take_from_first_world`, `norm_projections_tp2`, `sent_8_wide`, `score_and_gate_1152` and
+  `up_tiles_16_masked`. They have been compared like all the others: the 59 kernels that are only for fewer Sparks, or only
+  launched there, now have the bytes of ds41-fast's too. It has none like `wait_and_add_residual_rmsnorm_tp2` and the same with
+  `_rows`, so these were compared with four of its kernels in a row. They add the squares in another order, so a row could differ
+  in its last bit, but none did in the tests. And where an expert has to come from the disk, the GPU asks our CPU side for it in
+  another layout, so for the three kernels that do so, the test says what has to be there.
 - **`paging`, `tp_exec` and `tp_collective` are models.** Their proofs check, and say what the rules in `mover-paging`, `mover-exec` and
   `mover-ring` have to do. No test compares the models with that Rust, and no planted bugs show what the contracts would miss.
 - **No launch was compared** with ds41-fast's on fewer Sparks, as `tests/trace` does it for four.
