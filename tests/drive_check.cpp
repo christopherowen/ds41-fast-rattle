@@ -527,9 +527,13 @@ public:
         const u32 who = breaker_->who;
         return who > 0 && who <= all_.size() && (request(who).end == 1 || request(who).end == 2);
     }
-    // A row agreed with a wrong draft, and got all the right tokens anyway: the grammar refuses what the row wants, and the
-    // draft is the best token that may come.
-    bool is_meant() { return breaker_->kind == "draft" && hurt_whole() && request(breaker_->who).held; }
+    // All tokens are right anyway. A row agreed with a wrong draft, the grammar refuses what the row wants, and the draft
+    // is the best token that may come. Or two rows got each other's token, and both drew again, since neither may have it.
+    bool is_meant() {
+        const auto [one, other] = breaker_->swapped;
+        const auto looked_at = [&](u32 who) { return who > 0 && (request(who).held || request(who).filter); };
+        return breaker_->kind == "draft" ? hurt_whole() && request(breaker_->who).held : looked_at(one) && looked_at(other);
+    }
 
 private:
     Rng rng_;
@@ -1704,7 +1708,7 @@ int main(int count, char **words) {
             ++reasons[!whole ? "nothing was left to compare"
                 : breaker.gone ? "a draft, a row or a branch that was taken back anyway"
                 : breaker.same ? "a copy of what was there already"
-                : meant ? "the token that the grammar gives" : "nobody noticed"];
+                : meant ? "the token that its grammar or filter gives" : "nobody noticed"];
         } catch (const Failure &failure) {
             const std::string how = failure.why.find("refuses") != std::string::npos ? "a mover refused"
                 : failure.why.find("another state") != std::string::npos ? "another state"

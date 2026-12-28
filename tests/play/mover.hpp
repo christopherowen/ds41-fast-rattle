@@ -132,6 +132,7 @@ struct Breaker {
     u32 who = 0;                    // whose token it was, or the first that ran there from then on: the low half of a seed
     u32 drafted = kSlots, place = 0;  // the slot and the place in its text, if the changed word is a draft or a row's token
     bool gone = false;              // whether that draft or row was taken back, on all ranks
+    std::array<u32, 2> swapped{};   // the requests of two rows that got each other's token
     bool same = false;              // whether all that an order says otherwise is a copy of what was there already
     u32 beside = kSlots;            // the slot of a branch, if only that one has it
     std::string what;               // what is missing after a copy that didn't happen, or which word changed
@@ -1664,7 +1665,11 @@ private:
         size_t last = 0;
         for (size_t at = 1; at < tokens.size(); ++at) {
             if (asked_[at] == asked_[last]) continue;
-            if (tokens[last] != tokens[at] && breaker_->now("answer")) { std::swap(tokens[last], tokens[at]); return; }
+            if (tokens[last] != tokens[at] && breaker_->now("answer")) {
+                std::swap(tokens[last], tokens[at]);
+                breaker_->swapped = {asked_[last], asked_[at]};
+                return;
+            }
             last = at;
         }
     }
