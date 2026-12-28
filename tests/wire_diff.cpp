@@ -525,23 +525,22 @@ Words taken(const Words& bytes, bool& worker) {
         }
         worker = true;
     } else if (hdr.op == CMD_GRAMMAR_MASK) {
-        // The program's rows end at a whole word, so their bytes go to `unpack_wire_payload` without what fills that up.
-        if (N == 0 || N > 512 || flags == 0 || flags > ds41::grammar::vocab_words(ds41::kVocabSize) + 64u || total > N) return {0};
-        const size_t rows = (N + 3) / 4 * 4, masks = size_t(total) * flags * 4;
-        if (reader.left < rows + masks) return {0};
-        std::vector<uint8_t> payload(reader.rest, reader.rest + N);
-        for (size_t i = N; i < rows; ++i) fine = fine && reader.rest[i] == 0;
-        payload.insert(payload.end(), reader.rest + rows, reader.rest + rows + masks);
-        reader.rest += rows + masks; reader.left -= rows + masks;
-        ds41::grammar::StagedGrammarMasks it;
-        if (!it.unpack_wire_payload(int32_t(N), flags, payload.data(), payload.size())) return {0};
+        // `worker_poll_cmd`.
+        if (N == 0 || N > uint32_t(ds41::grammar::kMaxMaskedRows) || total != 0 ||
+            (flags != 0 && flags != ds41::grammar::vocab_words(ds41::kVocabSize))) return {0};
+        std::vector<ds41::grammar::MaskedRow> rows(N); Words masks(size_t(N) * flags);
+        if (!reader.read_exact(rows.data(), rows.size() * sizeof(rows[0])) ||
+            (!masks.empty() && !reader.read_exact(masks.data(), masks.size() * 4))) return {0};
         worker = true;
-        found.one(24); found.one(flags); found.one(N); Words masks_found;
-        for (uint32_t i = 0; i < N; ++i) {
-            fine = fine && it.row_active[i] <= 1; found.one(it.row_active[i]);
-            if (it.row_active[i]) masks_found.insert(masks_found.end(), it.row_ptr(int32_t(i)), it.row_ptr(int32_t(i)) + flags);
+        found.one(24); found.one(N);
+        for (const auto& it : rows) {
+            uint32_t heat;
+            std::memcpy(&heat, &it.temperature, 4);
+            found.wide(it.seed);
+            for (const int32_t one : {it.batch_row, it.slot, it.position}) found.one(uint32_t(one));
+            found.one(heat);
         }
-        found.list(masks_found);
+        found.list(masks);
     } else return {0};
     if (!fine) return {0};
     Words out{1, uint32_t(bytes.size() - reader.left / 4)};
@@ -619,15 +618,20 @@ void late_message(Requests& all) {
         break;
     }
     default: {
-        name = "GRAMMAR_MASK"; ds41::grammar::StagedGrammarMasks it;
-        const bool wide = chance(30);
-        it.reset(int32_t(chance(8) ? any(1, 512) : any(1, 12)), uint32_t(wide ? any(4000, 4104) : any(1, 20)));
-        for (int32_t row = 0; row < it.num_rows; ++row)
-            if (chance(wide ? 6 : 2)) { it.row_active[size_t(row)] = 1; for (uint32_t i = 0; i < it.v_words; ++i) it.row_ptr(row)[i] = word(); }
-        std::vector<uint8_t> payload(it.packed_wire_bytes()); it.pack_wire_payload(payload.data());
-        header(CMD_GRAMMAR_MASK, uint32_t(it.num_rows), it.v_words, uint32_t(it.active_row_count()));
-        payload.insert(payload.begin() + it.num_rows, size_t(-it.num_rows & 3), uint8_t(0));  // On purpose.
-        Words its(payload.size() / 4); std::memcpy(its.data(), payload.data(), payload.size()); out.put(its);
+        // `broadcast_masked_rows`.
+        name = "GRAMMAR_MASK";
+        const uint32_t count = uint32_t(any(1, ds41::grammar::kMaxMaskedRows));
+        const uint32_t width = chance(2) ? 0u : ds41::grammar::vocab_words(ds41::kVocabSize);
+        header(CMD_GRAMMAR_MASK, count, width, 0);
+        for (uint32_t row = 0; row < count; ++row) {
+            ds41::grammar::MaskedRow it;
+            const uint32_t heat = word();
+            std::memcpy(&it.temperature, &heat, 4);
+            it.seed = uint64_t(word()) << 32 | word(); it.batch_row = chance(3) ? -1 : int32_t(any(0, 191));
+            it.slot = int32_t(any(0, 63)); it.position = int32_t(any(0, 1 << 20));
+            out.put(it);
+        }
+        if (width) out.put(words(size_t(count) * width));
     }
     }
     bool worker = false;

@@ -177,16 +177,16 @@ static void test(unsigned kind, V draft, V wanted, int budget) {
 
         ActiveReq r;
         install(r, kind, {}, budget, 0);
-        StagedGrammarMasks masks;
-        masks.reset(wanted.size(), 4);
-        need(r.grammar.build_verify_masks(draft.data(), draft.size(), 4, masks.masks.data(), masks.row_active.data()));
+        std::vector<uint32_t> masks(wanted.size() * 4);
+        std::vector<uint8_t> active(wanted.size());
+        need(r.grammar.build_verify_masks(draft.data(), draft.size(), 4, masks.data(), active.data()));
         std::vector<Row> rows;
         V seq = {0}, inputs;
         for (size_t i = 0; i < wanted.size(); ++i) {
             if (i) seq.push_back(draft[i - 1]);
             std::vector<float> v;
             logits(seq, v);
-            const auto got = sample_masked_token_exact(v.data(), n, i, sp, masks.row_active[i] ? masks.row_ptr(i) : nullptr, 4, world);
+            const auto got = sample_masked_token_exact(v.data(), n, i, sp, active[i] ? masks.data() + i * 4 : nullptr, 4, world);
             rows.push_back({got.token_id, got.score});
             need(rows.back().faulted() == got.faulted);
             inputs.push_back(got.faulted ? -1 : got.token_id);

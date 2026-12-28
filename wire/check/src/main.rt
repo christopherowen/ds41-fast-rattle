@@ -353,10 +353,11 @@ fn command(out: &mut Vec<u32>, it: &Command) {
             list(out, it.positions.as_slice());
             content(out, &it.states);
         }
-        Command::Mask(it) => {
-            out.extend_from_copies(&[24, it.width, size(it.rows.len())]);
-            for &has_mask in it.rows.as_slice() {
-                out.push(flag(has_mask));
+        Command::DrawAgain(it) => {
+            out.extend_from_copies(&[24, size(it.rows.len())]);
+            for one in it.rows.as_slice() {
+                wide(out, one.seed);
+                out.extend_from_copies(&[one.row, one.slot, one.position, one.temperature]);
             }
             list(out, it.masks.as_slice());
         }

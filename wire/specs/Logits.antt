@@ -1,15 +1,15 @@
--- The words of what rank 0 asks about the logits, and of a grammar's masks.
+-- The words of what rank 0 asks about the logits, and of rows that draw again.
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌
-from Rattle.wire.specs use has, packed, read_packed
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌
+from Rattle.wire.specs use has, wide, wide_words
 from Rattle.wire.specs.Parts use read_sample, read_wides, sample_words, wides_words
 from Rattle.wire.types use
-    logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered, logits-Masks as Masks,
-    logits-Scored as Scored
+    logits-Again as Again, logits-Continuation as Continuation, logits-Drafted as Drafted, logits-Gathered as Gathered,
+    logits-Masked as Masked, logits-Scored as Scored
 from RattleGenerated.Prelude use cond, leb, min
 from native.Bool use eqb, ltb
 from native.List use drop, get_or, length, take
-from std.Bool use Bool, ◌&&◌
+from std.Bool use Bool, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 
 abbrev pub drafted_fits : Drafted → Bool
@@ -75,33 +75,35 @@ read_scored count flags slot words = record {
   targets = take count words;
 }
 
--- ## A grammar's masks
+-- ## Rows that draw again
 
-abbrev pub count_of : List Bool → ℕ
-count_of [] = 0
-count_of (has_mask ∷ rest) = cond has_mask 1 0 + count_of rest
+abbrev pub agains_words : List Again → List ℕ
+agains_words [] = []
+agains_words (one ∷ rest) =
+    wide_words one.seed ++ [ one.row, one.slot, one.position, one.temperature ] ++ agains_words rest
 
-abbrev pub flag_bytes : List Bool → List ℕ
-flag_bytes [] = []
-flag_bytes (flag ∷ rest) = cond flag 1 0 ∷ flag_bytes rest
+abbrev pub read_agains : (count : ℕ) → List ℕ → List Again
+read_agains zero _ = []
+read_agains (suc count) words = record {
+  seed = wide words 0;
+  row = get_or words 2 0;
+  slot = get_or words 3 0;
+  position = get_or words 4 0;
+  temperature = get_or words 5 0;
+} ∷ read_agains count (drop 6 words)
 
-abbrev pub read_flags : List ℕ → List Bool
-read_flags [] = []
-read_flags (byte ∷ rest) = eqb byte 1 ∷ read_flags rest
+abbrev pub masked_fits : Masked → Bool
+masked_fits masked =
+    ltb 0 (length masked.rows) && leb (length masked.rows) 8
+      && (eqb (length masked.masks) 0 || eqb (length masked.masks) (4040 * length masked.rows))
 
-abbrev pub masks_fit : Masks → Bool
-masks_fit masks =
-    ltb 0 (length masks.rows) && leb (length masks.rows) 512 && ltb 0 masks.width && leb masks.width 4104
-      && eqb (length masks.masks) (masks.width * count_of masks.rows)
+abbrev pub width_of : List ℕ → ℕ
+width_of masks = cond (eqb (length masks) 0) 0 4040
 
-abbrev pub masks_words : Masks → List ℕ
-masks_words masks = packed ((length masks.rows + 3) / 4) (flag_bytes masks.rows) ++ masks.masks
+abbrev pub masked_words : Masked → List ℕ
+masked_words masked = agains_words masked.rows ++ masked.masks
 
-abbrev pub read_masks : (count width active : ℕ) → List ℕ → Masks
-read_masks all width active words =
-    let count = min all 512 in
-    record {
-      width = width;
-      rows = read_flags (read_packed count words);
-      masks = take (width * active) (drop ((count + 3) / 4) words);
-    }
+abbrev pub read_masked : (count width : ℕ) → List ℕ → Masked
+read_masked all width words =
+    let count = min all 8 in
+    record { rows = read_agains count words; masks = take (count * width) (drop (6 * count) words); }

@@ -8,9 +8,9 @@ from Rattle.wire.specs.Images use
     encoding_bytes, encoding_fits, encoding_words, patches_mark, picture_fits, picture_words, read_encoding,
     read_picture, states_mark
 from Rattle.wire.specs.Logits use
-    continuation_fits, continuation_words, count_of, drafted_fits, drafted_words, gathered_fits, gathered_words,
-    masks_fit, masks_words, read_continuation, read_drafted, read_gathered, read_masks, read_scored, scored_fits,
-    scored_flags
+    continuation_fits, continuation_words, drafted_fits, drafted_words, gathered_fits, gathered_words, masked_fits,
+    masked_words, read_continuation, read_drafted, read_gathered, read_masked, read_scored, scored_fits, scored_flags,
+    width_of
 from Rattle.wire.specs.Parts use
     map_fits, map_words, read_map, read_sample, read_samples, read_snapshot, read_storage, sample_words, samples_words,
     snapshot_fits, snapshot_words, storage_fits, storage_words
@@ -70,7 +70,7 @@ command_fits (Command.Continue continuation) = continuation_fits continuation
 command_fits (Command.Score scored) = scored_fits scored
 command_fits (Command.Verify block) = block_fits block
 command_fits (Command.Show picture) = picture_fits picture
-command_fits (Command.Mask masks) = masks_fit masks
+command_fits (Command.DrawAgain masked) = masked_fits masked
 command_fits (Command.Encode encoding) = encoding_fits encoding
 
 -- ## Their words
@@ -123,8 +123,8 @@ command_words (Command.Score scored) =
 command_words (Command.Verify block) = header 11 (length block.checks) (block_flags block) 0 ++ block_body block
 command_words (Command.Show picture) =
     header 18 (length picture.positions) picture.generation (states_mark picture.states) ++ picture_words picture
-command_words (Command.Mask masks) =
-    header 24 (length masks.rows) masks.width (count_of masks.rows) ++ masks_words masks
+command_words (Command.DrawAgain masked) =
+    header 24 (length masked.rows) (width_of masked.masks) 0 ++ masked_words masked
 command_words (Command.Encode encoding) =
     header 25 encoding.generation (patches_mark encoding.patches) (encoding_bytes encoding) ++ encoding_words encoding
 
@@ -184,6 +184,6 @@ read_command words =
     (cond (eqb op 21) (Command.MapSlabs (read_map rest))
     (cond (eqb op 22) (Command.SampleAll (read_resampled count rest))
     (cond (eqb op 23) (Command.Score (read_scored count flags total rest))
-    (cond (eqb op 24) (Command.Mask (read_masks count flags total rest))
+    (cond (eqb op 24) (Command.DrawAgain (read_masked count flags rest))
     (cond (eqb op 25) (Command.Encode (read_encoding rest))
       Command.Rest))))))))))))))))))))))))

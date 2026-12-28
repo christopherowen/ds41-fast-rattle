@@ -43,16 +43,16 @@ void test(unsigned kind,V draft,V wanted,int budget) {
         assert(calls==int(answer.emitted.size())+(last==kAdvanceDeadEnd));
         const char* why=answer.finish_reason==0?"Again":answer.finish_reason==1?"End":
             answer.finish_reason==2?"Limit":last==kAdvanceDeadEnd?"Stuck":"Numbers";
-        StagedGrammarMasks masks;
-        masks.reset(wanted.size(),4);
-        assert(input.build_verify_masks(draft.data(),draft.size(),4,masks.masks.data(),masks.row_active.data()));
+        std::vector<uint32_t> masks(wanted.size()*4);
+        std::vector<uint8_t> active(wanted.size());
+        assert(input.build_verify_masks(draft.data(),draft.size(),4,masks.data(),active.data()));
         V seq={0}, inputs;
         std::ostringstream bits;
         for(size_t i=0;i<wanted.size();i++){
             if(i) seq.push_back(draft[i-1]);
             std::vector<float> v;
             logits(seq,v);
-            auto got=sample_masked_token_exact(v.data(),n,i,sp,masks.row_active[i]?masks.row_ptr(i):nullptr,4,world);
+            auto got=sample_masked_token_exact(v.data(),n,i,sp,active[i]?masks.data()+i*4:nullptr,4,world);
             bits<<" "<<std::bit_cast<uint64_t>(got.score);
             inputs.push_back(got.faulted?-1:got.token_id);
         }

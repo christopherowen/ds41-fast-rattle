@@ -120,9 +120,9 @@ pub const WINDOW: u32 = 65;
 =>
             let row: u32 = if scored.scores_last { 1 } else { 0 };
 ----
-    masks.masks.len() == masks.width as usize * count_of(masks.rows.as_slice()) as usize
+    0 < count && count <= 8 && (masked.masks.len() == 0 || masked.masks.len() == 4040 * count)
 =>
-    masks.masks.len() == masks.width as usize * masks.rows.len()
+    0 < count && count <= 8 && (masked.masks.len() == 0 || masked.masks.len() == 4040)
 ----
     a as u32 + 256 * b as u32 + 65536 * c as u32 + 16_777_216 * d as u32
 =>
@@ -269,3 +269,21 @@ const PLACE: usize = 327_664;
 =>
         own = words.split_at(16).1;
         rest = later;
+----
+    let count = if count < 8 { count } else { 8 };
+    let masks
+=>
+    let count = if count < 9 { count } else { 9 };
+    let masks
+----
+    let masks = copy(after(words, (6 * count) as usize), (count as u64 * width as u64) as usize);
+=>
+    let masks = copy(after(words, (5 * count) as usize), (count as u64 * width as u64) as usize);
+----
+            temperature: at(rest, 5),
+        });
+        rest = after(rest, 6);
+=>
+            temperature: at(rest, 5),
+        });
+        rest = after(rest, 5);

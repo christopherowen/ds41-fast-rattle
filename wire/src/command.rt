@@ -14,9 +14,9 @@ use crate::images::{
     encoding_fits, picture_fits, push_encoding, push_picture, read_encoding, read_picture, Content, Encoding, Picture
 };
 use crate::logits::{
-    continuation_fits, count_of, drafted_fits, gathered_fits, masks_fit, push_continuation, push_drafted, push_gathered,
-    push_masks, read_continuation, read_drafted, read_gathered, read_masks, read_scored, scored_fits, Continuation,
-    Drafted, Gathered, Masks, Scored
+    continuation_fits, drafted_fits, gathered_fits, masked_fits, push_continuation, push_drafted, push_gathered,
+    push_masked, read_continuation, read_drafted, read_gathered, read_masked, read_scored, scored_fits, width_of,
+    Continuation, Drafted, Gathered, Masked, Scored
 };
 use crate::parts::{
     map_fits, push_map, push_sample, push_samples, push_snapshot, push_storage, read_map, read_sample, read_samples,
@@ -93,7 +93,7 @@ pub enum Command {
     Verify(Block),
     /// The forward pass after this one uses these states.
     Show(Picture),
-    Mask(Masks),
+    DrawAgain(Masked),
     Encode(Encoding),
 }
 
@@ -154,7 +154,7 @@ pub fn command_fits(command: &Command) -> bool
         Command::Score(scored) => scored_fits(scored),
         Command::Verify(block) => block_fits(block),
         Command::Show(picture) => picture_fits(picture),
-        Command::Mask(masks) => masks_fit(masks),
+        Command::DrawAgain(masked) => masked_fits(masked),
         Command::Encode(encoding) => encoding_fits(encoding),
     }
 }
@@ -278,9 +278,9 @@ fn command_words(command: &Command) -> Vec<u32>
             push_picture(&mut words, picture);
             words
         }
-        Command::Mask(masks) => {
-            let mut words = header(24, masks.rows.len() as u32, masks.width, count_of(masks.rows.as_slice()));
-            push_masks(&mut words, masks);
+        Command::DrawAgain(masked) => {
+            let mut words = header(24, masked.rows.len() as u32, width_of(masked.masks.as_slice()), 0);
+            push_masked(&mut words, masked);
             words
         }
         Command::Encode(encoding) => {
@@ -365,7 +365,7 @@ fn read_command(words: &[u32]) -> Command
             Command::SampleAll(Resampled { slots, positions, samples: read_samples(rest, count) })
         }
         23 => Command::Score(read_scored(rest, count as usize, flags, total)),
-        24 => Command::Mask(read_masks(rest, count, flags, total)),
+        24 => Command::DrawAgain(read_masked(rest, count, flags)),
         25 => Command::Encode(read_encoding(rest)),
         _ => Command::Rest,
     }

@@ -6,7 +6,7 @@ from Rattle.wire.specs use
     AreWords, are_slots, are_small, bytes, options_words, packed, padded, read_options, starts_with
 from Rattle.wire.specs.Agreement use all_differences, all_faults
 from Rattle.wire.specs.Kept use Good
-from Rattle.wire.specs.Logits use count_of, flag_bytes, read_flags
+from Rattle.wire.specs.Logits use agains_words, read_agains
 from Rattle.wire.specs.Parts use lives_words, read_lives, read_samples, read_wides, samples_words, wides_words
 from Rattle.wire.specs.Trailer use all_fit, items_fit, items_words, read_items
 from Rattle.wire.specs.Verify use are_kinds, checks_fit, checks_words, read_checks
@@ -163,21 +163,15 @@ parts-push_padded_wides = record {
   loop-left-measure = λ now. now.left;
 }
 
-abbrev pub logits-count_of {𝓁} : given.logits-count_of-given {𝓁, _}
-logits-count_of = record {
-  loop-has_mask = λ now.
-      (now.count + count_of now.has_mask-iterator ≡ count_of now.rows.now)
-      × (now.count + length now.has_mask-iterator ≤ length now.rows.now);
+abbrev pub logits-push_agains {𝓁} : given.logits-push_agains-given {𝓁, _}
+logits-push_agains = record {
+  loop-row = λ now. now.words.old ++ agains_words now.row-iterator ≡ now.args.words.old ++ agains_words now.rows.now;
 }
 
-abbrev pub logits-push_masks {𝓁} : given.logits-push_masks-given {𝓁, _}
-logits-push_masks = record {
-  loop-has_mask = λ now. now.bytes ++ flag_bytes now.has_mask-iterator ≡ flag_bytes now.masks.now.rows;
-}
-
-abbrev pub logits-read_masks {𝓁} : given.logits-read_masks-given {𝓁, _}
-logits-read_masks = record {
-  loop-byte = λ now. now.rows ++ read_flags now.byte-iterator ≡ read_flags now.bytes;
+abbrev pub logits-read_agains {𝓁} : given.logits-read_agains-given {𝓁, _}
+logits-read_agains = record {
+  loop-left = λ now. now.rows ++ read_agains now.left now.rest.now ≡ read_agains now.count now.words.now;
+  loop-left-measure = λ now. now.left;
 }
 
 abbrev pub verify-are_kinds {𝓁} : given.verify-are_kinds-given {𝓁, _}

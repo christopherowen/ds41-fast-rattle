@@ -1,14 +1,14 @@
-//! What rank 0 asks about the logits, of which each rank has a share, and which tokens a grammar allows.
+//! What rank 0 asks about the logits, of which each rank has a share, and which rows draw their tokens again.
 
 ghost {
     from Rattle.wire.specs.Logits use
-        continuation_fits, continuation_words, count_of, drafted_fits, drafted_words, flag_bytes, gathered_fits,
-        gathered_words, masks_fit, masks_words, read_continuation, read_drafted, read_flags, read_gathered, read_masks,
-        read_scored, scored_fits
+        agains_words, continuation_fits, continuation_words, drafted_fits, drafted_words, gathered_fits, gathered_words,
+        masked_fits, masked_words, read_agains, read_continuation, read_drafted, read_gathered, read_masked,
+        read_scored, scored_fits, width_of
 };
 
 use crate::parts::{push_sample, push_wides, read_sample, read_wides, Sample};
-use crate::words::{after, at, copy, has, push_packed, read_packed, LIMIT};
+use crate::words::{after, at, copy, has, push_wide, wide, LIMIT};
 use std::vec::Vec;
 
 /// Some of the drafter's rows, and a token for each. `broadcast_eval_dspark_probs`.
@@ -148,68 +148,87 @@ pub fn read_scored(words: &[u32], count: usize, flags: u32, slot: u32) -> Scored
     Scored { slot, samples_last: has(flags, 1), scores_last: has(flags, 2), targets: copy(words, count) }
 }
 
-/// `StagedGrammarMasks`: which tokens each row of a batch may sample. `broadcast_grammar_masks`.
+/// A row that says more about its token. `MaskedRow`. The temperature is the bits of a float.
 #[derive(Drop)]
-pub struct Masks {
-    /// How many words a mask has, a bit for each token.
-    pub width: u32,
-    /// Whether the row has a mask. Others may sample any token.
-    pub rows: Vec<bool>,
-    /// The masks of those that have one, one after the other.
+pub struct Again {
+    pub seed: u64,
+    /// Which one of the last pass, or 4294967295 for the last token of the slot.
+    pub row: u32,
+    pub slot: u32,
+    pub position: u32,
+    pub temperature: u32,
+}
+
+/// Rows of the last pass that draw again, each among the tokens of its mask. Without masks, rank 0 gets their logits.
+/// `broadcast_masked_rows`.
+#[derive(Drop)]
+pub struct Masked {
+    pub rows: Vec<Again>,
+    /// 4040 words for each row, one bit for each token, or none.
     pub masks: Vec<u32>,
 }
 
-/// `kMaxDecodeRows` is 512, and `vocab_words(kVocabSize) + 64` is 4104.
+/// `kMaxMaskedRows` is 8, and `vocab_words(kVocabSize)` is 4040.
 #[total]
-pub fn masks_fit(masks: &Masks) -> bool
-    ensures { result ≡ masks_fit masks.now }
+pub fn masked_fits(masked: &Masked) -> bool
+    ensures { result ≡ masked_fits masked.now }
 {
-    let count = masks.rows.len();
-    if !(0 < count && count <= 512 && 0 < masks.width && masks.width <= 4104) {
-        return false;
-    }
-    masks.masks.len() == masks.width as usize * count_of(masks.rows.as_slice()) as usize
+    let count = masked.rows.len();
+    0 < count && count <= 8 && (masked.masks.len() == 0 || masked.masks.len() == 4040 * count)
 }
 
-/// How many rows have a mask.
+/// How many words a mask has.
 #[total]
-pub fn count_of(rows: &[bool]) -> u32
-    requires { length rows.now ≤ 512 }
-    ensures { result ≡ count_of rows.now }
+pub fn width_of(masks: &[u32]) -> u32
+    ensures { result ≡ width_of masks.now }
 {
-    let mut count = 0;
-    for &has_mask in rows {
-        if has_mask {
-            count += 1;
-        }
-    }
-    count
-}
-
-/// Each row has a byte. The C++ puts the first mask right after them, but here it starts at a whole word.
-#[total]
-pub fn push_masks(words: &mut Vec<u32>, masks: &Masks)
-    requires { masks_fit masks.now ≡ true }
-    ensures { words.new ≡ words.old ++ masks_words masks.now }
-{
-    let mut bytes = Vec::new();
-    for &has_mask in &masks.rows {
-        bytes.push(if has_mask { 1 } else { 0 });
-    }
-    push_packed(words, bytes.as_slice(), (masks.rows.len() + 3) / 4);
-    words.extend_from_copies(masks.masks.as_slice());
+    if masks.len() == 0 { 0 } else { 4040 }
 }
 
 #[total]
-pub fn read_masks(words: &[u32], count: u32, width: u32, active: u32) -> Masks
-    ensures { result ≡ read_masks count width active words.now }
+pub fn push_masked(words: &mut Vec<u32>, masked: &Masked)
+    ensures { words.new ≡ words.old ++ masked_words masked.now }
 {
-    let count = if count < 512 { count } else { 512 };
+    push_agains(words, masked.rows.as_slice());
+    words.extend_from_copies(masked.masks.as_slice());
+}
+
+#[total]
+fn push_agains(words: &mut Vec<u32>, rows: &[Again])
+    ensures { words.new ≡ words.old ++ agains_words rows.now }
+{
+    for row in rows {
+        push_wide(words, row.seed);
+        words.extend_from_copies(&[row.row, row.slot, row.position, row.temperature]);
+    }
+}
+
+#[total]
+pub fn read_masked(words: &[u32], count: u32, width: u32) -> Masked
+    ensures { result ≡ read_masked count width words.now }
+{
+    let count = if count < 8 { count } else { 8 };
+    let masks = copy(after(words, (6 * count) as usize), (count as u64 * width as u64) as usize);
+    Masked { rows: read_agains(words, count), masks }
+}
+
+/// The rows at the front of the words. Those that aren't there are of zeros.
+#[total]
+fn read_agains(words: &[u32], count: u32) -> Vec<Again>
+    ensures { result ≡ read_agains count words.now }
+{
     let mut rows = Vec::new();
-    let bytes = read_packed(words, count);
-    for &byte in &bytes {
-        rows.push(byte == 1);
+    let (mut rest, mut left) = (words, count);
+    while 0 < left {
+        rows.push(Again {
+            seed: wide(rest, 0),
+            row: at(rest, 2),
+            slot: at(rest, 3),
+            position: at(rest, 4),
+            temperature: at(rest, 5),
+        });
+        rest = after(rest, 6);
+        left -= 1;
     }
-    let rest = after(words, ((count + 3) / 4) as usize);
-    Masks { width, rows, masks: copy(rest, (width as u64 * active as u64) as usize) }
+    rows
 }
