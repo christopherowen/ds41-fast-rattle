@@ -38,6 +38,9 @@ conversation stays, and how fast it is written belong to the engine.
 - **`start`, `look` and `wait`** take the place of a callback for when the disk has begun.
 - **The caller says which reader reads what.**
 - **A thread that hangs in a read is left alone** with its file and buffer. The C++ waits for it when it ends.
+- **It waits 8 ms at a time** and looks for answers in between, until the 15 seconds of a batch are over. The C++ waits for all of
+  them in one call, and its last wait has a millisecond at least. Both give up at the same time, to within that millisecond.
+  `run.py` counts waits in a row as one.
 
 ## How it was checked
 

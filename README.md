@@ -374,13 +374,13 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | :--- | :--- | :--- |
 | `pool` | 56 of 56 | |
 | `kinds` | 60 of 60 | |
-| `admit` | 95 of 95 | |
+| `admit` | 97 of 97 | |
 | `resume` | 59 of 59 | |
 | `begin` | 53 of 53 | |
 | `slabs` | 28 of 28 | |
 | `store` | 88 of 88 | |
 | `accept` | 19 of 19 | |
-| `serve` | 103 of 103 | |
+| `serve` | 105 of 105 | |
 | `order` | 3 of 4 | Those in `next_after`. The other one forgets how many short turns there were. Then the engine only reads less ahead, and `tests/order_diff.cpp` notices |
 | `turn` | 48 of 48 | |
 | `weave` | 27 of 27 | |
@@ -388,41 +388,41 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `step` | 77 of 77 | |
 | `share` | 32 of 32 | |
 | `forwards` | 46 of 46 | |
-| `drive` | 225 of 225 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else. Seven are about what is on its way: the driver waits for another answer than comes, or sends an order that can't come there. Two begin a turn though no slot has a request. Seven let the driver and `stage` differ about which slabs have memory, or name the wrong ones in an order. Five ask for a first token, for drafts or for the experts, when `stage` or `shown` wouldn't allow it. Twenty-one refuse a right answer of the mover, or send an order whose right answer the driver wouldn't take. Seven do the same as the five for branches and pictures, and one has a request that can't get its pictures ask forever. Two put an order in the queue that may not wait. Five lose the line of a request that runs, and three take another request's line or another row for a pass. Four count the rows or slots of a turn wrongly. Nine get the rows of a mask wrong, forget one, or use the masks of another pass, and two let a new request change another one's. Two send a pass that begins or ends at a layer where none may. Six are about a pass with branches: `shown` doesn't hear of it, it goes out without them, a turn has none of them but waits for them, or the slot has not read its prompt yet, or has other rows to run again |
+| `drive` | 261 of 261 | Seven are about orders that wait: one is forgotten, or passes another, or a message goes out too early. One of these once got through, and now `next` promises more (`drive/specs/Queue.antt`, `drive/specs/Stops.antt`). Four take memory from pages that a copy still needs, five tell the mover of too many or too few rows after a pass with drafts, and three take the end of a prompt or a pass for something else. Seven are about what is on its way: the driver waits for another answer than comes, or sends an order that can't come there. Two begin a turn though no slot has a request. Seven let the driver and `stage` differ about which slabs have memory, or name the wrong ones in an order. Five ask for a first token, for drafts or for the experts, when `stage` or `shown` wouldn't allow it. Twenty-one refuse a right answer of the mover, or send an order whose right answer the driver wouldn't take. Seven do the same as the five for branches and pictures, and one has a request that can't get its pictures ask forever. Two put an order in the queue that may not wait. Five lose the line of a request that runs, and three take another request's line or another row for a pass. Four count the rows or slots of a turn wrongly. Nine get the rows of a mask wrong, forget one, or use the masks of another pass, and two let a new request change another one's. Two send a pass that begins or ends at a layer where none may. Six are about a pass with branches: `shown` doesn't hear of it, it goes out without them, a turn has none of them but waits for them, or the slot has not read its prompt yet, or has other rows to run again |
 | `tree` | 33 of 33 | |
 | `earns` | 19 of 19 | |
-| `guesses` | 107 of 107 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
+| `guesses` | 118 of 118 | Two of them were real. The comparison found one, and missed the other, since it left out the same step as the port |
 | `pipes` | 14 of 14 | |
 | `lead` | 29 of 29 | |
-| `stage` | 86 of 86 | |
-| `orders` | 72 of 72 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
+| `stage` | 89 of 89 | |
+| `orders` | 73 of 73 | One got through at first: `take` could ask for more bytes when none were missing. Its contract refuses that now |
 | `gates` | 12 of 12 | Includes refusing every gate with a score per channel |
 | `engram` | 29 of 29 | |
 | `reads` | 51 of 51 | |
-| `calls` | 27 of 27 | |
+| `calls` | 34 of 34 | |
 | `stops` | 20 of 20 | |
-| `answers` | 48 of 48 | |
-| `desk` | 77 of 77 | |
+| `answers` | 50 of 50 | |
+| `desk` | 75 of 75 | |
 | `job` | 38 of 38 | |
-| `intake` | 67 of 67 | |
-| `errands` | 19 of 19 | |
-| `clerk` | 21 of 21 | |
-| `door` | 19 of 19 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
-| `seat` | 41 of 41 | |
-| `talks` | 20 of 20 | |
+| `intake` | 87 of 87 | |
+| `errands` | 23 of 23 | |
+| `clerk` | 22 of 22 | |
+| `door` | 33 of 33 | One got through at first: with all places taken, the program would still have waited for new clients, and never rested. The contract says now which files it waits for |
+| `seat` | 45 of 45 | |
+| `talks` | 21 of 21 | |
 | `links` | 76 of 76 | |
 | `cards` | 42 of 42 | |
 | `crew` | 45 of 45 | |
 | `settings` | 15 of 15 | One got through at first: `--map none` could have been read as a file of that name. The contract says now that it means no file |
-| `rounds` | 67 of 67 | |
+| `rounds` | 66 of 66 | |
 | `pace` | 30 of 30 | |
-| `replies` | 30 of 30 | |
+| `replies` | 37 of 37 | |
 | `images` | 54 of 54 | |
 | `gallery` | 37 of 37 | |
 | `gauges` | 27 of 27 | |
 | `digest` | 24 of 24 | |
-| `tokens` | 65 of 65 | |
-| `chat` | 23 of 23 | |
+| `tokens` | 66 of 66 | |
+| `chat` | 26 of 26 | |
 | `shelf` | 30 of 30 | |
 | `label` | 26 of 26 | |
 | `recall` | 46 of 46 | |
@@ -431,28 +431,28 @@ all ranks got the same orders, but for those of a `Map` without memory.
 | `shares` | 26 of 26 | |
 | `chances` | 18 of 18 | |
 | `habits` | 22 of 22 | One got through at first, and changes no result: it only counted drafts as right that no pass had. Another one is in its place |
-| `alone` | 24 of 24 | |
+| `alone` | 38 of 38 | |
 | `drafts` | 37 of 37 | |
 | `edits` | 56 of 56 | |
 | `misses` | 18 of 18 | |
 | `json` | 24 of 24 | |
 | `decimal` | 90 of 90 | |
-| `http` | 34 of 34 | |
+| `http` | 39 of 39 | |
 | `responses` | 42 of 42 | |
 | `respond` | 43 of 43 | |
 | `together` | 8 of 8 | |
-| `ask` | 70 of 70 | |
-| `wire` | 60 of 60 | |
+| `ask` | 78 of 78 | |
+| `wire` | 63 of 63 | |
 | `schema` | 45 of 45 | |
 | `grammar` | 47 of 47 | |
 | `fields` | 47 of 47 | |
-| `masks` | 71 of 71 | |
+| `masks` | 66 of 66 | |
 | `sieve` | 18 of 18 | |
 | `redraw` | 30 of 30 | |
 | `shown` | 30 of 30 | |
-| `looks` | 18 of 18 | |
+| `looks` | 40 of 40 | |
 | `ranks` | 60 of 60 | |
-| `forms` | 23 of 23 | |
+| `forms` | 24 of 24 | |
 | `limbs` | 24 of 24 | |
 | `branch` | 30 of 30 | |
 | `routes` | 19 of 19 | |

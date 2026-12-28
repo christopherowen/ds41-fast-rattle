@@ -33,6 +33,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -219,8 +220,9 @@ long enter(int fd, uint32_t submit, uint32_t wait, uint32_t flags, const void* e
     if (timed && (extra_len != sizeof(Until) || !until || !until->time || until->least != 0)) {
         errno = EINVAL; return -1;
     }
-    // How long is chance, but it is never more than 15 seconds and never less than one millisecond.
-    if (timed && (until->time->tv_sec > 15 || (until->time->tv_sec == 0 && until->time->tv_nsec < 1000000)))
+    // How long is chance, but it is never more than 15 seconds, and never nothing. ds41-fast waits a millisecond at least. The
+    // port looks for answers every 8 ms, and the last time only for what is left of the 15 seconds.
+    if (timed && (until->time->tv_sec > 15 || (until->time->tv_sec == 0 && until->time->tv_nsec <= 0)))
         wrong("a strange time");
     if (submit > 0 && g_busy) {
         const uint32_t last = (__atomic_load_n(ring.word(ring.found.asked.at[1]), __ATOMIC_ACQUIRE) - 1)
@@ -366,9 +368,21 @@ long syscall(long number, ...) {
         const Inside inside; return setup(uint32_t(a[0]), reinterpret_cast<Parameters*>(a[1]));
     }
     if (number == SYS_io_uring_enter) {
-        const Inside inside;
-        return enter(int(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), reinterpret_cast<const void*>(a[4]),
-            size_t(a[5]));
+        long got; int error;
+        {
+            const Inside inside;
+            got = enter(int(a[0]), uint32_t(a[1]), uint32_t(a[2]), uint32_t(a[3]), reinterpret_cast<const void*>(a[4]),
+                size_t(a[5]));
+            error = errno;
+        }
+        // A short wait takes its time, and others go on meanwhile. A long one is over at once, so that no test takes 15 seconds
+        // for each read that never ends.
+        if (got < 0 && error == ETIME) {
+            const timespec time = *reinterpret_cast<const Until*>(a[4])->time;
+            if (time.tv_sec == 0 && time.tv_nsec <= 10000000) nanosleep(&time, nullptr);
+        }
+        errno = error;
+        return got;
     }
     if (number == SYS_io_uring_register) {
         const Inside inside;

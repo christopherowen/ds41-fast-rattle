@@ -51,7 +51,10 @@ def run(program, lines, seed, settings):
 
 def settle(trace, said):
     """The calls for the table until the file for conversations is opened, and all from "begin" to "end". Threads read
-    blocks in any order, and once one of them is wrong, some of the others may not be read any more."""
+    blocks in any order, and once one of them is wrong, some of the others may not be read any more. The port waits 8 ms at a
+    time for what the original waits for in one call, so waits in a row that ask for nothing new count as one."""
+    waits = re.compile("enter submit=0 wait=[1-9]").match
+    trace = [line for before, line in zip([""] + trace, trace) if not (waits(before) and waits(line))]
     opening = next((i for i, line in enumerate(trace) if line.startswith("open kv")), len(trace))
     begin = trace.index("begin") if "begin" in trace else len(trace)
     end = trace.index("end") if "end" in trace else len(trace)
