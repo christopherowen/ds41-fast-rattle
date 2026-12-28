@@ -795,6 +795,8 @@ refuses the token does the row draw again, with its mask. `top_p`, `top_k` and `
 chooses from all logits of the row ([engine.md](engine.md#which-tokens-may-come)). Here `redraw` says which rows are looked at again,
 and `sieve` which token a filter leaves. The mover says of a row only what that choice needs, and not all its logits, for
 Rattle's ARM64 has no logarithm. The tokens are the same. Drafts that a grammar refuses still don't go out here.
+Requests with a schema or a filter get no branches, and nothing behind a wrong draft is kept for them, as in v0.20.2. A request without
+either costs no extra order.
 
 **Sorted memory.** Before the mover loads the weights, it finds out which of two kinds each free page of memory has, and gives each
 layer pages of one kind ([running.md](running.md#sorted-memory)). `kinds` proves that each page is given away once or is left over, and
