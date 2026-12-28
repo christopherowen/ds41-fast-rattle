@@ -92,15 +92,17 @@ int some_layer() {
     }
 }
 
-// Spans that don't overlap, as in a pack: some small, some of many pages, with gaps, and maybe past the end.
+// Spans that don't overlap, as in a pack: some small, some of many pages, with gaps, and maybe past the end. Often all are
+// quarters of pages, so that two layers have equally much of one.
 std::vector<Span> spans(size_t& bytes) {
     std::vector<Span> all;
+    const size_t quarter = below(3) ? 1 : kPageBytes / 4;
     size_t at = below(3) ? 0 : below(3 * kPageBytes);
     for (size_t left = below(60); left; --left) {
         const uint64_t limit = below(3) ? 4 * kPageBytes : below(4) ? 65536 : 20 * kPageBytes;
-        const size_t len = below(10) == 0 ? kPageBytes * below(4) : below(limit);
+        const size_t len = (below(10) == 0 ? kPageBytes * below(4) : below(limit)) / quarter * quarter;
         all.push_back({at, len, some_layer()});
-        at += len + (below(3) ? 0 : below(kPageBytes));
+        at += len + (below(3) ? 0 : below(kPageBytes) / quarter * quarter);
         if (below(5) == 0) at = (at + kPageBytes - 1) / kPageBytes * kPageBytes;
     }
     bytes = below(4) ? at : below(at + 1);

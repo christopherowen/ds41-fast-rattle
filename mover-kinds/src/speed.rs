@@ -50,7 +50,7 @@ pub fn speed(gauge: &mut dyn Gauge, start: u64, bytes: u64) -> Option<Speed> {
         times.sort_by(f32::total_cmp);
         (SET as u64 * PAGE) as f64 / f64::from(times[TRIES / 2]) * 1e-3
     };
-    let speeds: Vec<f64> = times.chunks_exact_mut(TRIES).map(of).collect();
+    let speeds: Vec<f64> = times.as_chunks_mut::<TRIES>().0.iter_mut().map(|times| of(times)).collect();
     Some(Speed {
         mean: speeds.iter().sum::<f64>() / speeds.len() as f64,
         slowest: speeds.iter().copied().fold(f64::INFINITY, f64::min),
@@ -63,7 +63,8 @@ pub fn speed(gauge: &mut dyn Gauge, start: u64, bytes: u64) -> Option<Speed> {
 mod tests {
     use super::*;
 
-    /// The pages below the first number are read at 250 GB/s, and the others at 200. One read of nine is disturbed.
+    /// The pages below the first number are read at 250 GB/s, and the others at 200. Of nine reads the four from
+    /// the fourth on are disturbed.
     struct Made(u32, usize);
 
     impl Gauge for Made {
@@ -72,7 +73,7 @@ mod tests {
             let time = |set: &[u32]| {
                 self.1 += 1;
                 let speed = if set.iter().all(|page| *page < self.0) { 250.0 } else { 200.0 };
-                bytes / speed * 1e-3 * if self.1.is_multiple_of(9) { 3.0 } else { 1.0 }
+                bytes / speed * 1e-3 * if (4..8).contains(&(self.1 % 9)) { 3.0 } else { 1.0 }
             };
             Some(pages.chunks_exact(per_set).map(time).collect())
         }

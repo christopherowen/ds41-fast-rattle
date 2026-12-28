@@ -38,9 +38,9 @@ first <= one && below[DRAFT as usize] - first <= two
 =>
 first <= one
 ----
-[middle - away, middle + away]
+let middle = DRAFT / 2;
 =>
-[middle + away, middle - away]
+let middle = DRAFT / 2 - 1;
 ----
 kinds.iter().enumerate().rev()
 =>
@@ -117,8 +117,9 @@ if done > 64 * known {
 let x = if self.mean[1] < x { self.mean[1] } else { x };
 =>
 ----
-h.share = 1.0 - h.share;
+share: (fast / n).clamp(0.001, 0.999),
 =>
+share: 0.5,
 ----
 row[p] += 1e-3 * time.len() as f64 + 1e-9;
 =>
