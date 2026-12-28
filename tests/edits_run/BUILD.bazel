@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Makes drafts for tests/edits_diff.cpp. The engine doesn't have it.
+rattle_binary(
+    name = "edits_run",
+    deps = [
+        "//edits",
+        "//tokens",
+        "@rattle//library/std",
+    ],
+)

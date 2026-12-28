@@ -26,7 +26,7 @@ thread and the results are the same for both.
 
 ## Settings that were settled
 
-These environment variables are gone, and their defaults are the code: `DS41_ROCE_QP_TIMEOUT` (10),
+These environment variables are gone, and their defaults are the code: `DS41_ROCE_QP_TIMEOUT` (14),
 `DS41_RDMA_TRAFFIC_CLASS` (0), `DS41_RING_RSAG_THREADS` (4), `DS41_RING_RSAG_PAR_MIN_ELEMS` (16384), `DS41_HOST_WFET`,
 `DS41_PROFILE_SKEW` and `DS41_P38A_PROF` (all off). So are an MTU of 1024, two rails, control messages over RDMA, and
 the ring for the all-gathers of a prefill. The bounds between the ways to do a collective (24,576 and 524,288 items, and
@@ -215,7 +215,9 @@ stand-in's as well.
 [running.md](../docs/running.md#trying-the-network-before-the-engine).
 
 **If a cable is pulled** while the ring runs, the cards try again for a while (`SPARKNET_ROCE_QP_TIMEOUT`), and then
-the library says that it has failed. Nobody connects again, neither here nor in ds41-fast.
+the library says that it has failed. Nobody connects again, neither here nor in ds41-fast. A try takes 4.096 µs times 2 to the
+power of that number, and there are seven more: at the default of 14 about half a second in all. Up to v0.19.0 it was 10, and then
+a pause of 30 ms could stop all four Sparks.
 
 | | ds41-fast | Here |
 | :--- | :--- | :--- |
@@ -232,6 +234,7 @@ neighbour that hands it over. So a message has the rank, and the cable with its 
 | :--- | :--- | :--- |
 | The ring's thread, for an operation of the kernels | 5 s, `PATIENCE` in `link.rs` | "operation 812: nothing came from rank 2 over the cable to rank 2 (rocep1s0f0, roceP2p1s0f0). …" |
 | A kernel, if that thread is done already | as long as it counts, like ds41-fast's | The same. After 3 s the thread writes it to the log too |
+| All CPUs, before an order that only came over TCP | 30 s, `LATEST` in `mover/src/early.rs` | As below, with 30 s |
 | The CPUs, for an exchange | 10 s, `kDefaultTimeoutUs` | "exchange 3 between the CPUs took longer than 10 s: nothing came from rank 2 …" |
 | The same, if the rank's own thread in the library doesn't run | 10 s | "… this rank's own thread sparknet-proxy stands still at exchange 4. …" |
 

@@ -1,0 +1,119 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lengths ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.alone.specs use gained, lesser, price, prices, promised
+from Rattle.alone.types use Scale
+from native.List use drop, get_or, length
+from std.List use List, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Prices rise
+
+listed-rise : (at : ℕ) → at < 8 → get_or prices at 0 ≤ get_or prices (suc at) 0
+unfolding prices
+listed-rise zero _ = omega only
+listed-rise (suc zero) _ = omega only
+listed-rise (suc (suc zero)) _ = omega only
+listed-rise (suc (suc (suc zero))) _ = omega only
+listed-rise (suc (suc (suc (suc zero)))) _ = omega only
+listed-rise (suc (suc (suc (suc (suc zero))))) _ = omega only
+listed-rise (suc (suc (suc (suc (suc (suc zero)))))) _ = omega only
+listed-rise (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = omega only
+listed-rise (suc (suc (suc (suc (suc (suc (suc (suc _)))))))) never = absurd (omega only never)
+
+listed-first : get_or prices 0 0 ≡ 21000
+unfolding prices
+listed-first = refl
+
+listed-last : get_or prices 8 0 ≡ 38500
+unfolding prices
+listed-last = refl
+
+below-or-not : (at : ℕ) → at < 8 ⊎ 8 ≤ at
+below-or-not at = omega only
+
+rises : (at extra : ℕ) → price at extra ≤ price (suc at) extra
+rises at extra = elim (below-or-not at) [
+  | inl few ↦ grind only (few, listed-rise at few)
+  | inr many ↦ elim (last-or-not at many) [
+    | inl is ↦ grind only (is, listed-last)
+    | inr more ↦ grind only more
+  ]
+]
+  where
+    last-or-not : (at : ℕ) → 8 ≤ at → at ≡ 8 ⊎ 8 < at
+    last-or-not at many = omega only many
+
+price-rises : (own more extra : ℕ) → price own extra ≤ price (own + more) extra
+price-rises own zero extra = grind only
+price-rises own (suc more) extra =
+    subst (λ n. price own extra ≤ price n extra) (omega only)
+      (both-rise (price-rises own more extra) (rises (own + more) extra))
+  where
+    both-rise : {one two three : ℕ} → one ≤ two → two ≤ three → one ≤ three
+    both-rise first second = omega only (first, second)
+
+pub price-more : (own more extra : ℕ) → own ≤ more → price own extra ≤ price more extra
+price-more own more extra few =
+    subst (λ n. price own extra ≤ price n extra) (omega only few) (price-rises own (more - own) extra)
+
+pub price-least : (drafts extra : ℕ) → 21000 ≤ price drafts extra
+price-least drafts extra =
+    omega only (price-more 0 drafts extra (omega only), first extra)
+  where
+    first : (extra : ℕ) → price 0 extra ≡ 21000 + extra
+    first extra = grind only listed-first
+
+-- ## One more token
+
+pub less-holds : (holds chance : ℕ) → holds ≤ 1073741824 → holds * lesser chance 1073741824 / 1073741824 ≤ 1073741824
+less-holds holds chance few = native.Nat.div-le_of_le-mul 1073741824 (native.Nat.mul-le-mul few capped)
+  where
+    capped : lesser chance 1073741824 ≤ 1073741824
+    capped = grind only
+
+-- What a loop knows after a token carries over to the next one.
+pub promises-on : (scale : Scale) (chances rest : List ℕ) (at at' holds tokens chance holds' tokens' : ℕ)
+    → ((count : ℕ)
+      → promised scale.holds scale.tokens chances (at + count) ≡ promised holds tokens (drop at chances) count)
+    → drop at chances ≡ chance ∷ rest → at' ≡ at + 1 → holds' ≡ holds * lesser chance 1073741824 / 1073741824
+    → tokens' ≡ tokens + holds' → (count : ℕ)
+    → promised scale.holds scale.tokens chances (at' + count) ≡ promised holds' tokens' rest count
+promises-on scale chances rest at at' holds tokens chance holds' tokens' before split next is adds count =
+    ap (promised scale.holds scale.tokens chances) (omega only next) ∙ before (suc count)
+      ∙ ap (λ list. promised holds tokens list (suc count)) split
+      ∙ ap (λ n. promised n (tokens + n) rest count) (sym is) ∙ ap (λ n. promised holds' n rest count) (sym adds)
+
+pub gains : (scale : Scale) (chances : List ℕ) (at tokens time more : ℕ)
+    → promised scale.holds scale.tokens chances (suc at) ≡ tokens
+    → time ≡ price (scale.own + suc at) scale.extra - scale.base → more ≡ tokens * scale.per - scale.rate * time
+    → gained scale chances (suc at) ≡ more
+gains scale chances at tokens time more brings takes is =
+    ap (λ n. n * scale.per - scale.rate * (price (scale.own + suc at) scale.extra - scale.base)) brings
+      ∙ ap (λ n. tokens * scale.per - scale.rate * n) (sym takes) ∙ sym is
+
+last-or-not : (other at : ℕ) → other ≤ at → other ≡ at ⊎ other < at
+last-or-not other at few = omega only few
+
+-- The best length so far, with one more. `gain` is what each length brings.
+pub settle : (gain : ℕ → ℕ) {at at' length length' most most' more : ℕ} → at' ≡ suc at → most ≡ gain length
+    → ((other : ℕ) → other ≤ at → gain other ≤ most) → ((other : ℕ) → other < length → gain other < most)
+    → length ≤ at → gain at' ≡ more
+    → (most < more × most' ≡ more × length' ≡ at') ⊎ (more ≤ most × most' ≡ most × length' ≡ length)
+    → (most' ≡ gain length') × ((other : ℕ) → other ≤ at' → gain other ≤ most')
+        × ((other : ℕ) → other < length' → gain other < most')
+settle gain {at} {at'} next was others before few now (inl (more, is, to)) =
+    (is ∙ sym now ∙ ap gain (sym to),
+      λ other within. elim (last-or-not other at' within) [
+        | inl last ↦ omega only (ap gain last, now, is)
+        | inr less ↦ omega only (others other (omega only (less, next)), more, is)
+      ],
+      λ other less. omega only (others other (omega only (less, to, next)), more, is))
+settle gain {at} {at'} next was others before few now (inr (less, is, to)) =
+    (is ∙ was ∙ ap gain (sym to),
+      λ other within. elim (last-or-not other at' within) [
+        | inl last ↦ omega only (ap gain last, now, less, is)
+        | inr within ↦ omega only (others other (omega only (within, next)), is)
+      ],
+      λ other within. omega only (before other (omega only (within, to)), is))

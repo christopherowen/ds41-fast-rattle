@@ -24,7 +24,8 @@ CPP = {
     'habits': ('17', ['include'], 100000, None), 'drafts': ('17', ['include'], 50, None), 'misses': ('17', ['include'], 50000, None),
     'alone': ('17', ['include'], 100000, None), 'guesses': ('17', ['include'], 50, None),
     'guess': ('17', ['include'], 200, None), 'branch': ('17', ['include'], 20000, None),
-    'sieve': ('17', ['include'], 20000, None), 'tree': ('17', ['include'], 200000, None), 'earns': ('17', ['include'], 20000, None),
+    'sieve': ('17', ['include'], 20000, None), 'tree': ('17', ['include'], 200000, None),
+    'earns': ('17', ['include'], 20000, None), 'edits': ('17', ['include'], 200, None),
 }
 CHECKS = {'crew': (['include'], ['2000']), 'links': (['include', 'src'], ['40']), 'serve': ([], ['3000']), 'drive': ([], ['20', '40'])}
 CU = {'admit': 20000, 'slots': 20000}

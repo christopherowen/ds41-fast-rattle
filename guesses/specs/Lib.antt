@@ -14,6 +14,7 @@ from Rattle.drafts.specs use
 from Rattle.drafts.types use Limits, Request, Source
 use Rattle.earns.specs as earns-specs
 from Rattle.earns.types use Earned
+from Rattle.edits.types use Drafted
 use Rattle.guess.specs as guess-specs
 from Rattle.guess.types use Learner as Tables
 from Rattle.guesses.types use Asked, Beside, Counted, Guesses, Open, Pass, Plan, Settled, Tree, Writer
@@ -32,6 +33,7 @@ from native.Bool use eqb, ltb
 from native.List use drop, get_elem?, get_or, length, take
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
 from std.Path use ◌≡◌
 
 abbrev pub lesser : ℕ → ℕ → ℕ
@@ -592,19 +594,10 @@ unsettled = record { plans = []; tree = None; opened = None; }
 
 abbrev pub with_settled : Guesses → Settled → Guesses
 with_settled self new =
-    record {
-      limits = self.limits;
-      turn = self.turn;
-      requests = self.requests;
-      beside = self.beside;
-      plans = new.plans;
-      tree = new.tree;
-      asked = None;
-      opened = new.opened;
-    }
+    record self { plans = new.plans; tree = new.tree; asked = None; opened = new.opened; }
 
 -- What `plan` leaves, by what each slot has now: an order and what it asks, or the plans if the drafter has nothing to
--- do.
+-- do. The other case is `Edited`.
 abbrev pub Plans : List Writer → (held : ℕ) → (free : Bool) → (old new : Guesses) → (result : Option Order) → Type 0
 Plans writers held free old new result =
     let asked = asked_for new writers held free in
@@ -616,6 +609,40 @@ Plans writers held free old new result =
       × (new.asked ≡ cond good (Some asked) None)
       × (new.plans ≡ ready.plans) × (new.tree ≡ ready.tree) × (new.opened ≡ ready.opened)
       × (result ≡ cond good (Some (order_for writers asked)) None)
+
+-- Earlier text with changes takes the drafter's place for the only request.
+abbrev pub Edited : (held : ℕ) → (old new : Guesses) → (result : Option Order) → Type 0
+Edited held old new result =
+    (held ≡ 1) × (result ≡ None) × (new.limits ≡ old.limits) × (new.turn ≡ (old.turn + 1) % 18446744073709551616)
+      × (new.tree ≡ None) × (new.asked ≡ None) × (new.opened ≡ None)
+      × (plan : Plan) × (new.plans ≡ plan ∷ []) × (0 < length plan.drafts) × (length plan.drafts ≤ 15)
+      × (plan.own ≡ length plan.drafts) × (plan.source ≡ Source.Table plan.own) × (plan.lonely ≡ true)
+
+abbrev pub branch_of : Option Tree → ℕ
+branch_of None = 0
+branch_of (Some tree) = rows_of tree.side
+
+abbrev pub draft_tokens : List Drafted → List ℕ
+draft_tokens [] = []
+draft_tokens (one ∷ rest) = one.token ∷ draft_tokens rest
+
+abbrev pub draft_chances : List Drafted → List ℕ
+draft_chances [] = []
+draft_chances (one ∷ rest) = one.chance ∷ draft_chances rest
+
+-- Text may follow the drafts of the drafter, up to 15 in all, if there is no branch.
+abbrev pub Longer_plans : Option Tree → (old new : List Plan) → Type 0
+Longer_plans tree old new =
+    new ≡ old
+      ⊎ ((plan : Plan) × (drafts tail : List ℕ) × (old ≡ plan ∷ []) × (new ≡ record plan { drafts = drafts; } ∷ [])
+        × (drafts ≡ take plan.own plan.drafts ++ tail) × (plan.own + length tail ≤ 15)
+        × (is_drafter plan.source ≡ true) × (plan.lonely ≡ true) × (branch_of tree ≡ 0))
+
+abbrev pub Longer : (old new : Guesses) → Type 0
+Longer old new =
+    (new.limits ≡ old.limits) × (new.turn ≡ old.turn) × (new.requests ≡ old.requests) × (new.beside ≡ old.beside)
+      × (new.tree ≡ old.tree) × (new.asked ≡ old.asked) × (new.opened ≡ old.opened)
+      × Longer_plans old.tree old.plans new.plans
 
 abbrev pub answer_fits : Asked → (tokens sure seen others : ℕ) → Bool
 answer_fits asked tokens sure seen others =
@@ -702,7 +729,7 @@ front (Some plan) most = take most plan.drafts
 abbrev pub one_ready : Limits → Option Request → Option Beside → Option Plan → Writer → (rows : ℕ) → List ℕ
 one_ready limits (Some request) (Some beside) plan writer rows =
     cond (fits request beside writer)
-      (front plan (lesser (lesser 8 rows) (lesser (writer.left - 1) (limits.places - request.at - 1)))) []
+      (front plan (lesser (lesser 15 rows) (lesser (writer.left - 1) (limits.places - request.at - 1)))) []
 one_ready _ _ _ _ _ _ = []
 
 abbrev pub of_one : Guesses → Writer → (slot rows : ℕ) → List ℕ
@@ -739,16 +766,16 @@ abbrev pub ready_from : Guesses → List Writer → (slot left rows : ℕ) → L
 ready_from self writers slot zero rows = []
 ready_from self writers slot (suc left) rows =
     let drafts = of_writer self (writer_at slot writers) slot rows in
-    drafts ∷ ready_from self writers (suc slot) left (rows - lesser (length drafts) 8)
+    drafts ∷ ready_from self writers (suc slot) left (rows - lesser (length drafts) 15)
 
 abbrev pub all_of : List (List ℕ) → ℕ
 all_of [] = 0
 all_of (drafts ∷ rest) = length drafts + all_of rest
 
--- No slot has more than eight.
+-- No slot has more than fifteen.
 abbrev pub Each_short : List (List ℕ) → Type 0
 Each_short [] = ⊤
-Each_short (drafts ∷ rest) = (length drafts ≤ 8) × Each_short rest
+Each_short (drafts ∷ rest) = (length drafts ≤ 15) × Each_short rest
 
 -- No draft stands after the request's last token, or after the model's last position.
 abbrev pub Inside : (places : ℕ) → Writer → (drafts : List ℕ) → Type 0
@@ -781,12 +808,12 @@ abbrev pub plan_or_none : Option Plan → Plan
 plan_or_none None = no_plan
 plan_or_none (Some plan) = plan
 
-abbrev pub told_alone : Alone → Plan → (own accepted tokens at : ℕ) → Alone
-told_alone alone plan own accepted tokens at =
+abbrev pub told_alone : Alone → Plan → (own accepted tokens all at : ℕ) → Alone
+told_alone alone plan own accepted tokens all at =
     cond (plan.lonely && ltb 0 tokens)
       (cond (is_copy plan.source && ltb 0 own) (alone-specs.copied_one alone own accepted)
         (cond (not (is_table plan.source) || eqb own 0)
-          (alone-specs.drafted alone own accepted (lesser tokens 64) (alone-specs.extra_of at)) alone))
+          (alone-specs.drafted alone (lesser own 8) accepted (lesser tokens 64) all (alone-specs.extra_of at)) alone))
       alone
 
 abbrev pub as_planned : Tree → Plan → (all beside : ℕ) → Bool
@@ -827,9 +854,9 @@ abbrev pub Learns : (old : Request) → (old_beside : Beside) → Plan → Optio
     → (new_beside : Beside) → Type 0
 Learns old old_beside plan tree pass new new_beside =
     let (chosen, tokens) : List (Option ℕ) × List ℕ = (pass.chosen.now, pass.tokens.now) in
-    let drafts = take (lesser pass.checked 8) plan.drafts in
-    let all = lesser (length drafts) 8 in
-    let right = lesser (matching drafts chosen) 8 in
+    let drafts = take (lesser pass.checked 15) plan.drafts in
+    let all = lesser (length drafts) 15 in
+    let right = lesser (matching drafts chosen) 15 in
     let own = lesser all plan.own in
     let accepted = lesser right own in
     let won = rows_won pass right in
@@ -837,8 +864,8 @@ Learns old old_beside plan tree pass new new_beside =
         (lesser pass.more 900000 + 1750 * (all - own) + 1200 * lesser pass.beside 8) tokens new
       × (new_beside ≡ record {
         id = old_beside.id;
-        alone = told_alone old_beside.alone plan own accepted (length tokens) old.at;
-        miss = next_miss old.at right (ltb right all && (ltb 0 (length tokens) && eqb won 0)) chosen;
+        alone = told_alone old_beside.alone plan own accepted (length tokens) all old.at;
+        miss = next_miss old.at right (not pass.held && (ltb right all && (ltb 0 (length tokens) && eqb won 0))) chosen;
         earned = told_earned old_beside.earned tree plan all pass.beside (length tokens);
         routes = taught old_beside.routes old.text.tokens pass right;
         tables = old_beside.tables;

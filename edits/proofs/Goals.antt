@@ -1,0 +1,181 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+use Rattle.edits.crate.needs {𝓁} as goal
+from Rattle.edits.crate.proofs.Pages use kept-text
+from Rattle.edits.crate.proofs.Tokens use
+    begins-all, begins-more, four-more, real-more, read-more, starts-next, starts-there
+from Rattle.edits.specs use Real, Starts, among, bytes_in, bytes_of, spelled
+from Rattle.edits.types use Drafted
+from Rattle.tokens.specs.Prompt use bytes_for_grammar
+from RattleGenerated.Prelude use None, Some
+from native.List use drop, get_elem?, length, length-append
+from std.Bool use true
+from std.List use [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Reading
+
+pub impl-Edits-read-loop-self-preserved : goal.impl-Edits-read-loop-self-preserved-goal
+impl-Edits-read-loop-self-preserved it =
+    let (goes, few) = it.loop-self.invariant in
+    let same = it.begin.ensures.value in
+    let place : get_elem? it.args.text.now (length it.loop-self.self.tokens) ≡ Some it.element-text.value =
+          grind only (it.element-text.is, it.len-then-len-lt4000000000.ensures.value, same) in
+    (λ begins. grind only (begins-more _ _ _ (goes begins) place, same, it.learn.ensures.value),
+      elim it.if-answers.branch [
+      | inl way ↦
+        grind only (length-append, few, same, it.learn.ensures.value, it.saturating_sub-left.ensures.value,
+          it.if-left.is, way.value-is)
+      | inr way ↦
+        grind only (length-append, few, same, it.learn.ensures.value, it.saturating_sub-left.ensures.value,
+          it.if-left.is, way.value-is)
+      ])
+
+pub impl-Edits-read-returns-clause-all : goal.impl-Edits-read-returns-clause-all-goal
+impl-Edits-read-returns-clause-all it whole begins =
+    let (goes, _) = it.loop-self.invariant in
+    let same = it.begin-2.ensures.value in
+    let long : length it.loop-self.self.tokens ≡ length it.args.text.now =
+          grind only (whole, it.len-3.ensures.value, it.len-4.ensures.value, same) in
+    ap (λ self. self.tokens) it.end-self ∙ same ∙ begins-all _ _ (goes begins) long
+
+pub impl-Edits-follow-loop-at-smaller : goal.impl-Edits-follow-loop-at-smaller-goal
+impl-Edits-follow-loop-at-smaller it =
+    grind only (kept-text _ _ it.feed-lessons.ensures.value, it.loop-at-test.is, it.len.ensures.value, it.at.is)
+
+-- ## Bytes
+
+pub spelling-push_bytes-returns-clause-adds : goal.spelling-push_bytes-returns-clause-adds-goal
+spelling-push_bytes-returns-clause-adds it =
+    let none : bytes_for_grammar it.args.vocabulary.now it.args.token ≡ None =
+          grind only (it.bytes.ensures.value, it.in-None.is) in
+    subst (λ bytes. it.args.text.new ≡ it.args.text.old ++ spelled bytes it.args.token) (sym none)
+      (grind only (four-more _ _ _ _ _ _ _ _ _ it.push.ensures.value it.push-2.ensures.value it.push-3.ensures.value
+          it.push-4.ensures.value, it.seven.ensures.value, it.seven-2.ensures.value, it.seven-3.ensures.value))
+
+-- ## The tokens of the sketch
+
+pub spelling-tokens_of-returns-then-token-ge129280-clause-spelled :
+    goal.spelling-tokens_of-returns-then-token-ge129280-clause-spelled-goal
+spelling-tokens_of-returns-then-token-ge129280-clause-spelled it =
+    let (_, _, _, _, starts) = it.loop-at.invariant in
+    let (_, few) = it.cut_of-first.ensures.value _ _ it.in-Some.is in
+    starts-there it.args.answer.text.now it.part-text.result.now it.in-Some.field-0.1 it.len.result
+      it.saturating_sub-head.result it.args.sketch.now.given it.args.answer.count
+      (bytes_in it.args.vocabulary.now it.loop-at.draft) it.part-text.ensures.value it.len.ensures.value
+      it.saturating_sub-head.ensures.value few starts
+
+pub spelling-tokens_of-returns-then-not-stands-clause-spelled :
+    goal.spelling-tokens_of-returns-then-not-stands-clause-spelled-goal
+spelling-tokens_of-returns-then-not-stands-clause-spelled it =
+    let (_, _, _, _, starts) = it.loop-at.invariant in
+    let (_, few) = it.cut_of-first.ensures.value _ _ it.in-Some.is in
+    starts-there it.args.answer.text.now it.part-text.result.now it.in-Some.field-0.1 it.len.result
+      it.saturating_sub-head.result it.args.sketch.now.given it.args.answer.count
+      (bytes_in it.args.vocabulary.now it.loop-at.draft) it.part-text.ensures.value it.len.ensures.value
+      it.saturating_sub-head.ensures.value few starts
+
+pub spelling-tokens_of-returns-then-not-stays-clause-spelled :
+    goal.spelling-tokens_of-returns-then-not-stays-clause-spelled-goal
+spelling-tokens_of-returns-then-not-stays-clause-spelled it =
+    let (_, _, _, _, starts) = it.loop-at.invariant in
+    let (_, few) = it.cut_of-first.ensures.value _ _ it.in-Some.is in
+    starts-there it.args.answer.text.now it.part-text.result.now it.in-Some.field-0.1 it.len.result
+      it.saturating_sub-head.result it.args.sketch.now.given it.args.answer.count
+      (bytes_in it.args.vocabulary.now it.loop-at.draft) it.part-text.ensures.value it.len.ensures.value
+      it.saturating_sub-head.ensures.value few starts
+
+pub spelling-tokens_of-returns-clause-spelled : goal.spelling-tokens_of-returns-clause-spelled-goal
+spelling-tokens_of-returns-clause-spelled it =
+    let (_, _, _, _, starts) = it.loop-at.invariant in
+    let (_, few) = it.cut_of-first.ensures.value _ _ it.in-Some.is in
+    starts-there it.args.answer.text.now it.part-text.result.now it.in-Some.field-0.1 it.len.result
+      it.saturating_sub-head.result it.args.sketch.now.given it.args.answer.count
+      (bytes_in it.args.vocabulary.now it.loop-at.draft) it.part-text.ensures.value it.len.ensures.value
+      it.saturating_sub-head.ensures.value few starts
+
+pub spelling-tokens_of-returns-then-token-eq1-clause-real :
+    goal.spelling-tokens_of-returns-then-token-eq1-clause-real-goal
+spelling-tokens_of-returns-then-token-eq1-clause-real it =
+    let (_, _, real, _, _) = it.loop-at.invariant in
+    let had : bytes_for_grammar it.args.vocabulary.now it.element-value.value ≡ None
+          → among it.args.answer.specials.now it.element-value.value ≡ true =
+          λ none. elim it.if-is_special.branch [
+          | inl way ↦ grind only (way.is_in-stays.ensures.value, way.stays-is, it.if-not-stays.is)
+          | inr way ↦
+            let (_, some) = it.push_bytes-is_special.ensures.plain way.if-is_special.is in
+            grind only (some, none)
+          ] in
+    let one : Drafted =
+          record {
+            token = it.element-value.value;
+            chance = it.chance_of-chance.result.0;
+            reason = it.chance_of-chance.result.1;
+          } in
+    subst (Real it.args.vocabulary.now it.args.answer.specials.now) (sym it.push.ensures.value)
+      (real-more it.args.vocabulary.now _ _ one real it.if-token-ge129280.is had)
+
+pub spelling-tokens_of-returns-then-token-eq1-clause-spelled :
+    goal.spelling-tokens_of-returns-then-token-eq1-clause-spelled-goal
+spelling-tokens_of-returns-then-token-eq1-clause-spelled it =
+    let (_, _, _, from, starts) = it.loop-at.invariant in
+    let (_, few) = it.cut_of-first.ensures.value _ _ it.in-Some.is in
+    let own : it.as_slice-then-len-most.result.now ≡ bytes_of it.args.vocabulary.now it.element-value.value =
+          it.as_slice-then-len-most.ensures.value ∙ it.push_bytes-is_special.ensures.adds
+            ∙ ap (◌++ bytes_of it.args.vocabulary.now it.element-value.value) it.new-bytes.ensures.value in
+    let one : Drafted =
+          record {
+            token = it.element-value.value;
+            chance = it.chance_of-chance.result.0;
+            reason = it.chance_of-chance.result.1;
+          } in
+    let next =
+          starts-next it.args.vocabulary.now it.part-text.result.now it.loop-at.draft one
+            (it.saturating_sub-head.result + it.args.sketch.now.given) it.loop-at.from
+            it.as_slice-then-len-most.result.now starts from own (it.stands.ensures.means it.if-not-stands.is) in
+    let all = drop (it.args.answer.count + it.args.sketch.now.given) it.args.answer.text.now in
+    subst (λ draft. Starts all (bytes_in it.args.vocabulary.now draft)) (sym it.push.ensures.value)
+      (starts-there it.args.answer.text.now it.part-text.result.now it.in-Some.field-0.1 it.len.result
+        it.saturating_sub-head.result it.args.sketch.now.given it.args.answer.count
+        (bytes_in it.args.vocabulary.now (it.loop-at.draft ++ one ∷ [])) it.part-text.ensures.value it.len.ensures.value
+        it.saturating_sub-head.ensures.value few next)
+
+pub spelling-tokens_of-loop-at-preserved : goal.spelling-tokens_of-loop-at-preserved-goal
+spelling-tokens_of-loop-at-preserved it =
+    let (short, least, real, from, starts) = it.loop-at.invariant in
+    let own : it.as_slice-then-len-most.result.now ≡ bytes_of it.args.vocabulary.now it.element-value.value =
+          it.as_slice-then-len-most.ensures.value ∙ it.push_bytes-is_special.ensures.adds
+            ∙ ap (◌++ bytes_of it.args.vocabulary.now it.element-value.value) it.new-bytes.ensures.value in
+    let one : Drafted =
+          record {
+            token = it.element-value.value;
+            chance = it.chance_of-chance.result.0;
+            reason = it.chance_of-chance.result.1;
+          } in
+    let next =
+          starts-next it.args.vocabulary.now it.part-text.result.now it.loop-at.draft one
+            (it.saturating_sub-head.result + it.args.sketch.now.given) it.loop-at.from
+            it.as_slice-then-len-most.result.now starts from own (it.stands.ensures.means it.if-not-stands.is) in
+    let had : bytes_for_grammar it.args.vocabulary.now it.element-value.value ≡ None
+          → among it.args.answer.specials.now it.element-value.value ≡ true =
+          λ none. elim it.if-is_special.branch [
+          | inl way ↦ grind only (way.is_in-stays.ensures.value, way.stays-is, it.if-not-stays.is)
+          | inr way ↦
+            let (_, some) = it.push_bytes-is_special.ensures.plain way.if-is_special.is in
+            grind only (some, none)
+          ] in
+    let start = it.saturating_sub-head.result + it.args.sketch.now.given in
+    let end = it.saturating_add-end.result in
+    let reaches : end ≡ it.loop-at.from + length it.as_slice-then-len-most.result.now =
+          grind (it.stands.ensures.inside it.if-not-stands.is) in
+    let here = drop (it.saturating_sub-head.result + it.args.sketch.now.given) it.part-text.result.now in
+    (grind only (length-append, it.push.ensures.value, it.if-len-most.is, it.len-then-at-len.ensures.value),
+      grind only (least, it.saturating_add-end.ensures.bounds),
+      subst (Real it.args.vocabulary.now it.args.answer.specials.now) (sym it.push.ensures.value)
+        (real-more it.args.vocabulary.now _ _ one real it.if-token-ge129280.is had),
+      subst (λ draft. end ≡ start + length (bytes_in it.args.vocabulary.now draft)) (sym it.push.ensures.value)
+        (read-more it.args.vocabulary.now it.loop-at.draft one start it.loop-at.from end
+          it.as_slice-then-len-most.result.now from own reaches),
+      subst (λ draft. Starts here (bytes_in it.args.vocabulary.now draft)) (sym it.push.ensures.value) next)

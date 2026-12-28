@@ -306,9 +306,9 @@ mod _ (kind from_ to prompt whole : ℕ) (last_layer : ltb to 40 ≡ false) wher
             told-three stage (eqb kind 2) part
               (ap (λ first. part_takes stage (eqb kind 2) first part) (sym first_layer) ∙ fits) in
           let is_two : eqb kind 2 ≡ true = grind only writes in
-          let few : leb (rows_of part) 9 ≡ true =
-            sym (ap (λ test. cond test (leb (rows_of part) 9) (eqb (length part.drafts) 0)) is_two) ∙ takes.fits in
-          let some_few : rows_of part ≤ 13 = grind only few in
+          let few : leb (rows_of part) 16 ≡ true =
+            sym (ap (λ test. cond test (leb (rows_of part) 16) (eqb (length part.drafts) 0)) is_two) ∙ takes.fits in
+          let some_few : rows_of part ≤ 29 = grind only few in
           omega only (last-grows part.from (rows_of part) (known_of stage part.slot).last (part.from + kept) last omega
             (omega only less) (inl some_few))
 
@@ -421,7 +421,7 @@ mod _ {stage forked last : Stage} {base : ℕ} {branches : List Branch} {asked :
       && (leb base 1048564 && (ltb 0 (length branches) && leb (length branches) 4))
 
   abbrev begun : Maybe Stage
-  begun = split own.slot base (lesser 16 known.last) 3 branches (some (used stage))
+  begun = split own.slot base (lesser 32 known.last) 3 branches (some (used stage))
 
   its_begin : (may_begin ≡ true) × (begin_fork its begun ≡ some forked)
   its_begin = if-given may_begin (ap (λ forked. unless forked (cond may_begin (begin_fork its begun) none)) (sym unforked) ∙ forks)
@@ -434,7 +434,7 @@ mod _ {stage forked last : Stage} {base : ℕ} {branches : List Branch} {asked :
 
   its_split : Keeps gone (used stage) split_so × (split_so.forked ≡ (used stage).forked)
       × Free own.slot (used stage) (slots_in branches) × Unhalved stage.half (slots_in branches)
-  its_split = splits {gone = gone} own.slot base (lesser 16 known.last) 3 branches (used stage) was_split.1 (λ _ is. is)
+  its_split = splits {gone = gone} own.slot base (lesser 32 known.last) 3 branches (used stage) was_split.1 (λ _ is. is)
 
   -- What `Fork` asks of the slot itself.
   own_whole : (own.slot < length stage.slots) × (known.unsure ≡ false) × (is_half stage.half own.slot ≡ false)
@@ -1035,7 +1035,7 @@ forks-half slot base branches stage {next} is = on stage.forked is
     its = record { slot = slot; base = base; branches = branches; ran = false; }
 
     begun : Maybe Stage
-    begun = split slot base (lesser 16 known.last) 3 branches (some (used stage))
+    begun = split slot base (lesser 32 known.last) 3 branches (some (used stage))
 
     on : (forked : Maybe Forked) → unless forked (cond may (begin_fork its begun) none) ≡ some next → next.half ≡ stage.half
     on (some _) never = absurd (grind only never)
@@ -1043,7 +1043,7 @@ forks-half slot base branches stage {next} is = on stage.forked is
         let (_, starts) = if-given may given in
         let (made, split_is, ends) = begun-fork its begun starts in
         ap (λ (stage : Stage). stage.half) (sym ends)
-          ∙ (splits {gone = among (slots_in branches)} slot base (lesser 16 known.last) 3 branches (used stage) split_is (λ _ is. is)).0.half
+          ∙ (splits {gone = among (slots_in branches)} slot base (lesser 32 known.last) 3 branches (used stage) split_is (λ _ is. is)).0.half
 
 ends-half : (branches : List Branch) (stage : Stage) {next : Stage} → each end_one branches (some stage) ≡ some next
     → Unhalved stage.half (slots_in branches) → next.half ≡ stage.half

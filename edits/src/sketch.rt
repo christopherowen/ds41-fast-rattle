@@ -1,0 +1,440 @@
+//! The draft in bytes: the earlier text from the cursor on, with what the rules change.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.edits.specs use Grown, Held };
+ghost { from Rattle.edits.types use sketch-Sketch as Sketched };
+ghost { from RattleGenerated.Prelude use Some };
+ghost { from native.List use length };
+
+use crate::chances::{
+    both, reason, Chances, Reason, COPIED, COUNT, GUESS, INSIDE, LEAST, ONE, PIECE, SAME, SOURCE, SURE, WORD,
+};
+use crate::cursor::{feed, source_of, Cursor, Known};
+use crate::page::Page;
+use crate::rules::{counted_on, Rules, Says};
+use crate::spelling::push_bytes;
+use fields::letters::{byte_at, copied, greater, is_digit, is_word, lesser, stands};
+use fields::source::{line_start, next, Miss, Moved, Value, WIDEST};
+use fields::words::Words;
+use std::vec::Vec;
+use tokens::prompt::END_ID;
+use tokens::vocabulary::Vocabulary;
+
+/// `Params::need`: so many bytes have to agree in front of a value whose rule was never right before.
+const NEED: usize = 16;
+/// The longest field that `first_value` looks for.
+const SHORT: usize = 60;
+/// How far a line is searched for it.
+const FAR: usize = 400;
+
+/// What a draft is made from.
+#[derive(Clone, Copy)]
+pub(crate) struct Seen<'a> {
+    pub rules: &'a Rules,
+    pub words: &'a Words,
+    pub chances: &'a Chances,
+    /// The answer copies a lot.
+    pub copies: bool,
+    /// This only asks what would be right.
+    pub asks: bool,
+}
+
+/// `Overlay`: what `Page` has behind the text while a draft is made, and why. Both lists have one for each byte.
+#[derive(Drop)]
+pub(crate) struct Sketch {
+    /// The reason that starts at this byte, or `SURE`.
+    pub reasons: Vec<Reason>,
+    /// Copied, by how far it agreed, or `INSIDE` a value, a word or a piece.
+    pub kinds: Vec<Reason>,
+    /// So many bytes are those of the tokens ahead.
+    pub given: usize,
+    /// It stops in front of a field, and not in the middle of something.
+    pub closed: bool,
+}
+
+/// A sketch that grows.
+#[derive(Drop)]
+struct Writing {
+    sketch: Sketch,
+    cursor: Cursor,
+    /// `Overlay::num`
+    counted: Vec<(usize, u64)>,
+    /// How likely all of it is.
+    all: u32,
+}
+
+/// What a field becomes.
+#[derive(Drop)]
+enum Field {
+    /// Nothing says that it changes.
+    Stays,
+    /// It changes, but nothing explains how, or two rules that were right before say different things.
+    Unknown,
+    /// The prompt has no further value for it.
+    Over,
+    /// The value, the reason for it, and where the field ends in the earlier text.
+    Becomes(Vec<u8>, Reason, usize),
+}
+
+/// `propose`: the text goes on behind the tokens ahead with what comes next, for at most so many tokens.
+#[total]
+pub(crate) fn sketch(
+    seen: Seen,
+    vocabulary: &Vocabulary,
+    page: &mut Page,
+    cursor: &Cursor,
+    ahead: &[u32],
+    most: usize,
+) -> Option<Sketch>
+    ensures held { Held (length page.old.text) (length page.old.events) page.old page.new }
+    ensures given {
+        (sketch : Sketched) → result ≡ Some sketch → length page.old.text + sketch.given ≤ length page.new.text
+    }
+{
+    let (count, events) = (page.text.len(), page.events.len());
+    let mut writing = Writing {
+        sketch: Sketch { reasons: Vec::new(), kinds: Vec::new(), given: 0, closed: false },
+        cursor: cursor.clone(),
+        counted: Vec::new(),
+        all: ONE,
+    };
+    for &token in ahead {
+        if token == END_ID {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        push_bytes(vocabulary, token, &mut bytes);
+        for &byte in &bytes {
+            writing.push(seen, page, byte, SURE, SURE);
+            if !writing.cursor.on {
+                return None;
+            }
+        }
+    }
+    let given = page.text.len().saturating_sub(count);
+    writing.all = ONE;
+    let limit = lesser(most, 32) * 7 + 8;
+    writing.generate(seen, page, (count, events), limit);
+    if page.text.len() <= count.saturating_add(given) {
+        return None;
+    }
+    let mut sketch = writing.sketch;
+    sketch.given = given;
+    Some(sketch)
+}
+
+impl Writing {
+    /// Adds a byte, and says if the draft goes on.
+    #[total]
+    fn push(&mut self, seen: Seen, page: &mut Page, byte: u8, reason: Reason, kind: Reason) -> bool
+        ensures { Grown page.old page.new }
+    {
+        let at = page.text.len();
+        page.text.push(byte);
+        self.sketch.reasons.push(reason);
+        self.sketch.kinds.push(kind);
+        self.all = both(self.all, seen.chances.of(reason, seen.asks));
+        let known = Known { rules: seen.rules, words: seen.words, counted: self.counted.as_slice(), real: false };
+        let lessons = feed(known, page, &mut self.cursor, at);
+        if let Some(written) = lessons.written {
+            self.counted.push(written);
+        }
+        self.cursor.on && LEAST <= self.all
+    }
+
+    /// Adds the bytes from `from` on. The first of them has the reason.
+    #[total]
+    fn push_all(&mut self, seen: Seen, page: &mut Page, bytes: &[u8], from: usize, reason: Reason) -> bool
+        ensures { Grown page.old page.new }
+    {
+        let mut at = from;
+        while at < bytes.len() {
+            if !self.push(seen, page, bytes[at], if at == from { reason } else { SURE }, INSIDE) {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// `generate`: adds what comes next, up to about `limit` bytes. `before` says how long the request's text is, and
+    /// how many events it has.
+    #[total]
+    fn generate(&mut self, seen: Seen, page: &mut Page, before: (usize, usize), limit: usize)
+        requires { limit ≤ 232 × before.0 ≤ length page.old.text }
+        ensures { (events : ℕ) → events ≤ length page.old.events → Held before.0 events page.old page.new }
+    {
+        let begin = page.text.len();
+        // The end of the prompt doesn't go on with the answer.
+        let stop = if self.cursor.at <= page.answer { page.answer } else { usize::MAX };
+        // Each turn adds a byte or ends a difference.
+        let mut left = 2 * limit + 2;
+        while 0 < left && page.text.len().saturating_sub(begin) < limit && self.cursor.on {
+            left -= 1;
+            let end = page.text.len();
+            if self.cursor.at >= stop {
+                self.sketch.closed = end == self.cursor.field;
+                return;
+            }
+            if let Some(edit) = self.cursor.edit {
+                // In the middle of a piece.
+                let writes = copied(self.cursor.writes.as_slice());
+                let from = end.saturating_sub(self.cursor.begun);
+                let why = reason(PIECE, seen.rules.times(edit));
+                if !self.push_all(seen, page, writes.as_slice(), from, why) || self.cursor.edit.is_some() {
+                    return;
+                }
+                continue;
+            }
+            // A field that is known to change. Its beginning may be the same as before.
+            let field = self.cursor.field;
+            if end == field || ((self.cursor.open || end == begin) && field < end && end - field < WIDEST) {
+                match self.field_value(seen, page) {
+                    Field::Stays => (),
+                    Field::Unknown => {
+                        self.sketch.closed = end == field;
+                        return;
+                    }
+                    Field::Over => {
+                        // So has the list, somewhere behind the last value.
+                        self.cut(page, before.0, before.1);
+                        return;
+                    }
+                    Field::Becomes(value, why, last) => {
+                        if !self.put_value(seen, page, value.as_slice(), why, last, end) {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if self.cursor.open {
+                // In the middle of a word that is always replaced.
+                let Some((swap, after)) = seen.rules.begun(page, self.cursor.begun_there, self.cursor.begun, end) else {
+                    return;
+                };
+                let from = end.saturating_sub(self.cursor.begun);
+                if !self.push_all(seen, page, swap.to.as_slice(), from, reason(WORD, swap.right)) {
+                    return;
+                }
+                self.cursor.go_on_behind(after);
+                continue;
+            }
+            if self.cursor.at >= end || !self.copy(seen, page, end, stop) {
+                return;
+            }
+        }
+    }
+
+    /// Adds the byte at the cursor, or what a rule puts in its place. False if the draft ends.
+    #[total]
+    fn copy(&mut self, seen: Seen, page: &mut Page, end: usize, stop: usize) -> bool
+        ensures { Grown page.old page.new }
+    {
+        let at = self.cursor.at;
+        match seen.rules.at(page, self.counted.as_slice(), end, at) {
+            Says::Clash => return false,
+            Says::Writes(edit, skip, writes) => {
+                let why = reason(PIECE, seen.rules.times(edit));
+                if writes.len() == 0 {
+                    let after = at.saturating_add(skip);
+                    let byte = page.at(after);
+                    return after < lesser(end, stop) && self.push(seen, page, byte, why, INSIDE);
+                }
+                return self.push_all(seen, page, writes.as_slice(), 0, why) && self.cursor.edit.is_none()
+                    && !self.cursor.open;
+            }
+            Says::Nothing => (),
+        }
+        if self.cursor.is_unsure(page) {
+            return false;
+        }
+        let byte = page.at(at);
+        let starts = is_word(byte) && !is_digit(byte) && 0 < at && !is_word(page.at(at.saturating_sub(1)));
+        if starts && page.event_at(self.cursor.field_there).is_none() {
+            let after = page.word_end(at, lesser(lesser(end, stop), at.saturating_add(49)));
+            if let Some(swap) = seen.rules.swap(page.part(at, after)) {
+                if !self.push_all(seen, page, swap.to.as_slice(), 0, reason(WORD, swap.right)) {
+                    return false;
+                }
+                self.cursor.go_on_behind(after);
+                return true;
+            }
+        }
+        let kind = self.literal(seen);
+        self.push(seen, page, byte, SURE, kind)
+    }
+
+    /// `literal`: how far the text agreed.
+    #[total]
+    fn literal(&self, seen: Seen) -> Reason {
+        let agreed = self.cursor.agreed;
+        if agreed < 16 {
+            COPIED
+        } else if agreed < 32 || !seen.copies {
+            COPIED + 1
+        } else if agreed < 96 {
+            COPIED + 2
+        } else {
+            COPIED + 3
+        }
+    }
+
+    /// The rest of a field that started at the cursor's, and the byte behind it. `last` is where it ends in the earlier
+    /// text, and `end` is where the draft ends.
+    #[total]
+    fn put_value(&mut self, seen: Seen, page: &mut Page, value: &[u8], why: Reason, last: usize, end: usize) -> bool
+        ensures { Grown page.old page.new }
+    {
+        let done = end.saturating_sub(self.cursor.field);
+        if value.len() < done || !stands(value, 0, page.part(self.cursor.field, end)) || end <= last {
+            return false;
+        }
+        let byte = page.at(last);
+        if !self.push_all(seen, page, value, done, why)
+            || !self.push(seen, page, byte, if value.len() == done { why } else { SURE }, INSIDE)
+        {
+            return false;
+        }
+        let after = last.saturating_add(1);
+        if self.cursor.open || self.cursor.at != after {
+            // It was lined up in another way.
+            self.cursor.go_on(after, page.text.len());
+        }
+        true
+    }
+
+    /// Nothing stays behind the last field of the draft. Its text starts at `count`, and its events after so many.
+    #[total]
+    fn cut(&mut self, page: &mut Page, count: usize, events: usize)
+        ensures { (all : ℕ) → Held count all page.old page.new }
+    {
+        let last = page.events.len();
+        let end = if events < last { page.events[last - 1].end().saturating_add(1) } else { count };
+        let end = greater(end, count);
+        page.text.truncate(end);
+        self.sketch.reasons.truncate(end.saturating_sub(count));
+        self.sketch.kinds.truncate(end.saturating_sub(count));
+    }
+
+    /// `field_value`: what the field at the cursor becomes.
+    #[total]
+    fn field_value(&self, seen: Seen, page: &Page) -> Field {
+        let cursor = &self.cursor;
+        let was = match page.event_at(cursor.field_there) {
+            Some(at) if at < page.events.len() => page.events[at],
+            _ => {
+                let Some((value, last)) = first_value(page, cursor) else {
+                    return if cursor.open { Field::Unknown } else { Field::Stays };
+                };
+                if cursor.agreed < NEED {
+                    return Field::Unknown;
+                }
+                return Field::Becomes(copy_of(page, value), GUESS, last);
+            }
+        };
+        let mut offers = Offers { value: Vec::new(), why: SURE, chance: 0, proven: 0, clash: false };
+        match source_of(page, cursor, &was) {
+            Ok(value) => {
+                let times = if let Some(found) = was.found { found.right } else { 0 };
+                offers.offer(seen, cursor, copy_of(page, value), SOURCE, times);
+            }
+            Err(Miss::End) => {
+                if let Some(found) = was.found && 0 < found.right {
+                    return Field::Over;
+                }
+            }
+            Err(Miss::Nowhere) => (),
+        }
+        let old = page.part(was.at, was.end());
+        if was.stride != 0 && let Some(number) = was.number && let Some(value) = counted_on(old, number, was.stride) {
+            offers.offer(seen, cursor, value, COUNT, was.counted);
+        }
+        offers.offer(seen, cursor, copied(old), SAME, was.same);
+        if offers.clash || offers.why == SURE {
+            return Field::Unknown;
+        }
+        Field::Becomes(offers.value, offers.why, was.end())
+    }
+}
+
+/// The likeliest value of a field so far.
+#[derive(Drop)]
+struct Offers {
+    value: Vec<u8>,
+    why: Reason,
+    chance: u32,
+    /// How often its rule was right at most.
+    proven: u8,
+    /// Two rules that were right before say different things.
+    clash: bool,
+}
+
+impl Offers {
+    /// A rule that was right so many times has this value.
+    #[total]
+    fn offer(&mut self, seen: Seen, cursor: &Cursor, value: Vec<u8>, first: Reason, times: u8) {
+        if times == 0 && cursor.agreed < NEED {
+            return;
+        }
+        if 0 < times && 0 < self.proven && !fields::letters::same(value.as_slice(), self.value.as_slice()) {
+            self.clash = true;
+        }
+        let why = reason(first, times);
+        let chance = seen.chances.of(why, seen.asks);
+        if self.chance < chance || (0 < times && self.proven == 0) {
+            self.why = why;
+            self.chance = chance;
+            self.value = value;
+        }
+        if self.proven < times {
+            self.proven = times;
+        }
+    }
+}
+
+#[total]
+fn copy_of(page: &Page, value: Value) -> Vec<u8> {
+    page.copy(value.at, value.at.saturating_add(value.len))
+}
+
+/// `first_value`: the second record. A field in front of this one moved to another place of the prompt, and this one
+/// stood beside it. This is its new value, and where the field ends in the earlier text.
+#[total]
+fn first_value(page: &Page, cursor: &Cursor) -> Option<(Value, usize)> {
+    let anchor = cursor.anchor?;
+    if anchor >= page.events.len() || cursor.field_there < page.answer {
+        return None;
+    }
+    let event = page.events[anchor];
+    let found = event.found?;
+    let from = cursor.field_there;
+    if event.at < from || cursor.field < event.at {
+        return None;
+    }
+    let far = lesser(page.text.len(), from.saturating_add(SHORT));
+    let mut end = from;
+    while end < far && !page.ends_field(end) {
+        end += 1;
+    }
+    if far <= end || !page.has_word(from, end) {
+        return None;
+    }
+    let (prompt, old) = (page.prompt(), page.part(from, end));
+    let mut high = found.before;
+    while high < prompt.len() && byte_at(prompt, high) != b'\n' && high - found.before < FAR {
+        high += 1;
+    }
+    let mut at = greater(line_start(prompt, found.before), found.before.saturating_sub(FAR));
+    while at < high && old.len() <= high - at {
+        let is_inside = 0 < at && is_word(byte_at(prompt, at - 1)) && is_word(byte_at(prompt, at));
+        if !is_inside && stands(prompt, at, old) {
+            let beside = Moved { from: found.before, to: found.at };
+            if let Ok(value) = next(prompt, found.rule, Value { at, len: end - from }, Some(beside)) {
+                return Some((value, end));
+            }
+        }
+        at += 1;
+    }
+    None
+}

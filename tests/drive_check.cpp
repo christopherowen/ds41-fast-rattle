@@ -285,6 +285,8 @@ struct Counts {
     // Parts of decode passes, the drafts in them, and how many of those are right up to there; how often the drafter
     // was asked, and gave an answer that doesn't fit, or none at all.
     u64 parts = 0, drafts = 0, right = 0, asked = 0, odd = 0, broken = 0;
+    // Parts with more drafts than the drafter makes, and the most drafts of a part.
+    u64 longer = 0, most_drafts = 0;
     u64 ends[7] = {};
     // Passes with branches, how many of these were right, and the tokens of those; what the drafter was asked for them, and
     // how often the movers were asked for experts.
@@ -1524,6 +1526,8 @@ private:
             counts_.decode_rows += seen.part.rows();
             ++counts_.parts;
             counts_.drafts += seen.part.drafts.size();
+            counts_.longer += seen.part.drafts.size() > 8;
+            counts_.most_drafts = std::max<u64>(counts_.most_drafts, seen.part.drafts.size());
             if (seen.part.rows() > 1) ++counts_.several;
         }
     }
@@ -1659,8 +1663,9 @@ int main(int count, char **words) {
                counts.during, counts.late);
     printf("%" PRIu64 " parts of decode passes gave %.3f tokens each; %" PRIu64 " drafts, %" PRIu64 " of them right; "
         "the drafter was asked %" PRIu64 " times, and %" PRIu64 " answers didn't fit, %" PRIu64 " of them of another "
-        "kind\n", counts.parts, (double)(counts.parts + counts.right) / std::max<u64>(1, counts.parts), counts.drafts,
-        counts.right, counts.asked, counts.odd, counts.broken);
+        "kind; %" PRIu64 " parts had more than eight drafts, and none more than %" PRIu64 "\n", counts.parts,
+        (double)(counts.parts + counts.right) / std::max<u64>(1, counts.parts), counts.drafts, counts.right,
+        counts.asked, counts.odd, counts.broken, counts.longer, counts.most_drafts);
     printf("%" PRIu64 " passes had a branch, and %" PRIu64 " of these were taken, with %" PRIu64 " tokens; branches had %" PRIu64
         " rows; the drafter was asked %" PRIu64 " times what comes after another token, and the movers %" PRIu64 " times for "
         "experts\n", counts.forks, counts.wins, counts.won, counts.branch_rows, counts.follows, counts.experts);

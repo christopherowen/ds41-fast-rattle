@@ -9,7 +9,7 @@ from Rattle.guesses.types use Beside, Guesses, Writer
 from Rattle.vocabulary.specs use All_words, Tells, Words
 from RattleGenerated.Prelude use Some
 from native.Bool use eqb
-from native.List use drop, get_elem?, length
+from native.List use drop, get_elem?, length, take
 from std.Bool use ◌&&◌
 from std.List use List, [], ◌++◌
 from std.Path use ◌≡◌
@@ -167,3 +167,21 @@ impl-Guesses-ready = record {
         × All_words now.all;
   loop-slot-measure = λ now. 64 - now.slot;
 }
+
+-- ## Earlier text with changes
+
+abbrev pub edited-first {𝓁} : given.edited-first-given {𝓁, _}
+edited-first = record {
+  loop-one = λ now.
+      (length now.tokens ≤ now.count)
+        × (now.tokens ++ take (now.count - length now.tokens) (specs.draft_tokens now.one-iterator)
+          ≡ take now.count (specs.draft_tokens now.draft.now));
+}
+
+abbrev pub edited-chances_of {𝓁} : given.edited-chances_of-given {𝓁, _}
+edited-chances_of = record {
+  loop-one = λ now. now.chances ++ specs.draft_chances now.one-iterator ≡ specs.draft_chances now.draft.now;
+}
+
+abbrev pub edited-all_right {𝓁} : given.edited-all_right-given {𝓁, _}
+edited-all_right = record { loop-one = λ now. now.all ≤ 1073741824; }

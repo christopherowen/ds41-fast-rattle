@@ -7,7 +7,7 @@
 //! `follow` asks, or 0. If the next word is 1, `followed` hears the lists after it, `tokens` and `seen`, and the output
 //! has whether they fit. 4 is `ready` with the writers, and `side` as if so many drafts at most were in the pass. The
 //! output has the drafts of each slot, and the branch. 5 is `ran`. A writer is its slot, its number, the temperature,
-//! `top_p`, `top_k`, how many tokens may come, and whether it may draft.
+//! how many tokens may come, whether it may draft, and how long the prompt was.
 
 #![targets("x86_64-linux")]
 
@@ -19,7 +19,9 @@ use limbs::Side;
 use orders::{in_vocabulary, Answer, Likely, Order, Sample};
 use spelled::{known, words};
 use std::io;
+use std::sync::Arc;
 use std::vec::Vec;
+use tokens::built_in::built_in;
 
 const NONE: u32 = 4_294_967_295;
 
@@ -31,12 +33,16 @@ fn main() -> u8 {
     let mut output = Vec::new();
     let mut at = 0;
     let mut texts = no_texts();
-    let mut guesses = Guesses::new(Limits { places: 0, rows: 0, heads: 0 });
+    let Ok(vocabulary) = built_in() else {
+        return 1
+    };
+    let vocabulary = Arc::new(vocabulary);
+    let mut guesses = Guesses::new(Limits { places: 0, rows: 0, heads: 0 }, vocabulary.clone());
     while at < input.len() / 4 {
         let command = next(&input, &mut at);
         if command == 0 {
             let (places, rows, heads) = (next(&input, &mut at), next(&input, &mut at), next(&input, &mut at));
-            guesses = Guesses::new(Limits { places, rows, heads });
+            guesses = Guesses::new(Limits { places, rows, heads }, vocabulary.clone());
             texts = no_texts();
         } else if command == 1 {
             let slot = next(&input, &mut at) as usize % 64;
@@ -75,10 +81,11 @@ fn main() -> u8 {
             let (slot, id) = (next(&input, &mut at), next(&input, &mut at) as u64);
             let (checked, more) = (next(&input, &mut at), next(&input, &mut at));
             let (beside, won) = (next(&input, &mut at), next(&input, &mut at) == 1);
+            let held = next(&input, &mut at) == 1;
             let (chosen, tokens, experts) =
                 (options(&input, &mut at), words(list(&input, &mut at)).unwrap(), options(&input, &mut at));
             let (chosen, tokens, experts) = (chosen.as_slice(), tokens.as_slice(), experts.as_slice());
-            guesses.ran(slot, id, Pass { checked, chosen, tokens, beside, won, experts, more });
+            guesses.ran(slot, id, Pass { checked, chosen, tokens, beside, won, experts, more, held });
         }
     }
     write_output(output.as_slice())
@@ -135,10 +142,9 @@ fn writers<'a>(input: &Vec<u8>, at: &mut usize, texts: &'a Vec<Vec<u32>>) -> Vec
     while 0 < left && *at < input.len() / 4 {
         let (slot, id) = (next(input, at), next(input, at) as u64);
         let sample = Sample { seed: 1, temperature: next(input, at) };
-        // A request with a filter has no branches.
-        let is_free = next(input, at) >= 1_065_353_216 && next(input, at) == 0;
-        let (may, can) = (next(input, at), next(input, at) == 1 && is_free);
-        all.push(Writer { slot, id, sample, left: may, can, text: known(texts[slot as usize % 64].as_slice()).unwrap() });
+        let (may, can, prompt) = (next(input, at), next(input, at) == 1, next(input, at));
+        let text = known(texts[slot as usize % 64].as_slice()).unwrap();
+        all.push(Writer { slot, id, sample, left: may, can, text, prompt });
         left -= 1;
     }
     all

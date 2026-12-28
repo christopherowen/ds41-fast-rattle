@@ -18,7 +18,7 @@ from std.Path use ◌≡◌
 
 abbrev pub Same_place : Place → Known → Type 0
 Same_place (Place.Has tokens) known = known.length ≡ length tokens
-Same_place (Place.Again from_ _ told) known = (known.length ≡ from_) × (known.last ≡ lesser 16 (length told))
+Same_place (Place.Again from_ _ told) known = (known.length ≡ from_) × (known.last ≡ lesser 32 (length told))
 
 -- The mover knows enough of the last tokens: it wants three of them before a chunk that begins, or all if there are fewer. That
 -- also holds after each cut of drafts. And the entries that were there before others ran again are all behind it.

@@ -105,6 +105,12 @@ passes through a neighbour. If that one stops, then rank 2 says so too, and the 
 has up to 320 KiB at a switch and 4 KiB in a ring of cables. The answers all go over TCP: the next order comes only when
 rank 0 has them. In the C++ the workers don't answer, and rank 0 goes on when its own pass is done.
 
+An order that all ranks get, but only over TCP, can reach one of them seconds later than the others, for example if
+`DS41_PEERS` is a Wi-Fi network. Those would begin, and give up after the 5 seconds that an operation of the ring may take.
+So all movers first meet on the ring, before they carry out such an order, and wait up to 30 seconds for the last one
+(`Ring::wait_for_all`, in place of `late_command_vote_locked` in ds41-fast v0.20.1). `Load`, `Map`, `Unmap` and `Stop` need
+no meeting. No rank waits for another one in them, or, in `Load`, much longer anyway.
+
 Nobody has measured on Sparks yet how much time this saves.
 
 A rank that has done `Stop` ends, perhaps before others have answered. So nobody listens to it any more, and its closed
@@ -184,13 +190,13 @@ A turn of `step` can need several passes, since the mover computes long and shor
 from slots that write. `forwards` splits it, and puts the answers together again. Each part is in exactly one pass, and
 the passes one after another do what one pass with all parts would do. That is proved (`turn-ran`).
 
-`stage` mirrors what the mover has. Each order goes through it first. No order goes out that it doesn't take. That is proved, as
-said below, so the engine has no way to say that an order was refused. Each row of a pass
-has a slot with a request, and the driver knows how that request's tokens are chosen. All slots that write have up to 192 rows
-together, and each has one token that hasn't run and up to eight drafts.
-`stage` also refuses orders that the mover would take although the result would be wrong, such as a draft from a slot whose
-last drafts nobody has judged. Its comments name each of them.
-`mover/src/bin/parts/stage.rs` gives random orders to both, and fails if the mover refuses one that `stage` takes.
+`stage` mirrors what the mover has. Each order goes through it first. No order goes out that it doesn't take. That is
+proved, as said below, so the engine has no way to say that an order was refused. Each row of a pass has a slot with a
+request, and the driver knows how that request's tokens are chosen. All slots that write have up to 192 rows together,
+and each has one token that hasn't run and up to 15 drafts. The drafter makes up to eight of them, and the others are
+copied from the text. `stage` also refuses orders that the mover would take although the result would be wrong, such as
+a draft from a slot whose last drafts nobody has judged. Its comments name each of them. `mover/src/bin/parts/stage.rs`
+gives random orders to both, and fails if the mover refuses one that `stage` takes.
 
 It is the same the other way round: no right answer is refused. `Answers_to` in `drive/specs/Answers.antt` says what the mover
 may answer to each order. For a pass that is one token for each row that writes, or one for each part at the end of its
@@ -349,7 +355,7 @@ the slots of the branches, and nothing comes between the two. So what `stage` ha
 - **A branch has all its pages, and each has memory.** It has those of its slot for all rows before it, and free pages for those
   that it writes. A free page has memory, since the pool takes a slab's memory away only together with its pages
   (`drive/proofs/ForkPages.antt`).
-- **All rows fit.** There are up to four branches with up to three rows each, beside nine of the slot itself.
+- **All rows fit.** There are up to four branches with up to three rows each, beside 16 of the slot itself.
 - **No branch has the slot of a picture.** The `Fork` only goes out if that is so, and it is remembered until the pass
   (`Clear_of` in `drive/specs/Shown.antt`).
 

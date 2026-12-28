@@ -110,9 +110,9 @@ fork-keeps : (slot base : ℕ) (branches : List Branch) → (stage next : Stage)
 fork-keeps slot base branches stage next is =
     let known = known_of stage slot in
     let forked : Forked = record { slot = slot; base = base; branches = branches; ran = false; } in
-    let middle = split slot base (lesser 16 known.last) 3 branches (some stage) in
+    let middle = split slot base (lesser 32 known.last) 3 branches (some stage) in
     let begun = if-then _ (begin_fork forked middle) (unless-then stage.forked _ is) in
-    begun-keeps forked middle (seen stage) next (split-keeps slot base (lesser 16 known.last) 3 branches stage) begun
+    begun-keeps forked middle (seen stage) next (split-keeps slot base (lesser 32 known.last) 3 branches stage) begun
 
 win-keeps : (slot winner kept : ℕ) (ran : Bool) (count : Option ℕ) (stage next : Stage) → win slot winner kept ran count stage ≡ some next
     → seen next ≡ seen stage

@@ -1087,3 +1087,7 @@ if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Drafts) }
         }
 =>
         Asks::Open(check) => finish(books, run, redrawn(flight, check.paths.as_slice()), forks, forked, us, stage, shown, held),
+----
+text, prompt: job.prompt })
+=>
+text, prompt: 0 })

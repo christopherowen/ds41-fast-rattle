@@ -19,6 +19,7 @@ rattle_binary(
         "//sieve",
         "//slabs",
         "//step",
+        "//tokens",
         "//wire",
         "@rattle//library/std",
     ],

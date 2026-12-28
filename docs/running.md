@@ -301,7 +301,7 @@ it. It is in `~/ds41-run` on all four nodes, with `try_ring.txt`. This takes the
 ```sh
 . ./cluster.conf
 for rank in 0 1 2 3; do
-  ssh "${DS41_HOSTS[$rank]}" "cd ~/ds41-run && LD_LIBRARY_PATH=. SPARKNET_ROCE_PROXY_CPU=fast SPARKNET_ROCE_QP_TIMEOUT=10 \
+  ssh "${DS41_HOSTS[$rank]}" "cd ~/ds41-run && LD_LIBRARY_PATH=. SPARKNET_ROCE_PROXY_CPU=fast SPARKNET_ROCE_QP_TIMEOUT=14 \
     DS41_PEERS=$DS41_PEERS DS41_SPARKNET_MAP=$DS41_SPARKNET_MAP ./ring_rank $rank 29700 1 try_ring.txt" &
 done; wait
 ```

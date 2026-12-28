@@ -58,8 +58,10 @@ use schema::compile::compile;
 use sieve::Filter;
 use slabs::usual;
 use std::io;
+use std::sync::Arc;
 use std::vec::Vec;
 use step::Times;
+use tokens::built_in::built_in;
 use wire::words::{number, push_wide, to_bytes};
 
 #[unconfined]
@@ -95,7 +97,10 @@ fn main() -> u8 {
     }
     let forms = Forms::new(read_vocabulary(&first, &mut at), MASK as usize);
     let settings = Settings { slots, pages, longest, most, rule, turn, cuts, slab, memory, parked };
-    let mut drive = Drive::new(settings, rules, forms);
+    let Ok(vocabulary) = built_in() else {
+        return 2;
+    };
+    let mut drive = Drive::new(settings, rules, forms, Arc::new(vocabulary));
     if !write_message(&Vec::new()) {
         return 3;
     }

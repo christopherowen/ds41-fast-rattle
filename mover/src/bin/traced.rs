@@ -287,6 +287,10 @@ impl Ring for Told {
         Ok(own.repeat(4))
     }
 
+    fn wait_for_all(&self, _: Duration) -> Result<()> {
+        self.tell(None, "wait_for_all", &[])
+    }
+
     fn vote(&self, yes: bool) -> Result<bool> {
         self.tell(None, "vote", &[Number(yes.into())])?;
         Ok(yes)

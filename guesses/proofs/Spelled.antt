@@ -124,8 +124,8 @@ pub impl-Guesses-counted-invariant_of-opened : goal.impl-Guesses-counted-invaria
 impl-Guesses-counted-invariant_of-opened it =
     record { words = counted-drafts it.args.heard.now it.part.ensures.value it.known-drafts.ensures.value it.requires.2; }
 
-pub impl-Guesses-heard-settle-settled-requires : goal.impl-Guesses-heard-settle-settled-requires-goal
-impl-Guesses-heard-settle-settled-requires it =
+pub impl-Guesses-usual_heard-settle-settled-requires : goal.impl-Guesses-usual_heard-settle-settled-requires-goal
+impl-Guesses-usual_heard-settle-settled-requires it =
     let ((requests, places, each, beside, was, _), fits) = it.requires in
     let (tokens, others, after) = drafts-fit it.in-Drafts.tokens it.in-Drafts.sure it.in-Drafts.seen it.in-Drafts.others
         it.in-Drafts.after (ap in_vocabulary (sym it.in-Drafts.is) ∙ fits) in
@@ -135,8 +135,8 @@ impl-Guesses-heard-settle-settled-requires it =
       subst Likely_words (sym it.as_slice-6.ensures.value) others,
       subst Likely_words (sym it.as_slice-7.ensures.value) after)
 
-pub impl-Guesses-followed-answered-count-requires : goal.impl-Guesses-followed-answered-count-requires-goal
-impl-Guesses-followed-answered-count-requires it =
+pub impl-Guesses-usual_followed-answered-count-requires : goal.impl-Guesses-usual_followed-answered-count-requires-goal
+impl-Guesses-usual_followed-answered-count-requires it =
     let ((_, _, _, beside, _, was), fits) = it.requires in
     let (tokens, _, _) = drafts-fit it.in-Drafts.tokens it.in-Drafts.sure it.in-Drafts.seen it.in-Drafts.others
         it.in-Drafts.after (ap in_vocabulary (sym it.in-Drafts.is) ∙ fits) in

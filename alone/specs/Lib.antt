@@ -1,7 +1,7 @@
 -- How deep one stream drafts, and when it copies. Chances are in parts of 2^30, and times in microseconds.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
-from Rattle.alone.types use Alone
+from Rattle.alone.types use Alone, Scale
 use Rattle.habits.specs as habits-specs
 from Rattle.habits.specs use added, blend, survival
 from Rattle.habits.types use Outcome
@@ -41,8 +41,9 @@ Right self =
 unfoldable pub prices : List ℕ
 prices = 21000 ∷ 23420 ∷ 25890 ∷ 27780 ∷ 29850 ∷ 31770 ∷ 33590 ∷ 34870 ∷ 38500 ∷ []
 
+-- Behind the table it goes on in a straight line.
 abbrev pub price : (drafts extra : ℕ) → ℕ
-price drafts extra = get_or prices drafts 0 + extra
+price drafts extra = cond (leb drafts 8) (get_or prices drafts 0) (38500 + 3630 * (drafts - 8)) + extra
 
 abbrev pub power : (prior count : ℕ) → ℕ
 power prior zero = one
@@ -70,6 +71,11 @@ depth self most extra =
 
 -- ## When a copy is better
 
+-- How many tokens the drafter brings in how many microseconds.
+abbrev pub brings : Alone → (most extra : ℕ) → ℕ × ℕ
+brings self most extra =
+    cond (eqb self.rate 0) (expected self.drafts.outcomes 858993459 most, price most extra) (self.rate, 1000)
+
 abbrev pub copy_prior : (matched : ℕ) → ℕ
 copy_prior matched = (84 + lesser (matched - 4) 10) * one / 100
 
@@ -79,9 +85,8 @@ copy_pays self count matched most extra =
     let time = price count extra - (2100 + 250 * most) in
     let tokens = expected self.copies.outcomes (copy_prior matched) count in
     let more = cond (eqb count most) 20 21 in
-    cond (eqb self.rate 0)
-      (leb (expected self.drafts.outcomes 858993459 most * time * more) (tokens * price most extra * 20))
-      (leb (self.rate * time * more) (tokens * 1000 * 20))
+    let (rate, per) = brings self most extra in
+    leb (rate * time * more) (tokens * per * 20)
 
 -- At least three tokens after at least six that are the same, or sixteen after two bad copies. The first whole copy is
 -- always taken. A shorter one needs eight that are the same.
@@ -93,11 +98,65 @@ copy self there matched most extra =
         (cond (cond (leb most there) false (ltb matched 8)) 0
           (cond (copy_pays self count matched most extra) count 0)))
 
+-- ## How much of a copy with changes
+
+-- How many tokens it promises with `count` of its own. Each counts with the chance that it and all before it are right.
+abbrev pub promised : (holds tokens : ℕ) → (chances : List ℕ) → (count : ℕ) → ℕ
+promised _ tokens _ zero = tokens
+promised _ tokens [] (suc _) = tokens
+promised holds tokens (chance ∷ rest) (suc count) =
+    promised (holds * lesser chance one / one) (tokens + holds * lesser chance one / one) rest count
+
+-- What `count` of them bring beyond what the drafter brings in the same time, times `per`. Nothing is less than none.
+abbrev pub gained : Scale → (chances : List ℕ) → (count : ℕ) → ℕ
+gained _ _ zero = 0
+gained scale chances (suc count) =
+    promised scale.holds scale.tokens chances (suc count) * scale.per
+      - scale.rate * (price (scale.own + suc count) scale.extra - scale.base)
+
+-- No other length gains more, and each shorter one gains less. If it is 1, there is no copy.
+abbrev pub Best : Scale → (chances : List ℕ) → (length : ℕ) → Type 0
+Best scale chances count =
+    (best : ℕ) × (count ≡ cond (ltb best 2) 0 best) × (best ≤ length chances)
+      × ((other : ℕ) → other ≤ length chances → gained scale chances other ≤ gained scale chances best)
+      × ((other : ℕ) → other < best → gained scale chances other < gained scale chances best)
+
+abbrev pub Fair : Scale → (many : ℕ) → Type 0
+Fair scale many =
+    (scale.holds ≤ 1073741824) × (scale.tokens ≤ 1073741824) × (scale.rate ≤ 9663676416) × (scale.per ≤ 1063910)
+      × (scale.own + many ≤ 15) × (scale.extra ≤ 1000000)
+      × ((more : ℕ) → more ≤ 15 → scale.own ≤ more → scale.base ≤ price more scale.extra)
+
+-- 858993459 is 0.8: it has to promise 0.2 tokens more than the drafter does.
+abbrev pub front_scale : Alone → (most extra : ℕ) → Scale
+front_scale self most extra =
+    record {
+      holds = one;
+      tokens = 858993459;
+      rate = (brings self most extra).0;
+      per = (brings self most extra).1;
+      own = 0;
+      base = 2100 + 250 * most;
+      extra = extra;
+    }
+
+abbrev pub tail_scale : Alone → (own holds extra : ℕ) → Scale
+tail_scale self own holds extra =
+    record {
+      holds = holds;
+      tokens = 0;
+      rate = (brings self own extra).0;
+      per = (brings self own extra).1;
+      own = own;
+      base = price own extra;
+      extra = extra;
+    }
+
 -- ## What is learnt
 
-abbrev pub next_rate : (rate count tokens extra : ℕ) → ℕ
-next_rate rate count tokens extra =
-    let now = lesser tokens 64 * 1000 * one / price count extra in
+abbrev pub next_rate : (rate tokens all extra : ℕ) → ℕ
+next_rate rate tokens all extra =
+    let now = lesser tokens 64 * 1000 * one / price all extra in
     cond (eqb tokens 0) rate (cond (eqb rate 0) now ((4 * rate + now) / 5))
 
 abbrev pub next_depth : (depth accepted : ℕ) (twice whole : Bool) → ℕ
@@ -121,8 +180,9 @@ next_wait self accepted =
       (cond (leb 1 self.lows) 2 (cond (eqb self.depth 5) (self.wait - 1) self.wait))
       (self.wait - 1)
 
-abbrev pub drafted : Alone → (count accepted tokens extra : ℕ) → Alone
-drafted self count accepted tokens extra =
+-- `all` counts the tokens of the text behind the drafter's too.
+abbrev pub drafted : Alone → (count accepted tokens all extra : ℕ) → Alone
+drafted self count accepted tokens all extra =
     let fives = next_fives self.fives accepted in
     let sevens = next_sevens self.sevens count accepted in
     record {
@@ -137,7 +197,7 @@ drafted self count accepted tokens extra =
       copy_wait = self.copy_wait - 1;
       tested = self.tested || eqb count 8;
       copied = self.copied;
-      rate = next_rate self.rate count tokens extra;
+      rate = next_rate self.rate tokens all extra;
     }
 
 abbrev pub copied_one : Alone → (count accepted : ℕ) → Alone

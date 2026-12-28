@@ -191,14 +191,18 @@ fn next(from: &mut impl Source, mover: &mut impl Obey, counts: &mut Counts) -> R
         return Ok((answer.kind(), answer.words(), false));
     }
     let order = Order::read(*kind, words)?;
-    if let (Some(ring), Some(way)) = (mover.ring(), way.filter(|way| way.has(&order, words.len()))) {
-        if way.sends {
-            ring.pass_on(&message(*kind, words)?)?;
+    if let Some(ring) = mover.ring().filter(|_| early::is_for_all(&order)) {
+        if let Some(way) = way.filter(|way| way.has(&order, words.len())) {
+            if way.sends {
+                ring.pass_on(&message(*kind, words)?)?;
+            } else {
+                early::wait(ring, &mut heard)?;
+                check_same(&from_cards(&heard)?, &given)?;
+            }
+            counts.both += 1;
         } else {
-            early::wait(ring, &mut heard)?;
-            check_same(&from_cards(&heard)?, &given)?;
+            ring.wait_for_all(early::LATEST)?;
         }
-        counts.both += 1;
     }
     let last = order == Order::Stop;
     let answer = mover.obey_all(order)?;
@@ -225,6 +229,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::rc::Rc;
+    use std::time::Duration;
 
     /// Each of them alone. What happens with a row has its own test.
     fn one_of_each() -> Vec<Order> {
@@ -387,6 +392,12 @@ mod tests {
             self.log.borrow_mut().push("gone out");
         }
 
+        fn wait_for_all(&self, within: Duration) -> Result<()> {
+            assert_eq!(within, early::LATEST);
+            self.log.borrow_mut().push("met");
+            Ok(())
+        }
+
         fn hear(&self, order: &mut Vec<u8>) -> Result<bool> {
             let answered = self.log.borrow().iter().filter(|&&what| what == "answered").count();
             if self.coming.borrow().front().is_none_or(|&(before, _)| answered < before) {
@@ -511,6 +522,23 @@ mod tests {
         // The others can begin before rank 0 does.
         assert!(log.windows(2).all(|two| two[0] != "sent" || two[1] == "obeyed"));
         assert!(!log.contains(&"gone out"));
+        // The ranks meet right before an order that only goes over TCP, if all have it. Nothing else makes them meet.
+        let long = |order: &&Order| ![1, 2, 3, 17].contains(&order.kind()) && !goes(order);
+        assert_eq!(log.iter().filter(|&&what| what == "met").count(), orders.iter().filter(long).count());
+        assert!(log.contains(&"met"));
+        assert!(log.windows(2).all(|two| two[0] != "met" || two[1] == "obeyed"));
+    }
+
+    #[test]
+    fn all_ranks_meet_before_an_order_that_is_too_long_for_a_message() {
+        let long = Order::Ahead { slot: 0, from: 0, tokens: vec![5; 2000] };
+        assert!(!goes(&long));
+        for sends in [true, false] {
+            let (done, got, _, sent, log) = with_cards(&[long.clone()], vec![], sends, true, 0, None);
+            // The pipe ends without `Stop`.
+            assert_eq!((done.is_err(), got.len(), sent.len()), (true, 1, 0));
+            assert_eq!(log[..4], ["read", "met", "obeyed", "answered"]);
+        }
     }
 
     #[test]
@@ -540,6 +568,7 @@ mod tests {
                         firsts += usize::from(reads == obeyed);
                         obeyed += 1;
                     }
+                    "met" => assert!(reads == obeyed + 1 && !goes(&orders[obeyed])),
                     _ => {
                         assert_eq!((reads, obeyed), (obeyed, reads));
                         assert_eq!(hears, orders[..obeyed].iter().filter(|order| goes(order)).count());

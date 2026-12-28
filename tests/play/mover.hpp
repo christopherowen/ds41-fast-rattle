@@ -3,7 +3,7 @@
 // It gets the words of the engine's orders and nothing else, and answers in the real format. It keeps what a real mover
 // keeps: the pages of the slabs that have memory, the page tables of each slot from its last pass, and beside the pages
 // what a slot needs to go on. That is the rows of its windows, the first halves of entries for two tokens, the state
-// after its last row, its last 16 tokens, the drafts that nobody has decided on, a chunk that stopped between two
+// after its last row, its last 32 tokens, the drafts that nobody has decided on, a chunk that stopped between two
 // layers, and copies of all this under numbers. It also keeps pictures, and where the prompts of the slots have them.
 //
 // It is strict. What `mover/README.md` forbids is refused, and so is what a real mover couldn't notice: an entry that
@@ -32,7 +32,8 @@
 
 namespace play {
 
-constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 9, kAgain = 8, kRemembered = 16, kBranches = 4, kBranch = 3;
+constexpr u32 kSlots = 64, kTable = 16384, kDecodes = 192, kUnsure = 16, kAgain = 8, kRemembered = 32, kBranches = 4, kBranch = 3;
+constexpr u32 kDrafted = 8;  // what the drafter makes at most, and a branch starts after fewer
 
 enum Kind : u32 {
     kLoad = 1, kMap, kUnmap, kWarm, kRun, kDraft, kCut, kBranchOff, kJoin, kKeep, kRestore, kForget, kReset, kReplay,
@@ -865,8 +866,8 @@ private:
         for (u32 at = 0; at < count; ++at) {
             const Branch next{from.one(), from.one(), from.one()};
             once(seen, next.slot);
-            PLAY_NEED(next.depth < kUnsure - 1 && 1 <= next.length && next.length <= (at == 0 ? kBranch : 1)
-                && base <= kLongest - kUnsure - kBranch,
+            PLAY_NEED(next.depth < kDrafted && 1 <= next.length && next.length <= (at == 0 ? kBranch : 1)
+                && base < kLongest - kDrafted - kBranch,
                       "a branch of slot %u at %u after %u drafts, with %u tokens", number, base, next.depth,
                           next.length);
             PLAY_NEED(whole_slot(next.slot, "make a branch of").places.empty(), "slot %u becomes a branch, and has a "
@@ -1461,7 +1462,7 @@ private:
 
     std::vector<u64> draft(Words &from) {
         const u32 rounds = from.one(), count = from.count(7);
-        PLAY_NEED(1 <= rounds && rounds < kUnsure && 0 < count && count <= kSlots, "%u drafts for %u slots", rounds,
+        PLAY_NEED(1 <= rounds && rounds <= kDrafted && 0 < count && count <= kSlots, "%u drafts for %u slots", rounds,
             count);
         all_heard();
         u64 seen = 0;

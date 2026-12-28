@@ -683,7 +683,7 @@ impl-Guesses-serve-returns-clause-is it =
     subst (All_served writers old) (sym it.end-self) (λ at a b c d one two three four.
       done at a b c d (omega only (inside old.requests at one, long, it.loop-slot-test.is)) one two three four)
 
-short-more : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 8 → Each_short (all ++ [ one ])
+short-more : (all : List (List ℕ)) (one : List ℕ) → Each_short all → length one ≤ 15 → Each_short (all ++ [ one ])
 short-more [] _ _ few = (few, _)
 short-more (_ ∷ rest) one (here, later) few = (here, short-more rest one later few)
 
@@ -695,12 +695,13 @@ impl-Guesses-ready-loop-slot-preserved it =
         (it.loop-slot.all, it.borrow-push.new, it.match-place_of.drafts) in
     let (_, long, free, same, each, short, words) = it.loop-slot.invariant in
     let (is, few, own, spelled) : (drafts ≡ of_writer self (writer_at slot writers) slot rows)
-          × (length drafts ≤ lesser 8 rows) × Inside_at places (writer_at slot writers) drafts × Words drafts = elim it.match-place_of.branch [
+          × (length drafts ≤ lesser 15 rows) × Inside_at places (writer_at slot writers) drafts × Words drafts
+          = elim it.match-place_of.branch [
         | inl way ↦
             let writer = place-first slot writers way.in-Some.field-0
                 (sym it.place_of.ensures.is ∙ way.in-Some.is) way.element-writers.is in
             (way.drafts-is ∙ way.of-drafts.ensures.is ∙ ap (λ w. of_writer self w slot rows) (sym writer),
-              subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym way.drafts-is) way.of-drafts.ensures.few,
+              subst (λ (l : List ℕ). length l ≤ lesser 15 rows) (sym way.drafts-is) way.of-drafts.ensures.few,
               subst (λ w. Inside_at places w drafts) (sym writer)
                 (subst (Inside places way.element-writers.value) (sym way.drafts-is) way.of-drafts.ensures.inside),
               subst Words (sym way.drafts-is) way.of-drafts.ensures.words)
@@ -708,15 +709,15 @@ impl-Guesses-ready-loop-slot-preserved it =
             let nobody = place-none slot 0 writers (sym it.place_of.ensures.is ∙ way.in-None.is) in
             let nothing : drafts ≡ [] = way.drafts-is ∙ way.new-drafts.ensures.value in
             (nothing ∙ ap (λ w. of_writer self w slot rows) (sym nobody),
-              subst (λ (l : List ℕ). length l ≤ lesser 8 rows) (sym nothing) (zero-most (lesser 8 rows)),
+              subst (λ (l : List ℕ). length l ≤ lesser 15 rows) (sym nothing) (zero-most (lesser 15 rows)),
               subst (λ w. Inside_at places w drafts) (sym nobody) nothing, subst Words (sym nothing) no-words)
       ] in
-    let left-is : it.less-rows-2.result ≡ rows - lesser (length drafts) 8 =
+    let left-is : it.less-rows-2.result ≡ rows - lesser (length drafts) 15 =
         it.less-rows-2.ensures.value
-          ∙ ap (λ n. rows - n) (it.at_most-2.ensures.value ∙ ap (λ n. lesser n 8) it.len-2.ensures.value) in
+          ∙ ap (λ n. rows - n) (it.at_most-2.ensures.value ∙ ap (λ n. lesser n 15) it.len-2.ensures.value) in
     let (all-count, fewer) = few-drafts {rows = rows} few in
     let more : it.slot.result ≡ suc slot = omega only it.slot.is in
-    let left : ℕ = rows - lesser (length drafts) 8 in
+    let left : ℕ = rows - lesser (length drafts) 15 in
     (omega only (it.slot.is, it.loop-slot-test.is),
       ap length it.push.ensures.value ∙ one-more all drafts ∙ omega only (long, it.slot.is),
       omega only (ap all_of it.push.ensures.value, all-more all drafts, free, left-is, all-count, fewer),
@@ -728,8 +729,8 @@ impl-Guesses-ready-loop-slot-preserved it =
       subst Each_short (sym it.push.ensures.value) (short-more all drafts short (grind only few)),
       subst All_words (sym it.push.ensures.value) (push-words all drafts words spelled))
 
-pub impl-Guesses-plan-settle-settled-requires : goal.impl-Guesses-plan-settle-settled-requires-goal
-impl-Guesses-plan-settle-settled-requires it =
+pub impl-Guesses-usual-settle-settled-requires : goal.impl-Guesses-usual-settle-settled-requires-goal
+impl-Guesses-usual-settle-settled-requires it =
     let writers = it.args.writers.now in
     let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.old.limits.rows))
         (sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is) in
@@ -740,14 +741,14 @@ impl-Guesses-plan-settle-settled-requires it =
       omega only (ap length who-is, long, most-writers {rows = it.args.self.old.limits.rows} few),
       it.sources-sources.ensures.few), none-tell, no-likely, no-likely)
 
-pub impl-Guesses-plan-returns-clause-able : goal.impl-Guesses-plan-returns-clause-able-goal
-impl-Guesses-plan-returns-clause-able it _ =
+pub impl-Guesses-usual-returns-clause-able : goal.impl-Guesses-usual-returns-clause-able-goal
+impl-Guesses-usual-returns-clause-able it _ =
     let writers = it.args.writers.now in
     subst (λ self. All_able writers writers (sources_of self writers it.args.held)) (sym it.end-self)
       (subst (All_able writers writers) it.sources-sources.ensures.is it.sources-sources.ensures.able)
 
-pub impl-Guesses-plan-sources-sources-requires : goal.impl-Guesses-plan-sources-sources-requires-goal
-impl-Guesses-plan-sources-sources-requires it =
+pub impl-Guesses-usual-sources-sources-requires : goal.impl-Guesses-usual-sources-sources-requires-goal
+impl-Guesses-usual-sources-sources-requires it =
     let old = it.args.self.old in
     let writers = it.args.writers.now in
     let fits : slots_fit writers old.limits ≡ true = sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is in
@@ -760,8 +761,8 @@ impl-Guesses-plan-sources-sources-requires it =
       subst (λ limits. slots_fit writers limits ≡ true) (sym it.serve.ensures.others.0) fits,
       served-left writers begun it.borrow-serve.new many wide many-new wide-new it.serve.ensures.is)
 
-pub impl-Guesses-plan-returns-clause-right : goal.impl-Guesses-plan-returns-clause-right-goal
-impl-Guesses-plan-returns-clause-right it =
+pub impl-Guesses-usual-returns-clause-right : goal.impl-Guesses-usual-returns-clause-right-goal
+impl-Guesses-usual-returns-clause-right it =
     let writers = it.args.writers.now in
     let (few, all) = split-true (leb (length writers) (lesser 64 it.args.self.old.limits.rows))
         (sym it.slots_fit.ensures.value ∙ it.if-not-slots_fit.is) in
@@ -905,10 +906,10 @@ impl-Guesses-of-returns-clause-is it =
     let good = ap (λ r. fits r it.element-value-2.value it.args.writer.now) (sym same) ∙ sym it.fits.ensures.value
         ∙ it.if-not-fits.is in
     let most-is : it.lesser-most.result
-          ≡ lesser (lesser 8 it.args.rows)
+          ≡ lesser (lesser 15 it.args.rows)
             (lesser (it.args.writer.now.left - 1) (self.limits.places - it.element-value-3.value.at - 1)) =
         it.lesser-most.ensures.value ∙ ap (λ n. lesser n it.lesser-2.result) it.lesser.ensures.value
-          ∙ ap (lesser (lesser 8 it.args.rows))
+          ∙ ap (lesser (lesser 15 it.args.rows))
             (it.lesser-2.ensures.value ∙ ap (λ n. lesser n it.less-after.result) it.less-2.ensures.value
               ∙ ap (lesser (it.args.writer.now.left - 1))
                 (it.less-after.ensures.value ∙ ap (λ n. n - 1)
@@ -918,8 +919,8 @@ impl-Guesses-of-returns-clause-is it =
 
 -- ## A question more
 
-pub impl-Guesses-followed-returns-clause-is : goal.impl-Guesses-followed-returns-clause-is-goal
-impl-Guesses-followed-returns-clause-is it =
+pub impl-Guesses-usual_followed-returns-clause-is : goal.impl-Guesses-usual_followed-returns-clause-is-goal
+impl-Guesses-usual_followed-returns-clause-is it =
     let old = it.args.self.old in
     let open_ = it.in-Some.field-0 in
     let answer = it.in-Drafts in

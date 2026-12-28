@@ -160,6 +160,6 @@ mod _ {stage : Stage} {pasts : Pasts} {run : Running} {flight : Flight} {forks :
             record {
               there = leaves.inside; whole = leaves.whole; nothing_shown = none-shown forks places clear at fork there;
               known = leaves.known ∙ ap (λ (known : Known).
-                branch_known (tries.part.from + (fork.depth + 1)) (lesser 16 known.last + (fork.depth + 1))) (sym own-known);
+                branch_known (tries.part.from + (fork.depth + 1)) (lesser 32 known.last + (fork.depth + 1))) (sym own-known);
             };
         }

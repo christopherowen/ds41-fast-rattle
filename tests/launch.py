@@ -222,7 +222,7 @@ class Launch(unittest.TestCase):
             self.says(rank, 'the mover said heard hello')
             self.assertIn('mover: libraries at /usr/local/cuda/lib64', log)
             packs = self.home(rank) / 'models/ds41-pack-tp4'
-            self.assertIn(f'mover: given {packs}/engram_hash_meta_1214.bin {packs} fast 10\n', log)
+            self.assertIn(f'mover: given {packs}/engram_hash_meta_1214.bin {packs} fast 14\n', log)
             words = re.search(r'engine: (--rank .*)', log)[1].split()
             names = dict(zip(words[::2], words[1::2]))
             self.assertEqual(names.pop('--rank'), str(rank))
@@ -282,7 +282,7 @@ class Launch(unittest.TestCase):
             self.says(rank, 'the mover said')
             home = self.home(rank)
             self.assertIn(f'mover: libraries at /usr/local/cuda/lib64:{home}/ds41-run', self.log(rank))
-            self.assertRegex(self.log(rank), 'mover: given .* 7 10\n')
+            self.assertRegex(self.log(rank), 'mover: given .* 7 14\n')
             self.assertIn(f'--map {home}/ring.json ', self.log(rank))
         self.assertEqual(self.call('stop.sh')[0], 0)
         (self.home(2) / 'ring.json').write_text('something else')
@@ -433,6 +433,13 @@ class Launch(unittest.TestCase):
         self.assertIn('rank 1 (node1): FAIL', said)
         self.nothing_runs()
 
+    def test_full_drive(self):
+        # A file here can't grow beyond 4 KiB. Then the memory disk is taken for what the scripts write themselves.
+        for limit, takes in ('4', '1'), ('unlimited', '0'):
+            said = subprocess.run(['bash', '-c', f'trap "" XFSZ; . "{LAUNCH}/common.sh"; ulimit -f {limit}; takes_file "{self.nodes}"; echo $?'],
+                                  capture_output=True, text=True, env={'PATH': os.environ['PATH']})
+            self.assertEqual((said.stdout, list(self.nodes.glob('ds41-room*'))), (takes + '\n', []), said.stderr)
+
     def test_settings(self):
         conf = self.nodes / 'cluster.conf'
         for text, fault in {
@@ -447,6 +454,7 @@ class Launch(unittest.TestCase):
             'DS41_MIN_FREE_MIB=100': 'from 3072',
             'DS41_SPARKNET_MAP=ring.json': 'has to be a whole path',
             'DS41_SPARKNET_QP_TIMEOUT=32': 'from 1 to 31',
+            'DS41_PORT=(8200 8300)': 'DS41_PORT takes one value, not a list',
         }.items():
             with self.subTest(text):
                 conf.write_text(f'# A comment\n\n{text}\n')
@@ -462,6 +470,13 @@ class Launch(unittest.TestCase):
         self.assertEqual(status, 0, said)
         self.assertIn('rank 3 (d): ~/ds41-run/engine --rank 3 --pack ~/my packs/rank3.ds41', said)
         self.assertEqual((said.count('--cpu 7'), said.count('--port 8300')), (4, 4))
+        # An editor of Windows ends each line with two characters.
+        conf.write_bytes(b"DS41_HOSTS=(a b c d) # nodes\r\n\r\nDS41_PORT=8400\r\n")
+        status, said = self.call('start.sh', '--dry-run', '--config', str(conf))
+        self.assertEqual((status, said.count('--port 8400')), (0, 4), said)
+        self.assertNotIn('a short pause', said)
+        status, said = self.call('start.sh', '--dry-run', '--config', str(conf), DS41_SPARKNET_QP_TIMEOUT='10')
+        self.assertEqual((status, said.count('a short pause of the network can stop the engine')), (0, 1), said)
         # Without a word about it, the mover's thread has the CPU that it has in ds41-fast.
         conf.write_text('DS41_HOSTS=(a b c d)\n')
         status, said = self.call('start.sh', '--dry-run', '--config', str(conf))

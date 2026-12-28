@@ -1,0 +1,137 @@
+//! Drafts from earlier text with changes, for a request that is alone.
+//!
+//! `step_locked_tp4` asks `edits` twice. Before the drafter works, a copy that promises more takes its place, and once
+//! the drafter's tokens are chosen, one may follow them instead of plain text.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌ };
+ghost { from Rattle.guesses.specs use Good, draft_chances, draft_tokens };
+ghost { from Rattle.vocabulary.specs use Words };
+ghost { from native.List use length, take };
+
+use crate::{less, lesser, part, Beside, Plan, Writer, DEEPEST, DRAFTS, ROWS};
+use alone::extra_of;
+use chances::read;
+use drafts::{Limits, Request};
+use edits::chances::both;
+use edits::{Drafted, Edits};
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+/// 1, for chances: parts of 2^30.
+const ONE: u32 = 1_073_741_824;
+
+/// What is known of the text of the request that was alone last.
+#[derive(Drop)]
+pub(crate) struct Lone {
+    pub id: u64,
+    edits: Edits,
+    /// All of its text is read.
+    whole: bool,
+}
+
+/// The only request's text is read on, or read anew if another one was alone before.
+#[total]
+pub(crate) fn read_on(lone: &mut Option<Lone>, vocabulary: &Vocabulary, writer: &Writer) {
+    let mut now = match lone.take() {
+        Some(last) if last.id == writer.id && last.edits.fits(writer.text) => last,
+        _ => Lone { id: writer.id, edits: Edits::new(writer.prompt as usize), whole: false },
+    };
+    now.whole = now.edits.read(vocabulary, writer.text);
+    *lone = Some(now);
+}
+
+/// The first `count` tokens of a draft.
+#[total]
+fn first(draft: &[Drafted], count: u32) -> Vec<u32>
+    ensures { result ≡ take count (draft_tokens draft.now) }
+{
+    let mut tokens = Vec::new();
+    for one in draft {
+        if tokens.len() >= count as usize {
+            return tokens;
+        }
+        tokens.push(one.token);
+    }
+    tokens
+}
+
+#[total]
+fn chances_of(draft: &[Drafted]) -> Vec<u32>
+    ensures { result ≡ draft_chances draft.now }
+{
+    let mut chances = Vec::new();
+    for one in draft {
+        chances.push(one.chance);
+    }
+    chances
+}
+
+/// How likely all of the drafter's tokens are right, by its own numbers. A number that isn't any counts as 0.
+#[total]
+fn all_right(sure: &[u32]) -> u32
+    ensures { result ≤ 1073741824 }
+{
+    let mut all = ONE;
+    for &one in sure {
+        all = both(all, if let Some(chance) = read(one) { lesser(chance, ONE) } else { 0 });
+    }
+    all
+}
+
+/// The copy that takes the place of the drafter, or nothing.
+#[total]
+pub(crate) fn front(
+    lone: &mut Option<Lone>,
+    vocabulary: &Vocabulary,
+    request: &Request,
+    beside: &Beside,
+    limits: Limits,
+) -> Vec<u32>
+    requires { Good beside.now }
+    ensures few { length result ≤ 15 }
+    ensures words { Words result }
+{
+    let Some(lone) = lone else {
+        return Vec::new();
+    };
+    let most = lesser(DRAFTS, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
+    let extra = extra_of(request.at());
+    let depth = beside.alone.depth(lesser(lesser(DEEPEST, most), limits.heads), extra);
+    if !lone.whole || depth == 0 {
+        return Vec::new();
+    }
+    let draft = lone.edits.draft(vocabulary, &[], most as usize);
+    let count = beside.alone.edited(chances_of(draft.as_slice()).as_slice(), depth, extra);
+    first(draft.as_slice(), count)
+}
+
+/// The copy that follows the drafter's tokens of a plan, or nothing. `sure` is how sure the drafter was of each.
+#[total]
+pub(crate) fn behind(
+    lone: &mut Option<Lone>,
+    vocabulary: &Vocabulary,
+    request: &Request,
+    beside: &Beside,
+    plan: &Plan,
+    sure: &[u32],
+    limits: Limits,
+) -> Vec<u32>
+    requires { Good beside.now }
+    ensures few { 0 < length result → plan.now.own + length result ≤ 15 }
+    ensures words { Words result }
+{
+    let Some(lone) = lone else {
+        return Vec::new();
+    };
+    if !lone.whole || lone.id != beside.id || plan.own > DEEPEST {
+        return Vec::new();
+    }
+    let room = lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1));
+    let most = less(lesser(DRAFTS, room), plan.own);
+    let ahead = part(plan.drafts.as_slice(), 0, plan.own as usize);
+    let draft = lone.edits.draft(vocabulary, ahead, most as usize);
+    let holds = all_right(part(sure, 0, plan.own as usize));
+    let chances = chances_of(draft.as_slice());
+    let count = beside.alone.edited_after(chances.as_slice(), plan.own, holds, extra_of(request.at()));
+    first(draft.as_slice(), count)
+}

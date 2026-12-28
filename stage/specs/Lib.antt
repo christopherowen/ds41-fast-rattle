@@ -168,7 +168,7 @@ ahead slot from_ count stage =
     let ran = ran_of known.length from_ count in
     cond (is_whole stage slot && leb (from_ + count) 1048576)
       (cond (eqb (from_ + ran) known.length && ltb 0 ran)
-        (cond (eqb known.last 0) (some (put slot (record known { last = lesser 16 ran }) stage)) none) (some stage))
+        (cond (eqb known.last 0) (some (put slot (record known { last = lesser 32 ran }) stage)) none) (some stage))
       none
 
 -- ## Branches
@@ -211,7 +211,7 @@ fork slot base branches stage =
     unless stage.forked
       (cond (may_begin slot base (length branches) stage)
         (begin_fork (record { slot = slot; base = base; branches = branches; ran = false; })
-          (split slot base (lesser 16 (known_of stage slot).last) 3 branches (some stage)))
+          (split slot base (lesser 32 (known_of stage slot).last) 3 branches (some stage)))
         none)
 
 -- Whether `split` and `fork` go through.
@@ -448,7 +448,7 @@ tables_there _ [] = true
 tables_there stage (table ∷ rest) = leb (length table) 16384 && (all_mapped stage table && tables_there stage rest)
 
 abbrev pub count_fits : (decodes : Bool) → Rows → Bool
-count_fits decodes part = cond decodes (leb (rows_of part) 9) (eqb (length part.drafts) 0)
+count_fits decodes part = cond decodes (leb (rows_of part) 16) (eqb (length part.drafts) 0)
 
 abbrev pub pages_for : (entries : ℕ) → ℕ
 pages_for entries = entries / 64 + cond (eqb (entries % 64) 0) 0 1
@@ -508,7 +508,7 @@ part_known kind whole branch part known =
       from = part.from;
       rows = cond (eqb kind 2) (rows_of part) 0;
       unsure = unsure_;
-      last = lesser 16 (lesser 16 known.last + rows_of part);
+      last = lesser 32 (lesser 32 known.last + rows_of part);
       whole = cond (ltb 0 whole) whole known.whole;
       kept = known.kept;
       window = true;

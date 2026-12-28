@@ -615,8 +615,10 @@ impl Pair {
 
         // SAFETY: as above.
         let mut change: raw::Change = unsafe { zeroed() };
-        // An answer that doesn't come within 4 ms is asked for again, 7 times.
-        (change.state, change.timeout, change.retries, change.receiver_retries) = (bits::READY_TO_SEND, 10, 7, 7);
+        // An answer that doesn't come within 67 ms is asked for again, 7 times. After that the pair is dead, and all
+        // ranks stop. So the tries last longer than a short pause of a rank, and end before `PATIENCE`:
+        // `kDefaultRoceQpTimeout`.
+        (change.state, change.timeout, change.retries, change.receiver_retries) = (bits::READY_TO_SEND, 14, 7, 7);
         (change.send_psn, change.reads) = (psn, 1);
         let mask = bits::TIMEOUT | bits::RETRIES | bits::RECEIVER_RETRIES | bits::SEND_PSN | bits::READS;
         self.change(&mut change, bits::STATE | mask, "start")

@@ -65,8 +65,10 @@ use resume::Engine as Rules;
 use serve::Fork;
 use shown::Shown;
 use stage::{Stage, LAYERS};
+use std::sync::Arc;
 use std::vec::Vec;
 use step::{Kind, Next as Then, Piece, Running, Stepper, Times};
+use tokens::vocabulary::Vocabulary;
 
 /// Why the engine can't go on.
 #[derive(Clone, Copy, Drop)]
@@ -171,9 +173,9 @@ impl Drive {
     ///
     /// Only chunks of 640 rows or more can stop between two layers.
     ///
-    /// `forms` has no request yet.
+    /// `forms` has no request yet. `vocabulary` has the texts of the tokens, for drafts that change earlier text.
     #[total]
-    pub fn new(settings: Settings, rules: Rules, forms: Forms) -> Drive
+    pub fn new(settings: Settings, rules: Rules, forms: Forms, vocabulary: Arc<Vocabulary>) -> Drive
         requires some { 0 < settings.slab }
         requires bounded { (settings.slots ≤ 64) × (settings.pages < 2 ^ 31) }
         requires whole { all_slabs settings ≤ 2 ^ 20 }
@@ -184,7 +186,7 @@ impl Drive {
         let (most, slab) = (settings.most, settings.slab);
         let stepper = Stepper::bare(settings.slots, settings.pages, settings.slab, settings.cuts);
         let backing = stepper.engine().memory().backing();
-        let mut books = Books::new(settings, rules, forms);
+        let mut books = Books::new(settings, rules, forms, vocabulary);
         books.open(&stepper);
         let stage = Stage::new(most, books.pages, slab, number(backing.mapped.len()));
         let (doing, shown) = (Doing::Rests(stepper), Shown::new());

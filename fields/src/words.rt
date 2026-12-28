@@ -1,0 +1,158 @@
+//! Where the words of a prompt stand.
+
+ghost { from Prim.Native.Nat use ◌<◌, ◌≤◌ };
+ghost { from Rattle.fields.specs use all_whole, stands_whole };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.Logic use ◌⊎◌ };
+
+use crate::letters::{byte_at, is_word, part, stands};
+use std::vec::Vec;
+
+/// How many buckets the words fall into.
+const BUCKETS: usize = 65_536;
+/// So many words of a bucket are looked at.
+const WALKED: u32 = 256;
+
+/// `Word`: where a word starts, and which one came before it in its bucket: its number plus 1, or 0 without one.
+#[derive(Clone, Copy)]
+struct Word {
+    at: u32,
+    before: u32,
+}
+
+/// `index_words`: the words of a prompt, by what they are.
+#[derive(Drop)]
+pub struct Words {
+    /// For each bucket the number of its last word plus 1, or 0 without one. Empty until there is a word.
+    last: Vec<u32>,
+    all: Vec<Word>,
+    /// So many bytes were read.
+    read: usize,
+    /// Where the word starts that may still go on.
+    open: Option<usize>,
+}
+
+/// `word_hash`
+#[total]
+fn bucket(word: &[u8]) -> usize
+    ensures { result < 65536 }
+{
+    let mut hash = word.len() as u64;
+    let mut at = 0;
+    while at < word.len() {
+        hash = (hash ^ word[at] as u64).wrapping_mul(0x1_0000_01B3);
+        at += 1;
+    }
+    (hash.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 48) as usize
+}
+
+/// A place as a number of four bytes. No text is so long that it doesn't fit.
+#[total]
+fn small(at: usize) -> u32 {
+    if at < 4_294_967_295 { at as u32 } else { 4_294_967_295 }
+}
+
+impl Words {
+    #[total]
+    pub fn new() -> Words {
+        Words { last: Vec::new(), all: Vec::new(), read: 0, open: None }
+    }
+
+    /// The prompt has grown, or it is `whole`. Then its last word ends too.
+    #[total]
+    pub fn read(&mut self, prompt: &[u8], whole: bool) {
+        let mut at = self.read;
+        while at < prompt.len() {
+            let within = is_word(prompt[at]);
+            match self.open {
+                None if within => self.open = Some(at),
+                Some(start) if !within => self.put(prompt, start, at),
+                _ => (),
+            }
+            at += 1;
+        }
+        self.read = at;
+        if whole && let Some(start) = self.open {
+            self.put(prompt, start, at);
+        }
+    }
+
+    /// The word that was open ends here.
+    #[total]
+    fn put(&mut self, prompt: &[u8], start: usize, end: usize) {
+        self.open = None;
+        if self.last.len() != BUCKETS {
+            self.last = std::vec::from_zero(0, BUCKETS);
+        }
+        let bucket = bucket(part(prompt, start, end));
+        if bucket < self.last.len() {
+            self.all.push(Word { at: small(start), before: self.last[bucket] });
+            self.last[bucket] = small(self.all.len());
+        }
+    }
+
+    /// `occurrences`: where the prompt has this value, and no word goes on behind it: the last `most` places, in order.
+    /// Without a word in it, a value is nowhere.
+    ///
+    /// The contract says of each place that the value is really there. That none is left out isn't proved.
+    #[total]
+    pub fn places(&self, prompt: &[u8], value: &[u8], most: usize) -> Vec<usize>
+        ensures few { length result ≤ most }
+        ensures whole { all_whole prompt.now value.now result ≡ true }
+    {
+        let mut places = Vec::new();
+        let first = first_word(value);
+        let end = word_end(value, first);
+        if end <= first || self.last.len() != BUCKETS {
+            return places;
+        }
+        let (mut next, mut left) = (self.last[bucket(part(value, first, end))] as usize, WALKED);
+        while 0 < left && 0 < next && next <= self.all.len() && places.len() < most {
+            let word = self.all[next - 1];
+            next = word.before as usize;
+            left -= 1;
+            if stands_whole(prompt, word.at as usize, first, value) {
+                places.push(word.at as usize - first);
+            }
+        }
+        places.reverse();
+        places
+    }
+}
+
+/// Whether a value stands in the prompt so that its byte `first` is at `at`, and its last word ends there too.
+#[total]
+fn stands_whole(prompt: &[u8], at: usize, first: usize, value: &[u8]) -> bool
+    ensures is { result ≡ stands_whole prompt.now at first value.now }
+    ensures before { result ≡ true → first ≤ at }
+{
+    if at < first || !stands(prompt, at - first, value) {
+        return false;
+    }
+    !is_word(byte_at(prompt, at - first + value.len())) || !is_word(byte_at(value, value.len().saturating_sub(1)))
+}
+
+/// Where the first word of a text starts.
+#[total]
+fn first_word(text: &[u8]) -> usize
+    ensures { result ≤ length text.now }
+{
+    let mut at = 0;
+    while at < text.len() && !is_word(text[at]) {
+        at += 1;
+    }
+    at
+}
+
+/// Where a word ends that starts at a place.
+#[total]
+pub fn word_end(text: &[u8], from: usize) -> usize
+    ensures { from ≤ result × (result ≤ length text.now ⊎ result ≡ from) }
+{
+    let mut at = from;
+    while at < text.len() && is_word(text[at]) {
+        at += 1;
+    }
+    at
+}

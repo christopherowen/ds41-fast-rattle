@@ -238,9 +238,9 @@ of.row.is_none_or(|row| (row as usize) <= TAPPED)
 =>
             next += token.mass;
 ----
-        to_all && 8 + 4 * words <= self.most
+        is_for_all(order) && 8 + 4 * words <= self.most
 =>
-        to_all
+        is_for_all(order)
 ----
 Order::Load { .. } | Order::Map { .. } | Order::Unmap { .. } | Order::Stop
 =>

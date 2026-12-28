@@ -115,9 +115,9 @@ ahead-within slot from_ count stage next is within =
     ran = ran_of known.length from_ count
 
     on : (test : Bool) → cond test
-        (cond (eqb known.last 0) (some (put slot (record known { last = lesser 16 ran }) stage)) none) (some stage) ≡ some next → Within next
+        (cond (eqb known.last 0) (some (put slot (record known { last = lesser 32 ran }) stage)) none) (some stage) ≡ some next → Within next
     on true now = subst Within (allowed (eqb known.last 0) now).1
-      (put-within slot (record known { last = lesser 16 ran }) stage (within.long slot) within)
+      (put-within slot (record known { last = lesser 32 ran }) stage (within.long slot) within)
     on false now = subst Within (inside now) within
 
 -- ## Branches
@@ -148,7 +148,7 @@ fork-within : (slot base : ℕ) (branches : List Branch) (stage next : Stage) �
 fork-within slot base branches stage next is within = free stage.forked refl is
   where
     last : ℕ
-    last = lesser 16 (known_of stage slot).last
+    last = lesser 32 (known_of stage slot).last
 
     forked : Forked
     forked = record { slot = slot; base = base; branches = branches; ran = false; }

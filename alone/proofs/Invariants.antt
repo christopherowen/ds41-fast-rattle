@@ -18,6 +18,21 @@ expected = record {
   loop-at-measure = λ now. now.count - now.at;
 }
 
+abbrev pub best_length {𝓁} : given.best_length-given {𝓁, _}
+best_length = record {
+  loop-at = λ now.
+      let scale = now.scale.now in
+      let chances = now.chances.now in
+      (now.at ≤ length chances) × (now.length ≤ now.at) × (now.holds ≤ 1073741824)
+        × (now.tokens ≤ (now.at + 1) * 1073741824)
+        × ((count : ℕ) → specs.promised scale.holds scale.tokens chances (now.at + count)
+            ≡ specs.promised now.holds now.tokens (drop now.at chances) count)
+        × (now.most ≡ specs.gained scale chances now.length)
+        × ((other : ℕ) → other ≤ now.at → specs.gained scale chances other ≤ now.most)
+        × ((other : ℕ) → other < now.length → specs.gained scale chances other < now.most);
+  loop-at-measure = λ now. length now.chances - now.at;
+}
+
 abbrev pub all_known {𝓁} : given.all_known-given {𝓁, _}
 all_known = record {
   loop-index = λ now.

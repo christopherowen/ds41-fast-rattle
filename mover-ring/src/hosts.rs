@@ -15,7 +15,7 @@ use crate::error::{Error, Result};
 use crate::link::{BUFFER, Exchanged, Link, PATIENCE};
 use crate::rounds::{chunk, hop, host_block, host_steps, partner, quarter_sent};
 use crate::topology::{WorldSize, peer_rank};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bytes of a row of the Engram table, and the same with its number before it: `kPhysicalRowBytes` and
 /// `kSparseA2aEntryBytes`.
@@ -86,6 +86,17 @@ impl Hosts<'_> {
         }
     }
 
+    /// Ends when all ranks have come here, and waits for the last one up to `within`: the vote of
+    /// `late_command_vote_locked`.
+    pub fn meet(&mut self, within: Duration) -> Result<()> {
+        match self {
+            Self::Pairs(pairs) => meet_all(&mut pairs.links[..2], within),
+            Self::Pair(pair) => meet_all(std::slice::from_mut(pair.link), within),
+            Self::Triangle(tri) => meet_all(tri.links, within),
+            Self::Ring(ring) => ring.meet(within),
+        }
+    }
+
     /// The best candidate of all ranks for each row. Of two with the same score it is the lower token:
     /// `hypercube_allreduce_argmax`.
     pub fn best(&mut self, mine: &mut [Candidate]) -> Result<()> {
@@ -106,6 +117,20 @@ impl Hosts<'_> {
             Self::Ring(ring) => ring.small(mine),
         }
     }
+}
+
+/// What the ranks tell each other when they meet.
+pub const HERE: u64 = 0x6572_6568_6c6c_6121;
+
+/// Meets the rank at the end of each link, one after the other. Of four ranks, the one at the end of the second link has
+/// already met the fourth. All waits together end at `within`, or a moment later.
+fn meet_all(links: &mut [Link], within: Duration) -> Result<()> {
+    let start = Instant::now();
+    for link in links {
+        let left = within.saturating_sub(start.elapsed()).max(Duration::from_millis(1));
+        check!(Pairs::count_with_timeout(link, HERE, left)? == HERE, "another rank is at something else");
+    }
+    Ok(())
 }
 
 /// A TP2 rank can reach the sparse count handshake while its peer is still

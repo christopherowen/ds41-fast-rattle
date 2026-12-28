@@ -1,0 +1,7 @@
+-- What stands where in a prompt.
+pub mod Letters
+pub mod Source
+pub mod Words
+pub from Letters use *
+pub from Source use *
+pub from Words use *

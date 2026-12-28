@@ -253,7 +253,7 @@ private:
         for (u32 at = 0; at < texts_.size(); ++at) if (writes(texts_[at]) && rng_.below(3)
             && grow(texts_[at], texts_[at].length + kUnsure)) all.push_back(at);
         if (all.empty()) return;
-        const u32 depth = rng_.within(1, kUnsure - 1);
+        const u32 depth = rng_.within(1, kDrafted);
         const bool guesses = rng_.below(2);
         List drafts;
         if (guesses) drafts = draft(all, depth);
@@ -264,6 +264,10 @@ private:
             Piece next{all[at], one.length, {one.at(one.length)}, {}, &one.pages, 0, one.sample};
             if (guesses && rng_.below(5)) next.drafts.assign(drafts.begin() + at * depth,
                 drafts.begin() + at * depth + std::min(left, rng_.within(0, depth)));
+            // Tokens of the text may follow the drafter's.
+            const u32 most = guesses && rng_.once_in(4) ? std::min(left, kUnsure - 1) : 0;
+            while (next.drafts.size() < most && rng_.below(12))
+                next.drafts.push_back(one.at(one.length + 1 + next.drafts.size()));
             pieces.push_back(next);
         }
         const List got = run(kDecode, 0, kLayers, {}, pieces);

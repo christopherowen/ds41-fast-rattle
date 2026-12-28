@@ -146,7 +146,7 @@ impl Miss {
         }
     }
 
-    /// The last pass says nothing about the next one: its request took a branch, or it has a grammar.
+    /// The last pass says nothing about the next one: its request took a branch, or its tokens are looked at.
     #[total]
     pub fn forget(&mut self)
         ensures { self.new ≡ record { at = 0; tokens = []; } }

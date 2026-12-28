@@ -101,3 +101,59 @@ between(at - 32_768, 32_768, 29_000, 51_001)
             return at as u32 - 1;
         }
         at += 1;
+----
+const FURTHER: u32 = 3_630;
+=>
+const FURTHER: u32 = 3_603;
+----
+38_500 + FURTHER * (drafts - 8) + extra
+=>
+38_500 + FURTHER * (drafts - 7) + extra
+----
+const IN_FRONT: u64 = 858_993_459;
+=>
+const IN_FRONT: u64 = 885_993_459;
+----
+const LEAST_EDITED: u32 = 2;
+=>
+const LEAST_EDITED: u32 = 1;
+----
+        if most < more {
+=>
+        if most <= more {
+----
+        holds = (holds as u64 * lesser(chances[at], ONE as u32) as u64 / ONE) as u32;
+=>
+        holds = (holds as u64 * lesser(chances[at], ONE as u32 / 2) as u64 / ONE) as u32;
+----
+        tokens += holds as u64;
+=>
+        tokens += scale.holds as u64;
+----
+        let time = price(scale.own + at as u32, scale.extra) - scale.base;
+=>
+        let time = price(scale.own + at as u32 - 1, scale.extra) - scale.base;
+----
+            length = at as u32;
+=>
+            length = at as u32 - 1;
+----
+if takes < brings { brings - takes } else { 0 }
+=>
+if takes < brings { brings } else { 0 }
+----
+            (self.rate, 1000)
+=>
+            (self.rate, 1001)
+----
+        let base = 2100 + 250 * most;
+=>
+        let base = 2100 + 250 * most + extra;
+----
+best_length(&Scale { holds, tokens: 0,
+=>
+best_length(&Scale { holds, tokens: ONE,
+----
+let now = lesser(tokens, 64) as u64 * 1000 * ONE / price(all, extra) as u64;
+=>
+let now = lesser(tokens, 64) as u64 * 1000 * ONE / price(count, extra) as u64;

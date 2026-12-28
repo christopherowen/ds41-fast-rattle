@@ -10,6 +10,10 @@
 //!
 //! An order goes over the cards if all movers get it and it fits into a message. The messages have numbers, so all
 //! ranks have to agree on that. It only depends on the order itself and on the kind of the network.
+//!
+//! One that doesn't fit only comes over TCP, and a network such as Wi-Fi may hold it back for seconds. The ranks that
+//! have it would begin, wait for the others on the ring, and give up after 5 s. So all ranks first meet over the cards,
+//! with more time. The C++ does that since v0.20.1 (`late_command_vote_locked`).
 
 use crate::check;
 use crate::error::Result;
@@ -26,6 +30,9 @@ const WATCHED: Duration = Duration::from_millis(2);
 const LOOKS: u32 = 64;
 /// How long rank 0's copy may take if the engine's was first.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How much later than the first rank the last one may get an order that doesn't go over the cards. Rank 0's engine
+/// waits longer for its own mover: `kVisionStagedForwardDeadlineMs`.
+pub const LATEST: Duration = Duration::from_secs(30);
 
 /// What this rank does with orders over the cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,12 +44,16 @@ pub struct Early {
 }
 
 impl Early {
-    /// Whether an order of so many words goes over the cards too. An engine may answer `Map` and `Unmap` itself, and
-    /// then its mover never sees them. `Load` comes before there is a ring, and `Stop` ends it.
+    /// Whether an order of so many words goes over the cards too.
     pub fn has(self, order: &Order, words: usize) -> bool {
-        let to_all = !matches!(order, Order::Load { .. } | Order::Map { .. } | Order::Unmap { .. } | Order::Stop);
-        to_all && 8 + 4 * words <= self.most
+        is_for_all(order) && 8 + 4 * words <= self.most
     }
+}
+
+/// Whether all movers get an order and may use the ring for it. An engine may answer `Map` and `Unmap` itself, and then its
+/// mover never sees them. `Load` comes before there is a ring, and `Stop` ends it.
+pub fn is_for_all(order: &Order) -> bool {
+    !matches!(order, Order::Load { .. } | Order::Map { .. } | Order::Unmap { .. } | Order::Stop)
 }
 
 /// Waits a moment for the next order. If it comes over the cards first, then it is in `order`.

@@ -1,0 +1,107 @@
+-- Earlier text with changes, in the drafter's place or behind its tokens.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Edited {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ, ◌≤◌
+from Rattle.edits.specs use Real
+from Rattle.edits.types use Drafted
+use Rattle.guesses.crate.needs {𝓁} as goal
+from Rattle.guesses.specs use draft_chances, draft_tokens
+from Rattle.guesses.types use Plan
+from Rattle.tokens.specs.Words use Vocabulary
+from Rattle.vocabulary.specs use Words
+from Rattle.vocabulary.specs.Lemmas.Words use join-words, more-words, no-words, take-words
+from native.List use length, length-take, take
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+real-words : (vocabulary : Vocabulary) (specials : List ℕ) (draft : List Drafted) → Real vocabulary specials draft
+    → Words (draft_tokens draft)
+real-words _ _ [] _ = no-words
+real-words vocabulary specials (one ∷ rest) (here, _, later) =
+    more-words {token = one.token} {rest = draft_tokens rest} here (real-words vocabulary specials rest later)
+
+tokens-long : (draft : List Drafted) → length (draft_tokens draft) ≡ length draft
+tokens-long [] = refl
+tokens-long (_ ∷ rest) = ap suc (tokens-long rest)
+
+chances-long : (draft : List Drafted) → length (draft_chances draft) ≡ length draft
+chances-long [] = refl
+chances-long (_ ∷ rest) = ap suc (chances-long rest)
+
+-- So many of a draft's tokens are no more than it has.
+first-few : {tokens : List ℕ} {all : List Drafted} (count : ℕ) (draft : List Drafted)
+    → tokens ≡ take count (draft_tokens all) → all ≡ draft → length tokens ≤ length draft
+first-few count draft is same =
+    let long = ap length (is ∙ ap (λ all. take count (draft_tokens all)) same)
+          ∙ length-take count (draft_tokens draft) in
+    omega only (long, tokens-long draft)
+
+pub edited-front-edited-count-requires : goal.edited-front-edited-count-requires-goal
+edited-front-edited-count-requires it =
+    let (right, _, _, _) = it.requires in
+    let (_, few) = it.draft-draft.ensures.few in
+    let long = ap length (it.as_slice-2.ensures.value ∙ it.chances_of.ensures.value
+          ∙ ap draft_chances it.as_slice.ensures.value) ∙ chances-long it.draft-draft.result in
+    (right, it.depth-depth.ensures.few.1, omega only (long, few), omega only it.extra_of-extra.ensures.few)
+
+pub edited-front-returns-clause-few : goal.edited-front-returns-clause-few-goal
+edited-front-returns-clause-few it =
+    let (_, few) = it.draft-draft.ensures.few in
+    let short = first-few it.edited-count.result it.draft-draft.result it.first.ensures.value
+          it.as_slice-3.ensures.value in
+    omega only (short, few)
+
+pub edited-front-returns-clause-words : goal.edited-front-returns-clause-words-goal
+edited-front-returns-clause-words it =
+    subst Words
+      (sym (it.first.ensures.value
+        ∙ ap (λ draft. take it.edited-count.result (draft_tokens draft)) it.as_slice-3.ensures.value))
+      (take-words it.edited-count.result (draft_tokens it.draft-draft.result)
+        (real-words it.args.vocabulary.now it.in-Some.field-0.edits.specials it.draft-draft.result
+          it.draft-draft.ensures.real))
+
+pub edited-behind-edited_after-count-requires : goal.edited-behind-edited_after-count-requires-goal
+edited-behind-edited_after-count-requires it =
+    let (right, _, _, _) = it.requires in
+    let (few, less) = it.draft-draft.ensures.few in
+    let long = ap length (it.as_slice-3.ensures.value ∙ it.chances_of-chances.ensures.value
+          ∙ ap draft_chances it.as_slice-2.ensures.value) ∙ chances-long it.draft-draft.result in
+    let most : it.lesser-2.result ≤ 15 = grind only it.lesser-2.ensures.value in
+    (right, it.if-own-gt8.is, it.all_right-holds.ensures.value,
+      omega only (long, few, it.less-most.ensures.value, most, less, it.if-own-gt8.is),
+      omega only it.extra_of.ensures.few)
+
+pub edited-behind-returns-clause-few : goal.edited-behind-returns-clause-few-goal
+edited-behind-returns-clause-few it some =
+    let (few, _) = it.draft-draft.ensures.few in
+    let short = first-few it.edited_after-count.result it.draft-draft.result it.first.ensures.value
+          it.as_slice-4.ensures.value in
+    let most : it.lesser-2.result ≤ 15 = grind only it.lesser-2.ensures.value in
+    omega only (some, short, few, it.less-most.ensures.value, most)
+
+pub edited-behind-returns-clause-words : goal.edited-behind-returns-clause-words-goal
+edited-behind-returns-clause-words it =
+    subst Words
+      (sym (it.first.ensures.value
+        ∙ ap (λ draft. take it.edited_after-count.result (draft_tokens draft)) it.as_slice-4.ensures.value))
+      (take-words it.edited_after-count.result (draft_tokens it.draft-draft.result)
+        (real-words it.args.vocabulary.now it.in-Some.field-0.edits.specials it.draft-draft.result
+          it.draft-draft.ensures.real))
+
+pub impl-Guesses-go_further-invariant_of-deref_mut : goal.impl-Guesses-go_further-invariant_of-deref_mut-goal
+impl-Guesses-go_further-invariant_of-deref_mut it =
+    let plan = it.element-value-4.value in
+    let same : it.element-value.value ≡ plan =
+          grind only (it.element-value.is, it.element-value-4.is, it.deref-plan.ensures.value,
+            it.deref_mut.ensures.before) in
+    let old = take-words plan.own plan.drafts it.invariant_of-value.words in
+    let own = it.copied-drafts.ensures.value ∙ it.part.ensures.value
+          ∙ ap (take it.element-value.value.own) it.as_slice-2.ensures.value
+          ∙ ap (λ (plan : Plan). take plan.own plan.drafts) same in
+    record {
+      words =
+        subst Words (sym it.extend_from_copies.ensures.value)
+          (join-words it.copied-drafts.result it.as_slice-3.result.now (subst Words (sym own) old)
+            (subst Words (sym it.as_slice-3.ensures.value) it.behind-tail.ensures.words));
+    }

@@ -1,0 +1,313 @@
+//! Tokens and their bytes.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.edits.specs use Real, Starts, among, bytes_in, bytes_of };
+ghost { from Rattle.tokens.specs.Prompt use bytes_for_grammar };
+ghost { from RattleGenerated.Prelude use None, Some };
+ghost { from native.List use drop, length };
+ghost { from std.Bool use true };
+ghost { from std.List use ◌++◌ };
+
+use crate::chances::{both, reason, Chances, Reason, COPIED, INSIDE, OF_INSIDE, ONE, SURE};
+use crate::sketch::Sketch;
+use crate::Drafted;
+use fields::letters::{byte_at, is_alpha, is_digit, is_word, lesser, part, stands, ESCAPE};
+use std::vec::Vec;
+use tokens::prompt::END_ID;
+use tokens::vocabulary::Vocabulary;
+
+/// `kUserTokenId` and `kAssistantTokenId`: these start the next message.
+const USER: u32 = 128_803;
+const ASSISTANT: u32 = 128_804;
+/// The model has so many tokens.
+const WORDS: u32 = 129_280;
+/// `kEscLen`
+const ESCAPED: usize = 4;
+/// So many tokens in front of the draft may be made again.
+const BACK: u32 = 24;
+
+/// The text of a request with a draft behind it, and its tokens.
+#[derive(Clone, Copy)]
+pub(crate) struct Answer<'a> {
+    pub text: &'a [u8],
+    /// So many bytes are the request's.
+    pub count: usize,
+    pub tokens: &'a [u32],
+    pub starts: &'a [u32],
+    pub specials: &'a [u32],
+}
+
+/// `bytes_of`: adds the bytes of a token. A token without text, such as the special ones of the chat format, is
+/// `ESCAPE` and three bytes with its number. True for such a one.
+#[total]
+pub(crate) fn push_bytes(vocabulary: &Vocabulary, token: u32, text: &mut Vec<u8>) -> bool
+    ensures adds { text.new ≡ text.old ++ bytes_of vocabulary.now token }
+    ensures special { result ≡ true → bytes_for_grammar vocabulary.now token ≡ None }
+    ensures plain { result ≡ false → (bytes : List ℕ) × (bytes_for_grammar vocabulary.now token ≡ Some bytes) }
+{
+    if let Some(bytes) = vocabulary.bytes(token) {
+        text.extend_from_copies(bytes);
+        return false;
+    }
+    text.push(ESCAPE);
+    text.push(seven(token / 16_384));
+    text.push(seven(token / 128));
+    text.push(seven(token));
+    true
+}
+
+/// The last seven bits of a number, in a byte that isn't ASCII.
+#[total]
+fn seven(number: u32) -> u8
+    ensures { result ≡ 128 + number % 128 }
+{
+    128 + (number % 128) as u8
+}
+
+/// The number of the token without text whose bytes start here, if it is one that the request had.
+#[total]
+fn special_at(text: &[u8], at: usize, specials: &[u32]) -> Option<u32> {
+    let bytes = part(text, at, at.saturating_add(ESCAPED));
+    let [_, high, middle, low] = bytes else {
+        return None;
+    };
+    let token = (*high % 128) as u32 * 16_384 + (*middle % 128) as u32 * 128 + (*low % 128) as u32;
+    if crate::is_in(specials, token) { Some(token) } else { None }
+}
+
+/// `safe_cut`: whether the tokenizer splits between two bytes whatever stands around them.
+#[total]
+fn splits(one: u8, other: u8) -> bool {
+    if 0x80 <= one || 0x80 <= other {
+        return false;
+    }
+    if is_digit(one) != is_digit(other) {
+        return true;
+    }
+    if is_digit(one) {
+        return false;
+    }
+    let blank = other == b' ' || other == b'\t';
+    if one == b'\n' {
+        return !blank && other != b'\n' && other != b'\r';
+    }
+    if is_alpha(one) {
+        return !is_alpha(other);
+    }
+    b' ' < one && blank
+}
+
+/// `ends_unit`: the text stops in front of a value. This says if its last token is complete whatever the value is.
+#[total]
+fn ends_unit(text: &[u8]) -> bool {
+    if text.len() < 2 {
+        return false;
+    }
+    let (last, before) = (text[text.len() - 1], text[text.len() - 2]);
+    if is_word(last) || last == b' ' || last == b'\n' {
+        return false;
+    }
+    before == b' ' || !(is_word(before) || before == b'\n')
+}
+
+/// How many bytes in front are whole characters, if the text is UTF-8 but for a character that isn't whole at its end.
+#[total]
+fn whole(text: &[u8]) -> Option<usize> {
+    let (mut left, mut low, mut high, mut whole, mut at) = (0, 0x80, 0xbf, 0, 0);
+    while at < text.len() {
+        let byte = text[at];
+        if left == 0 {
+            (left, low, high) = after_first(byte)?;
+        } else {
+            if byte < low || high < byte {
+                return None;
+            }
+            (left, low, high) = (left - 1, 0x80, 0xbf);
+        }
+        at += 1;
+        if left == 0 {
+            whole = at;
+        }
+    }
+    Some(whole)
+}
+
+/// How many bytes follow the first one of a character, and from where to where the next one may be.
+#[total]
+fn after_first(byte: u8) -> Option<(u32, u8, u8)> {
+    if byte < 0x80 {
+        Some((0, 0x80, 0xbf))
+    } else if byte < 0xc2 {
+        None
+    } else if byte < 0xe0 {
+        Some((1, 0x80, 0xbf))
+    } else if byte < 0xf0 {
+        Some((2, if byte == 0xe0 { 0xa0 } else { 0x80 }, if byte == 0xed { 0x9f } else { 0xbf }))
+    } else if byte < 0xf5 {
+        Some((3, if byte == 0xf0 { 0x90 } else { 0x80 }, if byte == 0xf4 { 0x8f } else { 0xbf }))
+    } else {
+        None
+    }
+}
+
+/// `encode`: the tokens of a text. Around a token without text it is split. Nothing if it isn't UTF-8 otherwise.
+#[total]
+fn encode(vocabulary: &Vocabulary, text: &[u8], specials: &[u32]) -> Option<Vec<u32>> {
+    let (mut tokens, mut at) = (Vec::new(), 0);
+    while at < text.len() {
+        let mut end = at;
+        while end < text.len() && text[end] != ESCAPE {
+            end += 1;
+        }
+        if at < end {
+            let piece = part(text, at, end);
+            let piece = part(piece, 0, whole(piece)?);
+            if piece.len() == 0 {
+                return None;
+            }
+            vocabulary.push_text(piece, &mut tokens);
+        }
+        // Without its number, a change has mixed it up.
+        let Some(token) = special_at(text, end, specials) else {
+            return Some(tokens);
+        };
+        tokens.push(token);
+        at = end.saturating_add(ESCAPED);
+    }
+    Some(tokens)
+}
+
+/// Where to start: a token of the answer in front of which the tokenizer always splits, and where that starts in the
+/// text.
+#[total]
+fn cut_of(answer: Answer) -> Option<(usize, usize)>
+    ensures {
+        (token cut : ℕ) → result ≡ Some (token, cut) → token ≤ length answer.tokens.now × cut ≤ answer.count
+    }
+{
+    let (mut token, mut cut, mut left) = (answer.tokens.len(), answer.count, BACK);
+    while 0 < left && 0 < token && token <= answer.starts.len() {
+        let start = lesser(answer.starts[token - 1] as usize, cut);
+        let before = byte_at(answer.text, cut.saturating_sub(1));
+        if splits(before, byte_at(answer.text, cut)) || byte_at(answer.text, start) == ESCAPE {
+            return Some((token, cut));
+        }
+        token -= 1;
+        cut = start;
+        left -= 1;
+    }
+    None
+}
+
+/// Whether these tokens start with the others.
+#[total]
+fn starts_with(tokens: &[u32], from: usize, start: &[u32]) -> bool {
+    let mut at = 0;
+    while at < start.len() {
+        let here = from.saturating_add(at);
+        if here >= tokens.len() || tokens[here] != start[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// `tokenize`: the tokens of the sketch, at most `most`. The tokens of the request in front of it and those ahead have
+/// to come out the same, or there are none. They end with the answer, and before the next message.
+#[total]
+pub(crate) fn tokens_of(
+    vocabulary: &Vocabulary,
+    chances: &Chances,
+    asks: bool,
+    answer: Answer,
+    sketch: &Sketch,
+    ahead: &[u32],
+    most: usize,
+) -> Vec<Drafted>
+    requires { answer.count + sketch.now.given ≤ length answer.text.now }
+    ensures few { length result ≤ most }
+    ensures real { Real vocabulary.now answer.specials.now result }
+    ensures spelled { Starts (drop (answer.count + sketch.now.given) answer.text.now) (bytes_in vocabulary.now result) }
+{
+    let mut draft = Vec::new();
+    let Some((first, cut)) = cut_of(answer) else {
+        return draft;
+    };
+    let text = part(answer.text, cut, answer.text.len());
+    let Some(tokens) = encode(vocabulary, text, answer.specials) else {
+        return draft;
+    };
+    let own = answer.tokens.split_at(first).1;
+    if !starts_with(tokens.as_slice(), 0, own) || !starts_with(tokens.as_slice(), own.len(), ahead) {
+        return draft;
+    }
+    let head = answer.count.saturating_sub(cut);
+    let (mut at, mut from) = (own.len().saturating_add(ahead.len()), head.saturating_add(sketch.given));
+    while at < tokens.len() && draft.len() < most {
+        let token = tokens[at];
+        if token == USER || token == ASSISTANT || token >= WORDS {
+            return draft;
+        }
+        let mut bytes = Vec::new();
+        let is_special = push_bytes(vocabulary, token, &mut bytes);
+        if !stands(text, from, bytes.as_slice()) {
+            return draft;
+        }
+        let end = from.saturating_add(bytes.len());
+        let stays = if is_special { crate::is_in(answer.specials, token) } else { is_done(text, end, sketch.closed) };
+        if !stays {
+            return draft;
+        }
+        let (chance, reason) = chance_of(chances, asks, sketch, from - head, end - head, draft.len());
+        draft.push(Drafted { token, chance, reason });
+        if token == END_ID {
+            return draft;
+        }
+        from = end;
+        at += 1;
+    }
+    draft
+}
+
+/// Whether a token that ends at `end` stays the same whatever follows the text.
+#[total]
+fn is_done(text: &[u8], end: usize, closed: bool) -> bool {
+    if end >= text.len() {
+        return closed && ends_unit(text);
+    }
+    end + 1 < text.len() || closed || splits(byte_at(text, end.saturating_sub(1)), byte_at(text, end))
+}
+
+/// The chance of a token with the bytes from `from` to `end` of the sketch, and its reason.
+#[total]
+fn chance_of(
+    chances: &Chances,
+    asks: bool,
+    sketch: &Sketch,
+    from: usize,
+    end: usize,
+    before: usize,
+) -> (u32, Reason) {
+    let (mut chance, mut why, mut at) = (ONE, SURE, from);
+    while at < end && at < sketch.reasons.len() {
+        let one = sketch.reasons[at];
+        if one != SURE {
+            chance = both(chance, chances.of(one, asks));
+            if why == SURE {
+                why = one;
+            }
+        }
+        at += 1;
+    }
+    if why != SURE {
+        return (chance, why);
+    }
+    let kind = byte_at(sketch.kinds.as_slice(), from);
+    if kind == INSIDE {
+        return (OF_INSIDE, INSIDE);
+    }
+    // The token before was right.
+    let kind = if kind == COPIED && 0 < before { reason(COPIED, 1) } else { kind };
+    (chances.of(kind, asks), kind)
+}

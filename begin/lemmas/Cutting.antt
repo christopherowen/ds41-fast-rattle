@@ -128,7 +128,7 @@ run-bare asked work {ready} runs reads place row found =
     let fits = each-fits work.kind work.from work.to (prompt_of asked) whole work.parts first {last = ran} steps place row found in
     let isnt : eqb work.kind 2 ≡ false = grind only reads in
     let bare : eqb (length row.drafts) 0 ≡ true =
-      sym (ap (λ test. cond test (leb (rows_of row) 9) (eqb (length row.drafts) 0)) isnt) ∙ fits in
+      sym (ap (λ test. cond test (leb (rows_of row) 16) (eqb (length row.drafts) 0)) isnt) ∙ fits in
     grind only bare
 
 -- ## The cuts

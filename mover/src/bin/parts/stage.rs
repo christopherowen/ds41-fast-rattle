@@ -397,7 +397,7 @@ impl Run<'_> {
         let mut parts = Vec::new();
         for slot in slots {
             let tokens = if self.random.one_in(5) { 1 + self.random.below(8) } else { 1 };
-            let drafts = if self.random.one_in(2) { self.random.below(10 - tokens) } else { 0 };
+            let drafts = if self.random.one_in(2) { self.random.below(17 - tokens) } else { 0 };
             parts.push(self.part(slot, tokens, drafts));
         }
         let asked = vec![Asked { prompt: 0, sample: if self.random.one_in(2) { SAMPLE } else { GREEDY } }; parts.len()];
@@ -683,7 +683,7 @@ impl Run<'_> {
                 let count = part.tokens.len();
                 part.tokens[place % count] = self.random.number(&[IMAGE, IMAGE, 129_279, 129_280]);
             }
-            (7, part) => part.drafts.extend(vec![5; 1 + place % 9]),
+            (7, part) => part.drafts.extend(vec![5; 1 + place % 16]),
             (8, part) => part.tokens.push(7),
             (9, part) => {
                 part.tokens.pop();

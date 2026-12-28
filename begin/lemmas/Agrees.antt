@@ -583,21 +583,21 @@ mod _ {slot from_ : ℕ} {tokens : List ℕ} {world : World} {stage : Stage}
       let left : now_known.length - from_ ≡ length tokens = omega only (its.0, to) in
       ap (lesser (length tokens)) left ∙ lesser-same (length tokens)
 
-  put_it : Gives (some (put slot (record now_known { last = lesser 16 ran }) stage)) ends_so
-  put_it = (put slot (record now_known { last = lesser 16 ran }) stage, refl,
+  put_it : Gives (some (put slot (record now_known { last = lesser 32 ran }) stage)) ends_so
+  put_it = (put slot (record now_known { last = lesser 32 ran }) stage, refl,
     agrees-put {slot = slot} {world = world} {after = ends_so} {stage = stage}
-      (record now_known { last = lesser 16 ran }) free_slot.0 agrees
+      (record now_known { last = lesser 32 ran }) free_slot.0 agrees
       (record {
         places = λ other differs. at-other slot other (told_of (world.places slot) tokens) world.places differs;
         opens = λ _ _. refl; ready = λ _ _. refl; needs = λ _ _. refl; upper = λ _ _. refl; unsure = λ _ _. refl; checks = refl;
       })
       free_slot.1 ((agrees.slots slot free_slot.0).closed free_slot.1).0
-      (subst (λ place. Same_place place (record now_known { last = lesser 16 ran }))
+      (subst (λ place. Same_place place (record now_known { last = lesser 32 ran }))
         (sym (at-same slot (told_of (world.places slot) tokens) world.places
-          ∙ ap (λ place. told_of place tokens) again)) (its.0, ap (lesser 16) ran_is))
+          ∙ ap (λ place. told_of place tokens) again)) (its.0, ap (lesser 32) ran_is))
       (agrees.slots slot free_slot.0).ready (agrees.slots slot free_slot.0).needs (agrees.slots slot free_slot.0).kept
       (agrees.slots slot free_slot.0).upper
-      (subst (λ place. Recent place (record now_known { last = lesser 16 ran }))
+      (subst (λ place. Recent place (record now_known { last = lesser 32 ran }))
         (sym (at-same slot (told_of (world.places slot) tokens) world.places ∙ ap (λ place. told_of place tokens) again))
         its_kept))
 
@@ -614,12 +614,12 @@ mod _ {slot from_ : ℕ} {tokens : List ℕ} {world : World} {stage : Stage}
       let (last, is, now) = put_it in
       (last,
         ap (λ test. cond test (cond (eqb (from_ + ran) now_known.length && ltb 0 ran)
-            (cond (eqb now_known.last 0) (some (put slot (record now_known { last = lesser 16 ran }) stage)) none) (some stage))
+            (cond (eqb now_known.last 0) (some (put slot (record now_known { last = lesser 32 ran }) stage)) none) (some stage))
           none) test_one
         ∙ ap (λ test. cond test
-            (cond (eqb now_known.last 0) (some (put slot (record now_known { last = lesser 16 ran }) stage)) none) (some stage))
+            (cond (eqb now_known.last 0) (some (put slot (record now_known { last = lesser 32 ran }) stage)) none) (some stage))
           test_two
-        ∙ ap (λ test. cond test (some (put slot (record now_known { last = lesser 16 ran }) stage)) none) test_three
+        ∙ ap (λ test. cond test (some (put slot (record now_known { last = lesser 32 ran }) stage)) none) test_three
         ∙ is, now)
 
 pub may-choose : (slots : List Sampling) {world : World} {stage : Stage} → All_ready slots world → Agrees world stage

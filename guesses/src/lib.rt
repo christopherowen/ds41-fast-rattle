@@ -9,6 +9,8 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
+mod edited;
+
 ghost { from Rattle.drafts.specs use All_there, Each_few, Whole, count_of, drafting, is_copy, is_table, with_certain };
 ghost { from Rattle.alone.specs use Right as Alone_right };
 ghost { from Rattle.earns.specs use Right as Earned_right };
@@ -19,8 +21,9 @@ ghost { from Rattle.routes.specs use Right as Known };
 ghost { from Rattle.vocabulary.specs use All_words, Tells, Words };
 ghost {
     from Rattle.guesses.specs use
-        All_able, All_left, All_served, Asked_right, Each_inside, Each_short, Empty, Good, Inside, Learns, Likely_words, New_beside, Plans, Question_there, Ran,
-        Right, Served, Was_open, all_of, as_planned, base_of, by_chance, certain_of, chosen_of, counted_of,
+        All_able, All_left, All_served, Asked_right, Each_inside, Each_short, Edited, Empty, Good, Inside, Learns,
+        Likely_words, Longer, New_beside, Plans, Question_there, Ran, Right, Served, Was_open, all_of, as_planned,
+        base_of, by_chance, certain_of, chosen_of, counted_of,
         drafting_of, drawn, ends_same, first_source, fits, flat, follow_of, followed_of, guessed, heard_of,
         is_there_tree, known, last_of,
         later_chances, later_tokens, lesser, likeliest, live, matching, next_miss, numbered, of_one, place_of,
@@ -29,7 +32,9 @@ ghost {
         told_earned, tree_at, use_of
 };
 ghost { from native.List use drop, get_or, length, take };
+ghost { from std.Logic use ◌⊎◌ };
 
+use crate::edited::{behind, front, read_on, Lone};
 use alone::{extra_of, go_on, keep, Alone};
 use chances::{heat_of, read, Heat};
 use copies::Copy;
@@ -42,13 +47,17 @@ use misses::{Guess, Miss};
 use orders::{message, Answer, Drafting, Likely, Order, Sample, SLOTS};
 use routes::Routes;
 use std::mem;
+use std::sync::Arc;
 use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
 use wire::words::starts_with;
 
 /// No pass has more rows.
 const ROWS: u32 = 192;
 /// No slot has more drafts.
-const DRAFTS: u32 = 8;
+const DRAFTS: u32 = 15;
+/// The drafter makes no more for one slot, and a tree has no more.
+const DEEPEST: u32 = 8;
 /// `GlobalScoredPrefixBudget::row_budget`: two slots have so many rows together, if text follows the drafter's tokens.
 const ROWS_OF_TWO: u32 = 12;
 /// So many tokens at the end of a text are compared.
@@ -73,10 +82,12 @@ pub struct Writer<'a> {
     pub sample: Sample,
     /// How many tokens may still come.
     pub left: u32,
-    /// Whether it may have drafts now: the mover can draft for it, and it has no grammar.
+    /// Whether it may have drafts now.
     pub can: bool,
     /// The prompt and all tokens after it.
     pub text: &'a [u32],
+    /// So many of them are the prompt.
+    pub prompt: u32,
     ghost words: { Words text.now },
 }
 
@@ -161,6 +172,8 @@ pub struct Pass<'a> {
     pub experts: &'a [Option<u32>],
     /// The time of rows that ran for it elsewhere, in microseconds.
     pub more: u32,
+    /// `checks_tokens`: its tokens are looked at before it gets them. Then nothing behind a wrong draft is kept.
+    pub held: bool,
     ghost words: { Words tokens.now },
 }
 
@@ -176,6 +189,10 @@ pub struct Guesses {
     tree: Option<Tree>,
     asked: Option<Asked>,
     opened: Option<Open>,
+    vocabulary: Arc<Vocabulary>,
+    lone: Option<Lone>,
+    /// The drafter's last answer: how sure it is of each token.
+    sure: Vec<u32>,
 }
 
 #[total]
@@ -301,7 +318,7 @@ fn study(request: &mut Request, beside: &mut Beside, text: &[u32])
     let left = if beside.learnt < text.len() { text.len() - beside.learnt } else { 0 };
     let end = beside.learnt + if left < AT_ONCE { left } else { AT_ONCE };
     tables.learn(part(text, 0, end), beside.learnt);
-    let certain = if end == text.len() { tables.drafts(text, DRAFTS as usize) } else { Vec::new() };
+    let certain = if end == text.len() { tables.drafts(text, DEEPEST as usize) } else { Vec::new() };
     beside.tables = Some(tables);
     beside.learnt = end;
     request.tell(certain);
@@ -379,7 +396,7 @@ fn first_source(request: &Request, alone: &Alone, limits: Limits) -> Source
     ensures is { result ≡ first_source request.now alone.now limits }
     ensures few { count_of result ≤ 8 }
 {
-    let most = lesser(DRAFTS, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
+    let most = lesser(DEEPEST, lesser(request.room(limits.places), less(lesser(ROWS, limits.rows), 1)));
     let extra = extra_of(request.at());
     let depth = alone.depth(lesser(most, limits.heads), extra);
     if depth == 0 {
@@ -521,7 +538,7 @@ fn terms_of(beside: &Beside, at: u32, lonely: bool, free: bool) -> Terms
 fn numbered(count: usize, sure: usize, seen: usize) -> bool
     ensures { result ≡ numbered count sure seen }
 {
-    0 < count && count <= DRAFTS as usize && count <= sure && count <= seen
+    0 < count && count <= DEEPEST as usize && count <= sure && count <= seen
 }
 
 /// What a slot that writes alone has checked if its tokens are the likeliest ones. Without a number for the first draft
@@ -699,7 +716,7 @@ fn tail_from(request: &Request, drafts: &[u32], limits: Limits, rows: u32) -> Ve
     ensures is { result ≡ tail_from request.now drafts.now limits rows }
     ensures words { Words result }
 {
-    if drafts.len() > DRAFTS as usize {
+    if drafts.len() > DEEPEST as usize {
         return Vec::new();
     }
     let copy = go_on(request.text(), drafts, request.room(limits.places), rows);
@@ -782,9 +799,9 @@ impl Asked {
                 lonely: self.held == 1 && self.who.len() == 1,
                 drafts,
                 own,
-                chances: copied(part(chances, 0, DRAFTS as usize)),
+                chances: copied(part(chances, 0, DEEPEST as usize)),
             });
-            chances = part(chances, DRAFTS as usize, chances.len());
+            chances = part(chances, DEEPEST as usize, chances.len());
             index += 1;
         }
         plans
@@ -815,7 +832,7 @@ fn matching(drafts: &[u32], chosen: &[Option<u32>]) -> usize
 fn rows_of(side: &Option<Side>) -> u32
     ensures is { result ≡ rows_of side.now }
 {
-    if let Some(side) = side { 1 + at_most(side.after.len(), DRAFTS) } else { 0 }
+    if let Some(side) = side { 1 + at_most(side.after.len(), DEEPEST) } else { 0 }
 }
 
 /// `topology_matched`: the pass checked what the tree has, with `beside` rows of a branch, and no text after the drafts.
@@ -830,7 +847,7 @@ fn as_planned(tree: &Tree, plan: &Plan, all: u32, beside: u32) -> bool
 /// drafts were right.
 #[total]
 fn teach(routes: &mut Routes, text: &[u32], pass: Pass, right: u32)
-    requires { Known routes.old × right ≤ 8 }
+    requires { Known routes.old × right ≤ 15 }
     ensures right { Known routes.new }
     ensures is { routes.new ≡ taught routes.old text.now pass right }
 {
@@ -854,24 +871,25 @@ fn teach(routes: &mut Routes, text: &[u32], pass: Pass, right: u32)
 /// How many rows of the branch stay. Before them there are those of the last token and of the drafts that were right.
 #[total]
 fn rows_won(pass: Pass, right: u32) -> u32
-    requires { right ≤ 8 }
+    requires { right ≤ 15 }
     ensures is { result ≡ rows_won pass right }
 {
     if pass.won { less(at_most(pass.tokens.len(), 64), right + 1) } else { 0 }
 }
 
-/// A request that is the only one learns how good its drafts are. The pass gave it so many tokens.
+/// A request that is the only one learns how good its drafts are. The pass gave it so many tokens, and had `all`
+/// drafts.
 #[total]
-fn tell_alone(alone: &mut Alone, plan: &Plan, own: u32, accepted: u32, tokens: usize, at: u32)
-    requires { Alone_right alone.old × own ≤ 8 × accepted ≤ own }
+fn tell_alone(alone: &mut Alone, plan: &Plan, own: u32, accepted: u32, tokens: usize, all: u32, at: u32)
+    requires { Alone_right alone.old × accepted ≤ own × all ≤ 15 }
     ensures right { Alone_right alone.new }
-    ensures is { alone.new ≡ told_alone alone.old plan.now own accepted tokens at }
+    ensures is { alone.new ≡ told_alone alone.old plan.now own accepted tokens all at }
 {
     if plan.lonely && 0 < tokens {
         if is_copy(plan.source) && 0 < own {
             alone.copied(own, accepted);
         } else if !is_table(plan.source) || own == 0 {
-            alone.drafted(own, accepted, at_most(tokens, 64), extra_of(at));
+            alone.drafted(lesser(own, DEEPEST), accepted, at_most(tokens, 64), all, extra_of(at));
         }
     }
 }
@@ -917,12 +935,12 @@ fn learn(request: &mut Request, beside: &mut Beside, plan: &Plan, tree: &Option<
     let accepted = lesser(right, own);
     let won = rows_won(pass, right);
     let at = request.at();
-    let is_wrong = right < all && (0 < tokens.len() && won == 0);
-    tell_alone(&mut beside.alone, plan, own, accepted, tokens.len(), at);
+    let is_wrong = !pass.held && (right < all && (0 < tokens.len() && won == 0));
+    tell_alone(&mut beside.alone, plan, own, accepted, tokens.len(), all, at);
     tell_miss(&mut beside.miss, at, right, is_wrong, chosen);
     tell_earned(&mut beside.earned, tree, plan, all, pass.beside, tokens.len());
     teach(&mut beside.routes, request.text().tokens(), pass, right);
-    let more = lesser(pass.more, 900_000) + ROW * (all - own) + BRANCH_ROW * lesser(pass.beside, DRAFTS);
+    let more = lesser(pass.more, 900_000) + ROW * (all - own) + BRANCH_ROW * lesser(pass.beside, DEEPEST);
     request.learn(plan.source, plan.chances.as_slice(), own, accepted, won, more, tokens);
 }
 
@@ -1006,7 +1024,7 @@ fn is_of(tree: &Option<Tree>, slot: usize) -> bool
 
 impl Guesses {
     #[total]
-    pub fn new(limits: Limits) -> Guesses
+    pub fn new(limits: Limits, vocabulary: Arc<Vocabulary>) -> Guesses
         ensures right { Right result }
         ensures is { Empty limits result }
     {
@@ -1016,7 +1034,19 @@ impl Guesses {
             beside.push(empty(0));
             slot += 1;
         }
-        Guesses { limits, turn: 0, requests, beside, plans: Vec::new(), tree: None, asked: None, opened: None }
+        Guesses {
+            limits,
+            turn: 0,
+            requests,
+            beside,
+            plans: Vec::new(),
+            tree: None,
+            asked: None,
+            opened: None,
+            vocabulary,
+            lone: None,
+            sure: Vec::new(),
+        }
     }
 
     /// Every slot has the request that writes there now, or none.
@@ -1047,6 +1077,43 @@ impl Guesses {
     /// answer.
     #[total]
     pub fn plan(&mut self, writers: &[Writer], held: u32, free: bool) -> Option<Order>
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
+        ensures is { Plans writers.now held free self.old self.new result ⊎ Edited held self.old self.new result }
+        ensures able {
+            slots_fit writers.now self.old.limits ≡ true
+              → All_able writers.now writers.now (sources_of self.new writers.now held)
+        }
+        ensures fits { (order : OrderOf) → result ≡ Some order → message_fits order ≡ true }
+    {
+        let order = self.usual(writers, held, free);
+        let fit = slots_fit(writers, self.limits);
+        let [writer] = writers else {
+            return order;
+        };
+        if held != 1 || !fit || !writer.can {
+            return order;
+        }
+        read_on(&mut self.lone, &self.vocabulary, writer);
+        let slot = writer.slot as usize;
+        let (request, beside) = (&self.requests[slot], &self.beside[slot]);
+        let drafts = front(&mut self.lone, &self.vocabulary, request, beside, self.limits);
+        if drafts.len() == 0 {
+            return order;
+        }
+        // It teaches what the tables' drafts do: only that the text went on.
+        let own = at_most(drafts.len(), DRAFTS);
+        let mut plans = Vec::new();
+        plans.push(Plan { slot, source: Source::Table(own), lonely: true, drafts, own, chances: Vec::new() });
+        self.take_in(Settled { plans, tree: None, opened: None });
+        self.asked = None;
+        None
+    }
+
+    /// The same without `edits`.
+    #[total]
+    fn usual(&mut self, writers: &[Writer], held: u32, free: bool) -> Option<Order>
         requires { Right self.old }
         ensures right { Right self.new }
         ensures served { slots_fit writers.now self.old.limits ≡ true → All_served writers.now self.old self.new }
@@ -1198,10 +1265,51 @@ impl Guesses {
         Settled { plans, tree, opened }
     }
 
+    /// Earlier text with changes may follow the drafter's tokens of the only request.
+    #[total]
+    fn go_further(&mut self)
+        requires { Right self.old }
+        ensures right { Right self.new }
+        ensures is { Longer self.old self.new }
+    {
+        if self.plans.len() != 1 {
+            return;
+        }
+        let plan = &self.plans[0];
+        let is_drafted = if let Source::Drafter(_) = plan.source { 0 < plan.own } else { false };
+        let is_forked = if let Some(tree) = &self.tree { rows_of(&tree.side) != 0 } else { false };
+        let slot = plan.slot;
+        if !plan.lonely || !is_drafted || is_forked || slot >= SLOTS as usize {
+            return;
+        }
+        let (request, beside) = (&self.requests[slot], &self.beside[slot]);
+        let tail = behind(&mut self.lone, &self.vocabulary, request, beside, plan, self.sure.as_slice(), self.limits);
+        if tail.len() == 0 {
+            return;
+        }
+        let mut drafts = copied(part(plan.drafts.as_slice(), 0, plan.own as usize));
+        drafts.extend_from_copies(tail.as_slice());
+        self.plans[0].drafts = drafts;
+    }
+
     /// The answer to the order of `plan`. It is false if the lists don't have the lengths that the order asked for, or
     /// if there was no order. After a wrong answer no slot has drafts.
     #[total]
     pub fn heard(&mut self, answer: &Answer) -> bool
+        requires { Right self.old × (in_vocabulary answer.now ≡ true) }
+        ensures right { Right self.new }
+        ensures is {
+            Longer (heard_of self.old answer.now).0 self.new × (result ≡ (heard_of self.old answer.now).1)
+        }
+    {
+        let fits = self.usual_heard(answer);
+        self.sure = if let Answer::Drafts { sure, .. } = answer { copied(sure.as_slice()) } else { Vec::new() };
+        self.go_further();
+        fits
+    }
+
+    #[total]
+    fn usual_heard(&mut self, answer: &Answer) -> bool
         requires { Right self.old × (in_vocabulary answer.now ≡ true) }
         ensures right { Right self.new }
         ensures is { (self.new ≡ (heard_of self.old answer.now).0) × (result ≡ (heard_of self.old answer.now).1) }
@@ -1216,7 +1324,7 @@ impl Guesses {
             return false;
         };
         let number = drafters(asked.sources.as_slice());
-        let all = lesser(deepest(asked.sources.as_slice()), DRAFTS) * at_most(number, SLOTS);
+        let all = lesser(deepest(asked.sources.as_slice()), DEEPEST) * at_most(number, SLOTS);
         if tokens.len() != all as usize || sure.len() != all as usize || seen.len() != all as usize
             || others.len() != (if number == 1 { 2 * all } else { 0 }) as usize
         {
@@ -1250,6 +1358,19 @@ impl Guesses {
     /// if there was no question. If a token is missing, the plan stays as it is.
     #[total]
     pub fn followed(&mut self, answer: &Answer) -> bool
+        requires { Right self.old × (in_vocabulary answer.now ≡ true) }
+        ensures right { Right self.new }
+        ensures is {
+            Longer (followed_of self.old answer.now).0 self.new × (result ≡ (followed_of self.old answer.now).1)
+        }
+    {
+        let fits = self.usual_followed(answer);
+        self.go_further();
+        fits
+    }
+
+    #[total]
+    fn usual_followed(&mut self, answer: &Answer) -> bool
         requires { Right self.old × (in_vocabulary answer.now ≡ true) }
         ensures right { Right self.new }
         ensures is { (self.new ≡ (followed_of self.old answer.now).0) × (result ≡ (followed_of self.old answer.now).1) }
@@ -1309,7 +1430,7 @@ impl Guesses {
     fn of(&self, writer: &Writer, slot: u32, rows: u32) -> Vec<u32>
         requires { Right self.now × slot < 64 }
         ensures is { result ≡ of_one self.now writer.now slot rows }
-        ensures few { length result ≤ lesser 8 rows }
+        ensures few { length result ≤ lesser 15 rows }
         ensures inside { Inside self.now.limits.places writer.now result }
         ensures words { Words result }
     {
