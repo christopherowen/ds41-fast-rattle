@@ -50,7 +50,7 @@ fn writer<'a>(engine: &'a Engine, lines: &[Line], stage: &Stage, shown: &Shown, 
     let (count, line) = (text.len() as u32, line_of(lines, job.id).unwrap());
     // The mover wouldn't take a slot that has a picture to come.
     let can = can_draft(stage, slot, held) && !shown.has_places(slot);
-    Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can, text })
+    Some(Writer { slot, id: job.id, sample: line.sample, left: job.end - count, can, text, prompt: job.prompt })
 }
 
 /// Whether the drafter can go on from the last row of a slot, which has `held` tokens. Then `stage` lets the order through.

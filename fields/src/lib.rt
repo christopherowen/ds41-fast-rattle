@@ -1,0 +1,15 @@
+//! Fields of a prompt, and where it has their next values.
+//!
+//! An answer often repeats earlier text with other values: those of the next line of a table, or what stands behind the
+//! same key of the next record. `source` finds the next value by the column of the last one or by the key in front of
+//! it, and `words` finds where a value stands in the prompt. Both look only near one place, so a long prompt takes them
+//! no longer than a short one.
+//!
+//! Ports of the parts of `ds41_edit_copy.hpp` that only read the prompt.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod letters;
+pub mod source;
+pub mod words;

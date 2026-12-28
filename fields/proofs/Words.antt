@@ -1,0 +1,52 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.fields.crate.needs {𝓁} as goal
+from Rattle.fields.specs use all_whole, stands_whole, whole_at
+from native.List use length, length-append
+from std.Bool use true, ◌&&◌
+from std.List use List, [], reverse, reverse-cons, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+all-joined : (text value one other : List ℕ)
+    → all_whole text value (one ++ other) ≡ all_whole text value one && all_whole text value other
+all-joined _ _ [] _ = refl
+all-joined text value (place ∷ one) other = grind only (all-joined text value one other)
+
+all-reversed : (text value places : List ℕ) → all_whole text value places ≡ true
+    → all_whole text value (reverse places) ≡ true
+all-reversed _ _ [] all = all
+all-reversed text value (place ∷ rest) all =
+    ap (all_whole text value) (reverse-cons place rest) ∙ all-joined text value (reverse rest) [ place ]
+      ∙ grind only (all-reversed text value rest, all)
+
+whole-here : (text value : List ℕ) (at first : ℕ) → stands_whole text at first value ≡ true
+    → whole_at text value (at - first) ≡ true
+whole-here _ _ _ _ is = grind only is
+
+pub words-impl-Words-places-loop-left-preserved : goal.words-impl-Words-places-loop-left-preserved-goal
+words-impl-Words-places-loop-left-preserved it =
+    let (few, whole) = it.loop-left.invariant in
+    elim it.if-stands_whole.branch [
+      | inl way ↦
+          let old = it.loop-left.places in
+          let place = it.element-value-2.value.at - it.first_word-first.result in
+          let new : it.if-stands_whole.places ≡ old ++ [ place ] = way.places-is ∙ way.push.ensures.value in
+          let more : length it.if-stands_whole.places ≡ length old + 1 = ap length new ∙ length-append old [ place ] in
+          let here : whole_at it.args.prompt.now it.args.value.now place ≡ true =
+              whole-here it.args.prompt.now it.args.value.now it.element-value-2.value.at it.first_word-first.result
+                (sym it.stands_whole.ensures.is ∙ way.if-stands_whole.is) in
+          (omega only (more, it.if-len-most.is, it.len-then-next-len.ensures.value),
+            ap (all_whole it.args.prompt.now it.args.value.now) new
+              ∙ all-joined it.args.prompt.now it.args.value.now old [ place ] ∙ grind only (whole, here))
+      | inr way ↦ grind only (few, whole, way.places-is)
+    ]
+
+pub words-impl-Words-places-returns-clause-whole : goal.words-impl-Words-places-returns-clause-whole-goal
+words-impl-Words-places-returns-clause-whole it =
+    let (_, whole) = it.loop-left.invariant in
+    let turned : it.borrow-deref_mut.new ≡ reverse it.loop-left.places =
+        grind only (it.deref_mut.ensures.before, it.deref_mut.ensures.after, it.reverse.ensures.value) in
+    ap (all_whole it.args.prompt.now it.args.value.now) turned
+      ∙ all-reversed it.args.prompt.now it.args.value.now it.loop-left.places whole

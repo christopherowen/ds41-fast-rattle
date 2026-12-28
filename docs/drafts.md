@@ -2,7 +2,8 @@
 
 Rank 0 decides before each decode pass where drafts come from, how many each slot gets, and which of them are checked.
 This is a list of these decisions in ds41-fast at d29e908, with what runs by default. The lines are of
-`src/engine/12_step_tp4.cuh` where no file is named. "Ported" names the package here.
+`src/engine/12_step_tp4.cuh` where no file is named. "Ported" names the package here. Lines with "v0.20.2" in front are
+of that release.
 
 "By default" means what `scripts/cluster_4x_start.sh` starts: four ranks, 64 slots, and the switches it sets itself.
 One of them decides about drafts: `DS41_SPEC_K=5`. Without the script the engine's own default is 0
@@ -15,8 +16,8 @@ original with no `DS41_*` set.
 
 | Slots that decode | Sampling | Drafter's depth | What is checked |
 |---|---|---|---|
-| 1, and no other request | greedy | 5, 6, 7 or 8 by what was accepted | depth and siblings chosen together, or a copy |
-| 1, and no other request | temperature above 0 | the same | a tree with at most one branch, or a copy |
+| 1, and no other request | greedy | 5, 6, 7 or 8 by what was accepted | depth and siblings chosen together, or a copy, or up to 15 tokens of earlier text with changes |
+| 1, and no other request | temperature above 0 | the same | a tree with at most one branch, or one of the two copies |
 | 1, but others wait or read their prompts | any | 5, or 7 after 5 accepted drafts | the same as for one request: the trees only ask for one slot that decodes |
 | 2 to 7 | any | 5, or 7 for a slot whose runs are long | shares by expected tokens per time |
 | 8 to 16 | any | 3, 5 or 7, the same for all slots | the same |
@@ -39,6 +40,7 @@ in the lines 4925 to 4955, and here in `forms`.
 | Rows for more than 16 slots | 2249–2269, `predraft_slot_cap` | on | count of slots, steps so far | `drafts` |
 | Fewer drafts for a slot that is ahead | `compute_straggler_slot_caps` | off: `DS41_B18_LEAD_CUTOFF` is 0 | | |
 | No drafts from so many slots on | `c64_k0_min_slots` | off: 0 | | |
+| Earlier text with changes for one stream | v0.20.2: 3238–3257, `ds41_edit_copy.hpp` | on, before all other sources: greedy, or `top_p` 1 and `top_k` 0 | the bytes of the text, prices | `edits`: `alone` says how long |
 | A copy from the text for one stream | 2433–2475, `select_pld_draft` | on: greedy, or `top_p` 1 and `top_k` 0 | text, match, drafts | `alone`: `copies` finds it |
 | A copy from the text otherwise | 2478–2513, `AdaptiveWideCopyPolicy` | on | text, what copies did before | `drafts`: `copies` finds it, `habits` says how long |
 | A guess from tables of what followed what | 2583–2620, `query_draft` in `ds41_tage_ras.hpp` | on for greedy slots without a copy: a table of 3.4 MiB for each request | the last 34 tokens | `guess`: `guesses` asks it, and `drafts` takes four tokens or more |
@@ -58,6 +60,7 @@ in the lines 4925 to 4955, and here in `forms`.
 | The tree of one stream, greedy | 3892–4000, `ds41_c1_opt_tree.hpp` | on | two candidates for each depth, and no experts | `tree` |
 | A line of 8 drafts instead of the tree | 3839–3868, `should_choose_linear_k8` | on | prices, whether 9 rows were tried | `eight` in `tree` |
 | The other token of the last miss as a branch | `WrongPathReuseState` in `ds41_gumbel_top8_switch.hpp` | on, one stream, sampled | what the target chose after a miss | `misses` changes the chances |
+| Going on after the drafts with changed text | v0.20.2: 5333–5363 | on for one stream without a branch, up to 15 drafts in all, at any temperature | the bytes of the text with the drafts, how sure the drafter is, prices | `edits`: `alone` says how long |
 | Going on after the drafts from the text | 4215–4560, `propose_for_tail` | on for 1 or 2 requests, up to 4 tokens, but not after a tree that has a bound: a sampled one, or a greedy one with a branch or fewer drafts | text with the drafts | `alone`: `copies` finds it |
 | The same with other words, or from the tables of what followed what | 4473, `SkeletonSamIndex::extend_chain`, and 4490, `query_post_dspark_chain` | on where the text has no such place | as above | left out, see below |
 | Whether a branch has a slot and its pages | 4588–4850 | on | free slots and pages | `drive` and `serve` |
@@ -81,11 +84,11 @@ loop has one `Guesses`, made with `Limits`: `places` is the length of the model,
 and `heads` for how many the mover gives chances.
 
 1. Before a pass in which slots write, `plan(writers, held, free)`. A `Writer` is a slot with its request's number, its
-   sampling, how many tokens may still come, whether it may draft now, and its whole text. `held` is how many requests
-   the engine has, also those that wait: with one, its own rules decide, and with up to two, text may follow the
-   drafter's tokens. `free` says that a slot that writes alone may have a branch. If there is an order, the mover gets it.
-   Only slots that may draft are in it (`ensures able`), each with a depth above zero and within its room, so the mover
-   never refuses it (`drive/proofs/Drafting.antt`).
+   sampling, how many tokens may still come, whether it may draft now, its whole text, and how much of that is the
+   prompt. `held` is how many requests the engine has, also those that wait: with one, its own rules decide, and with up
+   to two, text may follow the drafter's tokens. `free` says that a slot that writes alone may have a branch. If there
+   is an order, the mover gets it. Only slots that may draft are in it (`ensures able`), each with a depth above zero
+   and within its room, so the mover never refuses it (`drive/proofs/Drafting.antt`).
 2. `heard(answer)` with the answer to that order. If it is false, no slot has drafts. Then `follow()`: if it has an
    order, `followed(answer)` gets the answer.
 3. `ready(writers)` has the drafts of each slot number, whenever the pass runs. It may be asked more than once, and
@@ -115,18 +118,49 @@ What happens inside, with several slots:
 
 With one request in the engine:
 
-1. `alone` says how deep the drafter goes. A copy from the text comes first, by the rule of `alone` if the request is
-   greedy or has neither `top_p` nor `top_k`, and otherwise by the usual one.
+1. `alone` says how deep the drafter goes. Earlier text with changes comes first (`front` in `guesses/src/edited.rt`),
+   and then the drafter gets no order. A copy from the text is next, by the rule of `alone` if the request is greedy or
+   has neither `top_p` nor `top_k`, and otherwise by the usual one.
 2. `misses` changes how likely the drafter's tokens are, and `alone::keep` leaves out the unlikely ones. Both need a
    sampled request, and both also work for a slot that writes alone while others wait.
 3. `tree::greedy` says for a greedy request how many of the drafter's tokens are worth their time, and whether another
    token beside them is. For a sampled one `branch` does, which also looks at the experts of the tokens (`routes`). What
    a microsecond is worth comes from `earns`. This too works for a slot that writes alone while others wait.
-4. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
+4. If there is no branch, `edits` goes on behind the drafter's tokens (`behind`). What it finds takes the place of the
+   up to four tokens of the text.
+5. After the pass, `alone` hears what became of the drafts too. `misses` hears it in every pass: it keeps what the
    model chose after the first wrong draft. `earns` hears it if the pass was just what `tree` had chosen, with no text
    after the drafts and none of them left out later. The time that it hears is the plan's, and not a measured one.
 
 [Below](#a-pass-with-a-branch) is how a branch runs.
+
+## Earlier text with changes
+
+Structured answers repeat with differences: the next record of a list, a file with a name changed, a quotation with a
+number in front of each line. A copy ends at the first difference. `edits` keeps a cursor in the earlier text, at the
+place that corresponds to the end of the answer, and learns within the request what changes on the way: which value a
+field takes, which word is replaced by which, and what is put in or left out at which kind of place. The draft is the
+earlier text with these differences put in, up to the first field that nothing explains. It is the port of
+`ds41_edit_copy.hpp`.
+
+- **It works on bytes.** The same value has other tokens behind a comma than behind a quotation mark. So the drive hands
+  the vocabulary on to `guesses`. The bytes become tokens again as the tokenizer would write them, from a place where it
+  always splits, up to 24 tokens before the end of the answer. If the tokens from there to the end don't come out as
+  they are, there is no draft.
+- **Each token has a chance** by the reason for it, which is corrected by what was right in this request.
+  `alone::edited` and `edited_after` take the length that brings the most tokens beyond what the drafter brings in the
+  same time. In place of the drafter it has to promise 0.2 tokens more. One token alone is never taken.
+- **What is proved:** a draft has at most 15 tokens and no more than were asked for. The model has each of them, one
+  without text only if the request had it before, and together they spell the bytes that the rules made. Making one
+  leaves everything as it was, and nothing panics or runs forever, whatever the text. For `alone`, that no other length
+  is better by its prices. Not proved is which text comes out: `tests/edits_diff.cpp` compares that with the original.
+- **Memory and time.** Only the request that was alone last has an `Edits`. A long prompt is read over several passes,
+  at most 16,384 tokens in each, or 512 of the answer, and until then there are no such drafts. The original reads all
+  of it at once.
+- **What it teaches:** nothing but the time of its rows. What became of the tokens says nothing about the drafter or
+  about plain copies.
+
+A pass may so have 16 rows of one slot whose drafts can be taken back, and the mover keeps the windows of as many.
 
 ## Between the drafter's answer and the pass
 

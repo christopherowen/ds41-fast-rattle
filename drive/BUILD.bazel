@@ -26,6 +26,7 @@ rattle_library(
         "//slabs",
         "//stage",
         "//step",
+        "//tokens",
         "//turn",
         "//vocabulary",
         "//weave",

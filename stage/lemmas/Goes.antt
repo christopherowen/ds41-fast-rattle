@@ -142,7 +142,7 @@ fork-goes : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → 
 fork-goes slot base branches stage next is within apart = free stage.forked is
   where
     last : ℕ
-    last = lesser 16 (known_of stage slot).last
+    last = lesser 32 (known_of stage slot).last
 
     forked : Forked
     forked = record { slot = slot; base = base; branches = branches; ran = false; }

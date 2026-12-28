@@ -1,0 +1,292 @@
+-- Where a prompt has the next value of a field. A number that counts down says how far each search may go.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.fields.specs.Letters use byte, ends_line, greater, is_strong, is_word, lesser, part, stands
+from Rattle.fields.types use
+    Column, End, Key, Nowhere, source-Miss as Miss, source-Moved as Moved, source-Place as Place, source-Rule as Rule,
+    source-Value as Value
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- ## Lines
+
+abbrev pub back_to_line : (text : List ℕ) → (left at : ℕ) → ℕ
+back_to_line _ zero at = at
+back_to_line text (suc left) at =
+    cond (ltb 0 at && not (ends_line (byte text (at - 1)))) (back_to_line text left (at - 1)) at
+
+unfoldable pub line_start : (text : List ℕ) → (from : ℕ) → ℕ
+line_start text from = back_to_line text 2001 from
+
+-- The line that is `left` lines further than the one at `at`.
+abbrev pub line_after : (text : List ℕ) → (left room at : ℕ) → Option ℕ
+line_after text zero _ at = cond (ltb at (length text)) (Some at) None
+line_after text (suc _) zero at = None
+line_after text (suc left) (suc room) at =
+    cond (leb (length text) at) None (line_after text (cond (eqb (byte text at) 10) left (suc left)) room (at + 1))
+
+abbrev pub line_before : (text : List ℕ) → (far left at : ℕ) → Option ℕ
+line_before text _ zero at = cond (ltb at (length text)) (Some at) None
+line_before text far (suc left) at =
+    cond (eqb at 0 || ltb at far) None (line_before text far left (line_start text (at - 1)))
+
+-- No line is looked for that is more than 16,000 bytes away.
+unfoldable pub line_further : (text : List ℕ) → (lines line : ℕ) → Option ℕ
+line_further text lines line = line_after text lines 16001 line
+
+unfoldable pub line_in_front : (text : List ℕ) → (lines line : ℕ) → Option ℕ
+line_in_front text lines line = line_before text (line - 16000) lines line
+
+-- ## Columns
+
+abbrev pub before_spaces : (text : List ℕ) → (left at : ℕ) → ℕ
+before_spaces _ zero at = at
+before_spaces text (suc left) at = cond (eqb (byte text (at - 1)) 32) (before_spaces text left (at - 1)) at
+
+abbrev pub after_spaces : (text : List ℕ) → (left at : ℕ) → ℕ
+after_spaces _ zero at = at
+after_spaces text (suc left) at =
+    cond (ltb at (length text) && eqb (byte text at) 32) (after_spaces text left (at + 1)) at
+
+abbrev pub count : (byte : ℕ) → (text : List ℕ) → ℕ
+count _ [] = 0
+count byte (one ∷ rest) = cond (eqb one byte) (suc (count byte rest)) (count byte rest)
+
+abbrev pub behind : (text : List ℕ) → (end : ℕ) → ℕ
+behind text end = cond (ltb end (length text)) (byte text end) 10
+
+abbrev pub mark_of : (text : List ℕ) → (line left at end : ℕ) → Option ℕ
+mark_of text line left at end =
+    cond (leb left line)
+      (Some
+        (cond (eqb (behind text end) 32 && is_strong (byte text (end + 1))) (byte text (end + 1)) (behind text end)))
+      (cond (is_strong (byte text (left - 1))) (Some (byte text (left - 1))) (cond (ltb left at) (Some 32) None))
+
+abbrev pub end_of : (text : List ℕ) → (value : Value) → Option ℕ
+end_of text value = cond (leb (value.at + value.len) (length text)) (Some (value.at + value.len)) None
+
+abbrev pub unknown : (line : ℕ) → Place
+unknown line = record { line = line; mark = 0; column = 0; end = 0; known = false; }
+
+abbrev pub placed : (text : List ℕ) → (line at end : ℕ) → (mark : Option ℕ) → Place
+placed _ line _ _ None = unknown line
+placed text line at end (Some mark) =
+    cond (eqb mark 10 || eqb mark 0)
+      (record { line = line; mark = 0; column = 0; end = behind text end; known = true; })
+      (record {
+        line = line; mark = mark; column = count mark (part text line at); end = behind text end; known = true;
+      })
+
+abbrev pub placed_to : (text : List ℕ) → (line at : ℕ) → (end : Option ℕ) → Place
+placed_to _ line _ None = unknown line
+placed_to text line at (Some end) =
+    cond (ltb 2000 (at - line)) (unknown line)
+      (placed text line at end (mark_of text line (before_spaces text (at - line) at) at end))
+
+abbrev pub place_of : (text : List ℕ) → (value : Value) → Place
+place_of text value = placed_to text (line_start text value.at) value.at (end_of text value)
+
+abbrev pub column_at : (text : List ℕ) → (mark left room at : ℕ) → Result ℕ Miss
+column_at _ _ zero _ at = Ok at
+column_at text _ (suc _) zero at = cond (leb (length text) at || ends_line (byte text at)) (Err End) (Err Nowhere)
+column_at text mark (suc left) (suc room) at =
+    cond (leb (length text) at || ends_line (byte text at)) (Err End)
+      (column_at text mark (cond (eqb (byte text at) mark) left (suc left)) room (at + 1))
+
+unfoldable pub column_of : (text : List ℕ) → (mark count line : ℕ) → Result ℕ Miss
+column_of text mark count line = column_at text mark count 16000 line
+
+abbrev pub in_field : (text : List ℕ) → (stop at : ℕ) → Bool
+in_field text stop at =
+    ltb at (length text) && not (ends_line (byte text at)) && not (eqb (byte text at) stop)
+
+abbrev pub field_end : (text : List ℕ) → (stop left at : ℕ) → Option ℕ
+field_end text stop zero at = cond (in_field text stop at) None (Some at)
+field_end text stop (suc left) at = cond (in_field text stop at) (field_end text stop left (at + 1)) (Some at)
+
+abbrev pub value_to : (at end : ℕ) → Result Value Miss
+value_to at end = cond (leb end at || ltb 160 (end - at)) (Err Nowhere) (Ok (record { at = at; len = end - at; }))
+
+abbrev pub field_until : (text : List ℕ) → (at : ℕ) → (end : Option ℕ) → Result Value Miss
+field_until _ _ None = Err Nowhere
+field_until text at (Some end) = value_to at (before_spaces text (end - at) end)
+
+abbrev pub stop_of : (place : Place) → ℕ
+stop_of place = cond (eqb place.end 32 && not (eqb place.mark 32)) place.mark place.end
+
+unfoldable pub first_byte : (text : List ℕ) → (column : ℕ) → ℕ
+first_byte text column = after_spaces text 16000 column
+
+unfoldable pub end_from : (text : List ℕ) → (stop at : ℕ) → Option ℕ
+end_from text stop at = field_end text stop 16000 at
+
+abbrev pub field_behind : (text : List ℕ) → (stop at : ℕ) → Result Value Miss
+field_behind text stop at = field_until text at (end_from text stop at)
+
+abbrev pub field_from : (text : List ℕ) → (place : Place) → (column : Result ℕ Miss) → Result Value Miss
+field_from _ _ (Err miss) = Err miss
+field_from text place (Ok column) = field_behind text (stop_of place) (first_byte text column)
+
+abbrev pub field_in_line : (text : List ℕ) → (line : ℕ) → (place : Place) → Result Value Miss
+field_in_line text line place = field_from text place (column_of text place.mark place.column line)
+
+-- ## Keys
+
+-- 44 is a comma, 123 and 91 are brackets, 59 is a semicolon, 124 a bar and 40 a parenthesis.
+abbrev pub stops_key : (byte words : ℕ) → Bool
+stops_key byte words =
+    ends_line byte
+      || (leb 2 words
+        && (eqb byte 44 || eqb byte 123 || eqb byte 59 || eqb byte 124 || eqb byte 40 || eqb byte 91))
+
+abbrev pub key_from : (text : List ℕ) → (left at words : ℕ) → Option ℕ
+key_from _ zero at words = cond (leb 2 words) (Some at) None
+key_from text (suc left) at words =
+    cond (ltb 0 at && not (stops_key (byte text (at - 1)) words))
+      (key_from text left (at - 1) (cond (is_word (byte text (at - 1))) (words + 1) words))
+      (cond (leb 2 words) (Some at) None)
+
+unfoldable pub key_of : (text : List ℕ) → (value : ℕ) → Option ℕ
+key_of text value = key_from text 32 value 0
+
+abbrev pub ends_so : (text : List ℕ) → (at one two : ℕ) → Bool
+ends_so text at one two =
+    eqb (byte text at) one
+      && (is_strong one || (ltb (at + 1) (length text) && eqb (byte text (at + 1)) two))
+
+abbrev pub length_from : (text : List ℕ) → (one two left at len : ℕ) → Option ℕ
+length_from _ _ _ zero _ _ = None
+length_from text one two (suc left) at len =
+    cond (leb (length text) at) None
+      (cond (ends_so text at one two) (cond (ltb 0 len) (Some len) None)
+        (cond (ends_line (byte text at)) None (length_from text one two left (at + 1) (len + 1))))
+
+unfoldable pub length_so : (text : List ℕ) → (one two at : ℕ) → Option ℕ
+length_so text one two at = length_from text one two 160 at 0
+
+abbrev pub length_to : (text : List ℕ) → (from : ℕ) → (behind : Option ℕ) → Option ℕ
+length_to _ _ None = None
+length_to text from (Some behind) =
+    cond (leb (length text) (behind + 1)) None
+      (length_so text (byte text behind) (byte text (behind + 1)) from)
+
+abbrev pub length_at : (text : List ℕ) → (from : ℕ) → (last : Value) → Option ℕ
+length_at text from last = length_to text from (end_of text last)
+
+abbrev pub times : (text key : List ℕ) → (left at : ℕ) → ℕ
+times _ _ zero _ = 0
+times text key (suc left) at =
+    cond (leb (length key) (suc left)) (cond (stands text at key) 1 0 + times text key left (at + 1)) 0
+
+abbrev pub key_after : (text key : List ℕ) → (left at count : ℕ) → Option ℕ
+key_after _ _ zero _ _ = None
+key_after text key (suc left) at count =
+    cond (leb (length key) (suc left))
+      (cond (stands text at key)
+        (cond (leb count 1) (Some at) (key_after text key left (at + 1) (count - 1)))
+        (key_after text key left (at + 1) count))
+      None
+
+abbrev pub key_before : (text key : List ℕ) → (from left count : ℕ) → Option ℕ
+key_before _ _ _ zero _ = None
+key_before text key from (suc left) count =
+    let at = from + (suc left - length key) in
+    cond (leb (length key) (suc left))
+      (cond (stands text at key)
+        (cond (leb count 1) (Some at) (key_before text key from left (count - 1)))
+        (key_before text key from left count))
+      None
+
+-- ## The next record
+
+abbrev pub or_end : (found : Option ℕ) → Result ℕ Miss
+or_end None = Err End
+or_end (Some at) = Ok at
+
+abbrev pub few_lines : (lines : ℕ) → Option ℕ
+few_lines lines = cond (leb lines 400) (Some lines) None
+
+abbrev pub lines_between : (text : List ℕ) → (from last : ℕ) → Option ℕ
+lines_between text from last =
+    cond (ltb 16000 (greater from last - lesser from last)) None
+      (few_lines (count 10 (part text (lesser from last) (greater from last))))
+
+abbrev pub line_beside : (text : List ℕ) → (last start : ℕ) → (moved : Moved) → (lines : Option ℕ) → Result ℕ Miss
+line_beside _ _ _ _ None = Err Nowhere
+line_beside text last start moved (Some lines) =
+    cond (leb moved.from last) (or_end (line_further text lines start)) (or_end (line_in_front text lines start))
+
+abbrev pub next_line : (text : List ℕ) → (line last : ℕ) → (beside : Option Moved) → Result ℕ Miss
+next_line text line _ None = or_end (line_further text 1 line)
+next_line text _ last (Some moved) =
+    line_beside text last (line_start text moved.to) moved (lines_between text moved.from last)
+
+abbrev pub from_line : (text : List ℕ) → (place : Place) → (line : Result ℕ Miss) → Result Value Miss
+from_line _ _ (Err miss) = Err miss
+from_line text place (Ok line) = field_in_line text line place
+
+abbrev pub at_place : (text : List ℕ) → (last : ℕ) → (beside : Option Moved) → (place : Place) → Result Value Miss
+at_place text last beside place =
+    cond place.known (from_line text place (next_line text place.line last beside)) (Err Nowhere)
+
+abbrev pub next_in_column : (text : List ℕ) → (last : Value) → (beside : Option Moved) → Result Value Miss
+next_in_column text last beside = at_place text last.at beside (place_of text last)
+
+abbrev pub behind_key : (key : List ℕ) → (otherwise : Miss) → (found : Option ℕ) → Result ℕ Miss
+behind_key _ otherwise None = Err otherwise
+behind_key key _ (Some at) = Ok (at + length key)
+
+abbrev pub forward_from : (text key : List ℕ) → (low count : ℕ) → Result ℕ Miss
+forward_from text key low count =
+    behind_key key End (key_after text key (lesser (length text - low) (16000 + length key)) low count)
+
+abbrev pub key_forward : (text key : List ℕ) → (from count : ℕ) → Result ℕ Miss
+key_forward text key from count =
+    cond (eqb count 0) (Err Nowhere) (forward_from text key (lesser (from - (length key - 1)) (length text)) count)
+
+abbrev pub back_from : (text key : List ℕ) → (low high count : ℕ) → Result ℕ Miss
+back_from text key low high count = behind_key key Nowhere (key_before text key low (high - low) count)
+
+abbrev pub key_back : (text key : List ℕ) → (to count : ℕ) → Result ℕ Miss
+key_back text key to count =
+    back_from text key (to - 16000) (greater (to - 16000) (lesser (length text) (to + (length key - 1)))) count
+
+abbrev pub times_between : (text key : List ℕ) → (start high : ℕ) → ℕ
+times_between text key start high = times text key (high - start) start
+
+abbrev pub keys_between : (text key : List ℕ) → (from last : ℕ) → Option ℕ
+keys_between text key from last =
+    cond (ltb 16000 (greater from last - lesser from last)) None
+      (Some (times_between text key (lesser from last - (length key - 1)) (greater from last)))
+
+abbrev pub key_beside : (text key : List ℕ) → (last : ℕ) → (moved : Moved) → (count : Option ℕ) → Result ℕ Miss
+key_beside _ _ _ _ None = Err Nowhere
+key_beside text key last moved (Some count) =
+    cond (ltb last moved.from) (key_back text key moved.to (count + 1)) (key_forward text key moved.to count)
+
+abbrev pub next_key : (text key : List ℕ) → (last : ℕ) → (beside : Option Moved) → Result ℕ Miss
+next_key text key last None = key_forward text key last 1
+next_key text key last (Some moved) = key_beside text key last moved (keys_between text key moved.from last)
+
+abbrev pub value_of : (at : ℕ) → (len : Option ℕ) → Result Value Miss
+value_of _ None = Err Nowhere
+value_of at (Some len) = Ok (record { at = at; len = len; })
+
+abbrev pub at_key : (text : List ℕ) → (last : Value) → (at : Result ℕ Miss) → Result Value Miss
+at_key _ _ (Err miss) = Err miss
+at_key text last (Ok at) = value_of at (length_at text at last)
+
+abbrev pub from_key : (text : List ℕ) → (last : Value) → (beside : Option Moved) → (start : Option ℕ)
+    → Result Value Miss
+from_key _ _ _ None = Err Nowhere
+from_key text last beside (Some start) = at_key text last (next_key text (part text start last.at) last.at beside)
+
+abbrev pub next_at_key : (text : List ℕ) → (last : Value) → (beside : Option Moved) → Result Value Miss
+next_at_key text last beside = from_key text last beside (key_of text last.at)
+
+abbrev pub next : (text : List ℕ) → (rule : Rule) → (last : Value) → (beside : Option Moved) → Result Value Miss
+next text Column last beside = next_in_column text last beside
+next text Key last beside = next_at_key text last beside

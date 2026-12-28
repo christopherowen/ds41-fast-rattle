@@ -599,17 +599,17 @@ plans-on limits lonely whole deep rows all who sources counts chances heard at {
 
 -- ## One slot in a pass
 
-pub few-drafts : {count rows : ℕ} → count ≤ lesser 8 rows → (lesser count 8 ≡ count) × (count ≤ rows)
+pub few-drafts : {count rows : ℕ} → count ≤ lesser 15 rows → (lesser count 15 ≡ count) × (count ≤ rows)
 few-drafts few = (grind only few, grind only few)
 
 pub ready-on : (self : Guesses) (writers : List Writer) (slot rows : ℕ) {drafts : List ℕ} → slot < 64
     → drafts ≡ of_writer self (writer_at slot writers) slot rows
     → ready_from self writers slot (64 - slot) rows
-      ≡ drafts ∷ ready_from self writers (suc slot) (64 - suc slot) (rows - lesser (length drafts) 8)
+      ≡ drafts ∷ ready_from self writers (suc slot) (64 - suc slot) (rows - lesser (length drafts) 15)
 ready-on self writers slot rows less is =
     let count : 64 - slot ≡ suc (64 - suc slot) = omega only less in
     ap (λ n. ready_from self writers slot n rows) count
-      ∙ ap (λ d. d ∷ ready_from self writers (suc slot) (64 - suc slot) (rows - lesser (length d) 8)) (sym is)
+      ∙ ap (λ d. d ∷ ready_from self writers (suc slot) (64 - suc slot) (rows - lesser (length d) 15)) (sym is)
 
 pub nothing-ready : (limits : Limits) (request : Option Request) (beside : Option Beside) (writer : Writer) (rows : ℕ)
     → one_ready limits request beside None writer rows ≡ []
@@ -620,7 +620,7 @@ nothing-ready _ (Some request) (Some beside) writer _ = cond-same (fits request 
 pub ready-is : (self : Guesses) (writer : Writer) (slot rows : ℕ) {request : Request} {beside : Beside} {plan : Plan}
     {most : ℕ} → get_elem? self.requests slot ≡ Some request → get_elem? self.beside slot ≡ Some beside
     → plan_at slot self.plans ≡ Some plan → fits request beside writer ≡ true
-    → most ≡ lesser (lesser 8 rows) (lesser (writer.left - 1) (self.limits.places - request.at - 1))
+    → most ≡ lesser (lesser 15 rows) (lesser (writer.left - 1) (self.limits.places - request.at - 1))
     → take most plan.drafts ≡ of_one self writer slot rows
 ready-is self writer slot rows {request} {beside} {plan} one two three good most-is =
     let (there, planned) : Option Beside × Option Plan = (get_elem? self.beside slot, plan_at slot self.plans) in
@@ -657,16 +657,7 @@ same-ran old new slot id pass same nobody =
 
 abbrev pub after : Guesses → List Request → List Beside → List Plan → Option Tree → Guesses
 after old requests beside plans tree =
-    record {
-      limits = old.limits;
-      turn = old.turn;
-      requests = requests;
-      beside = beside;
-      plans = plans;
-      tree = tree;
-      asked = old.asked;
-      opened = old.opened;
-    }
+    record old { requests = requests; beside = beside; plans = plans; tree = tree; }
 
 pub one-ran : (old new : Guesses) (slot id : ℕ) (pass : Pass) {request new-request : Request}
     {beside new-beside : Beside} {plan : Plan} {tree : Option Tree}

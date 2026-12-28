@@ -1,4 +1,4 @@
--- How many rows of a pass make tokens. The mover takes 192 at most, and nine of a slot. Start at `Few`.
+-- How many rows of a pass make tokens. The mover takes 192 at most, and sixteen of a slot. Start at `Few`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
 from Rattle.begin.specs.Runs use prompt_in
@@ -46,14 +46,14 @@ rows_writing engine (part ∷ rest) =
 pub record Few (engine : Engine) (parts : List Part) : Type 0 where
   pub all : rows_writing engine parts ≤ 192
   pub each : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → writes engine part ≡ true
-      → (length part.tokens ≡ 1) × (length part.drafts ≤ 8)
+      → (length part.tokens ≡ 1) × (length part.drafts ≤ 15)
   -- Drafts are only for those that write.
   pub none : (at : ℕ) (part : Part) → get_elem? parts at ≡ Some part → writes engine part ≡ false → length part.drafts ≡ 0
 
 -- ## One pass
 
 abbrev pub Row_fits : (writes : Bool) → Part → Type 0
-Row_fits true row = (length row.tokens ≡ 1) × (length row.drafts ≤ 8)
+Row_fits true row = (length row.tokens ≡ 1) × (length row.drafts ≤ 15)
 Row_fits false row = length row.drafts ≡ 0
 
 abbrev pub Rows_fit : (writes : Bool) → (rows : List Part) → (which : List ℕ) → Type 0

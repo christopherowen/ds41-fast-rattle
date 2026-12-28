@@ -3,7 +3,7 @@
 //! The input and the output are words of four bytes, the lowest first. Each command is a number and what it needs:
 //! 0 begins with a new request, 1 is `Alone::depth`, 2 `Alone::copy`, 3 `Alone::drafted`, 4 `Alone::copied`, and 5
 //! `extra_of`. 6 is `keep`, with the bits of the drafter's numbers and of the model's after it. 7 is `go_on`, with the
-//! drafts and the text after it.
+//! drafts and the text after it. 8 is `Alone::edited` and 9 `Alone::edited_after`, with the chances after them.
 
 #![targets("x86_64-linux")]
 
@@ -34,7 +34,7 @@ fn main() -> u8 {
         } else if command == 2 {
             put(&mut output, state.copy(one, two, 1 + three % 8, extra));
         } else if command == 3 {
-            state.drafted(one % 9, two, three, extra);
+            state.drafted(one % 9, two, three, next(&input, &mut at) % 16, extra);
         } else if command == 4 {
             state.copied(one, two);
         } else if command == 5 {
@@ -43,6 +43,13 @@ fn main() -> u8 {
             let count = one as usize % 9;
             let (sure, first) = (numbers(&input, &mut at, count), numbers(&input, &mut at, count));
             put(&mut output, keep(sure.as_slice(), first.as_slice(), two));
+        } else if command == 8 {
+            let chances = words(&input, &mut at, one as usize % 16);
+            put(&mut output, state.edited(chances.as_slice(), two % 9, extra));
+        } else if command == 9 {
+            let own = two % 9;
+            let chances = words(&input, &mut at, one as usize % (16 - own as usize));
+            put(&mut output, state.edited_after(chances.as_slice(), own, three % 1_073_741_825, extra));
         } else {
             let drafts = words(&input, &mut at, one as usize % 9);
             let text = Text::new(spelled::words(words(&input, &mut at, extra as usize)).unwrap().as_slice());

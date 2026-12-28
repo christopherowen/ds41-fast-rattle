@@ -230,9 +230,9 @@ part-long engine want slot part is = on (job_of slot engine) is
 
 mod _ {pasts : Pasts} {engine : Engine} {world : World} (fits : Fits pasts engine world) {most : ℕ} (enough : 2048 ≤ most)
     (limited : pasts.rules.chunk ≤ most) where
-  -- A slot that writes has a token and up to eight drafts, and none of its rows runs again.
+  -- A slot that writes has a token and up to fifteen drafts, and none of its rows runs again.
   writer-narrow : (want : Want) (slot : ℕ) (part : Part) → slot < engine.memory.count → part_of want slot engine ≡ Some part
-      → writes engine part ≡ true → length part.tokens ≡ 1 → length part.drafts ≤ 8
+      → writes engine part ≡ true → length part.tokens ≡ 1 → length part.drafts ≤ 15
       → length (widened (past_at part.slot pasts) (text_of part.slot engine) part).tokens + length part.drafts ≤ most
   writer-narrow want slot part inside is write one few =
       let (job, has, same, from_, _) = part-is engine want slot part is in
@@ -367,8 +367,8 @@ mod _ {pasts : Pasts} {inner : Loop} {world : World} (fits : Fits pasts inner.en
           → want ≡ get_or (wants_with inner.begun ends wants) slot nothing_wanted → part_of want slot inner.engine ≡ Some part
           → length (widened (past_at part.slot pasts) (text_of part.slot inner.engine) part).tokens + length part.drafts ≤ most
       on true write slot inside want _ made =
-          let (one, eight) = few.each at part is write in
-          writer-narrow fits enough limited want slot part inside made write one eight
+          let (one, fifteen) = few.each at part is write in
+          writer-narrow fits enough limited want slot part inside made write one fifteen
       on false reads slot inside want is_want made =
           let none = few.none at part is reads in
           let long : length (widened (past_at part.slot pasts) (text_of part.slot inner.engine) part).tokens ≤ most =

@@ -44,7 +44,7 @@ pub record Split_there (stage : Stage) (places : List Place) (part : Part) (fork
   pub there : fork.part.slot < length stage.slots
   pub whole : is_half stage.half fork.part.slot ≡ false
   pub known : known_of stage fork.part.slot
-      ≡ branch_known (part.from + (fork.depth + 1)) (lesser 16 (known_of stage part.slot).last + (fork.depth + 1))
+      ≡ branch_known (part.from + (fork.depth + 1)) (lesser 32 (known_of stage part.slot).last + (fork.depth + 1))
   pub nothing_shown : no_places fork.part.slot places ≡ true
 
 -- The pass has one row that writes and the branches beside it, which the mover has heard of.

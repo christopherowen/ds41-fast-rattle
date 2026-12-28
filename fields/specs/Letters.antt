@@ -1,0 +1,57 @@
+-- Kinds of bytes, and parts of a text.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleGenerated.Prelude use cond, leb
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, take
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub is_alpha : ℕ → Bool
+is_alpha byte = (leb 97 byte && leb byte 122) || (leb 65 byte && leb byte 90)
+
+-- 95 is `_`, and all from 128 to 254 are bytes of characters that aren't ASCII.
+abbrev pub is_word : ℕ → Bool
+is_word byte = is_digit byte || is_alpha byte || eqb byte 95 || (leb 128 byte && not (eqb byte 255))
+
+abbrev pub is_quote : ℕ → Bool
+is_quote byte = eqb byte 34 || eqb byte 39 || eqb byte 96
+
+abbrev pub is_bracket : ℕ → Bool
+is_bracket byte =
+    eqb byte 60 || eqb byte 62 || eqb byte 40 || eqb byte 41 || eqb byte 91 || eqb byte 93 || eqb byte 123
+      || eqb byte 125
+
+abbrev pub ends_line : ℕ → Bool
+ends_line byte = eqb byte 10 || eqb byte 255
+
+-- 44 is a comma, 59 a semicolon, 124 a bar, 61 an equals sign and 9 a tab.
+abbrev pub is_strong : ℕ → Bool
+is_strong byte =
+    is_quote byte || is_bracket byte || eqb byte 44 || eqb byte 59 || eqb byte 124 || eqb byte 61 || eqb byte 9
+      || ends_line byte
+
+-- The byte at a place, or 0 behind the end.
+abbrev pub byte : (text : List ℕ) → (at : ℕ) → ℕ
+byte text at = get_or text at 0
+
+abbrev pub part : (text : List ℕ) → (from to : ℕ) → List ℕ
+part text from to = drop from (take to text)
+
+abbrev pub same : (one other : List ℕ) → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ one) (b ∷ other) = eqb a b && same one other
+
+abbrev pub stands : (text : List ℕ) → (at : ℕ) → (what : List ℕ) → Bool
+stands text at what = same (part text at (at + length what)) what
+
+abbrev pub lesser : ℕ → ℕ → ℕ
+lesser one other = cond (ltb one other) one other
+
+abbrev pub greater : ℕ → ℕ → ℕ
+greater one other = cond (ltb other one) one other

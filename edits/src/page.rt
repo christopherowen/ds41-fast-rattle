@@ -1,0 +1,191 @@
+//! The text of a request in bytes, and the fields of its answer that stood in for others.
+
+use fields::letters::{byte_at, copied, is_digit, is_strong, is_word, part};
+use fields::source::{Moved, Rule, Value};
+use std::vec::Vec;
+
+/// Where the prompt has the value of a field.
+#[derive(Clone, Copy)]
+pub(crate) struct Found {
+    /// `src`
+    pub at: usize,
+    /// `src0`: where it had the one before.
+    pub before: usize,
+    pub rule: Rule,
+    /// `src_ok`: how often in a row the rule was right.
+    pub right: u8,
+}
+
+/// `Event`: a field of the answer that stood in for a field of the earlier text.
+#[derive(Clone, Copy)]
+pub(crate) struct Event {
+    pub at: usize,
+    pub len: usize,
+    pub found: Option<Found>,
+    /// How often in a row the value stayed the same.
+    pub same: u8,
+    /// How often in a row it counted on by `stride`.
+    pub counted: u8,
+    /// Its value, if it is a number.
+    pub number: Option<u64>,
+    /// How much more it is than the one before, modulo 2^64, or 0.
+    pub stride: u64,
+}
+
+/// The text and, while a draft is made, what it has behind that.
+#[derive(Drop)]
+pub(crate) struct Page {
+    pub text: Vec<u8>,
+    /// In the order of their places.
+    pub events: Vec<Event>,
+    /// Where the answer starts.
+    pub answer: usize,
+}
+
+/// One more, up to 200.
+#[total]
+pub(crate) fn more(times: u8) -> u8 {
+    if times < 200 { times + 1 } else { times }
+}
+
+/// The number that some digits spell. There may be 12 of them.
+#[total]
+pub(crate) fn number_in(text: &[u8]) -> Option<u64> {
+    if text.len() == 0 || text.len() > 12 {
+        return None;
+    }
+    let mut number = 0_u64;
+    for &byte in text {
+        if !is_digit(byte) {
+            return None;
+        }
+        number = with_digit(number, byte);
+    }
+    Some(number)
+}
+
+/// The number with one more digit behind it.
+#[total]
+pub(crate) fn with_digit(number: u64, digit: u8) -> u64 {
+    number.wrapping_mul(10).wrapping_add((digit as u64).saturating_sub(48))
+}
+
+impl Page {
+    #[total]
+    pub fn new() -> Page {
+        Page { text: Vec::new(), events: Vec::new(), answer: 0 }
+    }
+
+    #[total]
+    pub fn at(&self, place: usize) -> u8 {
+        byte_at(self.text.as_slice(), place)
+    }
+
+    #[total]
+    pub fn part(&self, from: usize, to: usize) -> &[u8] {
+        part(self.text.as_slice(), from, to)
+    }
+
+    #[total]
+    pub fn copy(&self, from: usize, to: usize) -> Vec<u8> {
+        copied(self.part(from, to))
+    }
+
+    #[total]
+    pub fn prompt(&self) -> &[u8] {
+        self.part(0, self.answer)
+    }
+
+    /// `equal`: whether the text has the same bytes at two places.
+    #[total]
+    pub fn is_same(&self, one: usize, other: usize, count: usize) -> bool {
+        let mut at = 0;
+        while at < count {
+            if self.at(one.saturating_add(at)) != self.at(other.saturating_add(at)) {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// `event_at`: the number of the event at a place.
+    #[total]
+    pub fn event_at(&self, place: usize) -> Option<usize> {
+        let (mut low, mut high) = (0, self.events.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.events[middle].at < place {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if low < self.events.len() && self.events[low].at == place { Some(low) } else { None }
+    }
+
+    /// `ends_field`: a colon does so by what stands beside it.
+    #[total]
+    pub fn ends_field(&self, place: usize) -> bool {
+        let byte = self.at(place);
+        if is_strong(byte) {
+            return true;
+        }
+        if place == 0 {
+            return false;
+        }
+        let before = self.at(place - 1);
+        (byte == b' ' && before == b':') || (byte == b':' && is_strong(before))
+    }
+
+    #[total]
+    pub fn has_word(&self, from: usize, to: usize) -> bool {
+        for &byte in self.part(from, to) {
+            if is_word(byte) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Where a word ends, but no later than `to`.
+    #[total]
+    pub fn word_end(&self, from: usize, to: usize) -> usize {
+        let mut at = from;
+        while at < to && is_word(self.at(at)) {
+            at += 1;
+        }
+        at
+    }
+
+    /// The field that got its new value from the prompt last, if it doesn't stand before the end of this one: the field
+    /// behind the last one of a record leads the next one.
+    #[total]
+    pub fn beside(&self, anchor: Option<usize>, last: &Event) -> Option<Moved> {
+        let anchor = anchor?;
+        if anchor >= self.events.len() {
+            return None;
+        }
+        let event = self.events[anchor];
+        let found = event.found?;
+        if last.at.saturating_add(last.len) > event.at {
+            return None;
+        }
+        Some(Moved { from: found.before, to: found.at })
+    }
+}
+
+impl Event {
+    #[total]
+    pub fn end(&self) -> usize {
+        self.at.saturating_add(self.len)
+    }
+}
+
+impl Found {
+    /// The value in the prompt, of a field that is so long.
+    #[total]
+    pub fn value(&self, len: usize) -> Value {
+        Value { at: self.at, len }
+    }
+}

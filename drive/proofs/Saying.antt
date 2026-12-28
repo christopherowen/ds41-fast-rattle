@@ -85,13 +85,13 @@ mod _ {engine : Engine} (sane : Sane engine.memory engine.texts engine.jobs)
       ((first, below), (first_light, light))
 
   row-fits : (lists : List (List ℕ)) (row : Part) (job : Job) → length lists ≡ 4 * engine.memory.count → job_of row.slot engine ≡ Some job
-      → length row.tokens ≤ 16384 → length row.drafts ≤ 8 → part_fits lists (rows_of engine row) ≡ true
+      → length row.tokens ≤ 16384 → length row.drafts ≤ 15 → part_fits lists (rows_of engine row) ≡ true
   row-fits lists row job size is_job few_tokens few_drafts =
       let (inside, (one, two, three, four)) = narrow row.slot job is_job in
       let place : 4 * row.slot + 4 ≤ length lists = omega only (inside, size) in
       grind only (place, few_tokens, few_drafts, one, two, three, four)
 
-  drafts-few : (writes : Bool) (row : Part) → Row_fits writes row → length row.drafts ≤ 8
+  drafts-few : (writes : Bool) (row : Part) → Row_fits writes row → length row.drafts ≤ 15
   drafts-few true _ (_, few) = few
   drafts-few false _ none_ = omega only none_
 

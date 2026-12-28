@@ -1,0 +1,449 @@
+//! What is learnt from the differences between the answer and the text that it repeats.
+
+ghost { from Prim.Native.Nat use ◌<◌ };
+ghost { from native.List use length };
+
+use crate::cursor::{Change, Lessons};
+use crate::page::{more, with_digit, Page};
+use decimal::fixed::push_number;
+use fields::letters::{copied, is_digit, is_word, lesser, part, same, stands};
+use std::collections::BTreeMap;
+use std::vec::Vec;
+
+/// The most rules for pieces. A new one takes the place of the oldest.
+const PIECES: usize = 12;
+/// The longest piece.
+const PIECE: usize = 40;
+/// The longest word that is replaced.
+const WORD: usize = 48;
+/// Stands for any number in a piece.
+const NUMBER: u8 = 1;
+
+/// `Subst`: what a word is replaced by, and how often that was right.
+#[derive(Drop)]
+pub(crate) struct Swap {
+    pub to: Vec<u8>,
+    pub right: u8,
+}
+
+/// `Edit`: a piece that is put in, left out or replaced.
+#[derive(Drop)]
+pub(crate) struct Piece {
+    /// What stands before and behind it.
+    left: u8,
+    behind: u8,
+    any_behind: bool,
+    /// What it stands in for, with `NUMBER` for each number.
+    from: Vec<u8>,
+    /// What it was the last time.
+    to: Vec<u8>,
+    /// Where `to` has its first number, how long that is, and what it is.
+    number: Option<(usize, usize)>,
+    value: u64,
+    /// The number is that of the earlier text. Else it counts on by `stride`, modulo 2^64.
+    copies: bool,
+    stride: u64,
+    pub right: u8,
+    wrong: u8,
+}
+
+/// What the rules for pieces say of a place.
+#[derive(Drop)]
+pub(crate) enum Says {
+    Nothing,
+    /// Two of them want different things.
+    Clash,
+    /// The number of the rule, how many bytes of the earlier text it stands in for, and what the text has instead.
+    Writes(usize, usize, Vec<u8>),
+}
+
+#[derive(Drop)]
+pub(crate) struct Rules {
+    pieces: Vec<Piece>,
+    words: BTreeMap<Vec<u8>, Swap>,
+}
+
+/// `find_number`: the first number of a piece: where it stands, how long it is, and what it is.
+#[total]
+pub(crate) fn first_number(text: &[u8]) -> Option<(usize, usize, u64)> {
+    let mut at = 0;
+    while at < text.len() && !is_digit(text[at]) {
+        at += 1;
+    }
+    let (mut end, mut number) = (at, 0);
+    while end < text.len() && end - at < 12 && is_digit(text[end]) {
+        number = with_digit(number, text[end]);
+        end += 1;
+    }
+    if at < end { Some((at, end - at, number)) } else { None }
+}
+
+/// `shape`: a piece with `NUMBER` for each number.
+#[total]
+fn shape(text: &[u8]) -> Vec<u8> {
+    let mut shape = Vec::new();
+    for &byte in text {
+        if !is_digit(byte) {
+            shape.push(byte);
+        } else if shape.len() == 0 || shape[shape.len() - 1] != NUMBER {
+            shape.push(NUMBER);
+        }
+    }
+    shape
+}
+
+/// A number modulo 2^64 with its sign, in digits.
+#[total]
+fn digits(number: u64) -> Vec<u8> {
+    let mut digits = Vec::new();
+    if number < 0x8000_0000_0000_0000 {
+        push_number(&mut digits, number);
+    } else {
+        digits.push(b'-');
+        push_number(&mut digits, 0_u64.wrapping_sub(number));
+    }
+    digits
+}
+
+/// `value` with zeros in front, up to a length.
+#[total]
+fn padded(value: &[u8], length: usize) -> Vec<u8> {
+    let mut all = Vec::new();
+    while all.len() < length.saturating_sub(value.len()) {
+        all.push(b'0');
+    }
+    all.extend_from_copies(value);
+    all
+}
+
+/// The number after another one, if it isn't below 0. It is as long as the last one if that started with a 0.
+#[total]
+pub(crate) fn counted_on(last: &[u8], number: u64, stride: u64) -> Option<Vec<u8>> {
+    let next = number.wrapping_add(stride);
+    if next >= 0x8000_0000_0000_0000 {
+        return None;
+    }
+    let next = digits(next);
+    if let [first, ..] = last && *first == b'0' {
+        return Some(padded(next.as_slice(), last.len()));
+    }
+    Some(next)
+}
+
+/// What `applies` finds: how many bytes of the earlier text a piece stands in for, and their first number.
+#[derive(Clone, Copy)]
+struct Fit {
+    skip: usize,
+    number: u64,
+}
+
+/// Whether the text from `at` on, and before `end`, is of this shape: how many bytes it takes, and its first number.
+#[total]
+fn fit(page: &Page, shape: &[u8], from: usize, end: usize) -> Option<Fit> {
+    let (mut at, mut first) = (from, None);
+    for &byte in shape {
+        if at >= end {
+            return None;
+        }
+        if byte != NUMBER {
+            if page.at(at) != byte {
+                return None;
+            }
+            at += 1;
+            continue;
+        }
+        if !is_digit(page.at(at)) {
+            return None;
+        }
+        let mut number = 0;
+        while at < end && is_digit(page.at(at)) && number < 1_125_899_906_842_624 {
+            number = with_digit(number, page.at(at));
+            at += 1;
+        }
+        if first.is_none() {
+            first = Some(number);
+        }
+    }
+    Some(Fit { skip: at.saturating_sub(from), number: if let Some(number) = first { number } else { 0 } })
+}
+
+impl Piece {
+    /// `applies`: whether the rule would change the earlier text at `there`, when the answer ends before `end`.
+    #[total]
+    fn applies(&self, page: &Page, end: usize, there: usize) -> Option<Fit> {
+        if end == 0 || there == 0 || end <= there || page.at(end - 1) != self.left
+            || self.wrong > self.right.saturating_add(1)
+        {
+            return None;
+        }
+        let fit = fit(page, self.from.as_slice(), there, end)?;
+        let behind = there.saturating_add(fit.skip);
+        if behind >= end || (!self.any_behind && page.at(behind) != self.behind) {
+            return None;
+        }
+        if self.from.len() == 0 && page.at(behind) == b'\n' && self.left == b'\n' {
+            // Nothing to number on an empty line.
+            return None;
+        }
+        Some(fit)
+    }
+
+    /// `edited`: what the piece is this time. `last` is its number of the last time, and `there` that of the earlier
+    /// text.
+    #[total]
+    fn written(&self, last: u64, there: u64) -> Vec<u8> {
+        let to = self.to.as_slice();
+        let Some((at, len)) = self.number else {
+            return copied(to);
+        };
+        let mut number = digits(if self.copies { there } else { last.wrapping_add(self.stride) });
+        let mut start = at;
+        if stands(to, at, b"0") && number.len() < len {
+            number = padded(number.as_slice(), len);
+        } else if 0 < at && stands(to, at - 1, b" ") && number.len() > len {
+            // A longer number takes the place of the space in front of it.
+            start = at - 1;
+        }
+        let mut all = copied(part(to, 0, start));
+        all.extend_from_copies(number.as_slice());
+        all.extend_from_copies(part(to, at.saturating_add(len), to.len()));
+        all
+    }
+
+    /// `confirm`: the piece came again, with this number.
+    #[total]
+    fn confirm(&mut self, number: u64) {
+        self.right = more(self.right);
+        self.wrong = 0;
+        if self.number.is_some() && number != self.value {
+            self.stride = number.wrapping_sub(self.value);
+        }
+        self.value = number;
+    }
+
+    /// Whether two of them do the same but for their numbers.
+    #[total]
+    fn is_like(&self, other: &Piece) -> bool {
+        self.left == other.left && same(self.from.as_slice(), other.from.as_slice())
+            && (self.any_behind || self.behind == other.behind)
+            && same(shape(self.to.as_slice()).as_slice(), shape(other.to.as_slice()).as_slice())
+    }
+}
+
+impl Rules {
+    #[total]
+    pub fn new() -> Rules {
+        Rules { pieces: Vec::new(), words: BTreeMap::new() }
+    }
+
+    #[total]
+    pub fn has_pieces(&self) -> bool {
+        self.pieces.len() != 0
+    }
+
+    /// How often a rule for a piece was right.
+    #[total]
+    pub fn times(&self, piece: usize) -> u8 {
+        if piece < self.pieces.len() { self.pieces[piece].right } else { 0 }
+    }
+
+    /// What a word is always replaced by.
+    #[total]
+    pub fn swap(&self, word: &[u8]) -> Option<&Swap> {
+        if self.words.is_empty() || word.len() == 0 {
+            return None;
+        }
+        self.words.get(&copied(word))
+    }
+
+    /// `known_word`
+    #[total]
+    pub fn is_swap(&self, page: &Page, change: Change) -> bool {
+        if change.from_end <= change.from || change.to_end <= change.to {
+            return false;
+        }
+        match self.swap(page.part(change.from, change.from_end)) {
+            Some(swap) => same(swap.to.as_slice(), page.part(change.to, change.to_end)),
+            None => false,
+        }
+    }
+
+    /// `word_begun`: what the word at `there` is replaced by, if the text from `from` to `end` is the beginning of
+    /// that, and where the word ends.
+    #[total]
+    pub fn begun(&self, page: &Page, there: usize, from: usize, end: usize) -> Option<(&Swap, usize)> {
+        if self.words.is_empty() {
+            return None;
+        }
+        let after = page.word_end(there, lesser(end, there.saturating_add(WORD + 1)));
+        let swap = self.swap(page.part(there, after))?;
+        let begun = page.part(from, end);
+        if stands(swap.to.as_slice(), 0, begun) { Some((swap, after)) } else { None }
+    }
+
+    /// `edit_at`: what the rules for pieces say if the answer ends before `end` and stands at `there` in the earlier
+    /// text. `counted` has the numbers that drafted pieces had, each with its rule.
+    #[total]
+    pub fn at(&self, page: &Page, counted: &[(usize, u64)], end: usize, there: usize) -> Says {
+        let (mut says, mut left) = (Says::Nothing, self.pieces.len());
+        while 0 < left {
+            left -= 1;
+            let piece = &self.pieces[left];
+            let Some(fit) = piece.applies(page, end, there) else {
+                continue;
+            };
+            let written = piece.written(last_of(counted, left, piece.value), fit.number);
+            match &says {
+                Says::Writes(_, skip, to) => {
+                    if *skip != fit.skip || !same(to.as_slice(), written.as_slice()) {
+                        return Says::Clash;
+                    }
+                }
+                _ => says = Says::Writes(left, fit.skip, written),
+            }
+        }
+        says
+    }
+
+    /// The answer went on at `end`, and this is what came of it. True if there is a new rule for a piece.
+    #[total]
+    pub fn learn(&mut self, page: &Page, end: usize, lessons: Lessons) -> bool {
+        if let Some(there) = lessons.copied {
+            self.not_followed(page, end, there);
+            if lessons.word {
+                self.kept(page, end);
+            }
+        }
+        if let Some((piece, number)) = lessons.written && piece < self.pieces.len() {
+            self.pieces[piece].confirm(number);
+        }
+        let first = self.change(page, lessons.first);
+        let second = self.change(page, lessons.second);
+        first || second
+    }
+
+    /// `edits_not_followed`: the answer copied where some rules would have changed it.
+    #[total]
+    fn not_followed(&mut self, page: &Page, end: usize, there: usize) {
+        let mut at = 0;
+        while at < self.pieces.len() {
+            let piece = &mut self.pieces[at];
+            if piece.applies(page, end, there).is_some() {
+                let far = lesser(end, there.saturating_add(piece.to.len()));
+                if !same(page.part(there, far), piece.to.as_slice()) {
+                    piece.wrong = more(piece.wrong);
+                }
+            }
+            at += 1;
+        }
+    }
+
+    /// `word_kept`: the word that ends before `end` was copied as it is.
+    #[total]
+    fn kept(&mut self, page: &Page, end: usize) {
+        if self.words.is_empty() {
+            return;
+        }
+        let (stop, mut start) = (end.saturating_sub(WORD + 1), end);
+        while stop < start && is_word(page.at(start - 1)) {
+            start -= 1;
+        }
+        if start < end {
+            self.words.remove(&page.copy(start, end));
+        }
+    }
+
+    /// `learn_difference`: between text that agrees, a part of the earlier text became another.
+    #[total]
+    fn change(&mut self, page: &Page, change: Option<Change>) -> bool {
+        let Some(change) = change else {
+            return false;
+        };
+        let (from, to) = (page.part(change.from, change.from_end), page.part(change.to, change.to_end));
+        if from.len() != 0 && to.len() != 0 && all_word(from) && all_word(to) {
+            self.learn_word(from, to);
+            false
+        } else {
+            self.learn_piece(page, change)
+        }
+    }
+
+    /// `learn_word`
+    #[total]
+    fn learn_word(&mut self, from: &[u8], to: &[u8])
+        requires { 0 < length from.now }
+    {
+        if from.len() > WORD || to.len() > WORD || is_digit(from[0]) {
+            return;
+        }
+        let word = copied(from);
+        let right = match self.words.get(&word) {
+            Some(swap) if same(swap.to.as_slice(), to) => more(swap.right),
+            _ => 0,
+        };
+        self.words.insert(word, Swap { to: copied(to), right });
+    }
+
+    /// `learn_edit`
+    #[total]
+    fn learn_piece(&mut self, page: &Page, change: Change) -> bool {
+        let (from, to) = (page.part(change.from, change.from_end), page.part(change.to, change.to_end));
+        if from.len() > PIECE || to.len() > PIECE || (from.len() == 0 && to.len() == 0) || change.to == 0 {
+            return false;
+        }
+        let left = page.at(change.to - 1);
+        if is_word(left) {
+            return false;
+        }
+        let (number, value, copies) = match first_number(to) {
+            Some((at, len, value)) => {
+                let copies = if let Some((_, _, there)) = first_number(from) { there == value } else { false };
+                (Some((at, len)), value, copies)
+            }
+            None => (None, 0, false),
+        };
+        let any_behind = from.len() != 0 || left == b'\n';
+        let behind = page.at(change.from_end);
+        let (from, to) = (shape(from), copied(to));
+        let new = Piece { left, behind, any_behind, from, to, number, value, copies, stride: 1, right: 0, wrong: 0 };
+        let mut at = 0;
+        while at < self.pieces.len() {
+            let piece = &mut self.pieces[at];
+            if piece.is_like(&new) {
+                piece.confirm(value);
+                piece.to = new.to;
+                piece.number = number;
+                piece.copies = copies;
+                return false;
+            }
+            at += 1;
+        }
+        if self.pieces.len() >= PIECES {
+            self.pieces.remove(0);
+        }
+        self.pieces.push(new);
+        true
+    }
+}
+
+#[total]
+fn all_word(text: &[u8]) -> bool {
+    for &byte in text {
+        if !is_word(byte) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The last number that a drafted piece of this rule had, or `value` without one.
+#[total]
+fn last_of(counted: &[(usize, u64)], piece: usize, value: u64) -> u64 {
+    let mut last = value;
+    for &(one, number) in counted {
+        if one == piece {
+            last = number;
+        }
+    }
+    last
+}

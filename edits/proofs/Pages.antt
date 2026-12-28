@@ -1,0 +1,114 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pages ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌≤◌
+from Rattle.edits.specs use Grown, Held, Kept
+from Rattle.edits.types use page-Event as Event, page-Page as Page
+from native.List use length, length-take, take, take-length, take-take, take_left
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## A list that starts with another one
+
+front-long : {A : Type 0} (old new : List A) → take (length old) new ≡ old → length old ≤ length new
+front-long old new front =
+    omega only (sym (ap length front) ∙ length-take (length old) new)
+
+front-part : {A : Type 0} (old new : List A) (n : ℕ) → take (length old) new ≡ old → n ≤ length old
+    → take n new ≡ take n old
+front-part old new n front few =
+    let least : min n (length old) ≡ n = omega only few in
+    ap (λ n. take n new) (sym least) ∙ sym (take-take n (length old) new) ∙ ap (take n) front
+
+front-goes : {A : Type 0} (one two three : List A) → take (length one) two ≡ one → take (length two) three ≡ two
+    → take (length one) three ≡ one
+front-goes one two three first second =
+    front-part two three (length one) second (front-long one two first) ∙ first
+
+-- ## Pages
+
+pub kept : (one : Page) → Kept one one
+unfolding Rattle.edits.specs.Kept
+kept one = (refl, take-length one.events, refl)
+
+pub kept-goes : (one two three : Page) → Kept one two → Kept two three → Kept one three
+unfolding Rattle.edits.specs.Kept
+kept-goes one two three (text, events, answer) (text-2, events-2, answer-2) =
+    (text-2 ∙ text, front-goes one.events two.events three.events events events-2, answer-2 ∙ answer)
+
+pub kept-events : (one : Page) (event : Event) (events : List Event) → events ≡ one.events ++ event ∷ []
+    → Kept one (record one { events = events; })
+unfolding Rattle.edits.specs.Kept
+kept-events one event events is =
+    (refl, ap (take (length one.events)) is ∙ take_left one.events (event ∷ []), refl)
+
+pub kept-text : (one two : Page) → Kept one two → two.text ≡ one.text
+unfolding Rattle.edits.specs.Kept
+kept-text _ _ (text, _, _) = text
+
+pub grown : (one : Page) → Grown one one
+unfolding Rattle.edits.specs.Grown
+grown one = (take-length one.text, take-length one.events, refl)
+
+pub grown-goes : (one two three : Page) → Grown one two → Grown two three → Grown one three
+unfolding Rattle.edits.specs.Grown
+grown-goes one two three (text, events, answer) (text-2, events-2, answer-2) =
+    (front-goes one.text two.text three.text text text-2, front-goes one.events two.events three.events events events-2,
+      answer-2 ∙ answer)
+
+pub grown-text : (one : Page) (byte : ℕ) (text : List ℕ) → text ≡ one.text ++ byte ∷ []
+    → Grown one (record one { text = text; })
+unfolding Rattle.edits.specs.Grown
+grown-text one byte text is =
+    (ap (take (length one.text)) is ∙ take_left one.text (byte ∷ []), take-length one.events, refl)
+
+pub grown-long : (one two : Page) → Grown one two → length one.text ≤ length two.text
+unfolding Rattle.edits.specs.Grown
+grown-long one two (text, _, _) = front-long one.text two.text text
+
+pub grown-events : (one two : Page) → Grown one two → length one.events ≤ length two.events
+unfolding Rattle.edits.specs.Grown
+grown-events one two (_, events, _) = front-long one.events two.events events
+
+pub kept-grown : (one two : Page) → Kept one two → Grown one two
+unfolding Rattle.edits.specs.Kept Rattle.edits.specs.Grown
+kept-grown one two (text, events, answer) =
+    (ap (take (length one.text)) text ∙ take-length one.text, events, answer)
+
+pub grown-held : (one two : Page) (count events : ℕ) → Grown one two → count ≤ length one.text
+    → events ≤ length one.events → Held count events one two
+unfolding Rattle.edits.specs.Grown Rattle.edits.specs.Held
+grown-held one two count events (text, more, answer) few fewer =
+    (front-part one.text two.text count text few, front-part one.events two.events events more fewer, answer)
+
+pub held : (one : Page) (count events : ℕ) → Held count events one one
+unfolding Rattle.edits.specs.Held
+held _ _ _ = (refl, refl, refl)
+
+pub held-goes : (one two three : Page) (count events : ℕ) → Held count events one two → Held count events two three
+    → Held count events one three
+unfolding Rattle.edits.specs.Held
+held-goes _ _ _ _ _ (text, events, answer) (text-2, events-2, answer-2) =
+    (text-2 ∙ text, events-2 ∙ events, answer-2 ∙ answer)
+
+-- A page that grew and then lost a part of what it had got.
+pub held-by : (one two new : Page) (count : ℕ) → count ≤ length one.text → Grown one two → new ≡ two → (events : ℕ)
+    → events ≤ length one.events → Held count events one new
+held-by one two _ count few grows same events fewer =
+    subst (Held count events one) (sym same) (grown-held one two count events grows few fewer)
+
+pub held-cut : (one : Page) (text : List ℕ) (end count : ℕ) → text ≡ take end one.text → count ≤ end → (events : ℕ)
+    → Held count events one (record one { text = text; })
+unfolding Rattle.edits.specs.Held
+held-cut one text end count is most _ =
+    (ap (take count) is ∙ take-take count end one.text ∙ ap (λ n. take n one.text) least, refl, refl)
+  where least : min count end ≡ count
+        least = omega only most
+
+pub held-back : (one two : Page) (text : List ℕ) (events : List Event)
+    → Held (length one.text) (length one.events) one two
+    → text ≡ take (length one.text) two.text → events ≡ take (length one.events) two.events
+    → record two { text = text; events = events; } ≡ one
+unfolding Rattle.edits.specs.Held
+held-back one two text events (same-text, same-events, same-answer) is-text is-events =
+    grind only (is-text ∙ same-text ∙ take-length one.text, is-events ∙ same-events ∙ take-length one.events,
+      same-answer)

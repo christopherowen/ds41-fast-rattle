@@ -1,0 +1,138 @@
+//! Kinds of bytes, and parts of a text.
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌<◌, ◌≤◌ };
+ghost {
+    from Rattle.fields.specs use
+        byte, ends_line, greater, is_alpha, is_bracket, is_digit, is_quote, is_strong, is_word, lesser, part, same,
+        stands
+};
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+
+use std::vec::Vec;
+
+/// `kEsc`: starts what stands for a token without text. No UTF-8 has this byte.
+pub const ESCAPE: u8 = 0xFF;
+
+#[total]
+pub fn is_digit(byte: u8) -> bool
+    ensures { result ≡ is_digit byte }
+{
+    b'0' <= byte && byte <= b'9'
+}
+
+#[total]
+pub fn is_alpha(byte: u8) -> bool
+    ensures { result ≡ is_alpha byte }
+{
+    (b'a' <= byte && byte <= b'z') || (b'A' <= byte && byte <= b'Z')
+}
+
+/// `is_word`: a byte of a word. All characters that aren't ASCII count as such.
+#[total]
+pub fn is_word(byte: u8) -> bool
+    ensures { result ≡ is_word byte }
+{
+    is_digit(byte) || is_alpha(byte) || byte == b'_' || (0x80 <= byte && byte != ESCAPE)
+}
+
+/// `is_strong`: a byte that ends a field.
+#[total]
+pub fn is_strong(byte: u8) -> bool
+    ensures { result ≡ is_strong byte }
+{
+    is_quote(byte) || is_bracket(byte) || byte == b',' || byte == b';' || byte == b'|' || byte == b'=' || byte == b'\t'
+        || ends_line(byte)
+}
+
+#[total]
+fn is_quote(byte: u8) -> bool
+    ensures { result ≡ is_quote byte }
+{
+    byte == b'"' || byte == b'\'' || byte == b'`'
+}
+
+#[total]
+fn is_bracket(byte: u8) -> bool
+    ensures { result ≡ is_bracket byte }
+{
+    byte == b'<' || byte == b'>' || byte == b'(' || byte == b')' || byte == b'[' || byte == b']' || byte == b'{'
+        || byte == b'}'
+}
+
+/// A line ends here, or a token without text stands here.
+#[total]
+pub fn ends_line(byte: u8) -> bool
+    ensures { result ≡ ends_line byte }
+{
+    byte == b'\n' || byte == ESCAPE
+}
+
+/// The byte at a place, or 0 behind the end.
+#[total]
+pub fn byte_at(text: &[u8], at: usize) -> u8
+    ensures { result ≡ byte text.now at }
+{
+    if at < text.len() { text[at] } else { 0 }
+}
+
+/// The text from `from` to `to`, as far as there is any.
+#[total]
+pub fn part(text: &[u8], from: usize, to: usize) -> &[u8]
+    ensures { result.now ≡ part text.now from to }
+{
+    let end = lesser(to, text.len());
+    let start = lesser(from, end);
+    text.split_at(end).0.split_at(start).1
+}
+
+#[total]
+pub fn copied(text: &[u8]) -> Vec<u8>
+    ensures { result ≡ text.now }
+{
+    let mut copy = Vec::new();
+    copy.extend_from_copies(text);
+    copy
+}
+
+#[total]
+pub fn same(one: &[u8], other: &[u8]) -> bool
+    ensures is { result ≡ same one.now other.now }
+    ensures means { result ≡ true → one.now ≡ other.now }
+{
+    let mut at = 0;
+    while at < one.len() {
+        if at >= other.len() {
+            return false;
+        }
+        if one[at] != other[at] {
+            return false;
+        }
+        at += 1;
+    }
+    at == other.len()
+}
+
+/// Whether the text has this at a place.
+#[total]
+pub fn stands(text: &[u8], at: usize, what: &[u8]) -> bool
+    ensures is { result ≡ stands text.now at what.now }
+    ensures inside { result ≡ true → 0 < length what.now → at + length what.now ≤ length text.now }
+    ensures means { result ≡ true → part text.now at (at + length what.now) ≡ what.now }
+{
+    same(part(text, at, at.saturating_add(what.len())), what)
+}
+
+#[total]
+pub fn lesser(one: usize, other: usize) -> usize
+    ensures { result ≡ lesser one other }
+{
+    if one < other { one } else { other }
+}
+
+#[total]
+pub fn greater(one: usize, other: usize) -> usize
+    ensures { result ≡ greater one other }
+{
+    if one > other { one } else { other }
+}

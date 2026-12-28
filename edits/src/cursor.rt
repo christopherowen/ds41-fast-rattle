@@ -1,0 +1,668 @@
+//! The cursor: the place in the earlier text that corresponds to the end of the answer.
+//!
+//! Each byte of the answer moves it on. After a difference, the two are lined up again: at the end of the word, at the
+//! next mark, or where eight bytes agree. The rules hear what this shows of the differences.
+
+ghost { from Rattle.edits.specs use Kept };
+
+use crate::page::{more, number_in, Event, Found, Page};
+use crate::rules::{first_number, Rules, Says};
+use fields::letters::{is_alpha, is_strong, is_word, lesser};
+use fields::source::{key_of, next, place_of, Miss, Rule, Value, WIDEST};
+use fields::words::Words;
+use std::vec::Vec;
+
+/// `kTwins`: so many other places are remembered that agreed as far as the cursor's.
+pub(crate) const TWINS: usize = 6;
+/// `kAgree`: so many bytes have to agree on both sides of a difference to learn from it.
+const AGREE: usize = 8;
+/// After so many bytes that agree, a difference is over.
+const OVER: usize = 12;
+/// The longest difference.
+const LONGEST: usize = 400;
+/// `kReach`: how far the earlier text is searched for a place to go on.
+const REACH: usize = 400;
+/// `kFirst`: so many bytes have to agree if the text goes on right where the difference began.
+const FIRST: usize = 6;
+
+/// The earlier text from `from` to `from_end` became the answer's from `to` to `to_end`.
+#[derive(Clone, Copy)]
+pub(crate) struct Change {
+    pub from: usize,
+    pub from_end: usize,
+    pub to: usize,
+    pub to_end: usize,
+}
+
+/// What the rules learn from a byte. In a draft, only `written` counts.
+#[derive(Clone, Copy)]
+pub(crate) struct Lessons {
+    /// The byte is a copy of the one at this place.
+    pub copied: Option<usize>,
+    /// It ends a word that was copied as it is.
+    pub word: bool,
+    /// A piece is written: the number of its rule, and its own number.
+    pub written: Option<(usize, u64)>,
+    pub first: Option<Change>,
+    pub second: Option<Change>,
+}
+
+/// What `feed` goes by.
+#[derive(Clone, Copy)]
+pub(crate) struct Known<'a> {
+    pub rules: &'a Rules,
+    pub words: &'a Words,
+    /// The numbers of the pieces in the draft, each with its rule.
+    pub counted: &'a [(usize, u64)],
+    /// This is the answer itself, and not a draft.
+    pub real: bool,
+}
+
+#[derive(Clone, Drop)]
+pub(crate) struct Cursor {
+    pub on: bool,
+    /// `h`: the place in the earlier text.
+    pub at: usize,
+    /// `lit`: how many bytes agreed since the last difference.
+    pub run: usize,
+    /// How many agreed since the last difference that no rule explains, and the same in front of the open one.
+    pub agreed: usize,
+    kept: usize,
+    /// How many bytes differed since the last 12 that agreed.
+    pub lost: usize,
+    /// Where the field starts in the answer and in the earlier text.
+    pub field: usize,
+    pub field_there: usize,
+    /// The field differs.
+    pub dirty: bool,
+    /// Inside a difference, and where that starts on both sides.
+    pub open: bool,
+    pub begun: usize,
+    pub begun_there: usize,
+    /// No 12 bytes have agreed since `first` and `first_there`.
+    pub region: bool,
+    first: usize,
+    first_there: usize,
+    /// How often the two were lined up again in the region.
+    tries: usize,
+    /// How many bytes agreed in front of the difference, and in front of the region.
+    before: usize,
+    before_first: usize,
+    /// This is learnt if the text behind it agrees as well.
+    pending: Option<Change>,
+    /// The rule for a piece that the answer follows, what that writes, and where the earlier text goes on behind it.
+    pub edit: Option<usize>,
+    pub writes: Vec<u8>,
+    after: usize,
+    /// The last event with a new value from the prompt.
+    pub anchor: Option<usize>,
+    /// Other places that agreed as far when the cursor was set, and still do.
+    pub twins: Vec<usize>,
+}
+
+const NOTHING: Lessons = Lessons { copied: None, word: false, written: None, first: None, second: None };
+
+impl Cursor {
+    #[total]
+    pub fn new() -> Cursor {
+        Cursor {
+            on: false,
+            at: 0,
+            run: 0,
+            agreed: 0,
+            kept: 0,
+            lost: 0,
+            field: 0,
+            field_there: 0,
+            dirty: false,
+            open: false,
+            begun: 0,
+            begun_there: 0,
+            region: false,
+            first: 0,
+            first_there: 0,
+            tries: 0,
+            before: 0,
+            before_first: 0,
+            pending: None,
+            edit: None,
+            writes: Vec::new(),
+            after: 0,
+            anchor: None,
+            twins: Vec::new(),
+        }
+    }
+
+    /// `put_cursor`: so many bytes in front of `at` are the same as in front of `end`, where the text ends.
+    #[total]
+    pub fn put(&mut self, page: &Page, end: usize, at: usize, same: usize) {
+        self.on = true;
+        self.open = false;
+        self.dirty = false;
+        self.region = false;
+        self.pending = None;
+        self.lost = 0;
+        self.edit = None;
+        self.twins = Vec::new();
+        self.at = at;
+        self.run = same;
+        self.agreed = same;
+        self.kept = 0;
+        let mut back = 0;
+        while back < same && !page.ends_field(end.saturating_sub(back + 1)) {
+            back += 1;
+        }
+        if 0 < back && page.at(end.saturating_sub(back)) == b' ' {
+            back -= 1;
+        }
+        self.field = end.saturating_sub(back);
+        self.field_there = at.saturating_sub(back);
+    }
+
+    /// `follow_twins`: the text went on as some of the places did, and these stay. The cursor changes over to one of
+    /// them if its own didn't.
+    #[total]
+    fn follow_twins(&mut self, page: &Page, end: usize) {
+        let byte = page.at(end);
+        let mut left = Vec::new();
+        for &twin in &self.twins {
+            if twin < end && page.at(twin) == byte {
+                left.push(twin);
+            }
+        }
+        let mut from = 0;
+        if left.len() != 0 && !self.open && page.at(self.at) != byte {
+            self.field_there = self.field_there.saturating_add(left[0]).saturating_sub(self.at);
+            self.at = left[0];
+            from = 1;
+        }
+        self.twins = Vec::new();
+        while from < left.len() {
+            self.twins.push(left[from].saturating_add(1));
+            from += 1;
+        }
+    }
+
+    /// `twins_differ`: whether some of the places go on in another way.
+    #[total]
+    pub fn is_unsure(&self, page: &Page) -> bool {
+        for &twin in &self.twins {
+            if twin >= page.text.len() || page.at(twin) != page.at(self.at) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The difference is over, and the answer goes on at `at` in the earlier text. The next field starts at `field`.
+    #[total]
+    pub fn go_on(&mut self, at: usize, field: usize) {
+        self.open = false;
+        self.dirty = false;
+        self.region = false;
+        self.at = at;
+        self.field = field;
+        self.field_there = at;
+        self.run = 1;
+    }
+
+    /// The same behind a word, which doesn't end the field.
+    #[total]
+    pub fn go_on_behind(&mut self, at: usize) {
+        self.open = false;
+        self.region = false;
+        self.at = at;
+        self.run = 1;
+    }
+}
+
+/// `feed`: the byte at `end` was added to the text.
+#[total]
+pub(crate) fn feed(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize) -> Lessons
+    requires { end < length page.old.text }
+    ensures { Kept page.old page.new }
+{
+    if !cursor.on {
+        return NOTHING;
+    }
+    let byte = page.at(end);
+    if cursor.twins.len() != 0 {
+        cursor.follow_twins(page, end);
+    }
+    if !cursor.open {
+        if cursor.at < end && page.at(cursor.at) == byte {
+            let (copied, word) = (Some(cursor.at), !is_word(byte) && 0 < cursor.run);
+            let there = cursor.at;
+            let first = agree(known, page, cursor, end, there);
+            let second = if cursor.region { realign(known, page, cursor, end) } else { None };
+            return Lessons { copied, word, written: None, first, second };
+        }
+        if let Some(lessons) = starts_piece(known, page, cursor, end) {
+            return lessons;
+        }
+        differ(page, cursor, end);
+    } else if let Some(edit) = cursor.edit {
+        if let Some(lessons) = goes_on_piece(known, page, cursor, end, edit) {
+            return lessons;
+        }
+        cursor.kept = cursor.agreed;
+        cursor.agreed = 0;
+    }
+    cursor.lost = cursor.lost.saturating_add(1);
+    if end.saturating_sub(cursor.begun) > LONGEST {
+        cursor.on = false;
+        return NOTHING;
+    }
+    if line_up(known, page, cursor, end) {
+        return NOTHING;
+    }
+    Lessons { first: realign(known, page, cursor, end), ..NOTHING }
+}
+
+/// A difference starts at the beginning of the word, but not before the field.
+#[total]
+fn differ(page: &Page, cursor: &mut Cursor, end: usize) {
+    let mut back = 0;
+    while cursor.field < end.saturating_sub(back) && is_word(page.at(end.saturating_sub(back + 1))) {
+        back += 1;
+    }
+    cursor.open = true;
+    cursor.dirty = true;
+    cursor.begun = end.saturating_sub(back);
+    cursor.begun_there = cursor.at.saturating_sub(back);
+    cursor.before = cursor.run.saturating_sub(back);
+    cursor.run = 0;
+    cursor.pending = None;
+    cursor.kept = cursor.agreed;
+    cursor.agreed = 0;
+    cursor.twins = Vec::new();
+    if !cursor.region {
+        cursor.region = true;
+        cursor.first = cursor.begun;
+        cursor.first_there = cursor.begun_there;
+        cursor.before_first = cursor.before;
+        cursor.tries = 0;
+    }
+}
+
+/// `agree`: the byte at `end` is the one at `there`. There may be something to learn from the difference in front.
+#[total]
+fn agree(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize, there: usize) -> Option<Change>
+    ensures { Kept page.old page.new }
+{
+    if end == cursor.field && page.at(end) == b' ' {
+        cursor.field = cursor.field.saturating_add(1);
+        cursor.field_there = cursor.field_there.saturating_add(1);
+    } else if page.ends_field(end) {
+        close_field(known, page, cursor, end, there);
+    }
+    cursor.at = there.saturating_add(1);
+    cursor.run = cursor.run.saturating_add(1);
+    cursor.agreed = cursor.agreed.saturating_add(1);
+    let learnt = if AGREE <= cursor.run { cursor.pending.take() } else { None };
+    if OVER <= cursor.run {
+        cursor.region = false;
+        cursor.lost = 0;
+    }
+    learnt
+}
+
+/// `line_up`: a difference ends where the word or the field ends on both sides.
+#[total]
+fn line_up(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize) -> bool
+    ensures { Kept page.old page.new }
+{
+    let byte = page.at(end);
+    if is_word(byte) {
+        return false;
+    }
+    let (from, to) = (cursor.begun_there, cursor.begun);
+    let mut there = page.word_end(from, end);
+    if there < end && page.at(there) == byte && (from < there || to < end) {
+        let change = Change { from, from_end: there, to, to_end: end };
+        if known.rules.is_swap(page, change) {
+            cursor.agreed = cursor.agreed.saturating_add(cursor.kept);
+        }
+        cursor.pending = if AGREE <= cursor.before { Some(change) } else { None };
+    } else {
+        if !is_strong(byte) {
+            return false;
+        }
+        there = from;
+        let far = lesser(end, from.saturating_add(WIDEST));
+        while there < far && page.at(there) != byte && page.at(there) != b'\n' {
+            there += 1;
+        }
+        if there >= end || page.at(there) != byte {
+            return false;
+        }
+    }
+    cursor.open = false;
+    cursor.run = 0;
+    cursor.tries = cursor.tries.saturating_add(1);
+    // Only one byte has agreed so far, so there is nothing to learn yet.
+    agree(known, page, cursor, end, there);
+    true
+}
+
+/// `realign`: the last bytes stand a little further on in the earlier text, so the cursor goes there. What was put in
+/// or left out may be learnt.
+#[total]
+fn realign(known: Known, page: &Page, cursor: &mut Cursor, end: usize) -> Option<Change>
+    requires { end < length page.now.text }
+{
+    let (first, first_there) = (cursor.first, cursor.first_there);
+    let after = end.saturating_add(1);
+    if !cursor.region || (!cursor.open && cursor.tries < 2) || after < first.saturating_add(FIRST) {
+        return None;
+    }
+    if cursor.open && cursor.begun == first
+        && known.rules.begun(page, cursor.begun_there, cursor.begun, after).is_some()
+    {
+        return None;
+    }
+    if !has_letter(page, after.saturating_sub(FIRST), after) {
+        return None;
+    }
+    let last = if first_there < page.answer && page.answer <= end { page.answer } else { end };
+    let last = lesser(last, first_there.saturating_add(REACH));
+    let mut at = first_there.saturating_add(FIRST);
+    while at <= last {
+        if page.at(at.saturating_sub(1)) == page.at(end)
+            && page.is_same(at.saturating_sub(FIRST), after.saturating_sub(FIRST), FIRST)
+        {
+            let same = same_before(page, at, first_there, after, first);
+            if is_enough(page, cursor, at, after, same) {
+                if !cursor.open && at == cursor.at {
+                    return None;
+                }
+                let (from_end, to_end) = (at.saturating_sub(same), after.saturating_sub(same));
+                let change = Change { from: first_there, from_end, to: first, to_end };
+                // A single difference explains it.
+                let is_one = cursor.tries == 0 || change.from == change.from_end || change.to == change.to_end;
+                let learns = is_one && AGREE <= cursor.before_first;
+                cursor.put(page, after, at, same);
+                return if learns { Some(change) } else { None };
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+/// How many bytes in front of `at` and of `after` are the same, but not before the first of a difference on both sides.
+/// The last `FIRST` of them are.
+#[total]
+fn same_before(page: &Page, at: usize, at_least: usize, after: usize, after_least: usize) -> usize {
+    let most = lesser(at.saturating_sub(at_least), after.saturating_sub(after_least));
+    let mut same = FIRST;
+    while same < most && page.at(at.saturating_sub(same + 1)) == page.at(after.saturating_sub(same + 1)) {
+        same += 1;
+    }
+    same
+}
+
+/// Whether so many bytes are enough to go on at `at`. The further that is, the more it takes.
+#[total]
+fn is_enough(page: &Page, cursor: &Cursor, at: usize, after: usize, same: usize) -> bool {
+    let (there, start) = (at.saturating_sub(same), after.saturating_sub(same));
+    let most = if cursor.open { 8 } else { 12 };
+    if there == cursor.first_there && cursor.first < start && !is_word(page.at(start.saturating_sub(1))) {
+        return (if cursor.open { FIRST } else { most }) <= same;
+    }
+    there.saturating_sub(cursor.first_there) / 32 + most <= same
+}
+
+#[total]
+fn has_letter(page: &Page, from: usize, to: usize) -> bool {
+    for &byte in page.part(from, to) {
+        if is_alpha(byte) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `follow_edit`: the answer leaves the earlier text at `end` as a rule for a piece says.
+#[total]
+fn starts_piece(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize) -> Option<Lessons>
+    ensures { Kept page.old page.new }
+{
+    if !known.rules.has_pieces() {
+        return None;
+    }
+    let Says::Writes(edit, skip, writes) = known.rules.at(page, known.counted, end, cursor.at) else {
+        return None;
+    };
+    let (byte, count) = (page.at(end), writes.len());
+    let after = cursor.at.saturating_add(skip);
+    if count == 0 {
+        if end <= after || page.at(after) != byte {
+            return None;
+        }
+    } else if writes[0] != byte {
+        return None;
+    }
+    cursor.after = after;
+    cursor.begun = end;
+    cursor.begun_there = cursor.at;
+    cursor.writes = writes;
+    if count == 0 {
+        return Some(end_piece(known, page, cursor, end, edit));
+    }
+    cursor.edit = Some(edit);
+    cursor.open = true;
+    cursor.dirty = true;
+    cursor.run = 0;
+    if !cursor.region {
+        cursor.region = true;
+        cursor.first = end;
+        cursor.first_there = cursor.at;
+        cursor.tries = 0;
+    }
+    if count == 1 {
+        return Some(end_piece(known, page, cursor, end, edit));
+    }
+    Some(NOTHING)
+}
+
+/// `follow_edit`: the answer goes on as the rule says.
+#[total]
+fn goes_on_piece(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize, edit: usize) -> Option<Lessons>
+    ensures { Kept page.old page.new }
+{
+    let at = end.saturating_sub(cursor.begun);
+    if at >= cursor.writes.len() || cursor.writes[at] != page.at(end) {
+        cursor.edit = None;
+        return None;
+    }
+    if at + 1 == cursor.writes.len() {
+        return Some(end_piece(known, page, cursor, end, edit));
+    }
+    Some(NOTHING)
+}
+
+/// `end_edit`: all of the piece is written. If it is empty, the byte at `end` belongs to the text behind it.
+#[total]
+fn end_piece(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize, edit: usize) -> Lessons
+    ensures { Kept page.old page.new }
+{
+    let number = if let Some((_, _, number)) = first_number(cursor.writes.as_slice()) { number } else { 0 };
+    let after = cursor.after;
+    cursor.edit = None;
+    cursor.open = false;
+    cursor.dirty = false;
+    cursor.region = false;
+    cursor.lost = 0;
+    cursor.run = 0;
+    cursor.at = after;
+    cursor.field_there = after;
+    if cursor.writes.len() == 0 {
+        cursor.field = end;
+        agree(known, page, cursor, end, after);
+    } else {
+        cursor.field = end.saturating_add(1);
+    }
+    Lessons { written: Some((edit, number)), ..NOTHING }
+}
+
+/// `close_field`: the field of the answer that ends at `end` stood in for the one of the earlier text that ends at
+/// `there`.
+#[total]
+fn close_field(known: Known, page: &mut Page, cursor: &mut Cursor, end: usize, there: usize)
+    ensures { Kept page.old page.new }
+{
+    let (at, from, dirty) = (cursor.field, cursor.field_there, cursor.dirty);
+    cursor.field = end.saturating_add(1);
+    cursor.field_there = there.saturating_add(1);
+    cursor.dirty = false;
+    if end <= at || there <= from || end - at > WIDEST || there - from > WIDEST {
+        return;
+    }
+    let last = page.event_at(from);
+    if !dirty && last.is_none() {
+        return;
+    }
+    let was = match last {
+        Some(last) if last < page.events.len() => page.events[last],
+        // The field of the earlier text has no event yet.
+        _ => Event {
+            at: from,
+            len: there - from,
+            found: None,
+            same: 0,
+            counted: 0,
+            number: number_in(page.part(from, there)),
+            stride: 0,
+        },
+    };
+    let len = end - at;
+    let number = number_in(page.part(at, end));
+    let same = if len == was.len && page.is_same(at, was.at, len) { more(was.same) } else { 0 };
+    let stride =
+        if let Some(number) = number && let Some(before) = was.number { number.wrapping_sub(before) } else { 0 };
+    let counted = if stride != 0 && was.stride == stride { more(was.counted) } else { 0 };
+    let found = match source_of(page, cursor, &was) {
+        Ok(value) if value.len == len && page.is_same(value.at, at, len) => found_again(&was, value),
+        _ if known.real => learn_source(known.words, page, cursor, &was, at, len, 0 < same),
+        _ => None,
+    };
+    let event = Event { at, len, found, same, counted, number, stride };
+    let is_right = if let Some(found) = found { 0 < found.right } else { false };
+    if dirty && (is_right || 0 < counted || 0 < same) {
+        cursor.agreed = cursor.agreed.saturating_add(cursor.kept);
+        cursor.kept = 0;
+    }
+    if let Some(found) = found && found.at != found.before {
+        cursor.anchor = Some(page.events.len());
+    }
+    page.events.push(event);
+}
+
+/// The value stands where the rule of the last one says.
+#[total]
+fn found_again(was: &Event, value: Value) -> Option<Found> {
+    let found = was.found?;
+    Some(Found { at: value.at, before: found.at, rule: found.rule, right: more(found.right) })
+}
+
+/// `source_of`: where the rule of an event finds the next value.
+#[total]
+pub(crate) fn source_of(page: &Page, cursor: &Cursor, was: &Event) -> Result<Value, Miss> {
+    let Some(found) = was.found else {
+        return Err(Miss::Nowhere);
+    };
+    next(page.prompt(), found.rule, found.value(was.len), page.beside(cursor.anchor, was))
+}
+
+/// `learn_source`: where the prompt has the value of a field, and which rule leads there from the value before.
+#[total]
+fn learn_source(
+    words: &Words,
+    page: &Page,
+    cursor: &Cursor,
+    was: &Event,
+    at: usize,
+    len: usize,
+    stays: bool,
+) -> Option<Found> {
+    if page.answer == 0 || stays || !page.has_word(at, at.saturating_add(len)) {
+        return None;
+    }
+    let beside = page.beside(cursor.anchor, was);
+    let last = match was.found {
+        Some(found) => {
+            let mut one = Vec::new();
+            one.push(found.at);
+            one
+        }
+        None => words.places(page.prompt(), page.part(was.at, was.end()), 32),
+    };
+    let mut left = 4_u32;
+    while 0 < left {
+        left -= 1;
+        let rule = if 2 <= left { Rule::Column } else { Rule::Key };
+        let with = left % 2 == 1;
+        if with && beside.is_none() {
+            continue;
+        }
+        for &from in &last {
+            let Ok(value) =
+                next(page.prompt(), rule, Value { at: from, len: was.len }, if with { beside } else { None })
+            else {
+                continue;
+            };
+            if value.len == len && page.is_same(value.at, at, len) {
+                let right = match was.found {
+                    Some(found) if is_column(found.rule) == is_column(rule) => more(found.right),
+                    _ => 1,
+                };
+                return Some(Found { at: value.at, before: from, rule, right });
+            }
+        }
+    }
+    let found = was.found?;
+    skipped(words, page, found, was.len, at, len)
+}
+
+/// A record was left out: the value stands further on in the same column or behind the same key.
+#[total]
+fn skipped(words: &Words, page: &Page, found: Found, last: usize, at: usize, len: usize) -> Option<Found> {
+    let prompt = page.prompt();
+    let places = words.places(prompt, page.part(at, at.saturating_add(len)), 64);
+    let place = place_of(prompt, found.value(last));
+    let key = key_of(prompt, found.at);
+    if !is_column(found.rule) && key.is_none() {
+        return None;
+    }
+    let mut left = 2_u32;
+    while 0 < left {
+        left -= 1;
+        for &one in &places {
+            if (found.at < one) != (left == 1) {
+                continue;
+            }
+            let fits = if is_column(found.rule) {
+                let other = place_of(prompt, Value { at: one, len });
+                other.known && other.mark == place.mark && other.column == place.column
+            } else if let Some(key) = key && let Some(other) = key_of(prompt, one) {
+                one.saturating_sub(other) == found.at.saturating_sub(key)
+                    && page.is_same(key, other, one.saturating_sub(other))
+            } else {
+                false
+            };
+            if fits {
+                return Some(Found { at: one, before: found.at, rule: found.rule, right: found.right / 2 });
+            }
+        }
+    }
+    None
+}
+
+#[total]
+fn is_column(rule: Rule) -> bool {
+    match rule {
+        Rule::Column => true,
+        Rule::Key => false,
+    }
+}

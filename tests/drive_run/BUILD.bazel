@@ -18,6 +18,7 @@ rattle_binary(
         "//schema",
         "//slabs",
         "//step",
+        "//tokens",
         "//wire",
         "@rattle//library/std",
     ],

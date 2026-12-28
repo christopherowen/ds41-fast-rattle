@@ -43,9 +43,11 @@ pub const PROMPT_END: u32 = 1;
 pub const DECODE: u32 = 2;
 /// The most rows of a pass of slots that write, and those of one slot.
 pub const FEW: u64 = 192;
-pub const UNSURE: usize = 9;
+pub const UNSURE: usize = 16;
+/// A branch starts after fewer drafts than the drafter makes at most.
+const DRAFTED: u32 = 8;
 /// So many of a slot's last tokens the mover remembers.
-const REMEMBERED: u32 = 16;
+const REMEMBERED: u32 = 32;
 /// What a row looks up depends on so many tokens before it.
 const BEFORE: u32 = 3;
 /// Tokens are only read from another slot in groups of so many.
@@ -489,7 +491,7 @@ impl Stage {
     {
         let known = self.known(slot);
         let is_there = self.is_whole(slot) && known.window && known.whole <= known.length && base == known.length;
-        is_there && base <= LONGEST - UNSURE as u32 - BRANCH && 0 < count && count <= BRANCHES
+        is_there && base <= LONGEST - 1 - DRAFTED - BRANCH && 0 < count && count <= BRANCHES
     }
 
     /// Whether this can be a branch of the slot, with at most so many tokens.
@@ -524,7 +526,7 @@ impl Stage {
     /// the drafts before the branch when these run.
     #[total]
     fn split_one(self, slot: u32, base: u32, last: u32, most: u32, one: &Branch) -> Option<Stage>
-        requires fits { (base ≤ 1048564) × (last ≤ 16) }
+        requires fits { (base ≤ 1048564) × (last ≤ 32) }
         ensures { result ≡ split_one slot base last most one.now self }
     {
         if !self.may_split(slot, most, one) {

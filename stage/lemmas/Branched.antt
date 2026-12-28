@@ -112,14 +112,14 @@ pub record Forks (slot base : ℕ) (branches : List Branch) (stage next : Stage)
   pub size : length next.slots ≡ length stage.slots
   pub others : (other : ℕ) → member other (each_of branch_slot branches) ≡ false → known_of next other ≡ known_of stage other
   pub each : (at : ℕ) (one : Branch) → get_elem? branches at ≡ Some one
-      → Leaves slot base (lesser 16 (known_of stage slot).last) next one
+      → Leaves slot base (lesser 32 (known_of stage slot).last) next one
 
 pub fork-leaves : (slot base : ℕ) (branches : List Branch) (stage next : Stage) → fork slot base branches stage ≡ some next
     → distinct (each_of branch_slot branches) ≡ true → Forks slot base branches stage next
 fork-leaves slot base branches stage next is apart = first stage.forked refl is
   where
     last : ℕ
-    last = lesser 16 (known_of stage slot).last
+    last = lesser 32 (known_of stage slot).last
 
     forked : Forked
     forked = record { slot = slot; base = base; branches = branches; ran = false; }

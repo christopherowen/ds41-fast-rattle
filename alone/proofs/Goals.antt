@@ -3,7 +3,9 @@ mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 use Rattle.alone.crate.needs {𝓁} as goal
 from Rattle.alone.crate.contracts {𝓁} use PRICES-value
-from Rattle.alone.specs use all_known, keep, keep_from, lesser, prices, room_after, tail_of
+from Rattle.alone.crate.proofs.Lengths use gains, less-holds, price-least, price-more, promises-on, settle
+from Rattle.alone.specs use all_known, gained, keep, keep_from, lesser, price, prices, promised, room_after, tail_of
+from Rattle.alone.types use Scale
 from Rattle.copies.specs use copied
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from RattleGenerated.Prelude use None, Option, Some, cond, leb
@@ -25,8 +27,10 @@ unfolding prices
 found-price at found = or-found PRICES-value.now at found
 
 pub price-returns-clause-is : goal.price-returns-clause-is-goal
-price-returns-clause-is it =
-    ap (λ n. n + it.args.extra) (sym (found-price it.args.drafts it.element-value.is))
+price-returns-clause-is it = elim it.if-drafts-le8.branch [
+      | inl way ↦ grind only (way.value-is, found-price it.args.drafts way.element-value.is, way.if-drafts-le8.is)
+      | inr way ↦ grind only (way.value-is, way.if-drafts-le8.is)
+    ]
 
 pub impl-Alone-eighth_pays-overflow_mul-result-2 : goal.impl-Alone-eighth_pays-overflow_mul-result-2-goal
 impl-Alone-eighth_pays-overflow_mul-result-2 it =
@@ -42,11 +46,69 @@ impl-Alone-eighth_pays-overflow_mul-result-2 it =
         mul-le-mul one more in
     omega only all
 
--- ## What is kept of the drafts
-
 drop-next : {A : Type 0} (list : List A) (at : ℕ) {one : A} {next : ℕ} → get_elem? list at ≡ Some one
     → next ≡ at + 1 → drop at list ≡ one ∷ drop next list
 drop-next list at {one} found more = drop_next list at found ∙ ap (λ n. one ∷ drop n list) (sym more)
+
+-- ## How much of a copy with changes
+
+pub best_length-loop-at-preserved : goal.best_length-loop-at-preserved-goal
+best_length-loop-at-preserved it =
+    let (scale, chances) : Scale × List ℕ = (it.args.scale.now, it.args.chances.now) in
+    let (within, shorter, holds, tokens, goes, best, others, before) = it.loop-at.invariant in
+    let split = drop-next chances it.loop-at.at it.element-chances.is it.at.is in
+    let next : it.at.result ≡ suc it.loop-at.at = omega only it.at.is in
+    let is : it.loop-at.holds * it.lesser.result / 1073741824
+        ≡ it.loop-at.holds * lesser it.element-chances.value 1073741824 / 1073741824 =
+        ap (λ n. it.loop-at.holds * n / 1073741824) it.lesser.ensures.value in
+    let on = promises-on scale chances (drop it.at.result chances) it.loop-at.at it.at.result it.loop-at.holds
+        it.loop-at.tokens it.element-chances.value (it.loop-at.holds * it.lesser.result / 1073741824) it.tokens.result
+        goes split it.at.is is it.tokens.is in
+    let less = subst (λ n. n ≤ 1073741824) (sym is) (less-holds it.loop-at.holds it.element-chances.value holds) in
+    let brings : promised scale.holds scale.tokens chances (suc it.loop-at.at) ≡ it.tokens.result =
+        ap (promised scale.holds scale.tokens chances) {x = suc it.loop-at.at} {y = it.at.result + 0} (omega only next)
+          ∙ on 0 in
+    let takes : it.time.result ≡ price (scale.own + suc it.loop-at.at) scale.extra - scale.base =
+        it.time.is
+          ∙ ap (λ n. n - scale.base) (it.price.ensures.is ∙ ap (λ n. price (scale.own + n) scale.extra) next) in
+    let more : it.if-takes-brings.more ≡ it.tokens.result * scale.per - scale.rate * it.time.result =
+        elim it.if-takes-brings.branch [
+          | inl way ↦ way.more-is ∙ way.more.is
+          | inr way ↦ omega only (way.more-is, way.if-takes-brings.is)
+        ] in
+    let now : gained scale chances it.at.result ≡ it.if-takes-brings.more =
+        ap (gained scale chances) next
+          ∙ gains scale chances it.loop-at.at it.tokens.result it.time.result it.if-takes-brings.more brings takes
+            more in
+    let (best, others, before) =
+          settle (gained scale chances) next best others before shorter now (elim it.if-most-more.branch [
+            | inl way ↦ inl (way.if-most-more.is, way.most-is, way.length-is)
+            | inr way ↦ inr (way.if-most-more.is, way.most-is, way.length-is)
+          ]) in
+    (omega only (it.at.is, it.loop-at-test.is, it.len.ensures.value),
+      elim it.if-most-more.branch [
+        | inl way ↦ omega only way.length-is
+        | inr way ↦ omega only (way.length-is, shorter, it.at.is)
+      ],
+      less, omega only (less, tokens, it.tokens.is, it.at.is), on, best, others, before)
+
+-- Without the drafter a pass takes less than any with it.
+pub impl-Alone-edited-best_length-requires : goal.impl-Alone-edited-best_length-requires-goal
+impl-Alone-edited-best_length-requires it =
+    let (_, most, few, extra) = it.requires in
+    let (rate, _, per) = it.brings-rate.ensures.few in
+    (omega only, omega only, rate, per, omega only few, extra,
+      λ more _ _. omega only (it.base.is, most, price-least more it.args.extra))
+
+pub impl-Alone-edited_after-best_length-requires : goal.impl-Alone-edited_after-best_length-requires-goal
+impl-Alone-edited_after-best_length-requires it =
+    let (_, own, holds, few, extra) = it.requires in
+    let (rate, _, per) = it.brings-rate.ensures.few in
+    (holds, omega only, rate, per, few, extra,
+      λ more _ within. subst (λ n. n ≤ price more it.args.extra) (sym it.price.ensures.is)
+        (price-more it.args.own more it.args.extra within))
+
+-- ## What is kept of the drafts
 
 known-at : (list : List (Option ℕ)) (at : ℕ) → all_known list ≡ true → ¬ (get_elem? list at ≡ Some None)
 known-at [] _ _ = λ never. grind only never

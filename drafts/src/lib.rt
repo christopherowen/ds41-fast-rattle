@@ -561,9 +561,9 @@ fn fixed_price(slots: u32, drafting: u32, body: u32, places: u64) -> u32
 /// `StaticSpecCostTable::step_ms`: what a pass with one slot takes, in microseconds, when the next token is at `at`.
 #[total]
 fn pass_time(rows: u32, at: u32) -> u32
-    requires { rows ≤ 9 }
+    requires { rows ≤ 16 }
     ensures is { result ≡ pass_time rows at }
-    ensures few { 0 < result × result ≤ 137750 }
+    ensures few { 0 < result × result ≤ 150000 }
 {
     let floor = if at <= 8192 {
         29_000
@@ -633,7 +633,7 @@ impl Request {
         more: u32,
         tokens: &[u32],
     )
-        requires { Whole self.old × checked ≤ 8 × more ≤ 1000000 × Words tokens.now }
+        requires { Whole self.old × checked ≤ 15 × more ≤ 1000000 × Words tokens.now }
         ensures whole { Whole self.new }
         ensures is { Learnt self.old source chances.now checked accepted won more tokens.now self.new }
     {

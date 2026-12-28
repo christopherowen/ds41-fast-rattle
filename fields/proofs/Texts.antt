@@ -1,0 +1,186 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Texts {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.fields.crate.needs {𝓁} as goal
+from Rattle.fields.specs use byte, lesser, part, same, stands
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some, same_or_not
+from RattleGenerated.Prelude use Some, cond
+from native.Bool use eqb, ltb
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, length, length-drop, length-take, take, take_of_length-le
+from std.Bool use true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## Bytes and parts
+
+pub byte-is : (text : List ℕ) (at : ℕ) {one : ℕ} → get_elem? text at ≡ Some one → byte text at ≡ one
+byte-is [] _ never = absurd (grind only never)
+byte-is (_ ∷ _) zero found = grind only found
+byte-is (_ ∷ rest) (suc at) found = byte-is rest at found
+
+pub no-byte : (text : List ℕ) (at : ℕ) → length text ≤ at → byte text at ≡ 0
+no-byte [] _ _ = refl
+no-byte (_ ∷ _) zero never = absurd (omega only never)
+no-byte (_ ∷ rest) (suc at) over = no-byte rest at (omega only over)
+
+pub letters-byte_at-returns : goal.letters-byte_at-returns-goal
+letters-byte_at-returns it =
+    let text = it.args.text.now in
+    elim it.if-at-len.branch [
+      | inl way ↦ grind only (way.value-is, byte-is text it.args.at way.element-text.is)
+      | inr way ↦
+        grind only (way.value-is, no-byte text it.args.at (omega only (way.if-at-len.is, it.len.ensures.value)))
+    ]
+
+none-taken : (to : ℕ) → take {A = ℕ} to [] ≡ []
+none-taken zero = refl
+none-taken (suc _) = refl
+
+none-left : (from : ℕ) → drop {A = ℕ} from [] ≡ []
+none-left zero = refl
+none-left (suc _) = refl
+
+none-lesser : (other : ℕ) → lesser 0 other ≡ 0
+none-lesser zero = refl
+none-lesser (suc other) = grind only
+
+pub take-less : (text : List ℕ) (to : ℕ) → take (lesser to (length text)) text ≡ take to text
+take-less [] to = none-taken (lesser to 0) ∙ sym (none-taken to)
+take-less (one ∷ rest) zero = ap (λ size. take size (one ∷ rest)) (none-lesser (length (one ∷ rest)))
+take-less (one ∷ rest) (suc to) = grind only (take-less rest to)
+
+pub drop-less : (text : List ℕ) (from most : ℕ) → length text ≤ most → drop (lesser from most) text ≡ drop from text
+drop-less [] from most _ = none-left (lesser from most) ∙ sym (none-left from)
+drop-less (_ ∷ _) _ zero never = absurd (omega only never)
+drop-less (one ∷ rest) zero (suc most) _ = ap (λ size. drop size (one ∷ rest)) (none-lesser (suc most))
+drop-less (_ ∷ rest) (suc from) (suc most) few = grind only (drop-less rest from most (omega only few))
+
+pub letters-part-returns : goal.letters-part-returns-goal
+letters-part-returns it =
+    let text = it.args.text.now in
+    let end = it.lesser-end.result in
+    let whole : take end text ≡ take it.args.to text =
+        ap (λ size. take size text)
+          (it.lesser-end.ensures.value ∙ ap (λ size. lesser it.args.to size) it.len.ensures.value)
+          ∙ take-less text it.args.to in
+    let few : length (take end text) ≤ end = omega only (length-take end text) in
+    let first : it.split_at.result.0.now ≡ take end text = grind only it.split_at.ensures in
+    let second : it.split_at-2.result.1.now ≡ drop it.lesser-start.result it.split_at.result.0.now =
+        grind only it.split_at-2.ensures in
+    second ∙ ap (λ from. drop from it.split_at.result.0.now) it.lesser-start.ensures.value
+      ∙ ap (drop (lesser it.args.from end)) first ∙ drop-less (take end text) it.args.from end few
+      ∙ ap (drop it.args.from) whole
+
+-- ## The same text
+
+pub next-same : (one other : List ℕ) (at : ℕ) {a b : ℕ} → get_elem? one at ≡ Some a → get_elem? other at ≡ Some b
+    → same (drop at one) (drop at other) ≡ eqb a b && same (drop (at + 1) one) (drop (at + 1) other)
+next-same one other at first second = grind only (drop_next one at first, drop_next other at second)
+
+pub same-is : (one other : List ℕ) → same one other ≡ true → one ≡ other
+same-is [] [] _ = refl
+same-is [] (_ ∷ _) is = grind only is
+same-is (_ ∷ _) [] is = grind only is
+same-is (_ ∷ one) (_ ∷ other) is = grind (same-is one other, is)
+
+pub letters-same-returns-then-at-len-clause-is : goal.letters-same-returns-then-at-len-clause-is-goal
+letters-same-returns-then-at-len-clause-is it =
+    let (_, _, now) = it.loop-at.invariant in
+    let one = it.args.one.now in
+    let (a, there) = has_some one it.loop-at.at (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let none = drop_of_length-le it.args.other.now {i = it.loop-at.at}
+        (omega only (it.if-at-len.is, it.len-2.ensures.value)) in
+    grind only (now, none, drop_next one it.loop-at.at there)
+
+pub letters-same-returns-then-one-other-clause-is : goal.letters-same-returns-then-one-other-clause-is-goal
+letters-same-returns-then-one-other-clause-is it =
+    let (_, _, now) = it.loop-at.invariant in
+    grind only (now, next-same it.args.one.now it.args.other.now it.loop-at.at it.element-one.is it.element-other.is,
+      it.if-one-other.is)
+
+pub letters-same-loop-at-preserved : goal.letters-same-loop-at-preserved-goal
+letters-same-loop-at-preserved it =
+    let (_, _, now) = it.loop-at.invariant in
+    (omega, omega, grind only (now, it.if-one-other.is, it.at.is,
+      next-same it.args.one.now it.args.other.now it.loop-at.at it.element-one.is it.element-other.is))
+
+pub letters-same-returns-clause-means : goal.letters-same-returns-clause-means-goal
+letters-same-returns-clause-means it is =
+    let (few, own, now) = it.loop-at.invariant in
+    let one = it.args.one.now in
+    let other = it.args.other.now in
+    let at = it.loop-at.at in
+    let whole : at ≡ length other = grind only (is, it.len-3.ensures.value) in
+    let first = drop_of_length-le one {i = at} (omega only (it.loop-at-test.is, it.len.ensures.value)) in
+    let second = drop_of_length-le other {i = at} (omega only whole) in
+    same-is one other (grind only (now, first, second))
+
+total : (one other : ℕ) → one ≤ other ⊎ other < one
+total zero _ = inl (omega only)
+total (suc _) zero = inr (omega only)
+total (suc one) (suc other) = elim (total one other) [
+  | inl less ↦ inl (omega only less)
+  | inr more ↦ inr (omega only more)
+]
+
+split : (one other size : ℕ)
+    → (one ≡ other) ⊎ ((size ≤ one × size ≤ other) ⊎ ((one ≢ other) × (one < size ⊎ other < size)))
+split one other size = elim (same_or_not one other) [
+  | inl same ↦ inl same
+  | inr not ↦ elim (total size one) [
+    | inl first ↦ elim (total size other) [
+      | inl second ↦ inr (inl (first, second))
+      | inr second ↦ inr (inr (not, inr second))
+    ]
+    | inr first ↦ inr (inr (not, inl first))
+  ]
+]
+
+part-all : (text : List ℕ) (at to : ℕ) → length text ≤ to → part text at to ≡ drop at text
+part-all text at to all = ap (λ taken. drop at taken) (take_of_length-le text {i = to} all)
+
+part-is : (text : List ℕ) (at size sum : ℕ) → 2 * length text < 18446744073709551616
+    → sum ≡ min (at + size) (18446744073709551616 - 1) → part text at sum ≡ part text at (at + size)
+part-is text at size sum short is = elim (split (at + size) sum (length text)) [
+  | inl same ↦ ap (λ to. part text at to) (sym same)
+  | inr (inl both) ↦ part-all text at sum both.1 ∙ sym (part-all text at (at + size) both.0)
+  | inr (inr not) ↦ absurd (omega only (short, is, not))
+]
+
+part-size : (text : List ℕ) (at to : ℕ) → length (part text at to) ≡ min to (length text) - at
+part-size text at to = length-drop at (take to text) ∙ ap (λ size. size - at) (length-take to text)
+
+pub letters-stands-returns-clause-is : goal.letters-stands-returns-clause-is-goal
+letters-stands-returns-clause-is it =
+    let text = it.args.text.now in
+    let at = it.args.at in
+    let size = length it.args.what.now in
+    let sum : it.saturating_add.result ≡ min (at + size) (18446744073709551616 - 1) =
+        omega only (it.saturating_add.ensures.value, it.len.ensures.value, it.target-width,
+          it.wide_words.address_space) in
+    let short : 2 * length text < 18446744073709551616 =
+        omega only (it.ranges.text-length, it.wide_words.address_space) in
+    it.same.ensures.is
+      ∙ ap (λ here. same here it.args.what.now)
+        (it.part.ensures.value ∙ part-is text at size it.saturating_add.result short sum)
+
+pub letters-stands-returns-clause-means : goal.letters-stands-returns-clause-means-goal
+letters-stands-returns-clause-means it is =
+    let text = it.args.text.now in
+    let size = length it.args.what.now in
+    let sum : it.saturating_add.result ≡ min (it.args.at + size) (18446744073709551616 - 1) =
+        omega only (it.saturating_add.ensures.value, it.len.ensures.value, it.target-width,
+          it.wide_words.address_space) in
+    let short : 2 * length text < 18446744073709551616 =
+        omega only (it.ranges.text-length, it.wide_words.address_space) in
+    sym (part-is text it.args.at size it.saturating_add.result short sum) ∙ sym it.part.ensures.value
+      ∙ it.same.ensures.means is
+
+pub letters-stands-returns-clause-inside : goal.letters-stands-returns-clause-inside-goal
+letters-stands-returns-clause-inside it is some =
+    let all : part it.args.text.now it.args.at it.saturating_add.result ≡ it.args.what.now =
+        sym it.part.ensures.value ∙ it.same.ensures.means is in
+    let size = part-size it.args.text.now it.args.at it.saturating_add.result in
+    omega only (some, size, ap (λ list. length list) all, it.saturating_add.ensures.bounds, it.len.ensures.value)

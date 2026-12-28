@@ -1,0 +1,389 @@
+//! Drafts for text that repeats earlier text with changes.
+//!
+//! Structured answers repeat with differences all the time: the next record of a list, a file with a name changed, a
+//! quotation with a number in front of each line. `copies` stops at the first difference. Here a cursor stays in the
+//! earlier text, at the place that corresponds to the end of the answer, and three kinds of differences are learnt
+//! within the request:
+//!
+//! - A field takes the value of the same column or key of the next record in the prompt, or it counts on.
+//! - A word is always replaced by the same other word.
+//! - A piece is put in, left out or replaced at the same kind of place.
+//!
+//! The draft is the earlier text with the learnt differences put in. It ends at the first field that nothing explains.
+//! All of this works on bytes, because the same value has other tokens behind a comma than behind a quotation mark.
+//!
+//! Port of `ds41_edit_copy.hpp`. That counts in floats, and this in whole numbers.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+ghost { from Prim.Native.Nat use ◌+◌, ◌≤◌ };
+ghost { from Rattle.edits.specs use Begins, Real, among };
+ghost { from native.List use length };
+ghost { from std.Bool use true };
+ghost { from std.List use [], ◌++◌, ◌∷◌ };
+
+pub mod chances;
+mod cursor;
+mod page;
+mod rules;
+mod sketch;
+pub mod spelling;
+
+use crate::chances::{Chances, Reason};
+use crate::cursor::{feed, Cursor, Known, TWINS};
+use crate::page::Page;
+use crate::rules::Rules;
+use crate::sketch::{sketch, Seen};
+use crate::spelling::{push_bytes, tokens_of, Answer};
+use fields::letters::{byte_at, part};
+use fields::words::Words;
+use std::vec::Vec;
+use tokens::vocabulary::Vocabulary;
+
+/// `kMaxCopyK`: the most tokens of a draft.
+pub const MOST: usize = 15;
+/// So much is read in a pass. A token of the prompt counts 1.
+const AT_ONCE: usize = 16_384;
+/// What a token of the answer counts: for each one the cursor moves, and a draft is made to see if it would be right.
+const ANSWERED: usize = 32;
+/// A text can't get longer than this.
+const ROOM: usize = 4_000_000_000;
+/// `kBuckets`: how many buckets the last eight bytes of the tokens fall into.
+const BUCKETS: usize = 32_768;
+/// So many places are looked at.
+const WALKED: u32 = 32;
+/// So many bytes are compared at most.
+const LONGEST: usize = 200;
+/// `min_match`: so many bytes have to agree to set the cursor.
+const MATCH: usize = 8;
+/// `steal_match`: the same, if there is a cursor, but it is lost.
+const STEAL: usize = 16;
+/// A cursor is lost once so many bytes differed.
+const LOST: usize = 24;
+
+/// A token of a draft.
+#[derive(Clone, Copy)]
+pub struct Drafted {
+    pub token: u32,
+    /// How likely it is right if those in front of it are, in parts of 2^30.
+    pub chance: u32,
+    pub reason: Reason,
+}
+
+/// `EditCopy`: what is known of a request that writes.
+#[derive(Drop)]
+pub struct Edits {
+    tokens: Vec<u32>,
+    /// Where each token starts in the text.
+    starts: Vec<u32>,
+    /// The tokens without text that there were.
+    specials: Vec<u32>,
+    page: Page,
+    /// How many tokens the prompt has.
+    prompt: usize,
+    answers: bool,
+    words: Words,
+    rules: Rules,
+    chances: Chances,
+    /// So many tokens of the answer were right in a draft.
+    right: usize,
+    cursor: Cursor,
+    /// For each bucket the number of the last token that ends with its eight bytes plus 1, and for each token the one
+    /// before it. 0 stands for none.
+    last: Vec<u32>,
+    before: Vec<u32>,
+}
+
+impl Edits {
+    /// A request with so many tokens in its prompt.
+    #[total]
+    pub fn new(prompt: usize) -> Edits
+        ensures { result.tokens ≡ [] }
+    {
+        Edits {
+            tokens: Vec::new(),
+            starts: Vec::new(),
+            specials: Vec::new(),
+            page: Page::new(),
+            prompt,
+            answers: false,
+            words: Words::new(),
+            rules: Rules::new(),
+            chances: Chances::new(),
+            right: 0,
+            cursor: Cursor::new(),
+            last: Vec::new(),
+            before: Vec::new(),
+        }
+    }
+
+    /// Whether this is the text that was read before, as far as that went. Its last 64 tokens are compared.
+    #[total]
+    pub fn fits(&self, text: &[u32]) -> bool {
+        let count = self.tokens.len();
+        if text.len() < count {
+            return false;
+        }
+        let mut at = count.saturating_sub(64);
+        while at < count {
+            if self.tokens[at] != text[at] {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// `catch_up`: reads on in the text, and says if that was all of it. A long text takes several passes, and until
+    /// then there are no drafts. The original reads all of it at once.
+    #[total]
+    pub fn read(&mut self, vocabulary: &Vocabulary, text: &[u32]) -> bool
+        ensures begins { Begins self.old.tokens text.now → Begins self.new.tokens text.now }
+        ensures all { result ≡ true → Begins self.old.tokens text.now → self.new.tokens ≡ text.now }
+        ensures few { length self.new.tokens ≤ length self.old.tokens + 16384 }
+    {
+        let mut left = AT_ONCE;
+        while self.tokens.len() < text.len() && 0 < left && self.page.text.len() < ROOM {
+            self.begin();
+            self.learn(vocabulary, text[self.tokens.len()]);
+            left = left.saturating_sub(if self.answers { ANSWERED } else { 1 });
+        }
+        self.begin();
+        self.tokens.len() == text.len()
+    }
+
+    /// `propose`: the next tokens of the answer, at most `most`. With `ahead` they are those behind these tokens, if
+    /// the answer goes on with them.
+    #[total]
+    pub fn draft(&mut self, vocabulary: &Vocabulary, ahead: &[u32], most: usize) -> Vec<Drafted>
+        ensures few { length result ≤ most × length result ≤ 15 }
+        ensures real { Real vocabulary.now self.old.specials result }
+        ensures same { self.new ≡ self.old }
+    {
+        self.draft_with(vocabulary, ahead, most, false)
+    }
+
+    /// The answer starts behind the prompt. What stands before may be a source of values.
+    #[total]
+    fn begin(&mut self)
+        ensures { self.new.tokens ≡ self.old.tokens }
+    {
+        if self.answers || self.tokens.len() != self.prompt {
+            return;
+        }
+        self.answers = true;
+        self.page.answer = self.page.text.len();
+        self.words.read(self.page.prompt(), true);
+    }
+
+    /// `learn`: the next token of the text.
+    #[total]
+    fn learn(&mut self, vocabulary: &Vocabulary, token: u32)
+        ensures { self.new.tokens ≡ self.old.tokens ++ [ token ] }
+    {
+        self.observe(vocabulary, token);
+        let from = self.page.text.len();
+        if push_bytes(vocabulary, token, &mut self.page.text) && !is_in(self.specials.as_slice(), token) {
+            self.specials.push(token);
+        }
+        self.tokens.push(token);
+        self.starts.push(small(from));
+        if self.answers {
+            self.follow(from);
+            self.seek();
+        } else {
+            self.words.read(self.page.text.as_slice(), false);
+        }
+        self.index();
+    }
+
+    /// The cursor goes along with the bytes from `from` on, and the rules learn from it.
+    #[total]
+    fn follow(&mut self, from: usize)
+        ensures { self.new.tokens ≡ self.old.tokens }
+    {
+        let mut at = from;
+        while at < self.page.text.len() {
+            let known = Known { rules: &self.rules, words: &self.words, counted: &[], real: true };
+            let lessons = feed(known, &mut self.page, &mut self.cursor, at);
+            if self.rules.learn(&self.page, at, lessons) {
+                self.cursor.edit = None;
+            }
+            at += 1;
+        }
+    }
+
+    /// `index_tail`: the text ends with a token.
+    #[total]
+    fn index(&mut self)
+        ensures { self.new.tokens ≡ self.old.tokens }
+    {
+        let count = self.page.text.len();
+        if count < 8 {
+            self.before.push(0);
+            return;
+        }
+        if self.last.len() != BUCKETS {
+            self.last = std::vec::from_zero(0, BUCKETS);
+        }
+        let bucket = bucket(part(self.page.text.as_slice(), count - 8, count));
+        if bucket < self.last.len() {
+            self.before.push(self.last[bucket]);
+            self.last[bucket] = small(self.tokens.len());
+        }
+    }
+
+    /// `maybe_set_cursor`: a cursor that is lost, or isn't there, is set to where the longest text agrees with the end.
+    #[total]
+    fn seek(&mut self)
+        ensures { self.new.tokens ≡ self.old.tokens }
+    {
+        let end = self.page.text.len();
+        if (self.cursor.on && self.cursor.lost < LOST) || end < 8 || self.last.len() != BUCKETS {
+            return;
+        }
+        let text = self.page.text.as_slice();
+        let bucket = bucket(part(text, end - 8, end));
+        let mut next = if bucket < self.last.len() { self.last[bucket] as usize } else { 0 };
+        let (mut left, mut best, mut places) = (WALKED, 0, Vec::new());
+        while 0 < left && 0 < next && next <= self.before.len() {
+            // Where the token ends.
+            let at = if next < self.starts.len() { self.starts[next] as usize } else { end };
+            if at < end {
+                let same = same_before(text, at, end);
+                if best < same {
+                    best = same;
+                    places = Vec::new();
+                }
+                if same == best && places.len() <= TWINS {
+                    places.push(at);
+                }
+            }
+            next = self.before[next - 1] as usize;
+            left -= 1;
+        }
+        let enough = if self.cursor.on { STEAL } else { MATCH };
+        if places.len() == 0 || places.len() > TWINS || best < enough
+            || (self.cursor.on && places[0] == self.cursor.at)
+        {
+            return;
+        }
+        self.cursor.put(&self.page, end, places[0], best);
+        self.cursor.twins = after_first(places.as_slice());
+    }
+
+    /// `observe`: whether the first token of a draft would have been right. Older answers count less.
+    #[total]
+    fn observe(&mut self, vocabulary: &Vocabulary, token: u32)
+        ensures { self.new.tokens ≡ self.old.tokens }
+    {
+        if !self.answers || !self.cursor.on {
+            return;
+        }
+        let draft = self.draft_with(vocabulary, &[], 1, true);
+        if let [first, ..] = draft.as_slice() {
+            let right = first.token == token;
+            if right {
+                self.right = self.right.saturating_add(1);
+            }
+            self.chances.learn(first.reason, right);
+        }
+    }
+
+    /// `copies`: whether at least a sixteenth of the answer was copied right. Else long agreement says no more than a
+    /// shorter one: a sentence may only begin like an earlier one.
+    #[total]
+    fn copies(&self) -> bool {
+        self.tokens.len().saturating_sub(self.prompt) <= self.right.saturating_mul(16)
+    }
+
+    /// With `asks`, this is only to see what would be right. Then the rules that were never right have their say too.
+    #[total]
+    fn draft_with(&mut self, vocabulary: &Vocabulary, ahead: &[u32], most: usize, asks: bool) -> Vec<Drafted>
+        ensures few { length result ≤ most × length result ≤ 15 }
+        ensures real { Real vocabulary.now self.old.specials result }
+        ensures same { self.new ≡ self.old }
+    {
+        if most == 0 || !self.cursor.on {
+            return Vec::new();
+        }
+        let most = if most < MOST { most } else { MOST };
+        let (text, events) = (self.page.text.len(), self.page.events.len());
+        let copies = self.copies();
+        let seen = Seen { rules: &self.rules, words: &self.words, chances: &self.chances, copies, asks };
+        let sketch = sketch(seen, vocabulary, &mut self.page, &self.cursor, ahead, most);
+        let draft = match sketch {
+            Some(sketch) => tokens_of(
+                vocabulary,
+                &self.chances,
+                asks,
+                Answer {
+                    text: self.page.text.as_slice(),
+                    count: text,
+                    tokens: self.tokens.as_slice(),
+                    starts: self.starts.as_slice(),
+                    specials: self.specials.as_slice(),
+                },
+                &sketch,
+                ahead,
+                most,
+            ),
+            None => Vec::new(),
+        };
+        self.page.text.truncate(text);
+        self.page.events.truncate(events);
+        draft
+    }
+}
+
+/// `hash8`: the bucket of eight bytes.
+#[total]
+fn bucket(bytes: &[u8]) -> usize {
+    let (mut number, mut at) = (0_u64, bytes.len());
+    while 0 < at {
+        at -= 1;
+        number = number.wrapping_mul(256).wrapping_add(bytes[at] as u64);
+    }
+    (number.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 49) as usize
+}
+
+/// How many bytes in front of `at` are the same as in front of `end`.
+#[total]
+fn same_before(text: &[u8], at: usize, end: usize) -> usize {
+    let most = if at < LONGEST { at } else { LONGEST };
+    let mut same = 0;
+    while same < most && byte_at(text, at - 1 - same) == byte_at(text, end.saturating_sub(1 + same)) {
+        same += 1;
+    }
+    same
+}
+
+#[total]
+fn after_first(places: &[usize]) -> Vec<usize> {
+    let mut rest = Vec::new();
+    let mut at = 1;
+    while at < places.len() {
+        rest.push(places[at]);
+        at += 1;
+    }
+    rest
+}
+
+#[total]
+pub(crate) fn is_in(list: &[u32], token: u32) -> bool
+    ensures { result ≡ among list.now token }
+{
+    for &one in list {
+        if one == token {
+            return true;
+        }
+    }
+    false
+}
+
+/// A place as a number of four bytes. `ROOM` sees to it that it fits.
+#[total]
+fn small(at: usize) -> u32 {
+    if at < 4_294_967_295 { at as u32 } else { 4_294_967_295 }
+}

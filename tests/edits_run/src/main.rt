@@ -1,0 +1,168 @@
+//! Makes drafts from texts with changes, for a comparison with the original, and is its tokenizer.
+//!
+//! Each question is answered before the next one is read. In front of each question and each answer stands how many
+//! bytes it has. Numbers have four bytes, the lowest first, and each list has its length before it. The first number of
+//! a question says what it is:
+//!
+//! - `TEXTS`: the bytes of each token of DeepSeek's vocabulary, and nothing for one without text.
+//! - `ENCODE`: the tokens of a text.
+//! - `STARTS`: a new request, with the tokens of its prompt.
+//! - `GOES_ON`: more tokens of its text. The answer is how many passes it took to read them.
+//! - `DRAFTS`: the most tokens of a draft, and the tokens ahead. The answer has the token, the chance and the reason of
+//!   each one.
+
+#![targets("x86_64-linux")]
+
+use edits::Edits;
+use std::io;
+use std::vec::Vec;
+use tokens::built_in::built_in;
+use tokens::vocabulary::Vocabulary;
+
+const TEXTS: u32 = 0;
+const ENCODE: u32 = 1;
+const STARTS: u32 = 2;
+const GOES_ON: u32 = 3;
+
+#[derive(Drop)]
+struct Request {
+    text: Vec<u32>,
+    edits: Edits,
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Ok(vocabulary) = built_in() else {
+        return 1
+    };
+    let mut request = Request { text: Vec::new(), edits: Edits::new(0) };
+    loop {
+        let Some(size) = read_input(4) else {
+            return 0;
+        };
+        let Some(input) = read_input(next(size.as_slice(), &mut 0) as usize) else {
+            return 1;
+        };
+        let mut output = Vec::new();
+        answer(&vocabulary, &mut request, input.as_slice(), &mut output);
+        if !write_output(&small(output.len()).to_le_bytes()) || !write_output(output.as_slice()) {
+            return 1;
+        }
+    }
+}
+
+fn answer(vocabulary: &Vocabulary, request: &mut Request, input: &[u8], output: &mut Vec<u8>) {
+    let mut at = 0;
+    match next(input, &mut at) {
+        TEXTS => {
+            let mut token = 0;
+            while token < 129_280 {
+                match vocabulary.bytes(token) {
+                    Some(bytes) => {
+                        put(small(bytes.len()), output);
+                        output.extend_from_copies(bytes);
+                    }
+                    None => put(0, output),
+                }
+                token += 1;
+            }
+        }
+        ENCODE => {
+            let mut tokens = Vec::new();
+            vocabulary.push_text(if at < input.len() { input.split_at(at).1 } else { &[] }, &mut tokens);
+            put_all(tokens.as_slice(), output);
+        }
+        STARTS => {
+            let text = numbers(input, &mut at);
+            let edits = Edits::new(text.len());
+            *request = Request { text, edits };
+            put(passes(vocabulary, request), output);
+        }
+        GOES_ON => {
+            request.text.extend_from_copies(numbers(input, &mut at).as_slice());
+            put(passes(vocabulary, request), output);
+        }
+        _ => {
+            let most = next(input, &mut at) as usize;
+            let ahead = numbers(input, &mut at);
+            let draft = request.edits.draft(vocabulary, ahead.as_slice(), most);
+            put(small(draft.len()), output);
+            for one in &draft {
+                put(one.token, output);
+                put(one.chance, output);
+                put(one.reason as u32, output);
+            }
+        }
+    }
+}
+
+fn passes(vocabulary: &Vocabulary, request: &mut Request) -> u32 {
+    let mut passes = 1_u32;
+    while !request.edits.read(vocabulary, request.text.as_slice()) {
+        passes = passes.saturating_add(1);
+    }
+    passes
+}
+
+fn numbers(input: &[u8], at: &mut usize) -> Vec<u32> {
+    let (mut list, mut count) = (Vec::new(), next(input, at));
+    while 0 < count && *at < input.len() {
+        list.push(next(input, at));
+        count -= 1;
+    }
+    list
+}
+
+fn next(input: &[u8], at: &mut usize) -> u32 {
+    let from = *at;
+    if from > input.len() || input.len() - from < 4 {
+        return 0;
+    }
+    *at = from + 4;
+    u32::from_le_bytes([input[from], input[from + 1], input[from + 2], input[from + 3]])
+}
+
+fn small(count: usize) -> u32 {
+    if count < 0xffff_ffff { count as u32 } else { 0xffff_ffff }
+}
+
+fn put(number: u32, output: &mut Vec<u8>) {
+    output.extend_from_copies(&number.to_le_bytes());
+}
+
+fn put_all(numbers: &[u32], output: &mut Vec<u8>) {
+    put(small(numbers.len()), output);
+    for &number in numbers {
+        put(number, output);
+    }
+}
+
+// So many bytes, or nothing if the input ends before.
+#[unconfined]
+fn read_input(count: usize) -> Option<Vec<u8>> {
+    let (mut input, mut buffer) = (Vec::new(), [0; 65536]);
+    while input.len() < count {
+        let left = count - input.len();
+        let most = if left < 65536 { left } else { 65536 };
+        let Ok(read) = io::read(0, buffer.split_at_mut(most).0) else {
+            return None;
+        };
+        if read == 0 {
+            return None;
+        }
+        input.extend_from_copies(buffer.split_at(read).0);
+    }
+    Some(input)
+}
+
+#[unconfined]
+fn write_output(output: &[u8]) -> bool {
+    let mut rest = output;
+    while rest.len() > 0 {
+        let Ok(count) = io::write(1, rest) else {
+            return false;
+        };
+        rest = rest.split_at(count).1;
+    }
+    true
+}

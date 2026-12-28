@@ -1,7 +1,8 @@
 // Compares `guesses` with the C++ that it replaces, by way of the program `guesses_run`. DS41 is a checkout of
 // ds41-fast at the commit in upstreams.json.
 //   g++ -std=c++17 -O2 -I$DS41/include tests/guesses_diff.cpp -o guesses_diff
-//   ./guesses_diff PLAYS SEED ./guesses_run
+//   ./guesses_diff PLAYS SEED tests/guesses_run/guesses_run
+// The program `edits_run` is the tokenizer of the C++, and has to be in tests/edits_run beside the folder of the other.
 //
 // A play is some hundreds of passes with up to 64 requests that come and go, and often with one or two. The functions
 // are the C++ itself, called in the order of `step_locked_tp4`; `drafts_play.hpp` has what it does with several slots.
@@ -10,6 +11,7 @@
 // that goes or comes between the drafter's answer and the pass. As in `drafts_diff.cpp`, a play ends for the comparison
 // at a tie.
 #include "drafts_play.hpp"
+#include "edits_play.hpp"
 
 #include "ds41_c1_adaptive_depth.hpp"
 #include "ds41_c1_opt_tree.hpp"
@@ -27,8 +29,11 @@ const ds41::c1::TreeCostV2Config prices{};
 const ds41::c1::TreeCostV2Config costs = ds41::c1::TreeCostV2Config::from_env();
 const ds41::StaticSpecCostTable times{};
 size_t planned = 0, shorter = 0, eights = 0, instead = 0, kept = 0, longs = 0, rounded = 0;
-size_t tables = 0, tabled = 0, behind = 0;
+size_t tables = 0, tabled = 0, behind = 0, fronts = 0, fronted = 0, tails_edited = 0, longest = 0;
 size_t trees = 0, branches = 0, questions = 0, longer = 0, sides = 0, taken = 0;
+
+// What the C++ knows of a text for copies with changes, and how much of the text that is.
+struct Edits { ds41::edit_copy::EditCopy copy; size_t given; };
 
 // What a request has beside its `Request`.
 struct More {
@@ -49,7 +54,38 @@ struct More {
     // The branch: so many drafts before it, or -1, and its tokens.
     int before = -1;
     Words side;
+    // So many tokens are the prompt. The answer may be known already, and repeats parts of the prompt with changes.
+    size_t prompt = 0, said = 0;
+    Words script;
+    std::shared_ptr<Edits> edits;
 };
+
+// The port reads only the text of the request that was alone last, and not all of a long one at once: 16384 tokens of
+// the prompt in a pass, or a 32nd as many of the answer.
+struct Lone {
+    uint32_t id = 0;
+    size_t read = 0;
+    bool whole = false;
+} lone;
+
+void read_on(const Request& r, const More& m) {
+    if (lone.id != m.id) lone = {m.id, 0, false};
+    for (size_t left = 16384; lone.read < r.text.size() && left; ++lone.read)
+        left -= std::min<size_t>(left, lone.read < m.prompt ? 1 : 32);
+    lone.whole = lone.read == r.text.size();
+}
+
+const ds41::edit_copy::EditCopy& copy_of(const Request& r, More& m) {
+    const auto text = reinterpret_cast<const int32_t*>(r.text.data());
+    if (!m.edits) {
+        const ds41::edit_copy::Tokenizer words{nullptr, edits_play::text_of, edits_play::encode};
+        m.edits = std::make_shared<Edits>(Edits{ds41::edit_copy::EditCopy(words), m.prompt});
+        m.edits->copy.store_prompt(text, m.prompt);
+    }
+    for (; m.edits->given < r.text.size(); ++m.edits->given) m.edits->copy.store(text[m.edits->given]);
+    m.edits->copy.catch_up();
+    return m.edits->copy;
+}
 
 // What the drafter would say about the tokens after a second one.
 struct Later {
@@ -89,8 +125,21 @@ void study(Request& r) {
     r.learnt += count, behind += r.learnt < r.text.size();
 }
 
-// 2126 to 2175, and 2413 to 2510: the source of the only request's drafts.
-std::vector<Slot> plan_alone(Request& r, const More& m, const Limits& limits) {
+// 3245 and 5350: how much of a copy with changes is taken. `near` hears if two lengths are as good as each other.
+template <typename Time>
+int length_of(const ds41::edit_copy::Draft& is, double rate, double chain, double tokens, double before, Time time) {
+    double reach = chain, brings = tokens, best = 0, second = -INFINITY;
+    for (int n = 1; n <= is.n; ++n) {
+        brings += reach *= double(is.p[n - 1]);
+        const double gain = brings - rate * (time(n) - before);
+        if (gain > best) second = best, best = gain; else second = std::max(second, gain);
+    }
+    near |= best - second < 1e-4;
+    return ds41::edit_copy::best_length(is, rate, chain, tokens, before, time);
+}
+
+// 2126 to 2175, 2413 to 2510 and 3238 to 3256: the source of the only request's drafts.
+std::vector<Slot> plan_alone(Request& r, More& m, const Limits& limits) {
     const int pos = std::max(0, limits.places - 1 - r.next_pos), gen = std::max(0, r.left - 1);
     const int hard = std::min({8, pos, gen, std::max(0, limits.rows - 1), std::max(0, limits.heads)});
     const double ms = extra_us(r) * 0.001;
@@ -101,8 +150,20 @@ std::vector<Slot> plan_alone(Request& r, const More& m, const Limits& limits) {
     Slot slot;
     const int room = std::min(192, limits.rows) - 1;
     const int k = slot.k = std::min(depth, room);
-    if (k > 0 && ds41::c1::is_pld_sampler_eligible(true, ds41::bverify::SpecVerifyPolicy::Gumbel, true, r.temperature,
-                                                    m.top_p, m.top_k)) {
+    const bool plain = ds41::c1::is_pld_sampler_eligible(true, ds41::bverify::SpecVerifyPolicy::Gumbel, true,
+                                                         r.temperature, m.top_p, m.top_k);
+    if (k > 0 && plain && lone.whole) {
+        const auto is = copy_of(r, m).propose(std::min({ds41::kv_layout::kMaxCopyK, pos, gen, room}));
+        const double other = ms - ds41::edit_copy::drafter_ms(4, k);
+        const int length = length_of(is, m.c1.neural_rate(k, prices, ms), 1.0, 1.0 - ds41::edit_copy::kFrontMargin, 0.0,
+                                     [&](int n) { return prices.primary_ms(n) + other; });
+        if (length > 0) {
+            slot.told.assign(is.token, is.token + length);
+            slot.k = slot.drafted = length, ++fronts, fronted += size_t(length);
+            return {slot};
+        }
+    }
+    if (k > 0 && plain) {
         const auto found = r.index->propose(k);
         const auto is = m.c1.select_pld_draft(found, k, config, prices, ms, times.draft_ms(k));
         if (is.use_pld && is.chosen_k > 0)
@@ -320,10 +381,14 @@ int main(int argc, char** argv) {
     if (argc < 4) return 2;
     const size_t plays = std::strtoull(argv[1], nullptr, 10);
     rng.seed(std::strtoull(argv[2], nullptr, 10));
+    std::string tokenizer = argv[3];
+    for (size_t at = 0; (at = tokenizer.find("guesses_run", at)) != std::string::npos;)
+        tokenizer.replace(at, 11, "edits_run");
+    edits_play::start(tokenizer.c_str());
     Words in;
     std::vector<Want> wants;
     size_t requests = 0, passes = 0, lonely = 0, two = 0, cuts = 0, tails = 0, copies = 0, drafts = 0, changed = 0;
-    size_t twice = 0;
+    size_t twice = 0, scripts = 0;
     uint32_t ids = 0;
     for (size_t play = 0; play < plays; ++play) {
         const int most = below(3) == 0 ? 1 : below(2) ? 2 : below(2) ? 12 : 64;
@@ -346,8 +411,20 @@ int main(int argc, char** argv) {
             if (far && below(4)) r.kinds = 5000, r.again = 0, r.right = 100, r.temperature = below(3) ? 0.0f : 0.6f;
             for (int left = far + 2 + (below(5) ? below(400) : below(4)); left; --left) r.text.push_back(next_token(r));
             m.modest = below(5) == 0, longs += far > 0;
-            r.next_pos = int(r.text.size()) - 1;
             r.left = below(4) ? 1 + below(400) : 1 + below(10);
+            m.prompt = r.text.size() - 1 - size_t(below(4) ? 0 : below(int(std::min<size_t>(r.text.size(), 5))));
+            if (!far && below(most == 1 ? 2 : 6) == 0) {
+                edits_play::rng.seed(rng());
+                const edits_play::Request is = edits_play::request();
+                const size_t first = is.prompt.empty() ? 2 : 1 + size_t(below(3));
+                if (is.answer.size() > 20 && is.prompt.size() + 100 < size_t(limits.places)) {
+                    r.text.assign(is.prompt.begin(), is.prompt.end());
+                    r.text.insert(r.text.end(), is.answer.begin(), is.answer.begin() + long(first));
+                    m.prompt = is.prompt.size(), m.script.assign(is.answer.begin(), is.answer.end()), m.said = first;
+                    r.left = 50 + below(400), ++scripts;
+                }
+            }
+            r.next_pos = int(r.text.size()) - 1;
             r.index->append_batch(reinterpret_cast<const int32_t*>(r.text.data()), r.text.size());
             m.id = ++ids, m.there = true;
             if (below(4) == 0) (below(2) ? m.top_p = 0.9f : float(m.top_k = 40));
@@ -363,7 +440,7 @@ int main(int argc, char** argv) {
                 const Request& r = all[size_t(slot)];
                 const More& m = more[size_t(slot)];
                 in.insert(in.end(), {uint32_t(slot), m.id, bits(r.temperature), bits(m.top_p), uint32_t(m.top_k),
-                                     uint32_t(r.left), m.can});
+                                     uint32_t(r.left), m.can, uint32_t(m.prompt)});
             }
         };
         const auto forget = [&](size_t slot) { // the request goes on, and what was learnt about it doesn't
@@ -417,6 +494,7 @@ int main(int argc, char** argv) {
                 if (m.can) study(all[size_t(slot)]);
                 m.depth = m.before = -1, m.sampled = false, m.side.clear();
             }
+            if (alone && more[size_t(who[0])].can) read_on(all[size_t(who[0])], more[size_t(who[0])]);
             std::vector<Slot> slots = alone
                 ? plan_alone(all[size_t(who[0])], more[size_t(who[0])], limits) : plan(all, who, limits, steps);
             for (size_t i = 0; i < who.size(); ++i) all[size_t(who[i])].left = may[i];
@@ -438,8 +516,10 @@ int main(int argc, char** argv) {
             std::vector<int> there; // the drafts of each slot before a missing one
             for (size_t i = 0; i < who.size(); ++i) {
                 Request& r = all[size_t(who[i])];
+                const More& m = more[size_t(who[i])];
                 const size_t length = r.text.size();
-                for (int j = 0; j < 10; ++j) r.text.push_back(next_token(r));
+                for (size_t j = m.said; j < m.said + 17; ++j)
+                    r.text.push_back(j < m.script.size() ? m.script[j] : next_token(r));
                 truth.emplace_back(r.text.begin() + long(length), r.text.end());
                 r.text.resize(length), r.copying = 0;
                 there.push_back(8);
@@ -541,6 +621,26 @@ int main(int argc, char** argv) {
                     const auto from = heard.tokens.begin() + slot.neural * deepest;
                     checked[i].assign(from, from + std::min(slot.k, there[i]));
                     const int pos = std::max(0, limits.places - 1 - r.next_pos), gen = std::max(0, r.left - 1);
+                    // 5333 to 5360: a copy with changes goes on behind the drafter's tokens.
+                    More& m = more[size_t(who[i])];
+                    if (alone && lone.whole && slot.k > 0 && m.before < 0) {
+                        const double ms = extra_us(r) * 0.001;
+                        const Words& ahead = checked[i];
+                        const auto is = copy_of(r, m).propose(
+                            std::min({ds41::kv_layout::kMaxCopyK, pos, gen, batch - 1}) - slot.k,
+                            reinterpret_cast<const int32_t*>(ahead.data()), slot.k);
+                        double holds = 1;
+                        for (int j = 0; j < slot.k; ++j) holds *= std::clamp(double(heard.sure[size_t(j)]), 0.0, 1.0);
+                        const int own = slot.k;
+                        const int length = length_of(is, m.c1.neural_rate(own, prices, ms), holds, 0.0,
+                                                     prices.primary_ms(own),
+                                                     [&](int added) { return prices.primary_ms(own + added); });
+                        if (length > 0) {
+                            after[i] = length, used += length, ++tails_edited, m.depth = -1;
+                            checked[i].insert(checked[i].end(), is.token, is.token + length);
+                            continue;
+                        }
+                    }
                     // 3764: a sampled tree has its own bound, and here the tree has all drafts that stayed.
                     int bound = 8;
                     if (who.size() == 1 && r.temperature > 0)
@@ -590,7 +690,7 @@ int main(int argc, char** argv) {
             }
             in.push_back(4);
             put_writers(now);
-            const int fit = below(30) ? 99 : below(8); // there may be no pages for all of them
+            const int fit = below(30) ? 99 : below(16); // there may be no pages for all of them
             in.push_back(uint32_t(fit));
             Want ready;
             ready.play = play, ready.near = near, ready.drafts.resize(64), ready.side = {0};
@@ -614,7 +714,8 @@ int main(int argc, char** argv) {
             }
             if (late >= 0) {
                 Request& r = all[size_t(late)];
-                const uint32_t token = next_token(r);
+                More& m = more[size_t(late)];
+                const uint32_t token = m.said < m.script.size() ? m.script[m.said++] : next_token(r);
                 in.insert(in.end(), {5, uint32_t(late), more[size_t(late)].id, 0, 0, 0, 0, 1, token, 1, token, 0});
                 in.insert(in.end(), {2, uint32_t(late), 1, token});
                 r.text.push_back(token), r.index->append(int32_t(token)), ++r.next_pos;
@@ -677,6 +778,7 @@ int main(int argc, char** argv) {
                 in.insert(in.end(), {2, uint32_t(who[i])});
                 put(in, tokens);
                 for (const uint32_t token : tokens) r.text.push_back(token), r.index->append(int32_t(token));
+                m.said += tokens.size(), longest = std::max(longest, checked[i].size());
                 // 5650 to 5845
                 m.miss.clear();
                 if (count > 0 && accepted < count && emitted > 0 && !won)
@@ -698,7 +800,7 @@ int main(int argc, char** argv) {
                     if (slot.k > 0) r.copies.observe_narrow(emitted, ms);
                     if (alone && !bad)
                         m.c1.observe_neural_step(
-                            slot.k, own, emitted, m.c1.modeled_primary_ms(prices, slot.k, 0.001 * extra_us(r)), 5,
+                            slot.k, own, emitted, m.c1.modeled_primary_ms(prices, count, 0.001 * extra_us(r)), 5,
                             config);
                 }
                 // 6094 to 6151
@@ -743,7 +845,7 @@ int main(int argc, char** argv) {
             same &= asks == wanted && fits == want.fits;
         } else {
             for (size_t slot = 0; slot < want.drafts.size(); ++slot) {
-                Words list(std::min(word(), 9u));
+                Words list(std::min(word(), 17u));
                 for (uint32_t& token : list) token = word();
                 if (same && list != want.drafts[slot])
                     how = "slot " + std::to_string(slot) + " has the drafts" + show(want.drafts[slot]) + " and not"
@@ -768,10 +870,11 @@ int main(int argc, char** argv) {
                 "%zu drafts, %zu cuts, %zu tails, %zu changes before a pass, %zu plans twice; %zu greedy trees, %zu "
                 "with fewer drafts, %zu with eight, %zu drawn trees, %zu with eight in place of a tree, %zu went as "
                 "planned; %zu branches, %zu of more tokens, %zu questions, %zu branches in a pass, %zu taken; %zu "
-                "shares that are nearly ties, %zu plays with another choice, %zu answers after it; exit %d: %zu "
-                "wrong\n",
+                "shares that are nearly ties, %zu plays with another choice, %zu answers after it; %zu texts with "
+                "changes, %zu copies of them in place of the drafter with %zu drafts and %zu behind it, %zu drafts at "
+                "most; exit %d: %zu wrong\n",
                 requests, longs, passes, lonely, two, copies, tables, tabled, behind, drafts, cuts, tails, changed, twice, planned, shorter,
                 eights, trees, instead, kept, branches, longer, questions, sides, taken, rounded, others, skipped,
-                status, wrong);
+                scripts, fronts, fronted, tails_edited, longest, status, wrong);
     return wrong != 0;
 }

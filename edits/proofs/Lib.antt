@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.edits.crate.proofs.Pages use grown, grown-goes, kept, kept-goes, kept-grown, kept-text
+pub mod Goals
+pub mod Moves
+pub mod Pages
+pub mod Tokens
+pub ruleset default_tactic = (auto)
+pub ruleset cursor-default_tactic = (auto, kept, kept-goes, kept-text)
+pub ruleset sketch-default_tactic = (auto, grown, grown-goes, kept-grown)

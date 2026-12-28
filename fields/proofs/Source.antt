@@ -1,0 +1,251 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Source {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.fields.crate.needs {𝓁} as goal
+from Rattle.fields.crate.proofs.Lines {𝓁} use one-less
+from Rattle.fields.specs use
+    before_spaces, behind, byte, column_of, count, end_from, end_of, ends_line, ends_so, field_from, field_in_line,
+    field_until, first_byte, key_from, key_of, length_at, length_from, length_so, length_to, line_start, mark_of, part,
+    place_of, placed, placed_to, stop_of, stops_key, unknown
+from Rattle.fields.types use source-Place as Place, source-Value as Value
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ## The last value of a column
+
+otherwise : {A : Type 0} (is : Bool) (this that : A) → is ≡ false → cond is this that ≡ that
+otherwise false _ _ _ = refl
+otherwise true _ _ never = absurd (grind only never)
+
+place-up : (text : List ℕ) (value : Value) (line : ℕ) (end : Option ℕ) → line ≡ line_start text value.at
+    → end ≡ end_of text value → placed_to text line value.at end ≡ place_of text value
+place-up text value line end line-is end-is =
+    ap (λ from. placed_to text from value.at end) line-is
+      ∙ ap (placed_to text (line_start text value.at) value.at) end-is
+
+place-near : (text : List ℕ) (line at end left : ℕ) (mark : Option ℕ) → at - line ≤ 2000
+    → left ≡ before_spaces text (at - line) at → mark ≡ mark_of text line left at end
+    → placed_to text line at (Some end) ≡ placed text line at end mark
+place-near text line at end left mark near left-is mark-is =
+    otherwise (ltb 2000 (at - line)) _ _ (grind only near)
+      ∙ ap (placed text line at end) (ap (λ from. mark_of text line from at end) (sym left-is) ∙ sym mark-is)
+
+marked-end : (text : List ℕ) (line at end mark : ℕ) → (mark ≡ 10 ⊎ mark ≡ 0)
+    → placed text line at end (Some mark)
+      ≡ record { line = line; mark = 0; column = 0; end = behind text end; known = true; }
+marked-end _ _ _ _ _ (inl is) = grind only is
+marked-end _ _ _ _ _ (inr is) = grind only is
+
+marked : (text : List ℕ) (line at end mark column after : ℕ) → ¬ (mark ≡ 10) → ¬ (mark ≡ 0)
+    → column ≡ count mark (part text line at) → after ≡ behind text end
+    → record { line = line; mark = mark; column = column; end = after; known = true; }
+      ≡ placed text line at end (Some mark)
+marked text line at end mark column after no-end no-none columns ends =
+    ap (λ many. record { line = line; mark = mark; column = many; end = after; known = true; }) columns
+      ∙ ap
+        (λ next. record {
+          line = line; mark = mark; column = count mark (part text line at); end = next; known = true;
+        })
+        ends
+      ∙ sym (otherwise (eqb mark 10 || eqb mark 0) _ _ (grind only (no-end, no-none)))
+
+pub source-place_of-returns-else-end_of-clause-is : goal.source-place_of-returns-else-end_of-clause-is-goal
+source-place_of-returns-else-end_of-clause-is it =
+    place-up it.args.prompt.now it.args.value it.line_start-line.result None it.line_start-line.ensures.is
+      (sym it.in-None.is ∙ it.end_of-end.ensures.is)
+
+pub source-place_of-returns-then-at-gt2000-clause-is : goal.source-place_of-returns-then-at-gt2000-clause-is-goal
+source-place_of-returns-then-at-gt2000-clause-is it =
+    let far : unknown it.line_start-line.result
+          ≡ placed_to it.args.prompt.now it.line_start-line.result it.args.value.at (Some it.in-Some.field-0) =
+        grind only it.if-at-gt2000.is in
+    far ∙ place-up it.args.prompt.now it.args.value it.line_start-line.result (Some it.in-Some.field-0)
+      it.line_start-line.ensures.is (sym it.in-Some.is ∙ it.end_of-end.ensures.is)
+
+pub source-place_of-returns-else-mark_of-clause-is : goal.source-place_of-returns-else-mark_of-clause-is-goal
+source-place_of-returns-else-mark_of-clause-is it =
+    let near = place-near it.args.prompt.now it.line_start-line.result it.args.value.at it.in-Some.field-0
+        it.before_spaces-left.result None it.if-at-gt2000.is it.before_spaces-left.ensures.is
+        (sym it.in-None-mark_of.is ∙ it.mark_of-mark.ensures.value) in
+    sym near ∙ place-up it.args.prompt.now it.args.value it.line_start-line.result (Some it.in-Some.field-0)
+      it.line_start-line.ensures.is (sym it.in-Some.is ∙ it.end_of-end.ensures.is)
+
+pub source-place_of-returns-then-mark-eq0-clause-is : goal.source-place_of-returns-then-mark-eq0-clause-is-goal
+source-place_of-returns-then-mark-eq0-clause-is it =
+    let text = it.args.prompt.now in
+    let line = it.line_start-line.result in
+    let mark = it.in-Some-mark_of.field-0 in
+    let near = place-near text line it.args.value.at it.in-Some.field-0 it.before_spaces-left.result (Some mark)
+        it.if-at-gt2000.is it.before_spaces-left.ensures.is
+        (sym it.in-Some-mark_of.is ∙ it.mark_of-mark.ensures.value) in
+    let no-column : mark ≡ 10 ⊎ mark ≡ 0 = elim it.after-if-mark-eq10-2.branch [
+      | inl way ↦ inl way.if-mark-eq10.is
+      | inr way ↦ inr way.if-mark-eq0.is
+    ] in
+    ap (λ end. record { line = line; mark = 0; column = 0; end = end; known = true; }) it.behind-end.ensures.value
+      ∙ sym (marked-end text line it.args.value.at it.in-Some.field-0 mark no-column) ∙ sym near
+      ∙ place-up text it.args.value line (Some it.in-Some.field-0) it.line_start-line.ensures.is
+        (sym it.in-Some.is ∙ it.end_of-end.ensures.is)
+
+pub source-place_of-returns-clause-is : goal.source-place_of-returns-clause-is-goal
+source-place_of-returns-clause-is it =
+    let text = it.args.prompt.now in
+    let line = it.line_start-line.result in
+    let at = it.args.value.at in
+    let end = it.in-Some.field-0 in
+    let mark = it.in-Some-mark_of.field-0 in
+    let near = place-near text line at end it.before_spaces-left.result (Some mark) it.if-at-gt2000.is
+        it.before_spaces-left.ensures.is (sym it.in-Some-mark_of.is ∙ it.mark_of-mark.ensures.value) in
+    let columns : it.count_of.result ≡ count mark (part text line at) =
+        it.count_of.ensures.is ∙ ap (count mark) it.part.ensures.value in
+    marked text line at end mark it.count_of.result it.behind-end.result it.if-mark-eq10.is it.if-mark-eq0.is columns
+      it.behind-end.ensures.value
+      ∙ sym near
+      ∙ place-up text it.args.value line (Some end) it.line_start-line.ensures.is
+        (sym it.in-Some.is ∙ it.end_of-end.ensures.is)
+
+-- ## Keys
+
+key-stops : (text : List ℕ) (left at words b : ℕ)
+    → left ≤ 0 ⊎ (at ≤ 0 ⊎ ((b ≡ byte text (at - 1)) × (stops_key b words ≡ true)))
+    → key_from text left at words ≡ cond (leb 2 words) (Some at) None
+key-stops _ zero _ _ _ _ = refl
+key-stops _ (suc _) _ _ _ over = elim over [
+  | inl never ↦ absurd (omega only never)
+  | inr (inl none) ↦ grind only none
+  | inr (inr ends) ↦ grind only (ends.0, ends.1)
+]
+
+pub source-key_of-loop-left-init : goal.source-key_of-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.key_of
+source-key_of-loop-left-init _ = (omega only, refl)
+
+pub source-key_of-returns-clause-is : goal.source-key_of-returns-clause-is-goal
+source-key_of-returns-clause-is it =
+    let (_, now) = it.loop-left.invariant in
+    let words = it.loop-left.words in
+    let at = it.loop-left.at in
+    let stops = key-stops it.args.prompt.now it.loop-left.left at words in
+    let is : it.if-words.value ≡ cond (leb 2 words) (Some at) None = elim it.if-words.branch [
+      | inl way ↦ grind only (way.if-words.is, way.value-is)
+      | inr way ↦ grind only (way.if-words.is, way.value-is)
+    ] in
+    elim it.not-then-left.branch [
+      | inl way ↦ is ∙ sym (stops 0 (inl way.if-left.is)) ∙ now
+      | inr (inl way) ↦ is ∙ sym (stops 0 (inr (inl way.if-at.is))) ∙ now
+      | inr (inr way) ↦
+          is ∙ sym (stops way.byte_at.result
+            (inr (inr (way.byte_at.ensures.value, sym way.stops_key.ensures.value ∙ way.if-not-stops_key.is)))) ∙ now
+    ]
+
+-- ## The value at a key
+
+length-up : (text : List ℕ) (from : ℕ) (last : Value) (end : Option ℕ) (behind one two size : ℕ)
+    → end ≡ end_of text last
+    → end ≡ Some behind → size ≡ length text → behind + 1 < size → one ≡ byte text behind → two ≡ byte text (behind + 1)
+    → length_so text one two from ≡ length_at text from last
+length-up text from last end behind one two size end-is some size-is far first second =
+    let inside : length_to text from (Some behind) ≡ length_so text one two from =
+        grind only (size-is, far, first, second) in
+    sym (ap (length_to text from) (sym end-is ∙ some) ∙ inside)
+
+pub source-length_at-loop-len-init : goal.source-length_at-loop-len-init-goal
+unfolding Rattle.fields.specs.Source.length_so
+source-length_at-loop-len-init _ = (omega only, omega only, λ never. absurd (omega only never), refl)
+
+length-ends : (text : List ℕ) (one two left at len size : ℕ) → 0 < left → size ≡ length text → at < size
+    → ends_so text at one two ≡ true → length_from text one two left at len ≡ cond (ltb 0 len) (Some len) None
+length-ends _ _ _ zero _ _ _ never _ _ _ = absurd (omega only never)
+length-ends _ _ _ (suc _) _ _ _ _ size here ends = grind only (size, here, ends)
+
+length-none : (text : List ℕ) (one two left at len size : ℕ) → size ≡ length text
+    → left ≤ 0 ⊎ (size ≤ at ⊎ ((ends_so text at one two ≡ false) × (ends_line (byte text at) ≡ true)))
+    → length_from text one two left at len ≡ None
+length-none _ _ _ zero _ _ _ _ _ = refl
+length-none _ _ _ (suc _) _ _ _ size over = elim over [
+  | inl never ↦ absurd (omega only never)
+  | inr (inl end) ↦ grind only (size, end)
+  | inr (inr line) ↦ grind only (line.0, line.1)
+]
+
+length-goes : (text : List ℕ) (one two left at len left' at' len' size : ℕ) → 0 < left → size ≡ length text → at < size
+    → ends_so text at one two ≡ false → ends_line (byte text at) ≡ false → left' ≡ left - 1 → at' ≡ at + 1
+    → len' ≡ len + 1 → length_from text one two left' at' len' ≡ length_from text one two left at len
+length-goes _ _ _ zero _ _ _ _ _ _ never _ _ _ _ _ _ _ = absurd (omega only never)
+length-goes _ _ _ (suc left) _ _ _ _ _ _ _ size here ends goes less next more =
+    grind only (size, here, ends, goes, less, next, more, one-less left)
+
+pub source-length_at-returns-then-ends_so-clause-is : goal.source-length_at-returns-then-ends_so-clause-is-goal
+source-length_at-returns-then-ends_so-clause-is it =
+    let (some, _, _, now) = it.loop-len.invariant in
+    let text = it.args.prompt.now in
+    let one = it.byte_at.result in
+    let two = it.byte_at-2.result in
+    let at = it.loop-len.at in
+    let len = it.loop-len.len in
+    let up = length-up text it.args.from it.args.last it.end_of-behind.result it.in-Some.field-0 one two it.len.result
+        it.end_of-behind.ensures.is it.in-Some.is it.len.ensures.value (omega only it.if-behind-len.is)
+        it.byte_at.ensures.value it.byte_at-2.ensures.value in
+    let is : it.if-len.value ≡ cond (ltb 0 len) (Some len) None = elim it.if-len.branch [
+      | inl way ↦ grind only (way.if-len.is, way.value-is)
+      | inr way ↦ grind only (way.if-len.is, way.value-is)
+    ] in
+    is ∙ sym (length-ends text one two (160 - len) at len it.len-then-len-lt160.result (omega only it.if-len-lt160.is)
+      it.len-then-len-lt160.ensures.value it.if-at-len.is (sym it.ends_so.ensures.value ∙ it.if-ends_so.is))
+      ∙ now ∙ up
+
+pub source-length_at-returns-then-ends_line-clause-is : goal.source-length_at-returns-then-ends_line-clause-is-goal
+source-length_at-returns-then-ends_line-clause-is it =
+    let (some, _, _, now) = it.loop-len.invariant in
+    let text = it.args.prompt.now in
+    let one = it.byte_at.result in
+    let two = it.byte_at-2.result in
+    let at = it.loop-len.at in
+    let len = it.loop-len.len in
+    let up = length-up text it.args.from it.args.last it.end_of-behind.result it.in-Some.field-0 one two it.len.result
+        it.end_of-behind.ensures.is it.in-Some.is it.len.ensures.value (omega only it.if-behind-len.is)
+        it.byte_at.ensures.value it.byte_at-2.ensures.value in
+    let line : ends_line (byte text at) ≡ true =
+        sym (it.ends_line.ensures.value ∙ ap ends_line it.byte_at-then-at-len.ensures.value) ∙ it.if-ends_line.is in
+    sym (length-none text one two (160 - len) at len it.len-then-len-lt160.result it.len-then-len-lt160.ensures.value
+      (inr (inr (sym it.ends_so.ensures.value ∙ it.if-ends_so.is, line)))) ∙ now ∙ up
+
+pub source-length_at-loop-len-preserved : goal.source-length_at-loop-len-preserved-goal
+source-length_at-loop-len-preserved it =
+    let (some, there, _, now) = it.loop-len.invariant in
+    let text = it.args.prompt.now in
+    let at = it.loop-len.at in
+    let len = it.loop-len.len in
+    let line : ends_line (byte text at) ≡ false =
+        sym (it.ends_line.ensures.value ∙ ap ends_line it.byte_at-then-at-len.ensures.value) ∙ it.if-ends_line.is in
+    (omega only (it.len-2.is, it.if-len-lt160.is), omega only (it.at.is, it.len-2.is, there),
+      λ _. omega only (it.at.is, it.if-at-len.is, it.len-then-len-lt160.ensures.value),
+      length-goes text it.byte_at.result it.byte_at-2.result (160 - len) at len (160 - it.len-2.result) it.at.result
+        it.len-2.result it.len-then-len-lt160.result (omega only it.if-len-lt160.is) it.len-then-len-lt160.ensures.value
+        it.if-at-len.is (sym it.ends_so.ensures.value ∙ it.if-ends_so.is) line (omega only it.len-2.is) it.at.is
+        it.len-2.is
+        ∙ now)
+
+pub source-length_at-returns-clause-is : goal.source-length_at-returns-clause-is-goal
+source-length_at-returns-clause-is it =
+    let (some, _, _, now) = it.loop-len.invariant in
+    let text = it.args.prompt.now in
+    let one = it.byte_at.result in
+    let two = it.byte_at-2.result in
+    let at = it.loop-len.at in
+    let len = it.loop-len.len in
+    let up = length-up text it.args.from it.args.last it.end_of-behind.result it.in-Some.field-0 one two it.len.result
+        it.end_of-behind.ensures.is it.in-Some.is it.len.ensures.value (omega only it.if-behind-len.is)
+        it.byte_at.ensures.value it.byte_at-2.ensures.value in
+    let none = length-none text one two (160 - len) at len in
+    elim it.not-then-len-lt160.branch [
+      | inl way ↦ sym (none (length text) refl (inl (omega only way.if-len-lt160.is))) ∙ now ∙ up
+      | inr way ↦
+          sym (none way.len-then-len-lt160.result way.len-then-len-lt160.ensures.value (inr (inl way.if-at-len.is)))
+            ∙ now ∙ up
+    ]

@@ -1,0 +1,257 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lines {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use Rattle.fields.crate.needs {𝓁} as goal
+from Rattle.fields.specs use
+    after_spaces, back_to_line, byte, column_at, column_of, end_from, ends_line, field_end, first_byte, in_field,
+    line_after, line_before, line_further, line_in_front, line_start
+from Rattle.fields.types use End, Nowhere
+from RattleGenerated.Prelude use Err, None, Ok, Some, cond, leb
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, false, true, ◌||◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub one-less : (left : ℕ) → suc left - 1 ≡ left
+one-less _ = omega only
+
+-- ## The start of a line
+
+back-goes : (text : List ℕ) (left at left' at' b : ℕ) → 0 < left → 0 < at → b ≡ byte text (at - 1) → ends_line b ≡ false
+    → at' ≡ at - 1 → left' ≡ left - 1 → back_to_line text left' at' ≡ back_to_line text left at
+back-goes _ zero _ _ _ _ never _ _ _ _ _ = absurd (omega only never)
+back-goes _ (suc left) _ _ _ _ _ some is goes next less = grind only (some, is, goes, next, less, one-less left)
+
+back-stops : (text : List ℕ) (left at b : ℕ) → left ≤ 0 ⊎ (at ≤ 0 ⊎ ((b ≡ byte text (at - 1)) × (ends_line b ≡ true)))
+    → back_to_line text left at ≡ at
+back-stops _ zero _ _ _ = refl
+back-stops _ (suc _) _ _ over = elim over [
+  | inl never ↦ absurd (omega only never)
+  | inr (inl none) ↦ grind only none
+  | inr (inr ends) ↦ grind only (ends.0, ends.1)
+]
+
+pub source-line_start-loop-left-init : goal.source-line_start-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.line_start
+source-line_start-loop-left-init _ = (omega only, refl)
+
+pub source-line_start-loop-left-preserved : goal.source-line_start-loop-left-preserved-goal
+source-line_start-loop-left-preserved it =
+    let (before, now) = it.loop-left.invariant in
+    (omega only (before, it.at.is),
+      back-goes it.args.prompt.now it.loop-left.left it.loop-left.at it.left.result it.at.result it.byte_at.result
+        it.if-left.is it.if-at.is it.byte_at.ensures.value (sym it.ends_line.ensures.value ∙ it.if-not-ends_line.is)
+        it.at.is it.left.is
+        ∙ now)
+
+pub source-line_start-returns-clause-is : goal.source-line_start-returns-clause-is-goal
+source-line_start-returns-clause-is it =
+    let (_, now) = it.loop-left.invariant in
+    let text = it.args.prompt.now in
+    let stops = back-stops text it.loop-left.left it.loop-left.at in
+    elim it.not-then-left.branch [
+      | inl way ↦ sym (stops 0 (inl way.if-left.is)) ∙ now
+      | inr (inl way) ↦ sym (stops 0 (inr (inl way.if-at.is))) ∙ now
+      | inr (inr way) ↦
+          sym (stops way.byte_at.result
+            (inr (inr (way.byte_at.ensures.value, sym way.ends_line.ensures.value ∙ way.if-not-ends_line.is)))) ∙ now
+    ]
+
+-- ## Lines behind
+
+after-goes : (text : List ℕ) (left room at left' room' at' b size : ℕ) → 0 < left → ¬ (room ≡ 0) → size ≡ length text
+    → at < size → b ≡ byte text at → left' ≡ cond (eqb b 10) (left - 1) left → room' ≡ room - 1 → at' ≡ at + 1
+    → line_after text left' room' at' ≡ line_after text left room at
+after-goes _ zero _ _ _ _ _ _ _ never _ _ _ _ _ _ _ = absurd (omega only never)
+after-goes _ (suc _) zero _ _ _ _ _ _ _ never _ _ _ _ _ _ = absurd (never refl)
+after-goes _ (suc left) (suc room) _ _ _ _ _ _ _ _ size here is lines less next =
+    grind only (size, here, is, lines, less, next, one-less left, one-less room)
+
+after-none : (text : List ℕ) (left room at size : ℕ) → 0 < left → size ≡ length text → (room ≡ 0 ⊎ size ≤ at)
+    → line_after text left room at ≡ None
+after-none _ zero _ _ _ never _ _ = absurd (omega only never)
+after-none _ (suc _) zero _ _ _ _ _ = refl
+after-none _ (suc _) (suc _) _ _ _ size over = elim over [
+  | inl never ↦ absurd (omega only never)
+  | inr end ↦ grind only (size, end)
+]
+
+after-here : (text : List ℕ) (left room at size : ℕ) → left ≤ 0 → size ≡ length text
+    → line_after text left room at ≡ cond (ltb at size) (Some at) None
+after-here _ zero _ _ _ _ size = grind only size
+after-here _ (suc _) _ _ _ never _ = absurd (omega only never)
+
+pub source-line_after-loop-left-init : goal.source-line_after-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.line_further
+source-line_after-loop-left-init _ = refl
+
+pub source-line_after-returns-then-len-at : goal.source-line_after-returns-then-len-at-goal
+source-line_after-returns-then-len-at it =
+    let now = it.loop-left.invariant in
+    let none = after-none it.args.prompt.now it.loop-left.left it.loop-left.room it.loop-left.at in
+    elim it.after-if-room-eq0-2.branch [
+      | inl way ↦ sym (none _ it.loop-left-test.is refl (inl way.if-room-eq0.is)) ∙ now
+      | inr way ↦ sym (none way.len.result it.loop-left-test.is way.len.ensures.value (inr way.if-len-at.is)) ∙ now
+    ]
+
+pub source-line_after-loop-left-preserved : goal.source-line_after-loop-left-preserved-goal
+source-line_after-loop-left-preserved it =
+    let b = it.byte_at.result in
+    let left = it.loop-left.left in
+    let lines : it.if-byte_at-eq10.left ≡ cond (eqb b 10) (left - 1) left = elim it.if-byte_at-eq10.branch [
+      | inl way ↦ grind only (way.if-byte_at-eq10.is, way.left-is, way.left.is)
+      | inr way ↦ grind only (way.if-byte_at-eq10.is, way.left-is)
+    ] in
+    after-goes it.args.prompt.now left it.loop-left.room it.loop-left.at it.if-byte_at-eq10.left it.room.result
+      it.at.result b it.len.result it.loop-left-test.is it.if-room-eq0.is it.len.ensures.value it.if-len-at.is
+      it.byte_at.ensures.value lines it.room.is it.at.is
+      ∙ it.loop-left.invariant
+
+pub source-line_after-returns : goal.source-line_after-returns-goal
+source-line_after-returns it =
+    let at = it.loop-left.at in
+    let here = after-here it.args.prompt.now it.loop-left.left it.loop-left.room at it.len-2.result it.loop-left-test.is
+        it.len-2.ensures.value in
+    let is : it.if-at-len.value ≡ cond (ltb at it.len-2.result) (Some at) None = elim it.if-at-len.branch [
+      | inl way ↦ grind only (way.if-at-len.is, way.value-is)
+      | inr way ↦ grind only (way.if-at-len.is, way.value-is)
+    ] in
+    is ∙ sym here ∙ it.loop-left.invariant
+
+-- ## Lines in front
+
+before-goes : (text : List ℕ) (far left at left' at' : ℕ) → 0 < left → ¬ (at ≡ 0) → far ≤ at
+    → at' ≡ line_start text (at - 1) → left' ≡ left - 1 → line_before text far left' at' ≡ line_before text far left at
+before-goes _ _ zero _ _ _ never _ _ _ _ = absurd (omega only never)
+before-goes _ _ (suc left) _ _ _ _ some near is less = grind only (some, near, is, less, one-less left)
+
+before-none : (text : List ℕ) (far left at : ℕ) → 0 < left → (at ≡ 0 ⊎ at < far) → line_before text far left at ≡ None
+before-none _ _ zero _ never _ = absurd (omega only never)
+before-none _ _ (suc _) _ _ over = elim over [
+  | inl none ↦ grind only none
+  | inr far ↦ grind only far
+]
+
+before-here : (text : List ℕ) (far left at size : ℕ) → left ≤ 0 → size ≡ length text
+    → line_before text far left at ≡ cond (ltb at size) (Some at) None
+before-here _ _ zero _ _ _ size = grind only size
+before-here _ _ (suc _) _ _ never _ = absurd (omega only never)
+
+pub source-line_before-loop-left-init : goal.source-line_before-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.line_in_front
+source-line_before-loop-left-init it =
+    ap (λ far. line_before it.args.prompt.now far it.args.count it.args.line) it.saturating_sub-far.ensures.value
+
+pub source-line_before-returns-then-at-far : goal.source-line_before-returns-then-at-far-goal
+source-line_before-returns-then-at-far it =
+    let none = before-none it.args.prompt.now it.saturating_sub-far.result it.loop-left.left it.loop-left.at
+        it.loop-left-test.is in
+    elim it.after-if-at-eq0-2.branch [
+      | inl way ↦ sym (none (inl way.if-at-eq0.is)) ∙ it.loop-left.invariant
+      | inr way ↦ sym (none (inr way.if-at-far.is)) ∙ it.loop-left.invariant
+    ]
+
+pub source-line_before-loop-left-preserved : goal.source-line_before-loop-left-preserved-goal
+source-line_before-loop-left-preserved it =
+    before-goes it.args.prompt.now it.saturating_sub-far.result it.loop-left.left it.loop-left.at it.left.result
+      it.line_start-at.result it.loop-left-test.is it.if-at-eq0.is it.if-at-far.is it.line_start-at.ensures.is
+      it.left.is
+      ∙ it.loop-left.invariant
+
+pub source-line_before-returns : goal.source-line_before-returns-goal
+source-line_before-returns it =
+    let at = it.loop-left.at in
+    let here = before-here it.args.prompt.now it.saturating_sub-far.result it.loop-left.left at it.len.result
+        it.loop-left-test.is it.len.ensures.value in
+    let is : it.if-at-len.value ≡ cond (ltb at it.len.result) (Some at) None = elim it.if-at-len.branch [
+      | inl way ↦ grind only (way.if-at-len.is, way.value-is)
+      | inr way ↦ grind only (way.if-at-len.is, way.value-is)
+    ] in
+    is ∙ sym here ∙ it.loop-left.invariant
+
+-- ## Columns
+
+column-goes : (text : List ℕ) (mark left room at left' room' at' b size : ℕ) → 0 < left → ¬ (room ≡ 0)
+    → size ≡ length text → at < size → b ≡ byte text at → ends_line b ≡ false
+    → left' ≡ cond (eqb b mark) (left - 1) left → room' ≡ room - 1 → at' ≡ at + 1
+    → column_at text mark left' room' at' ≡ column_at text mark left room at
+column-goes _ _ zero _ _ _ _ _ _ _ never _ _ _ _ _ _ _ _ = absurd (omega only never)
+column-goes _ _ (suc _) zero _ _ _ _ _ _ _ never _ _ _ _ _ _ _ = absurd (never refl)
+column-goes _ _ (suc left) (suc room) _ _ _ _ _ _ _ _ size here is goes marks less next =
+    grind only (size, here, is, goes, marks, less, next, one-less left, one-less room)
+
+column-ends : (text : List ℕ) (mark left room at size b : ℕ) → 0 < left → size ≡ length text
+    → (size ≤ at ⊎ ((b ≡ byte text at) × (ends_line b ≡ true))) → column_at text mark left room at ≡ Err End
+column-ends _ _ zero _ _ _ _ never _ _ = absurd (omega only never)
+column-ends _ _ (suc _) zero _ _ _ _ size ends = elim ends [
+  | inl end ↦ grind only (size, end)
+  | inr here ↦ grind only (here.0, here.1)
+]
+column-ends _ _ (suc _) (suc _) _ _ _ _ size ends = elim ends [
+  | inl end ↦ grind only (size, end)
+  | inr here ↦ grind only (here.0, here.1)
+]
+
+column-far : (text : List ℕ) (mark left room at size b : ℕ) → 0 < left → room ≡ 0 → size ≡ length text → at < size
+    → b ≡ byte text at → ends_line b ≡ false → column_at text mark left room at ≡ Err Nowhere
+column-far _ _ zero _ _ _ _ never _ _ _ _ _ = absurd (omega only never)
+column-far _ _ (suc _) zero _ _ _ _ _ size here is goes = grind only (size, here, is, goes)
+column-far _ _ (suc _) (suc _) _ _ _ _ never _ _ _ _ = absurd (omega only never)
+
+column-here : (text : List ℕ) (mark left room at : ℕ) → left ≤ 0 → column_at text mark left room at ≡ Ok at
+column-here _ _ zero _ _ _ = refl
+column-here _ _ (suc _) _ _ never = absurd (omega only never)
+
+pub source-column_at-loop-left-init : goal.source-column_at-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.column_of
+source-column_at-loop-left-init _ = refl
+
+pub source-column_at-returns-then-ends_line : goal.source-column_at-returns-then-ends_line-goal
+source-column_at-returns-then-ends_line it =
+    let ends = column-ends it.args.prompt.now it.args.mark it.loop-left.left it.loop-left.room it.loop-left.at
+        it.len.result in
+    elim it.after-if-at-len-2.branch [
+      | inl way ↦
+          sym (ends 0 it.loop-left-test.is it.len.ensures.value (inl way.if-at-len.is)) ∙ it.loop-left.invariant
+      | inr way ↦
+          sym (ends way.byte_at.result it.loop-left-test.is it.len.ensures.value
+            (inr (way.byte_at.ensures.value, sym way.ends_line.ensures.value ∙ way.if-ends_line.is)))
+            ∙ it.loop-left.invariant
+    ]
+
+pub source-column_at-returns-then-room-eq0 : goal.source-column_at-returns-then-room-eq0-goal
+source-column_at-returns-then-room-eq0 it =
+    sym (column-far it.args.prompt.now it.args.mark it.loop-left.left it.loop-left.room it.loop-left.at it.len.result
+      it.byte_at.result it.loop-left-test.is it.if-room-eq0.is it.len.ensures.value it.if-at-len.is
+      it.byte_at.ensures.value (sym it.ends_line.ensures.value ∙ it.if-ends_line.is))
+      ∙ it.loop-left.invariant
+
+pub source-column_at-loop-left-preserved : goal.source-column_at-loop-left-preserved-goal
+source-column_at-loop-left-preserved it =
+    let b = it.byte_at.result in
+    let left = it.loop-left.left in
+    let again : it.byte_at-2.result ≡ b = it.byte_at-2.ensures.value ∙ sym it.byte_at.ensures.value in
+    let marks : it.if-byte_at-mark.left ≡ cond (eqb b it.args.mark) (left - 1) left = elim it.if-byte_at-mark.branch [
+      | inl way ↦ grind only (again, way.if-byte_at-mark.is, way.left-is, way.left.is)
+      | inr way ↦ grind only (again, way.if-byte_at-mark.is, way.left-is)
+    ] in
+    column-goes it.args.prompt.now it.args.mark left it.loop-left.room it.loop-left.at it.if-byte_at-mark.left
+      it.room.result it.at.result b it.len.result it.loop-left-test.is it.if-room-eq0.is it.len.ensures.value
+      it.if-at-len.is it.byte_at.ensures.value (sym it.ends_line.ensures.value ∙ it.if-ends_line.is) marks it.room.is
+      it.at.is
+      ∙ it.loop-left.invariant
+
+pub source-column_at-returns : goal.source-column_at-returns-goal
+source-column_at-returns it =
+    sym (column-here it.args.prompt.now it.args.mark it.loop-left.left it.loop-left.room it.loop-left.at
+      it.loop-left-test.is) ∙ it.loop-left.invariant
+
+pub source-after_spaces-loop-left-init : goal.source-after_spaces-loop-left-init-goal
+unfolding Rattle.fields.specs.Source.first_byte
+source-after_spaces-loop-left-init _ = (omega only, refl)
+
+pub source-field_end-loop-at-init : goal.source-field_end-loop-at-init-goal
+unfolding Rattle.fields.specs.Source.end_from
+source-field_end-loop-at-init _ = (omega only, λ never. absurd (omega only never), refl)

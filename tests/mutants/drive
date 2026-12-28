@@ -1066,3 +1066,7 @@ if row.len() == 0 { Next::Rest(drive) } else { out(drive, row, Sent::Drafts) }
                 return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Experts);
 =>
                 return say(books, Doing::Asks(run, flight, forks, forked, us), stage, shown, Order::Warm);
+----
+text, prompt: job.prompt })
+=>
+text, prompt: 0 })

@@ -1,0 +1,100 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tokens ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.edits.specs use Begins, Real, Starts, among, bytes_in, bytes_of
+from Rattle.edits.types use Drafted
+from Rattle.fields.specs use part
+from Rattle.tokens.specs.Prompt use bytes_for_grammar
+from Rattle.tokens.specs.Words use Vocabulary
+from RattleGenerated.Prelude use None, Some
+from native.List use
+    drop, drop-drop, drop-take, get_elem?, length, length-append, take, take-add, take-length, take_of_length-le
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+joined : (one two three : List ℕ) → (one ++ two) ++ three ≡ one ++ (two ++ three)
+joined [] _ _ = refl
+joined (first ∷ one) two three = ap (λ rest. first ∷ rest) (joined one two three)
+
+ends-with : (one : List ℕ) → one ++ [] ≡ one
+ends-with [] = refl
+ends-with (first ∷ one) = ap (λ rest. first ∷ rest) (ends-with one)
+
+pub bytes-more : (vocabulary : Vocabulary) (draft : List Drafted) (one : Drafted)
+    → bytes_in vocabulary (draft ++ one ∷ []) ≡ bytes_in vocabulary draft ++ bytes_of vocabulary one.token
+bytes-more vocabulary [] one = ends-with (bytes_of vocabulary one.token)
+bytes-more vocabulary (first ∷ draft) one =
+    ap (bytes_of vocabulary first.token ++◌) (bytes-more vocabulary draft one)
+      ∙ sym (joined (bytes_of vocabulary first.token) (bytes_in vocabulary draft) (bytes_of vocabulary one.token))
+
+pub real-more : (vocabulary : Vocabulary) (specials : List ℕ) (draft : List Drafted) (one : Drafted)
+    → Real vocabulary specials draft → one.token < 129280
+    → (bytes_for_grammar vocabulary one.token ≡ None → among specials one.token ≡ true)
+    → Real vocabulary specials (draft ++ one ∷ [])
+real-more _ _ [] _ _ few had = (few, had, _)
+real-more vocabulary specials (_ ∷ draft) one (first, was, rest) few had =
+    (first, was, real-more vocabulary specials draft one rest few had)
+
+part-of : (text : List ℕ) (from size : ℕ) → part text from (from + size) ≡ take size (drop from text)
+part-of text from size =
+    drop-take from (from + size) text ∙ ap (λ n. take n (drop from text)) (omega only)
+
+pub starts-more : (text one two : List ℕ) (start from : ℕ) → Starts (drop start text) one → from ≡ start + length one
+    → part text from (from + length two) ≡ two → Starts (drop start text) (one ++ two)
+starts-more text one two start from starts is goes =
+    ap (λ n. take n (drop start text)) (length-append one two)
+      ∙ take-add (length one) (length two) (drop start text)
+      ∙ ap (◌++ take (length two) (drop (length one) (drop start text))) starts
+      ∙ ap (one ++◌) (ap (take (length two)) (drop-drop (length one) start text ∙ ap (λ n. drop n text) (sym is))
+        ∙ sym (part-of text from (length two)) ∙ goes)
+
+pub starts-next : (vocabulary : Vocabulary) (text : List ℕ) (draft : List Drafted) (one : Drafted) (start from : ℕ)
+    (bytes : List ℕ) → Starts (drop start text) (bytes_in vocabulary draft)
+    → from ≡ start + length (bytes_in vocabulary draft) → bytes ≡ bytes_of vocabulary one.token
+    → part text from (from + length bytes) ≡ bytes
+    → Starts (drop start text) (bytes_in vocabulary (draft ++ one ∷ []))
+starts-next vocabulary text draft one start from bytes starts is own goes =
+    subst (Starts (drop start text)) (sym (bytes-more vocabulary draft one))
+      (starts-more text (bytes_in vocabulary draft) (bytes_of vocabulary one.token) start from starts is
+        (subst (λ bytes. part text from (from + length bytes) ≡ bytes) own goes))
+
+pub read-more : (vocabulary : Vocabulary) (draft : List Drafted) (one : Drafted) (start from end : ℕ) (bytes : List ℕ)
+    → from ≡ start + length (bytes_in vocabulary draft) → bytes ≡ bytes_of vocabulary one.token
+    → end ≡ from + length bytes → end ≡ start + length (bytes_in vocabulary (draft ++ one ∷ []))
+read-more vocabulary draft one start from end bytes is own goes =
+    omega only (is, ap length own, goes, ap length (bytes-more vocabulary draft one),
+      length-append (bytes_in vocabulary draft) (bytes_of vocabulary one.token))
+
+-- The tokens are made from the end of the text only, from `cut` on.
+pub starts-there : (all text : List ℕ) (cut len head given count : ℕ) (bytes : List ℕ) → text ≡ part all cut len
+    → len ≡ length all → head ≡ count - cut → cut ≤ count → Starts (drop (head + given) text) bytes
+    → Starts (drop (count + given) all) bytes
+starts-there all text cut len head given count bytes is whole short few starts =
+    subst (λ there. take (length bytes) there ≡ bytes) (behind ∙ further) starts
+  where most : length all ≤ len
+        most = omega only whole
+        behind : drop (head + given) text ≡ drop (cut + (head + given)) all
+        behind = ap (drop (head + given)) (is ∙ ap (drop cut) (take_of_length-le all most))
+          ∙ drop-drop (head + given) cut all
+        further : drop (cut + (head + given)) all ≡ drop (count + given) all
+        further = ap (λ n. drop n all) (omega only (short, few))
+
+pub four-more : (old one two three new : List ℕ) (a b c d : ℕ) → one ≡ old ++ a ∷ [] → two ≡ one ++ b ∷ []
+    → three ≡ two ++ c ∷ [] → new ≡ three ++ d ∷ [] → new ≡ old ++ a ∷ b ∷ c ∷ d ∷ []
+four-more old one two three new a b c d first second third fourth =
+    fourth ∙ ap (◌++ d ∷ []) (third ∙ ap (◌++ c ∷ []) (second ∙ ap (◌++ b ∷ []) first))
+      ∙ ap (◌++ d ∷ []) (ap (◌++ c ∷ []) (joined old (a ∷ []) (b ∷ [])) ∙ joined old (a ∷ b ∷ []) (c ∷ []))
+      ∙ joined old (a ∷ b ∷ c ∷ []) (d ∷ [])
+
+-- ## The tokens of a text that were read
+
+pub begins-more : (tokens text : List ℕ) (one : ℕ) → Begins tokens text → get_elem? text (length tokens) ≡ Some one
+    → Begins (tokens ++ one ∷ []) text
+begins-more [] [] _ _ is = grind only (is)
+begins-more [] (_ ∷ _) _ _ is = grind only (is)
+begins-more (_ ∷ _) [] _ _ is = grind only (is)
+begins-more (_ ∷ tokens) (_ ∷ text) one begins is = grind only (begins-more tokens text one, begins, is)
+
+pub begins-all : (tokens text : List ℕ) → Begins tokens text → length tokens ≡ length text → tokens ≡ text
+begins-all tokens text begins same = begins ∙ ap (λ n. take n text) same ∙ take-length text
