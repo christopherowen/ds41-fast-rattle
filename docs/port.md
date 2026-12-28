@@ -676,17 +676,27 @@ timed there.
 
 ## Which cuda-oxide
 
-`upstreams.json` has the commit: `2a8a86c` of the branch `libnvvm-ptx` in our fork. The kernels need these of its commits,
+`upstreams.json` has the commit: `bcede2b` of the branch `libnvvm-ptx` in our fork. The kernels need these of its commits,
 which NVIDIA's `main` doesn't have:
 
 | What | Why |
 | :--- | :--- |
 | Rules for `verify`: `mma` with registers, indices of several digits, writes after a barrier, lanes that have to meet | Without them Lean refuses kernels that it now proves |
+| What Lean hears of values on the stack | See below: Lean could prove a kernel that reads or writes outside of its buffers |
 | `.sys` on updates of system scope, and `convert::cvt_f32_bf16` | The network cards and the CPU read these words, and the instruction is that of the C++ |
 | `ptx-compiler = "libnvvm"`, in `kernels/.cargo/cuda-oxide.toml` | NVIDIA's optimizer makes the PTX, as for ds41-fast's kernels, and no longer LLVM's |
 | `CUDA_OXIDE_EMBED=cubin` | The Sparks' driver doesn't read the PTX of CUDA 13.5, so the program has machine code |
 | `grid.x`, `grid.y` and `grid.z` in `requires` | The launcher refuses a grid that is too small. Lean doesn't get these conditions, so no proof depends on them |
 | A closure without an attribute is always inlined | As a call it reads what it captures through local memory. 17 kernels had such calls, and `project_twice_narrow` took seven times as long as the kernel that it ports. `tests/ptx/calls.py` finds them |
+
+**What Lean is told.** With `verify` a kernel loses its checks at run time, so Lean must not be told more than is so. NVIDIA's
+exporter does so in places ([issue 1939](https://github.com/NVIDIA/cuda-rust/issues/1939), open on 28 December 2026): it takes one
+field of a struct for another that nothing was written to, or a struct for its first field. We found more of the kind. It missed
+what a function writes through a `&mut`, kept a value from before a loop, and lost a pointer inside an `Option`, whose access Lean
+then never saw. Our fork forgets what it can't follow, and refuses such a pointer. It has 14 tests for this. With the exporter of
+before, a wrong kernel gets through in 9 of them. None of our kernels relied on this: all 82 with `verify` are proved again
+without a change to a contract, for 81 of them Lean gets the same text as before, and the machine code of all is the same. We left
+out the fourth fault of the issue. It is about TMEM, which the Sparks' GPU doesn't have.
 
 **Registers that don't fit.** `ptxas` says which kernels move registers to local memory and back (`tests/ptx/stack.py`). With LLVM's
 optimizer 261 of our 1,251 kernels did. With NVIDIA's 48 do, about 4 in 100, and of ds41-fast's 2,853 it is 34, about 1 in 100.

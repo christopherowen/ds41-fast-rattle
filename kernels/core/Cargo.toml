@@ -15,7 +15,7 @@ exclude = ["target"]
 # cargo-oxide builds its compiler from the same checkout. Make it once, and again after `cargo clean`:
 #
 #   git clone --branch libnvvm-ptx https://github.com/christopherowen/cuda-rust.git ../target/cuda-rust
-#   git -C ../target/cuda-rust checkout 2a8a86c25f716943725f8202b61fb3875965a7c1
+#   git -C ../target/cuda-rust checkout bcede2b4845c58c5ef28067f9a3db411ead61871
 [dependencies]
 ds41-common = { path = "../common" }
 cuda-core = { path = "../target/cuda-rust/cuda-core" }
