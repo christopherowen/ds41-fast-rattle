@@ -607,6 +607,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - The ARM64 engine b43f4de3…, from 06aee59c and with all proofs, comes from a backend whose calls are shorter. It needs a fifth
   fewer instructions than 1c90b3ae…. In QEMU's user mode 34 of the 41 tests that this can run passed, and none failed. The other
   seven were left out for the same reasons. It hasn't run on a Spark.
+- The ARM64 engine 28868565…, from 9ae39c41 and with all proofs, comes from a backend that copies and fills longer pieces 64
+  bytes a turn. The GPUs wait for 6 to 17 % fewer instructions of rank 0. The same 34 tests of 41 passed in QEMU's user mode, and
+  none failed. It hasn't run on a Spark.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for

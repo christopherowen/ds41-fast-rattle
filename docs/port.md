@@ -589,9 +589,9 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   times say nothing about a Spark. Under QEMU's user mode an older one took 32 times as much CPU time to read the tokenizer, 23
   times for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Seven ARM64 engines were counted on 26 December,
-  each with one change more, in millions of instructions, in the middle of all passes (`DS41_KV_TOKENS=20971520`, 300 tokens for
-  each stream, 32 slots, toy movers):
+  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Eight ARM64 engines were counted from 26 to
+  29 December, each with one change more, in millions of instructions, in the middle of all passes
+  (`DS41_KV_TOKENS=20971520`, 300 tokens for each stream, 32 slots, toy movers):
 
   1. 60cb666d… waits for an answer to each order, so a pass had three messages or more.
   2. f37b7c80… sends orders that are only answered with "done" [in one message with the next one](engine.md#several-orders-in-one-message).
@@ -604,6 +604,8 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
      each message, and moved each connection's state several times.
   7. b43f4de3… comes from a backend with shorter calls. A function puts its arguments straight where they stay, and words near
      its frame are copied without a pointer to them.
+  8. 28868565… comes from a backend that copies and fills more than 64 bytes in turns of 64, where it took a turn for each word
+     or byte. It also has all that came to the engine since the seventh, which needs as many instructions as before.
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
@@ -616,6 +618,7 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   | 5 | 3.1 | 6.4 | 11.2 |
   | 6 | 3.0 | 5.4 | 9.4 |
   | 7 | 2.5 | 4.3 | 7.3 |
+  | 8 | 2.0 | 3.8 | 6.8 |
   | Of these before the pass itself, in the seventh | 1.3 | 2.1 | 3.3 |
   | Rank 0 after the messages, in the seventh: text, JSON and sockets, while the GPUs work | 0.5 | 1.6 | 3.4 |
 
