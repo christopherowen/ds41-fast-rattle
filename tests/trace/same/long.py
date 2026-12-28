@@ -19,8 +19,8 @@ same.name('d_iw', 'd_q_local', 16388 * 50816)
 same.name('d_shared_up', 'd_q_local')
 same.name('d_moe_pair_out', 'd_q_local', 16388 * 20480)
 # `hooks.hpp` makes both before any phase, and they have no names but these then.
-same.name('ring_control1053', 'ring_control')
-same.name('ring_state1054', 'ring_state')
+same.name(f'ring_control{1053 + same.shift}', 'ring_control')
+same.name(f'ring_state{1054 + same.shift}', 'ring_state')
 # Each layer has both lists of these in one buffer, of 384 tiles in 128 bytes.
 for layer in range(48):
     same.name(f'layers.{layer}.ffn.experts.w3_pipe_tiles', f'layers.{layer}.ffn.experts.w1_pipe_tiles', 384 * 128)
