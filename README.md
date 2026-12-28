@@ -2,7 +2,8 @@
 
 A port of [ds41-fast](https://github.com/knapcio/ds41-fast), the C++ and CUDA engine that runs DeepSeek-V4.1-Flash on
 four DGX Sparks, to [Rattle](https://github.com/anthropics/rattle). Rattle is a language like Rust in which each
-function states what it does, and the build fails unless a proof shows that it does that.
+function states what it does, and the build fails unless a proof shows that it does that. It follows ds41-fast
+[v0.20.2](docs/port.md#what-v0202-changes) of 27 December 2026.
 
 **It runs on four Sparks at a switch, with the real weights, since 25 December 2026**: chats, completions and
 `/v1/responses`, with the engine's drafts. At temperature 0 [it gives the same answers as ds41-fast](#on-four-sparks), and both
@@ -10,7 +11,9 @@ have the same numbers after each layer. It was slower than ds41-fast there.
 
 Much has come since, and has only run with stand-ins for the GPUs: pictures, answers that follow a JSON schema, a ring of
 cables, branches that try other tokens beside the drafts, drafts from the tables of all requests, orders over the network
-cards, threads that read the requests, and [several orders in one message](docs/engine.md#several-orders-in-one-message).
+cards, threads that read the requests, [several orders in one message](docs/engine.md#several-orders-in-one-message), and all
+that came with v0.20: edited copies as drafts, `min_p`, tokens that are drawn again if a schema refuses them, and memory pages that are
+sorted by their kind.
 
 **The engine is for four Sparks.** The mover has much for one, two and three by now, most of it by
 [christomitov](https://github.com/christomitov), and a program of its own that runs it on two. The engine can't start that yet.
