@@ -20,12 +20,16 @@
 =>
             Some(second) => self.write(at, seq, area, 1, Some(second), raised[0]),
 ----
+        for rail in 0..2 {
             let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
 =>
+        for rail in 0..2 {
             let is_there = if apart { has(rail) } else { has(0) };
 ----
+        for rail in 0..2 {
             let is_there = if apart { has(rail) } else { has(0) && (!both || has(1)) };
 =>
+        for rail in 0..2 {
             let is_there = true;
 ----
                 Ok(has_come && it.pending[area as usize] == [0; 2] && is_up(&slot.phase[next].0, seq))
@@ -92,8 +96,26 @@
             copy(&mut first.outgoing()?[..part.len()], &all[of(quarter_sent(me, 2), &part)]);
 ----
                 let some = theirs.min(part.end).saturating_sub(part.start);
+                if some > 0 {
+                    take(rank, &got[..some])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn compact(
 =>
                 let some = theirs.min(part.len());
+                if some > 0 {
+                    take(rank, &got[..some])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn compact(
 ----
         if score > self.score || (score == self.score && token < self.token) {
 =>

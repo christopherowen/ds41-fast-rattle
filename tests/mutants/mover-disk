@@ -57,8 +57,10 @@
 =>
                 (Until::Over, left, _) => left,
 ----
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                    if error.kind() == ErrorKind::Interrupted
+                        || matches!(error.raw_os_error(), Some(libc::ETIME | libc::EAGAIN | libc::EBUSY)) =>
 =>
+                    if matches!(error.raw_os_error(), Some(libc::ETIME | libc::EAGAIN | libc::EBUSY)) =>
 ----
             running.at += count;
 =>
