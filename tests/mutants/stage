@@ -392,3 +392,15 @@ this.may_choose(slots.as_slice()) && all_below(64, masked.as_slice());
 half_takes(&self.half, asked, work) && self.prompts_go_on(
 =>
 half_takes(&self.half, asked, work) || self.prompts_go_on(
+----
+pub const UNSURE: usize = 16;
+=>
+pub const UNSURE: usize = 17;
+----
+const DRAFTED: u32 = 8;
+=>
+const DRAFTED: u32 = 9;
+----
+const REMEMBERED: u32 = 32;
+=>
+const REMEMBERED: u32 = 31;

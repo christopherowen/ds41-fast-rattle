@@ -473,6 +473,7 @@ source: Source::Table(own), lonely: false, drafts, own,
             return order;
         }
 =>
+
 ----
         self.asked = None;
         None
@@ -500,7 +501,7 @@ source: Source::Table(own), lonely: false, drafts, own,
 ----
     let most = less(lesser(DRAFTS, room), plan.own);
 =>
-    let most = lesser(DRAFTS, room);
+    let most = less(lesser(DRAFTS, room), 0);
 ----
         if tokens.len() >= count as usize {
 =>

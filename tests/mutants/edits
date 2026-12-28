@@ -22,6 +22,7 @@ right.saturating_mul(268_435_456) / (seen / 4);
             return;
         }
 =>
+
 ----
                 low = middle + 1;
 =>
@@ -60,6 +61,7 @@ right.saturating_mul(268_435_456) / (seen / 4);
 ----
         let end = greater(end, count);
 =>
+        let end = greater(end, count.saturating_sub(1));
 ----
         page.text.truncate(end);
 =>
@@ -76,9 +78,11 @@ right.saturating_mul(268_435_456) / (seen / 4);
 ----
         self.page.text.truncate(text);
 =>
+
 ----
         self.page.events.truncate(events);
 =>
+        self.page.events.truncate(events.saturating_add(1));
 ----
         self.page.events.truncate(events);
 =>
@@ -86,6 +90,7 @@ right.saturating_mul(268_435_456) / (seen / 4);
 ----
         let most = if most < MOST { most } else { MOST };
 =>
+
 ----
 pub const MOST: usize = 15;
 =>
@@ -99,10 +104,13 @@ pub const MOST: usize = 16;
             return draft;
         }
 =>
+        if !stands(text, head, bytes.as_slice()) {
+            return draft;
+        }
 ----
         let stays = if is_special { crate::is_in(answer.specials, token) } else { is_done(text, end, sketch.closed) };
 =>
-        let stays = is_done(text, end, sketch.closed);
+        let stays = if is_special { crate::is_in(answer.specials, END_ID) } else { is_done(text, end, sketch.closed) };
 ----
     while at < tokens.len() && draft.len() < most {
 =>
@@ -175,6 +183,7 @@ const AT_ONCE: usize = 16_385;
             return false;
         }
 =>
+
 ----
         while back < same && !page.ends_field(end.saturating_sub(back + 1)) {
             back += 1;

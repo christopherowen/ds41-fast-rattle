@@ -124,7 +124,7 @@ const LEAST_EDITED: u32 = 1;
 ----
         holds = (holds as u64 * lesser(chances[at], ONE as u32) as u64 / ONE) as u32;
 =>
-        holds = lesser(holds, chances[at]);
+        holds = (holds as u64 * lesser(chances[at], ONE as u32 / 2) as u64 / ONE) as u32;
 ----
         tokens += holds as u64;
 =>
