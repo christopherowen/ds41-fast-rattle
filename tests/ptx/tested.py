@@ -6,15 +6,25 @@
 
 RUST is as for ptx.py. kernels/tested.txt has a checksum for each kernel. It covers its instructions, the shared memory that it
 names, and the functions that it calls. Some names have a hash of the crate in them, which differs between the mover's build and
-one of the crate alone, so names like that count as the same. So do the numbers of the functions in the names of labels. With
---write, the list takes over the PTX that is there now, for a crate or some of its kernels. Do that only after their tests have
-passed with it, and give the commit that they ran on.
+one of the crate alone, so names like that count as the same. So do the numbers of the functions in the names of labels. libNVVM
+doesn't always give registers the same numbers, so here they are numbered in the order in which they come. With --write, the list
+takes over the PTX that is there now, for a crate or some of its kernels. Do that only after their tests have passed with it, and
+give the commit that they ran on.
 """
 import hashlib, os, re, sys
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 LIST = os.path.join(ROOT, 'kernels', 'tested.txt')
 HEAD = '# Kernels whose tests in tests/ptx have passed, with a checksum of their PTX. Made by tests/ptx/tested.py, which says what it covers.\n'
 CRATES = ['ring', 'core', 'streams', 'draft_body', 'draft_head', 'head', 'prefill', 'attention', 'moe']
+
+
+def numbered(function):
+    """The function with its registers numbered in the order in which they come. What is declared, as `%rd<20>`, stays as it is."""
+    names = {kind: {} for kind in re.findall(r'^\s*\.reg\s+\S+\s+(%[A-Za-z_$]+)<', function, re.M)}
+    def name(it):
+        if it[1] not in names: return it[0]  # one of the processor's own, like %envreg3
+        return it[1] + str(names[it[1]].setdefault(it[2], len(names[it[1]]) + 1))
+    return re.sub(r'(%[A-Za-z_$]+)(\d+)\b', name, function)
 
 
 def checksums(crate):
@@ -30,7 +40,7 @@ def checksums(crate):
     calls = {}
     for part in parts[1:]:
         found = re.match(r'(?:\.visible |\.weak )?\.(entry|func)\s+(?:\([^)]*\)\s*)?([\w$]+)', part)
-        calls.setdefault(found[2], ['', found[1]]); calls[found[2]][0] += part
+        calls.setdefault(found[2], ['', found[1]]); calls[found[2]][0] += numbered(part)
     out = {}
     for name, (body, kind) in calls.items():
         if kind != 'entry': continue

@@ -72,8 +72,9 @@ and no contract may refuse one. **After a change to a contract, run `least.py` f
 the contracts that no launch has tried.
 
 **A kernel whose PTX is the same needn't be tested again.** `kernels/tested.txt` has a checksum of each kernel's PTX for that, and
-`tested.py` compares it with a build, also with the mover's own. When the tests of a kernel have passed, `tested.py --write COMMIT
-CRATE KERNEL` puts its new checksum in. After a change to the tests or the interpreter, run them for all kernels.
+`tested.py` compares it with a build, also with the mover's own. The numbers of registers don't count, since libNVVM can give them
+out differently for the same kernel. When the tests of a kernel have passed, `tested.py --write COMMIT CRATE KERNEL` puts its new
+checksum in. After a change to the tests or the interpreter, run them for all kernels.
 
 What a test does, for each of its cases:
 
