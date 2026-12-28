@@ -1,11 +1,12 @@
 -- What each event does to a connection.
 
 from Prim.Native.Nat use ℕ
-from Rattle.http.specs use Sound, finished, fresh as empty_reader, is_over, run, waits
-from Rattle.http.types use Reader, Request
+from Rattle.http.specs use Sound, finished, fresh as empty_reader, is_over, reply_for, run, starts, waits
+from Rattle.http.types use Reader, Request, Why
 from Rattle.intake.types use Draft
 from Rattle.job.specs use begun, failed, opened, streams, taken
 from Rattle.job.types use Job, fault-Fault as Fault, shape-Kind as Kind, Then as Next
+from Rattle.json.specs use ascii
 from Rattle.respond.specs use failed as run_failed, knowing, opened as run_opened, taken as run_taken
 from Rattle.respond.types use Run, Then
 from Rattle.seat.specs.Line use Flow, added, is_empty, is_stuck, later, took, view_line
@@ -80,10 +81,10 @@ end line last cancel now limits =
     let all = add now limits last line in
     (cond (is_empty all.left) None (Some (record { stage = Ends; line = all; until = 0; })), cancel)
 
-abbrev pub full : (now : ℕ) → Limits → Place
-full now limits = record {
+abbrev pub full : (bare : Bool) (now : ℕ) → Limits → Place
+full bare now limits = record {
   stage = Ends;
-  line = add now limits crowded (record { left = []; patience = 0; alive = 0; });
+  line = add now limits (crowded bare) (record { left = []; patience = 0; alive = 0; });
   until = 0;
 }
 
@@ -98,10 +99,17 @@ read_on reader told line until now limits =
     let tells = not told && waits reader in
     stay (Reads reader (told || tells)) (cond tells (add now limits go_on line) line) until
 
+-- Without a body for the method HEAD.
+abbrev pub refused_by : Reader → Why → List ℕ
+refused_by reader why = reply_for (starts (ascii "HEAD ") reader.head) (refused why)
+
+abbrev pub late_by : Reader → List ℕ
+late_by reader = reply_for (starts (ascii "HEAD ") reader.head) late
+
 abbrev pub read_all : Reader → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
 read_all reader line until now limits = elim (finished reader) [
   | Ok request ↦ stay (Whole request) line until
-  | Err why ↦ end line (refused why) None now limits
+  | Err why ↦ end line (refused_by reader why) None now limits
 ]
 
 abbrev pub came_to : Reader → (told : Bool) → Flow → (until now : ℕ) → Limits → Option Place × Option ℕ
@@ -311,7 +319,7 @@ quiet place now limits =
 
 abbrev pub overdue : Place → (now : ℕ) → Limits → Option Place × Option ℕ
 overdue place now limits = elim place.stage [
-  | Reads _ _ ↦ end place.line late None now limits
+  | Reads reader _ ↦ end place.line (late_by reader) None now limits
   | Runs id work ↦ end place.line (too_late work) (Some id) now limits
   | stage ↦ stay stage place.line place.until
 ]

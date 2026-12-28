@@ -18,9 +18,11 @@ pub mod route;
 pub mod stored;
 pub mod turns;
 
-ghost { from Rattle.intake.specs use IsTask, Wants, models_said, no_json, not_json };
+ghost { from Rattle.intake.specs use IsTask, IsWhole, Wants, models_said, no_json, not_json };
 
 use ask::{Options, Params};
+use http::answer::reply_for;
+use http::bytes::is_same;
 use http::Request;
 use job::shape::Kind;
 use json::message::{message_of, push_number};
@@ -28,7 +30,7 @@ use json::read::parse_json;
 use json::{Json, Wrong};
 use refuse::{fine, nowhere, open_wrong, other_wrong};
 use responses::want::Want;
-use route::{find, Route};
+use route::{find, path_of, Route};
 use schema::format::Form;
 use std::vec::Vec;
 use stored::Order;
@@ -42,6 +44,8 @@ pub struct Aim {
     pub params: Params,
     pub options: Options,
     pub streams: bool,
+    /// Whether the stream ends with what the answer used.
+    pub usage: bool,
     /// Whether the model may call tools.
     pub tools: bool,
     /// Texts that end the answer.
@@ -57,7 +61,6 @@ pub struct Reads {
     pub thinks: bool,
     /// Then the token that ends the thinking. The answer comes after it.
     pub until: Option<u32>,
-    pub usage: bool,
     pub echo: Vec<char>,
     pub decoder: Decoder,
 }
@@ -242,13 +245,9 @@ fn wanted(route: Route, root: Json, vocabulary: &Vocabulary, most: u32, sees: bo
     }
 }
 
-/// What a request wants. `serve_owned_http_request` and `handle_http_with_backend` up to the engine.
-///
-/// `most` is how many tokens a prompt and its answer can have, `sees` says that the model has vision, `keeps` that the
-/// server stores responses, and `remote` that it is open to other machines.
 #[total]
-pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, keeps: bool, remote: bool) -> Task
-    ensures { IsTask vocabulary.now most sees keeps remote request.now result }
+fn whole(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, keeps: bool, remote: bool) -> Task
+    ensures { IsWhole vocabulary.now most sees keeps remote request.now result }
 {
     let route = match find(&request.head, remote) {
         Ok(route) => route,
@@ -260,7 +259,7 @@ pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, k
         Route::Metrics => return Task::Metrics,
         Route::Models => return Task::Say(models_said(most)),
         Route::Stored => return ordered(stored::order_of(&request.head)),
-        Route::Nowhere => return Task::Say(nowhere()),
+        Route::Nowhere => return Task::Say(nowhere(path_of(&request.head))),
         _ => {}
     }
     let root = match parse_json(&request.body) {
@@ -268,4 +267,20 @@ pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, k
         Err(wrong) => return Task::Say(no_json(route, &request.body, wrong)),
     };
     wanted(route, root, vocabulary, most, sees, keeps)
+}
+
+/// What a request wants. `serve_owned_http_request` and `handle_http_with_backend` up to the engine.
+///
+/// With the method HEAD that is always a reply, and it has no body.
+///
+/// `most` is how many tokens a prompt and its answer can have, `sees` says that the model has vision, `keeps` that the
+/// server stores responses, and `remote` that it is open to other machines.
+#[total]
+pub fn read(request: &Request, vocabulary: &Vocabulary, most: u32, sees: bool, keeps: bool, remote: bool) -> Task
+    ensures { IsTask vocabulary.now most sees keeps remote request.now result }
+{
+    match whole(request, vocabulary, most, sees, keeps, remote) {
+        Task::Say(said) => Task::Say(reply_for(is_same(&request.head.method, b"HEAD"), said)),
+        task => task,
+    }
 }

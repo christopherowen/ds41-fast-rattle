@@ -96,7 +96,7 @@ fn spelled(letters: &[char], bytes: &[u8]) -> String {
 fn vocabulary(random: &mut Random, letters: &[char]) -> Made {
     let mut made = Made::default();
     let mut used = HashSet::new();
-    let most = *random.of(&[1200, 5000, 200_000, 1 << 20]);
+    let most = *random.of(&[1200, 5000, 129_280]);
     let mut id = |random: &mut Random| loop {
         let id = random.below(most) as u32;
         if used.insert(id) {
@@ -460,11 +460,13 @@ fn refused(program: &str) {
         let mut input = Vec::new();
         put_vocabulary(&mut input, &made);
         let output = run(program, input);
-        (output[0], output.get(4).copied().unwrap_or(0))
+        let number = |at: usize| output.get(at..at + 4).map_or(0, |four| u32::from_le_bytes(four.try_into().unwrap()));
+        (number(0), number(4))
     };
     let pair = |left: &str, right: &str| (left.to_string(), right.to_string());
     assert_eq!(with(&|_| ()).0, 0);
-    assert_eq!(with(&|made| made.texts.push(("aa".into(), 1 << 20))).0, 1);
+    assert_eq!(with(&|made| made.texts.push(("aa".into(), 129_280))), (1, 129_280));
+    assert_eq!(with(&|made| made.texts.push(("aa".into(), 129_279))).0, 0);
     assert_eq!(with(&|made| made.texts.push(("aa".into(), 7))), (2, 7));
     assert_eq!(with(&|made| drop(made.texts.remove(200))), (3, 200));
     assert_eq!(with(&|made| made.pairs.push(pair("a", "b"))), (5, 0));

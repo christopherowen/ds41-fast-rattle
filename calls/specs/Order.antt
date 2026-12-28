@@ -4,12 +4,12 @@ mod Order where
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.calls.specs.Meaning use true_or_not
 from Rattle.calls.specs use
-    Depth, begins, find, fault, follow, follows, go, goes_on, hears, look, plain, read, said, settle, sign_at, signs,
-    state_for, text_of, texts, turn_for
+    Depth, begins, find, fault, follow, follows, go, goes_on, hears, look, over, over_at, plain, read, said, settle,
+    sign_at, signs, state_for, text_of, texts, turn_for
 from Rattle.calls.types use Event, Letter, Place, Sign, State
 from RattleGenerated.Prelude use None, Option, Some, cond
 from std.Bool use Bool, false, true
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
@@ -97,6 +97,18 @@ plain-leads state letter = by state.place refl
     by Place.AtKind at = grind only (at)
     by Place.InValue at = grind only (at)
 
+over-leads : (place : Place) (state : State) → follows (depth_of place) (over_at place state) ≡ Some Depth.NoCall
+over-leads Place.InText state = grind only (said-leads state.spaces [], append-nil (said state.spaces))
+over-leads Place.InThought _ = refl
+over-leads Place.InCalls _ = refl
+over-leads Place.AtCall _ = refl
+over-leads Place.InName _ = refl
+over-leads Place.InCall _ = refl
+over-leads Place.AtTag _ = refl
+over-leads Place.InKey _ = refl
+over-leads Place.AtKind _ = refl
+over-leads Place.InValue _ = refl
+
 settle-leads : (state : State) (text : List Letter)
     → Leads state.place (settle state text).0 (settle state text).1.place
 settle-leads state text = grind only (fault-leads state.place)
@@ -116,7 +128,7 @@ joins place middle one other first then = grind only (follows-append (depth_of p
 
 pub in-order : (state : State) (skip : ℕ) (text : List Letter)
     → follows (depth_of state.place) (read state skip text) ≡ Some Depth.NoCall
-in-order state _ [] = fault-leads state.place
+in-order state _ [] = over-leads state.place state
 in-order state (suc skip) (_ ∷ text) = in-order state skip text
 in-order state zero (first ∷ text) =
     let now = (settle state (first ∷ text)).1 in

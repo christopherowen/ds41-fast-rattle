@@ -64,13 +64,17 @@ pub fn late() -> Vec<u8>
     failure(Status::Timeout, b"request read timeout")
 }
 
-/// The answer when there are too many connections.
+/// The answer when there are too many connections. Nobody waits for the request then. If it can have the method HEAD
+/// (`bare`), the client gets no body, and nothing that says how long that would be.
 #[total]
-pub fn crowded() -> Vec<u8>
-    ensures {
-        result ≡ answer Unavailable JsonText (written false (plain_failure (ascii "too many concurrent connections")))
-    }
+pub fn crowded(bare: bool) -> Vec<u8>
+    ensures { result ≡ specs.crowded bare }
 {
+    if bare {
+        let mut out = Vec::new();
+        out.extend_from_copies(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        return out;
+    }
     failure(Status::Unavailable, b"too many concurrent connections")
 }
 

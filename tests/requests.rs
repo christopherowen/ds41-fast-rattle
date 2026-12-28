@@ -67,7 +67,7 @@ mod requests {
             5 | 6 => word(r),
             7 => list((0..r.below(3)).map(|_| anything(r, depth + 1)).collect()),
             _ => {
-                let names = ["type", "name", "include_usage", "effort", "thinking", "budget_tokens"];
+                let names = ["type", "name", "include_usage", "effort", "thinking", "budget_tokens", "thinking_mode"];
                 let fields = (0..r.below(3)).map(|_| format!("\"{}\":{}", r.pick(&names), anything(r, depth + 1)));
                 format!("{{{}}}", fields.collect::<Vec<_>>().join(","))
             }
@@ -162,11 +162,12 @@ mod requests {
     // The fields that say how the answer is made.
     fn choices(r: &mut Random, fields: &mut Vec<String>) {
         let flags = ["true", "false", "null"];
-        let all: [(&str, &[&str]); 22] = [
+        let all: [(&str, &[&str]); 26] = [
             ("stream", &["true", "true", "false", "null"]),
             ("temperature", &["0", "1", "0.7", "null", "0.0"]),
-            ("top_p", &["1", "1.0", "0.9", "null"]),
-            ("top_k", &["0", "-1", "5", "null"]),
+            ("top_p", &["1", "1.0", "0.9", "null", "0.25", "1e-50"]),
+            ("top_k", &["0", "-1", "5", "null", "1", "129280"]),
+            ("min_p", &["0", "0.05", "1", "null", "-0.0", "1.5"]),
             ("seed", &["7", "-7", "18446744073709551615", "null"]),
             ("max_tokens", &["1", "50", "3000", "200000", "null"]),
             ("max_completion_tokens", &["1", "50", "3000", "null"]),
@@ -175,6 +176,9 @@ mod requests {
             ("thinking", &["true", "false", "{\"type\":\"enabled\"}", "{\"type\":\"adaptive\"}"]),
             ("thinking", &["{\"type\":\"enabled\",\"budget_tokens\":9000}", "{\"type\":\"disabled\"}"]),
             ("chat_template_kwargs", &["{\"thinking\":false}", "{\"enable_thinking\":true}"]),
+            ("chat_template_kwargs", &["{\"thinking_mode\":\"chat\"}", "{\"thinking_mode\":\"thinking\"}", "{\"thinking\":{\"type\":\"disabled\"}}"]),
+            ("thinking_mode", &["\"chat\"", "\"thinking\"", "null"]),
+            ("stream_options", &["{\"include_usage\":true}", "{\"include_usage\":false}", "{}", "null", "{\"include_usage\":null}"]),
             ("output_config", &["{\"effort\":\"low\"}", "{\"effort\":\"none\"}", "{\"effort\":33}"]),
             ("ignore_eos", &flags),
             ("cache_salt", &["\"s1\"", "\"s2\"", "\"\"", "null"]),
@@ -317,11 +321,15 @@ mod requests {
             "/v1/chat/completions", "/v1/messages", "/v1/completions", "/v1/messages/count_tokens", "/tokenize",
             "/detokenize",
         ];
-        const GETS: [&str; 6] = ["/health", "/health_generate", "/v1/models", "/metrics", "/", "/v1/model"];
-        if r.rarely(25) {
+        const GETS: [&str; 16] = [
+            "/health", "/health_generate", "/v1/models", "/metrics", "/", "/v1/model", "/v1", "/v1/", "/v1?a=/v1/models", "/v10",
+            "/v1/models/a", "/v1/models?a", "/v1/messages/", "/v1/messages/batches", "/v1/messages2", "/v1/chat/completions/a",
+        ];
+        if r.rarely(12) {
             let path = if r.rarely(3) { r.pick(&POSTS) } else { r.pick(&GETS) };
-            let method = r.pick(&["GET", "GET", "GET", "HEAD", "DELETE", "get"]);
-            return format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let method = r.pick(&["GET", "GET", "GET", "HEAD", "HEAD", "POST", "OPTIONS", "DELETE", "get", "head", "HEADS"]);
+            let host = r.pick(&["Host: localhost\r\n", "Host: localhost\r\n", "Host: example.com\r\n", ""]);
+            return format!("{method} {path} HTTP/1.1\r\n{host}\r\n");
         }
         let path = POSTS[r.below(12).min(r.below(6)) as usize];
         let body = body(r, path);
@@ -563,7 +571,7 @@ mod talks {
             "{\"generate_summary\":null,\"effort\":\"max\"}", "{\"effort\":\"minimal\",\"other\":false}",
             "{\"effort\":101}",
         ];
-        const ALL: [(&str, &[&str]); 30] = [
+        const ALL: [(&str, &[&str]); 31] = [
             ("model", &["\"deepseek\"", "\"\"", "null"]),
             ("instructions", &["\"Be kind.\"", "\"\"", "null", "\"a\\nb\""]),
             ("stream", &["true", "false", "null"]),
@@ -573,8 +581,9 @@ mod talks {
             ("max_output_tokens", &["1", "50", "9223372036854775807", "null", "007", "3000", "16"]),
             ("max_output_tokens", &["0", "1.0", "9223372036854775808", "-1", "1e3"]),
             ("temperature", &["0", "1", "0.7", "null", "1.0", "0.123456789", "2"]),
-            ("temperature", &["-1", "3", "1e999", "\"1\""]),
+            ("temperature", &["-1", "3", "1e999", "\"1\"", "1e-9"]),
             ("top_p", &["1", "0.9", "null", "0.25", "5e-1"]),
+            ("top_k", &["1", "5", "0", "null"]),
             ("seed", &["7", "18446744073709551615", "null", "-1", "1.5"]),
             ("metadata", &["{}", "{\"a\":\"b\"}", "null", "{\"é\":\"語\",\"x\":\"\"}"]),
             ("metadata", &["{\"a\":1}", "[]", "{\"a\":null}"]),

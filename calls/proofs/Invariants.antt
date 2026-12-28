@@ -36,9 +36,9 @@ has_name = record {
   loop-name = λ now. specs.has_name now.name-iterator now.word.now ≡ specs.has_name now.names.now now.word.now;
 }
 
-abbrev pub impl-State-plain {𝓁} : given.impl-State-plain-given {𝓁, _}
-impl-State-plain = record {
-  loop-space = λ now. now.out.old ++ specs.said now.space-iterator ≡ now.args.out.old ++ specs.said now.self.old.spaces;
+abbrev pub impl-State-say_spaces {𝓁} : given.impl-State-say_spaces-given {𝓁, _}
+impl-State-say_spaces = record {
+  loop-space = λ now. now.out.old ++ specs.said now.space-iterator ≡ now.args.out.old ++ specs.said now.self.now.spaces;
 }
 
 abbrev pub impl-State-pass {𝓁} : given.impl-State-pass-given {𝓁, _}

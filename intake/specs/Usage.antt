@@ -1,0 +1,30 @@
+-- Whether a stream ends with what the answer used: `stream_options.include_usage`.
+
+from Prim.Native.Nat use ℕ
+from Rattle.ask.specs use field_at, unless_null
+from Rattle.intake.specs.Refuse use Or, invalid
+from Rattle.json.specs use ascii
+from Rattle.json.types use Bool as Truth, Json, Obj
+from RattleGenerated.Prelude use Err, None, Ok, Option, Some
+from std.Bool use Bool, false
+from std.List use List
+
+abbrev pub given_at : (name : List ℕ) → Json → Option Json
+given_at name root = unless_null (field_at name root)
+
+abbrev pub usage_from : Option Json → Or Bool
+usage_from None = Ok false
+usage_from (Some (Truth is)) = Ok is
+usage_from (Some _) = Err (invalid (ascii "stream_options.include_usage") (ascii "Expected a boolean"))
+
+abbrev pub usage_of : Option Json → Or Bool
+usage_of None = Ok false
+usage_of (Some (Obj entries)) = usage_from (given_at (ascii "include_usage") (Obj entries))
+usage_of (Some _) = Err (invalid (ascii "stream_options") (ascii "Expected an object"))
+
+abbrev pub usage_in : Json → Or Bool
+usage_in root = usage_of (given_at (ascii "stream_options") root)
+
+-- In a chat, what isn't said as it should be counts as no.
+abbrev pub shows_usage : Json → Bool
+shows_usage root = elim (usage_in root) [ Ok is ↦ is | Err _ ↦ false ]

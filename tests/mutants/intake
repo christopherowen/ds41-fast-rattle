@@ -14,9 +14,9 @@
 =>
         Access::NoHost => Err(closed()),
 ----
-            let path = head.target.as_slice().split_at(path_end(&head.target)).0;
+    head.target.as_slice().split_at(path_end(&head.target)).0
 =>
-            let path = head.target.as_slice();
+    head.target.as_slice()
 ----
         Some(Json::Bool(is)) => Ok(Some(*is)),
         Some(_) => Err(invalid(name, b"Expected a boolean")),
@@ -65,9 +65,9 @@ text: Some(characters(text))
     if flags.scores_prompt {
         if flags.streams {
 ----
-reads = Reads { thinks: false, until: None, usage: flags.usage,
+(flags.streams, flags.usage, chars_of(stops))
 =>
-reads = Reads { thinks: false, until: None, usage: false,
+(flags.streams, false, chars_of(stops))
 ----
         Ok(start) => start.unwrap_or(true),
 =>
@@ -280,9 +280,9 @@ push_text_within(text, if most == 0 { 1 } else { most - 1 }, &mut tokens)
 =>
     if opens_thinking(parts) { None } else { vocabulary.thought_end() }
 ----
-Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form });
+Goal::Answer(Kind::Chat, Aim { params, options, streams, usage, tools, stops, form });
 =>
-Goal::Answer(Kind::Chat, Aim { params, options, streams, tools, stops, form: None });
+Goal::Answer(Kind::Chat, Aim { params, options, streams, usage, tools, stops, form: None });
 ----
 with_form(said_of(form), talk.messages)
 =>
@@ -303,3 +303,61 @@ with_form(None, messages)
 =>
     Task::Go(Asking { prompt, starts, most: count, params, options, wish, form: None, until })
 }
+----
+    if form.is_none() || starts_answer(parts) {
+=>
+    if form.is_none() || !starts_answer(parts) {
+----
+    if form.is_none() || starts_answer(parts) {
+=>
+    if starts_answer(parts) {
+----
+    fresh_for(&form, &parts)?;
+
+=>
+
+----
+on a last message that has text");
+    Err(refusal(b"response_format", &message, b"invalid_value"))
+=>
+on a last message that has text");
+    Err(refusal(b"response_format", &message, b"invalid_parameter"))
+----
+        Err(_) => false,
+    }
+=>
+        Err(_) => true,
+    }
+----
+    let usage = shows_usage(root);
+=>
+    let usage = streams;
+----
+Goal::Answer(Kind::Message, Aim { params, options, streams, usage: false,
+=>
+Goal::Answer(Kind::Message, Aim { params, options, streams, usage: true,
+----
+reply_for(is_same(&request.head.method, b"HEAD"), said)
+=>
+reply_for(is_same(&request.head.method, b"head"), said)
+----
+        || is_same(path, b"/v1/messages")
+
+=>
+
+----
+        if stands_at(path, 0, b"/v1/messages/") {
+=>
+        if stands_at(path, 0, b"/v1/messages") {
+----
+        if is_same(path, b"/v1") || stands_at(path, 0, b"/v1/") {
+=>
+        if stands_at(path, 0, b"/v1") {
+----
+        if is_same(path, b"/v1") || stands_at(path, 0, b"/v1/") {
+=>
+        if stands_at(path, 0, b"/v1/") {
+----
+push_answer(&mut out, Status::NotFound, Kind::JsonText, &body);
+=>
+push_answer(&mut out, Status::NotFound, Kind::Bare, &body);

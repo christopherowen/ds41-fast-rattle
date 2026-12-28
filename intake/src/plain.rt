@@ -69,7 +69,7 @@ fn is_on(root: &Json, name: &[u8]) -> Result<bool, Vec<u8>>
 
 /// `parse_stream_include_usage`
 #[total]
-fn usage_in(root: &Json) -> Result<bool, Vec<u8>>
+pub(crate) fn usage_in(root: &Json) -> Result<bool, Vec<u8>>
     ensures { result ≡ usage_in root.now }
 {
     let Some(options) = given(root, b"stream_options") else {
@@ -323,8 +323,9 @@ fn aimed(vocabulary: &Vocabulary, root: &Json, most: u32) -> Result<Task, Vec<u8
         return Ok(Task::Say(full(Kind::Text)));
     };
     let (echo, decoder) = echo_of(vocabulary, flags.echo, &tokens, text);
-    let aim = Aim { params, options, streams: flags.streams, tools: false, stops: chars_of(stops), form: None };
-    let reads = Reads { thinks: false, until: None, usage: flags.usage, echo, decoder };
+    let (streams, usage, stops) = (flags.streams, flags.usage, chars_of(stops));
+    let aim = Aim { params, options, streams, usage, tools: false, stops, form: None };
+    let reads = Reads { thinks: false, until: None, echo, decoder };
     Ok(ask_for(Kind::Text, tokens, Vec::new(), aim, reads, most))
 }
 

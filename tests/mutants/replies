@@ -116,7 +116,7 @@
 =>
         let (shelf, last) = shelf.grown(self.next, end, items, size);
 ----
-        let shelf = shelf.with(id, body, last, now).evicted(self.limits.most, self.limits.bytes);
+        let shelf = shelf.with(id, body, last, now).evicted(self.limits.most, room);
 =>
         let shelf = shelf.with(id, body, last, now).evicted(self.limits.bytes, self.limits.most);
 ----
@@ -135,3 +135,31 @@
         (None, None) => true,
 =>
         (None, None) => false,
+----
+    if one < other { other } else { one }
+=>
+    if one < other { one } else { other }
+----
+    if little { larger(larger(before, limits.bytes / 4), whole) }
+=>
+    if little { larger(before, whole) }
+----
+    if little { larger(larger(before, limits.bytes / 4), whole) }
+=>
+    if little { larger(before, limits.bytes / 4) }
+----
+    if little { larger(larger(before, limits.bytes / 4), whole) }
+=>
+    if little { larger(limits.bytes / 4, whole) }
+----
+    if little { larger(larger(before, limits.bytes / 4), whole) }
+=>
+    if !little { larger(larger(before, limits.bytes / 4), whole) }
+----
+            Some(left) => self.limits.bytes - left + size + body,
+=>
+            Some(left) => self.limits.bytes - left + size,
+----
+.evicted(self.limits.most, room)
+=>
+.evicted(self.limits.most, self.limits.bytes)

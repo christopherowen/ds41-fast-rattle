@@ -108,3 +108,17 @@ push_answer(parts, keeps(setting, at), message);
             return Some(Wrong::Image(at));
 =>
             return Some(Wrong::Blocks(at));
+----
+    opens_thinking(parts) || ends_with(parts, THINK_END.as_bytes())
+=>
+    opens_thinking(parts)
+----
+    opens_thinking(parts) || ends_with(parts, THINK_END.as_bytes())
+=>
+    ends_with(parts, THINK_END.as_bytes())
+----
+    ends_with(parts, THINK.as_bytes())
+}
+=>
+    ends_with(parts, THINK_END.as_bytes())
+}

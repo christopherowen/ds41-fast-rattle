@@ -1,16 +1,18 @@
--- Calls that are written as they should be are found as they are.
+-- Calls that are written as they should be are found as they are, and so is the text before them.
 
 from Prim.Native.Nat use ℕ
-from Rattle.calls.specs.Meaning use one-plain, sign-read
+from Rattle.calls.specs.Meaning use one-plain, sign-read, true_or_not
 from Rattle.calls.specs use
-    before_calls, fault, find, gather, gather_all, go, has_name, new_names, no_call, ordinary, parts_of, quoteless,
-    read, sign_at, signs, state_for, text_of, writable, written, written_call, written_calls, written_param,
-    written_params
-from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Sign, State
+    before_calls, begin_calls, fault, find, gather, gather_all, go, has_name, new_names, no_call, or_blank, ordinary,
+    parts_of, quoteless, read, said, say, sign_at, signs, state_for, text_of, without_end, writable, written,
+    written_call, written_calls, written_param, written_params
+from Rattle.calls.types use Answer, Call, Event, Letter, Open, Param, Place, Segment, Sign, State
+from Rattle.core.specs.Text.Char use is_whitespace
 from RattleGenerated.Prelude use None, Some, cond
 from native.Bool use eqb
 from std.Bool use Bool, false, not, true
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ## The events of written calls
@@ -167,11 +169,11 @@ params-read state names word (param ∷ params) rest found are after =
 
 -- ## Calls
 
-call-read : (state : State) (call : Call) (rest : List Letter) (found : List Event)
+call-read : (state : State) (call : Call) (rest : List Letter) (found : List Event) → state.called ≡ true
     → quoteless call.name ≡ true → new_names [] call.params ≡ true
-    → ((state : State) → read (go state Place.InCalls) 0 rest ≡ found)
+    → ((state : State) → state.called ≡ true → read (go state Place.InCalls) 0 rest ≡ found)
     → read (go state Place.InCalls) 0 (written_call call ++ rest) ≡ call_events call ++ found
-call-read state call rest found quotes are after =
+call-read state call rest found called quotes are after =
     let three = text_of Sign.CloseCall ++ (ordinary [ 10 ] ++ rest) in
     let two = ordinary [ 10 ] ++ (written_params call.params ++ three) in
     let one = ordinary call.name ++ (text_of Sign.EndName ++ two) in
@@ -183,7 +185,7 @@ call-read state call rest found quotes are after =
           sign-read (at state Place.InCall names word) (text_of Sign.CloseCall) (ordinary [ 10 ] ++ rest) Sign.CloseCall
               refl refl
             ∙ ap (Event.Ended true ∷◌) (line-in-calls (at state Place.InCall names word) rest
-                ∙ after (at state Place.InCall names word)) in
+                ∙ after (at state Place.InCall names word) called) in
     ap (λ text. read (go state Place.InCalls) 0 text) flat
       ∙ sign-read (go state Place.InCalls) (text_of Sign.OpenCall) (text_of Sign.NameIs ++ one) Sign.OpenCall refl refl
       ∙ sign-read (go state Place.AtCall) (text_of Sign.NameIs) one Sign.NameIs refl refl
@@ -194,31 +196,165 @@ call-read state call rest found quotes are after =
             ∙ params-read state [] call.name call.params three (Event.Ended true ∷ found) are over
             ∙ sym (append_assoc (params_events call.params) [ Event.Ended true ] found))
 
-calls-read : (state : State) (calls : List Call) → writable calls ≡ true
+-- Behind calls, blanks don't count.
+calls-read : (state : State) (calls : List Call) → state.called ≡ true → writable calls ≡ true
     → read (go state Place.InCalls) 0 (written_calls calls ++ text_of Sign.CloseCalls) ≡ calls_events calls
-calls-read state [] _ =
+calls-read state [] called _ =
     ap (λ text. read (go state Place.InCalls) 0 text) (sym (append-nil (text_of Sign.CloseCalls)))
       ∙ sign-read (go state Place.InCalls) (text_of Sign.CloseCalls) [] Sign.CloseCalls refl refl
-calls-read state (call ∷ calls) are =
+      ∙ rw called refl
+calls-read state (call ∷ calls) called are =
     ap (λ text. read (go state Place.InCalls) 0 text)
         (append_assoc (written_call call) (written_calls calls) (text_of Sign.CloseCalls))
-      ∙ call-read state call (written_calls calls ++ text_of Sign.CloseCalls) (calls_events calls) (grind_qf only are)
-          (grind_qf only are) (λ state. calls-read state calls (grind_qf only are))
+      ∙ call-read state call (written_calls calls ++ text_of Sign.CloseCalls) (calls_events calls) called
+          (grind_qf only are) (grind_qf only are) (λ state called. calls-read state calls called (grind_qf only are))
 
 written-read : (state : State) (calls : List Call) → writable calls ≡ true
     → read (go state Place.InText) 0 (written calls) ≡ calls_events calls
 written-read state calls are =
+    let next = begin_calls (go state Place.InText) in
     sign-read (go state Place.InText) (text_of Sign.OpenCalls)
         (ordinary [ 10 ] ++ (written_calls calls ++ text_of Sign.CloseCalls)) Sign.OpenCalls refl refl
-      ∙ line-in-calls state (written_calls calls ++ text_of Sign.CloseCalls)
-      ∙ calls-read state calls are
+      ∙ line-in-calls next (written_calls calls ++ text_of Sign.CloseCalls)
+      ∙ calls-read next calls refl are
 
-all-read : (thinks : Bool) (calls : List Call) → writable calls ≡ true
-    → read (state_for thinks) 0 (before_calls thinks ++ written calls) ≡ calls_events calls
-all-read true calls are =
-    sign-read (state_for true) (text_of Sign.EndThought) (written calls) Sign.EndThought refl refl
-      ∙ written-read (state_for true) calls are
-all-read false calls are = written-read (state_for false) calls are
+-- ## The text before the calls
+
+-- In the text, while these blanks wait. No call came after the last other character.
+abbrev talking : State → (started : Bool) (spaces : List ℕ) → State
+talking state started spaces =
+    record state { place = Place.InText; started = started; called = false; spaces = spaces }
+
+abbrev begins_plain : List Letter → Bool
+begins_plain [] = true
+begins_plain (letter ∷ _) = not letter.control
+
+text-goes : (code : ℕ) (text : List ℕ) (rest : List Letter) → begins_plain rest ≡ true
+    → find (signs Place.InText) (ord code ∷ (ordinary text ++ rest)) ≡ None
+text-goes _ [] [] _ = grind_qf only
+text-goes _ [] (_ ∷ _) is = grind_qf only is
+text-goes _ (_ ∷ _) _ _ = grind_qf only
+
+-- What of the text is said before anything else comes, and which blanks wait then.
+abbrev said_of : (spaces text : List ℕ) → List ℕ
+said_of _ [] = []
+said_of spaces (code ∷ text) =
+    cond (is_whitespace code) (said_of (spaces ++ [ code ]) text) (spaces ++ (code ∷ said_of [] text))
+
+abbrev left_of : (spaces text : List ℕ) → List ℕ
+left_of spaces [] = spaces
+left_of spaces (code ∷ text) = cond (is_whitespace code) (left_of (spaces ++ [ code ]) text) (left_of [] text)
+
+abbrev has_text : (started : Bool) → (text : List ℕ) → Bool
+has_text started [] = started
+has_text started (code ∷ text) = cond (is_whitespace code) (has_text started text) (has_text true text)
+
+said-append : (one other : List ℕ) → said (one ++ other) ≡ said one ++ said other
+said-append [] _ = refl
+said-append (code ∷ one) other = ap (Event.Said code ∷◌) (said-append one other)
+
+text-read : (state : State) (started : Bool) (spaces text : List ℕ) (rest : List Letter) → begins_plain rest ≡ true
+    → read (talking state started spaces) 0 (ordinary text ++ rest)
+      ≡ said (said_of spaces text) ++ read (talking state (has_text started text) (left_of spaces text)) 0 rest
+text-read _ _ _ [] _ _ = refl
+text-read state started spaces (code ∷ text) rest is = elim (true_or_not (is_whitespace code)) [
+  | inl blank ↦
+      one-plain (talking state started spaces) (ord code) (ordinary text ++ rest) refl (text-goes code text rest is)
+        ∙ rw blank (text-read state started (spaces ++ [ code ]) text rest is)
+  | inr other ↦
+      let last = read (talking state (has_text true text) (left_of [] text)) 0 rest in
+      let flat : said (spaces ++ (code ∷ said_of [] text)) ++ last
+            ≡ (said spaces ++ [ Event.Said code ]) ++ (said (said_of [] text) ++ last) =
+          ap (◌++ last) (said-append spaces (code ∷ said_of [] text))
+            ∙ append_assoc (said spaces) (Event.Said code ∷ said (said_of [] text)) last
+            ∙ sym (append_assoc (said spaces) [ Event.Said code ] (said (said_of [] text) ++ last)) in
+      one-plain (talking state started spaces) (ord code) (ordinary text ++ rest) refl (text-goes code text rest is)
+        ∙ rw other (ap ((said spaces ++ [ Event.Said code ]) ++◌) (text-read state true [] text rest is) ∙ sym flat)
+]
+
+-- Together they are the whole text.
+all-there : (spaces text : List ℕ) → said_of spaces text ++ left_of spaces text ≡ spaces ++ text
+all-there spaces [] = sym (append-nil spaces)
+all-there spaces (code ∷ text) = elim (true_or_not (is_whitespace code)) [
+  | inl blank ↦ rw blank (all-there (spaces ++ [ code ]) text ∙ append_assoc spaces [ code ] text)
+  | inr other ↦
+      rw other (append_assoc spaces (code ∷ said_of [] text) (left_of [] text)
+        ∙ ap (λ rest. spaces ++ (code ∷ rest)) (all-there [] text))
+]
+
+abbrev are_blank : List ℕ → Bool
+are_blank [] = true
+are_blank (code ∷ rest) = cond (is_whitespace code) (are_blank rest) false
+
+blank-more : (spaces : List ℕ) (code : ℕ) → are_blank spaces ≡ true → is_whitespace code ≡ true
+    → are_blank (spaces ++ [ code ]) ≡ true
+blank-more [] code _ blank = rw blank refl
+blank-more (space ∷ spaces) code are blank = elim (true_or_not (is_whitespace space)) [
+  | inl here ↦ rw here (blank-more spaces code (grind_qf only (are, here)) blank)
+  | inr other ↦ absurd (grind_qf only (are, other))
+]
+
+no-end : (spaces : List ℕ) → are_blank spaces ≡ true → without_end spaces ≡ []
+no-end [] _ = refl
+no-end (space ∷ spaces) are = elim (true_or_not (is_whitespace space)) [
+  | inl here ↦ rw (no-end spaces (grind_qf only (are, here))) (rw here refl)
+  | inr other ↦ absurd (grind_qf only (are, other))
+]
+
+-- A character that is no blank keeps all before it.
+or-keeps : (code : ℕ) (rest : List ℕ) → is_whitespace code ≡ false → or_blank code rest ≡ code ∷ rest
+or-keeps _ [] other = rw other refl
+or-keeps _ (_ ∷ _) _ = refl
+
+or-goes-on : (space : ℕ) (spaces : List ℕ) (code : ℕ) (rest : List ℕ)
+    → or_blank space (spaces ++ (code ∷ rest)) ≡ space ∷ (spaces ++ (code ∷ rest))
+or-goes-on _ [] _ _ = refl
+or-goes-on _ (_ ∷ _) _ _ = refl
+
+keeps-front : (spaces : List ℕ) (code : ℕ) (text : List ℕ) → is_whitespace code ≡ false
+    → without_end (spaces ++ (code ∷ text)) ≡ spaces ++ (code ∷ without_end text)
+keeps-front [] code text other = or-keeps code (without_end text) other
+keeps-front (space ∷ spaces) code text other =
+    ap (or_blank space) (keeps-front spaces code text other) ∙ or-goes-on space spaces code (without_end text)
+
+said-without : (spaces text : List ℕ) → are_blank spaces ≡ true → said_of spaces text ≡ without_end (spaces ++ text)
+said-without spaces [] are = sym (ap without_end (append-nil spaces) ∙ no-end spaces are)
+said-without spaces (code ∷ text) are = elim (true_or_not (is_whitespace code)) [
+  | inl blank ↦
+      rw blank (said-without (spaces ++ [ code ]) text (blank-more spaces code are blank)
+        ∙ ap without_end (append_assoc spaces [ code ] text))
+  | inr other ↦
+      rw other (ap (λ rest. spaces ++ (code ∷ rest)) (said-without [] text refl)
+        ∙ sym (keeps-front spaces code text other))
+]
+
+abbrev in_text : (thinks : Bool) → State
+in_text thinks = talking (state_for thinks) false []
+
+thought-over : (thinks : Bool) (rest : List Letter)
+    → read (state_for thinks) 0 (before_calls thinks ++ rest) ≡ read (in_text thinks) 0 rest
+thought-over true rest = sign-read (state_for true) (text_of Sign.EndThought) rest Sign.EndThought refl refl
+thought-over false _ = refl
+
+all-read : (thinks : Bool) (text : List ℕ) (calls : List Call) → writable calls ≡ true
+    → read (state_for thinks) 0 (before_calls thinks ++ (ordinary text ++ written calls))
+      ≡ said (without_end text) ++ calls_events calls
+all-read thinks text calls are =
+    thought-over thinks (ordinary text ++ written calls)
+      ∙ text-read (state_for thinks) false [] text (written calls) refl
+      ∙ ap (said (said_of [] text) ++◌)
+          (written-read (talking (state_for thinks) (has_text false text) (left_of [] text)) calls are)
+      ∙ ap (λ codes. said codes ++ calls_events calls) (said-without [] text refl)
+
+text-only : (thinks : Bool) (text : List ℕ)
+    → read (state_for thinks) 0 (before_calls thinks ++ ordinary text) ≡ said text ++ []
+text-only thinks text =
+    thought-over thinks (ordinary text)
+      ∙ ap (read (in_text thinks) 0) (sym (append-nil (ordinary text)))
+      ∙ text-read (state_for thinks) false [] text [] refl
+      ∙ sym (said-append (said_of [] text) (left_of [] text))
+      ∙ ap said (all-there [] text)
+      ∙ sym (append-nil (said text))
 
 -- ## What the events give
 
@@ -277,8 +413,36 @@ calls-kept answer open_one (call ∷ calls) =
       ∙ calls-kept next (no_call []) calls
       ∙ ap (λ calls. (calls, answer.thought, answer.said, answer.broken)) (append_assoc answer.calls [ call ] calls)
 
-pub written-found : (thinks : Bool) (calls : List Call) → writable calls ≡ true
-    → parts_of (gather (read (state_for thinks) 0 (before_calls thinks ++ written calls))) ≡ (calls, [], [], false)
-written-found thinks calls are =
-    ap (λ events. parts_of (gather events)) (all-read thinks calls are)
-      ∙ calls-kept (record { thought = []; said = []; calls = []; segments = []; broken = false }) (no_call []) calls
+abbrev says : List Segment → (text : List ℕ) → List Segment
+says segments [] = segments
+says segments (code ∷ text) = says (say segments code) text
+
+abbrev with_text : Answer → (text : List ℕ) → Answer
+with_text answer text = record answer { said = answer.said ++ text; segments = says answer.segments text }
+
+said-kept : (answer : Answer) (open_one : Open) (text : List ℕ) (rest : List Event)
+    → gather_all answer open_one (said text ++ rest) ≡ gather_all (with_text answer text) open_one rest
+said-kept answer open_one [] rest =
+    ap (λ all. gather_all (record answer { said = all }) open_one rest) (sym (append-nil answer.said))
+said-kept answer open_one (code ∷ text) rest =
+    said-kept (with_text answer [ code ]) open_one text rest
+      ∙ ap (λ all. gather_all
+            (record answer { said = all; segments = says (say answer.segments code) text }) open_one rest)
+          (append_assoc answer.said [ code ] text)
+
+abbrev nothing : Answer
+nothing = record { thought = []; said = []; calls = []; segments = []; broken = false }
+
+pub written-found : (thinks : Bool) (text : List ℕ) (calls : List Call) → writable calls ≡ true
+    → parts_of (gather (read (state_for thinks) 0 (before_calls thinks ++ (ordinary text ++ written calls))))
+      ≡ (calls, [], without_end text, false)
+written-found thinks text calls are =
+    ap (λ events. parts_of (gather events)) (all-read thinks text calls are)
+      ∙ ap parts_of (said-kept nothing (no_call []) (without_end text) (calls_events calls))
+      ∙ calls-kept (with_text nothing (without_end text)) (no_call []) calls
+
+pub text-found : (thinks : Bool) (text : List ℕ)
+    → parts_of (gather (read (state_for thinks) 0 (before_calls thinks ++ ordinary text))) ≡ ([], [], text, false)
+text-found thinks text =
+    ap (λ events. parts_of (gather events)) (text-only thinks text)
+      ∙ ap parts_of (said-kept nothing (no_call []) text [])

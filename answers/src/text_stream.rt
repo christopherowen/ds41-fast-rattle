@@ -59,7 +59,7 @@ fn push_reason_chunk(out: &mut Vec<u8>, head: Head, end: &End)
 #[total]
 fn push_usage_chunk(out: &mut Vec<u8>, head: Head, wanted: bool, counts: &Counts)
     requires { counts.now.prompt + counts.now.written < 2 ^ 64 }
-    ensures { out.new ≡ out.old ++ frames (usage_frames head wanted counts.now) }
+    ensures { out.new ≡ out.old ++ frames (usage_frames (text_head head) wanted counts.now) }
 {
     if wanted {
         push_start(out, head);

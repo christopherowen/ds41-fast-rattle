@@ -145,7 +145,14 @@ mod compares {
         Says(String),
         // The numbers for the drawing of tokens are wrong. `intake` is compared for what is told then.
         Numbers,
-        Reads(Request, ffi::Ds41ReqParams, Conversation),
+        Reads(Request, ffi::Ds41ReqParams, Talk),
+    }
+
+    // Of a `Conversation`, what is compared.
+    struct Talk {
+        messages: Vec<ChatMessage>,
+        images: Vec<vision::PreparedImage>,
+        ignored_detail: bool,
     }
 
     // `prepare`, up to the prompt.
@@ -165,10 +172,12 @@ mod compares {
         let Ok(params) = crate::parse_chat_req_params(&request.chat, 1) else { return Theirs::Numbers };
         let mut items: Vec<&JsonVal> = earlier.iter().collect();
         items.extend(request.input.iter());
-        match build_conversation(items, earlier.len(), &request, case.sees) {
-            Ok(talk) => Theirs::Reads(request, params, talk),
-            Err(said) => Theirs::Says(said),
-        }
+        let preparing = vision::Preparing::new(&|| false, 0);
+        let talk = match build_conversation(items, earlier.len(), &request, case.sees, &preparing) {
+            Ok(Conversation { messages, images, ignored_detail, .. }) => Talk { messages, images, ignored_detail },
+            Err(said) => return Theirs::Says(said),
+        };
+        Theirs::Reads(request, params, talk)
     }
 
     // Ours has each name once in an object, with its last value. The original keeps all.
@@ -220,7 +229,7 @@ mod compares {
             }
         }
         let item = obj([("type", s("image_url")), ("image_url", s(url))]);
-        crate::parse_image_block_to_prepared(&item).unwrap_or_else(|e| panic!("{e}")).source_id
+        crate::parse_image_block_to_prepared(&item, &vision::Preparing::new(&|| false, 0)).unwrap_or_else(|e| panic!("{e}")).source_id
     }
 
     // Whether the answer is the same, and which kind it is.

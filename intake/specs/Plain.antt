@@ -11,10 +11,11 @@ from Rattle.http.specs use answer
 from Rattle.http.types use Fine, JsonText
 from Rattle.intake.specs.Draft use ask_for, chars_of
 from Rattle.intake.specs.Refuse use Or, and_then, by_open, invalid, unscored
+from Rattle.intake.specs.Usage use given_at, usage_in
 from Rattle.intake.types use Say, Task, plain-Flags as Flags, plain-Prompt as Prompt
 from Rattle.job.types use shape-Kind as Kind
 from Rattle.json.specs use ascii
-from Rattle.json.types use Arr, Bool as Truth, Json, Json-list-view, Num, Obj, Str
+from Rattle.json.types use Arr, Bool as Truth, Json, Json-list-view, Num, Str
 from Rattle.tokens.specs.Decode use said, said_from
 from Rattle.tokens.specs.Prompt use first_token, is_token
 from Rattle.tokens.specs.Utf8 use nothing, read
@@ -26,9 +27,6 @@ from native.Bool use eqb, ltb
 from native.List use length
 from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-
-abbrev pub given_at : (name : List ℕ) → Json → Option Json
-given_at name root = unless_null (field_at name root)
 
 abbrev pub flag_in : (name : List ℕ) → Option Json → Or (Option Bool)
 flag_in _ None = Ok None
@@ -44,19 +42,6 @@ or_else _ (Some is) = is
 
 abbrev pub is_on : Json → (name : List ℕ) → Or Bool
 is_on root name = and_then (flag root name) (λ found. Ok (or_else false found))
-
-abbrev pub usage_from : Option Json → Or Bool
-usage_from None = Ok false
-usage_from (Some (Truth is)) = Ok is
-usage_from (Some _) = Err (invalid (ascii "stream_options.include_usage") (ascii "Expected a boolean"))
-
-abbrev pub usage_of : Option Json → Or Bool
-usage_of None = Ok false
-usage_of (Some (Obj entries)) = usage_from (given_at (ascii "include_usage") (Obj entries))
-usage_of (Some _) = Err (invalid (ascii "stream_options") (ascii "Expected an object"))
-
-abbrev pub usage_in : Json → Or Bool
-usage_in root = usage_of (given_at (ascii "stream_options") root)
 
 abbrev pub natural_of : Option Whole → Option ℕ
 natural_of None = None
@@ -207,9 +192,10 @@ text_asked vocabulary most flags options stops prompt params =
     let (echo, decoder) = echo_of vocabulary flags.echo prompt.tokens prompt.text in
     ask_for Kind.Text prompt.tokens []
       (record {
-        params = params; options = options; streams = flags.streams; tools = false; stops = chars_of stops; form = None;
+        params = params; options = options; streams = flags.streams; usage = flags.usage; tools = false;
+        stops = chars_of stops; form = None;
       })
-      (record { thinks = false; until = None; usage = flags.usage; echo = echo; decoder = decoder; })
+      (record { thinks = false; until = None; echo = echo; decoder = decoder; })
       most
 
 abbrev pub text_aimed : Vocabulary → Json → (most : ℕ) → Result Params Fault → Result Options Fault → Or Task

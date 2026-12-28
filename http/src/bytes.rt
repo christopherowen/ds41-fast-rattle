@@ -5,6 +5,7 @@ ghost {
         All, behind, front, is_blank, is_digit, is_same, is_token, is_value, is_visible, is_word, lower, starts, trim,
         trim_end
 };
+ghost { from Rattle.json.specs use ascii };
 
 use std::vec::Vec;
 
@@ -107,6 +108,14 @@ pub fn stands_at(text: &[u8], at: usize, word: &[u8]) -> bool
         same += 1;
     }
     true
+}
+
+/// If a request that begins with these bytes can still have the method HEAD.
+#[total]
+pub fn may_be_head(begun: &[u8]) -> bool
+    ensures { result ≡ starts begun.now (ascii "HEAD ") }
+{
+    stands_at(b"HEAD ", 0, begun)
 }
 
 /// The bytes without the blanks around them.

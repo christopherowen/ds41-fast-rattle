@@ -14,7 +14,7 @@ from Rattle.json.types use Bool as Truth, Json, Null, Num, Str
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, leb
 from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Option use none, some
 
@@ -52,6 +52,28 @@ allowed_in (Some more) = allows more
 
 abbrev pub thinking_allowed : Json → Bool
 thinking_allowed root = allows root && allowed_in (field_of "chat_template_kwargs" root)
+
+abbrev pub in_field_at : (name : List ℕ) → Option Json → Option Json
+in_field_at _ None = None
+in_field_at name (Some value) = field_at name value
+
+abbrev pub in_field : (name : String) → Option Json → Option Json
+in_field name value = in_field_at (ascii name) value
+
+abbrev pub is_word : Option Json → (word : List ℕ) → Bool
+is_word (Some (Str text)) word = is_same text word
+is_word _ _ = false
+
+abbrev pub is_disabled : Json → Bool
+is_disabled value = is_word (in_field "type" (field_of "thinking" value)) (ascii "disabled")
+
+abbrev pub disabled_in : Option Json → Bool
+disabled_in None = false
+disabled_in (Some more) = is_disabled more || is_word (field_of "thinking_mode" more) (ascii "chat")
+
+-- The other ways to say that the model may not think. Only a chat has them.
+abbrev pub thinking_disabled : Json → Bool
+thinking_disabled root = is_disabled root || disabled_in (field_of "chat_template_kwargs" root)
 
 -- ---- Whole numbers
 
@@ -185,7 +207,7 @@ open_rest t p k root = elim (seed_of (given "seed" root)) [
         | None ↦ Err Effort
         | Some effort ↦ Ok (record {
             seed = seed; temperature = t; top_p = p; top_k = k; max_tokens = most;
-              effort = cond (thinking_allowed root) effort 0;
+              effort = cond (thinking_allowed root && not (thinking_disabled root)) effort 0;
           })
       ]
     ]
@@ -205,13 +227,6 @@ open_params temperature top_p root = elim (heat_of (is_above_in (field_of "tempe
 ]
 
 -- ---- The other interface
-
-abbrev pub in_field_at : (name : List ℕ) → Option Json → Option Json
-in_field_at _ None = None
-in_field_at name (Some value) = field_at name value
-
-abbrev pub in_field : (name : String) → Option Json → Option Json
-in_field name value = in_field_at (ascii name) value
 
 abbrev pub is_on : Option Json → Bool
 is_on (Some (Str text)) = is_same text (ascii "enabled") || is_same text (ascii "adaptive")

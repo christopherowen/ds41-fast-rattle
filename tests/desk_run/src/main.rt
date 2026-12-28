@@ -110,7 +110,7 @@ fn one(game: &mut Game, what: u32, input: &[u8], at: &mut usize) {
     let now = if game.now < LATEST { game.now } else { LATEST };
     match what {
         0 => {
-            let number = game.desk.open(now);
+            let number = game.desk.open(false, now);
             let closed = if number == Some(game.clients.len() as u64 + 1) { 0 } else { 9 };
             let (got, rest) = (Vec::new(), Vec::new());
             game.clients.push(Client { got, closed, refused: false, asked: None, cancelled: 0, rest });
@@ -315,6 +315,7 @@ fn chance(game: &mut Game) -> Chance {
         items: Name { high: items, low: game.draws },
         seed: 5,
         created: 1_800_000_000,
+        little: false,
     }
 }
 

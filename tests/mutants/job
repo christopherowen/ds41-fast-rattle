@@ -146,3 +146,7 @@
     (hears(tools, events), None)
 =>
     (events, None)
+----
+Chat::new(head, usage)
+=>
+Chat::new(head, true)

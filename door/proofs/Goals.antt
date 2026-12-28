@@ -110,8 +110,8 @@ impl-Door-opens-loop-left-preserved it = (
           grind only (way.self-lines-is, way.push.ensures.value, more, it.len.ensures.value, it.if-len-lt8192.is)
       | inr way ↦ grind only (way.self-lines-is, it.loop-left.invariant.0)
     ],
-    come-kept it.loop-left.self-desk it.borrow-open.new it.args.self.old.talks it.args.now it.open.result
-      it.open.ensures.value it.loop-left.invariant.1)
+    come-kept it.loop-left.self-desk it.borrow-open.new it.args.self.old.talks it.after-if-is_full.bare it.args.now
+      it.open.result it.open.ensures.value it.loop-left.invariant.1)
 
 pub impl-Door-turns-invariant_of-self : goal.impl-Door-turns-invariant_of-self-goal
 impl-Door-turns-invariant_of-self it = record {

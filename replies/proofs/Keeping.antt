@@ -1,6 +1,6 @@
 -- What a call keeps from the old responses, turns and conversations.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.replies.crate.proofs.Entries use
     add-distinct, count-append, ends-append, evicted-distinct, fresh-distinct, has-append, length-more, same-self,
     touched-distinct, touched-length, without-distinct
@@ -9,8 +9,9 @@ from Rattle.replies.crate.proofs.Turns use
     same-reached
 from Rattle.replies.specs use
     are_below, are_distinct, are_fresh, bare, bodies, bytes_of, chain, chain_size, count, end_below, end_of, ends,
-    ends_below, evicted, find, fresh, has, history, inserted, is_at, is_counted, is_end, is_fresh, is_one_of, is_same,
-    kept, last_of, moved, reaches, room_for, sizes, touched, turn_size, turns_with, with_turn, without, without_one
+    ends_below, evicted, find, fresh, has, history, inserted_in, is_at, is_counted, is_end, is_fresh, is_one_of,
+    is_same, kept, larger, last_of, moved, reaches, room_for, room_in, sizes, touched, turn_size, turns_with, with_turn,
+    without, without_one
 from Rattle.replies.types use Limits, Replies, shelf-Entry as Entry, shelf-Shelf as Shelf, turns-Turn as Turn
 from RattleGenerated.Prelude use None, Option, Some, cond
 from native.Bool use eqb, ltb
@@ -273,15 +274,15 @@ last-found most room turns (entry ∷ rest) last absent there =
     grind (absent, there, found-last (entry ∷ rest) last absent,
         last-found most room turns rest last (grind only absent))
 
-pub insert-sound : (limits : Limits) (next : ℕ) (old new : Shelf) (before : Option ℕ) (items : List (List ℕ)) (size : ℕ)
-    (last : Entry) → Sound limits next old → length old.turns < 4294967296 → end_below next before ≡ true
+pub insert-sound : (limits : Limits) (room next : ℕ) (old new : Shelf) (before : Option ℕ) (items : List (List ℕ))
+    (size : ℕ) (last : Entry) → Sound limits next old → length old.turns < 4294967296 → end_below next before ≡ true
     → has last.id old.entries ≡ false → last.end ≡ last_of next before items
     → new.entries
-        ≡ evicted limits.most limits.bytes (with_turn next before items size old.turns) (old.entries ++ [ last ])
+        ≡ evicted limits.most room (with_turn next before items size old.turns) (old.entries ++ [ last ])
     → bare new.turns ≡ bare (with_turn next before items size old.turns)
     → (length new.entries ≤ limits.most) × (new.bytes ≤ limits.bytes) → Sound limits (next + 1) new
-insert-sound limits next old new before items size last (_, _, apart, turns, below, few) room known absent end entries
-    same (most, bytes) =
+insert-sound limits room next old new before items size last (_, _, apart, turns, below, few) left known absent end
+    entries same (most, bytes) =
     let grown = with_turn next before items size old.turns in
     let all = old.entries ++ [ last ] in
     let under : ends_below (next + 1) (ends all) ≡ true =
@@ -289,11 +290,11 @@ insert-sound limits next old new before items size last (_, _, apart, turns, bel
               ends-more next (ends old.entries) below, end, last-below next before items known) in
     (most, bytes,
       ap are_distinct entries
-        ∙ evicted-distinct limits.most limits.bytes grown all (add-distinct old.entries last apart absent),
+        ∙ evicted-distinct limits.most room grown all (add-distinct old.entries last apart absent),
       same-below (next + 1) new.turns grown same ∙ grown-below next before items size old.turns turns,
       ap (λ it. ends_below (next + 1) (ends it)) entries
-        ∙ evicted-below (next + 1) limits.most limits.bytes grown all under,
-      omega only (same-length new.turns grown same, grown-length next before items size old.turns, room))
+        ∙ evicted-below (next + 1) limits.most room grown all under,
+      omega only (same-length new.turns grown same, grown-length next before items size old.turns, left))
 
 pub one-below : (next : ℕ) (end : Option ℕ) (held : List (Option ℕ)) → ends_below next held ≡ true
     → is_one_of end held ≡ true → end_below next end ≡ true
@@ -312,6 +313,47 @@ pub room-means : (old : Replies) (end : Option ℕ) (items : List (List ℕ)) (b
       × (0 < old.limits.most) × (length old.shelf.turns < 4294967296) × (is_one_of end old.held ≡ true)
 room-means old end items body size is = grind (is)
 
+pub room-enough : (limits : Limits) (little : Bool) (before whole : ℕ) → whole ≤ limits.bytes
+    → whole ≤ room_in limits little before whole
+room-enough limits true before whole _ = by (ltb (larger before (limits.bytes / 4)) whole) refl
+  where
+    by : (less : Bool) → ltb (larger before (limits.bytes / 4)) whole ≡ less → whole ≤ room_in limits true before whole
+    by true less = grind (less)
+    by false more = grind (more)
+room-enough _ false _ _ most = most
+
+pub room-within : (limits : Limits) (little : Bool) (before whole : ℕ) → before ≤ limits.bytes → whole ≤ limits.bytes
+    → room_in limits little before whole ≤ limits.bytes
+room-within limits true before whole one other =
+    let part : limits.bytes / 4 ≤ limits.bytes = omega in
+    grind (one, other, part)
+room-within _ false _ _ _ _ = grind
+
+-- With such a room the new response stays, and all are within the limits.
+pub room-right : (old : Replies) (little : Bool) (end : Option ℕ) (items : List (List ℕ))
+    (body size before whole room : ℕ) → room_for old end items body ≡ Some size → before ≤ old.limits.bytes
+    → whole ≡ chain_size old.shelf.turns end + (size + body) → room ≡ room_in old.limits little before whole
+    → (chain_size old.shelf.turns end + (size + body) ≤ room) × (room ≤ old.limits.bytes)
+room-right old little end items body size before whole room is less whole-is room-is =
+    let (_, fits, _, _, _) = room-means old end items body size is in
+    let most : whole ≤ old.limits.bytes = subst (λ it. it ≤ old.limits.bytes) (sym whole-is) fits in
+    let enough : whole ≤ room =
+          subst (λ it. whole ≤ it) (sym room-is) (room-enough old.limits little before whole most) in
+    (subst (λ it. it ≤ room) whole-is enough,
+      subst (λ it. it ≤ old.limits.bytes) (sym room-is) (room-within old.limits little before whole less most))
+
+with-room : (old : Replies) (room : ℕ) (end last : Option ℕ) (items : List (List ℕ)) (body size : ℕ) (two three : Shelf)
+    → chain_size old.shelf.turns end + (size + body) ≤ room → bare two.turns ≡ bare old.shelf.turns
+    → three ≡ record two { turns = with_turn old.next end items size two.turns }
+    → last ≡ last_of old.next end items → chain_size three.turns last + body ≤ room
+with-room old room end last items body size two three fits same grown at =
+    let long : chain_size three.turns last ≤ size + chain_size two.turns end =
+          subst (λ it. it ≤ size + chain_size two.turns end)
+            (sym (ap (λ it. chain_size it.turns last) grown
+              ∙ ap (chain_size (with_turn old.next end items size two.turns)) at))
+            (grown-chain old.next end items size two.turns) in
+    omega only (long, fits, same-chain two.turns old.shelf.turns end same)
+
 -- The new response with its turn, before others go.
 pub with-fits : (old : Replies) (end last : Option ℕ) (items : List (List ℕ)) (body size : ℕ) (two three : Shelf)
     → Sound old.limits old.next two → bare two.turns ≡ bare old.shelf.turns
@@ -322,38 +364,33 @@ pub with-fits : (old : Replies) (end last : Option ℕ) (items : List (List ℕ)
       × (length three.entries ≤ old.limits.most)
 with-fits old end last items body size two three (most, room, _, _, _, _) same is grown at =
     let (_, fits, _, _, _) = room-means old end items body size is in
-    let long : chain_size three.turns last ≤ size + chain_size two.turns end =
-          subst (λ it. it ≤ size + chain_size two.turns end)
-            (sym (ap (λ it. chain_size it.turns last) grown
-              ∙ ap (chain_size (with_turn old.next end items size two.turns)) at))
-            (grown-chain old.next end items size two.turns) in
-    (omega only (long, fits, same-chain two.turns old.shelf.turns end same),
+    (with-room old old.limits.bytes end last items body size two three fits same grown at,
       grind only (ap (λ it. it.bytes) grown, room),
       grind only (ap (λ it. it.entries) grown, most))
 
 -- All that `insert` does before the turns go that nobody needs.
-pub insert-all : (old : Replies) (end last : Option ℕ) (id body : List ℕ) (items : List (List ℕ)) (now size : ℕ)
-    (two three four five : Shelf) → Sound old.limits old.next two → ends_below old.next old.held ≡ true
+pub insert-all : (old : Replies) (room : ℕ) (end last : Option ℕ) (id body : List ℕ) (items : List (List ℕ))
+    (now size : ℕ) (two three four five : Shelf) → chain_size old.shelf.turns end + (size + length body) ≤ room
+    → room ≤ old.limits.bytes → Sound old.limits old.next two → ends_below old.next old.held ≡ true
     → bare two.turns ≡ bare old.shelf.turns → two.entries ≡ without id (fresh old.limits.idle now old.shelf.entries)
     → has id two.entries ≡ false → room_for old end items (length body) ≡ Some size
     → three ≡ record two { turns = with_turn old.next end items size two.turns }
     → last ≡ last_of old.next end items
     → four.entries ≡ three.entries ++ [ record { id = id; body = body; end = last; used = now } ]
     → bare four.turns ≡ bare three.turns
-    → five.entries ≡ evicted old.limits.most old.limits.bytes four.turns four.entries
+    → five.entries ≡ evicted old.limits.most room four.turns four.entries
     → bare five.turns ≡ bare four.turns
-    → (length five.entries ≤ old.limits.most) × (five.bytes ≤ old.limits.bytes)
-    → Sound old.limits (old.next + 1) five × (five.entries ≡ inserted old end id body items now)
+    → (length five.entries ≤ old.limits.most) × (five.bytes ≤ room)
+    → Sound old.limits (old.next + 1) five × (five.entries ≡ inserted_in old room end id body items now)
       × (has id five.entries ≡ true) × (is_one_of last (ends five.entries) ≡ true)
       × (bare five.turns ≡ bare (turns_with old end items))
-insert-all old end last id body items now size two three four five sound helds same entries absent is grown at
-    more same-four fewer same-five within =
+insert-all old room end last id body items now size two three four five enough limit sound helds same entries absent
+    is grown at more same-four fewer same-five (few-five, bytes) =
     let (size-is, _, some, few, held) = room-means old end items (length body) size is in
-    let (fits, _, _) = with-fits old end last items (length body) size two three sound same is grown at in
+    let fits = with-room old room end last items (length body) size two three enough same grown at in
     let entry : Entry = record { id = id; body = body; end = last; used = now } in
     let turns = with_turn old.next end items size two.turns in
     let most = old.limits.most in
-    let room = old.limits.bytes in
     let bare-four : bare four.turns ≡ bare turns = same-four ∙ ap (λ it. bare it.turns) grown in
     let all : four.entries ≡ two.entries ++ [ entry ] = more ∙ ap (λ it. it.entries ++ [ entry ]) grown in
     let is-five : five.entries ≡ evicted most room turns (two.entries ++ [ entry ]) =
@@ -366,8 +403,8 @@ insert-all old end last id body items now size two three four five sound helds s
     let turns-are : bare turns ≡ bare (turns_with old end items) =
           bare-grown old.next end items size two.turns old.shelf.turns same
             ∙ ap (λ it. bare (with_turn old.next end items it old.shelf.turns)) size-is in
-    (insert-sound old.limits old.next two five end items size entry sound two-few known absent at is-five
-        (same-five ∙ bare-four) within,
+    (insert-sound old.limits room old.next two five end items size entry sound two-few known absent at is-five
+        (same-five ∙ bare-four) (few-five, omega only (bytes, limit)),
       is-five
         ∙ same-evicted most room turns (turns_with old end items) (two.entries ++ [ entry ]) turns-are
         ∙ ap (evicted most room (turns_with old end items)) (ap (◌++ [ entry ]) entries

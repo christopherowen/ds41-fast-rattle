@@ -91,9 +91,6 @@ SAYS = {**{MARKS[name]: name.encode() for name in [*list(MARKS)[:3], '<｜deepse
         **{token: bytes([byte]) for byte, token in TOKEN_OF.items()}}
 FEW, ALL = FIRST + len(READABLE), FIRST + 256
 
-# What Rust's `trim` cuts. Python's `strip` takes more.
-BLANKS = '\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000' + ''.join(map(chr, range(0x2000, 0x200b)))
-
 
 def tokenizer(marks):
     """A `tokenizer.json` without merges. A byte is written as the letter that GPT-2 has for it."""
@@ -306,7 +303,7 @@ class Answer:
     def __init__(self, path, body=None, port=PORT, limit=SOON, method=None):
         self.socket = socket.create_connection(('127.0.0.1', port), timeout=limit)
         data = b'' if body is None else json.dumps(body).encode()
-        method = method or ('GET' if body is None else 'POST')
+        self.method = method = method or ('GET' if body is None else 'POST')
         head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {len(data)}\r\n'
         self.socket.sendall((head + 'Content-Type: application/json\r\n\r\n').encode() + data)
         self.bytes, self.status, self.head = b'', None, None
@@ -326,7 +323,9 @@ class Answer:
         while self.more(): pass
         self.socket.close()
         length = (self.head or {}).get('content-length')
-        if length is not None and int(length) != len(self.bytes): raise AssertionError('the answer is not whole')
+        if self.method == 'HEAD':
+            if self.bytes: raise AssertionError('an answer to HEAD has a body')
+        elif length is not None and int(length) != len(self.bytes): raise AssertionError('the answer is not whole')
         return self
 
     def until(self, count):
@@ -569,9 +568,8 @@ class Whole(unittest.TestCase):
             self.fail(self.logs())
         self.assertEqual(answer.status, 200, answer.bytes)
         text, thought, why, usage = getattr(self, f'{kind}_{"stream" if streams else "whole"}')(answer)
-        # As in ds41-fast: `parse_completion` and `emit_prose_segment` cut the blanks at both ends of a chat's text, and
-        # the line feeds before a thought.
-        said = want.text if kind == 'text' else want.text.lstrip('\n') if thinks else want.text.strip(BLANKS)
+        # As in ds41-fast, a chat's thought comes without the line feeds before it.
+        said = want.text.lstrip('\n') if kind != 'text' and thinks else want.text
         self.assertEqual((text, thought), ('', said) if thinks else (said, ''))
         self.assertEqual(why, want.why)
         self.assertEqual((usage['prompt'], usage['written']), (size_of(prompt), len(want.tokens)))
@@ -779,6 +777,15 @@ class Whole(unittest.TestCase):
         self.assertEqual(models['object'], 'list')
         self.assertTrue(models['data'][0]['id'])
         self.assertEqual(Answer('/nowhere').whole().status, 404)
+        # Where the two interfaces have nothing, their clients get JSON.
+        for path, kind in ('/v1/nowhere', 'invalid_request_error'), ('/v1/messages/nowhere', 'not_found_error'):
+            nowhere = Answer(path).whole()
+            self.assertEqual((nowhere.status, json.loads(nowhere.bytes)['error']['type']), (404, kind))
+        for path in '/health', '/v1/models', '/v1/nowhere': self.assertEqual(Answer(path, method='HEAD').whole().status, 404)
+        # A chat's stream says what it used only if it is asked to.
+        chat = {'messages': [{'role': 'user', 'content': 'a'}], 'stream': True, 'max_tokens': 3}
+        events = Answer('/v1/chat/completions', chat).whole().events()
+        self.assertFalse([data for _, data in events if data != '[DONE]' and data.get('usage')])
         self.stop()
 
     def test_numbers(self):
@@ -1059,9 +1066,8 @@ class Whole(unittest.TestCase):
                     'reasoning': {'effort': 'none'}, **({'previous_response_id': made[-1]['id']} if made else {})}
             one = self.response(Answer('/v1/responses', body).whole(), streams)
             text = ''.join(part['text'] for item in one['output'] for part in item['content'])
-            # Blanks at both ends are cut, as in `check`.
             status = 'completed' if want.why == 'stop' else 'incomplete'
-            self.assertEqual((text, one['status']), (want.text.strip(BLANKS), status))
+            self.assertEqual((text, one['status']), (want.text, status))
             usage = one['usage']
             self.assertEqual((usage['input_tokens'], usage['output_tokens']), (len(tokens), len(want.tokens)))
             # It is there as soon as its client has it.
@@ -1089,7 +1095,7 @@ class Whole(unittest.TestCase):
                 'reasoning': {'effort': 'none'}}
         one = self.response(Answer('/v1/responses', body).whole(), False)
         text = ''.join(part['text'] for item in one['output'] for part in item['content'])
-        self.assertEqual(text, want.text.strip(BLANKS))
+        self.assertEqual(text, want.text)
         self.assertEqual(one['usage']['input_tokens'], len(tokens))
         self.assertEqual(Answer(f'/v1/responses/{first}').json(), made[0])
         self.works()
@@ -1220,7 +1226,7 @@ class Whole(unittest.TestCase):
             path, body, tokens, want = self.request(dice, 'chat', True, prompt=turns, most=90)
             self.check(Answer(path, body).whole(), want, tokens, 'chat', True, cached=before)
             before = len(tokens) // 2
-            turns = turns + [('assistant', want.text.strip(BLANKS)), ('user', words(dice, 200))]
+            turns = turns + [('assistant', want.text), ('user', words(dice, 200))]
         # Somebody with another salt gets nothing of it.
         path, body, tokens, want = self.request(dice, 'text', False, prompt=prompt, most=5)
         self.check(Answer(path, body).whole(), want, tokens, 'text', False)
@@ -1584,6 +1590,25 @@ class Whole(unittest.TestCase):
         self.works()
         self.stop()
 
+    def test_too_many_clients(self):
+        """The server has 256 places. Another client that has said nothing yet might want no body, so it gets a head
+        alone. When the others are gone, there is room again."""
+        self.start()
+        idle = [socket.create_connection(('127.0.0.1', PORT), timeout=SOON) for _ in range(256)]
+        one = socket.create_connection(('127.0.0.1', PORT), timeout=SOON)
+        said = b''
+        while part := one.recv(1000): said += part
+        self.assertEqual(said, b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+        for other in one, *idle: other.close()
+        late = time.monotonic() + SOON
+        while True:
+            try:
+                if Answer('/health').whole().status == 200: break
+            except ConnectionError: pass
+            self.assertLess(time.monotonic(), late)
+        self.works()
+        self.stop()
+
     def test_the_token_of_an_image(self):
         """Nobody may send the token of an image's rows as it is, but the model may write it. Others notice neither."""
         dice = random.Random(3)
@@ -1644,7 +1669,7 @@ class Whole(unittest.TestCase):
         first = [words(dice, 9000), small, 'What do you see?']
         _, _, tokens, want = self.request(dice, 'chat', False, prompt=[('user', first)], most=60, sampled=False)
         self.shows(dice, 'chat', False, *first, most=60, sampled=False)
-        turns = [('user', first), ('assistant', want.text.strip(BLANKS))]
+        turns = [('user', first), ('assistant', want.text)]
         usage = self.shows(dice, 'chat', True, 'And here?', large, turns=turns, most=60, sampled=False)
         self.assertGreater(usage['cached'], 4000)
         # The same prompt, but another picture with as many rows. Only what comes before it can be shared.
@@ -1664,7 +1689,7 @@ class Whole(unittest.TestCase):
                     'temperature': 0, 'reasoning': {'effort': 'none'}, **last}
             one = self.response(Answer('/v1/responses', body).whole(), False)
             text = ''.join(part['text'] for item in one['output'] for part in item['content'])
-            self.assertEqual((text, one['usage']['input_tokens']), (want.text.strip(BLANKS), size_of(tokens)))
+            self.assertEqual((text, one['usage']['input_tokens']), (want.text, size_of(tokens)))
             last = {'previous_response_id': one['id']}
             if text: turns.append(('assistant', text))
         self.works()
@@ -1828,7 +1853,7 @@ class Whole(unittest.TestCase):
                 parts = [data['choices'][0] for name, data in events if name != 'error' and data.get('choices')]
                 said = ''.join(part['text'] if kind == 'text' else part['delta'].get('content') or '' for part in parts)
                 self.assertTrue(said)
-                self.assertTrue((text if kind == 'text' else text.lstrip(BLANKS)).startswith(said))
+                self.assertTrue(text.startswith(said))
                 self.assertEqual([part['finish_reason'] for part in parts if part['finish_reason']], [])
 
     def test_stops_while_requests_are_open(self):

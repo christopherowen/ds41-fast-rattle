@@ -4,9 +4,9 @@ ghost {
     from Rattle.ask.specs use
         IsFloat, allowed, allowed_in, allows, bits_of, effort_by, effort_from, effort_number, effort_of, effort_said,
         effort_word, eos_of, fewer, field_at, field_of, given, heat_from, heat_of, in_field, in_field_at, is_above,
-        is_above_in, is_on, is_there, min_p_from, min_p_of, open_params, open_rest, options_of, other_effort,
-        other_options, other_params, other_rest, read_or, salt_of, seed_from, seed_of, thinking_allowed, tokens_from,
-        text_in, tokens_of, top_k_from, top_k_of, top_p_of, unless_null
+        is_above_in, is_disabled, is_on, is_there, is_word, min_p_from, min_p_of, open_params, open_rest, options_of,
+        other_effort, other_options, other_params, other_rest, read_or, salt_of, seed_from, seed_of, thinking_allowed,
+        thinking_disabled, tokens_from, text_in, tokens_of, top_k_from, top_k_of, top_p_of, unless_null
 };
 ghost { from Rattle.ask.types use Float };
 
@@ -95,6 +95,49 @@ pub fn thinking_allowed(root: &Json) -> bool
     match field(root, b"chat_template_kwargs") {
         Some(more) => allows(more),
         None => true,
+    }
+}
+
+#[total]
+fn in_field<'a>(name: &[u8], value: Option<&'a Json>) -> Option<&'a Json>
+    ensures {
+        elim result [ Some value ↦ Some value.now | None ↦ None ]
+        ≡ in_field_at name.now (elim value [ Some value ↦ Some value.now | None ↦ None ])
+    }
+{
+    field(value?, name)
+}
+
+/// If the field is this text.
+#[total]
+fn is_word(value: Option<&Json>, word: &[u8]) -> bool
+    ensures { result ≡ is_word (elim value [ Some value ↦ Some value.now | None ↦ None ]) word.now }
+{
+    match text_in(value) {
+        Some(text) => is_same(text, word),
+        None => false,
+    }
+}
+
+#[total]
+fn is_disabled(value: &Json) -> bool
+    ensures { result ≡ is_disabled value.now }
+{
+    is_word(in_field(b"type", field(value, b"thinking")), b"disabled")
+}
+
+/// If a chat says in one of the other ways that the model may not think: `thinking: {type: disabled}`, or the
+/// `thinking_mode` that DeepSeek's own template has.
+#[total]
+fn thinking_disabled(root: &Json) -> bool
+    ensures { result ≡ thinking_disabled root.now }
+{
+    if is_disabled(root) {
+        return true;
+    }
+    match field(root, b"chat_template_kwargs") {
+        Some(more) => is_disabled(more) || is_word(field(more, b"thinking_mode"), b"chat"),
+        None => false,
     }
 }
 
@@ -318,7 +361,7 @@ pub fn open_params(root: &Json) -> Result<Params, Fault>
     let Some(effort) = effort_of(given(root, b"reasoning_effort")) else {
         return Err(Fault::Effort);
     };
-    let effort = if thinking_allowed(root) { effort } else { 0 };
+    let effort = if thinking_allowed(root) && !thinking_disabled(root) { effort } else { 0 };
     Ok(Params { seed, temperature: t, top_p: p, top_k: k, max_tokens, effort })
 }
 
@@ -354,16 +397,6 @@ fn is_on(value: Option<&Json>) -> bool
         Some(Json::Str(text)) => is_same(text, b"enabled") || is_same(text, b"adaptive"),
         _ => false,
     }
-}
-
-#[total]
-fn in_field<'a>(name: &[u8], value: Option<&'a Json>) -> Option<&'a Json>
-    ensures {
-        elim result [ Some value ↦ Some value.now | None ↦ None ]
-        ≡ in_field_at name.now (elim value [ Some value ↦ Some value.now | None ↦ None ])
-    }
-{
-    field(value?, name)
 }
 
 #[total]

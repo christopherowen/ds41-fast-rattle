@@ -133,6 +133,11 @@ fn number(id: u32) -> Value {
     Raw(id.to_string())
 }
 
+// The model has so many tokens. The original refuses a file with others here, and ours in `Vocabulary::load`, which
+// tokens_diff.rs compares.
+const MODEL: usize = 129_280;
+const VOCAB_SIZE: i32 = MODEL as i32;
+
 fn made(r: &mut Random) -> Made {
     let trapped = r.below(3) == 0;
     let mut lists = Lists::default();
@@ -140,7 +145,8 @@ fn made(r: &mut Random) -> Made {
     let most = match r.below(8) {
         0 if trapped => 0x1_0000_0000,
         1 => 0x8000_0000,
-        _ => 200_000,
+        2 => MODEL + 5,
+        _ => MODEL,
     };
     let mut names = std::collections::HashSet::new();
     for _ in 0..1 + r.below(12) {
@@ -428,7 +434,7 @@ fn main() {
     }
     let mut answers = Answers::of(&program, files.iter().flat_map(|file| [&b"lists"[..], file.as_bytes()]));
     let path = std::env::temp_dir().join(format!("tokenizer-{}.json", std::process::id()));
-    let (mut good, mut same, mut trapped, mut stumbled, mut refused, mut taken) = (0, 0, 0, 0, 0, 0);
+    let (mut good, mut same, mut trapped, mut stumbled, mut refused, mut taken, mut large) = (0, 0, 0, 0, 0, 0, 0);
     for (file, (made, wrong)) in files.iter().zip(&wanted) {
         fs::write(&path, file).unwrap();
         let original = BpeTokenizer1214::from_hf_json(&path);
@@ -439,6 +445,16 @@ fn main() {
             assert_eq!(listed(&mut answers), made.lists.specials, "{file}");
             let merges: Vec<_> = (0..answers.number()).map(|_| (texts(&mut answers), texts(&mut answers))).collect();
             assert_eq!(merges, made.lists.merges, "{file}");
+            if made.lists.texts.iter().chain(&made.lists.specials).any(|text| text.1 as usize >= MODEL) {
+                // A trap can hide such a token from the original.
+                let is_right = match &original {
+                    Ok(original) => made.trapped && !has(original, &made.lists),
+                    Err(error) => made.trapped || error.starts_with("tokenizer.json has token ID "),
+                };
+                assert!(is_right, "{:?}\n{file}", original.err());
+                large += 1;
+                continue;
+            }
             let is_same = original.as_ref().is_ok_and(|original| has(original, &made.lists));
             assert!(is_same || made.trapped, "the original has other lists: {:?}\n{file}", original.err());
             same += is_same as usize;
@@ -455,7 +471,7 @@ fn main() {
     }
     answers.end();
     fs::remove_file(&path).unwrap();
-    println!("{count} files. {good} have their lists: {same} the same in the original,");
+    println!("{count} files. {good} have their lists: {same} the same in the original, {large} with tokens that the model hasn't,");
     println!("and {stumbled} of the {trapped} with traps not.");
     println!("{refused} are refused, each for its reason. The original takes {taken} of them.");
 }

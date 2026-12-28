@@ -32,7 +32,7 @@ use std::vec::Vec;
 use step::Times;
 use together::Together;
 use tokens::prompt::END_ID;
-use tokens::vocabulary::Vocabulary;
+use tokens::vocabulary::{Vocabulary, Wrong};
 
 /// How long rank 0's own mover may need for an order. A pass takes a few seconds at most, so its GPU hangs if this is over,
 /// or that of another rank, for which it waits.
@@ -43,8 +43,11 @@ pub const GRACE: u64 = 30 * SECOND;
 const LOADING: u64 = 600 * SECOND;
 /// How long the clients may still get answers after the engine was told to stop.
 const DRAIN: u64 = 5 * SECOND;
-/// How long after that the movers may still close their network cards. Nobody has measured what a Spark needs for it. Both
-/// make 16 seconds, and `launch/start.sh` kills a rank 20 seconds after it was told, unless DS41_STOP_TIMEOUT is set.
+/// How long the clients have for their last replies, after the engine has ended all answers. It comes out of `CLOSING`.
+const LAST: u64 = SECOND / 2;
+/// How long after `DRAIN` the movers may still close their network cards. Nobody has measured what a Spark needs for
+/// it. Both make 16 seconds, and `launch/start.sh` kills a rank 20 seconds after it was told, unless DS41_STOP_TIMEOUT
+/// is set.
 const CLOSING: u64 = 11 * SECOND;
 /// How much longer the others may need for it than rank 0's own mover. Once that has ended, the engine is killed after 10.
 const OTHERS: u64 = 8 * SECOND;
@@ -95,7 +98,8 @@ pub fn lead(settings: &Settings, links: Links) -> u8
         say(&[b"somebody else has the port"]);
         return 1;
     };
-    let door = Door::new(listener, eyes, vocabulary, Hall::usual(settings.slots, settings.longest), usual::rule());
+    let hall = Hall::usual(settings.slots, settings.longest);
+    let door = Door::new(listener, eyes, vocabulary, hall, usual::rule(), settings.floor as u64);
     say(&[b"ready"]);
     if serve(settings, guide, drive, door) { 0 } else { 1 }
 }
@@ -145,9 +149,18 @@ fn vocabulary_of(settings: &Settings) -> Option<Vocabulary>
             return None;
         }
     };
-    let Ok(vocabulary) = Vocabulary::load(lists.texts.as_slice(), lists.specials, lists.merges.as_slice()) else {
-        say(&[b"the tokens and merges of the tokenizer don't fit together"]);
-        return None;
+    let vocabulary = match Vocabulary::load(lists.texts.as_slice(), lists.specials, lists.merges.as_slice()) {
+        Ok(vocabulary) => vocabulary,
+        Err(Wrong::TooLarge(id)) => {
+            let mut number = Vec::new();
+            push_number(&mut number, id as u64);
+            say(&[b"the tokenizer has the token ", number.as_slice(), b", which the model hasn't"]);
+            return None;
+        }
+        Err(_) => {
+            say(&[b"the tokens and merges of the tokenizer don't fit together"]);
+            return None;
+        }
     };
     if !vocabulary.has_controls() {
         say(&[b"the tokenizer has no single tokens for the end of a thought and for the calls of tools"]);
@@ -318,6 +331,7 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> bool
     let served = serve_until(settings, guide, drive, &mut door);
     if let Some(now) = clock::now() {
         door.breaks(now);
+        lasts(&mut door, now.saturating_add(LAST));
     }
     // Nobody frees these two, since Linux does it anyway when the engine ends. The vocabulary is in many small pieces, and an
     // emulated computer took more than 13 seconds for them, while the other ranks waited for their last order.
@@ -328,6 +342,25 @@ fn serve(settings: &Settings, guide: Guide, drive: Drive, door: Door) -> bool
     mem::forget(drive);
     let mut guide = guide;
     closes(&mut guide, end)
+}
+
+/// Sends the last replies, until all clients have them or `until`. A socket can be full when they come.
+/// `shutdown_server` does that too.
+fn lasts(door: &mut Door, until: u64)
+    always io { ⊤ }
+{
+    door.closes();
+    while !door.is_empty() {
+        let files = door.interests();
+        if files.len() == 0 {
+            return;
+        }
+        let there = ready(files.as_slice(), until);
+        match clock::now() {
+            Some(now) if now < until => door.turns(there.as_slice(), now),
+            _ => return,
+        }
+    }
 }
 
 /// The same, but for the errors and the last order. If it gives the ranks back, they have done all others. Then it also says

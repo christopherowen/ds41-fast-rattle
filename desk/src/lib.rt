@@ -548,11 +548,19 @@ impl Desk {
         }
     }
 
-    /// A client has come. This is its number, or nothing if there is no place for it, and the connection has to be
-    /// closed at once.
+    /// Whether the next client is only told that there are too many.
     #[total]
-    pub fn open(&mut self, now: u64) -> Option<u64>
-        ensures { (view_desk self.new, result) ≡ specs.come now (view_desk self.old) }
+    pub fn is_full(&self) -> bool
+        ensures { result ≡ specs.is_full (view_desk self.now) }
+    {
+        self.places.len() >= self.hall.most
+    }
+
+    /// A client has come. This is its number, or nothing if there is no place for it, and the connection has to be
+    /// closed at once. `bare` says that the client can only have a head if it can't be served (`is_full`).
+    #[total]
+    pub fn open(&mut self, bare: bool, now: u64) -> Option<u64>
+        ensures { (view_desk self.new, result) ≡ specs.come bare now (view_desk self.old) }
     {
         if !self.lets_in || self.next == u64::MAX {
             return None;
@@ -561,7 +569,7 @@ impl Desk {
         let seat = if there < self.hall.most {
             Seat::new(now, &self.hall.limits)
         } else if there / 2 < self.hall.most {
-            Seat::full(now, &self.hall.limits)
+            Seat::full(bare, now, &self.hall.limits)
         } else {
             return None;
         };

@@ -133,6 +133,7 @@ mod compares {
         let kind = if req.starts_with("POST /v1/chat") { 0 } else if req.starts_with("POST /v1/m") { 1 } else { 2 };
         put(&mut out, kind);
         put(&mut out, json_bool_or(&root, "stream", false) as u32);
+        put(&mut out, (kind != 1 && parse_stream_include_usage(&root) == Ok(true)) as u32);
         put(&mut out, (kind < 2 && request_has_tools_enabled(&root)) as u32);
         let stops = if kind == 1 { parse_anthropic_stop_sequences(&root) } else { parse_openai_stop_sequences(&root) };
         let stops = stops.unwrap();

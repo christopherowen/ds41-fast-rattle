@@ -5,7 +5,7 @@
 #![targets("x86_64-linux")]
 
 use frames::{put_frame, put_number, write_output, Input};
-use http::answer::{push_answer, push_stream_head};
+use http::answer::{push_answer, push_stream_head, reply_for};
 use http::events::{is_line, push_event, push_keepalive, push_ping};
 use http::failure::{open_refusal, other_failure, push_open_failure, push_other_failure};
 use http::host::{access, is_loopback, path_end};
@@ -108,6 +108,7 @@ fn main() -> u8 {
                 let status = status_of(input.number());
                 let kind = kind_of(input.number());
                 push_answer(&mut out, status, kind, &input.frame());
+                out = reply_for(input.number() == 1, out);
             }
             3 => {
                 let kind = input.frame();
@@ -136,6 +137,10 @@ fn main() -> u8 {
                 push_answer(&mut out, Status::BadRequest, Kind::JsonText, &said);
             }
             11 => {
+                let is_head = input.number() == 1;
+                out = reply_for(is_head, input.frame());
+            }
+            12 => {
                 let takes = input.number();
                 let until = input.number() as u64;
                 send(&mut output, input.frame(), takes, until);

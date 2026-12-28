@@ -35,7 +35,8 @@ all_voiced head voice (delta ∷ rest) =
     let (more, last) = all_voiced head (voice_after voice delta) rest in (voiced head voice delta ++ more, last)
 
 abbrev pub last_frames : Head → Voice → End → (broken calls : Bool) → Counts → List Frame
-last_frames _ (Voice.Chat chat) end broken calls counts = chat_end chat.head chat.begun end broken calls counts
+last_frames _ (Voice.Chat chat) end broken calls counts =
+    chat_end chat.head chat.begun chat.wanted end broken calls counts
 last_frames head (Voice.Message blocks) end broken calls counts =
     move_frames head.id (last_moves blocks) ++ message_end end broken calls counts
 last_frames head (Voice.Text wanted) end _ _ counts = text_end head end wanted counts

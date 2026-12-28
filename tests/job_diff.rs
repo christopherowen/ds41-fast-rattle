@@ -98,7 +98,7 @@ mod compares {
         let body = match kind {
             0 => format!(
                 "{{{}\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}],\"stream\":{streams},\
-                 \"thinking\":{thinks},\"stop\":[{listed}]}}",
+                 \"thinking\":{thinks},\"stop\":[{listed}],\"stream_options\":{{\"include_usage\":{usage}}}}}",
                 if tools { tool } else { "" }
             ),
             1 => format!(

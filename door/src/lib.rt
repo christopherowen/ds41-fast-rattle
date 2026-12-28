@@ -33,6 +33,7 @@ use desk::{Act, Desk, Hall};
 use drive::request::{News, Request};
 use errands::{Errand, Errands, Rules, What};
 use gauges::Front;
+use http::bytes::may_be_head;
 use links::wait::{Interest, READABLE, WRITABLE};
 use looks::ask::Shot;
 use looks::place::placed;
@@ -47,6 +48,7 @@ use talks::Talks;
 use tokens::vocabulary::Vocabulary;
 
 const DONT_WAIT: u32 = 0x40;
+const DONT_WAIT_NOR_TAKE: u32 = 0x42;
 const DONT_WAIT_NOR_SIGNAL: u32 = 0x4040;
 const AGAIN: isize = -11;
 const INTERRUPTED: isize = -4;
@@ -95,6 +97,8 @@ pub struct Door {
     talks: Talks,
     /// When the old ones went last, in microseconds.
     swept: u64,
+    /// So many MiB Linux has to have left, or fewer responses are kept.
+    floor: u64,
     asked: Vec<Asked>,
     /// Without them the model sees nothing.
     eyes: Option<Eyes>,
@@ -152,6 +156,20 @@ fn let_in(listener: u32) -> Option<u32>
     Some(socket)
 }
 
+/// Whether the request of this new client can have the method HEAD, by the bytes that are there already. They stay
+/// there. If there are none yet, it can.
+#[partial]
+#[never_panics]
+fn may_want_head(socket: u32) -> bool
+    always io { ⊤ }
+{
+    let mut buffer = [0; 5];
+    match went(linux::recvfrom_no_address(socket, &mut buffer, DONT_WAIT_NOR_TAKE, 0)) {
+        Went::Some(count) => count > 5 || may_be_head(buffer.split_at(count).0),
+        _ => true,
+    }
+}
+
 /// The time in seconds since 1970, and 0 if Linux doesn't know it.
 #[partial]
 #[never_panics]
@@ -190,10 +208,11 @@ fn name() -> Name
 
 #[partial]
 #[never_panics]
-fn chance() -> Chance
+fn chance(floor: u64) -> Chance
     always io { ⊤ }
 {
-    Chance { id: name(), items: name(), seed: random(), created: today() }
+    let little = if let Some(free) = pipes::available() { free < floor } else { false };
+    Chance { id: name(), items: name(), seed: random(), created: today(), little }
 }
 
 /// What came of a call for a socket.
@@ -223,9 +242,9 @@ fn is_there(there: &[bool], at: usize) -> bool {
 }
 
 impl Door {
-    /// `listener` is what `listen` gave.
+    /// `listener` is what `listen` gave. `floor` is how many MiB Linux has to have left, or fewer responses are kept.
     #[total]
-    pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Vocabulary, hall: Hall, rule: Rule) -> Door
+    pub fn new(listener: u32, eyes: Option<Eyes>, vocabulary: Vocabulary, hall: Hall, rule: Rule, floor: u64) -> Door
         requires { hall.limits.request ≤ endless }
     {
         let hall = Hall { sees: eyes.is_some(), ..hall };
@@ -238,6 +257,7 @@ impl Door {
             desk: Desk::new(hall, vocabulary, rule),
             talks: Talks::new(hall.replies),
             swept: 0,
+            floor,
             asked: Vec::new(),
             eyes,
             looks: Looks::new(),
@@ -300,7 +320,7 @@ impl Door {
         if !self.desk.has_acts() {
             return;
         }
-        for act in carries(&mut self.desk, &mut self.talks, chance(), now) {
+        for act in carries(&mut self.desk, &mut self.talks, chance(self.floor), now) {
             match act {
                 Act::Close(number) => {
                     self.looks.forget(number);
@@ -388,10 +408,11 @@ impl Door {
             let Some(socket) = let_in(listener) else {
                 return;
             };
-            match self.desk.open(now) {
+            let bare = self.desk.is_full() && may_want_head(socket);
+            match self.desk.open(bare, now) {
                 Some(number) => self.lines.push(Line { number, socket }),
                 None => {
-                    linux::sendto(socket, crowded().as_slice(), DONT_WAIT_NOR_SIGNAL, None, 0);
+                    linux::sendto(socket, crowded(bare).as_slice(), DONT_WAIT_NOR_SIGNAL, None, 0);
                     close(socket);
                 }
             }
@@ -617,7 +638,7 @@ impl Door {
 
     /// The engine is gone. Who waits for it gets an error, after the tokens that `pace` has kept.
     ///
-    /// Then the program ends. What the sockets don't take at once is lost.
+    /// Then the program ends. If a socket doesn't take all at once, `turns` can still send the rest.
     #[partial]
     #[never_panics]
     pub fn breaks(&mut self, now: u64)

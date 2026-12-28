@@ -196,10 +196,15 @@ setting_of messages thinking effort = record {
 abbrev pub encoded : List Message → (thinking : Bool) (effort : ℕ) → Result (List Part) Wrong
 encoded messages thinking effort = rest_encoded (setting_of messages thinking effort) 0 false false [ start ] messages
 
-abbrev pub is_last_think : List Part → Bool
-is_last_think [] = false
-is_last_think (last ∷ []) = last.special && same last.text (utf8 "<think>")
-is_last_think (_ ∷ next ∷ later) = is_last_think (next ∷ later)
+-- Whether the prompt ends in this special token.
+abbrev pub ends_with : (token : List ℕ) → List Part → Bool
+ends_with _ [] = false
+ends_with token (last ∷ []) = last.special && same last.text token
+ends_with token (_ ∷ next ∷ later) = ends_with token (next ∷ later)
 
 abbrev pub ends_thinking : List Part → Bool
-ends_thinking = is_last_think
+ends_thinking = ends_with (utf8 "<think>")
+
+-- The model begins an answer of its own. It doesn't after a task, nor in a message that it goes on with.
+abbrev pub starts_answer : List Part → Bool
+starts_answer parts = ends_thinking parts || ends_with (utf8 "</think>") parts

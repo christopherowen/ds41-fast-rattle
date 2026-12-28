@@ -34,6 +34,7 @@ next_chance chance = record {
   items = next_name chance.items;
   seed = chance.seed;
   created = chance.created;
+  little = chance.little;
 }
 
 abbrev pub fresh_for : Chance → Fresh
@@ -64,9 +65,9 @@ pub record Orders (order : Order) (now : ℕ) (before after : Talks) : Type 0 wh
   pub limits : after.replies.limits ≡ before.replies.limits
 
 -- The response of a connection is over.
-pub record Keeps (number : ℕ) (stored : Stored) (now : ℕ) (before after : Talks) : Type 0 where
+pub record Keeps (number : ℕ) (stored : Stored) (little : Bool) (now : ℕ) (before after : Talks) : Type 0 where
   pub running : after.running ≡ without_it number before.running
-  pub entries : after.replies.shelf.entries ≡ entries_with before number stored now
+  pub entries : after.replies.shelf.entries ≡ entries_with before number stored little now
   pub whole : (end : End) → end_in number before.running ≡ Some end
     → fits before.replies end stored.items (length stored.body) ≡ true
     → history after.replies.shelf.turns (end_with before.replies end stored.items)
@@ -98,8 +99,8 @@ One (Act.Talk number talk) chance now desk talks desk2 talks2 left =
     Starts (opens_in (find number desk.spots)) number talk chance now desk talks desk2 talks2 × (left ≡ [])
 One (Act.Order number order) _ now desk talks desk2 talks2 left = Orders order now talks talks2
   × (desk2 ≡ tell number (Said (answered order (now_fresh now talks)) now) now desk) × (left ≡ [])
-One (Act.Keep number stored) _ now desk talks desk2 talks2 left =
-    Keeps number stored now talks talks2 × (desk2 ≡ desk) × (left ≡ [])
+One (Act.Keep number stored) chance now desk talks desk2 talks2 left =
+    Keeps number stored chance.little now talks talks2 × (desk2 ≡ desk) × (left ≡ [])
 One (Act.Close number) _ _ desk talks desk2 talks2 left =
     Closes number talks talks2 × (desk2 ≡ desk) × (left ≡ Act.Close number ∷ [])
 One act _ _ desk talks desk2 talks2 left = (talks2 ≡ talks) × (desk2 ≡ desk) × (left ≡ act ∷ [])

@@ -362,3 +362,19 @@ if self.order.len() > MOST_SALTS {
     if t.single == 0 && above { Some(1) } else { Some(bits_of(t)) }
 =>
     Some(bits_of(t))
+----
+if thinking_allowed(root) && !thinking_disabled(root) { effort }
+=>
+if thinking_allowed(root) { effort }
+----
+is_disabled(more) || is_word(field(more, b"thinking_mode"), b"chat")
+=>
+is_word(field(more, b"thinking_mode"), b"chat")
+----
+is_disabled(more) || is_word(field(more, b"thinking_mode"), b"chat")
+=>
+is_disabled(more)
+----
+is_word(in_field(b"type", field(value, b"thinking")), b"disabled")
+=>
+is_word(field(value, b"type"), b"disabled")

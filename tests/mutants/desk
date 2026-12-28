@@ -390,3 +390,11 @@ if seat.is_open() {
 Filter { top_p: params.top_p, top_k: params.top_k, min_p: options.min_p }
 =>
 Filter { top_p: params.top_p, top_k: params.top_k, min_p: 0 }
+----
+        self.places.len() >= self.hall.most
+=>
+        self.places.len() > self.hall.most
+----
+Seat::full(bare, now
+=>
+Seat::full(!bare, now

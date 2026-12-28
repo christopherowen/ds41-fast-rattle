@@ -9,11 +9,10 @@ from Rattle.chat.crate.proofs.Places use places-all
 from Rattle.chat.specs.Content use content
 from Rattle.chat.specs.Images use order_of_images
 from Rattle.chat.specs.Marks use marked
-from Rattle.chat.specs.Parts use add_all, think_end, utf8
+from Rattle.chat.specs.Parts use add_all, think_end
 from Rattle.chat.specs.Prompt use
-    body_said, encoded, end_said, first_wrong, goes_on_after, has_task, head_said, if_calls_said, is_last_think,
-        later_said,
-    message_said, over, rest_encoded, tail_said, thought_said, unless_wrong
+    body_said, encoded, end_said, ends_with, first_wrong, goes_on_after, has_task, head_said, if_calls_said,
+    later_said, message_said, over, rest_encoded, tail_said, thought_said, unless_wrong
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
 from Rattle.core.specs.Numbers.Decimal use digits_within, of_natural
 from Rattle.chat.types use message-Message as Message, prompt-Wrong as Wrong
@@ -58,31 +57,30 @@ prompt-made-loop-at-preserved it =
         it.over-over.ensures.value, it.push_message.ensures.said none, it.at.is, it.goes_on_after-goes_on.ensures.value,
         it.is_some-asked.ensures.value), thinking)
 
--- Whether the last part begins a thought.
-last-think : (start : List Part) (last : Part)
-    → is_last_think (start ++ [ last ]) ≡ last.special && same last.text (utf8 "<think>")
-last-think [] last = refl
-last-think (one ∷ []) last = refl
-last-think (one ∷ next ∷ later) last = last-think (next ∷ later) last
+-- Only the last part counts.
+last-token : (token : List ℕ) (start : List Part) (last : Part)
+    → ends_with token (start ++ [ last ]) ≡ last.special && same last.text token
+last-token _ [] last = refl
+last-token _ (one ∷ []) last = refl
+last-token token (one ∷ next ∷ later) last = last-token token (next ∷ later) last
 
-pub prompt-opens_thinking-returns-then-not-special : goal.prompt-opens_thinking-returns-then-not-special-goal
-prompt-opens_thinking-returns-then-not-special it =
+pub prompt-ends_with-returns-then-not-special : goal.prompt-ends_with-returns-then-not-special-goal
+prompt-ends_with-returns-then-not-special it =
     let parts = it.args.parts.now in
     let last = it.element-parts.value in
     let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value)
         ∙ it.element-parts.is) in
-    let step = last-think (take (length parts - 1) parts) last in
+    let step = last-token it.args.token.now (take (length parts - 1) parts) last in
     grind only (is, step, it.if-not-special.is)
 
-pub prompt-opens_thinking-returns : goal.prompt-opens_thinking-returns-goal
-prompt-opens_thinking-returns it =
+pub prompt-ends_with-returns : goal.prompt-ends_with-returns-goal
+prompt-ends_with-returns it =
     let parts = it.args.parts.now in
     let last = it.element-parts.value in
     let is = with-last parts last (ap (λ n. get_elem? parts (n - 1)) (sym it.len-2.ensures.value)
         ∙ it.element-parts.is) in
-    let step = last-think (take (length parts - 1) parts) last in
-    grind only (is, step, it.if-not-special.is, it.same_text.ensures.value, it.deref.ensures.value,
-        it.as_bytes.ensures.same)
+    let step = last-token it.args.token.now (take (length parts - 1) parts) last in
+    grind only (is, step, it.if-not-special.is, it.same_text.ensures.value, it.deref.ensures.value)
 
 next-same : (one other : List ℕ) (at : ℕ) {a b : ℕ} → get_elem? one at ≡ Some a → get_elem? other at ≡ Some b
     → same (drop at one) (drop at other) ≡ eqb a b && same (drop (at + 1) one) (drop (at + 1) other)

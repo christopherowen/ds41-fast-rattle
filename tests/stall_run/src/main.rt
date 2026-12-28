@@ -72,7 +72,7 @@ impl Kept {
     fn store(&mut self, talk: Talk) -> bool {
         let (items, more) = (json_all(&talk.want.input), json_all(&talk.want.input));
         let is_right = matches!(self.begin(talk), Task::Look(_));
-        self.talks.keep(1, Stored { id: words(b"resp_long"), body: Vec::new(), items }, 1);
+        self.talks.keep(1, Stored { id: words(b"resp_long"), body: Vec::new(), items }, false, 1);
         self.items = more;
         is_right
     }

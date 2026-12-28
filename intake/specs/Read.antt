@@ -3,7 +3,7 @@
 from Prim.Native.Nat use ℕ
 from Rattle.ask.types use Fault, Options, Params
 from Rattle.core.specs.Numbers.Decimal use of_natural
-from Rattle.http.specs use access_of, answer, is_same, path_of
+from Rattle.http.specs use access_of, answer, is_same, other_failure, path_of, reply_for, starts
 from Rattle.http.types use Bare, Elsewhere, Fine, Forbidden, Head, JsonText, NoHost, NotFound, Open, Request
 from Rattle.intake.specs.Draft use
     IsOpen, IsOptions, IsOther, IsOtherOptions, IsText, Thinks, chat_draft, chat_wanted, count_draft, message_draft
@@ -21,7 +21,7 @@ from Rattle.schema.specs use IsForm
 from Rattle.schema.types use format-Form as Form
 from Rattle.tokens.specs.Words use Vocabulary
 from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond
-from std.Bool use Bool, false
+from std.Bool use Bool, false, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ◌≡◌
 
@@ -59,6 +59,24 @@ found_at head remote = elim (access_of head remote) [
   | NoHost ↦ Err (open_wrong (ascii "missing Host header"))
   | Elsewhere ↦ Err (answer Forbidden JsonText (written false (plain_failure (ascii "expected a loopback Host"))))
 ]
+
+-- What a client gets where nothing is, or nothing for its method. The paths of the two interfaces have JSON for it, but
+-- not those where another method has something.
+abbrev pub is_known : (path : List ℕ) → Bool
+is_known path =
+    is_same path (ascii "/v1/models") || (is_same path (ascii "/v1/chat/completions")
+      || (is_same path (ascii "/v1/completions") || (is_same path (ascii "/v1/messages")
+        || is_same path (ascii "/v1/messages/count_tokens"))))
+
+abbrev pub nowhere : (path : List ℕ) → List ℕ
+nowhere path =
+    cond (is_known path) (answer NotFound Bare (ascii "Not Found")) (
+    cond (starts (ascii "/v1/messages/") path)
+      (answer NotFound JsonText (written false (other_failure (ascii "not_found_error") (ascii "Unknown API route")))) (
+    cond (is_same path (ascii "/v1") || starts (ascii "/v1/") path)
+      (answer NotFound JsonText (ascii "{\"error\":{\"type\":\"invalid_request_error\","
+        ++ ascii "\"message\":\"Unknown API route\",\"param\":null,\"code\":\"not_found\"}}"))
+      (answer NotFound Bare (ascii "Not Found"))))
 
 abbrev pub models_said : (most : ℕ) → List ℕ
 models_said most = answer Fine JsonText
@@ -115,12 +133,22 @@ IsAt _ _ _ _ Route.Probe _ task = task ≡ Probe
 IsAt _ _ _ _ Route.Metrics _ task = task ≡ Metrics
 IsAt _ most _ _ Route.Models _ task = task ≡ Say (models_said most)
 IsAt _ _ _ _ Route.Stored request task = task ≡ ordered (order_of request.head)
-IsAt _ _ _ _ Route.Nowhere _ task = task ≡ Say (answer NotFound Bare (ascii "Not Found"))
+IsAt _ _ _ _ Route.Nowhere request task = task ≡ Say (nowhere (path_of request.head.target))
 IsAt vocabulary most sees keeps route request task =
     WantsText vocabulary most sees keeps route request.body task
 
-abbrev pub IsTask : Vocabulary → (most : ℕ) (sees keeps remote : Bool) → Request → Task → Type 0
-IsTask vocabulary most sees keeps remote request task = elim (found_at request.head remote) [
+abbrev pub IsWhole : Vocabulary → (most : ℕ) (sees keeps remote : Bool) → Request → Task → Type 0
+IsWhole vocabulary most sees keeps remote request task = elim (found_at request.head remote) [
   | Err said ↦ task ≡ Say said
   | Ok route ↦ IsAt vocabulary most sees keeps route request task
 ]
+
+-- Without a body for the method HEAD.
+abbrev pub headed : (is_head : Bool) → Task → Task
+headed is_head (Say said) = Say (reply_for is_head said)
+headed _ task = task
+
+abbrev pub IsTask : Vocabulary → (most : ℕ) (sees keeps remote : Bool) → Request → Task → Type 0
+IsTask vocabulary most sees keeps remote request task =
+    (whole : Task) × IsWhole vocabulary most sees keeps remote request whole
+      × (task ≡ headed (is_same request.head.method (ascii "HEAD")) whole)
