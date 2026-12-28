@@ -844,6 +844,9 @@ token is chosen, without a kernel of its own.
 v0.20 has four more kernels than v0.19.0, and all run with four nodes: the three of the search, and the one that times the
 pages (`read_sets`).
 
+On 28 December all tests of all kernels ran against v0.20.2's PTX, and not only those of the kernels that it changes: 1,386, with the
+same results on both sides. In `rounds.py` too few blocks leave out no work in any of them.
+
 **The movers** make the same calls as v0.20.2: 1,628,945 lines of all four ranks are the same with a stand-in for the ring. With
 the real ring it is 1,810,781 at a switch, and 1,988,321 in a ring of cables. The memory is sorted on both sides. Without a
 name, v0.20.2 has six more buffers then, and `tests/trace/compare.py` counts them.
