@@ -4,14 +4,14 @@
 # missing: ds41-fast falls back to it when something is missing or has failed, and some settings make it do the same. Ours never does.
 # part: it belongs to a part that isn't ported.
 
-default: the strided search of a chunk of exactly 16,384 rows (src/runtime/25_attention.cuh:1510)
+default: the strided search of a chunk of exactly 16,384 rows (src/runtime/25_attention.cuh:1524)
   ring: stage_queries take_queries stage_found take_found
   prefill: deal_queries unpack_queries take_positions
 
-default: a token from a slot whose whole text is there (src/runtime/35_slot_state.cuh:1072); ours copies the rows
+default: a token from a slot whose whole text is there (src/runtime/35_slot_state.cuh:1045); ours copies the rows
   core: gather_hidden
 
-default: a chunk that drops so many rows that each rank has the rest (src/runtime/29_decode_forward.cuh:2622, 2883); ours copies them
+default: a chunk that drops so many rows that each rank has the rest (src/runtime/29_decode_forward.cuh:2651, 2912); ours copies them
   streams: pack_stream_rows unpack_stream_rows
 
 default: the rows of the last pass that the drafter's window lacks, inside the drafter's graph (src/runtime/30_dspark_window.cuh:805); ours does it before the graph, with two kernels
@@ -20,13 +20,13 @@ default: the rows of the last pass that the drafter's window lacks, inside the d
 default: the rows of a picture in a ring of cables, and with DS41_VISION_ROCE_BCAST=1 behind a switch (include/ds41_vision_roce_bcast.hpp); ours go with a swap and a gather
   ring: begin_image end_image take_from_first
 
-default: a chunk of up to 639 rows with a picture, with kernels of a decode pass (src/runtime/29_decode_forward.cuh:1828); ours has those that it has without a picture
+default: a chunk of up to 639 rows with a picture, with kernels of a decode pass (src/runtime/29_decode_forward.cuh:1857); ours has those that it has without a picture
   core: pack_expert_ids
   streams: shared_8_early shared_16_early shared_32 update_row_and_norm_short
   attention: attend_8 attend_8_shared attend_4 attend_4_shared
   moe: coded_128x128_codes up_16 linear_128x128_chance decode_16_chance decode_32_chance gate_128_rows
 
-setting: DS41_BATCH_INVARIANT_EXACT=0 (src/runtime/25_attention.cuh:1656, 26_moe.cuh:570, 27_layer_forward.cuh:261)
+setting: DS41_BATCH_INVARIANT_EXACT=0 (src/runtime/25_attention.cuh:1670, 26_moe.cuh:570, 27_layer_forward.cuh:261)
   streams: project_row_in_8 project_4_in_8 project_6_in_8 project_8_in_8 project_16_in_8 project_many_in_8 route_row_in_96 route_row_in_96_early
   streams: router_6_early router_8_early router_16_early shared_then_router_1 shared_then_router_1_early
   streams: shared_then_router_6 shared_then_router_6_early shared_then_router_to_6 shared_then_router_to_6_early project_floats_6
@@ -84,10 +84,10 @@ setting: DS41_PREFILL_MHC_DIRECT_MOE_AG=0 (src/runtime/02_env_flags.cuh:208)
 setting: DS41_ROUTER_SHARED_LDG256=0 (include/ds41_router_l2_prefetch.hpp:94)
   streams: shared_and_router_8
 
-setting: DS41_PDL_FUSED_EPILOGUE=0 (src/engine/06_cluster_mesh.cuh:9542)
+setting: DS41_PDL_FUSED_EPILOGUE=0 (src/engine/06_cluster_mesh.cuh:9482)
   streams: update_row_and_norm_short_early update_part update_part_early norm_part norm_part_early
 
-setting: DS41_PDL_FUSED_EPILOGUE=0 with DS41_DECODE_FUSED=0 (src/runtime/27_layer_forward.cuh:1234)
+setting: DS41_PDL_FUSED_EPILOGUE=0 with DS41_DECODE_FUSED=0 (src/runtime/27_layer_forward.cuh:1237)
   streams: update_row_and_norm
 
 setting: DS41_ENGRAM_GATE_FAST=0 (src/runtime/02_env_flags.cuh:97)
@@ -119,19 +119,19 @@ setting: DS41_DECODE_FUSED=0 or DS41_TC_DECODE_GEMV=0 (include/ds41_mhc_sharded.
   streams: pick_and_list_16
   moe: up_tiles_32 down_tiles_32 down_some gate_16_rows
 
-setting: DS41_TC_DECODE_GEMV=0 (src/runtime/02_env_flags.cuh:89, 07_linear_mxfp8.cuh:1151)
+setting: DS41_TC_DECODE_GEMV=0 (src/runtime/02_env_flags.cuh:89, 7_linear_mxfp8.cuh:1151)
   moe: coded_row coded_row_bf16 coded_4_rows coded_4_rows_bf16 coded_8_rows coded_8_rows_bf16 coded_16x32 coded_16x32_bf16 coded_16x64
   moe: coded_16x64_bf16
 
 setting: DS41_DECODE_MOE_OPT=0 (src/runtime/02_env_flags.cuh:278)
   moe: up_rows down_rows up_steps_16 up_steps_32 up_steps_64 down_whole_16 down_whole_32 down_whole_64 down_steps_16 down_steps_32 down_steps_64
 
-setting: DS41_CERT_INT8_ROUTER=1 (include/ds41_router_l2_prefetch.hpp:184)
+setting: DS41_CERT_INT8_ROUTER=1 (include/ds41_router_l2_prefetch.hpp:181)
   moe: code_gate bound_row bound_row_early bound_8_rows bound_8_rows_early bound_16_rows bound_16_rows_early bound_32_rows bound_32_rows_early
   moe: bound_and_gate_16 bound_and_gate_16_early bound_and_gate_8 bound_and_gate_8_early rescore_row rescore_row_early rescore_8_rows
   moe: rescore_8_rows_early rescore_16_rows rescore_16_rows_early rescore_32_rows rescore_32_rows_early
 
-setting: DS41_Z2B_P37D_SHARED_W2=0 (include/ds41_z2b_runtime_bridge.cuh:101)
+setting: DS41_Z2B_P37D_SHARED_W2=0 (include/ds41_z2b_runtime_bridge.cuh:103)
   moe: tide_8_odd tide_8_odd_early tide_8_odd_dense tide_8_odd_dense_early
 
 setting: DS41_DSPARK_MOE_M3_PDL=0 (include/ds41_dspark_moe_m3_pdl.hpp:175)
@@ -188,18 +188,18 @@ setting: DS41_HYBRID_TOPRACE=1 (include/ds41_gumbel_top8_switch.hpp:253)
 setting: DS41_GSAMPLE_TOP8=0 or DS41_GUMBEL_TOP8_SWITCH=0 (include/ds41_gumbel_top8_switch.hpp:231, 234)
   draft_head: best_of_blocks best_draft_of_ranks best_of_rows top_token1_int8 top_token4_int8 top_token8_int8 top_token16_int8
 
-setting: DS41_DSPARK_OVERRIDE_PACK, a pack with a refiner (src/runtime/22_init_lifecycle.cuh:2128)
+setting: DS41_DSPARK_OVERRIDE_PACK, a pack with a refiner (src/runtime/22_init_lifecycle.cuh:2170)
   draft_head: shorten_rows shorten_rows_f32 project1 project1_bf16 project4 project5 project8 project4_bf16 project5_bf16 project8_bf16 fuse1 gate1
   draft_head: update1 widen1 narrow1 query1 fuse4 gate4 update4 widen4 narrow4 query4 fuse8 gate8 update8 widen8 narrow8 query8 fuse1_bf16 gate1_bf16
   draft_head: update1_bf16 widen1_bf16 narrow1_bf16 query1_bf16 fuse4_bf16 gate4_bf16 update4_bf16 widen4_bf16 narrow4_bf16 query4_bf16 fuse8_bf16
   draft_head: gate8_bf16 update8_bf16 widen8_bf16 narrow8_bf16 query8_bf16
 
-setting: DS41_DSPARK_OVERRIDE_PACK or DS41_DSPARK_MARKOV_OVERRIDE, a pack whose table of the last token is wider than 256 (src/runtime/22_init_lifecycle.cuh:2128)
+setting: DS41_DSPARK_OVERRIDE_PACK or DS41_DSPARK_MARKOV_OVERRIDE, a pack whose table of the last token is wider than 256 (src/runtime/22_init_lifecycle.cuh:2170)
   draft_body: best1_wide best1_wide_int8 best4_wide best4_wide_int8 best8_wide best8_wide_int8
   draft_head: top_token1_wide top_token1_wide_int8 top_token4_wide top_token4_wide_int8 top_token8_wide top_token8_wide_int8 many1_wide
   draft_head: many1_wide_int8 many4_wide many4_wide_int8 few4_wide few4_wide_int8 few8_wide few8_wide_int8
 
-setting: DS41_DSPARK_B2_ADAPTER (src/runtime/22_init_lifecycle.cuh:2138)
+setting: DS41_DSPARK_B2_ADAPTER (src/runtime/22_init_lifecycle.cuh:2180)
   draft_head: context_of
 
 setting: DS41_DSPARK_GUMBEL_1AG=1 (include/ds41_dspark_gumbel_1ag.hpp:17) and DS41_DSPARK_MK_SHORTLIST_1AG=1 (include/ds41_dspark_diet.hpp:93)
@@ -222,7 +222,7 @@ setting: DS41_DSPARK_INT4_HEAD=1 (src/runtime/02_env_flags.cuh:103)
 setting: DS41_DSPARK_RES16_ADAPTER (include/ds41_res16_adapter.hpp:380)
   draft_body: project_states adapt_step adapt_all adapt_gated add_adapter
 
-setting: DS41_EAGLE3_PATH (src/engine/14_c_api.cuh:691)
+setting: DS41_EAGLE3_PATH (src/engine/14_c_api.cuh:746)
   draft_body: shrink_1 shrink_8 shrink_16 multiply_1 multiply_8 multiply_16 project_1 project_8 add_token norm multiply_codes gate attend_to_steps
   draft_body: best_of_draft_parts confidence_of_step best_token_1 best_token_8 multiply_codes_16 project_qkv_16 gate_16 best_token_16
 
@@ -236,21 +236,21 @@ setting: DS41_PROPOSAL_CALIBRATE=1 (src/engine/10_step_common.cuh:126)
   draft_body: scale_logits_by add_markov_by
   draft_head: best_of_rank
 
-setting: DS41_PROPOSAL_CALIBRATE=1 with DS41_SPEC_VERIFY_MODE=block (src/engine/12_step_tp4.cuh:2945)
+setting: DS41_PROPOSAL_CALIBRATE=1 with DS41_SPEC_VERIFY_MODE=block (src/engine/12_step_tp4.cuh:3046)
   draft_head: measure_spread choose_scales scale_rows start_suffix look_up_suffix pack_parts mix_suffix
 
 setting: DS41_HFD_FASTWEIGHTS with room for it, which 64 slots don't have (include/ds41_hfd_fastweights.hpp:82)
   draft_body: fast_keys_16 fast_keys_32
   draft_head: forget count_prompt lift_prompt recall16 recall32
 
-setting: DS41_HFD_FASTWEIGHTS with room for it, and DS41_SPEC_VERIFY_MODE=block (src/runtime/33_verify.cuh:1643, 1934)
+setting: DS41_HFD_FASTWEIGHTS with room for it, and DS41_SPEC_VERIFY_MODE=block (src/runtime/33_verify.cuh:1643, 1935)
   draft_body: bounds_to_sums
   draft_head: learn16 learn32
 
 setting: DS41_DSPARK_HEAD_PACKED5=0 (include/ds41_dspark_packed_head.hpp:17)
   draft_head: packed_rows1 packed_rows2 packed_rows3 packed_rows4 packed_rows5 packed_rows6 packed_rows7 packed_rows8
 
-setting: DS41_DSPARK_MTP2_DEMAND_PRUNE=0 (src/runtime/32_dspark_draft.cuh:852)
+setting: DS41_DSPARK_MTP2_DEMAND_PRUNE=0 (src/runtime/32_dspark_draft.cuh:877)
   draft_body: gather_rows
 
 setting: DS41_PREFILL_PAIRED_32K_W1W3=1 (include/ds41_prefill_paired_32k.hpp:64)
@@ -299,7 +299,7 @@ setting: DS41_SP_WO_A2A=0 (src/engine/07_engram_store.cuh:562)
   streams: pack_output unpack_output add_ranks
   prefill: deal_wide
 
-setting: DS41_L20_CKPT=1 (src/runtime/29_decode_forward.cuh:2964)
+setting: DS41_L20_CKPT=1 (src/runtime/29_decode_forward.cuh:2993)
   prefill: share_streams
 
 setting: DS41_PREFILL_WOB_REGCKPT=0 (include/ds41_prefill_tma.cuh:93)
@@ -336,7 +336,7 @@ missing: no pack of weights, only the model's own files
   streams: balance_logits choose_six list_pairs_of_six
   moe: norm_rows up_from_slab down_from_slab sum_by_pair score_experts
 
-missing: no memory for the experts' and attention's packed matrices (src/runtime/22_init_lifecycle.cuh:1914), or DS41_Z2B_MXFP8=0
+missing: no memory for the experts' and attention's packed matrices (src/runtime/22_init_lifecycle.cuh:1956), or DS41_Z2B_MXFP8=0
   streams: floats_8_by_6 floats_8_by_6_early floats_16_by_6 floats_16_by_6_early floats_32_by_6 floats_8_by_16 floats_8_by_16_early floats_16_by_16
   streams: floats_16_by_16_early floats_32_by_16 floats_64_by_8 sent_8 sent_16 turned_16 coarse_8 coarse_8_early
   streams: coarse_16 coarse_16_early coarse_32
@@ -346,7 +346,7 @@ missing: no memory for the experts' and attention's packed matrices (src/runtime
 missing: a matrix whose sides are no multiples of 32, or that starts elsewhere than at 16 bytes (src/runtime/07_linear_mxfp8.cuh:1144)
   moe: coded_one coded_one_bf16
 
-missing: no memory for the drafter's int8 table (src/runtime/22_init_lifecycle.cuh:1802), or DS41_DSPARK_MK_INT8=0
+missing: no memory for the drafter's int8 table (src/runtime/22_init_lifecycle.cuh:1844), or DS41_DSPARK_MK_INT8=0
   draft_body: best1 best2 best4 best8 best16
   draft_head: top_token1 top_token4 top_token8 top_token16 many1 many4 many8 many16 few8 few16
 
@@ -356,7 +356,7 @@ missing: no memory for the drafter's packed head (include/ds41_dspark_fast_body.
 missing: the ring has stopped after a launch that failed (include/ds41_decode_moe_lpt.cuh:4195)
   moe: stop_ring
 
-missing: no memory for the search (src/runtime/23_cqsp_comm.cuh:684)
+missing: no memory for the search (src/runtime/23_cqsp_comm.cuh:679)
   attention: search_8
 
 missing: no memory for the drafter's fast way (src/runtime/31_dspark_body.cuh:116), or DS41_DSPARK_BODY_OPT=0
@@ -373,7 +373,7 @@ missing: the split weights of the streams are missing (src/runtime/27_layer_forw
 missing: the pairs of a fork haven't been made in the pass before (src/runtime/24_engram_kv_write.cuh:726)
   draft_body: pair_forks
 
-missing: no plan for the window's prefetch (src/runtime/25_attention.cuh:2064)
+missing: no plan for the window's prefetch (src/runtime/25_attention.cuh:2094)
   streams: prefetch_slowly
 
 part: the probabilities of a prompt's tokens (src/runtime/33_verify.cuh:767)
