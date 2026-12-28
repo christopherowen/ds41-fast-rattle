@@ -5,12 +5,12 @@ check to fail. `mover-sorted` has those of the mover's `kinds.rs`, for which `so
 tests/mutants/CRATE has the bugs. For `mover` these are in what connects the ranks and uses the ring. OUT is the folder
 that `verbs/build.sh`, `disk/build.sh` or `four.sh` filled, or `build.sh` for `mover-sorted`. For `mover-kinds` it has
 `kinds_diff` and `sort_diff`. Run this in a copy of the tree, where `cargo --offline` works. MUTANTS=A,B,C takes only
-these bugs. For `mover`, REAL has the first three arguments of `real.sh`, and PLAIN has those of `run.sh` and the traces of
-ds41-fast that it made with them, with `{rank}` in the names of packs and traces. The stand-in for the ring notes each
-question to it there, and the real one doesn't. With CABLES=1 it compares the launches in a ring of cables, and then the
-traces in OUT have to be from there too. FIRST=CHECK runs that check first, the one that most likely finds these bugs.
-LAST=FILE has what earlier runs said, and each bug's first check is the one that found it then. If that finds nothing, all
-others run as well.
+these bugs. FIRST=CHECK runs that check first, the one that most likely finds these bugs. LAST=FILE has what earlier runs
+said, and each bug's first check is the one that found it then. If that finds nothing, all others run as well.
+
+For `mover`, REAL has the first three arguments of `real.sh` at a switch, and REAL_CABLES those for a ring of cables. Some
+bugs only show in one of them. PLAIN has the arguments of `run.sh` and the traces of ds41-fast that it made with them, with
+`{rank}` in the names of packs and traces: the stand-in for the ring notes each question to it, and the real one doesn't.
 
 A check that isn't through after PATIENCE seconds, or 600, has failed. That only counts if it ends in time without the
 bug right after it: the computer may just have too much to do. The first line says how long each took without a bug."""
@@ -85,7 +85,7 @@ def check(only=None):
     if crate == "mover-disk":
         files = [file for file in (target / "deps").glob("files-*") if file.suffix == ""]
         put(max(files, key=os.path.getmtime), f"{out}/files")
-    every = ["tests"] * (name != "mover-sorted") + checks + ["real.sh", "run.sh"] * (name == "mover")
+    every = ["tests"] * (name != "mover-sorted") + checks + ["real.sh", "real.sh cables", "run.sh"] * (name == "mover")
     every.sort(key=lambda words: words != first)
     for words in every if only is None else [only]:
         if why := one(words): return f"{words}: {why}"
@@ -96,12 +96,16 @@ def one(words):
         tests = timed("tests", "cargo", *tried, cwd=root / crate)
         if tests.returncode == 0: return
         return " ".join(re.findall(r"^test (\S+) \.\.\. FAILED", tests.stdout, re.M)) or last(tests)
-    if words == "real.sh":
-        done = timed("real.sh", root / "tests/trace/real.sh", *os.environ["REAL"].split(), f"{out}/traced", out, "--show", "1")
+    if words in ("real.sh", "real.sh cables"):
+        cables = words != "real.sh"
+        traces = f"{out}/{'at_cables' if cables else 'at_switch'}"
+        os.makedirs(traces, exist_ok=True)
+        done = timed(words, root / "tests/trace/real.sh", *os.environ["REAL_CABLES" if cables else "REAL"].split(),
+            f"{out}/traced", traces, "--show", "1", env={**os.environ, "CABLES": "1" if cables else ""})
         if done.returncode != 0:
             # Without a difference one of the programs has stopped, and says why at its end. `ranks.py` prints that.
             return " ".join(re.findall(r"^\S+: [-+].*", done.stdout, re.M))[:100] or last(done)
-        done = timed("again.py", "python3", root / "tests/trace/again.py", f"{out}/ring_rust.{{rank}}.txt")
+        done = timed("again.py", "python3", root / "tests/trace/again.py", f"{traces}/ring_rust.{{rank}}.txt")
         return done.returncode and "again.py says " + " / ".join(done.stdout.splitlines()[:2])[:160]
     if words == "run.sh":
         built, obj, pack, original = os.environ["PLAIN"].split()
