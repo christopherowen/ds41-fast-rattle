@@ -86,11 +86,13 @@ shots: Ok(Vec::new()) })
             if let Some(file) = left.remove(at) {
 
 ----
-let at = all.len();
-        let size
+all.push(File { at, key, bytes, size, grid });
 =>
-let at = all.len() + 1;
-        let size
+all.push(File { at: 0, key, bytes, size, grid });
+----
+return Err(wrong(at, text(refusal(why))))
+=>
+return Err(wrong(0, text(refusal(why))))
 ----
 if rows > MOST_ROWS as u64 {
 =>
@@ -178,3 +180,17 @@ shots: Vec::new(), at: 0, wrong: None, needs: 0 });
         all = all.saturating_add(patch_bytes(file.grid.rows, file.grid.columns));
 =>
         all = patch_bytes(file.grid.rows, file.grid.columns);
+----
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+=>
+    while at < prompt.len() && prompt[at] == PLACEHOLDER {
+----
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+        at += 1;
+=>
+    while at < prompt.len() && prompt[at] != PLACEHOLDER {
+        at += 2;
+----
+        at = next_row(prompt, at);
+=>
+        at = next_row(prompt, 0);

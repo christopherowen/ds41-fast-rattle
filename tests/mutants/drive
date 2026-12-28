@@ -1188,6 +1188,10 @@ picture_fits(
         }
 
 =>
+        if !self.owing[at].left[0].patches.is_empty() {
+            // It was to be here, or the request was to need none of its rows.
+            return Step::Refuse(slot);
+        }
 
 ----
 && !self.is_owed(&one.key)

@@ -45,7 +45,7 @@
 =>
             Went::Some(count) => {
                 self.desk.took(line.number, count, now);
-                self.desk.prepare(now, 0, 0);
+                self.desk.close();
             }
 ----
         while at < self.lines.len() {
@@ -156,7 +156,7 @@ all = all.saturating_add(case.bytes);
 ----
 if *at < pictures.len() && pictures[*at].mark.key.is(&key) {
 =>
-if *at < pictures.len() {
+if *at < pictures.len() && pictures[*at].mark.key.is(&pictures[*at].mark.key) {
 ----
             pictures[*at].patches = patches;
 =>
@@ -176,3 +176,15 @@ case.voice.refuse(None, wrong.why.as_slice(), wrong.is_full)
 case.voice.refuse(wrong.at, wrong.why.as_slice(), wrong.is_full)
 =>
 case.voice.refuse(wrong.at, wrong.why.as_slice(), false)
+----
+                    let pictures = given(pictures, which.as_slice(), shots);
+=>
+                    let pictures = given(pictures, which.as_slice(), Vec::new());
+----
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures, ..request } });
+=>
+                    self.asked.push(Asked::Request { key: now, request: Request { pictures, ..request } });
+----
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures, ..request } });
+=>
+                    self.asked.push(Asked::Request { key: number, request: Request { pictures: Vec::new(), ..request } });
