@@ -481,11 +481,13 @@ exactly when, and with which words:
 | What is wrong | Reply |
 | :--- | :--- |
 | A file isn't a PNG or JPEG, is empty, has more than 18 MiB, more than 16,384 pixels on a side or 32,000,000 in all. Or the request has more than 128 images, or more than 26,214 rows of them | 400 |
+| The pixels of a file are broken. Only those that are read are looked at | 400 |
 | The patches of the pictures that it lacks need more than 256 MiB, and it could have a slot now | 400. It can never fit, and the client is told how much it is |
 | The same, but no slot is free | 503, or 529 for `/v1/messages`. With a slot it may lack fewer of them |
 | Its patches don't fit beside those of all other requests (256 MiB) | 503 or 529 |
 | The files that wait need more than what is free above the floor, at least 256 MiB and at most 1 GiB | 503 or 529 |
 | Its rows don't fit beside those of all other requests (26,214, which are 256 MiB on each rank) | 503 or 529 |
+| `pictures` has ended, and a file has to be read | 503 or 529 |
 | While it waited for its slot, a picture went that it counted on. Or the ranks have no memory for one | 503 |
 
 Rank 0 runs the image model in four parts, and tells the others after each of them that it is still there. The ranks wait
