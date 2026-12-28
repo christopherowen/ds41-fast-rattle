@@ -1,8 +1,8 @@
 {
   "ds41-fast": {
     "url": "https://github.com/knapcio/ds41-fast",
-    "revision": "471610fe77aff7ff2f3ef688c1e1d73629370e08",
-    "use": "The engine that is being ported, at v0.19.0. All tests compare with this version."
+    "revision": "329734c7e8132c1db2000a86f826eac54fe3931b",
+    "use": "The engine that is being ported, at v0.20.2. All tests compare with this version."
   },
   "ds41-fast-lines": {
     "url": "https://github.com/knapcio/ds41-fast",

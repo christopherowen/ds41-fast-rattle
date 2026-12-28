@@ -288,6 +288,11 @@ Not in it yet:
   is nearly always wrong, and the second hardly ever answers ([drafts.md](drafts.md)).
 - **`guesses`, when the tables learn.** The C++ lets them learn all of a prompt before its first draft. Here it is
   8,192 tokens for each pass, so that no pass waits for it. Until they know the whole text, the drafter's tokens stand.
+- **`edits`, how much it reads.** A pass reads at most 16,384 tokens of a prompt, or 512 of an answer. Until it has read all,
+  there are no drafts from changed text. The C++ reads all of a prompt before its first draft.
+- **`edits`, who is alone.** Only the request that was alone last keeps what was learnt.
+- **`edits`, whole numbers.** Chances are parts of 2^30. They were at most 0.0000019 apart from the doubles of the C++.
+- **`fields`, long lines.** A field is looked for in about 16,000 bytes of a line. The C++ goes on to the end of the line.
 - **`guesses`, a request that comes or goes in between.** The drafts of a pass belong to a request and to its text as it
   was. If either has changed before the pass runs, the slot has none.
 - **`step`, which chunk it is about.** It asks `turn` which prompt would run now, and then whether that one should wait.
@@ -708,7 +713,7 @@ ends in a trap, and Lean refuses a kernel with one. A slice as `&mut [T]` has no
 
 ## What v0.18.0 adds
 
-The port began with v0.15.0, and does what [v0.19.0](#what-v0190-changes) does now. This is what v0.18.0 (`45a2f1b`, 24 December
+The port began with v0.15.0, and does what [v0.20.2](#what-v0202-changes) does now. This is what v0.18.0 (`45a2f1b`, 24 December
 2026) does by default with four nodes and the port lacks, from its changelog and its code. The answers stay the same to the bit
 unless it says otherwise.
 
@@ -768,6 +773,58 @@ engine does. The block of a pass has 64 bytes more, always 0, where the original
 `tests/trace/compare.py` knows which launches have one more argument, and what four nodes pass there. Each kernel that
 v0.19.0 launches by default has a test in `tests/ptx` that compares it with ours.
 
+## What v0.20.2 changes
+
+v0.20.0 to v0.20.2 (`329734c`, all of 27 December 2026) make one, two and three Sparks faster, and with v0.20.2 four as well. This
+section is about four. Three defaults are new there: the memory is sorted at the start, drafts copy text with changes, and the
+search for old tokens is shorter.
+
+**Drafts from earlier text with changes.** Structured answers repeat with differences: the next record, a changed name, numbered
+lines. `edits` (`ds41_edit_copy.hpp`) keeps a cursor in the earlier text and learns within the request what changes. For a request
+that is alone, such a draft takes the drafter's place if it promises 0.2 tokens more in the same time, or else may follow the drafter's
+tokens. `alone` chooses the length by the prices of the pass. A slot may have 15 drafts in a pass now, and the drafter still
+makes 8 at most. `fields` finds the values of fields in a prompt. A long prompt is read over several passes, where the original reads
+it at once. The better choice at temperatures above 0, longer greedy drafts and the end of drafts for experts on NVMe are for one
+to three Sparks, and aren't ported.
+
+**The server**, all of it in the engine:
+
+- **Blanks at both ends of an answer** stay. Only those beside a call of a tool go, and the line feeds before a chat's thought.
+- **A chat's stream** says what it used only with `stream_options.include_usage`.
+- **Thinking** is also off with `thinking: {"type": "disabled"}`, and with `thinking_mode: "chat"` in `chat_template_kwargs`.
+- **`HEAD`** gets the head of the reply alone. Unknown addresses below `/v1` give an error in JSON.
+- **A form with a task**, or where the model goes on with a message, is refused.
+- **A `tokenizer.json`** with a token that the model doesn't have is refused at the start.
+- **Stored responses** may take a quarter of their bytes while Linux has less memory left than `--floor-mib`.
+- **A stop** gives the clients half a second for their last replies.
+
+**The network and the start**:
+
+- **A late order** makes all movers meet on the ring first: [engine.md](engine.md#orders-over-the-network-cards). The original does
+  that for the orders of pictures and of log probabilities, which only go over TCP there. Here it is each order that doesn't fit
+  into a message.
+- **A card tries longer**, about half a second in place of 32 ms, before the ring counts as broken.
+- **The launcher** works with a full `/tmp`, takes settings with the line ends of Windows, and refuses a list where one value
+  belongs. It writes down a process before anything can wait or fail.
+
+Some corrections were never needed here:
+
+- **A long prompt that never started** because short ones kept coming. At most three rounds of short prompts go first, in `turn`.
+- **After a numerical fault** nobody may begin from any slot that could have the damaged entries, also from one that still runs.
+  `begin` marks them all at once, before the next request is looked at.
+- **An interrupted start** can't block the next one, for no lock is held while files are read.
+- **A cleanup that fails halfway** ends the engine, as each order that fails does.
+
+Some things stay different:
+
+- The question how much memory the ranks have, and the orders `Map` and `Unmap`, go over TCP. v0.20 asks over the cables.
+
+**The kernels**: of the variants that are ported, v0.20.2 changes the text of 54, and has 43 new ones. With one to eight rows, the search for 512
+old tokens takes three kernels: `ask` makes the queries and weights, `score_N_early` scores all keys, and `choose_keys` picks the best
+512 and finds their entries. Once a row is at position 16,384 or later, only `ask` is used, and the rest goes as before. Up to 16 rows of
+a slot can be taken back, for 15 drafts from a copy. A row whose input to the head is all zeros counts as a fault where the
+token is chosen, without a kernel of its own.
+
 ## Fewer than four Sparks
 
 Most of this is the work of [christomitov](https://github.com/christomitov). The mover can cut the weights up for one to four Sparks,
@@ -814,7 +871,7 @@ back or repaired for that:
    of one block, `verify` and the tests that are there are enough. Anything else, such as a counter or a flag between
    blocks, a fence, or a word for the CPU, needs a test of its own, and one with a part taken away that then fails.
 4. The port follows upstream's `main`. After an update, compare the C++ files in the table above, and port any change
-   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.19.0.
+   to code that is already here. `tests/ptx/between.py` says which kernels differ. That was done last for v0.20.2.
 5. A kernel states its block and its buffers' lengths in `launch_contract`, so the host checks each launch, and no
    launch is `unsafe`. Where Lean can follow the kernel, `verify` proves its accesses and removes the bounds checks.
    With our fork it also proves that lanes meet: at a barrier even in a loop, and at each shuffle, vote and reduction.
