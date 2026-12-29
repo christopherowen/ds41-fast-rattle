@@ -585,11 +585,12 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   `ppoll` work, and so do arguments and the environment.
 - **Pages of 4 KiB.** The theorem about whole executables is for Linux with pages of 64 KiB. Many Sparks run a kernel with
   4 KiB. Nothing there is known to go wrong, but it isn't proved.
-- **Speed.** The verified backend hardly optimizes, so the ARM64 engine needs far more instructions than the x86-64 one, whose
-  times say nothing about a Spark. Under QEMU's user mode an older one took 32 times as much CPU time to read the tokenizer, 23
+- **Speed.** The verified backend keeps each local in memory, so the ARM64 engine needs more instructions than the x86-64 one, whose
+  times say nothing about a Spark. Since 29 December, passes inline functions before that. Under
+  QEMU's user mode an engine without them took 32 times as much CPU time to read the tokenizer, 23
   times for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Eight ARM64 engines were counted from 26 to
+  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Nine ARM64 engines were counted from 26 to
   29 December, each with one change more, in millions of instructions, in the middle of all passes
   (`DS41_KV_TOKENS=20971520`, 300 tokens for each stream, 32 slots, toy movers):
 
@@ -606,6 +607,8 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
      its frame are copied without a pointer to them.
   8. 28868565… comes from a backend that copies and fills more than 64 bytes in turns of 64, where it took a turn for each word
      or byte. It also has all that came to the engine since the seventh, which needs as many instructions as before.
+  9. bce4aa0e… is the same program, but [passes](https://github.com/christopherowen/rattle-arm64/tree/main/rattle/ports/arm64#the-passes-over-mir)
+     inline functions, and leave out what nothing needs, before the backend compiles it. AnTT's core checks that too.
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
@@ -619,18 +622,24 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   | 6 | 3.0 | 5.4 | 9.4 |
   | 7 | 2.5 | 4.3 | 7.3 |
   | 8 | 2.0 | 3.8 | 6.8 |
+  | 9 | 1.0 | 1.8 | 3.2 |
   | Of these before the pass itself, in the seventh | 1.3 | 2.1 | 3.3 |
   | Rank 0 after the messages, in the seventh: text, JSON and sockets, while the GPUs work | 0.5 | 1.6 | 3.4 |
+  | The same, in the eighth | 0.2 | 1.2 | 2.6 |
+  | The same, in the ninth | 0.1 | 0.7 | 1.5 |
 
   A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
 
-  So 70 % of a pass or more is on the path that the GPUs wait for, 2.1 million and 0.3 for each stream. With 32 streams that would
-  be about 12 million. Rank 1 took another 1.1 million from an order's arrival to its mover having it, with the older backend and
-  before the orders went over the network cards. Twice a second the look at the slabs added 3.2 million on rank 0 with that backend.
+  So two thirds of a pass or more are on the path that the GPUs wait for, 0.8 million and 0.15 for each stream in the ninth. With 32
+  streams that would be about 6 million. The ninth reads DeepSeek's tokenizer and answers after 9.8 billion instructions, where the
+  eighth needs 23.8, and it reads a prompt of 112 KB with 122 million instead of 311. Rank 1 took another 1.1 million from an
+  order's arrival to its mover having it, with the older backend and before the orders went over the network cards. Twice a second the
+  look at the slabs added 3.2 million on rank 0 with that backend.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
-  for text (see below). That was code of the older backend. At the same
-  speed the GPUs would wait 1.5 to 3.1 milliseconds in each pass with 16 streams. No text for a
+  for text (see below). That was code of the older backend, without the passes. At the same
+  speed the GPUs would wait 0.7 to 1.4 milliseconds in each pass with 16 streams. Fewer instructions may each take longer, so
+  only a Spark can say how much of that comes true. No text for a
   client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
   up the other streams only with what follows its reading.
 
@@ -648,8 +657,15 @@ This comes from reading both engines and from the counts above. No time was take
   comparison with the original as it is by default has no draft that starts early in this way.
 - **`Run` needs the drafts.** Which slots run, and which pages they have, is known while the GPUs still draft. How many rows
   each slot gets isn't. Nobody has looked into how much rank 0 could do ahead.
-- **The verified backend hardly optimizes.** That is still the largest part of all of these numbers. Each call of a small function
-  costs dozens of instructions, and the library has many of them.
+- **The verified backend keeps each local in memory.** Inlining halved what the eighth engine needed, since each call of a small
+  function takes dozens of instructions, and the library has many of them. What is left also loads and stores locals that a register
+  could hold. Nobody has counted how much of these numbers that is.
+
+A function that others go into needs more of the stack. With requests that nest as deep as the engine takes them, and with answers of
+the model that do, rank 0's main thread used 828 KiB of its 4 MiB at most, and 512 before. Its other threads used 484 KiB of their
+8 MiB, and 304 before. From the frames in the machine code and the engine's own limits, such as 65 levels of JSON, nothing that a
+client sends takes more than 1.2 MiB of the first and 0.6 of the others. That is reckoned and not proved. A process whose stack runs
+out ends, which the claim allows.
 
 Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
 `Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.

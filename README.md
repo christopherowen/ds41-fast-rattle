@@ -142,7 +142,9 @@ What there is:
 The Sparks have ARM64 processors, and Rattle compiles for x86-64. [rattle-arm64](https://github.com/christopherowen/rattle-arm64/tree/main/rattle/ports/arm64)
 adds a small verified backend for ARM64 Linux. `tools/arm64.sh` uses it to make an executable, and AnTT's core, the
 proof checker that Rattle is built on, checks that these bytes, run by Linux, keep the program's claim. Neither
-Rattle's compiler nor the backend has to be right for that.
+Rattle's compiler nor the backend has to be right for that. The same goes for the
+[passes](https://github.com/christopherowen/rattle-arm64/tree/main/rattle/ports/arm64#the-passes-over-mir) that inline a program's functions before
+the backend compiles it. A mistake in them can only give a program that is slow or needs more of the stack, or none at all.
 
 The backend leaves out a function that it can't put into valid instructions. A call of it ends the program as a stack overflow does,
 which the claim allows, so no proof refuses such an executable. `tools/arm64.sh` does, and makes none if the backend left out any function
@@ -610,6 +612,10 @@ all ranks got the same orders, but for those of a `Map` without memory.
 - The ARM64 engine 28868565…, from 9ae39c41 and with all proofs, comes from a backend that copies and fills longer pieces 64
   bytes a turn. The GPUs wait for 6 to 17 % fewer instructions of rank 0. The same 34 tests of 41 passed in QEMU's user mode, and
   none failed. It hasn't run on a Spark.
+- The ARM64 engine bce4aa0e…, from the same source and with all proofs, is the first one whose functions are inlined before the
+  backend compiles it. The GPUs wait for half as many instructions of rank 0. It gave the clients of 69 requests the same as the
+  x86-64 engine, among them JSON, schemas, results of tools and answers of the model that nest as deep as the engine takes them, and
+  one level deeper. The same 34 tests of 41 passed in QEMU's user mode, and none failed. It hasn't run on a Spark.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
@@ -691,7 +697,7 @@ python3 tests/mutants.py pool                                          # puts bu
 The comparisons with the C++ are `tests/*_diff.*`, `tests/serve_check.cpp` and `tests/links_check.cpp`. Each says at its top how to build and run it. `tests/rust_diff.sh`
 does both for some of those with the server, `tests/*_diff.rs`. `tests/compare_all.py` does it for all, and says which program each one ran.
 
-For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`:
+For ARM64, take `rattle/ports/arm64` from rattle-arm64 at its commit in `upstreams.json`. This also needs Python 3:
 
 ```sh
 ./retarget.sh ../rattle/rattle ../for-arm64/rattle     # about 15 minutes, once
