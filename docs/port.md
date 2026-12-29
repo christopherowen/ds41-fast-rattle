@@ -590,7 +590,7 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   QEMU's user mode an engine without them took 32 times as much CPU time to read the tokenizer, 23
   times for a long prompt, and 5 times for a stream, where much of the time is Linux's.
 
-  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Ten ARM64 engines were counted from 26 to
+  A pass with drafts has two messages, and before each the GPUs wait for rank 0. Eleven ARM64 engines were counted from 26 to
   29 December, each with one change more, in millions of instructions, in the middle of all passes
   (`DS41_KV_TOKENS=20971520`, 300 tokens for each stream, 32 slots, toy movers):
 
@@ -611,6 +611,8 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
      inline functions, and leave out what nothing needs, before the backend compiles it. AnTT's core checks that too.
   10. d537b600… is the same program too, from a backend that uses what MIR says of alignment, so most pointers aren't tested any more
       before an access. It also writes with `str` what MIR stores plainly, where it had the ordered `stlr`.
+  11. 8d2a3a61… is the same program again. The passes now turn a variable into locals if its address is used only to load, store
+      and test whole fields. They also leave a function by itself if it would bring its caller a large frame.
 
   | Streams that get text in the pass | 1 | 8 | 16 |
   |---|---|---|---|
@@ -626,23 +628,24 @@ Kernels that copy boxes of tensor maps declare an alignment of 1024 for their sh
   | 8 | 2.0 | 3.8 | 6.8 |
   | 9 | 1.0 | 1.8 | 3.2 |
   | 10 | 0.9 | 1.6 | 2.9 |
+  | 11 | 0.8 | 1.5 | 2.7 |
   | Of these before the pass itself, in the seventh | 1.3 | 2.1 | 3.3 |
   | Rank 0 after the messages, in the seventh: text, JSON and sockets, while the GPUs work | 0.5 | 1.6 | 3.4 |
   | The same, in the eighth | 0.2 | 1.2 | 2.6 |
   | The same, in the ninth | 0.1 | 0.7 | 1.5 |
-  | The same, in the tenth | 0.1 | 0.6 | 1.3 |
+  | The same, in the tenth and the eleventh | 0.1 | 0.6 | 1.3 |
 
   A stream alone has more messages, since it asks for the experts of its rows and may try another token beside its drafts.
 
-  So two thirds of a pass or more are on the path that the GPUs wait for, 0.7 million and 0.14 for each stream in the tenth. With 32
-  streams that would be about 5 million. The tenth reads DeepSeek's tokenizer and answers after 8.8 billion instructions, where the
-  ninth needs 9.8 and the eighth 23.8. It reads a prompt of 112 KB with 106 million, where they need 122 and 311. Rank 1 took
-  another 1.1 million from an order's arrival to its mover having it, with the older backend and before the orders went over the
-  network cards. Twice a second the look at the slabs added 3.2 million on rank 0 with that backend.
+  So two thirds of a pass or more are on the path that the GPUs wait for, 0.7 million and 0.12 for each stream in the eleventh. With
+  32 streams that would be about 5 million. The eleventh reads DeepSeek's tokenizer and answers after 7.4 billion instructions, where
+  the tenth needs 8.8, the ninth 9.8 and the eighth 23.8. It reads a prompt of 112 KB with 103 million, where they need 106, 122 and
+  311. Rank 1 took another 1.1 million from an order's arrival to its mover having it, with the older backend and before the
+  orders went over the network cards. Twice a second the look at the slabs added 3.2 million on rank 0 with that backend.
 
   Nobody has measured a pass on a Spark. A core of one did 2.4 to 4.8 billion instructions in a second for the tokenizer and
   for text (see below). That was code of the older backend, without the passes. At the same
-  speed the GPUs would wait 0.6 to 1.2 milliseconds in each pass with 16 streams. Fewer instructions may each take longer, so
+  speed the GPUs would wait 0.6 to 1.1 milliseconds in each pass with 16 streams. Fewer instructions may each take longer, so
   only a Spark can say how much of that comes true. No text for a
   client is made before the order is out. Since 26 December requests are read on threads of their own, so a long new prompt holds
   up the other streams only with what follows its reading.
@@ -666,10 +669,11 @@ This comes from reading both engines and from the counts above. No time was take
   could hold. Nobody has counted how much of these numbers that is.
 
 A function that others go into needs more of the stack. With requests that nest as deep as the engine takes them, and with answers of
-the model that do, rank 0's main thread used 828 KiB of its 4 MiB at most, and 512 before. Its other threads used 484 KiB of their
-8 MiB, and 304 before. From the frames in the machine code and the engine's own limits, such as 65 levels of JSON, nothing that a
-client sends takes more than 1.2 MiB of the first and 0.6 of the others. That is reckoned and not proved. A process whose stack runs
-out ends, which the claim allows.
+the model that do, rank 0's main thread used 696 KiB of its 4 MiB at most in the eleventh engine, 828 in the ninth, and 512 in the
+eighth, whose functions aren't inlined. Its other threads used 492 KiB of their 8 MiB, 484 in the ninth, and 304 in the eighth. From
+the frames in the machine code and the engine's own limits, such as 65 levels of JSON, nothing that a client sends takes more than
+0.9 MiB of the first and 0.6 of the others in the eleventh. That is reckoned and not proved. A process whose stack runs out ends,
+which the claim allows.
 
 Whatever goes out earlier, the copies of pages rest on three things that have to stay so: only `Run` writes to pages, each
 `Run` has all the copies that still wait, and the mover makes these before the rest of it, in their order.

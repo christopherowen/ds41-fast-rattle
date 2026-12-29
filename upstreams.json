@@ -16,7 +16,7 @@
   },
   "rattle-arm64": {
     "url": "https://github.com/christopherowen/rattle-arm64",
-    "revision": "25459f53850ffca925907269b7e8da89042afe94",
+    "revision": "c754679d068caf52d27f8523878248fe926f0f78",
     "use": "The verified ARM64 Linux backend, in rattle/ports/arm64."
   },
   "cuda-rust": {
