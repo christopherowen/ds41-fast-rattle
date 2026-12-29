@@ -616,6 +616,9 @@ all ranks got the same orders, but for those of a `Map` without memory.
   backend compiles it. The GPUs wait for half as many instructions of rank 0. It gave the clients of 69 requests the same as the
   x86-64 engine, among them JSON, schemas, results of tools and answers of the model that nest as deep as the engine takes them, and
   one level deeper. The same 34 tests of 41 passed in QEMU's user mode, and none failed. It hasn't run on a Spark.
+- The ARM64 engine d537b600…, from the same source and with all proofs, comes from a backend that doesn't test an address for its
+  alignment where MIR says it, and that writes with `str` what MIR stores plainly. The GPUs wait for a tenth fewer instructions of rank
+  0. The same 34 tests of 41 passed in QEMU's user mode, and none failed. It hasn't run on a Spark.
 - The last order, in which a mover closes its network cards, has until 16 seconds after the word to stop, and the other
   ranks 8 seconds more than rank 0's own mover. Natively (5ec2dc44…, from c2bdad5b) all ends well if a mover needs 6 seconds
   for it, or if rank 0 is held for 5 or 18 seconds then, or the others for 5. If a mover needs 60, or the others are held for
